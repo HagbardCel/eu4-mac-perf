@@ -424,6 +424,10 @@ test('native admission waits for one real checkpoint and rejects writes after a 
     fs.mkdirSync(notes, { recursive: true })
     const record = path.join(notes, 'finding.md')
     fs.writeFileSync(record, 'bounded finding')
+    fs.mkdirSync(path.join(workspace, 'oracle'))
+    fs.writeFileSync(path.join(workspace, 'oracle', 'fixture.json'), '{}')
+    fs.mkdirSync(path.join(workspace, 'automation'))
+    fs.writeFileSync(path.join(workspace, 'automation', 'scientific_probe.py'), '')
     const handlers = new Map()
     const { ctx } = harness([])
     let mode = 'workspace-write'
@@ -458,6 +462,10 @@ test('native admission waits for one real checkpoint and rejects writes after a 
     mode = 'workspace-write'
     assert.match(ctx._state.guards.at(-1)({ agent, name: 'bash', arguments: { run_in_background: true } }), /foreground/)
     assert.equal(ctx._state.guards.at(-1)({ agent, name: 'eu4_replay', arguments: { op: 'qualify' } }), undefined)
+    assert.equal(ctx._state.guards.at(-1)({ agent, name: 'eu4_case_inspect' }), undefined)
+    assert.equal(ctx._state.guards.at(-1)({ agent, name: 'eu4_diff_inspect' }), undefined)
+    assert.match(ctx._state.guards.at(-1)({ agent, name: 'eu4_diff_inspect',
+      arguments: { build_case: true } }), /foreground/)
     runtime.spawn({})
     assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
     end(1)

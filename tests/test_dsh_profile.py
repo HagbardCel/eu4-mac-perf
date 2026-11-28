@@ -301,11 +301,11 @@ class LauncherEnvironmentTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, True)
         return path, workspace
 
-    def test_workspace_from_unrelated_cwd_pins_trusted_infra(self) -> None:
+    def test_workspace_config_inspection_pins_infra_without_registering(self) -> None:
         workspace = self._editable_worktree()
         unrelated = self.root / "unrelated"
         unrelated.mkdir()
-        ran = self._run(["--workspace", str(workspace)], unrelated)
+        ran = self._run(["--workspace", str(workspace), "--dump-config"], unrelated)
         self.assertEqual(ran.returncode, 0, ran.stderr + ran.stdout)
         recorded = json.loads(self.out.read_text(encoding="utf-8"))
         self.assertEqual(Path(recorded["cwd"]).resolve(), unrelated.resolve())
@@ -313,6 +313,7 @@ class LauncherEnvironmentTests(unittest.TestCase):
         self.assertIsNone(recorded["workspace"])
         self.assertEqual(Path(recorded["skill"]).resolve(),
                          (workspace / ".opencode" / "skills").resolve())
+        self.assertFalse((self.home / "storages/workspace.json").exists())
 
     def test_campaign_prepare_rejects_a_declared_wrong_workspace(self) -> None:
         sidecar, _ = self._campaign_sidecar()

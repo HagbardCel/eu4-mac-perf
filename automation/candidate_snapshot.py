@@ -24,6 +24,27 @@ from automation.state import require_worktree, trusted_git
 
 SCHEMA = "eu4-candidate-snapshot/v1"
 KINDS = ("add", "modify", "delete", "rename", "typechange")
+NATIVE_SCIENTIFIC_PATHS = tuple(
+    f"{root}/{pattern}"
+    for root in ("renderer", "automation", "reverse_engineering", "oracle", "benchmark",
+                 "tooling", "reconstruction_trace", "tests", "docs/renderer",
+                 "analysis/reconstruction")
+    for pattern in ("*.c", "*.h", "*.cc", "*.cpp", "*.hpp", "*.m", "*.mm", "*.metal",
+                    "*.S", "*.def", "*.py", "*.java", "*.sh", "*.md", "*.json",
+                    "*.jsonl", "*.toml", "*.yml", "*.yaml", "*.cmake",
+                    "CMakeLists.txt", "Makefile")
+) + ("CMakeLists.txt", "Makefile", "pyproject.toml",
+     "tests/fixtures/*.csv", "tests/fixtures/*.txt",
+     "oracle/slice/fixtures/*.csv", "oracle/slice/fixtures/*.txt")
+NATIVE_PROTECTED_PATHS = (
+    "automation/campaign_guard.py", "automation/candidate_snapshot.py",
+    "automation/dsh_bridge.py", "automation/dsh_campaign.py",
+    "automation/dsh_profile.py", "automation/dsh_receipts.py",
+    "automation/dsh_review.py", "automation/gfx_ed25519.py", "automation/gfx_revision.py",
+    "automation/launch_lease.py", "automation/launch_ledger.py", "automation/qualification-policy-v1.json",
+    "automation/qualification_sandbox.py", "automation/state.py",
+    "automation/test_profiles.py", "automation/test_runner.py",
+)
 MODE_FILE = "100644"
 MODE_EXEC = "100755"
 MODE_LINK = "120000"

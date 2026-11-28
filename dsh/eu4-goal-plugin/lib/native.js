@@ -6,20 +6,15 @@ import { promisify } from 'node:util'
 const run = promisify(execFile)
 const foregroundTools = new Set([
   'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image', 'skill',
-  'get_goal', 'create_goal', 'update_goal', 'eu4_re_query', 'eu4_research',
+  'get_goal', 'create_goal', 'update_goal', 'eu4_re_query', 'eu4_research', 'eu4_case_inspect',
 ])
 const checkpointScript = `
 from pathlib import Path
 import sys
-from automation.candidate_snapshot import checkpoint
+from automation.candidate_snapshot import checkpoint, NATIVE_SCIENTIFIC_PATHS, NATIVE_PROTECTED_PATHS
 workspace, branch, identity = sys.argv[1:]
-paths = tuple(f"{root}/*.{suffix}" for root, suffixes in {
-    "renderer": "c h cpp hpp m mm metal S def",
-    "tests": "c h cpp m mm py",
-    "docs/renderer": "md",
-    "analysis/reconstruction": "md",
-}.items() for suffix in suffixes.split())
-print(checkpoint(Path(workspace), Path.cwd(), branch, identity, allowed=paths))
+print(checkpoint(Path(workspace), Path.cwd(), branch, identity,
+                 allowed=NATIVE_SCIENTIFIC_PATHS, forbidden=NATIVE_PROTECTED_PATHS))
 `
 
 export function nativeSession(ctx, config) {
@@ -173,7 +168,8 @@ export function nativeSession(ctx, config) {
     if (policy?.mode !== 'workspace-write' || policy.workspaceRoot !== workspace ||
         policy.additionalWritableRoots?.length) return 'native reconstruction requires confined workspace writes'
     const args = exec.arguments ?? {}
-    if (exec.name === 'eu4_replay' && args.op === 'qualify') return
+    if (exec.name === 'eu4_replay' && ['qualify', 'verify'].includes(args.op)) return
+    if (exec.name === 'eu4_diff_inspect' && !args.build_case && !args.temporal_artifacts) return
     if (!foregroundTools.has(exec.name) || args.run_in_background ||
         (args.sandbox_permissions && args.sandbox_permissions !== 'workspace-write')) {
       return 'use confined foreground tools for offline diagnostics'

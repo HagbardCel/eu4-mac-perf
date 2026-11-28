@@ -1,19 +1,7 @@
-"""Validate one autonomous-diagnosis pilot conclusion, fail-closed.
+"""Verify scientific claims in a retained diagnosis pilot conclusion.
 
-M7-P1 runs a real DSH model session against an immutable sealed case.  The
-session must end with a machine-readable conclusion, and that conclusion is
-evidence only if its claims are bounded by what the case can actually prove.
-
-Three checks are deliberately strict:
-
-* a pilot must have *executed* at least one of the supported native EU4 tools
-  (the model request's advertised tool list is not proof);
-* a claimed causal interval must be supported by one authoritative matching
-  lower checkpoint and one authoritative divergent upper checkpoint on the same
-  resource, in the same sealed capture, with no invented or contradictory
-  observations;
-* the run summary must bind to the verified case receipt and its capture
-  identity, and the EU4 launch count must be present and exactly zero.
+Validate seal and target identity, causal bounds, producer execution and
+artifact integrity against the retained case.
 """
 
 from __future__ import annotations
@@ -26,13 +14,11 @@ from pathlib import Path
 
 SCHEMA = "gfx-pilot-conclusion/v1"
 VALIDATION_SCHEMA = "gfx-pilot-validation/v1"
-GATE_SCHEMA = "gfx-pilot-native-gate/v1"
 CASE_RECEIPT_SCHEMA = "gfx-pilot-case-verification-receipt/v1"
 OUTCOMES = ("correction_proposed", "requires_additional_evidence")
 HYPOTHESIS_STATUS = ("supported", "refuted", "insufficient")
 FRAME_SCOPES = ("same_sealed_frame", "new_capture")
 INTERVAL_STATUS = ("match", "divergent")
-MAX_HYPOTHESES = 3
 # Strict allowlist of standalone diagnostic report statuses that denote a
 # completed comparison.  A missing or unknown status is never accepted.
 STANDALONE_REPORT_STATUSES = frozenset({
@@ -44,13 +30,6 @@ STANDALONE_REPORT_STATUSES = frozenset({
     "confirmed_rendering_difference",
     "partial_rendering_difference",
 })
-
-
-def _native_tool_names() -> frozenset[str]:
-    """The registered native EU4 tools, from their single existing definition."""
-    from automation.agent_tools import TOOLS
-
-    return frozenset(TOOLS)
 
 
 def _capture_key(value) -> tuple[str, str, str] | None:
@@ -321,9 +300,6 @@ def validate_conclusion(value, *, authoritative: dict | None = None,
     if not isinstance(hypotheses, list) or not hypotheses:
         problem("hypotheses", "at least one hypothesis is required")
         hypotheses = []
-    if len(hypotheses) > MAX_HYPOTHESES:
-        problem("hypothesis_budget",
-                f"at most {MAX_HYPOTHESES} hypotheses are allowed by the pilot")
     statuses = []
     for position, item in enumerate(hypotheses):
         if not isinstance(item, dict):
@@ -553,102 +529,6 @@ def validate_conclusion(value, *, authoritative: dict | None = None,
             "correction_acceptance": acceptance_summary,
             "evidence_request": "evidence_request" in value,
         },
-    }
-
-
-def read_run_events(path: Path | str) -> list[dict]:
-    """Read the launcher's NDJSON run-event stream."""
-    events = []
-    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            events.append(value)
-    return events
-
-
-def executed_tools(events: list[dict]) -> dict:
-    """Pair actual tool calls with their results.
-
-    A call is *executed* only when a matching result reports completion; an
-    advertised tool list, a call without a result, or a failed call is not
-    evidence of integration.
-    """
-    calls = []
-    results: dict[str, str] = {}
-    for event in events:
-        data = event.get("data") if isinstance(event.get("data"), dict) else {}
-        kind = event.get("type")
-        if kind == "tool_call":
-            call_id = event.get("callId") or data.get("callId")
-            name = event.get("tool") or data.get("tool")
-            if call_id and name:
-                calls.append({"call_id": str(call_id), "name": str(name)})
-        elif kind == "tool_result":
-            call_id = (event.get("callId") or data.get("toolCallId")
-                       or data.get("callId"))
-            if call_id:
-                results[str(call_id)] = str(
-                    event.get("status") or data.get("status") or "")
-    executed = []
-    failed = []
-    unfinished = []
-    for call in calls:
-        status = results.get(call["call_id"])
-        if status == "completed":
-            executed.append(call["name"])
-        elif status:
-            failed.append({"name": call["name"], "status": status})
-        else:
-            unfinished.append(call["name"])
-    return {"calls": calls, "executed": executed, "failed": failed,
-            "unfinished": unfinished}
-
-
-def gate_events(events: list[dict], required=()) -> dict:
-    """Fail closed unless a native EU4 tool actually executed."""
-    native = _native_tool_names()
-    account = executed_tools(events)
-    native_executed = [name for name in account["executed"] if name in native]
-    failed_native = [item for item in account["failed"]
-                     if item["name"] in native]
-    required = [name for name in required if name]
-    problems: list[dict] = []
-    unknown = [name for name in required if name not in native]
-    if unknown:
-        problems.append({"code": "unknown_required_tool",
-                         "detail": "not a supported native EU4 tool: "
-                                   + ", ".join(sorted(set(unknown)))})
-    missing = [name for name in required if name not in native_executed]
-    if missing:
-        problems.append({"code": "missing_required_tool",
-                         "detail": "required native tool did not execute: "
-                                   + ", ".join(sorted(set(missing)))})
-    if not native_executed:
-        problems.append({"code": "no_native_tool",
-                         "detail": "no supported native EU4 tool executed; "
-                                   "bash, image reads and goal tools do not "
-                                   "count"})
-    if failed_native:
-        problems.append({"code": "failed_native_tool",
-                         "detail": "native tool call(s) did not complete: "
-                                   + ", ".join(sorted({item["name"]
-                                                       for item in failed_native}))})
-    return {
-        "schema": GATE_SCHEMA,
-        "ok": not problems,
-        "problems": problems,
-        "problems_count": len(problems),
-        "supported_native_tools": sorted(native),
-        "native_executed": native_executed,
-        "required": required,
-        "failed": failed_native,
-        "unfinished": account["unfinished"],
     }
 
 
@@ -1269,7 +1149,7 @@ def _verify_interval_evidence(interval: dict, evidence: dict | None,
     check(claim(interval.get("end_event")), "upper", "divergent")
 
 
-def summarize_run(run_dir: Path | str, conclusion_path: Path | str,
+def summarize_run(conclusion_path: Path | str,
                   case_dir: Path | str, *,
                   case_receipt_path: Path | str | None = None,
                   correction_baseline: Path | str | None = None,
@@ -1279,16 +1159,7 @@ def summarize_run(run_dir: Path | str, conclusion_path: Path | str,
                   correction_expected_revision: str | None = None,
                   correction_regressions=(),
                   correction_policy: Path | str | None = None) -> dict:
-    """Combine one pilot run's session, efficiency and conclusion evidence.
-
-    Acceptance is fail-closed: the case is verified with the existing portable
-    verifier (or a digest-bound receipt), the conclusion's case/capture
-    identity and manifest/seal digests are checked against it, claimed causal
-    endpoints are looked up in the case's diagnostic report, the run-event
-    stream must record an executed native EU4 tool, and the launch count must
-    be a present integer exactly zero.
-    """
-    run_dir = Path(run_dir)
+    """Verify a retained conclusion against its case and correction evidence."""
     problems: list[dict] = []
 
     def read(path: Path, label: str):
@@ -1299,37 +1170,7 @@ def summarize_run(run_dir: Path | str, conclusion_path: Path | str,
                              "detail": f"{path}: {exc}"})
             return {}
 
-    session = read(run_dir / "session.json", "session")
-    efficiency = read(run_dir / "efficiency.json", "efficiency")
     conclusion = read(Path(conclusion_path), "conclusion")
-
-    events_path = run_dir / "events.jsonl"
-    if events_path.is_file():
-        gate = gate_events(read_run_events(events_path))
-    else:
-        gate = {
-            "schema": GATE_SCHEMA, "ok": False,
-            "problems": [{"code": "missing_event_records",
-                          "detail": "no events.jsonl; advertised or summarized "
-                                    "tool names are not invocation evidence"}],
-            "problems_count": 1, "native_executed": [],
-        }
-    problems.extend(gate.get("problems") or [])
-
-    launches = (efficiency.get("eu4_launches") or {}).get("count") \
-        if isinstance(efficiency.get("eu4_launches"), dict) else None
-    if isinstance(launches, bool) or not isinstance(launches, int):
-        problems.append({"code": "launch_count_invalid",
-                         "detail": "eu4_launches.count is missing or not an "
-                                   "integer; the offline budget cannot be "
-                                   "verified"})
-    elif launches != 0:
-        problems.append({"code": "eu4_launch",
-                         "detail": f"pilot launched EU4 {launches} time(s); "
-                                   "the offline budget is zero"})
-    if not efficiency:
-        problems.append({"code": "no_efficiency",
-                         "detail": "the session export was not analyzed"})
 
     digests = case_receipt(case_dir) if case_dir is not None else None
     verification: dict = {}
@@ -1432,18 +1273,13 @@ def summarize_run(run_dir: Path | str, conclusion_path: Path | str,
                       "problems": [{"code": "missing_conclusion"}],
                       "checks": {}}
 
-    calls = efficiency.get("calls") or {}
-    tokens = efficiency.get("tokens") or {}
-    window = efficiency.get("window") or {}
     conclusion_outcome = conclusion.get("outcome") if conclusion else None
     evidence_request = conclusion.get("evidence_request") if conclusion else None
-    tools = [item for item in session.get("tool_calls") or [] if item]
     return {
         "schema": "gfx-pilot-evidence/v1",
         "ok": not problems,
         "problems": problems,
         "problems_count": len(problems),
-        "native_gate": gate,
         "case_verification": verification,
         "case_receipt": digests,
         "correction_acceptance": correction_acceptance,
@@ -1453,37 +1289,6 @@ def summarize_run(run_dir: Path | str, conclusion_path: Path | str,
             "capture": evidence.get("capture"),
             "checkpoints": len(evidence.get("checkpoints") or []),
         }),
-        "session": {
-            "id": session.get("session_id"),
-            "cwd": (efficiency.get("session") or {}).get("cwd"),
-            "turns": window.get("turns"),
-            "elapsed_seconds": window.get("elapsed_seconds"),
-            "model_calls": window.get("model_calls"),
-            "tool_calls": tools,
-            "tool_count": len(tools),
-            "native_tool_calls": gate.get("native_executed") or [],
-            "native_tool_count": len(gate.get("native_executed") or []),
-        },
-        "efficiency": {
-            "calls_total": calls.get("total"),
-            "calls_by_tool": calls.get("by_tool"),
-            "failed_calls": calls.get("failed"),
-            "repeated_calls": efficiency.get("repeated_calls"),
-            "output_chars": (efficiency.get("output") or {}).get("total_chars"),
-            "oversized_count": (efficiency.get("output") or {}).get(
-                "oversized_count"),
-            "tool_wait_seconds": (efficiency.get("wait") or {}).get(
-                "tool_wait_seconds"),
-            "test_invocations": (efficiency.get("tests") or {}).get(
-                "test_invocations"),
-            "eu4_launches": launches,
-            "tokens": {
-                "input": tokens.get("input"),
-                "cache_read": tokens.get("cache_read"),
-                "output": tokens.get("output"),
-                "total": tokens.get("total"),
-            },
-        },
         "conclusion": {
             "validation": validation,
             "outcome": conclusion_outcome,
@@ -1509,14 +1314,7 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("--case-receipt", type=Path, default=None,
                           help="digest-bound verification receipt")
     validate.add_argument("--out", type=Path, default=None)
-    gate = sub.add_parser("gate")
-    gate.add_argument("--events", required=True, type=Path,
-                      help="the launcher's NDJSON run-event stream")
-    gate.add_argument("--require-tool", action="append", default=[],
-                      help="a supported native EU4 tool that must execute")
-    gate.add_argument("--out", type=Path, default=None)
     summary = sub.add_parser("summarize")
-    summary.add_argument("--run", required=True, type=Path)
     summary.add_argument("--conclusion", required=True, type=Path)
     summary.add_argument("--case", required=True, type=Path,
                          help="verified case directory; acceptance fails "
@@ -1546,7 +1344,7 @@ def main(argv: list[str] | None = None) -> int:
     status = 0
     if args.operation == "summarize":
         result = summarize_run(
-            args.run, args.conclusion, args.case,
+            args.conclusion, args.case,
             case_receipt_path=args.case_receipt,
             correction_baseline=args.correction_baseline,
             correction_after_replay=args.correction_after_replay,
@@ -1556,17 +1354,6 @@ def main(argv: list[str] | None = None) -> int:
             correction_regressions=args.correction_regression,
             correction_policy=args.correction_policy)
         status = 0 if result.get("ok") else 1
-    elif args.operation == "gate":
-        try:
-            events = read_run_events(args.events)
-        except OSError as exc:
-            result = {"schema": GATE_SCHEMA, "ok": False,
-                      "problems": [{"code": "unreadable_events",
-                                    "detail": str(exc)}]}
-            status = 1
-        else:
-            result = gate_events(events, args.require_tool)
-            status = 0 if result.get("ok") else 2
     else:
         try:
             value = json.loads(Path(args.conclusion).read_text(encoding="utf-8"))

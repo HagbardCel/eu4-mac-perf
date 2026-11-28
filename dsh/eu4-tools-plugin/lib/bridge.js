@@ -202,6 +202,8 @@ export function buildArgs(tool, args = {}) {
   } else {
     throw new Error(`unknown EU4 tool: ${tool}`)
   }
+  // The Python CLI scans this token globally, including within argument values.
+  if (output.includes('--envelope-out')) throw new Error('envelope output is a CLI-only option')
   return output
 }
 

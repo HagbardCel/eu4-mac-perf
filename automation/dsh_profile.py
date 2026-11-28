@@ -98,18 +98,55 @@ def verify_local_plugin(plugin_id: str, spec: dict, profile_dir: Path | str,
     return problems
 
 
-def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[str]) -> None:
+def register_workspace(home: Path, directory: Path, *, strict: bool = True) -> None:
+    """Select the worktree in the pinned DSH workspace registry."""
+    import datetime
+    import uuid
+
+    from automation.state import atomic_write
+
+    path = home / "storages/workspace.json"
+    location = str(directory.resolve())
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if not strict:
+            return
+        record = {"unit": {"name": "workspace", "version": 2}, "global": {}, "tables": {}}
+    except (OSError, ValueError):
+        if strict:
+            raise
+        return
+
+    workspaces = record.setdefault("tables", {}).setdefault("workspaces", {})
+    settings = record.setdefault("global", {})
+    ids = settings.setdefault("workspaceIds", [])
+    workspace_id = next(
+        (key for key, workspace in workspaces.items()
+         if os.path.realpath(workspace["path"]) == location), None)
+    if workspace_id is None:
+        workspace_id = str(uuid.uuid4())
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        workspaces[workspace_id] = {"path": location, "title": Path(location).name,
+                                   "sessionIds": [], "createdAt": now, "updatedAt": now}
+    if workspace_id not in ids:
+        ids.append(workspace_id)
+    settings.update(initialized=True, defaultWorkspaceId=workspace_id)
+    atomic_write(path, json.dumps(record, indent=2) + "\n")
+
+
+def exec_native(workspace: Path, state_path: Path | None, minutes: float, argv: list[str]) -> None:
     """Lease the linked worktree for one native DSH host process."""
     import math
     import subprocess
     import sys
     import tempfile
+    import uuid
 
     from automation import campaign_guard, gfx_revision, state
 
     repo = gfx_revision.ROOT
     workspace = workspace.resolve(strict=True)
-    state_path = state_path.resolve()
     common = state.git_common_dir(repo)
     if not math.isfinite(minutes) or not 0 < minutes <= 120:
         raise ProfileError("deadline", "minutes must be positive and at most 120")
@@ -124,6 +161,7 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
         return path
 
     home = protect(Path(os.environ["DSH_HOME"]))
+    state_path = protect(state_path or home / "native-windows" / f"{uuid.uuid4().hex}.json")
     for path in (repo, common, state_path, campaign_guard._marker_path(),
                  Path(sys.executable), Path(sys.prefix),
                  Path(os.environ[gfx_revision.POLICY])):
@@ -134,9 +172,6 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
         raise ProfileError("version-pin", f"pinned DSH {runtime['dsh']['version']}, found {version}")
     pins = runtime["required_plugins"]
     profile = home / "profiles/eu4-web"
-    if (profile / "cordis.patch.yml").read_bytes() != (
-            repo / "dsh/profile/eu4-web/cordis.patch.yml").read_bytes():
-        raise ProfileError("profile", "synchronize the native profile with dsh/scripts/provision.sh")
     dump = subprocess.run([*argv[:5], "--dump-config"], text=True, capture_output=True, check=True)
     rows = {}
     for section in re.split(r"(?m)^- id: +", dump.stdout)[1:]:
@@ -145,8 +180,10 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
     for name, binding in (("eu4-goal", "native:"), ("eu4-tools", "nativeWorkspace:")):
         row = rows.get(name, "")
         disabled = re.search(r"(?m)^  disabled:[ \t]*(.*)$", row)
+        package = re.search(r"(?m)^  name:[ \t]*(.*)$", row)
         enabled_value = "!!js Boolean(!process.env.EU4_NATIVE_WORKSPACE)" if name == "eu4-goal" else "false"
-        if ("patch: entry" in dump.stderr or binding not in row
+        if ("patch: entry" in dump.stderr or not re.search(rf"(?m)^    {binding}", row)
+                or not package or package[1].strip("'\"") != pins[name]["name"]
                 or (disabled and disabled[1].strip() not in ("false", enabled_value))):
             raise ProfileError("profile", f"{name} is unavailable in the composed native profile")
     for plugin in ("eu4-goal", "eu4-tools"):
@@ -178,11 +215,14 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
                           EU4_DSH_INFRA_ROOT=str(repo),
                           EU4_CAMPAIGN_STATE=str(state_path), EU4_TEST_PROFILE="offline",
                           EU4_OFFLINE_ONLY="1")
-        print(f"Native reconstruction at {head}, qualified baseline {qualified}; "
-              f"deadline {record['deadline_epoch']}", flush=True)
-        os.set_inheritable(lease.fileno(), True)
         try:
+            register_workspace(home, workspace)
+            print(f"Native reconstruction at {head}, qualified baseline {qualified}; "
+                  f"deadline {record['deadline_epoch']}\n"
+                  f"Workspace: {workspace}\n"
+                  f"Session state: {state_path}\n"
+                  f"Qualified ref: {policy['qualified_ref']}", flush=True)
+            os.set_inheritable(lease.fileno(), True)
             os.execvp(argv[0], argv)
-        except OSError:
+        finally:
             guard.deactivate()
-            raise

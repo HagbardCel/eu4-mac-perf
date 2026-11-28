@@ -22,7 +22,6 @@
   disabled: !!js Boolean(process.env.EU4_NATIVE_WORKSPACE)
 - id: bash-sandbox
   config:
-    timeoutMs: 60000
     graceMs: 12000
 - id: workspace-files
   disabled: !!js Boolean(process.env.EU4_NATIVE_WORKSPACE)

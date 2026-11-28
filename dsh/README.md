@@ -29,7 +29,7 @@ Two deliberate deviations from the shipped web profile:
 ./dsh/scripts/smoke-boot.sh         # boot a session and prove the plugin mounted
 ./dsh/scripts/skill-catalog.sh      # prove the agent's catalog has the skill
 ./dsh/scripts/run.sh                # boot the profile on a free port
-./dsh/scripts/run.sh --workspace <dir> --campaign-state <path>  # bounded offline reconstruction
+./dsh/scripts/run.sh --workspace <dir>  # bounded offline reconstruction
 ./dsh/scripts/smoke-goal.sh [sidecar]  # print the exact /goal objective
 EU4_CAMPAIGN_STATE=<path> ./dsh/scripts/run-campaign.sh <sidecar>  # one-turn campaign (state required)
 ./dsh/scripts/run.sh --campaign <sidecar> --campaign-state <path>  # native multi-round campaign with an external safety state
@@ -94,68 +94,80 @@ search or copying is performed. Focused test runs use
 [AGENTS.md](../AGENTS.md) for the default workflow and
 [docs/agent-tools.md](../docs/agent-tools.md) for the full tool surface.
 
-## Offline reconstruction experiments
-
-Campaign mode and ordinary reconstruction experiments are different modes. For
-an offline experiment launched from one worktree:
-
-```sh
-cd /absolute/path/to/eu4-dsh-full-reconstruction
-./dsh/scripts/run.sh --workspace "$PWD"
-```
-
-`--workspace` also applies
-[offline-reconstruction.patch.yml](profile/offline-reconstruction.patch.yml);
-no extra `--patch` is needed for the standard workflow.
-
-`--workspace` resolves the path to its canonical worktree root, registers it as
-the default workspace for newly created Web sessions, and fails instead of
-falling back to another workspace. It also derives `EU4_DSH_SKILL_ROOT` from that
-worktree when the variable is unset and refuses a skill root from another
-checkout. The overlay disables only the campaign `eu4-goal` plugin; native
-`/goal`, `goal-round-driver`, the terminal/filesystem/search tools, the configured
-DeepSeek model and `opengl-metal-reconstruction` remain mounted. `--campaign` is
-unchanged and still installs the campaign binding.
-
-After the URL is printed, create a **new** session (do not continue an older
-smoke-test session) and confirm the session's working directory is the worktree
-printed by the launcher. The workspace registry's default is already that path,
-so the new-session flow selects it without an operator pick.
+## Offline reconstruction
 
 ### Bounded native reconstruction
 
-From a clean trusted checkout, provision the profile links, supply the
-independent qualification deployment with its protected `qualified_ref`,
-and start with an unused state path:
+From a clean trusted checkout, provision the profile and configure the
+[independent qualification deployment](../docs/agent-tools.md#eu4_replay),
+including its protected `qualified_ref`. Start an offline window from the
+trusted checkout:
 
 ```sh
-./dsh/scripts/run.sh --workspace <linked-worktree> --campaign-state <protected-state>
+./dsh/scripts/run.sh --workspace <linked-worktree>
 ```
 
-Use `--minutes <n>` to shorten the 120-minute window. The deadline starts when
-the launcher sets the existing guard state immediately before boot. Open a
-fresh Web session and start a native `/goal` for the workstream. The same
-running host retains the deadline when the browser reconnects. Use Web Cancel
-during an active round or `/goal pause` between rounds to stop the window.
-An in-progress checkpoint may finish. Expiry cancels the admitted agent and
-closes tool and turn admission. A restart with an
-existing state path is refused pending worker and Git recovery. After confirming
-shutdown, use the existing `campaign_guard deactivate --state <protected-state>`
-operation to release the host marker. Inspect the retained worktree and
-checkpoint or stash any pending edits before starting a fresh native window
-with a new state path. Checkpoints
-capture renderer source, tests and canonical renderer knowledge. The dedicated
-mode uses confined foreground tools and the trusted R3 qualifier. Stop and
-deactivate any campaign from an older checkout before launching a native
-window, and use the current checkout for governed work after that transition.
+The default is 120 minutes. Use `--minutes <n>` for a shorter window. The
+launcher creates a fresh guard state under `$EU4_DSH_HOME/native-windows/` and
+prints its path. `--campaign-state <unused-protected-path>` is an optional
+override. The launcher selects the worktree in the Web workspace registry after
+acquiring ownership. Open the printed URL, create a new session in that
+worktree, and start a native `/goal`.
 
-The checkout, its Git metadata, the deployed policy, result root and evidence
-must be outside the workspace and DSH's writable temporary roots. A checkout
-under `/tmp` is useful for tests but cannot serve as the trusted deployment.
-Maintained launch commands refuse live EU4 in an offline window. The standard
-DSH shell fence protects writes and does not mediate direct execution of
-arbitrary installed binaries. The launch and GPU leases serialize cooperating
-processes. Use the standalone qualifier for independent checks outside DSH.
+Select faithful OpenGL, faithful Metal, or Metal optimization in the goal text.
+Use the matching trusted deployment and its qualified ref. Faithful OpenGL uses
+applicable original observations, while faithful Metal may use independently
+qualified OpenGL within the same observation scope. For optimization, compare
+against the corresponding qualified Metal revision and measure the same
+workload. The launcher verifies that the configured baseline is an ancestor
+of candidate HEAD. Qualification still uses the protected policy and the
+evidence applicable to its cases. A workstream name alone establishes no
+qualification or performance scope.
+
+Use native case inspection, differential inspection and replay verification
+for read-only diagnostics. Run replay execution, case building and diagnostics
+that write artifacts through the existing `automation.agent_tools` CLI in the
+confined foreground shell. The trusted native `eu4_replay qualify` operates on
+a completed checkpoint. Checkpoints admit scientific source, tests, build
+configuration, curated text fixtures and reconstruction knowledge. Keep raw
+evidence, generated output and credentials in their existing local locations.
+Protected qualification and runtime infrastructure require operator changes.
+
+### Stop and continue
+
+Use Web Cancel during a round or `/goal pause` between rounds. Reconnect
+does not renew the deadline. Expiry stops ordinary supported workers and
+closes admission. A checkpoint already in progress may finish. After the host
+and its workers stop, use the state path printed at launch to release the
+host-wide marker:
+
+```sh
+python3.14 -m automation.campaign_guard deactivate --state <printed-state-path>
+```
+
+Keep the launcher output for the starting revision and qualified-ref name.
+Inspect the retained candidate with `git -C <linked-worktree> status --short`,
+`git -C <linked-worktree> rev-parse HEAD` and
+`git -C <linked-worktree> log --first-parent <starting-revision>..HEAD`.
+Read the latest qualified revision with
+`git rev-parse <printed-qualified-ref>` from the trusted checkout. A checkpoint
+error in the DSH host log or pending tracked or untracked edits after shutdown
+requires inspection before relaunch. Keep unqualified checkpoints and preserve
+pending edits. Check the last goal output and canonical investigation notes
+for outstanding scientific and evidence blockers.
+
+After inspection, run the same workspace command again on the retained branch
+and create a new Web session. The launcher selects a fresh state path. After
+an exceptional restart, first settle outstanding workers and inspect the
+worktree. An existing explicit state file cannot be used to renew its window.
+Deactivate any older governed campaign before opening a native window.
+
+Use a trusted checkout, Git metadata, policy, output and evidence outside
+candidate and DSH-writable temporary paths. Maintained live launch entry
+points refuse live EU4 during the offline window. DSH confines workspace
+writes and does not mediate direct execution of installed binaries. The launch
+and GPU leases coordinate cooperating processes. Deliberately detached,
+unobservable descendants are outside the macOS containment guarantee.
 
 ## Provider and credentials
 

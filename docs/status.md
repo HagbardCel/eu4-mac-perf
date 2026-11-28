@@ -21,9 +21,9 @@ Operational commands live in [profiler and benchmark operations](reference/profi
 - November 14 passes as a retained raw-pair diagnostic. The original
   complete-manifest bytes remain unavailable and the digest remains
   recorded. [Approved retention disposition](../plans/repository-refactor/r3-consolidation.md#november-14-approved-retention-disposition)
-- OpenCode remains the supported transitional campaign runtime. Native DSH
-  operates authorized experiments. R4 owns broader autonomous continuation
-  and checkpoint integration. [Permanent strategy](eu4_recommended_strategy.md)
+- Bounded native DSH is the ordinary autonomous offline reconstruction workflow.
+  Governed campaign commands remain available for their existing consumers.
+  [Native launcher and recovery](../dsh/README.md#bounded-native-reconstruction)
 
 ## Archived navigation — 21 November 2026
 
