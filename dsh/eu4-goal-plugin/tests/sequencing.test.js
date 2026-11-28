@@ -511,6 +511,10 @@ test('persisted expiry rejects old windows and cancels and closes admission at t
       turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } },
     } })
     assert.equal((await handlers.get('agent/pre-step')({ agent, turn: 2 }, enter)).kind, 'reject')
+    apply(ctx, { native: { ...native, deadline: Date.now() / 1000 + 30 } })
+    ctx.agents.currentInitiator = () => undefined
+    handlers.get('goal/changed')({ agent, change: { operation: 'pause' } })
+    assert.equal((await handlers.get('agent/pre-step')({ agent, turn: 1 }, enter)).kind, 'reject')
   } finally {
     for (const dispose of disposers.reverse()) dispose?.()
   }

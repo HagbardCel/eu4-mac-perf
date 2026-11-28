@@ -118,7 +118,8 @@ export function nativeSession(ctx, config) {
   })
   ctx.on('session/flush', flush)
   ctx.on('goal/changed', ({ agent, change }) => {
-    if (owns(agent) && change.operation === 'pause' && ctx.agents.currentInitiator() !== agent) {
+    if (agent.session.header.cwd === workspace && (!owner || owns(agent)) &&
+        change.operation === 'pause' && ctx.agents.currentInitiator() !== agent) {
       stop(true)?.catch(error => ctx.logger.error(error))
     }
   })

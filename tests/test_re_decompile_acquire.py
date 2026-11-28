@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -611,6 +612,22 @@ class ManifestArchiveRollbackTests(unittest.TestCase):
 
 
 class AnalyzeHeadlessTimeoutTests(unittest.TestCase):
+    def test_term_during_startup_stops_the_owned_group(self) -> None:
+        proc = unittest.mock.MagicMock()
+
+        def interrupt_startup(*_args, **_kwargs):
+            signal.raise_signal(signal.SIGTERM)
+            return proc
+
+        with (unittest.mock.patch("reverse_engineering.corpus.subprocess.Popen",
+                                  side_effect=interrupt_startup),
+              unittest.mock.patch("reverse_engineering.corpus.build_analyze_headless_argv",
+                                  return_value=["ghidra"]),
+              unittest.mock.patch("reverse_engineering.corpus.terminate_process_group") as terminate):
+            with self.assertRaises(KeyboardInterrupt):
+                analyze_headless(Path("/proj"), "EU4_test", process_timeout=60)
+        terminate.assert_called_once_with(proc)
+
     def _run_timeout(self, stdout, stderr) -> ReError:
         proc = unittest.mock.MagicMock()
         proc.pid = 1

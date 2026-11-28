@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 
@@ -137,10 +138,15 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
             repo / "dsh/profile/eu4-web/cordis.patch.yml").read_bytes():
         raise ProfileError("profile", "synchronize the native profile with dsh/scripts/provision.sh")
     dump = subprocess.run([*argv[:5], "--dump-config"], text=True, capture_output=True, check=True)
-    if "patch: entry" in dump.stderr or any(
-            not any(line.strip() == f"- id: {name}" for line in dump.stdout.splitlines())
-            for name in ("eu4-goal", "eu4-tools")):
-        raise ProfileError("profile", "required rows are missing from the composed DSH profile")
+    rows = {}
+    for section in re.split(r"(?m)^[ \t]*- id: +", dump.stdout)[1:]:
+        name, _, row = section.partition("\n")
+        rows[name.strip()] = row
+    for name, binding in (("eu4-goal", "native:"), ("eu4-tools", "nativeWorkspace:")):
+        row = rows.get(name, "")
+        if ("patch: entry" in dump.stderr or binding not in row
+                or re.search(r"(?m)^\s*disabled:\s*true\s*$", row)):
+            raise ProfileError("profile", f"{name} is unavailable in the composed native profile")
     for plugin in ("eu4-goal", "eu4-tools"):
         problems = verify_local_plugin(plugin, pins[plugin], profile, repo)
         if problems:
