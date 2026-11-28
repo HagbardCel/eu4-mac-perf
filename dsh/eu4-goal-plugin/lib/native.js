@@ -26,14 +26,13 @@ export function nativeSession(ctx, config) {
   const { workspace, branch, deadline, infra, python } = config
   const remaining = Number(deadline) * 1000 - Date.now()
   const expires = performance.now() + remaining
-  if (!workspace || !branch || !Number.isFinite(remaining) || !(remaining > 0)) {
-    throw new Error('native reconstruction requires a bound workspace and unexpired deadline')
-  }
   let owner
   let admitted
   let pending
   let writing
-  let failure
+  let failure = !workspace || !branch || !Number.isFinite(remaining)
+    ? new Error('native reconstruction requires a bound workspace and deadline')
+    : undefined
   let stopped = false
   let shutdown
   let round
@@ -45,6 +44,10 @@ export function nativeSession(ctx, config) {
   // confirms that its observable process group has exited.
   ctx.effect(() => {
     const runtime = ctx.get('subprocess')
+    if (!runtime) {
+      failure = new Error('native subprocess service is unavailable')
+      return
+    }
     const spawn = runtime.spawn
     runtime.spawn = function (spec) {
       const current = round
@@ -110,7 +113,7 @@ export function nativeSession(ctx, config) {
         await stop(true)
         if (owner?.status === 'idle') await ctx.sessions.flush(owner.session)
       } catch (error) { ctx.logger.error(error) }
-    }, remaining)
+    }, Number.isFinite(remaining) ? Math.max(0, remaining) : 0)
     return () => clearTimeout(timer)
   })
   ctx.on('session/flush', flush)

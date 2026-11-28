@@ -130,3 +130,5 @@ def run(command, *, writable: Path, readable=(), tools=(), timeout: float = 60,
     finally:
         if previous_handler is not None:
             signal.signal(signal.SIGTERM, previous_handler)
+        if cancelled:
+            raise KeyboardInterrupt("qualification worker was cancelled")

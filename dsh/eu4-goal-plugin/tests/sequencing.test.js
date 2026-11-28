@@ -504,7 +504,8 @@ test('persisted expiry rejects old windows and cancels and closes admission at t
     await delay(90)
     assert.equal(cancelled, 1)
     assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'reject')
-    assert.throws(() => apply(ctx, { native }), /unexpired/)
+    apply(ctx, { native })
+    assert.equal((await handlers.get('agent/pre-step')({ agent, turn: 1 }, enter)).kind, 'reject')
   } finally {
     for (const dispose of disposers.reverse()) dispose?.()
   }

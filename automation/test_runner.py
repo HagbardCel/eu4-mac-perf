@@ -492,33 +492,24 @@ def _run_locked(*, state: Path, workdir: Path, suite: dict, label, base_ref,
         status = "error"
         exit_code = None
         timed_out = False
-        native = bool(os.environ.get("EU4_NATIVE_WORKSPACE"))
         with log_path.open("w", encoding="utf-8") as log:
-            child = subprocess.Popen(
-                [sys.executable, *suite["argv"]],
-                cwd=str(workdir), env=environment,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, bufsize=1,
-                pass_fds=(worktree_handle.fileno(),),
-                start_new_session=not native,
-            )
-            record["child_pid"] = child.pid
-            _write(record_path, record)
-            child_pgid = child.pid  # start_new_session makes the child leader
+            child = None
+            watchdog = None
+            cancelled = False
+            killer_holder: list[threading.Timer] = []
+
+            def defer_cancellation(_number, _frame):
+                nonlocal cancelled
+                cancelled = True
 
             def signal_child_group(sig: int) -> None:
-                if native:
-                    child.send_signal(sig)
-                    return
                 try:
-                    os.killpg(child_pgid, sig)
+                    os.killpg(child.pid, sig)
                 except OSError:
                     try:
                         child.send_signal(sig)
                     except OSError:
                         pass
-
-            killer_holder: list[threading.Timer] = []
 
             def stop() -> None:
                 nonlocal timed_out
@@ -536,17 +527,37 @@ def _run_locked(*, state: Path, workdir: Path, suite: dict, label, base_ref,
                 killer_holder.append(killer)
                 killer.start()
 
-            watchdog = threading.Timer(float(timeout), stop)
-            watchdog.daemon = True
-            watchdog.start()
-            assert child.stdout is not None
+            # Defer the native SIGTERM until the runner owns the process group.
+            previous = (signal.signal(signal.SIGTERM, defer_cancellation)
+                        if threading.current_thread() is threading.main_thread() else None)
             try:
                 try:
+                    child = subprocess.Popen(
+                        [sys.executable, *suite["argv"]],
+                        cwd=str(workdir), env=environment,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        text=True, bufsize=1,
+                        pass_fds=(worktree_handle.fileno(),),
+                        start_new_session=True,
+                    )
+                    if previous is not None:
+                        signal.signal(signal.SIGTERM, previous)
+                        previous = None
+                    if cancelled:
+                        raise KeyboardInterrupt
+                    record["child_pid"] = child.pid
+                    _write(record_path, record)
+                    watchdog = threading.Timer(float(timeout), stop)
+                    watchdog.daemon = True
+                    watchdog.start()
+                    assert child.stdout is not None
                     for line in child.stdout:
                         log.write(line)
                         log.flush()
                     exit_code = child.wait()
                 except BaseException:
+                    if child is None:
+                        raise
                     # Ctrl-C/KeyboardInterrupt must not release the worktree
                     # lock while the detached child or its descendants are
                     # still running.
@@ -564,13 +575,14 @@ def _run_locked(*, state: Path, workdir: Path, suite: dict, label, base_ref,
                         exit_code = child.wait()
                     raise
             finally:
-                watchdog.cancel()
+                if previous is not None:
+                    signal.signal(signal.SIGTERM, previous)
+                if watchdog is not None:
+                    watchdog.cancel()
                 for killer in killer_holder:
                     killer.cancel()
-                try:
+                if child is not None and child.stdout is not None:
                     child.stdout.close()
-                except OSError:
-                    pass
             if timed_out:
                 try:
                     exit_code = child.wait(timeout=10)
@@ -923,6 +935,6 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     # DSH cancels the outer process group with SIGTERM. The unittest child
-    # owns a separate group in standalone execution only.
+    # owns a separate group so the runner can stop it on its own timeout.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     raise SystemExit(main())
