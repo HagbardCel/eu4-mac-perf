@@ -725,24 +725,6 @@ python3 -m automation.test_runner list --limit 10
 python3 -m automation.test_runner compare --base <id|record.json> --candidate <id|record.json>
 ```
 
-## DSH session efficiency
-
-[`automation/dsh_efficiency.py`](../automation/dsh_efficiency.py) analyzes one
-existing DSH JSONL export (plain or `.jsonl.zstd`): calls by tool, failure rate,
-repeated calls, duplicate test invocations, oversized/truncated results, long
-jobs, tool wait, token usage with cache reads separated, EU4 launches, human
-interventions and goal outcome. It is a one-shot read-only report, not a
-monitoring service. `--turn N` isolates one turn; the M7.0 canary investigation
-is turn 1.
-
-```sh
-python3 -m automation.dsh_efficiency analyze \
-  ~/.local/share/eu4-dsh/sessions/.../session.v4.jsonl.zstd --turn 1
-```
-
-The committed fixture [tests/fixtures/dsh/efficiency-session.jsonl](../tests/fixtures/dsh/efficiency-session.jsonl)
-is synthetic and sanitized: no credentials, machine paths or private content.
-
 ## DSH plugin
 
 `dsh/eu4-tools-plugin` (`@eu4/dsh-tools`) registers the eight names as native

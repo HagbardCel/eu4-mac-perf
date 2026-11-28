@@ -40,7 +40,6 @@ EU4_CAMPAIGN_STATE=<path> ./dsh/scripts/run-campaign.sh <sidecar>  # one-turn ca
 ./dsh/scripts/run.sh --campaign <sidecar> --campaign-state <path>  # native multi-round campaign with an external safety state
 ./dsh/scripts/run.sh --campaign <sidecar> --campaign-state <path> \
   --campaign-mode controlled_capture                                # live-capture campaign (default: autonomous_reconstruction)
-./dsh/scripts/run-pilot.sh --task-file <path>  # run one evidenced headless pilot turn
 ./dsh/scripts/m7-event3.sh preflight # event-3 operator lifecycle (see the runbook below)
 ./dsh/scripts/ghidra-probe.sh       # reproduce the shared-project lock failure
 ./dsh/scripts/ghidra-replica.sh --check|--create  # private Ghidra replica
@@ -48,21 +47,6 @@ EU4_CAMPAIGN_STATE=<path> ./dsh/scripts/run-campaign.sh <sidecar>  # one-turn ca
 
 The [M7 event-3 runbook](../analysis/m7/m7-operator-runbook.md#c-authentic-event-3-migration-milestone)
 describes `m7-event3.sh` and its retained candidate, fresh sidecar and stop procedure.
-
-`run-pilot.sh` is the evidence-producing counterpart to `run-campaign.sh`: it
-mounts this checkout's tools plugin in the shipped headless profile, runs
-exactly one model turn, preserves the run events, the persistent session export
-and its `dsh_efficiency` analysis, and fails unless the actual invocation
-records show a completed call to one of the native EU4 tools. It requires
-`OPENCODE_GO_API_KEY` in the environment (the headless profile cannot read the
-stored credentials on 0.2.2-rc.1) and it does not schedule or continue goal
-rounds. A pilot conclusion is validated with
-`python3 -m automation.dsh_pilot validate --conclusion <path>`; pass
-`--case <case-dir>` to verify the case and any claimed causal interval against
-its authoritative checkpoints. The run summary
-(`summarize --run <dir> --conclusion <path> --case <case-dir>`) makes that case
-verification mandatory and accepts an independently produced, digest-bound
-receipt with `--case-receipt` instead of re-running the verifier.
 
 The scripts set `DSH_HOME` themselves from `EU4_DSH_HOME` (default
 `~/.local/share/eu4-dsh`) and **deliberately ignore an inherited `DSH_HOME`**, so

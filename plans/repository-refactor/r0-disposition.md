@@ -125,6 +125,33 @@ The R7 gross set is `dsh/scripts/{m7-event3,run-campaign,run-pilot}.sh`, `automa
 
 The original R0 publication added **1,031 authored lines** against the pin. This amendment adds a net **96**, bringing R0 to **+1,127 LOC**. The planned cumulative enabling change is **−1,143 LOC** through R6 and **−3,103 LOC** through R7, excluding pure moves and new scientific development. Carry forward only verified removals and recalculate cumulatively after each PR. [Validation targets and measured opportunity](r0-measurements.md#optimization-budget)
 
+### R4 retirement and macOS boundary
+
+The first retirement slice is based on `62987738`. The retired headless M7
+pilot launcher, DSH efficiency analyzer and A0 outer handoff controller are
+historical-only. Their source, fixtures and wrapper checks are reproducible at
+that tree. The published M7 observations and R0 measurements retain their
+run and evidence identities.
+
+| Remaining consumer | Classification | Necessary behavior and retirement condition |
+| --- | --- | --- |
+| `tests.test_dsh_pilot` in the mandatory offline profile | Transitional | Case-payload, producer execution and same-target interval checks still exercise `dsh_pilot`. Retire in R4 once the unique assertions are covered at existing case-verification and diagnosis owners. |
+| `automation.dsh_bridge` reviewer invocation and report verification | Transitional | Reads and verifies reviewer receipts and records new invocations. Retire those helpers with the last governed M7 consumer after native lifecycle and R6 recovery proof. |
+| `tests.test_automation_handoff` snapshot and reviewer-worktree checks | Transitional | Covers protected evidence in materialized snapshots and reviewer worktree reuse. Remove the test-only legacy helpers in R4 when the distinct checks pass at their maintained owners. Oracle promotion checks remain. |
+| M7 event-20, autonomy, and event-3 operator entries | Actively supported while R4 is blocked | Retain the governed launcher, pinned reference selection and independent checks until the corresponding procedures pass on the replacement. |
+| L3.2b v2 reviewer and completion commands, `live_gfx`, and `gfx_dual_run` | Actively supported | Retain their checker and live launch/receipt behavior. Target R5 retirement after the operator commands migrate or reproducibility from Git is verified. |
+
+The pinned DSH `0.2.2-rc.5` Darwin subprocess implementation falls back to
+process-group signals and states that macOS has no supported persistent
+process-range owner. In a disposable offline probe, a detached child under its
+Seatbelt policy survived termination of the original process group. The probe
+cleaned up the child. Denying Seatbelt `process-info*` left detachment available.
+Denying `process-fork` prevented an ordinary shell from running two external
+commands. The existing R3 worker also uses process-group shutdown when tools
+can fork. No tested small extension provides the required containment for
+ordinary scientific tooling. R4 requires architectural review of an OS-backed
+containment mechanism before native-session infrastructure or cutover proceeds.
+
 ### R3 enabling-code removal candidates
 
 Keep the R0 estimate of 400 additions, 600 verified removals and net −200 enabling lines. The first candidates are duplicated M7 event-20 reference admission and verdict plumbing, overlapping candidate worktree/path validation, and repeated ordinary file digest routines in evidence discovery and GL qualification. Existing campaign callers, historic receipt formats and no-follow evidence digests keep their established semantics. Count removed bodies once and record the consuming tests before removal. Measure native state observation and offscreen renderer behavior separately. The verified deletion total, cumulative result and any exception belong in the closure review.
