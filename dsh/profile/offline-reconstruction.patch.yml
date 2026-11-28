@@ -19,12 +19,10 @@
       } : undefined
 - id: terminal-controller
   disabled: !!js Boolean(process.env.EU4_NATIVE_WORKSPACE)
-- id: jobs
-  disabled: !!js Boolean(process.env.EU4_NATIVE_WORKSPACE)
 - id: bash-sandbox
   config:
     timeoutMs: 60000
-    graceMs: !!js process.env.EU4_NATIVE_WORKSPACE ? 12000 : 3000
+    graceMs: 12000
 - id: workspace-files
   disabled: !!js Boolean(process.env.EU4_NATIVE_WORKSPACE)
 - id: schedule

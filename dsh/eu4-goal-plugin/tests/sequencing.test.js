@@ -427,9 +427,15 @@ test('native admission waits for one real checkpoint and rejects writes after a 
     const handlers = new Map()
     const { ctx } = harness([])
     let mode = 'workspace-write'
+    let active = true
+    const jobs = {
+      list: () => active ? [{ id: 'foreground-timeout' }] : [],
+      kill: () => {},
+      wait: async () => { active = false },
+    }
     ctx.get = name => name === 'sandboxPolicy' ? {
       resolve: () => ({ mode, workspaceRoot: workspace }),
-    } : undefined
+    } : name === 'jobs' ? jobs : undefined
     ctx.on = (name, handler) => handlers.set(name, handler)
     ctx.effect = (fn) => { const dispose = fn(); if (!unmount) unmount = dispose }
     ctx.sessions = { flush: (session) => handlers.get('session/flush')(session) }
@@ -450,6 +456,7 @@ test('native admission waits for one real checkpoint and rejects writes after a 
     assert.equal(ctx._state.guards.at(-1)({ agent, name: 'eu4_replay', arguments: { op: 'qualify' } }), undefined)
     end(1)
     await Promise.all([ctx.sessions.flush(session), ctx.sessions.flush(session)])
+    assert.equal(active, false)
     const checkpoint = git(workspace, 'rev-parse', 'HEAD')
     assert.notEqual(checkpoint, baseline)
     assert.equal(git(workspace, 'rev-list', '--count', `${baseline}..HEAD`), '1')

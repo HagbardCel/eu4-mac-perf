@@ -39,6 +39,14 @@ export function nativeSession(ctx, config) {
   const owns = (agent) => agent && agent.session === owner?.session
   const activeJobs = () => ctx.get('jobs')?.list(owner.session.id).filter(job => job.finishedAt === undefined) ?? []
 
+  async function settleJobs() {
+    const jobs = activeJobs()
+    const registry = ctx.get('jobs')
+    for (const job of jobs) registry.kill(job.id, owner.session.id)
+    await Promise.all(jobs.map(job => registry.wait(job.id, 15_000, owner.session.id)))
+    if (activeJobs().length) throw new Error('native jobs did not confirm shutdown')
+  }
+
   async function flush(session) {
     if (session !== owner?.session || pending === undefined) return
     if (failure) throw failure
@@ -46,8 +54,9 @@ export function nativeSession(ctx, config) {
     const turn = pending
     writing = (async () => {
       await shutdown
-      if (activeJobs().length || ctx.get('terminals')?.list(owner).length) {
-        throw new Error('cannot checkpoint while native jobs or terminals remain active')
+      await settleJobs()
+      if (ctx.get('terminals')?.list(owner).length) {
+        throw new Error('cannot checkpoint while native terminals remain active')
       }
       const { stdout } = await run(python, ['-I', '-c',
         'import sys; sys.path.insert(0, sys.argv.pop(1)); ' + checkpointScript.trim(),
@@ -66,11 +75,7 @@ export function nativeSession(ctx, config) {
     shutdown = Promise.resolve().then(async () => {
       ctx.goals.disarm(owner)
       if (cancelTurn) owner.cancel({ kind: 'user' })
-      const jobs = activeJobs()
-      const registry = ctx.get('jobs')
-      for (const job of jobs) registry.kill(job.id, owner.session.id)
-      await Promise.all(jobs.map(job => registry.wait(job.id, 15_000, owner.session.id)))
-      if (activeJobs().length) throw new Error('native jobs did not confirm shutdown')
+      await settleJobs()
     })
     return shutdown
   }
