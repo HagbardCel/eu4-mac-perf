@@ -9,7 +9,7 @@ export const name = 'eu4-tools'
 export const inject = ['tools']
 
 function textContent(value) {
-  const indent = value?.result?.schema === 'eu4-revision-qualification/v1' ? 0 : 2
+  const indent = ['eu4-revision-qualification/v1', 'eu4-revision-qualification/v2'].includes(value?.result?.schema) ? 0 : 2
   return [{ type: 'text', text: JSON.stringify(value, null, indent) }]
 }
 

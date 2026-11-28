@@ -157,6 +157,17 @@ R3 deployment. The probe closed the descriptors without reading any credential
 bytes. Native cutover requires credential isolation in addition to the
 approved process boundary.
 
+The R3 revision signer retires with keyless protected publication. Historical
+v1 receipts, their public key and the verifier at `62987738` preserve prior
+qualification. The active R2b consumer is `eu4_capture gl-control-qualify` and
+its direct qualifier CLI. They write an operator-selected result directory
+and recheck the registered authority before granting causal attribution.
+Keep this signer and its tests until the default-drawable workflow migrates to
+protected publication or is retired to Git reproduction. The documented R2b
+key file was also readable under the pinned DSH write fence. No key bytes were
+read. It must be outside routine candidate read access at native cutover, as
+must the separate DSH provider credentials.
+
 ### R3 enabling-code removal candidates
 
 Keep the R0 estimate of 400 additions, 600 verified removals and net −200 enabling lines. The first candidates are duplicated M7 event-20 reference admission and verdict plumbing, overlapping candidate worktree/path validation, and repeated ordinary file digest routines in evidence discovery and GL qualification. Existing campaign callers, historic receipt formats and no-follow evidence digests keep their established semantics. Count removed bodies once and record the consuming tests before removal. Measure native state observation and offscreen renderer behavior separately. The verified deletion total, cumulative result and any exception belong in the closure review.

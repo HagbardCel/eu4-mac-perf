@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest import mock
 
-from automation import (candidate_snapshot, case_locator, dsh_receipts, gfx_ed25519,
+from automation import (candidate_snapshot, case_locator, dsh_receipts,
                         gfx_gl_control_qualification, gfx_prefix_check, gfx_revision,
                         qualification_sandbox, state)
 from automation.gfx_artifacts import sha256_bytes, sha256_file
@@ -46,13 +46,7 @@ class ProtectedDiagnosticTests(unittest.TestCase):
             root = Path(temp)
             workspace = root / "candidate"
             workspace.mkdir()
-            seed = bytes(range(32))
-            key_file = root / "key"
-            key_file.write_text(seed.hex())
-            key_file.chmod(0o600)
             policy = {
-                "receipt_signing_key": str(key_file),
-                "receipt_public_key": gfx_ed25519.derive_public_key(seed).hex(),
                 "trusted_revision": "trusted",
                 "run_root": str(root / "runs"),
             }
@@ -94,28 +88,96 @@ class ProtectedDiagnosticTests(unittest.TestCase):
                     "revision": "revision", "policy_sha256": "digest",
                     "contract_path": contract, "run_root": root / "runs",
                 }
-                key = gfx_ed25519.derive_public_key(seed)
-                verified = dsh_receipts.verify_revision(path, key, **kwargs)
+                verified = dsh_receipts.verify_revision(path, **kwargs)
                 self.assertFalse(verified["qualified"])
-                dsh_receipts.write_receipt(path.parent, dict(verified, qualified=True), seed=seed)
+                dsh_receipts.write_receipt(path.parent, dict(verified, qualified=True))
                 with self.assertRaisesRegex(ValueError, "aggregate verdict"):
-                    dsh_receipts.verify_revision(path, key, **kwargs)
-                dsh_receipts.write_receipt(path.parent, verified, seed=seed)
+                    dsh_receipts.verify_revision(path, **kwargs)
+                dsh_receipts.write_receipt(path.parent, verified)
                 receipt = Path(report["cases"][0]["receipt"])
                 original = dsh_receipts.read_json(receipt)
                 output = receipt.parent / "draw" / "attachment"
                 output.write_bytes(b"spoofs")
                 with self.assertRaisesRegex(ValueError, "case output changed"):
-                    dsh_receipts.verify_revision(path, key, **kwargs)
+                    dsh_receipts.verify_revision(path, **kwargs)
                 output.write_bytes(b"pixels")
-                dsh_receipts.write_receipt(receipt.parent, dict(original, verdict="different"), seed=seed)
+                dsh_receipts.write_receipt(receipt.parent, dict(original, verdict="different"))
                 with self.assertRaisesRegex(ValueError, "substituted case receipt"):
-                    dsh_receipts.verify_revision(path, key, **kwargs)
+                    dsh_receipts.verify_revision(path, **kwargs)
 
                 policy["cases"] = {}
                 with self.assertRaisesRegex(gfx_revision.QualificationError, "cannot change"):
                     gfx_revision.qualify(workspace, "revision")
 
+
+    def test_only_completed_checkpoint_advances_qualified_ref(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            repo, workspace = root / "trusted", root / "candidate"
+            repo.mkdir()
+            state.trusted_git(repo, "init")
+            state.trusted_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                              "commit", "--allow-empty", "-m", "baseline")
+            baseline = state.trusted_git(repo, "rev-parse", "HEAD").strip()
+            ref = "refs/eu4/qualified/faithful-opengl"
+            state.trusted_git(repo, "update-ref", ref, baseline)
+            state.trusted_git(repo, "worktree", "add", "--detach", str(workspace), baseline)
+            state.trusted_git(workspace, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                              "commit", "--allow-empty", "-m", "candidate")
+            commit = state.trusted_git(workspace, "rev-parse", "HEAD").strip()
+            contract = root / "contract.json"
+            contract.write_text(json.dumps({
+                "schema": gfx_revision.POLICY_SCHEMA, "authentic_case": "original-draw",
+                "cases": {"original-draw": {"kind": "gl", "category": "exact"}},
+            }))
+            policy = root / "policy.json"
+            policy.write_text(json.dumps({
+                "schema": gfx_revision.POLICY_SCHEMA, "trusted_revision": baseline,
+                "run_root": str(root / "results"), "qualified_ref": ref,
+            }))
+            exact = {"verdict": "exact", "execution": "completed",
+                     "evidence_tier": "original-eu4", "independently_verified": True}
+
+            def compete(*_):
+                state.trusted_git(repo, "update-ref", ref, commit, baseline)
+                return exact
+
+            with (mock.patch.object(gfx_revision, "ROOT", repo),
+                  mock.patch.object(gfx_revision, "POLICY_CONTRACT", contract),
+                  mock.patch.dict(os.environ, {gfx_revision.POLICY: str(policy),
+                                               gfx_revision.POLICY_DIGEST: sha256_file(policy)}),
+                  mock.patch.object(case_locator, "resolve_sealed_reference",
+                                    return_value=((None, None, None, {}), None)),
+                  mock.patch.object(gfx_gl_control_qualification, "qualify_published_candidate",
+                                    return_value=exact) as execute):
+                dirty = workspace / "uncommitted"
+                dirty.touch()
+                with self.assertRaisesRegex(gfx_revision.QualificationError, "clean candidate"):
+                    gfx_revision.qualify(workspace, commit)
+                dirty.unlink()
+                self.assertFalse(gfx_revision.qualify(workspace, commit, "original-draw")["qualified"])
+                self.assertEqual(state.trusted_git(repo, "rev-parse", ref).strip(), baseline)
+                execute.return_value = dict(exact, verdict="different")
+                self.assertFalse(gfx_revision.qualify(workspace, commit)["qualified"])
+                execute.return_value = exact
+                published = set((root / "results").glob("*/qualification.json"))
+                execute.side_effect = KeyboardInterrupt
+                with self.assertRaises(KeyboardInterrupt):
+                    gfx_revision.qualify(workspace, commit)
+                self.assertEqual(set((root / "results").glob("*/qualification.json")), published)
+                self.assertEqual(state.trusted_git(repo, "rev-parse", ref).strip(), baseline)
+                execute.side_effect = compete
+                with self.assertRaisesRegex(RuntimeError, "update-ref"):
+                    gfx_revision.qualify(workspace, commit)
+                execute.side_effect = None
+                state.trusted_git(repo, "update-ref", ref, baseline, commit)
+                result = gfx_revision.qualify(workspace, commit)
+                self.assertTrue(result["qualified"])
+                self.assertEqual(dsh_receipts.read_json(Path(result["receipt"]))["revision"], commit)
+                self.assertEqual(state.trusted_git(repo, "rev-parse", ref).strip(), commit)
+                state.trusted_git(workspace, "checkout", "--detach", baseline)
+                with self.assertRaisesRegex(gfx_revision.QualificationError, "must descend"):
+                    gfx_revision.qualify(workspace, baseline)
 
     def test_protected_raw_pair_binds_scope_inputs_and_comparison_artifact(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -154,15 +216,9 @@ class ProtectedDiagnosticTests(unittest.TestCase):
             contract.write_text(json.dumps(document))
             workspace = root / "candidate"
             workspace.mkdir()
-            seed = bytes(range(32))
-            key_file = root / "key"
-            key_file.write_text(seed.hex())
-            key_file.chmod(0o600)
-            key = gfx_ed25519.derive_public_key(seed)
             policy = {
                 "trusted_revision": "trusted", "run_root": str(root / "runs"),
                 "evidence_roots": [str(root / "archive")],
-                "receipt_signing_key": str(key_file), "receipt_public_key": key.hex(),
             }
             kwargs = {"revision": "revision", "policy_sha256": "digest",
                       "contract_path": contract, "run_root": root / "runs"}
@@ -179,17 +235,17 @@ class ProtectedDiagnosticTests(unittest.TestCase):
                 self.assertTrue(row["reference"]["complete_manifest_unavailable"])
                 artifact = Path(row["receipt"]).parent / row["outputs"][0]["file"]
                 self.assertEqual(json.loads(artifact.read_text())["comparison"]["statistics"]["tolerance"], 8)
-                self.assertFalse(dsh_receipts.verify_revision(receipt, key, **kwargs)["qualified"])
+                self.assertFalse(dsh_receipts.verify_revision(receipt, **kwargs)["qualified"])
 
                 image.write_bytes(reference)
                 self.assertEqual(gfx_revision.qualify(workspace, "revision", "pair")["cases"][0]["verdict"],
                                  "invalid_provenance")
                 # The receipt attests an earlier read. It does not recover or reverify the source bytes.
-                dsh_receipts.verify_revision(receipt, key, **kwargs)
+                dsh_receipts.verify_revision(receipt, **kwargs)
                 image.write_bytes(candidate)
                 artifact.write_bytes(b"altered comparison")
                 with self.assertRaisesRegex(ValueError, "case output changed: pair"):
-                    dsh_receipts.verify_revision(receipt, key, **kwargs)
+                    dsh_receipts.verify_revision(receipt, **kwargs)
 
                 scope["origin"] = "top_left"
                 contract.write_text(json.dumps(document))
@@ -222,21 +278,19 @@ class ProtectedDiagnosticTests(unittest.TestCase):
             output = root / "observations.jsonl"
             output.write_text("{}")
             binding = {"candidate": {"executable_sha256": "abc"}, "reference": "case-a"}
-            seed = bytes(range(32))
-            public_key = gfx_ed25519.derive_public_key(seed)
             receipt, original = dsh_receipts.write_receipt(root, {
                 "schema": gfx_revision.SCHEMA, "execution": "completed",
                 "execution_revision": "previous-commit", **binding,
                 "outputs": [{"file": output.name, "bytes": 2, "sha256": sha256_file(output)}],
-            }, seed=seed)
-            self.assertEqual(dsh_receipts.applicable_execution(receipt, binding, public_key)[
+            })
+            self.assertEqual(dsh_receipts.applicable_execution(receipt, binding)[
                 "execution_revision"], "previous-commit")
-            self.assertIsNone(dsh_receipts.applicable_execution(receipt, dict(binding, reference="b"), public_key))
-            dsh_receipts.write_receipt(root, dict(original, verdict="exact"), seed=bytes(32))
-            self.assertIsNone(dsh_receipts.applicable_execution(receipt, binding, public_key))
-            dsh_receipts.write_receipt(root, original, seed=seed)
+            self.assertIsNone(dsh_receipts.applicable_execution(receipt, dict(binding, reference="b")))
+            receipt.write_text(json.dumps(dict(original, verdict="exact")))
+            self.assertIsNone(dsh_receipts.applicable_execution(receipt, binding))
+            dsh_receipts.write_receipt(root, original)
             output.write_text("[]")
-            self.assertIsNone(dsh_receipts.applicable_execution(receipt, binding, public_key))
+            self.assertIsNone(dsh_receipts.applicable_execution(receipt, binding))
 
 
 @unittest.skipUnless(sys.platform == "darwin" and os.getenv("EU4_QUALIFICATION_NATIVE") == "1",
@@ -522,14 +576,7 @@ int main(int argc, char **argv) {
             with self.assertRaises(subprocess.TimeoutExpired):
                 qualification_sandbox.run(["/bin/sleep", "5"], writable=job, timeout=0.01)
             commit = state.trusted_git(gfx_revision.ROOT, "rev-parse", "HEAD").strip()
-            signing_key = root / "key"
-            seed = bytes(range(32))
-            signing_key.write_text(seed.hex())
-            signing_key.chmod(0o600)
-            policy = {"run_root": str(root / "runs"),
-                      "trusted_revision": commit,
-                      "receipt_signing_key": str(signing_key),
-                      "receipt_public_key": gfx_ed25519.derive_public_key(seed).hex()}
+            policy = {"run_root": str(root / "runs"), "trusted_revision": commit}
             workspace = root / "candidate"
             workspace.mkdir()
             with mock.patch.object(gfx_revision, "_policy", return_value=(policy, "digest")):

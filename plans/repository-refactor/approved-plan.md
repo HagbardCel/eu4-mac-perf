@@ -434,6 +434,15 @@ descendant can retain the original workspace write access after DSH settles.
 Credential confidentiality, protected metadata and evidence integrity,
 offline launch denial and independent qualification remain separate gates.
 
+**R3 publication amendment.** The independent qualifier publishes new
+revision decisions and artifact digests directly to protected result storage.
+After verification of a passing mandatory decision it advances the configured
+qualified ref with an expected-old update and an ancestry check. Keep historical
+signed records verifiable from their pinned revisions and public keys.
+The R2b registered default-drawable control retains its separate authority
+contract until its active attribution consumer can use protected publication
+or move to pinned historical reproduction.
+
 ### R5 — Test optimization and legacy reduction
 
 **Depends on:** R0 measurements, R1 evidence preservation and relevant replacement gates. Run safe independent cleanup throughout R1–R4; defer removal of still-required campaign runtime until R6 proves the replacement.
