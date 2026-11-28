@@ -262,9 +262,13 @@ launcher_only=0
 for argument in "$@"; do
   case "$argument" in
     --port|--port=*) seen_port=1 ;;
-    --dump-config|--dump-config-schema|--dump-default-config|--help|-h|--version|-V) launcher_only=1 ;;
   esac
 done
+if [ "$#" -eq 1 ]; then
+  case "$1" in
+    --dump-config|--dump-config-schema|--dump-default-config|--help|-h|--version|-V) launcher_only=1 ;;
+  esac
+fi
 PORT_ARGS=''
 if [ "$seen_port" -eq 0 ] && [ "$launcher_only" -eq 0 ]; then
   PORT_ARGS="--port ${EU4_DSH_PORT:-0}"

@@ -428,6 +428,8 @@ test('native admission waits for one real checkpoint and rejects writes after a 
     fs.writeFileSync(path.join(workspace, 'oracle', 'fixture.json'), '{}')
     fs.mkdirSync(path.join(workspace, 'automation'))
     fs.writeFileSync(path.join(workspace, 'automation', 'scientific_probe.py'), '')
+    fs.mkdirSync(path.join(workspace, 'renderer', 'gl'), { recursive: true })
+    fs.writeFileSync(path.join(workspace, 'renderer', 'gl', 'CMakeLists.txt'), 'project(probe)')
     const handlers = new Map()
     const { ctx } = harness([])
     let mode = 'workspace-write'
@@ -481,8 +483,11 @@ test('native admission waits for one real checkpoint and rejects writes after a 
     assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'enter')
     fs.writeFileSync(path.join(workspace, 'excluded.bin'), 'refuse')
     fs.writeFileSync(path.join(workspace, 'automation', 'gfx_revision.py'), '# protected')
+    fs.mkdirSync(path.join(workspace, 'renderer', 'build'))
+    fs.writeFileSync(path.join(workspace, 'renderer', 'build', 'generated.cmake'), '# generated')
     end(2)
-    await assert.rejects(ctx.sessions.flush(session), /outside allowlist[\s\S]*frozen path modified/)
+    await assert.rejects(ctx.sessions.flush(session),
+      /path excluded[\s\S]*outside allowlist[\s\S]*frozen path modified/)
     assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'reject')
     assert.equal(git(workspace, 'rev-parse', 'HEAD'), checkpoint)
   } finally {

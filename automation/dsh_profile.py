@@ -177,12 +177,19 @@ def exec_native(workspace: Path, state_path: Path | None, minutes: float, argv: 
     for section in re.split(r"(?m)^- id: +", dump.stdout)[1:]:
         name, _, row = section.partition("\n")
         rows[name.strip()] = row
-    for name, binding in (("eu4-goal", "native:"), ("eu4-tools", "nativeWorkspace:")):
+    bindings = {
+        "eu4-goal": ('python: !!js process.env.EU4_DSH_PYTHON ?? ""', "native: !!js |-"),
+        "eu4-tools": ("python: !!js process.env.EU4_DSH_PYTHON ?? ''",
+                      "infra: !!js process.env.EU4_DSH_INFRA_ROOT ?? process.cwd()",
+                      "nativeWorkspace: !!js process.env.EU4_NATIVE_WORKSPACE ?? ''"),
+    }
+    for name, required in bindings.items():
         row = rows.get(name, "")
         disabled = re.search(r"(?m)^  disabled:[ \t]*(.*)$", row)
         package = re.search(r"(?m)^  name:[ \t]*(.*)$", row)
         enabled_value = "!!js Boolean(!process.env.EU4_NATIVE_WORKSPACE)" if name == "eu4-goal" else "false"
-        if ("patch: entry" in dump.stderr or not re.search(rf"(?m)^    {binding}", row)
+        if ("patch: entry" in dump.stderr or any(f"    {binding}" not in row.splitlines()
+                                                for binding in required)
                 or not package or package[1].strip("'\"") != pins[name]["name"]
                 or (disabled and disabled[1].strip() not in ("false", enabled_value))):
             raise ProfileError("profile", f"{name} is unavailable in the composed native profile")

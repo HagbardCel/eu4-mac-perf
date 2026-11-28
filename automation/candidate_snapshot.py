@@ -32,7 +32,7 @@ NATIVE_SCIENTIFIC_PATHS = tuple(
     for pattern in ("*.c", "*.h", "*.cc", "*.cpp", "*.hpp", "*.m", "*.mm", "*.metal",
                     "*.S", "*.def", "*.py", "*.java", "*.sh", "*.md", "*.json",
                     "*.jsonl", "*.toml", "*.yml", "*.yaml", "*.cmake",
-                    "CMakeLists.txt", "Makefile")
+                    "CMakeLists.txt", "Makefile", "*/CMakeLists.txt", "*/Makefile")
 ) + ("CMakeLists.txt", "Makefile", "pyproject.toml",
      "tests/fixtures/*.csv", "tests/fixtures/*.txt",
      "oracle/slice/fixtures/*.csv", "oracle/slice/fixtures/*.txt")
@@ -41,9 +41,16 @@ NATIVE_PROTECTED_PATHS = (
     "automation/dsh_bridge.py", "automation/dsh_campaign.py",
     "automation/dsh_profile.py", "automation/dsh_receipts.py",
     "automation/dsh_review.py", "automation/gfx_ed25519.py", "automation/gfx_revision.py",
+    "automation/gfx_gl_control_authorities.py", "automation/gfx_gl_control_qualification.py",
     "automation/launch_lease.py", "automation/launch_ledger.py", "automation/qualification-policy-v1.json",
     "automation/qualification_sandbox.py", "automation/state.py",
     "automation/test_profiles.py", "automation/test_runner.py",
+    "analysis/reconstruction/_GfxSetConstantBuffer/differential/reference.json",
+)
+NATIVE_EXCLUDED_PATHS = (
+    "*/build/*", "*/cmake-build-*/*", "*/CMakeFiles/*", "*/CMakeCache.txt",
+    "*/cmake_install.cmake", "*/CTestTestfile.cmake",
+    "*/.credentials.*", "*/credentials.json", "*/frame-events.jsonl",
 )
 MODE_FILE = "100644"
 MODE_EXEC = "100755"
@@ -161,6 +168,7 @@ def validate_delta(
     forbidden: tuple[str, ...] | list[str] = (),
     *,
     allow_symlinks: bool = False,
+    excluded: tuple[str, ...] = (),
 ) -> list[str]:
     """Every entry must be permitted; nothing is silently dropped."""
     from automation.dsh_campaign import path_allowed
@@ -170,6 +178,8 @@ def validate_delta(
         for path in filter(None, (entry["path"], entry.get("old_path"))):
             if not path_allowed(path, allowed):
                 problems.append(f"candidate path outside allowlist: {path}")
+            if path_allowed(path, excluded):
+                problems.append(f"candidate path excluded: {path}")
         for pattern in forbidden:
             joined = str(pattern).rstrip("/")
             for path in filter(None, (entry["path"], entry.get("old_path"))):
@@ -275,7 +285,8 @@ def _matches_checkpoint(workspace: Path, commit: str) -> bool:
 
 
 def checkpoint(workspace: Path, repo: Path, branch: str, identity: str, *,
-               allowed: tuple[str, ...], forbidden: tuple[str, ...] = ()) -> str:
+               allowed: tuple[str, ...], forbidden: tuple[str, ...] = (),
+               excluded: tuple[str, ...] = ()) -> str:
     """Publish a settled turn's changes while the caller owns the workspace.
 
     Retry the same identity after an interrupted ref update. Reconciliation
@@ -303,7 +314,7 @@ def checkpoint(workspace: Path, repo: Path, branch: str, identity: str, *,
     delta = enumerate_delta(workspace)
     if not delta:
         return baseline
-    problems = validate_delta(delta, allowed, forbidden)
+    problems = validate_delta(delta, allowed, forbidden, excluded=excluded)
     if problems:
         raise SnapshotError("; ".join(problems))
     commit = build_candidate(workspace, repo, baseline, delta, message)["candidate"]

@@ -315,6 +315,14 @@ class LauncherEnvironmentTests(unittest.TestCase):
                          (workspace / ".opencode" / "skills").resolve())
         self.assertFalse((self.home / "storages/workspace.json").exists())
 
+    def test_web_option_value_cannot_select_config_inspection(self) -> None:
+        workspace = self._editable_worktree()
+        ran = self._run(["--workspace", str(workspace), "--trusted-host", "--help", "--no-open"],
+                        self.root)
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertFalse(self.out.exists(), "DSH must not boot without the native launcher checks")
+        self.assertFalse((self.home / "storages/workspace.json").exists())
+
     def test_campaign_prepare_rejects_a_declared_wrong_workspace(self) -> None:
         sidecar, _ = self._campaign_sidecar()
         ran = self._run(

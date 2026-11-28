@@ -11,10 +11,13 @@ const foregroundTools = new Set([
 const checkpointScript = `
 from pathlib import Path
 import sys
-from automation.candidate_snapshot import checkpoint, NATIVE_SCIENTIFIC_PATHS, NATIVE_PROTECTED_PATHS
+from automation.candidate_snapshot import (
+    checkpoint, NATIVE_SCIENTIFIC_PATHS, NATIVE_PROTECTED_PATHS, NATIVE_EXCLUDED_PATHS,
+)
 workspace, branch, identity = sys.argv[1:]
 print(checkpoint(Path(workspace), Path.cwd(), branch, identity,
-                 allowed=NATIVE_SCIENTIFIC_PATHS, forbidden=NATIVE_PROTECTED_PATHS))
+                 allowed=NATIVE_SCIENTIFIC_PATHS, forbidden=NATIVE_PROTECTED_PATHS,
+                 excluded=NATIVE_EXCLUDED_PATHS))
 `
 
 export function nativeSession(ctx, config) {
