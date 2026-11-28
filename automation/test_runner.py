@@ -492,6 +492,7 @@ def _run_locked(*, state: Path, workdir: Path, suite: dict, label, base_ref,
         status = "error"
         exit_code = None
         timed_out = False
+        native = bool(os.environ.get("EU4_NATIVE_WORKSPACE"))
         with log_path.open("w", encoding="utf-8") as log:
             child = subprocess.Popen(
                 [sys.executable, *suite["argv"]],
@@ -499,13 +500,16 @@ def _run_locked(*, state: Path, workdir: Path, suite: dict, label, base_ref,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, bufsize=1,
                 pass_fds=(worktree_handle.fileno(),),
-                start_new_session=True,
+                start_new_session=not native,
             )
             record["child_pid"] = child.pid
             _write(record_path, record)
             child_pgid = child.pid  # start_new_session makes the child leader
 
             def signal_child_group(sig: int) -> None:
+                if native:
+                    child.send_signal(sig)
+                    return
                 try:
                     os.killpg(child_pgid, sig)
                 except OSError:
@@ -919,6 +923,6 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     # DSH cancels the outer process group with SIGTERM. The unittest child
-    # owns a separate group so the runner can stop it on a standalone timeout.
+    # owns a separate group in standalone execution only.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     raise SystemExit(main())

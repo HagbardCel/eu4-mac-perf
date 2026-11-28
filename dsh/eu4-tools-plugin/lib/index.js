@@ -272,6 +272,9 @@ export function apply(ctx, config = {}) {
       if (!config.infra || !workspace || !args.commit) {
         return Promise.reject(new Error('qualification needs a configured trusted checkout, session workspace, and commit'))
       }
+      if (workspace !== config.nativeWorkspace) {
+        return Promise.reject(new Error('DSH qualification requires a bounded native workspace'))
+      }
       args = { op: args.op, commit: args.commit, workspace, case: args.case, full: args.full }
     }
     return runTool(toolName, args, {

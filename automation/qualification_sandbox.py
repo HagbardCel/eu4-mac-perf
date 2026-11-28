@@ -86,36 +86,47 @@ def run(command, *, writable: Path, readable=(), tools=(), timeout: float = 60,
         env["EU4_GFX_EXPECTED_EXE"], env["EU4_GFX_EXECUTABLE_SHA256"] = original_executable
     campaign_guard.require_active_from_env()
     expires = time.monotonic() + timeout
+    owned = False
+    cancelled = False
+
     def interrupted(_number, _frame):
         # Cancellation must unwind past case-level execution-error handlers.
-        raise KeyboardInterrupt("qualification worker was cancelled")
+        nonlocal cancelled
+        cancelled = True
+        if owned:
+            raise KeyboardInterrupt("qualification worker was cancelled")
 
-    with subprocess.Popen(
-        ["/usr/bin/sandbox-exec", "-p", "\n".join(profile), *command],
-        cwd=writable, env=env, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, text=True,
-    ) as child:
-        previous_handler = None
-        try:
-            if current_thread() is main_thread():
-                previous_handler = signal.signal(signal.SIGTERM, interrupted)
-            while True:
-                campaign_guard.require_active_from_env()
-                remaining = expires - time.monotonic()
-                if remaining <= 0:
-                    raise subprocess.TimeoutExpired(command, timeout)
-                try:
-                    stdout, stderr = child.communicate(input=input, timeout=min(0.5, remaining))
-                except subprocess.TimeoutExpired:
-                    input = None
-                else:
-                    campaign_guard.require_active_from_env()
-                    return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
-        finally:
+    previous_handler = (signal.signal(signal.SIGTERM, interrupted)
+                        if current_thread() is main_thread() else None)
+    try:
+        with subprocess.Popen(
+            ["/usr/bin/sandbox-exec", "-p", "\n".join(profile), *command],
+            cwd=writable, env=env, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, text=True,
+        ) as child:
             try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            child.wait()
-            if previous_handler is not None:
-                signal.signal(signal.SIGTERM, previous_handler)
+                owned = True
+                if cancelled:
+                    interrupted(signal.SIGTERM, None)
+                while True:
+                    campaign_guard.require_active_from_env()
+                    remaining = expires - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    try:
+                        stdout, stderr = child.communicate(input=input, timeout=min(0.5, remaining))
+                    except subprocess.TimeoutExpired:
+                        input = None
+                    else:
+                        campaign_guard.require_active_from_env()
+                        return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+            finally:
+                owned = False
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait()
+    finally:
+        if previous_handler is not None:
+            signal.signal(signal.SIGTERM, previous_handler)

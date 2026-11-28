@@ -34,9 +34,10 @@ counters. A campaign may run as many justified experiments as it can explain.
   work.
 - **Serialized GPU execution**: trusted replay hosts take one host-wide lock,
   so two experiments do not contend for the device.
-- **Stop**: `campaign_guard stop` refuses expensive work until the operator runs
-  `resume` (which does not rewind the deadline). `deactivate` removes the
-  host-wide marker.
+- **Stop**: In governed campaigns, `campaign_guard stop` refuses expensive
+  work until `resume`. In a [native DSH window](../dsh/README.md#bounded-native-reconstruction),
+  use Web Cancel to stop the active session. `deactivate` removes the host-wide
+  marker after shutdown.
 - Preserved: per-process timeouts, owned-process cleanup, trusted reference
   immutability, checker/identity anchors, candidate worktree restrictions, no
   automatic merge, offline/live profiles.

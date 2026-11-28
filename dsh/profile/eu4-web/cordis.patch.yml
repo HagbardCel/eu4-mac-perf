@@ -58,3 +58,4 @@
         # the adapter rather than spawn a different installation.
         python: !!js process.env.EU4_DSH_PYTHON ?? ''
         infra: !!js process.env.EU4_DSH_INFRA_ROOT ?? process.cwd()
+        nativeWorkspace: !!js process.env.EU4_NATIVE_WORKSPACE ?? ''

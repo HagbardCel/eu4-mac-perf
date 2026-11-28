@@ -257,12 +257,17 @@ test('qualification launches the trusted Python core for the session workspace',
     fs.writeFileSync(path.join(module, 'agent_tools.py'),
       "print(" + JSON.stringify(JSON.stringify({ ok: true, qualified: true })) + ")")
     const infra = fileURLToPath(new URL('../../../', import.meta.url))
+    const unbounded = fakeContext()
+    apply(unbounded, { infra, python: resolvePython('python3') })
+    const replayUnbounded = unbounded.registered.find((tool) => tool.name === 'eu4_replay')
+    const request = { op: 'qualify', commit: '0'.repeat(40) }
+    const exec = { agent: { session: { header: { cwd: workspace } } } }
+    assert.match((await replayUnbounded.execute(request, exec)).reason, /bounded native workspace/)
     const ctx = fakeContext()
-    apply(ctx, { infra, python: resolvePython('python3'),
+    apply(ctx, { infra, nativeWorkspace: workspace, python: resolvePython('python3'),
       env: { PYTHONPATH: workspace, EU4_QUALIFICATION_POLICY: '' } })
     const replay = ctx.registered.find((tool) => tool.name === 'eu4_replay')
-    const value = await replay.execute({ op: 'qualify', commit: '0'.repeat(40) },
-      { agent: { session: { header: { cwd: workspace } } } })
+    const value = await replay.execute(request, exec)
     assert.equal(value.status, 'refused')
     assert.equal(value.outcome.qualified, false)
     assert.match(value.reason, /qualification policy is unconfigured/)
@@ -295,7 +300,7 @@ Path("ready").touch()
 time.sleep(5)
 `)
     const ctx = fakeContext()
-    apply(ctx, { infra, python: resolvePython('python3') })
+    apply(ctx, { infra, nativeWorkspace: workspace, python: resolvePython('python3') })
     const replay = ctx.registered.find((tool) => tool.name === 'eu4_replay')
     const result = replay.execute({ op: 'qualify', commit: '0'.repeat(40) },
       { agent: { session: { header: { cwd: workspace } } }, signal: controller.signal })
