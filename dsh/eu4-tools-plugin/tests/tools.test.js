@@ -5,6 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { apply, definitions, name, inject, TOOL_NAMES } from '../lib/index.js'
 import { buildArgs, resolvePython, runTool, sanitizedEnv } from '../lib/bridge.js'
@@ -267,5 +268,46 @@ test('qualification launches the trusted Python core for the session workspace',
     assert.match(value.reason, /qualification policy is unconfigured/)
   } finally {
     fs.rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test('qualification cancellation waits for the Python owner to finish cleanup', { timeout: 10000 }, async () => {
+  const infra = fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-qualification-stop-'))
+  const workspace = path.join(infra, 'candidate')
+  const controller = new AbortController()
+  try {
+    fs.mkdirSync(workspace)
+    const module = path.join(infra, 'automation')
+    fs.mkdirSync(module)
+    fs.writeFileSync(path.join(module, '__init__.py'), '')
+    fs.writeFileSync(path.join(module, 'agent_tools.py'), `
+from pathlib import Path
+import signal
+import time
+
+def stop(*_):
+    time.sleep(0.1)
+    Path("stopped").touch()
+    raise SystemExit(1)
+
+signal.signal(signal.SIGTERM, stop)
+Path("ready").touch()
+time.sleep(5)
+`)
+    const ctx = fakeContext()
+    apply(ctx, { infra, python: resolvePython('python3') })
+    const replay = ctx.registered.find((tool) => tool.name === 'eu4_replay')
+    const result = replay.execute({ op: 'qualify', commit: '0'.repeat(40) },
+      { agent: { session: { header: { cwd: workspace } } }, signal: controller.signal })
+    for (let i = 0; i < 250 && !fs.existsSync(path.join(infra, 'ready')); i++) {
+      await delay(10)
+    }
+    assert.ok(fs.existsSync(path.join(infra, 'ready')))
+    controller.abort(new Error('operator cancelled'))
+    assert.match((await result).reason, /operator cancelled/)
+    assert.ok(fs.existsSync(path.join(infra, 'stopped')))
+  } finally {
+    controller.abort()
+    fs.rmSync(infra, { recursive: true, force: true })
   }
 })

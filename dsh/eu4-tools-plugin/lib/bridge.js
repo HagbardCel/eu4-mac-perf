@@ -224,6 +224,8 @@ export function parseEnvelope(stdout) {
 
 export function runTool(tool, args, options = {}) {
   return new Promise((resolve, reject) => {
+    const signal = options.signal
+    signal?.throwIfAborted()
     let python
     try {
       python = resolvePython(options.python)
@@ -247,13 +249,33 @@ export function runTool(tool, args, options = {}) {
     child.stdout.on('data', (chunk) => { stdout += chunk })
     child.stderr.on('data', (chunk) => { stderr += chunk })
     const timeout = options.timeoutMs || 900000
-    const timer = setTimeout(() => {
+    let interruption
+    let shutdownLimit
+    const stop = (reason) => {
+      if (interruption !== undefined) return
+      interruption = reason
       child.kill('SIGTERM')
-      reject(new Error(`tool ${tool} exceeded ${timeout}ms`))
-    }, timeout)
-    child.on('error', (error) => { clearTimeout(timer); reject(error) })
-    child.on('close', (code) => {
+      shutdownLimit = setTimeout(() => {
+        child.kill('SIGKILL')
+        cleanup()
+        reject(new Error(`tool ${tool} did not confirm shutdown`, { cause: interruption }))
+      }, 15_000)
+    }
+    const abort = () => stop(signal.reason ?? new Error(`tool ${tool} cancelled`))
+    const timer = setTimeout(() => stop(new Error(`tool ${tool} exceeded ${timeout}ms`)), timeout)
+    const cleanup = () => {
       clearTimeout(timer)
+      clearTimeout(shutdownLimit)
+      signal?.removeEventListener('abort', abort)
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+    child.on('error', (error) => { cleanup(); reject(error) })
+    child.on('close', (code) => {
+      cleanup()
+      if (interruption !== undefined) {
+        reject(interruption)
+        return
+      }
       try {
         const value = parseEnvelope(stdout)
         value.exit_code = code

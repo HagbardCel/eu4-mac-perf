@@ -918,4 +918,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # DSH cancels the outer process group with SIGTERM. The unittest child
+    # owns a separate group so the runner can stop it on a standalone timeout.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     raise SystemExit(main())

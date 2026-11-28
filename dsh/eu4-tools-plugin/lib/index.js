@@ -279,6 +279,7 @@ export function apply(ctx, config = {}) {
       cwd,
       env: config.env,
       timeoutMs: config.timeoutMs,
+      signal: exec?.signal,
     })
   })
   let registered = 0

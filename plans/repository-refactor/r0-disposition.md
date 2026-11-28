@@ -148,9 +148,14 @@ Seatbelt policy survived termination of the original process group. The probe
 cleaned up the child. Denying Seatbelt `process-info*` left detachment available.
 Denying `process-fork` prevented an ordinary shell from running two external
 commands. The existing R3 worker also uses process-group shutdown when tools
-can fork. No tested small extension provides the required containment for
-ordinary scientific tooling. R4 requires architectural review of an OS-backed
-containment mechanism before native-session infrastructure or cutover proceeds.
+can fork. The operator accepted the deliberate-escape exception in the
+[R4 gate](approved-plan.md#r4--replace-campaign-driven-execution-with-native-time-bounded-sessions).
+Ordinary tool shutdown remains required. A separate read-only probe opened
+the dedicated and interactive DSH credential files under the pinned Seatbelt
+policy. The policy also allowed opening the signing key named by the retained
+R3 deployment. The probe closed the descriptors without reading any credential
+bytes. Native cutover requires credential isolation in addition to the
+approved process boundary.
 
 ### R3 enabling-code removal candidates
 

@@ -513,6 +513,12 @@ class WorktreeExecutionLockTests(unittest.TestCase):
                 slow.wait(timeout=10)
 
     def test_interrupt_stops_the_child_before_releasing_the_lock(self):
+        self._assert_signal_stops_the_child(signal.SIGINT)
+
+    def test_termination_stops_the_child_before_releasing_the_lock(self):
+        self._assert_signal_stops_the_child(signal.SIGTERM)
+
+    def _assert_signal_stops_the_child(self, signum):
         ready = self.root / "interrupt.ready"
         never = self.root / "interrupt.never"
         self._module(self.worktree, "runner_gated", GATED_MODULE)
@@ -527,13 +533,13 @@ class WorktreeExecutionLockTests(unittest.TestCase):
             while not ready.exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
             self.assertTrue(ready.exists(), "the first run never started")
-            slow.send_signal(signal.SIGINT)
+            slow.send_signal(signum)
             slow.wait(timeout=15)
             deadline = time.monotonic() + 15
             while test_runner._alive(child_pid) and time.monotonic() < deadline:
                 time.sleep(0.02)
             self.assertFalse(test_runner._alive(child_pid),
-                             "Ctrl-C released the lock with the child alive")
+                             f"{signum.name} released the lock with the child alive")
             third = self._spawn("runner_pass", self.worktree)
             code, value, stderr = self._collect(third, timeout=60)
             self.assertEqual(code, 0, (code, value, stderr))

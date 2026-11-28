@@ -87,7 +87,8 @@ def run(command, *, writable: Path, readable=(), tools=(), timeout: float = 60,
     campaign_guard.require_active_from_env()
     expires = time.monotonic() + timeout
     def interrupted(_number, _frame):
-        raise InterruptedError("qualification worker was cancelled")
+        # Cancellation must unwind past case-level execution-error handlers.
+        raise KeyboardInterrupt("qualification worker was cancelled")
 
     with subprocess.Popen(
         ["/usr/bin/sandbox-exec", "-p", "\n".join(profile), *command],
