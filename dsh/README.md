@@ -1,15 +1,10 @@
 # DSH native-goal infrastructure
 
-A second, independent agentic migration path for EU4 OpenGL to Metal, built on
-DeepSeek Harness's own `/goal` mechanism. It reuses the existing EU4
-reconstruction skills, checkers, manifests and evidence standards; it does not
-replace or drive the OpenCode runner.
-
-Status: phases 0-7 implemented. Native multi-round continuation and
-completion through a fresh checker pass are proven in a supervised Web session;
-a live reviewer rejection/remediation loop is still outstanding. See
-[PROGRESS.md](PROGRESS.md) for the per-phase record and
-[docs/dsh-native-goal.md](../docs/dsh-native-goal.md) for the architecture.
+Use [bounded native reconstruction](#bounded-native-reconstruction) for
+general-purpose autonomous OpenGL and Metal work. DeepSeek Harness owns
+`/goal` and continuation. The repository owns Git checkpointing, evidence and
+independent qualification. Governed campaign consumers retain the commands
+documented below. [Campaign history](PROGRESS.md)
 
 ## Profile
 
@@ -34,7 +29,7 @@ Two deliberate deviations from the shipped web profile:
 ./dsh/scripts/smoke-boot.sh         # boot a session and prove the plugin mounted
 ./dsh/scripts/skill-catalog.sh      # prove the agent's catalog has the skill
 ./dsh/scripts/run.sh                # boot the profile on a free port
-./dsh/scripts/run.sh --workspace <dir>  # root new sessions in a Git worktree
+./dsh/scripts/run.sh --workspace <dir> --campaign-state <path>  # bounded offline reconstruction
 ./dsh/scripts/smoke-goal.sh [sidecar]  # print the exact /goal objective
 EU4_CAMPAIGN_STATE=<path> ./dsh/scripts/run-campaign.sh <sidecar>  # one-turn campaign (state required)
 ./dsh/scripts/run.sh --campaign <sidecar> --campaign-state <path>  # native multi-round campaign with an external safety state
@@ -129,7 +124,6 @@ so the new-session flow selects it without an operator pick.
 
 ### Bounded native reconstruction
 
-The bounded native mode is opt-in while the R4 deployment is under review.
 From a clean trusted checkout, provision the profile links, supply the
 independent qualification deployment with its protected `qualified_ref`,
 and start with an unused state path:
@@ -142,7 +136,8 @@ Use `--minutes <n>` to shorten the 120-minute window. The deadline starts when
 the launcher sets the existing guard state immediately before boot. Open a
 fresh Web session and start a native `/goal` for the workstream. The same
 running host retains the deadline when the browser reconnects. Use Web Cancel
-to stop the native session. Expiry likewise cancels the admitted agent and
+during an active round or `/goal pause` between rounds to stop the window.
+An in-progress checkpoint may finish. Expiry cancels the admitted agent and
 closes tool and turn admission. A restart with an
 existing state path is refused pending worker and Git recovery. After confirming
 shutdown, use the existing `campaign_guard deactivate --state <protected-state>`
@@ -157,8 +152,10 @@ window, and use the current checkout for governed work after that transition.
 The checkout, its Git metadata, the deployed policy, result root and evidence
 must be outside the workspace and DSH's writable temporary roots. A checkout
 under `/tmp` is useful for tests but cannot serve as the trusted deployment.
-Keep the governed entry point for recovery and review until the native
-acceptance gate has passed.
+Maintained launch commands refuse live EU4 in an offline window. The standard
+DSH shell fence protects writes and does not mediate direct execution of
+arbitrary installed binaries. The launch and GPU leases serialize cooperating
+processes. Use the standalone qualifier for independent checks outside DSH.
 
 ## Provider and credentials
 

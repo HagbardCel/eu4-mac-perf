@@ -117,6 +117,11 @@ export function nativeSession(ctx, config) {
     return () => clearTimeout(timer)
   })
   ctx.on('session/flush', flush)
+  ctx.on('goal/changed', ({ agent, change }) => {
+    if (owns(agent) && change.operation === 'pause' && ctx.agents.currentInitiator() !== agent) {
+      stop(true)?.catch(error => ctx.logger.error(error))
+    }
+  })
   ctx.on('eu4/worker-unsettled', session => {
     if (session !== owner?.session) return
     failure = new Error('native tool worker did not confirm shutdown')

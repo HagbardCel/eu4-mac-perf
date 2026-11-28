@@ -42,7 +42,7 @@ export DSH_HOME
 CAMPAIGN=''
 WORKSPACE=''
 CAMPAIGN_STATE=''
-MINUTES=120
+MINUTES=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --campaign)
@@ -101,6 +101,10 @@ done
 
 if [ -n "$CAMPAIGN" ] && [ -n "$WORKSPACE" ]; then
   echo "run: use --campaign or --workspace, not both" >&2
+  exit 2
+fi
+if [ -n "$MINUTES" ] && { [ -z "$WORKSPACE" ] || [ -z "$CAMPAIGN_STATE" ]; }; then
+  echo "run: --minutes requires a bounded --workspace session with --campaign-state" >&2
   exit 2
 fi
 # A campaign carries an operator deadline and a safety mode. Without a state
@@ -367,7 +371,7 @@ from pathlib import Path
 sys.path.insert(0, sys.argv.pop(1))
 from automation.dsh_profile import exec_native
 exec_native(Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3]), sys.argv[4:])
-' "$INFRA" "$WORKSPACE" "$CAMPAIGN_STATE" "$MINUTES" dsh \
+' "$INFRA" "$WORKSPACE" "$CAMPAIGN_STATE" "${MINUTES:-120}" dsh \
       --profile eu4-web --patch "$OFFLINE_PATCH" "$@" $PORT_ARGS
   fi
   exec dsh --profile eu4-web --patch "$OFFLINE_PATCH" "$@" $PORT_ARGS
