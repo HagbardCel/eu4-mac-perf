@@ -189,7 +189,7 @@ def campaign_lock(path: Path):
         handle.close()
         raise RuntimeError(f"campaign lock held: {path}") from None
     try:
-        yield
+        yield handle
     finally:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()

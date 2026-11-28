@@ -1,14 +1,29 @@
 # Offline reconstruction overlay for the eu4-web profile.
 #
 # A native DSH /goal reconstruction experiment has no trusted campaign checker,
-# so the eu4-goal plugin's campaign binding, completion guard and finalize tool
-# do not apply. Disable only that plugin; the native goal service,
-# goal-round-driver, tool/terminal/filesystem/search plugins, the configured
-# DeepSeek provider/model and the reconstruction skill all remain in place.
+# so the campaign binding and finalize tool do not apply. The bounded launcher
+# selects the native checkpoint hooks and closes independent Web write routes.
 #
 # Apply after the profile layer:
 #   dsh --profile eu4-web --patch dsh/profile/offline-reconstruction.patch.yml
 #
 # Do not uninstall or globally disable @eu4/dsh-goal: campaign mode still uses it.
 - id: eu4-goal
-  disabled: true
+  disabled: !!js Boolean(!process.env.EU4_NATIVE_WORKSPACE)
+  config:
+    native: !!js >-
+      process.env.EU4_NATIVE_WORKSPACE ? {
+        workspace: process.env.EU4_NATIVE_WORKSPACE,
+        branch: process.env.EU4_NATIVE_BRANCH,
+        deadline: process.env.EU4_NATIVE_DEADLINE
+      } : undefined
+- id: terminal-controller
+  disabled: !!js Boolean(process.env.EU4_NATIVE_WORKSPACE)
+- id: workspace-files
+  disabled: !!js Boolean(process.env.EU4_NATIVE_WORKSPACE)
+- id: schedule
+  disabled: !!js Boolean(process.env.EU4_NATIVE_WORKSPACE)
+- id: ui-deliverables
+  disabled: !!js Boolean(process.env.EU4_NATIVE_WORKSPACE)
+- id: ui-sidebar-terminal
+  disabled: !!js Boolean(process.env.EU4_NATIVE_WORKSPACE)

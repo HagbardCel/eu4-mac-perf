@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { nativeSession } from './native.js'
 
 import {
   completionDenialReason,
@@ -28,7 +29,7 @@ import {
 export const name = 'eu4-goal'
 
 /** Services this plugin needs before apply() runs. */
-export const inject = ['tools', 'goals', 'agents', 'systemPrompt']
+export const inject = ['tools', 'goals', 'agents', 'systemPrompt', 'sessions']
 
 const BRIDGE_TIMEOUT_MS = 15 * 60 * 1000
 
@@ -235,6 +236,7 @@ export function apply(ctx, config = {}) {
   const sidecar = config.sidecar || ''
   const infra = resolveInfra(config)
   const python = config.python || path.join(infra, '.venv', 'bin', 'python3')
+  if (config.native) return nativeSession(ctx, { ...config.native, infra, python })
   const bridge = config.bridge || runBridge
   const bindings = new Map()
   let registeredTools = 0

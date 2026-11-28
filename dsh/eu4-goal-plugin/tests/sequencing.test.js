@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { execFileSync } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { apply, resolveInfra } from '../lib/index.js'
 
@@ -399,5 +401,86 @@ test('a reconnect does not adopt another session binding in a shared root', asyn
     assert.equal(plugin.ctx._state.completed.length, 0)
   } finally {
     fs.rmSync(runRoot, { recursive: true, force: true })
+  }
+})
+
+test('native admission waits for one real checkpoint and rejects writes after a failure', async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-native-turn-'))
+  const repo = path.join(scratch, 'trusted')
+  const workspace = path.join(scratch, 'workspace')
+  const git = (cwd, ...args) => execFileSync('/usr/bin/git', ['-C', cwd, ...args], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim()
+  let unmount
+  try {
+    fs.mkdirSync(repo)
+    fs.symlinkSync(path.join(INFRA, 'automation'), path.join(repo, 'automation'), 'dir')
+    git(repo, 'init', '-q')
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@test',
+        'commit', '--allow-empty', '-qm', 'start')
+    const baseline = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'worktree', 'add', '-qb', 'candidate', workspace)
+    fs.mkdirSync(path.join(workspace, 'docs', 'renderer'), { recursive: true })
+    const record = path.join(workspace, 'docs', 'renderer', 'finding.md')
+    fs.writeFileSync(record, 'bounded finding')
+    const handlers = new Map()
+    const { ctx } = harness([])
+    ctx.get = () => undefined
+    ctx.on = (name, handler) => handlers.set(name, handler)
+    ctx.effect = (fn) => { const dispose = fn(); if (!unmount) unmount = dispose }
+    ctx.sessions = { flush: (session) => handlers.get('session/flush')(session) }
+    const session = { id: 'native-fixture', header: { cwd: workspace }, snapshotEvents: () => [] }
+    const agent = { session }
+    apply(ctx, { infra: repo, python: process.env.EU4_DSH_PYTHON || '/usr/bin/python3',
+      native: { workspace, branch: 'refs/heads/candidate', deadline: Date.now() / 1000 + 30 } })
+    const enter = async () => ({ kind: 'enter' })
+    const admit = handlers.get('agent/pre-step')
+    const end = (turn) => handlers.get('session/event')(session, { type: 'turn/end',
+      data: { turn, reason: { kind: 'stop' } } })
+    assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
+    assert.match(ctx._state.guards.at(-1)({ agent, name: 'bash', arguments: { run_in_background: true } }), /foreground/)
+    assert.equal(ctx._state.guards.at(-1)({ agent, name: 'eu4_replay', arguments: { op: 'qualify' } }), undefined)
+    end(1)
+    await Promise.all([ctx.sessions.flush(session), ctx.sessions.flush(session)])
+    const checkpoint = git(workspace, 'rev-parse', 'HEAD')
+    assert.notEqual(checkpoint, baseline)
+    assert.equal(git(workspace, 'rev-list', '--count', `${baseline}..HEAD`), '1')
+    assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'enter')
+    fs.writeFileSync(path.join(workspace, 'excluded.bin'), 'refuse')
+    end(2)
+    await assert.rejects(ctx.sessions.flush(session), /outside allowlist/)
+    assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'reject')
+    assert.equal(git(workspace, 'rev-parse', 'HEAD'), checkpoint)
+  } finally {
+    unmount?.()
+    fs.rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('persisted expiry rejects old windows and cancels and closes admission at the deadline', async () => {
+  const handlers = new Map()
+  const { ctx } = harness([])
+  let cancelled = 0
+  let unmount
+  ctx.get = () => undefined
+  ctx.on = (name, handler) => handlers.set(name, handler)
+  ctx.effect = (fn) => { const dispose = fn(); if (!unmount) unmount = dispose }
+  ctx.goals.disarm = () => {}
+  const session = { header: { cwd: '/test-worktree' }, snapshotEvents: () => [] }
+  const agent = { session, status: 'running', cancel: () => { cancelled++ } }
+  const native = { workspace: '/test-worktree', branch: 'refs/heads/candidate',
+    deadline: Date.now() / 1000 + 0.07 }
+  try {
+    apply(ctx, { native })
+    const admit = handlers.get('agent/pre-step')
+    const enter = async () => ({ kind: 'enter' })
+    assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
+    assert.equal((await admit({ agent: { session: { ...session } }, turn: 1 }, enter)).kind, 'reject')
+    await delay(90)
+    assert.equal(cancelled, 1)
+    assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'reject')
+    assert.throws(() => apply(ctx, { native }), /unexpired/)
+  } finally {
+    unmount?.()
   }
 })

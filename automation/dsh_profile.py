@@ -95,3 +95,69 @@ def verify_local_plugin(plugin_id: str, spec: dict, profile_dir: Path | str,
             f"relink with dsh plugin --profile <profile> add link:{expected_root}"
         )
     return problems
+
+
+def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[str]) -> None:
+    """Lease the linked worktree for one native DSH host process."""
+    import math
+    import tempfile
+
+    from automation import campaign_guard, gfx_revision, state
+
+    repo = gfx_revision.ROOT
+    workspace = workspace.resolve(strict=True)
+    state_path = state_path.resolve()
+    common = state.git_common_dir(repo)
+    if not math.isfinite(minutes) or not 0 < minutes <= 120:
+        raise ProfileError("deadline", "minutes must be positive and at most 120")
+    # Seatbelt's standard temp write grants also apply outside the worktree.
+    temp_roots = Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()
+
+    def protect(path: Path) -> Path:
+        path = state.outside_workspace(path, workspace)
+        if any(path.is_relative_to(root) for root in temp_roots):
+            raise ProfileError("unprotected_path", str(path))
+        return path
+
+    home = protect(Path(os.environ["DSH_HOME"]))
+    for path in (repo, common, state_path, Path(os.environ[gfx_revision.POLICY])):
+        protect(path)
+    pins = json.loads((repo / "dsh/runtime.json").read_text())["required_plugins"]
+    for plugin in ("eu4-goal", "eu4-tools"):
+        problems = verify_local_plugin(plugin, pins[plugin], home / "profiles/eu4-web", repo)
+        if problems:
+            raise ProfileError("profile", "; ".join(problems))
+    if os.environ.get("DSH_PERMISSION_MODE", "workspace-write") != "workspace-write":
+        raise ProfileError("permissions", "native reconstruction requires workspace-write")
+    if not os.environ.get("OPENCODE_GO_API_KEY"):
+        raise ProfileError("provider", "export the dedicated provider key in the launch environment")
+    with state.campaign_lock(common / "eu4-native.lock") as lease:
+        head = state.trusted_git(workspace, "rev-parse", "HEAD").strip()
+        branch = state.trusted_git(workspace, "symbolic-ref", "HEAD").strip()
+        policy, _digest = gfx_revision._policy(workspace, head)
+        protect(Path(policy["run_root"]))
+        for root in policy.get("evidence_roots", []):
+            protect(Path(root if isinstance(root, str) else root["path"]))
+        for evidence in policy.get("evidence", {}).values():
+            for name in ("path", "package", "expected"):
+                if name in evidence:
+                    protect(Path(evidence[name]))
+        qualified = state.trusted_git(repo, "rev-parse", "--verify", policy["qualified_ref"]).strip()
+        state.trusted_git(repo, "merge-base", "--is-ancestor", qualified, head)
+        guard = campaign_guard.Guard(state_path)
+        # Host restart requires worker recovery before the workspace is re-admitted.
+        if state_path.exists():
+            raise ProfileError("recovery_required", "existing native window cannot be restarted automatically")
+        record = guard.init(worktree=str(workspace), deadline_seconds=minutes * 60)
+        os.environ.update(EU4_NATIVE_WORKSPACE=str(workspace), EU4_NATIVE_BRANCH=branch,
+                          EU4_NATIVE_DEADLINE=str(record["deadline_epoch"]),
+                          EU4_CAMPAIGN_STATE=str(state_path), EU4_TEST_PROFILE="offline",
+                          EU4_OFFLINE_ONLY="1")
+        print(f"Native reconstruction at {head}, qualified baseline {qualified}; "
+              f"deadline {record['deadline_epoch']}", flush=True)
+        os.set_inheritable(lease.fileno(), True)
+        try:
+            os.execvp(argv[0], argv)
+        except OSError:
+            guard.deactivate()
+            raise

@@ -127,6 +127,34 @@ smoke-test session) and confirm the session's working directory is the worktree
 printed by the launcher. The workspace registry's default is already that path,
 so the new-session flow selects it without an operator pick.
 
+### Bounded native reconstruction
+
+The bounded native mode is opt-in while the R4 deployment is under review.
+From a clean trusted checkout, provision the profile links, supply the
+independent qualification deployment with its protected `qualified_ref`,
+and start with an unused state path:
+
+```sh
+./dsh/scripts/run.sh --workspace <linked-worktree> --campaign-state <protected-state>
+```
+
+Use `--minutes <n>` to shorten the 120-minute window. The deadline starts when
+the launcher sets the existing guard state immediately before boot. Open a
+fresh Web session and start a native `/goal` for the workstream. The same
+running host retains the deadline when the browser reconnects. Expiry cancels
+the admitted agent and closes both tool and turn admission. A restart with an
+existing state path is refused pending worker and Git recovery. After confirming
+shutdown, use the existing `campaign_guard deactivate --state <protected-state>`
+operation to release the host marker. Checkpoints
+capture renderer source, tests and canonical renderer knowledge. The dedicated
+mode uses confined foreground tools and the trusted R3 qualifier.
+
+The checkout, its Git metadata, the deployed policy, result root and evidence
+must be outside the workspace and DSH's writable temporary roots. A checkout
+under `/tmp` is useful for tests but cannot serve as the trusted deployment.
+Keep the governed entry point for recovery and review until the native
+acceptance gate has passed.
+
 ## Provider and credentials
 
 The profile uses native DSH authentication through
@@ -145,8 +173,9 @@ sessions. R3 qualification does not use it.
 The pinned subprocess provider scrubs inherited provider variables for ordinary
 child invocations. An unconfined same-user process on macOS can inspect the
 launch environment. The fenced shell refused the same process-inspection
-probe. The provider-key exception for residual same-user exposure requires an
-operator decision before an autonomous run.
+probe. The approved exception covers deliberate same-user extraction of the
+dedicated provider key only. Repository signing keys and protected science
+assets stay outside that exception.
 
 Override the model without editing tracked config:
 

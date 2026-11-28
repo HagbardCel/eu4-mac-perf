@@ -42,6 +42,7 @@ export DSH_HOME
 CAMPAIGN=''
 WORKSPACE=''
 CAMPAIGN_STATE=''
+MINUTES=120
 while [ $# -gt 0 ]; do
   case "$1" in
     --campaign)
@@ -79,6 +80,10 @@ while [ $# -gt 0 ]; do
     --campaign-state=*)
       CAMPAIGN_STATE=${1#--campaign-state=}
       shift
+      ;;
+    --minutes)
+      MINUTES=${2:?--minutes needs a duration}
+      shift 2
       ;;
     --campaign-mode)
       CAMPAIGN_MODE=${2:?--campaign-mode needs a value}
@@ -166,7 +171,7 @@ export EU4_DSH_PYTHON
 # the model.  There is no replay or validation quota: the mode decides whether a
 # live EU4 launch is compatible with the active campaign.
 : "${CAMPAIGN_MODE:=autonomous_reconstruction}"
-if [ -n "$CAMPAIGN_STATE" ]; then
+if [ -n "$CAMPAIGN_STATE" ] && [ -z "$WORKSPACE" ]; then
   EU4_CAMPAIGN_STATE=$(CDPATH= cd -- "$(dirname -- "$CAMPAIGN_STATE")" 2>/dev/null && pwd)/$(basename -- "$CAMPAIGN_STATE") || EU4_CAMPAIGN_STATE=$CAMPAIGN_STATE
   export EU4_CAMPAIGN_STATE
   # The operator's unattended allowance is declared once in the sidecar; the
@@ -347,6 +352,16 @@ INFO
   # The workspace mode always carries the offline overlay; an extra --patch is
   # applied after it, so an operator overlay can still override individual rows.
   # shellcheck disable=SC2086  # PORT_ARGS is a deliberate two-word flag pair
+  if [ -n "$CAMPAIGN_STATE" ] && [ "$launcher_only" -eq 0 ]; then
+    exec "$EU4_DSH_PYTHON" -I -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop(1))
+from automation.dsh_profile import exec_native
+exec_native(Path(sys.argv[1]), Path(sys.argv[2]), float(sys.argv[3]), sys.argv[4:])
+' "$INFRA" "$WORKSPACE" "$CAMPAIGN_STATE" "$MINUTES" dsh \
+      --profile eu4-web --patch "$OFFLINE_PATCH" "$@" $PORT_ARGS
+  fi
   exec dsh --profile eu4-web --patch "$OFFLINE_PATCH" "$@" $PORT_ARGS
 fi
 
