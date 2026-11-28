@@ -9,7 +9,7 @@ export const name = 'eu4-tools'
 export const inject = ['tools']
 
 function textContent(value) {
-  const indent = value?.result?.schema === 'eu4-revision-qualification/v1' ? 0 : 2
+  const indent = ['eu4-revision-qualification/v1', 'eu4-revision-qualification/v2'].includes(value?.result?.schema) ? 0 : 2
   return [{ type: 'text', text: JSON.stringify(value, null, indent) }]
 }
 
@@ -272,6 +272,9 @@ export function apply(ctx, config = {}) {
       if (!config.infra || !workspace || !args.commit) {
         return Promise.reject(new Error('qualification needs a configured trusted checkout, session workspace, and commit'))
       }
+      if (workspace !== config.nativeWorkspace) {
+        return Promise.reject(new Error('DSH qualification requires a bounded native workspace'))
+      }
       args = { op: args.op, commit: args.commit, workspace, case: args.case, full: args.full }
     }
     return runTool(toolName, args, {
@@ -279,6 +282,8 @@ export function apply(ctx, config = {}) {
       cwd,
       env: config.env,
       timeoutMs: config.timeoutMs,
+      signal: exec?.signal,
+      onUnsettled: () => ctx.emit('eu4/worker-unsettled', exec?.agent?.session),
     })
   })
   let registered = 0

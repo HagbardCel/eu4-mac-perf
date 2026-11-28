@@ -27,7 +27,7 @@ The request and response shapes below were generated against the installed binar
 
 ```sh
 OPENCODE_PASSWORD=local-secret opencode serve --hostname 127.0.0.1 --port 4096
-OPENCODE_PASSWORD=local-secret python3 -m automation.handoff_cli run-opencode <workflow.json> <campaign.json>
+OPENCODE_PASSWORD=local-secret python3 -m automation.cli run <campaign.json>
 ```
 
 The adapter sends `Authorization: Basic opencode:<password>` only when `OPENCODE_PASSWORD` is set; with no password it sends no header and a `401` pauses as `runtime_unavailable`. Keep the server on loopback: the server, and any shell an agent runs through it, can read that environment variable.
@@ -76,13 +76,11 @@ The shared checker requires a detached worktree at the pinned commit, pinned `re
 
 - Promote grounded evidence: `python3 -m automation.promote_evidence` (writes `analysis/qualification/v0/`; golden only—no workspace candidate under the oracle tree).
 - Smoke campaign: `campaigns/eu4-a01-trusted-validation/` — checker reads the **workspace** candidate at `analysis/qualification/v0/primitive-lookup.candidate.json`; oracle/manifest stay trusted and re-hashed.
-- Outer loop CLI:
-  - `python3 -m automation.handoff_cli run-scripted <workflow.json>` — deterministic two-defect A→B path for **portable tests** (synthetic fixture oracle under the workflow dir; not independent agent review).
-  - `python3 -m automation.handoff_cli run-opencode <workflow.json> <campaign.json>` — real OpenCode implementer **and** reviewer sessions. No synthetic reviewer fallback. Authenticates with `OPENCODE_PASSWORD` when set.
-- Reviewer campaign: `campaigns/eu4-a02-reviewer/` — report path is `EU4_REVIEW_REPORT_PATH` **outside** the candidate worktree; accept returns `pass` when the review operation finished (any outcome). Controller consumes `qualified|rejected|unresolved`.
+- The historical A0 handoff controller and its scripted two-defect run are reproducible at `62987738`.
+- Reviewer campaign: `campaigns/eu4-a02-reviewer/` — report path is `EU4_REVIEW_REPORT_PATH` **outside** the candidate worktree; accept returns `pass` when the review operation finished (any outcome).
 - Promotion is append-only and content-addressed: version directory is published before the tip manifest replace; already-applied finding digests prevent duplicate promote after crash; `CURRENT` is a convenience mirror of the tip manifest.
 - Candidate snapshots are full baseline trees (`read-tree` pin + allowlisted overlay) parented on `pin_commit`.
-- Qualification receipt: `(candidate_commit, oracle_digest, checker_digest, review_digest)`. Remediation campaigns seed from the rejected snapshot and pin a version-specific oracle manifest path before the first agent turn.
+- Qualification receipt: `(candidate_commit, oracle_digest, checker_digest, review_digest)`.
 - Identity fields stay distinct: `repo_baseline_commit` vs `eu4_executable_sha256`.
 - Portable unittest fixtures live under `tests/fixtures/qualification/`; they must not mutate tracked tip oracle files.
 

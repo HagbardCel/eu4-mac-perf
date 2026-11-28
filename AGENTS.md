@@ -49,21 +49,17 @@ ownership and the order of reconstruction, qualification and migration.
   Keep original shader and texture payloads under `.local`. Track hashes,
   lengths, and provenance.
 
-## Supported runtime and permanent direction
+## Supported runtime
 
-For cohesive reconstruction or migration of EU4 renderer functionality, use
-the supported OpenCode campaign runtime through `python3 -m automation.cli`
-and the relevant skill and independent checker. Load
-`opengl-metal-reconstruction` when replacing OpenGL calls. Interactive work
-covers contracts, review, evidence and tooling.
+Use a [bounded native DSH session](dsh/README.md#bounded-native-reconstruction)
+for general-purpose autonomous renderer reconstruction. Run native `/goal`
+in the assigned linked worktree and load `opengl-metal-reconstruction`.
+The default window is two hours. DSH continues after Git checkpoints changed
+rounds. Independently qualify completed candidate revisions when the evidence
+and scope warrant it.
 
-When an operator starts a native DSH `/goal` reconstruction experiment, work
-in its authorized worktree through DSH. DSH owns its orchestration. The permanent
-target is native DSH continuation with repository-owned scientific methodology
-and minimal safety enforcement. Its default autonomous session lasts two hours.
-The target requires recoverable continuation and Git checkpoints after changed
-rounds and before continuation. R4 owns these lifecycle guarantees. See [runtime contracts](automation/README.md) and
-[the approved refactoring plan](plans/repository-refactor/approved-plan.md).
+The [governed campaign commands](automation/README.md) serve their existing
+campaign consumers and operator-controlled captures.
 
 ## Verification workflow
 
@@ -83,9 +79,9 @@ Use [test_runner](automation/test_runner.py). It records complete logs under
    --candidate <id|record>`.
 5. Use `test_runner status --id <id>` for progress and results.
 
-Keep `test_runner.py` unchanged and avoid test caching. A valid build may be
-reused after a byte-identical rollback. Resolve the diagnostic interpreter
-with `python3.14 -m automation.python_runtime resolve`. Fix
+Keep `test_runner.py` fixed during scientific candidate work and avoid test
+caching. A valid build may be reused after a byte-identical rollback. Resolve
+the diagnostic interpreter with `python3.14 -m automation.python_runtime resolve`. Fix
 `EU4_DSH_PYTHON` if a native tool reports an interpreter or NumPy mismatch.
 
 ## Capture and debugging

@@ -16,7 +16,6 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from automation import gfx_ed25519
 from automation.gfx_artifacts import sha256_file as digest_file
 from automation.state import atomic_write
 from automation.verification_manifest import (
@@ -26,7 +25,7 @@ from automation.verification_manifest import (
 )
 
 SCHEMA = "eu4-dsh-qualification/v1"
-REVISION_SCHEMA = "eu4-revision-qualification/v1"
+REVISION_SCHEMA = "eu4-revision-qualification/v2"
 
 
 def tree_digest(root: Path) -> tuple[str, list[dict]]:
@@ -92,13 +91,11 @@ def write_identity(run_root: Path, value: dict) -> Path:
     return path
 
 
-def write_receipt(run_root: Path, receipt: dict, *, seed: bytes | None = None) -> tuple[Path, dict]:
+def write_receipt(run_root: Path, receipt: dict) -> tuple[Path, dict]:
     """Seal and store the one qualification record."""
     body = dict(receipt)
     body.pop("receipt_digest", None)
     body.pop("signature", None)
-    if seed is not None:
-        body["signature"] = gfx_ed25519.sign(seed, canonical_json(body).encode()).hex()
     body["receipt_digest"] = digest_text(canonical_json(body))
     target = paths(run_root).qualification
     atomic_write(target, canonical_json(body))
@@ -123,18 +120,6 @@ def worker_outputs(directory: Path, allowed, *, required=(), base: Path | None =
     return list(records.values())
 
 
-def authentic_receipt(receipt: dict, public_key: bytes) -> bool:
-    if verify_receipt_digest(receipt):
-        return False
-    try:
-        signature = bytes.fromhex(receipt["signature"])
-    except (KeyError, TypeError, ValueError):
-        return False
-    body = {key: value for key, value in receipt.items()
-            if key not in ("receipt_digest", "signature")}
-    return gfx_ed25519.verify(public_key, canonical_json(body).encode(), signature)
-
-
 def _artifact(root: Path, name: str) -> dict:
     relative = Path(name)
     if not relative.parts or relative.is_absolute() or ".." in relative.parts:
@@ -150,19 +135,19 @@ def artifact_records(root: Path, names) -> list[dict]:
     return [_artifact(root, name) for name in sorted(set(names))]
 
 
-def _verified_receipt(path: Path, public_key: bytes) -> dict:
+def _verified_receipt(path: Path) -> dict:
     _artifact(path.parent, path.name)
     receipt = read_json(path)
     if (not isinstance(receipt, dict) or receipt.get("schema") != REVISION_SCHEMA
-            or not authentic_receipt(receipt, public_key)):
-        raise ValueError(f"invalid signed qualification receipt: {path}")
+            or verify_receipt_digest(receipt)):
+        raise ValueError(f"invalid protected qualification receipt: {path}")
     return receipt
 
 
-def applicable_execution(receipt_path: Path, binding: dict, public_key: bytes) -> dict | None:
+def applicable_execution(receipt_path: Path, binding: dict) -> dict | None:
     """Verify a protected receipt and its outputs without relabeling it."""
     try:
-        previous = _verified_receipt(receipt_path, public_key)
+        previous = _verified_receipt(receipt_path)
         if (previous.get("execution") == "completed"
                 and previous.get("outputs")
                 and all(previous.get(key) == value for key, value in binding.items())
@@ -216,13 +201,13 @@ def policy_decision(contract: dict, rows: list[dict], *, focused: bool) -> dict:
     ]}
 
 
-def verify_revision(path: Path, public_key: bytes, *, revision: str, policy_sha256: str,
+def verify_revision(path: Path, *, revision: str, policy_sha256: str,
                     contract_path: Path, run_root: Path) -> dict:
     """Verify a mandatory decision, every case binding, and the exact artifact bytes."""
     path = Path(path).absolute()
     run_root = Path(run_root).resolve(strict=True)
     _artifact(run_root, path.relative_to(run_root).as_posix())
-    decision = _verified_receipt(path, public_key)
+    decision = _verified_receipt(path)
     contract_bytes = contract_path.read_bytes()
     contract = json.loads(contract_bytes)
     required_cases = list(contract["cases"])
@@ -234,11 +219,11 @@ def verify_revision(path: Path, public_key: bytes, *, revision: str, policy_sha2
     for row in decision["cases"]:
         receipt_path = Path(row["receipt"]).absolute()
         _artifact(run_root, receipt_path.relative_to(run_root).as_posix())
-        receipt = _verified_receipt(receipt_path, public_key)
+        receipt = _verified_receipt(receipt_path)
         if receipt["receipt_digest"] != row["receipt_digest"] or receipt.get("case_id") != row["case_id"]:
             raise ValueError(f"substituted case receipt: {row['case_id']}")
         metadata = {"schema", "nonce", "case_id", "execution_revision", "tree",
-                    "policy_sha256", "validator_revision", "receipt_digest", "signature"}
+                    "policy_sha256", "validator_revision", "receipt_digest"}
         projection = {key: value for key, value in row.items()
                       if key not in {"case_id", "category", "receipt", "receipt_digest",
                                      "requirement_satisfied", "execution_reused", "execution_revision"}}
@@ -250,11 +235,11 @@ def verify_revision(path: Path, public_key: bytes, *, revision: str, policy_sha2
                 or any(receipt.get("reference", {}).get(key) != value
                        for key, value in rule.get("reference", {}).items()
                        if receipt.get("execution") == "completed" and key.endswith("_sha256"))):
-            raise ValueError(f"case decision differs from signed evidence or protected policy: {row['case_id']}")
+            raise ValueError(f"case decision differs from recorded evidence or protected policy: {row['case_id']}")
         if row.get("execution_reused"):
             binding = {key: row[key] for key in ("candidate", "recipe", "environment", "reference",
                                                  "validation_contract", "execution_revision")}
-            if applicable_execution(receipt_path, binding, public_key) is None:
+            if applicable_execution(receipt_path, binding) is None:
                 raise ValueError(f"inapplicable case receipt: {row['case_id']}")
         elif (not receipt_path.is_relative_to(path.parent)
               or receipt.get("nonce") != path.parent.name

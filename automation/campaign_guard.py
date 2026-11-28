@@ -14,10 +14,11 @@ import contextlib
 import fcntl
 import json
 import os
+import pwd
 import time
 from pathlib import Path
 
-from automation import launch_lease
+from automation.launch_lease import DEFAULT_LEASE_DIR
 
 SCHEMA = "eu4-campaign-state/v3"
 REFUSAL_SCHEMA = "eu4-campaign-refusal/v1"
@@ -57,16 +58,13 @@ class CampaignRefusal(RuntimeError):
 
 
 def _marker_path() -> Path:
-    """Host-wide activation marker, beside the host-wide launch lease.
+    """Host-wide activation marker, outside native DSH writable directories.
 
     There is deliberately no environment override: a production shell must not
     be able to repoint the marker and thereby disable an active campaign.
     Tests replace this function in-process.
     """
-    # Fixed host-wide location.  Deliberately independent of every environment
-    # override (including the launch-lease directory) so an active stop cannot
-    # be hidden by changing the environment.
-    return launch_lease.DEFAULT_LEASE_DIR / MARKER_NAME
+    return Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local/state/eu4-mac-perf" / MARKER_NAME
 
 
 def _marker_lock_path() -> Path:
@@ -213,6 +211,9 @@ class Guard:
                 fcntl.flock(marker_lock.fileno(), fcntl.LOCK_UN)
 
     def _activate_locked(self, state: dict, path: Path) -> dict:
+        if (DEFAULT_LEASE_DIR / MARKER_NAME).exists():
+            raise CampaignRefusal("campaign_active",
+                                  "deactivate the old campaign from its original checkout first")
         if path.exists():
             try:
                 existing = json.loads(path.read_text(encoding="utf-8"))
@@ -351,6 +352,11 @@ def _marker_campaign() -> Guard | None:
     which fails closed for the same reason.
     """
     path = _marker_path()
+    legacy = DEFAULT_LEASE_DIR / MARKER_NAME
+    if legacy.exists():
+        if path.exists():
+            return Guard(legacy)
+        path = legacy
     if not path.exists():
         return None
     try:

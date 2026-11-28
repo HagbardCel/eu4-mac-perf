@@ -1,16 +1,31 @@
 ---
 name: opengl-metal-reconstruction
 description: >
-  Use when reconstructing EU4 OpenGL renderer functions for
-  Metal. Verify original instructions, Metal API contracts,
-  semantic mismatches, and boundary tests before implementation.
+  Use for faithful EU4 OpenGL reconstruction and Metal migration or
+  optimization. Verify original instructions, applicable API contracts,
+  observable differences, and boundary tests before implementation.
 ---
 
 # OpenGL-to-Metal reconstruction
 
 A missing `.local/metal-docs` directory does not block this skill.
 
-Before modifying implementation code:
+## Choose and close a reconstruction round
+
+1. Start at [the renderer knowledge index](../../../docs/renderer/README.md).
+   Choose a consequential unresolved divergence and find its original evidence.
+2. State a falsifiable hypothesis and the observation that would disprove it.
+   Use existing offline diagnostics. Extend the canonical implementation when
+   the evidence establishes a semantic correction.
+3. Record what matched, what failed, the strength and scope of the evidence,
+   and the next discriminating question in the relevant function or component.
+4. In a native session, summarize the result at the end of the round so DSH can
+   checkpoint it and continue to the next useful task. Request independent
+   qualification for a meaningful completed checkpoint in a later round.
+   End at the deadline, operator cancellation, a genuine external blocker,
+   or completion of the bounded objective.
+
+Before modifying Metal implementation code:
 
 1. Inspect the original instructions and the callers that show how the values are used.
 2. Search `analysis/metal-api/index.md` and read the contract it names.
@@ -29,7 +44,8 @@ This skill and `analysis/metal-api/` are present only in a checkout whose commit
 
 ## Route routine research through the native tools
 
-Prefer the mounted DSH tools over composing equivalent shell commands:
+Prefer the mounted DSH tools where available. Use the maintained
+`automation.agent_tools` CLI for the same offline diagnostic otherwise:
 
 - original function semantics → `eu4_re_query` (fast indexed symbols,
   relationships, ABI, layouts) or `eu4_research` (sealed instructions, detailed

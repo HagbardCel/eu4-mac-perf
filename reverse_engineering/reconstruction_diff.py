@@ -661,7 +661,7 @@ def validate_reference(reference: dict[str, Any],
 
 
 def qualify_candidate(repo: Path, commit: str, directory: Path, reference_identity: dict, *,
-                      previous: Path | None = None, public_key: bytes | None = None) -> dict:
+                      previous: Path | None = None) -> dict:
     from automation import candidate_snapshot, dsh_receipts, native_build, qualification_sandbox
     from automation.gfx_artifacts import sha256_file
 
@@ -705,8 +705,8 @@ def qualify_candidate(repo: Path, commit: str, directory: Path, reference_identi
             "reverse_engineering/target.json")},
     }
     architecture = platform.machine()
-    if (previous is not None and public_key is not None
-            and (reused := dsh_receipts.applicable_execution(previous, binding, public_key)) is not None):
+    if (previous is not None
+            and (reused := dsh_receipts.applicable_execution(previous, binding)) is not None):
         producer = reused.get("candidate") or {}
         if (producer.get("source_digests") == closure and producer.get("architecture") == architecture
                 and any(item["file"] == "build/function-oracle"

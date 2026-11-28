@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from automation import candidate_snapshot as snapshot
 
@@ -127,6 +128,76 @@ class RoundTripTests(RepoCase):
         entry = [line for line in self.git("ls-tree", "-r", built["candidate"]).splitlines()
                  if line.endswith("\tlink.txt")][0]
         self.assertTrue(entry.startswith("120000"))
+
+
+class CheckpointTests(RepoCase):
+    def test_native_checkpoint_distinguishes_authored_and_generated_build_files(self):
+        workspace = Path(self.tmp.name).resolve() / "candidate"
+        self.git("worktree", "add", "-qb", "candidate", str(workspace))
+        branch = "refs/heads/candidate"
+        subdir = workspace / "renderer" / "gl"
+        subdir.mkdir(parents=True)
+        makefile = subdir / "Makefile"
+        database = subdir / "compile_commands.json"
+
+        def checkpoint():
+            return snapshot.checkpoint(
+                workspace, self.repo, branch, "session:1",
+                allowed=snapshot.NATIVE_SCIENTIFIC_PATHS,
+                excluded=snapshot.NATIVE_EXCLUDED_PATHS,
+            )
+
+        makefile.write_text("# CMAKE generated file: DO NOT EDIT!\n")
+        with self.assertRaisesRegex(snapshot.SnapshotError, "generated: renderer/gl/Makefile"):
+            checkpoint()
+        makefile.write_text("all:\n\t@true\n")
+        database.write_text("[]\n")
+        with self.assertRaisesRegex(snapshot.SnapshotError, "excluded: renderer/gl/compile_commands.json"):
+            checkpoint()
+        self.assertEqual(self.git("rev-parse", branch).strip(), self.baseline)
+        database.unlink()
+        self.assertEqual(self.git("show", f"{checkpoint()}:renderer/gl/Makefile"), "all:\n\t@true\n")
+
+    def test_checkpoint_recovers_only_the_index_after_interrupted_ref_update(self):
+        workspace = Path(self.tmp.name).resolve() / "candidate"
+        self.git("worktree", "add", "-qb", "candidate", str(workspace))
+        branch = "refs/heads/candidate"
+
+        def checkpoint(turn):
+            return snapshot.checkpoint(workspace, self.repo, branch, turn,
+                                       allowed=("*.txt",), forbidden=("private.txt",))
+
+        self.assertEqual(checkpoint("session:1"), self.baseline)
+        (workspace / "mod.txt").write_text("after")
+        (workspace / "gone.txt").unlink()
+        (workspace / "added.txt").write_text("new work")
+        (workspace / "private.txt").write_text("excluded")
+        with self.assertRaisesRegex(snapshot.SnapshotError, "frozen path"):
+            checkpoint("session:2")
+        (workspace / "private.txt").unlink()
+        self.assertEqual(self.git("rev-parse", branch).strip(), self.baseline)
+
+        git = snapshot.trusted_git
+
+        def interrupted(path, *args, **kwargs):
+            if args[:2] == ("read-tree", "--reset"):
+                raise RuntimeError("interrupted after ref update")
+            return git(path, *args, **kwargs)
+
+        with patch.object(snapshot, "trusted_git", side_effect=interrupted):
+            with self.assertRaisesRegex(RuntimeError, "interrupted after ref update"):
+                checkpoint("session:2")
+        head = self.git("rev-parse", branch).strip()
+        self.assertNotEqual(head, self.baseline)
+        (workspace / "mod.txt").write_text("newer edit")
+        with self.assertRaisesRegex(snapshot.SnapshotError, "newer workspace changes"):
+            checkpoint("session:2")
+        self.assertEqual((workspace / "mod.txt").read_text(), "newer edit")
+        (workspace / "mod.txt").write_text("after")
+        self.assertEqual(checkpoint("session:2"), head)
+        self.assertEqual(checkpoint("session:2"), head)
+        self.assertEqual(checkpoint("session:3"), head)
+        self.assertEqual(git(workspace, "status", "--porcelain"), "")
 
 
 class FingerprintTests(RepoCase):

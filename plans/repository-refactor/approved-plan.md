@@ -425,6 +425,27 @@ Freeze the eligible authentic workload and its observation contract in operator-
 
 **Gate R4:** on the pinned runtime, a changed round automatically checkpoints before the next round; an unchanged round does not create unnecessary commits; an interruption/deadline preserves recoverable work and prevents further execution; a failed checkpoint cannot silently continue. Prove that candidate execution cannot alter protected Git recovery state, trusted validation or original evidence. Verify that routine offline execution cannot launch EU4 and controlled live execution remains bounded. Native DSH remains sole continuation owner. A session starts without selecting an event or reference and resumes from retained state. If hook or isolation capabilities are unavailable, report the blocker and retain necessary existing protections until an independently reviewed minimal solution exists.
 
+**macOS containment exception.** Ordinary supported shell, tool and
+scientific worker groups must terminate on native DSH cancellation or expiry.
+Known surviving workspace writers or unresolved quiescence block checkpoint
+completion and further admission. Deliberate escape from the observable
+process range is outside the single-operator offline threat model. Such a
+descendant can retain the original workspace write access after DSH settles.
+Protected metadata and evidence integrity, offline execution and independent
+qualification remain gates. Native DSH provider authentication and billing
+settings are operator responsibilities. Web reconnect preserves the deadline.
+An exceptional runtime restart may fail closed while the operator resolves
+owned workers and recovers the existing Git and workspace state.
+
+**R3 publication amendment.** The independent qualifier publishes new
+revision decisions and artifact digests directly to protected result storage.
+After verification of a passing mandatory decision it advances the configured
+qualified ref with an expected-old update and an ancestry check. Keep historical
+signed records verifiable from their pinned revisions and public keys.
+The R2b registered default-drawable control retains its separate authority
+contract until its active attribution consumer can use protected publication
+or move to pinned historical reproduction.
+
 ### R5 — Test optimization and legacy reduction
 
 **Depends on:** R0 measurements, R1 evidence preservation and relevant replacement gates. Run safe independent cleanup throughout R1–R4; defer removal of still-required campaign runtime until R6 proves the replacement.

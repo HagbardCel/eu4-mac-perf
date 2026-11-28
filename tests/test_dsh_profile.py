@@ -301,11 +301,11 @@ class LauncherEnvironmentTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, True)
         return path, workspace
 
-    def test_workspace_from_unrelated_cwd_pins_trusted_infra(self) -> None:
+    def test_workspace_config_inspection_pins_infra_without_registering(self) -> None:
         workspace = self._editable_worktree()
         unrelated = self.root / "unrelated"
         unrelated.mkdir()
-        ran = self._run(["--workspace", str(workspace)], unrelated)
+        ran = self._run(["--workspace", str(workspace), "--dump-config"], unrelated)
         self.assertEqual(ran.returncode, 0, ran.stderr + ran.stdout)
         recorded = json.loads(self.out.read_text(encoding="utf-8"))
         self.assertEqual(Path(recorded["cwd"]).resolve(), unrelated.resolve())
@@ -313,6 +313,15 @@ class LauncherEnvironmentTests(unittest.TestCase):
         self.assertIsNone(recorded["workspace"])
         self.assertEqual(Path(recorded["skill"]).resolve(),
                          (workspace / ".opencode" / "skills").resolve())
+        self.assertFalse((self.home / "storages/workspace.json").exists())
+
+    def test_web_option_value_cannot_select_config_inspection(self) -> None:
+        workspace = self._editable_worktree()
+        ran = self._run(["--workspace", str(workspace), "--trusted-host", "--help", "--no-open"],
+                        self.root)
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertFalse(self.out.exists(), "DSH must not boot without the native launcher checks")
+        self.assertFalse((self.home / "storages/workspace.json").exists())
 
     def test_campaign_prepare_rejects_a_declared_wrong_workspace(self) -> None:
         sidecar, _ = self._campaign_sidecar()
@@ -325,6 +334,19 @@ class LauncherEnvironmentTests(unittest.TestCase):
         self.assertNotEqual(ran.returncode, 0, ran.stdout)
         self.assertIn("declared DSH workspace", ran.stderr + ran.stdout)
         self.assertFalse(self.out.exists(), "prepare refusal must precede dsh")
+
+    def test_campaign_inspection_is_refused_before_creating_state(self) -> None:
+        sidecar, _ = self._campaign_sidecar()
+        state = self.root / "campaign-state.json"
+        for arguments in (["--dump-config"], ["--dump-config", "--port", "0"]):
+            with self.subTest(arguments=arguments):
+                ran = self._run(
+                    ["--campaign", str(sidecar), "--campaign-state", str(state), *arguments],
+                    self.root,
+                )
+                self.assertEqual(ran.returncode, 2, ran.stderr)
+                self.assertFalse(state.exists())
+                self.assertFalse(self.out.exists())
 
     def test_campaign_prepare_passes_without_the_workspace_variable(self) -> None:
         sidecar, workspace = self._campaign_sidecar()
@@ -447,7 +469,7 @@ class LauncherInterpreterTests(unittest.TestCase):
 
     def _run(self, extra_env: dict | None = None) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [str(RUN)], cwd=self.root, env=self._env(extra_env),
+            [str(RUN), "--dump-config"], cwd=self.root, env=self._env(extra_env),
             capture_output=True, text=True, check=False, timeout=180,
         )
 

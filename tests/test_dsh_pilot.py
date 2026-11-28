@@ -2,8 +2,6 @@
 
 import hashlib
 import json
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -222,14 +220,6 @@ class PilotConclusionTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("evidence_request_cross_frame", problem_codes(result))
 
-    def test_hypothesis_budget_is_bounded(self):
-        value = conclusion()
-        value["hypotheses"] = [dict(value["hypotheses"][0])
-                               for _ in range(4)]
-        result = dsh_pilot.validate_conclusion(value)
-        self.assertFalse(result["ok"])
-        self.assertIn("hypothesis_budget", problem_codes(result))
-
     def test_non_improving_correction_is_rejected(self):
         value = conclusion()
         value["outcome"] = "correction_proposed"
@@ -363,25 +353,6 @@ class PilotConclusionTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("interval_unverified", problem_codes(result))
 
-    def test_cli_exit_codes_follow_the_verdict(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "conclusion.json"
-            path.write_text(json.dumps(conclusion()), encoding="utf-8")
-            good = subprocess.run(
-                [sys.executable, "-m", "automation.dsh_pilot", "validate",
-                 "--conclusion", str(path)],
-                capture_output=True, text=True, check=False)
-            self.assertEqual(good.returncode, 0, good.stderr)
-            value = conclusion()
-            del value["remaining_uncertainty"]
-            path.write_text(json.dumps(value), encoding="utf-8")
-            bad = subprocess.run(
-                [sys.executable, "-m", "automation.dsh_pilot", "validate",
-                 "--conclusion", str(path)],
-                capture_output=True, text=True, check=False)
-            self.assertEqual(bad.returncode, 1, bad.stderr)
-
-
 class CausalIntervalBasisTests(unittest.TestCase):
     def check(self, value, expected_code=None):
         problems = []
@@ -458,106 +429,12 @@ class CausalIntervalBasisTests(unittest.TestCase):
                    "interval_generation_incomplete")
 
 
-def events(names, *, status="completed"):
-    stream = []
-    for index, name in enumerate(names):
-        call_id = f"call-{index}"
-        stream.append({"type": "tool_call", "callId": call_id, "tool": name,
-                       "input": {}})
-        stream.append({"type": "tool_result", "callId": call_id,
-                       "status": status, "result": "{}"})
-    return stream
-
-
-class NativeGateTests(unittest.TestCase):
-    def test_native_only_execution_passes(self):
-        result = dsh_pilot.gate_events(
-            events(["eu4_case_inspect", "eu4_replay"]))
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(result["native_executed"],
-                         ["eu4_case_inspect", "eu4_replay"])
-
-    def test_empty_trace_fails(self):
-        result = dsh_pilot.gate_events([])
-        self.assertFalse(result["ok"])
-        self.assertIn("no_native_tool",
-                      {item["code"] for item in result["problems"]})
-
-    def test_bash_only_trace_fails(self):
-        result = dsh_pilot.gate_events(events(["bash", "read_image"]))
-        self.assertFalse(result["ok"])
-        self.assertIn("no_native_tool",
-                      {item["code"] for item in result["problems"]})
-        self.assertEqual(result["native_executed"], [])
-
-    def test_mixed_trace_passes_for_the_native_part(self):
-        result = dsh_pilot.gate_events(
-            events(["bash", "eu4_case_inspect", "read_image"]))
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(result["native_executed"], ["eu4_case_inspect"])
-
-    def test_failed_native_call_does_not_count_as_executed(self):
-        stream = [
-            {"type": "tool_call", "callId": "native", "tool": "eu4_case_inspect"},
-            {"type": "tool_result", "callId": "native", "status": "error"},
-            {"type": "tool_call", "callId": "shell", "tool": "bash"},
-            {"type": "tool_result", "callId": "shell", "status": "completed"},
-        ]
-        result = dsh_pilot.gate_events(stream)
-        self.assertFalse(result["ok"])
-        codes = {item["code"] for item in result["problems"]}
-        self.assertIn("no_native_tool", codes)
-        self.assertIn("failed_native_tool", codes)
-
-    def test_required_native_tool_must_execute(self):
-        result = dsh_pilot.gate_events(
-            events(["eu4_case_inspect"]), required=["eu4_replay"])
-        self.assertFalse(result["ok"])
-        self.assertIn("missing_required_tool",
-                      {item["code"] for item in result["problems"]})
-
-    def test_unknown_required_tool_is_rejected(self):
-        result = dsh_pilot.gate_events(
-            events(["eu4_case_inspect"]), required=["not_a_tool"])
-        self.assertFalse(result["ok"])
-        self.assertIn("unknown_required_tool",
-                      {item["code"] for item in result["problems"]})
-
-    def test_native_tool_definition_is_the_existing_one(self):
-        self.assertEqual(
-            dsh_pilot._native_tool_names(),
-            frozenset({"eu4_re_query", "eu4_research", "eu4_session",
-                       "eu4_capture", "eu4_diff_run", "eu4_diff_inspect",
-                       "eu4_replay", "eu4_case_inspect"}))
-
-    def test_gate_cli_accepts_native_and_rejects_bash_only(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "events.jsonl"
-            path.write_text("\n".join(json.dumps(item) for item in
-                                      events(["eu4_case_inspect"])),
-                            encoding="utf-8")
-            good = subprocess.run(
-                [sys.executable, "-m", "automation.dsh_pilot", "gate",
-                 "--events", str(path)],
-                capture_output=True, text=True, check=False)
-            self.assertEqual(good.returncode, 0, good.stderr)
-            path.write_text("\n".join(json.dumps(item) for item in
-                                      events(["bash"])), encoding="utf-8")
-            bad = subprocess.run(
-                [sys.executable, "-m", "automation.dsh_pilot", "gate",
-                 "--events", str(path)],
-                capture_output=True, text=True, check=False)
-            self.assertEqual(bad.returncode, 2, bad.stderr)
-
-
 class PilotSummaryTests(unittest.TestCase):
     """Acceptance requires verified case evidence, not the conclusion's flag."""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
-        self.run = self.root / "run"
-        self.run.mkdir()
         self.case = self.root / "case"
         (self.case / "capture").mkdir(parents=True)
         self.receipt_path = self.root / "case-receipt.json"
@@ -607,27 +484,6 @@ class PilotSummaryTests(unittest.TestCase):
         self.write_case()
         self.conclusion_path = self.root / "conclusion.json"
         self.write_conclusion()
-        self.session = {
-            "schema": "eu4-dsh-pilot-run/v1",
-            "session_id": "session-test",
-            "tool_calls": ["eu4_case_inspect", "eu4_replay"],
-        }
-        self.efficiency = {
-            "schema": "dsh-efficiency/v1",
-            "session": {"cwd": "<home>/repo"},
-            "window": {"turns": 1, "elapsed_seconds": 12.0, "model_calls": 3},
-            "calls": {"total": 2, "by_tool": {"eu4_case_inspect": 1,
-                                              "eu4_replay": 1},
-                      "failed": 0},
-            "repeated_calls": [],
-            "output": {"total_chars": 1000, "oversized_count": 0},
-            "wait": {"tool_wait_seconds": 1.5},
-            "tests": {"test_invocations": 0},
-            "eu4_launches": {"count": 0},
-            "tokens": {"input": 10, "cache_read": 20, "output": 5,
-                       "total": 35},
-        }
-
     def tearDown(self):
         self.temporary.cleanup()
 
@@ -680,18 +536,9 @@ class PilotSummaryTests(unittest.TestCase):
     def write_conclusion(self):
         self.refresh_binding()
 
-    def write_run(self, tool_names=("eu4_case_inspect", "eu4_replay")):
-        (self.run / "session.json").write_text(
-            json.dumps(self.session), encoding="utf-8")
-        (self.run / "efficiency.json").write_text(
-            json.dumps(self.efficiency), encoding="utf-8")
-        (self.run / "events.jsonl").write_text(
-            "\n".join(json.dumps(item) for item in events(list(tool_names))),
-            encoding="utf-8")
-
     def summarize(self, *, receipt=True, case=None):
         return dsh_pilot.summarize_run(
-            self.run, self.conclusion_path,
+            self.conclusion_path,
             case if case is not None else self.case,
             case_receipt_path=self.receipt_path if receipt else None)
 
@@ -702,11 +549,10 @@ class PilotSummaryTests(unittest.TestCase):
         value["case"]["case_manifest_sha256"] = digests["case_manifest_sha256"]
         value["case"]["seal_sha256"] = digests["seal_sha256"]
         self.conclusion_path.write_text(json.dumps(value), encoding="utf-8")
-        self.write_run()
         with mock.patch.object(correction_accept, "evaluate",
                                return_value=acceptance_report()) as evaluate:
             result = dsh_pilot.summarize_run(
-                self.run, self.conclusion_path, self.case,
+                self.conclusion_path, self.case,
                 case_receipt_path=self.receipt_path,
                 correction_baseline=self.root / "baseline.json",
                 correction_after_replay=self.root / "after",
@@ -728,66 +574,20 @@ class PilotSummaryTests(unittest.TestCase):
         value["case"]["case_manifest_sha256"] = digests["case_manifest_sha256"]
         value["case"]["seal_sha256"] = digests["seal_sha256"]
         self.conclusion_path.write_text(json.dumps(value), encoding="utf-8")
-        self.write_run()
         result = dsh_pilot.summarize_run(
-            self.run, self.conclusion_path, self.case,
+            self.conclusion_path, self.case,
             case_receipt_path=self.receipt_path)
         self.assertFalse(result["ok"])
         self.assertIn("correction_unverified", problem_codes(result))
 
     def test_complete_run_summarizes_with_verified_case_receipt(self):
-        self.write_run()
         result = self.summarize()
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["case_verification"]["files"], 2)
         self.assertTrue(result["case_verification"]["independently_reproducible"])
         self.assertEqual(result["authoritative_evidence"]["checkpoints"], 2)
-        self.assertEqual(result["efficiency"]["eu4_launches"], 0)
-        self.assertEqual(result["session"]["native_tool_count"], 2)
-
-    def test_bash_only_run_is_a_failure(self):
-        self.write_run(tool_names=("bash", "read_image"))
-        result = self.summarize()
-        self.assertFalse(result["ok"])
-        self.assertIn("no_native_tool", problem_codes(result))
-
-    def test_mixed_run_passes(self):
-        self.write_run(tool_names=("bash", "eu4_case_inspect"))
-        result = self.summarize()
-        self.assertTrue(result["ok"], result)
-
-    def test_missing_event_records_fail(self):
-        (self.run / "session.json").write_text(
-            json.dumps(self.session), encoding="utf-8")
-        (self.run / "efficiency.json").write_text(
-            json.dumps(self.efficiency), encoding="utf-8")
-        result = self.summarize()
-        self.assertFalse(result["ok"])
-        self.assertIn("missing_event_records", problem_codes(result))
-
-    def test_launch_is_a_failure(self):
-        self.efficiency["eu4_launches"]["count"] = 1
-        self.write_run()
-        result = self.summarize()
-        self.assertFalse(result["ok"])
-        self.assertIn("eu4_launch", problem_codes(result))
-
-    def test_missing_launch_count_is_a_failure(self):
-        del self.efficiency["eu4_launches"]
-        self.write_run()
-        result = self.summarize()
-        self.assertFalse(result["ok"])
-        self.assertIn("launch_count_invalid", problem_codes(result))
-
-    def test_nonnumeric_launch_count_is_a_failure(self):
-        self.efficiency["eu4_launches"]["count"] = "0"
-        self.write_run()
-        result = self.summarize()
-        self.assertFalse(result["ok"])
-        self.assertIn("launch_count_invalid", problem_codes(result))
 
     def test_missing_case_directory_fails(self):
-        self.write_run()
         result = self.summarize(case=self.root / "absent")
         self.assertFalse(result["ok"])
         self.assertIn("missing_case", problem_codes(result))
@@ -795,7 +595,6 @@ class PilotSummaryTests(unittest.TestCase):
     def test_self_asserted_verification_ok_without_evidence_fails(self):
         self.manifest["schema"] = "not-a-case"
         self.write_case()
-        self.write_run()
         result = self.summarize(receipt=False)
         self.assertFalse(result["ok"])
         self.assertIn("case_verification_failed", problem_codes(result))
@@ -804,7 +603,6 @@ class PilotSummaryTests(unittest.TestCase):
     def test_incomplete_case_payload_fails_verification(self):
         # The manifest is structurally valid but the required payload files
         # are absent; the conclusion's verification_ok flag must not rescue it.
-        self.write_run()
         result = self.summarize(receipt=False)
         self.assertFalse(result["ok"])
         self.assertIn("case_not_verified", problem_codes(result))
@@ -824,13 +622,11 @@ class PilotSummaryTests(unittest.TestCase):
             },
         }
         self.receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
-        self.write_run()
         result = self.summarize()
         self.assertFalse(result["ok"])
         self.assertIn("case_receipt_mismatch", problem_codes(result))
 
     def test_modified_payload_after_receipt_is_rejected(self):
-        self.write_run()
         first = self.summarize()
         self.assertTrue(first["ok"], first)
         # Edit an inventoried payload without touching the manifest or receipt.
@@ -843,7 +639,6 @@ class PilotSummaryTests(unittest.TestCase):
         self.assertIn("case_payload_mismatch", problem_codes(result))
 
     def test_deleted_payload_after_receipt_is_rejected(self):
-        self.write_run()
         self.assertTrue(self.summarize()["ok"])
         (self.case / "payload.bin").unlink()
         result = self.summarize()
@@ -854,7 +649,6 @@ class PilotSummaryTests(unittest.TestCase):
         # Reproduce the reported attack: edit the inventoried diagnostic
         # report to add a matching event-71 checkpoint while leaving the
         # manifest, seal and receipt unchanged.
-        self.write_run()
         self.assertTrue(self.summarize()["ok"])
         self.report["checkpoints"] = [
             {"event": 71, "resource": "fb:0", "target": "0",
@@ -876,7 +670,6 @@ class PilotSummaryTests(unittest.TestCase):
     def test_case_receipt_mismatch_is_a_failure(self):
         self.manifest["case_id"] = "another-case"
         self.refresh_binding()
-        self.write_run()
         result = self.summarize()
         self.assertFalse(result["ok"])
         self.assertIn("case_receipt_mismatch", problem_codes(result))
@@ -884,13 +677,11 @@ class PilotSummaryTests(unittest.TestCase):
     def test_capture_identity_mismatch_is_a_failure(self):
         self.seal["session_id"] = "another-launch"
         self.refresh_binding()
-        self.write_run()
         result = self.summarize()
         self.assertFalse(result["ok"])
         self.assertIn("case_capture_mismatch", problem_codes(result))
 
     def test_case_digest_mismatch_in_conclusion_is_a_failure(self):
-        self.write_run()
         value = conclusion()
         value["case"]["case_manifest_sha256"] = "0" * 64
         value["case"]["seal_sha256"] = "0" * 64
@@ -912,7 +703,6 @@ class PilotSummaryTests(unittest.TestCase):
         value["case"]["case_manifest_sha256"] = digests["case_manifest_sha256"]
         value["case"]["seal_sha256"] = digests["seal_sha256"]
         self.conclusion_path.write_text(json.dumps(value), encoding="utf-8")
-        self.write_run()
         result = self.summarize()
         self.assertFalse(result["ok"])
         self.assertIn("interval_unverified",
@@ -922,7 +712,6 @@ class PilotSummaryTests(unittest.TestCase):
     def test_unverified_diagnostic_report_cannot_supply_intervals(self):
         self.report["identity"]["status"] = "unverified_session"
         self.refresh_binding()
-        self.write_run()
         result = self.summarize()
         self.assertFalse(result["ok"])
         self.assertIn("case_diagnostic_unverified", problem_codes(result))
@@ -1060,7 +849,6 @@ class PilotSummaryTests(unittest.TestCase):
 
     def producer_bound_summary(self, **kwargs):
         self.producer_bound_case(**kwargs)
-        self.write_run()
         return self.summarize()
 
     def test_producer_bound_case_without_in_process_report_is_accepted(self):
@@ -1117,7 +905,6 @@ class PilotSummaryTests(unittest.TestCase):
         receipt = gfx_replay_case.verify_producer_receipt(
             self.case, self.manifest)
         self.assertEqual(receipt["status"], "verified", receipt)
-        self.write_run()
         result = self.summarize()
         self.assertFalse(result["ok"])
         self.assertIn("case_replay_incomplete", problem_codes(result))

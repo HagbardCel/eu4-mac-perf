@@ -421,7 +421,7 @@ code**.
 ./dsh/scripts/preflight.sh             # fail-closed checks on the composed profile
 ./dsh/scripts/smoke-boot.sh            # prove the plugin mounted and registered
 ./dsh/scripts/skill-catalog.sh         # prove the agent's catalog has the skill
-./dsh/scripts/run.sh                   # boot the eu4-web profile
+./dsh/scripts/run.sh --workspace <linked-worktree>  # bounded offline reconstruction
 ./dsh/scripts/smoke-goal.sh [sidecar]  # print the exact /goal objective
 ```
 
@@ -475,13 +475,8 @@ The `eu4-web` profile is derived from the shipped `web` template, which mounts
 credentials for that model, so the web UI asks for an API key — the profile is
 correct but unconfigured.
 
-The tracked overlay therefore mirrors the host profile's own user layer: it
-declares the `opencode-go` provider (`apiKeyEnv: OPENCODE_GO_API_KEY`) and an
-`agent-default-model`, both env-overridable via `EU4_DSH_PROVIDER` and
-`EU4_DSH_MODEL`. `provision.sh` copies the host's `.credentials.yaml` into the
-dedicated home at mode `0600`, and `--refresh-credentials` re-copies after the
-host rotates a key. Copying rather than symlinking means a key saved through the
-UI cannot write back into the host store.
+Use the native environment-based provider configuration described in the
+[DSH operator guide](../dsh/README.md#provider-and-credentials).
 
 ## Bridge operations
 

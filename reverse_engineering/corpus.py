@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from threading import current_thread, main_thread
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -188,41 +189,49 @@ def analyze_headless(
             )
         return
 
-    proc = subprocess.Popen(
-        args,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    stdout = ""
-    stderr = ""
+    proc = None
+    owned = False
+    cancelled = False
+
+    def interrupted(_number, _frame):
+        nonlocal cancelled
+        cancelled = True
+        if owned:
+            raise KeyboardInterrupt
+
+    previous = (signal.signal(signal.SIGTERM, interrupted)
+                if current_thread() is main_thread() else None)
     try:
+        proc = subprocess.Popen(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        owned = True
+        if cancelled:
+            raise KeyboardInterrupt
         try:
             stdout, stderr = proc.communicate(timeout=process_timeout)
         except subprocess.TimeoutExpired as exc:
-            terminate_process_group(proc)
-            stdout_tail = _subprocess_output_tail(
-                exc.stdout if exc.stdout is not None else stdout,
-                limit=8000,
-            )
-            stderr_tail = _subprocess_output_tail(
-                exc.stderr if exc.stderr is not None else stderr,
-                limit=4000,
-            )
+            stdout_tail = _subprocess_output_tail(exc.stdout, limit=8000)
+            stderr_tail = _subprocess_output_tail(exc.stderr, limit=4000)
             raise ReError(
                 f"analyzeHeadless timed out after {process_timeout}s\n"
                 f"STDOUT:\n{stdout_tail}\n"
                 f"STDERR:\n{stderr_tail}"
             )
-        except KeyboardInterrupt:
-            terminate_process_group(proc)
-            raise
-        except Exception:
-            terminate_process_group(proc)
-            raise
     finally:
-        terminate_process_group(proc)
+        owned = False
+        try:
+            if proc is not None:
+                terminate_process_group(proc)
+        finally:
+            if previous is not None:
+                signal.signal(signal.SIGTERM, previous)
+        if cancelled:
+            raise KeyboardInterrupt
     if proc.returncode != 0:
         stdout_tail = (stdout or "")[-8000:]
         stderr_tail = (stderr or "")[-4000:]

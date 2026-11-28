@@ -1,15 +1,10 @@
 # DSH native-goal infrastructure
 
-A second, independent agentic migration path for EU4 OpenGL to Metal, built on
-DeepSeek Harness's own `/goal` mechanism. It reuses the existing EU4
-reconstruction skills, checkers, manifests and evidence standards; it does not
-replace or drive the OpenCode runner.
-
-Status: phases 0-7 implemented. Native multi-round continuation and
-completion through a fresh checker pass are proven in a supervised Web session;
-a live reviewer rejection/remediation loop is still outstanding. See
-[PROGRESS.md](PROGRESS.md) for the per-phase record and
-[docs/dsh-native-goal.md](../docs/dsh-native-goal.md) for the architecture.
+Use [bounded native reconstruction](#bounded-native-reconstruction) for
+general-purpose autonomous OpenGL and Metal work. DeepSeek Harness owns
+`/goal` and continuation. The repository owns Git checkpointing, evidence and
+independent qualification. Governed campaign consumers retain the commands
+documented below. [Campaign history](PROGRESS.md)
 
 ## Profile
 
@@ -33,14 +28,12 @@ Two deliberate deviations from the shipped web profile:
 ./dsh/scripts/preflight.sh          # fail-closed checks on the composed profile
 ./dsh/scripts/smoke-boot.sh         # boot a session and prove the plugin mounted
 ./dsh/scripts/skill-catalog.sh      # prove the agent's catalog has the skill
-./dsh/scripts/run.sh                # boot the profile on a free port
-./dsh/scripts/run.sh --workspace <dir>  # root new sessions in a Git worktree
+./dsh/scripts/run.sh --workspace <dir>  # bounded offline reconstruction
 ./dsh/scripts/smoke-goal.sh [sidecar]  # print the exact /goal objective
 EU4_CAMPAIGN_STATE=<path> ./dsh/scripts/run-campaign.sh <sidecar>  # one-turn campaign (state required)
 ./dsh/scripts/run.sh --campaign <sidecar> --campaign-state <path>  # native multi-round campaign with an external safety state
 ./dsh/scripts/run.sh --campaign <sidecar> --campaign-state <path> \
   --campaign-mode controlled_capture                                # live-capture campaign (default: autonomous_reconstruction)
-./dsh/scripts/run-pilot.sh --task-file <path>  # run one evidenced headless pilot turn
 ./dsh/scripts/m7-event3.sh preflight # event-3 operator lifecycle (see the runbook below)
 ./dsh/scripts/ghidra-probe.sh       # reproduce the shared-project lock failure
 ./dsh/scripts/ghidra-replica.sh --check|--create  # private Ghidra replica
@@ -48,21 +41,6 @@ EU4_CAMPAIGN_STATE=<path> ./dsh/scripts/run-campaign.sh <sidecar>  # one-turn ca
 
 The [M7 event-3 runbook](../analysis/m7/m7-operator-runbook.md#c-authentic-event-3-migration-milestone)
 describes `m7-event3.sh` and its retained candidate, fresh sidecar and stop procedure.
-
-`run-pilot.sh` is the evidence-producing counterpart to `run-campaign.sh`: it
-mounts this checkout's tools plugin in the shipped headless profile, runs
-exactly one model turn, preserves the run events, the persistent session export
-and its `dsh_efficiency` analysis, and fails unless the actual invocation
-records show a completed call to one of the native EU4 tools. It requires
-`OPENCODE_GO_API_KEY` in the environment (the headless profile cannot read the
-stored credentials on 0.2.2-rc.1) and it does not schedule or continue goal
-rounds. A pilot conclusion is validated with
-`python3 -m automation.dsh_pilot validate --conclusion <path>`; pass
-`--case <case-dir>` to verify the case and any claimed causal interval against
-its authoritative checkpoints. The run summary
-(`summarize --run <dir> --conclusion <path> --case <case-dir>`) makes that case
-verification mandatory and accepts an independently produced, digest-bound
-receipt with `--case-receipt` instead of re-running the verifier.
 
 The scripts set `DSH_HOME` themselves from `EU4_DSH_HOME` (default
 `~/.local/share/eu4-dsh`) and **deliberately ignore an inherited `DSH_HOME`**, so
@@ -115,56 +93,96 @@ search or copying is performed. Focused test runs use
 [AGENTS.md](../AGENTS.md) for the default workflow and
 [docs/agent-tools.md](../docs/agent-tools.md) for the full tool surface.
 
-## Offline reconstruction experiments
+## Offline reconstruction
 
-Campaign mode and ordinary reconstruction experiments are different modes. For
-an offline experiment launched from one worktree:
+### Bounded native reconstruction
+
+From a clean trusted checkout, provision the profile and configure the
+[independent qualification deployment](../docs/agent-tools.md#eu4_replay),
+including its protected `qualified_ref`. Start an offline window from the
+trusted checkout:
 
 ```sh
-cd /absolute/path/to/eu4-dsh-full-reconstruction
-./dsh/scripts/run.sh --workspace "$PWD"
+./dsh/scripts/run.sh --workspace <linked-worktree>
 ```
 
-`--workspace` also applies
-[offline-reconstruction.patch.yml](profile/offline-reconstruction.patch.yml);
-no extra `--patch` is needed for the standard workflow.
+The default is 120 minutes. Use `--minutes <n>` for a shorter window. The
+launcher creates a fresh guard state under `$EU4_DSH_HOME/native-windows/` and
+prints its path. `--campaign-state <unused-protected-path>` is an optional
+override. The launcher selects the worktree in the Web workspace registry after
+acquiring ownership. Open the printed URL, create a new session in that
+worktree, and start a native `/goal`.
 
-`--workspace` resolves the path to its canonical worktree root, registers it as
-the default workspace for newly created Web sessions, and fails instead of
-falling back to another workspace. It also derives `EU4_DSH_SKILL_ROOT` from that
-worktree when the variable is unset and refuses a skill root from another
-checkout. The overlay disables only the campaign `eu4-goal` plugin; native
-`/goal`, `goal-round-driver`, the terminal/filesystem/search tools, the configured
-DeepSeek model and `opengl-metal-reconstruction` remain mounted. `--campaign` is
-unchanged and still installs the campaign binding.
+Select faithful OpenGL, faithful Metal, or Metal optimization in the goal text.
+Use the matching trusted deployment and its qualified ref. Faithful OpenGL uses
+applicable original observations, while faithful Metal may use independently
+qualified OpenGL within the same observation scope. For optimization, compare
+against the corresponding qualified Metal revision and measure the same
+workload. The launcher verifies that the configured baseline is an ancestor
+of candidate HEAD. Qualification still uses the protected policy and the
+evidence applicable to its cases. A workstream name alone establishes no
+qualification or performance scope.
 
-After the URL is printed, create a **new** session (do not continue an older
-smoke-test session) and confirm the session's working directory is the worktree
-printed by the launcher. The workspace registry's default is already that path,
-so the new-session flow selects it without an operator pick.
+Use native case inspection, differential inspection and replay verification
+for read-only diagnostics. Run replay execution, case building and diagnostics
+that write artifacts through the existing `automation.agent_tools` CLI in the
+confined foreground shell. The trusted native `eu4_replay qualify` operates on
+a completed checkpoint. Checkpoints admit scientific source, tests, build
+configuration, curated text fixtures and reconstruction knowledge. Keep raw
+evidence, generated output and credentials in their existing local locations.
+Protected qualification and runtime infrastructure require operator changes.
+
+### Stop and continue
+
+Use Web Cancel during a round or `/goal pause` between rounds. Reconnect
+does not renew the deadline. Expiry stops ordinary supported workers and
+closes admission. A checkpoint already in progress may finish. After the host
+and its workers stop, use the state path printed at launch to release the
+host-wide marker:
+
+```sh
+python3.14 -m automation.campaign_guard deactivate --state <printed-state-path>
+```
+
+Keep the launcher output for the starting revision and qualified-ref name.
+Inspect the retained candidate with `git -C <linked-worktree> status --short`,
+`git -C <linked-worktree> rev-parse HEAD` and
+`git -C <linked-worktree> log --first-parent <starting-revision>..HEAD`.
+Read the latest qualified revision with
+`git rev-parse <printed-qualified-ref>` from the trusted checkout. A checkpoint
+error in the DSH host log or pending tracked or untracked edits after shutdown
+requires inspection before relaunch. Keep unqualified checkpoints and preserve
+pending edits. Check the last goal output and canonical investigation notes
+for outstanding scientific and evidence blockers.
+
+After inspection, run the same workspace command again on the retained branch
+and create a new Web session. The launcher selects a fresh state path. After
+an exceptional restart, first settle outstanding workers and inspect the
+worktree. An existing explicit state file cannot be used to renew its window.
+Deactivate any older governed campaign before opening a native window.
+
+Use a trusted checkout, Git metadata, policy, output and evidence outside
+candidate and DSH-writable temporary paths. Maintained live launch entry
+points refuse live EU4 during the offline window. DSH confines workspace
+writes and does not mediate direct execution of installed binaries. The launch
+and GPU leases coordinate cooperating processes. Deliberately detached,
+unobservable descendants are outside the macOS containment guarantee.
 
 ## Provider and credentials
 
-The shipped `web` bundle mounts `llm-pi-ai` with no providers and leaves the base
-default model (`deepseek-official`/`deepseek-flash`) in place. A dedicated home
-has no credentials for that, so the UI asks for an API key. Three things fix it,
-and `provision.sh` handles all three:
-
-1. the tracked overlay declares the `opencode-go` provider
-   (`apiKeyEnv: OPENCODE_GO_API_KEY`) and an `agent-default-model`;
-2. `provision.sh` copies `~/.dsh/.credentials.yaml` into the dedicated home
-   (mode `0600`), so the key is shared with the host installation;
-3. re-provisioning refreshes it — `--refresh-credentials` forces a re-copy after
-   the host rotates a key.
-
-Copying is deliberate: a key saved through the UI then cannot write back into the
-host's credential store. If you would rather supply the key at run time, export
-`OPENCODE_GO_API_KEY` in the shell that launches `run.sh` and skip the file.
+Use native DSH authentication. Sign in through the Web profile or supply
+`OPENCODE_GO_API_KEY` in the launch environment. A dedicated revocable key is
+recommended. Provider permissions and spending settings are operator choices.
+Provisioning leaves stored credentials alone, and DSH scrubs inherited provider
+variables from ordinary children. Keep the R2b signing key offline during
+autonomous work and make it available only for the separate R2b operator
+procedure.
 
 Override the model without editing tracked config:
 
 ```sh
-EU4_DSH_PROVIDER=opencode-go EU4_DSH_MODEL=deepseek-v4.1-flash ./dsh/scripts/run.sh
+EU4_DSH_PROVIDER=opencode-go EU4_DSH_MODEL=deepseek-v4.1-flash \
+  ./dsh/scripts/run.sh --workspace <linked-worktree>
 ```
 
 ## Pinned runtime

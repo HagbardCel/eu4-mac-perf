@@ -125,6 +125,74 @@ The R7 gross set is `dsh/scripts/{m7-event3,run-campaign,run-pilot}.sh`, `automa
 
 The original R0 publication added **1,031 authored lines** against the pin. This amendment adds a net **96**, bringing R0 to **+1,127 LOC**. The planned cumulative enabling change is **−1,143 LOC** through R6 and **−3,103 LOC** through R7, excluding pure moves and new scientific development. Carry forward only verified removals and recalculate cumulatively after each PR. [Validation targets and measured opportunity](r0-measurements.md#optimization-budget)
 
+### R4 retirement and macOS boundary
+
+The first retirement slice is based on `62987738`. The retired headless M7
+pilot launcher, DSH efficiency analyzer and A0 outer handoff controller are
+historical-only. Their source, fixtures and wrapper checks are reproducible at
+that tree. The published M7 observations and R0 measurements retain their
+run and evidence identities.
+
+| Remaining consumer | Classification | Necessary behavior and retirement condition |
+| --- | --- | --- |
+| `tests.test_dsh_pilot` in the mandatory offline profile | Transitional | Case-payload, producer execution and same-target interval checks still exercise `dsh_pilot`. Retire in R5 when the unique assertions have moved to the existing case-verification and diagnosis owners. The historical native-tool gate, efficiency certification, hypothesis cap and wrapper tests have been removed. Replay them from `afb5a2b3`. R5 must retain same-seal causal intervals, target identity, producer execution and artifact integrity at their existing scientific owners, then delete the remaining pilot framework and wrappers. |
+| `automation.dsh_bridge` reviewer invocation and report verification | Transitional | Reads and verifies reviewer receipts and records new invocations. Retire those helpers with the last governed M7 consumer after native lifecycle and R6 recovery proof. |
+| `automation.dsh_bridge` and `tests.test_automation_handoff` | Transitional | The governed reviewer still materializes candidates and reuses reviewer worktrees. Retire in R6 once those governed consumers move and protected-evidence materialization remains covered at its existing owner. Oracle promotion checks remain. |
+| M7 event-20, autonomy, and event-3 operator entries | Transitional | Retain the governed launcher, pinned reference selection and independent checks until the scoped procedures have migrated or are reproducible from their pinned revisions. Target R6. |
+| L3.2b v2 reviewer and completion commands, `live_gfx`, and `gfx_dual_run` | Actively supported | Retain their checker and live launch/receipt behavior. Target R5 retirement after the operator commands migrate or reproducibility from Git is verified. |
+
+The pinned DSH `0.2.2-rc.5` Darwin subprocess implementation falls back to
+process-group signals and states that macOS has no supported persistent
+process-range owner. In a disposable offline probe, a detached child under its
+Seatbelt policy survived termination of the original process group. The probe
+cleaned up the child. Denying Seatbelt `process-info*` left detachment available.
+Denying `process-fork` prevented an ordinary shell from running two external
+commands. The existing R3 worker also uses process-group shutdown when tools
+can fork. The operator accepted the deliberate-escape exception in the
+[R4 gate](approved-plan.md#r4--replace-campaign-driven-execution-with-native-time-bounded-sessions).
+Ordinary tool shutdown remains required. A separate read-only probe opened
+the dedicated and interactive DSH credential files under the pinned Seatbelt
+policy. The policy also allowed opening the signing key named by the retained
+R3 deployment. The probe closed the descriptors without reading any credential
+bytes. The operator subsequently accepted native DSH authentication as a
+deployment choice. Provider credential and billing settings are outside R4
+acceptance.
+
+The R3 revision signer retires with keyless protected publication. Historical
+v1 receipts, their public key and the verifier at `62987738` preserve prior
+qualification. The active R2b consumer is `eu4_capture gl-control-qualify` and
+its direct qualifier CLI. They write an operator-selected result directory
+and recheck the registered authority before granting causal attribution.
+Keep this signer and its tests until the default-drawable workflow migrates to
+protected publication or is retired to Git reproduction. The documented R2b
+key file was also readable under the pinned DSH write fence. No key bytes were
+read. Keep the key offline during autonomous runs and use it only for the
+separate operator procedure.
+
+The Git checkpoint owner verifies the intended tree against the worktree,
+uses an expected-old branch update, and can reconcile an interrupted index
+update by retrying the same turn identity. A production Web session with
+ordinary model authentication independently selected a bounded question about
+`_GfxSetConstantBuffer` caller return-register liveness. It used retained
+static evidence, updated the canonical dossier and renderer comments, published
+native checkpoint `96c9b4c9`, and continued to round two. Host start to the
+first round was 1.263 seconds. Completion to the next round was 0.693 seconds,
+including durable events, the checkpoint and admission. Reconnect preserved
+the expiry. The Web Cancel request settled the next round. An earlier completed
+ABI investigation recovered from a checkpoint failure at `04a42a33`.
+
+The native test runner stopped at expiry. The native qualifier reported an
+exact focused offscreen-273 result for `96c9b4c9`. Cancellation of a subsequent
+mandatory qualification left the qualified ref at `775aeb77`. The candidate
+checkpoint remains recoverable scientific work. No run launched live EU4.
+
+DSH provisioning now leaves credential storage to DSH. A fresh-profile
+synthetic probe resolved the launch credential with no persistent copy, and
+the native child scrubbed that variable. An unconfined same-user child could
+inspect the synthetic parent environment. The fenced shell refused that
+inspection command. The demonstration uses ordinary DSH authentication and
+keeps the R2b signer separate.
+
 ### R3 enabling-code removal candidates
 
 Keep the R0 estimate of 400 additions, 600 verified removals and net −200 enabling lines. The first candidates are duplicated M7 event-20 reference admission and verdict plumbing, overlapping candidate worktree/path validation, and repeated ordinary file digest routines in evidence discovery and GL qualification. Existing campaign callers, historic receipt formats and no-follow evidence digests keep their established semantics. Count removed bodies once and record the consuming tests before removal. Measure native state observation and offscreen renderer behavior separately. The verified deletion total, cumulative result and any exception belong in the closure review.

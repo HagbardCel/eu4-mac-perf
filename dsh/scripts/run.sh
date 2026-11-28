@@ -2,9 +2,8 @@
 # Boot the eu4-web profile, optionally with a campaign or an offline experiment
 # workspace already selected.
 #
-#   ./dsh/scripts/run.sh                       # plain profile, free port
 #   ./dsh/scripts/run.sh --campaign <sidecar>  # prepare the campaign, then boot
-#   ./dsh/scripts/run.sh --workspace <dir>     # root new sessions in <dir>
+#   ./dsh/scripts/run.sh --workspace <dir>     # start a bounded offline window in <dir>
 #
 # With --campaign the sidecar is resolved and prepared *before* DSH starts, and
 # the campaign is handed to the plugin through the environment the tracked profile
@@ -42,6 +41,7 @@ export DSH_HOME
 CAMPAIGN=''
 WORKSPACE=''
 CAMPAIGN_STATE=''
+MINUTES=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --campaign)
@@ -80,6 +80,10 @@ while [ $# -gt 0 ]; do
       CAMPAIGN_STATE=${1#--campaign-state=}
       shift
       ;;
+    --minutes)
+      MINUTES=${2:?--minutes needs a duration}
+      shift 2
+      ;;
     --campaign-mode)
       CAMPAIGN_MODE=${2:?--campaign-mode needs a value}
       shift 2
@@ -98,6 +102,14 @@ if [ -n "$CAMPAIGN" ] && [ -n "$WORKSPACE" ]; then
   echo "run: use --campaign or --workspace, not both" >&2
   exit 2
 fi
+if [ -n "$MINUTES" ] && [ -z "$WORKSPACE" ]; then
+  echo "run: --minutes requires --workspace" >&2
+  exit 2
+fi
+if [ -n "$CAMPAIGN_STATE" ] && [ -z "$WORKSPACE$CAMPAIGN" ]; then
+  echo "run: --campaign-state requires --workspace or --campaign" >&2
+  exit 2
+fi
 # A campaign carries an operator deadline and a safety mode. Without a state
 # file neither exists, so the launch is refused instead of running ungoverned.
 if [ -n "$CAMPAIGN" ] && [ -z "$CAMPAIGN_STATE" ]; then
@@ -105,6 +117,36 @@ if [ -n "$CAMPAIGN" ] && [ -z "$CAMPAIGN_STATE" ]; then
   exit 2
 fi
 
+
+# Never collide with a DSH that is already running: the composed web default is
+# 127.0.0.1:3080, where the operator's ordinary GUI usually listens. The flag is
+# appended rather than prepended, because a launcher option such as --dump-config
+# is only recognised before the first app argument.
+seen_port=0
+launcher_only=0
+option_value=0
+for argument in "$@"; do
+  if [ "$option_value" -eq 1 ]; then
+    option_value=0
+    continue
+  fi
+  case "$argument" in
+    --port) seen_port=1; option_value=1 ;;
+    --port=*) seen_port=1 ;;
+    --host|--public-url|--trusted-host|--tls-cert|--tls-key) option_value=1 ;;
+    --dump-config|--dump-config-schema|--dump-default-config|--help|-h|--version|-V)
+      if [ "$#" -ne 1 ] || [ -n "$CAMPAIGN" ]; then
+        echo "run: use $argument without a campaign or other DSH arguments" >&2
+        exit 2
+      fi
+      launcher_only=1
+      ;;
+  esac
+done
+PORT_ARGS=''
+if [ "$seen_port" -eq 0 ] && [ "$launcher_only" -eq 0 ]; then
+  PORT_ARGS="--port ${EU4_DSH_PORT:-0}"
+fi
 
 if [ -n "$WORKSPACE" ]; then
   [ -d "$WORKSPACE" ] || {
@@ -166,7 +208,7 @@ export EU4_DSH_PYTHON
 # the model.  There is no replay or validation quota: the mode decides whether a
 # live EU4 launch is compatible with the active campaign.
 : "${CAMPAIGN_MODE:=autonomous_reconstruction}"
-if [ -n "$CAMPAIGN_STATE" ]; then
+if [ -n "$CAMPAIGN_STATE" ] && [ -z "$WORKSPACE" ]; then
   EU4_CAMPAIGN_STATE=$(CDPATH= cd -- "$(dirname -- "$CAMPAIGN_STATE")" 2>/dev/null && pwd)/$(basename -- "$CAMPAIGN_STATE") || EU4_CAMPAIGN_STATE=$CAMPAIGN_STATE
   export EU4_CAMPAIGN_STATE
   # The operator's unattended allowance is declared once in the sidecar; the
@@ -230,103 +272,16 @@ fi
 
 # Register one directory in DSH's durable workspace registry and make it the
 # default for new sessions. This is the same record format the Web UI writes.
-# strict=1 (--workspace) creates a missing registry and fails if the result
-# cannot be read back; strict=0 preserves the campaign path's historical
-# best-effort behavior.
+# Campaign launches preserve historical best-effort registration.
 register_workspace() {
-  python3 - "$DSH_HOME/storages/workspace.json" "$1" "$2" <<'PYREG'
-import datetime, json, os, sys, uuid
-
-reg_path, directory, strict = sys.argv[1], os.path.realpath(sys.argv[2]), sys.argv[3] == "1"
-
-
-def fail(message):
-    print(message, file=sys.stderr)
-    raise SystemExit(1)
-
-
-try:
-    with open(reg_path, encoding="utf-8") as handle:
-        reg = json.load(handle)
-except FileNotFoundError:
-    if not strict:
-        raise SystemExit(0)  # DSH creates its own registry; do not invent one
-    os.makedirs(os.path.dirname(reg_path), mode=0o700, exist_ok=True)
-    reg = {
-        "unit": {"name": "workspace", "version": 2},
-        "global": {"initialized": True, "workspaceIds": []},
-        "tables": {"workspaces": {}},
-    }
-except (OSError, ValueError) as error:
-    if strict:
-        fail(f"run: cannot read workspace registry {reg_path}: {error}")
-    raise SystemExit(0)
-
-try:
-    workspaces = reg.setdefault("tables", {}).setdefault("workspaces", {})
-    wide = reg.setdefault("global", {})
-    ids = wide.setdefault("workspaceIds", [])
-    found = next(
-        (
-            wid
-            for wid, ws in workspaces.items()
-            if os.path.realpath(str(ws.get("path", ""))) == directory
-        ),
-        None,
-    )
-    if found is None:
-        found = str(uuid.uuid4())
-        now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-        workspaces[found] = {
-            "path": directory,
-            "title": os.path.basename(directory.rstrip("/")) or directory,
-            "sessionIds": [],
-            "createdAt": now,
-            "updatedAt": now,
-        }
-        ids.append(found)
-    # Always point the default at the requested directory, even when it was
-    # registered before: an older default would otherwise keep winning.
-    wide["initialized"] = True
-    wide["defaultWorkspaceId"] = found
-
-    temporary = reg_path + ".tmp"
-    with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump(reg, handle, indent=2)
-        handle.write("\n")
-    os.replace(temporary, reg_path)
-
-    with open(reg_path, encoding="utf-8") as handle:
-        check = json.load(handle)
-    default_id = check["global"]["defaultWorkspaceId"]
-    entry = check["tables"]["workspaces"][default_id]
-    if os.path.realpath(entry["path"]) != directory or default_id not in check["global"]["workspaceIds"]:
-        fail(f"run: workspace registration could not be verified for {directory}")
-except (OSError, KeyError, ValueError) as error:
-    if strict:
-        fail(f"run: workspace registration failed for {directory}: {error}")
-    raise
-
-print(f"run: default DSH workspace is {directory}", file=sys.stderr)
-PYREG
+  "$EU4_DSH_PYTHON" -I -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop(1))
+from automation.dsh_profile import register_workspace
+register_workspace(Path(sys.argv[1]), Path(sys.argv[2]), strict=False)
+' "$INFRA" "$DSH_HOME" "$1"
 }
-
-# Never collide with a DSH that is already running: the composed web default is
-# 127.0.0.1:3080, where the operator's ordinary GUI usually listens. The flag is
-# appended rather than prepended, because a launcher option such as --dump-config
-# is only recognised before the first app argument.
-seen_port=0
-launcher_only=0
-for argument in "$@"; do
-  case "$argument" in
-    --port|--port=*) seen_port=1 ;;
-    --dump-config|--dump-config-schema|--dump-default-config) launcher_only=1 ;;
-  esac
-done
-PORT_ARGS=''
-if [ "$seen_port" -eq 0 ] && [ "$launcher_only" -eq 0 ]; then
-  PORT_ARGS="--port ${EU4_DSH_PORT:-0}"
-fi
 
 if [ -n "$WORKSPACE" ]; then
   OFFLINE_PATCH=$INFRA/dsh/profile/offline-reconstruction.patch.yml
@@ -334,23 +289,35 @@ if [ -n "$WORKSPACE" ]; then
     echo "run: offline reconstruction overlay missing at $OFFLINE_PATCH" >&2
     exit 1
   }
-  register_workspace "$WORKSPACE" 1
-  cat >&2 <<INFO
-
-Offline reconstruction workspace: $WORKSPACE
-  skill root : $EU4_DSH_SKILL_ROOT
-  overlay    : $OFFLINE_PATCH
-Create a NEW session (do not continue the previous one); its cwd will be:
-  $WORKSPACE
-The workspace registry's default is already set to that directory.
-INFO
-  # The workspace mode always carries the offline overlay; an extra --patch is
-  # applied after it, so an operator overlay can still override individual rows.
+  # Config inspection does not claim ownership or change the workspace registry.
   # shellcheck disable=SC2086  # PORT_ARGS is a deliberate two-word flag pair
+  if [ "$launcher_only" -eq 0 ]; then
+    for argument in "$@"; do
+      case "$argument" in
+        --patch|--patch=*|--profile|--profile=*|--from-default-profile|--from-default-profile=*)
+          echo "run: bounded native sessions use the provisioned Web profile and its offline overlay" >&2
+          exit 2
+          ;;
+      esac
+    done
+    exec "$EU4_DSH_PYTHON" -I -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop(1))
+from automation.dsh_profile import exec_native
+exec_native(Path(sys.argv[1]), Path(sys.argv[2]) if sys.argv[2] else None,
+            float(sys.argv[3]), sys.argv[4:])
+' "$INFRA" "$WORKSPACE" "$CAMPAIGN_STATE" "${MINUTES:-120}" dsh \
+      --profile eu4-web --patch "$OFFLINE_PATCH" "$@" $PORT_ARGS
+  fi
   exec dsh --profile eu4-web --patch "$OFFLINE_PATCH" "$@" $PORT_ARGS
 fi
 
 if [ -z "$CAMPAIGN" ]; then
+  if [ "$launcher_only" -eq 0 ]; then
+    echo "run: specify --workspace <linked-worktree> for an offline session, or --campaign <sidecar> --campaign-state <path>" >&2
+    exit 2
+  fi
   # shellcheck disable=SC2086  # PORT_ARGS is a deliberate two-word flag pair
   exec dsh --profile eu4-web "$@" $PORT_ARGS
 fi
@@ -382,7 +349,7 @@ SESSION_DIR=$WORKSPACE
 # from the process cwd. Registering the candidate and making it the default means
 # a new session lands on it without the operator picking anything; it is what the
 # UI's "open folder" does.
-register_workspace "$SESSION_DIR" 0
+register_workspace "$SESSION_DIR"
 
 cat >&2 <<INFO
 

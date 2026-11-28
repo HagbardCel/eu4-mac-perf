@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from automation import (
-    case_locator, dsh_receipts, gfx_ed25519, gfx_frame_compare,
+    campaign_guard, case_locator, dsh_receipts, gfx_frame_compare,
     gfx_gl_control_qualification, gfx_prefix_check, gfx_sprite_replay, state,
 )
 from automation.state import outside_workspace as _outside
@@ -47,22 +47,34 @@ def _policy(workspace: Path, commit: str) -> tuple[dict, str]:
             ROOT, "status", "--porcelain", "--untracked-files=all"):
         raise QualificationError("trusted validator checkout differs from its approved revision")
     state.require_worktree(workspace, ROOT, commit)
+    if state.trusted_git(workspace, "status", "--porcelain", "--untracked-files=all"):
+        raise QualificationError("qualification requires a clean candidate checkpoint")
     return policy, digest
 
 
 def qualify(workspace: Path | str, commit: str, case_id: str | None = None) -> dict:
     workspace = Path(workspace).expanduser().resolve(strict=True)
     policy, policy_digest = _policy(workspace, commit)
-    if not (policy.get("receipt_signing_key") and policy.get("receipt_public_key")):
-        raise QualificationError("operator policy does not name the receipt signing identity")
-    seed_path = _outside(Path(policy["receipt_signing_key"]), workspace)
-    info = seed_path.stat()
-    if not seed_path.is_file() or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise QualificationError("receipt signing key must be a private operator file")
-    seed = bytes.fromhex(seed_path.read_text().strip())
-    public_key = bytes.fromhex(policy["receipt_public_key"])
-    if gfx_ed25519.derive_public_key(seed) != public_key:
-        raise QualificationError("receipt signing key does not match the approved public key")
+    qualified_ref = policy.get("qualified_ref") if case_id is None else None
+    previous_qualified = None
+    if qualified_ref is not None:
+        if not isinstance(qualified_ref, str) or not qualified_ref.startswith("refs/eu4/qualified/"):
+            raise QualificationError("qualified ref must be under refs/eu4/qualified/")
+        state.trusted_git(ROOT, "check-ref-format", qualified_ref)
+        refs = state.trusted_git(ROOT, "for-each-ref",
+                                 "--format=%(refname) %(objectname) %(symref)", qualified_ref)
+        previous_qualified = "0" * 40
+        for line in refs.splitlines():
+            name, oid, symbolic = line.split(" ", 2)
+            if name == qualified_ref:
+                if symbolic:
+                    raise QualificationError("qualified ref must be a direct ref")
+                previous_qualified = oid
+                try:
+                    state.trusted_git(ROOT, "merge-base", "--is-ancestor", oid, commit)
+                except RuntimeError as exc:
+                    raise QualificationError("candidate must descend from the qualified ref") from exc
+                break
     contract_bytes = POLICY_CONTRACT.read_bytes()
     contract = json.loads(contract_bytes)
     if contract["schema"] != POLICY_SCHEMA:
@@ -106,7 +118,7 @@ def qualify(workspace: Path | str, commit: str, case_id: str | None = None) -> d
                     if not previous.resolve().is_relative_to(run_root):
                         raise QualificationError("execution receipt escapes the protected run root")
                 row = reconstruction_diff.qualify_candidate(
-                    ROOT, commit, job, case["reference"], previous=previous, public_key=public_key)
+                    ROOT, commit, job, case["reference"], previous=previous)
             elif case["kind"] == "synthetic-gl":
                 reference = case["reference"]
                 row = gfx_gl_control_qualification.qualify_candidate(ROOT, commit, job, _outside(Path(reference["package"]), workspace),
@@ -146,7 +158,7 @@ def qualify(workspace: Path | str, commit: str, case_id: str | None = None) -> d
                 "schema": SCHEMA, "nonce": directory.name, "case_id": key,
                 "execution_revision": commit, "tree": tree, "policy_sha256": policy_digest,
                 "validator_revision": policy["trusted_revision"], **row,
-            }, seed=seed)
+            })
             receipt_digest = issued["receipt_digest"]
             row["execution_revision"] = commit
         else:
@@ -158,12 +170,19 @@ def qualify(workspace: Path | str, commit: str, case_id: str | None = None) -> d
     decision = dsh_receipts.policy_decision(contract, results, focused=case_id is not None)
     result = {
         "schema": SCHEMA, "revision": commit, "tree": tree, "policy_sha256": policy_digest,
+        "qualified_ref": qualified_ref,
         "mode": "focused" if case_id is not None else "mandatory",
         "required_cases": required, "cases": results, **decision,
         "policy_contract_sha256": sha256_bytes(contract_bytes),
     }
-    path, _ = dsh_receipts.write_receipt(directory, result, seed=seed)
+    campaign_guard.require_active_from_env()
+    path, _ = dsh_receipts.write_receipt(directory, result)
     if case_id is None:
-        dsh_receipts.verify_revision(path, public_key, revision=commit, policy_sha256=policy_digest,
+        dsh_receipts.verify_revision(path, revision=commit, policy_sha256=policy_digest,
                                      contract_path=POLICY_CONTRACT, run_root=run_root)
+    if qualified_ref is not None and result["qualified"]:
+        if _policy(workspace, commit)[1] != policy_digest:
+            raise QualificationError("qualification deployment changed during execution")
+        campaign_guard.require_active_from_env()
+        state.trusted_git(ROOT, "update-ref", "--no-deref", qualified_ref, commit, previous_qualified)
     return {**result, "receipt": str(path)}

@@ -95,9 +95,10 @@ Retained qualification records and their artifact trees live under
 `qualification/` in the same private root. `qualification/final.json` locates
 the final immutable signed aggregate and authentic case, both worker receipts,
 the protected deployment snapshot and the signed artifact inventories. Recover
-signed case and output paths at their recorded run locations for
-`dsh_receipts.verify_revision`. Private signing material remains in the
-operator deployment. [Original observation and scope](../plans/repository-refactor/r3-capture-preparation.md#authenticated-selected-draw-qualification) ·
+signed case and output paths at their recorded run locations. Run
+`dsh_receipts.verify_revision` from `62987738` using the public key in the
+retained deployment and the pinned policy contract. Historical verification
+uses no private signing material. [Original observation and scope](../plans/repository-refactor/r3-capture-preparation.md#authenticated-selected-draw-qualification) ·
 [Aggregate verifier](../automation/dsh_receipts.py)
 
 ## Gate R1 retrieval acceptance

@@ -444,10 +444,11 @@ protected output root, evidence roots and locations for the
 [versioned protected policy](../automation/qualification-policy-v1.json).
 The reviewed policy pins case requirements and stable evidence identities.
 Deployment supplies paths and the newly sealed authentic reference. An evidence
-root can be marked optional for an archive that may be disconnected. It binds `receipt_public_key` to the 32-byte Ed25519
-seed in the operator-owned file named by `receipt_signing_key`. The seed file
-must grant access to its owner only. The DSH adapter takes the workspace from
-the session and imports the Python core from the configured trusted checkout.
+root can be marked optional for an archive that may be disconnected. Set
+`qualified_ref` in the trusted deployment to a workstream ref under
+`refs/eu4/qualified/` to enable promotion. Use a clean linked worktree at the
+completed candidate checkpoint. The DSH adapter takes the workspace from the
+session and imports the Python core from the configured trusted checkout.
 
 ```sh
 python3.14 -m automation.agent_tools eu4_replay qualify \
@@ -459,11 +460,13 @@ report. Focused runs never qualify a revision. The validator writes execution
 receipts at their actual revisions. A function case can name a protected
 earlier receipt through `reuse_receipt`; the validator verifies applicability
 and referenced output bytes before the qualification record can link to it.
-The signed decision carries the digests of the case receipts. The
-`dsh_receipts.verify_revision` operation verifies the revision, policy
-identities, mandatory case receipts and the exact artifact bytes. Ed25519
-authenticates the trusted validator's issuance. The operator controls the
-key file and deployment identity, and only the verifier receives the seed.
+The decision carries the case receipt digests. `dsh_receipts.verify_revision`
+checks the revision, policy, mandatory cases and exact artifact bytes in the
+protected run root. After a passing mandatory decision, the qualifier rechecks
+the deployment and candidate HEAD and advances the configured qualified ref
+with an expected-old update. The run root, policy and shared Git metadata must
+be outside candidate write authority. A deployment without a qualified ref
+still produces the decision for inspection.
 
 The selected-draw path accepts the reviewed synthetic fixture and verified
 original color-only RGBA8 texture attachments through the same candidate
@@ -725,24 +728,6 @@ python3 -m automation.test_runner list --limit 10
 python3 -m automation.test_runner compare --base <id|record.json> --candidate <id|record.json>
 ```
 
-## DSH session efficiency
-
-[`automation/dsh_efficiency.py`](../automation/dsh_efficiency.py) analyzes one
-existing DSH JSONL export (plain or `.jsonl.zstd`): calls by tool, failure rate,
-repeated calls, duplicate test invocations, oversized/truncated results, long
-jobs, tool wait, token usage with cache reads separated, EU4 launches, human
-interventions and goal outcome. It is a one-shot read-only report, not a
-monitoring service. `--turn N` isolates one turn; the M7.0 canary investigation
-is turn 1.
-
-```sh
-python3 -m automation.dsh_efficiency analyze \
-  ~/.local/share/eu4-dsh/sessions/.../session.v4.jsonl.zstd --turn 1
-```
-
-The committed fixture [tests/fixtures/dsh/efficiency-session.jsonl](../tests/fixtures/dsh/efficiency-session.jsonl)
-is synthetic and sanitized: no credentials, machine paths or private content.
-
 ## DSH plugin
 
 `dsh/eu4-tools-plugin` (`@eu4/dsh-tools`) registers the eight names as native
@@ -765,11 +750,11 @@ overlay with `infra` pinned to the trusted checkout. Plugin tests:
 
 ### Receipt verification and applicability
 
-Historical execution verification checks the signed receipt and retained
-artifacts. It requires no candidate rebuild. Reuse is a separate trusted
-applicability decision for the current candidate. It matches the source
-closure, toolchain recipe, environment and evidence identity, and preserves
-the actual execution revision. Aggregate verification checks the signed
-case records against the protected rules, including the pinned function
-corpus digest and its 414 observations. An aggregate can verify successfully
-and still record open qualification requirements.
+Verify historical v1 signed revision receipts with the verifier at
+`62987738`, the recorded public key, and the retained artifacts. New v2
+qualification reuses only applicable v2 records from the protected run root.
+Applicability checks source closure, toolchain recipe, environment and
+evidence identity, preserving the actual execution revision. Aggregate
+verification checks the cases against the protected rules, including the
+pinned function corpus and its 414 observations. A verified aggregate can
+still record open qualification requirements.

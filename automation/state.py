@@ -153,15 +153,17 @@ def _git(path: Path, *args: str) -> str:
     return trusted_git(path, *args).strip()
 
 
-def trusted_git(path: Path, *args: str, text: bool = True):
-    """Resolve immutable Git data without caller environment or replace refs."""
+def trusted_git(path: Path, *args: str, text: bool = True, index_file: Path | None = None):
+    """Run Git without caller environment or replace refs."""
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C",
+           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    if index_file is not None:
+        env["GIT_INDEX_FILE"] = str(index_file)
     try:
         completed = subprocess.run(
             ["/usr/bin/git", "--no-replace-objects", "-c", "core.fsmonitor=false",
              "-C", str(path), *args],
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C",
-                 "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"},
-            capture_output=True, text=text, check=True, timeout=60,
+            env=env, capture_output=True, text=text, check=True, timeout=60,
         )
     except (OSError, subprocess.CalledProcessError) as exc:
         detail = exc.stderr if isinstance(exc, subprocess.CalledProcessError) else str(exc)
@@ -187,7 +189,7 @@ def campaign_lock(path: Path):
         handle.close()
         raise RuntimeError(f"campaign lock held: {path}") from None
     try:
-        yield
+        yield handle
     finally:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()

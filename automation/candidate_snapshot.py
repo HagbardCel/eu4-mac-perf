@@ -20,10 +20,38 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from automation.state import trusted_git
+from automation.state import require_worktree, trusted_git
 
 SCHEMA = "eu4-candidate-snapshot/v1"
 KINDS = ("add", "modify", "delete", "rename", "typechange")
+NATIVE_SCIENTIFIC_PATHS = tuple(
+    f"{root}/{pattern}"
+    for root in ("renderer", "automation", "reverse_engineering", "oracle", "benchmark",
+                 "tooling", "reconstruction_trace", "tests", "docs/renderer",
+                 "analysis/reconstruction")
+    for pattern in ("*.c", "*.h", "*.cc", "*.cpp", "*.hpp", "*.m", "*.mm", "*.metal",
+                    "*.S", "*.def", "*.py", "*.java", "*.sh", "*.md", "*.json",
+                    "*.jsonl", "*.toml", "*.yml", "*.yaml", "*.cmake",
+                    "CMakeLists.txt", "Makefile", "*/CMakeLists.txt", "*/Makefile")
+) + ("CMakeLists.txt", "Makefile", "pyproject.toml",
+     "tests/fixtures/*.csv", "tests/fixtures/*.txt",
+     "oracle/slice/fixtures/*.csv", "oracle/slice/fixtures/*.txt")
+NATIVE_PROTECTED_PATHS = (
+    "automation/campaign_guard.py", "automation/candidate_snapshot.py",
+    "automation/dsh_bridge.py", "automation/dsh_campaign.py",
+    "automation/dsh_profile.py", "automation/dsh_receipts.py",
+    "automation/dsh_review.py", "automation/gfx_ed25519.py", "automation/gfx_revision.py",
+    "automation/gfx_gl_control_authorities.py", "automation/gfx_gl_control_qualification.py",
+    "automation/launch_lease.py", "automation/launch_ledger.py", "automation/qualification-policy-v1.json",
+    "automation/qualification_sandbox.py", "automation/state.py",
+    "automation/test_profiles.py", "automation/test_runner.py",
+    "analysis/reconstruction/_GfxSetConstantBuffer/differential/reference.json",
+)
+NATIVE_EXCLUDED_PATHS = (
+    "*/build/*", "*/cmake-build-*/*", "*/CMakeFiles/*", "*/CMakeCache.txt",
+    "*/cmake_install.cmake", "*/CTestTestfile.cmake", "*/compile_commands.json",
+    "*/.credentials.*", "*/credentials.json", "*/frame-events.jsonl",
+)
 MODE_FILE = "100644"
 MODE_EXEC = "100755"
 MODE_LINK = "120000"
@@ -140,6 +168,7 @@ def validate_delta(
     forbidden: tuple[str, ...] | list[str] = (),
     *,
     allow_symlinks: bool = False,
+    excluded: tuple[str, ...] = (),
 ) -> list[str]:
     """Every entry must be permitted; nothing is silently dropped."""
     from automation.dsh_campaign import path_allowed
@@ -149,6 +178,8 @@ def validate_delta(
         for path in filter(None, (entry["path"], entry.get("old_path"))):
             if not path_allowed(path, allowed):
                 problems.append(f"candidate path outside allowlist: {path}")
+            if path_allowed(path, excluded):
+                problems.append(f"candidate path excluded: {path}")
         for pattern in forbidden:
             joined = str(pattern).rstrip("/")
             for path in filter(None, (entry["path"], entry.get("old_path"))):
@@ -242,6 +273,65 @@ def build_candidate(
         "tree": tree,
         "paths": touched,
     }
+
+
+def _matches_checkpoint(workspace: Path, commit: str) -> bool:
+    with tempfile.TemporaryDirectory(prefix="eu4-checkpoint-index-") as temp:
+        index = Path(temp) / "index"
+        trusted_git(workspace, "read-tree", commit, index_file=index)
+        return not (trusted_git(workspace, "diff", "--no-ext-diff", "--name-only", index_file=index)
+                    or trusted_git(workspace, "ls-files", "--others", "--exclude-standard",
+                                   index_file=index))
+
+
+def checkpoint(workspace: Path, repo: Path, branch: str, identity: str, *,
+               allowed: tuple[str, ...], forbidden: tuple[str, ...] = (),
+               excluded: tuple[str, ...] = ()) -> str:
+    """Publish a settled turn's changes while the caller owns the workspace.
+
+    Retry the same identity after an interrupted ref update. Reconciliation
+    rewrites only the index and only when the files match the protected commit.
+    """
+    if not branch.startswith("refs/heads/") or trusted_git(
+            workspace, "symbolic-ref", "HEAD").strip() != branch:
+        raise SnapshotError("checkpoint requires the bound candidate branch")
+    baseline = trusted_git(repo, "rev-parse", "--verify", branch).strip()
+    require_worktree(workspace, repo, baseline)
+    message = f"Candidate checkpoint {identity}"
+    tree = trusted_git(repo, "rev-parse", f"{baseline}^{{tree}}").strip()
+    index_tree = trusted_git(workspace, "write-tree").strip()
+    if trusted_git(repo, "show", "-s", "--format=%B", baseline).strip() == message:
+        if not _matches_checkpoint(workspace, baseline):
+            raise SnapshotError("checkpoint recovery found newer workspace changes")
+        if index_tree != tree:
+            parent_tree = trusted_git(repo, "rev-parse", f"{baseline}^1^{{tree}}").strip()
+            if index_tree != parent_tree:
+                raise SnapshotError("checkpoint recovery found unexpected staged changes")
+            trusted_git(workspace, "read-tree", "--reset", baseline)
+        return baseline
+    if index_tree != tree:
+        raise SnapshotError("checkpoint requires an unchanged index")
+    delta = enumerate_delta(workspace)
+    if not delta:
+        return baseline
+    problems = validate_delta(delta, allowed, forbidden, excluded=excluded)
+    if problems:
+        raise SnapshotError("; ".join(problems))
+    for entry in delta:
+        path = workspace / entry["path"]
+        if path.name == "Makefile" and entry["exists"]:
+            with path.open("rb") as source:
+                if source.read(40).startswith(b"# CMAKE generated file:"):
+                    raise SnapshotError(f"candidate path is generated: {entry['path']}")
+    commit = build_candidate(workspace, repo, baseline, delta, message)["candidate"]
+    problems = verify_round_trip(repo, baseline, commit, delta)
+    if problems or not _matches_checkpoint(workspace, commit):
+        raise SnapshotError("; ".join(problems) or "workspace changed during checkpoint")
+    trusted_git(repo, "update-ref", "--no-deref", branch, commit, baseline)
+    trusted_git(workspace, "read-tree", "--reset", commit)
+    if trusted_git(workspace, "status", "--porcelain", "--untracked-files=all"):
+        raise SnapshotError("checkpoint published, but the worktree is not settled")
+    return commit
 
 
 def materialize_commit(repo: Path, revision: str, destination: Path,

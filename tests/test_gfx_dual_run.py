@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 from automation import (gfx_align, gfx_artifacts, gfx_diagnostics, gfx_display,
                         gfx_dual_run, gfx_launch, gfx_scenario,
                         gfx_session)  # noqa: E402
+from tests.test_gfx_session import spawn_child  # noqa: E402
 
 _REAL_PROCESS_INFO = gfx_session.process_info
 _MODULE_PATCHES = []
@@ -1203,10 +1204,7 @@ class PostReferenceCleanupTests(unittest.TestCase):
                 run_dir.mkdir(parents=True)
                 observe = run_dir / "observe"
                 observe.mkdir()
-                process = subprocess.Popen(
-                    [sys.executable, "-c", "import time; time.sleep(60)"],
-                    start_new_session=True,
-                )
+                process = spawn_child()
                 spawned.append(process)
                 identity = session.register("reference", process, token=token)
                 return gfx_launch.Launched(

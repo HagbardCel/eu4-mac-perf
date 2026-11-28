@@ -19,8 +19,8 @@ echo "1. the autonomous path is one command:"
 echo "   $INFRA/dsh/scripts/run-campaign.sh $SIDECAR"
 echo "   (it prepares the campaign, binds the workspace and starts headless DSH)"
 echo
-echo "2. for the interactive web UI instead:  $INFRA/dsh/scripts/run.sh"
-echo "   create the session in this checkout, then paste this after /goal:"
+echo "2. for the governed Web UI instead:  $INFRA/dsh/scripts/run.sh --campaign $SIDECAR --campaign-state <protected-state>"
+echo "   create the session in the registered candidate worktree, then paste this after /goal:"
 echo '---8<---'
 "$EU4_DSH_PYTHON" -m automation.dsh_bridge prepare --sidecar "$SIDECAR" |
   "$EU4_DSH_PYTHON" -c 'import json,sys; d=json.load(sys.stdin); print(d.get("objective","") if d.get("ok") else d)'

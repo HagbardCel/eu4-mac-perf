@@ -2194,7 +2194,7 @@ def _compact_case_view(case_path: Path, schema: str, manifest: dict,
 def _json_text(value) -> str:
     """The exact envelope serialization used on stdout (UTF-8, no escaping)."""
     if isinstance(value, dict) and (value.get("result") or {}).get("schema") in (
-            "gfx-event-evidence/v1", "eu4-revision-qualification/v1"):
+            "gfx-event-evidence/v1", "eu4-revision-qualification/v1", "eu4-revision-qualification/v2"):
         return json.dumps(value, separators=(",", ":"),
                           ensure_ascii=False) + "\n"
     return json.dumps(value, indent=2, ensure_ascii=False) + "\n"

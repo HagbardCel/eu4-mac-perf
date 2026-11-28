@@ -12,12 +12,10 @@ Two DSH modes exist, and only one can continue a goal:
 
 | mode | continuation | evidence |
 | --- | --- | --- |
-| `dsh --profile headless` / `run-pilot.sh` | **one turn, then exit** | the one-shot runner has no round driver alive; a goal created in that turn is not continued |
+| `dsh --profile headless` / `run-campaign.sh` | **one turn, then exit** | the one-shot runner has no round driver alive; a goal created in that turn is not continued |
 | `dsh --profile eu4-web` / `run.sh --campaign` / TUI | **native goal rounds** | `@deepseek-ai/dsh-goal-round-driver` is mounted; the campaign no longer declares a round cap, and `update_goal(action="complete")` is denied by `eu4-goal-plugin` unless `eu4_finalize_candidate` passes a fresh checker run |
 
-`run-campaign.sh` and `run-pilot.sh` therefore do **not** schedule or repeat
-turns. They say so in the task text, and this repository does not claim that
-repeated one-turn calls are autonomous goal orchestration. A multi-round
+`run-campaign.sh` runs one turn per call. A multi-round
 campaign is started from the Web/TUI profile with the objective printed by
 `run.sh --campaign <sidecar>`.
 
@@ -52,7 +50,7 @@ A campaign state is created in one of two modes:
 
 `ensure` validates the mode of an existing state as well as creating a new one,
 so a prepared campaign cannot be silently downgraded. Activation is host-wide and fail-closed: the marker in the fixed
-`/tmp/eu4-mac-perf-launch-lease-<uid>` directory is authoritative, no
+`~/.local/state/eu4-mac-perf` directory under the account home is authoritative, no
 environment variable (`TMPDIR`, `EU4_*`) changes that path, an explicit state
 path naming a different campaign is refused as a conflict, and a marker naming a
 missing/corrupt state still refuses launches. A campaign ends with
@@ -128,13 +126,8 @@ interrupted attempt stays visible after a restart.
 - Reuse verified cases and baselines before any recapture; consult
   `eu4_session discover` and existing experiment records first.
 - Prefer compact native diagnostics; full artifacts stay under `.local/`.
-- At most three hypotheses in a *conclusion document* (enforced by
-  `dsh_pilot.validate_conclusion`) with at most two discriminating tests each.
-  This caps a report format, not investigation.
 - Focused tests after changes; the full offline gate at integration milestones,
   not after every edit.
-- The pilot summary counts actual launches, replays, tool calls, model calls,
-  output volume and elapsed time from the run event stream.
 
 ## Offline demonstration
 

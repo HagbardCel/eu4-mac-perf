@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import pwd
 import sys
 import tempfile
 import threading
@@ -265,7 +266,8 @@ class ActivationTests(GuardTestCase):
             try:
                 self.assertEqual(
                     campaign_guard._marker_path(),
-                    launch_lease.DEFAULT_LEASE_DIR / campaign_guard.MARKER_NAME)
+                    Path(pwd.getpwuid(os.getuid()).pw_dir) /
+                    ".local/state/eu4-mac-perf" / campaign_guard.MARKER_NAME)
             finally:
                 self.marker.start()
 
