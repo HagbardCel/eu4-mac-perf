@@ -144,8 +144,10 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
         rows[name.strip()] = row
     for name, binding in (("eu4-goal", "native:"), ("eu4-tools", "nativeWorkspace:")):
         row = rows.get(name, "")
+        disabled = re.search(r"(?m)^[ \t]*disabled:[ \t]*(.*)$", row)
+        enabled_value = "!!js Boolean(!process.env.EU4_NATIVE_WORKSPACE)" if name == "eu4-goal" else "false"
         if ("patch: entry" in dump.stderr or binding not in row
-                or re.search(r"(?m)^\s*disabled:\s*true\s*$", row)):
+                or (disabled and disabled[1].strip() not in ("false", enabled_value))):
             raise ProfileError("profile", f"{name} is unavailable in the composed native profile")
     for plugin in ("eu4-goal", "eu4-tools"):
         problems = verify_local_plugin(plugin, pins[plugin], profile, repo)
