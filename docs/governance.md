@@ -18,9 +18,9 @@ counters. A campaign may run as many justified experiments as it can explain.
 ## Safety
 
 - **Host-wide lease** (`/tmp/eu4-mac-perf-launch-lease-<uid>`, no environment
-  override): one EU4 process per installation. The marker for the active
-  campaign lives in the same fixed directory and is fail-closed: a missing,
-  corrupt or conflicting state refuses launches instead of disabling the guard.
+  override): one EU4 process per installation. The active-campaign marker
+  lives in the account's `~/.local/state/eu4-mac-perf` directory. A missing,
+  corrupt or conflicting state named by the marker refuses launches.
 - **Execution modes**: `autonomous_reconstruction` (default) refuses live
   capture; `controlled_capture` permits the capture workflow. `ensure` refuses
   a mode change.

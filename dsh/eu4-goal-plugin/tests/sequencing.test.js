@@ -426,7 +426,10 @@ test('native admission waits for one real checkpoint and rejects writes after a 
     fs.writeFileSync(record, 'bounded finding')
     const handlers = new Map()
     const { ctx } = harness([])
-    ctx.get = () => undefined
+    let mode = 'workspace-write'
+    ctx.get = name => name === 'sandboxPolicy' ? {
+      resolve: () => ({ mode, workspaceRoot: workspace }),
+    } : undefined
     ctx.on = (name, handler) => handlers.set(name, handler)
     ctx.effect = (fn) => { const dispose = fn(); if (!unmount) unmount = dispose }
     ctx.sessions = { flush: (session) => handlers.get('session/flush')(session) }
@@ -440,6 +443,9 @@ test('native admission waits for one real checkpoint and rejects writes after a 
       data: { turn, reason: { kind: 'stop' } } })
     assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
     assert.equal(ctx._state.guards.at(-1)({ agent, name: 'skill' }), undefined)
+    mode = 'danger-full-access'
+    assert.match(ctx._state.guards.at(-1)({ agent, name: 'bash' }), /confined/)
+    mode = 'workspace-write'
     assert.match(ctx._state.guards.at(-1)({ agent, name: 'bash', arguments: { run_in_background: true } }), /foreground/)
     assert.equal(ctx._state.guards.at(-1)({ agent, name: 'eu4_replay', arguments: { op: 'qualify' } }), undefined)
     end(1)

@@ -14,10 +14,9 @@ import contextlib
 import fcntl
 import json
 import os
+import pwd
 import time
 from pathlib import Path
-
-from automation import launch_lease
 
 SCHEMA = "eu4-campaign-state/v3"
 REFUSAL_SCHEMA = "eu4-campaign-refusal/v1"
@@ -57,16 +56,13 @@ class CampaignRefusal(RuntimeError):
 
 
 def _marker_path() -> Path:
-    """Host-wide activation marker, beside the host-wide launch lease.
+    """Host-wide activation marker, outside native DSH writable directories.
 
     There is deliberately no environment override: a production shell must not
     be able to repoint the marker and thereby disable an active campaign.
     Tests replace this function in-process.
     """
-    # Fixed host-wide location.  Deliberately independent of every environment
-    # override (including the launch-lease directory) so an active stop cannot
-    # be hidden by changing the environment.
-    return launch_lease.DEFAULT_LEASE_DIR / MARKER_NAME
+    return Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local/state/eu4-mac-perf" / MARKER_NAME
 
 
 def _marker_lock_path() -> Path:

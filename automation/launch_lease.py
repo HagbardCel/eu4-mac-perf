@@ -10,7 +10,7 @@ Properties
   (``/tmp/eu4-mac-perf-launch-lease-<uid>``).  The path is a literal, not
   ``tempfile.gettempdir()`` and not an environment override: changing
   ``TMPDIR`` or any ``EU4_*`` variable must not let a second process take a
-  different lock or hide the active campaign marker.  Tests inject
+  different lock. Tests inject
   ``lease_dir`` in-process or through the explicit parameter.
 * The lock key is the canonical executable identity (resolved path plus device
   and inode), so two worktrees, output directories or DSH sessions contend for
@@ -49,9 +49,8 @@ LEASE_SCHEMA = "eu4-launch-lease/v1"
 # lock. Locks are kernel file descriptions, so the directory only has to exist
 # long enough for the cooperating launchers; deleting a live lock file would
 # break exclusion, which is documented as the remaining limitation.
-# Literal, not tempfile.gettempdir(): the marker and the lease must resolve to
-# the same host-wide directory for every process on the machine, regardless of
-# the caller's TMPDIR/ambiente.  /tmp is present on macOS and portable CI.
+# Literal, not tempfile.gettempdir(): every launcher resolves the same lock
+# regardless of the caller's TMPDIR.
 DEFAULT_LEASE_DIR = Path("/tmp") / (
     f"eu4-mac-perf-launch-lease-{getattr(os, 'getuid', lambda: 0)()}"
 )

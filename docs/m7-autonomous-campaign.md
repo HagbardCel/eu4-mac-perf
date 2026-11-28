@@ -50,7 +50,7 @@ A campaign state is created in one of two modes:
 
 `ensure` validates the mode of an existing state as well as creating a new one,
 so a prepared campaign cannot be silently downgraded. Activation is host-wide and fail-closed: the marker in the fixed
-`/tmp/eu4-mac-perf-launch-lease-<uid>` directory is authoritative, no
+`~/.local/state/eu4-mac-perf` directory under the account home is authoritative, no
 environment variable (`TMPDIR`, `EU4_*`) changes that path, an explicit state
 path naming a different campaign is refused as a conflict, and a marker naming a
 missing/corrupt state still refuses launches. A campaign ends with

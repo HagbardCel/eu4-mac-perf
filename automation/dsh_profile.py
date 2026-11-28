@@ -120,7 +120,8 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
         return path
 
     home = protect(Path(os.environ["DSH_HOME"]))
-    for path in (repo, common, state_path, Path(os.environ[gfx_revision.POLICY])):
+    for path in (repo, common, state_path, campaign_guard._marker_path(),
+                 Path(os.environ[gfx_revision.POLICY])):
         protect(path)
     pins = json.loads((repo / "dsh/runtime.json").read_text())["required_plugins"]
     for plugin in ("eu4-goal", "eu4-tools"):
@@ -149,6 +150,7 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
         record = guard.init(worktree=str(workspace), deadline_seconds=minutes * 60)
         os.environ.update(EU4_NATIVE_WORKSPACE=str(workspace), EU4_NATIVE_BRANCH=branch,
                           EU4_NATIVE_DEADLINE=str(record["deadline_epoch"]),
+                          EU4_DSH_INFRA_ROOT=str(repo),
                           EU4_CAMPAIGN_STATE=str(state_path), EU4_TEST_PROFILE="offline",
                           EU4_OFFLINE_ONLY="1")
         print(f"Native reconstruction at {head}, qualified baseline {qualified}; "

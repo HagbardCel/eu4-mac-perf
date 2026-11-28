@@ -256,6 +256,7 @@ export function runTool(tool, args, options = {}) {
       interruption = reason
       child.kill('SIGTERM')
       shutdownLimit = setTimeout(() => {
+        options.onUnsettled?.()
         child.kill('SIGKILL')
         cleanup()
         reject(new Error(`tool ${tool} did not confirm shutdown`, { cause: interruption }))

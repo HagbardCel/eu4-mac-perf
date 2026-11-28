@@ -85,6 +85,12 @@ export function nativeSession(ctx, config) {
     return () => clearTimeout(timer)
   })
   ctx.on('session/flush', flush)
+  ctx.on('eu4/worker-unsettled', session => {
+    if (session !== owner?.session) return
+    failure = new Error('native tool worker did not confirm shutdown')
+    stop(true)?.catch(error => ctx.logger.error(error))
+    ctx.logger.error(failure)
+  })
   ctx.on('session/event', (session, event) => {
     if (session === owner?.session && event.type === 'turn/end' && event.data.turn === admitted) {
       pending = admitted
@@ -117,6 +123,9 @@ export function nativeSession(ctx, config) {
     if (!owns(exec.agent) || admitted === undefined || expired() || pending !== undefined || writing || failure) {
       return 'native reconstruction admission is closed'
     }
+    const policy = ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session })
+    if (policy?.mode !== 'workspace-write' || policy.workspaceRoot !== workspace ||
+        policy.additionalWritableRoots?.length) return 'native reconstruction requires confined workspace writes'
     const args = exec.arguments ?? {}
     if (exec.name === 'eu4_replay' && args.op === 'qualify') return
     if (!foregroundTools.has(exec.name) || args.run_in_background ||

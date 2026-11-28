@@ -280,6 +280,7 @@ export function apply(ctx, config = {}) {
       env: config.env,
       timeoutMs: config.timeoutMs,
       signal: exec?.signal,
+      onUnsettled: () => ctx.emit('eu4/worker-unsettled', exec?.agent?.session),
     })
   })
   let registered = 0
