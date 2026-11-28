@@ -335,6 +335,19 @@ class LauncherEnvironmentTests(unittest.TestCase):
         self.assertIn("declared DSH workspace", ran.stderr + ran.stdout)
         self.assertFalse(self.out.exists(), "prepare refusal must precede dsh")
 
+    def test_campaign_inspection_is_refused_before_creating_state(self) -> None:
+        sidecar, _ = self._campaign_sidecar()
+        state = self.root / "campaign-state.json"
+        for arguments in (["--dump-config"], ["--dump-config", "--port", "0"]):
+            with self.subTest(arguments=arguments):
+                ran = self._run(
+                    ["--campaign", str(sidecar), "--campaign-state", str(state), *arguments],
+                    self.root,
+                )
+                self.assertEqual(ran.returncode, 2, ran.stderr)
+                self.assertFalse(state.exists())
+                self.assertFalse(self.out.exists())
+
     def test_campaign_prepare_passes_without_the_workspace_variable(self) -> None:
         sidecar, workspace = self._campaign_sidecar()
         ran = self._run(

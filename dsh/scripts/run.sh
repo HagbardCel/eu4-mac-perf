@@ -118,6 +118,36 @@ if [ -n "$CAMPAIGN" ] && [ -z "$CAMPAIGN_STATE" ]; then
 fi
 
 
+# Never collide with a DSH that is already running: the composed web default is
+# 127.0.0.1:3080, where the operator's ordinary GUI usually listens. The flag is
+# appended rather than prepended, because a launcher option such as --dump-config
+# is only recognised before the first app argument.
+seen_port=0
+launcher_only=0
+option_value=0
+for argument in "$@"; do
+  if [ "$option_value" -eq 1 ]; then
+    option_value=0
+    continue
+  fi
+  case "$argument" in
+    --port) seen_port=1; option_value=1 ;;
+    --port=*) seen_port=1 ;;
+    --host|--public-url|--trusted-host|--tls-cert|--tls-key) option_value=1 ;;
+    --dump-config|--dump-config-schema|--dump-default-config|--help|-h|--version|-V)
+      if [ "$#" -ne 1 ] || [ -n "$CAMPAIGN" ]; then
+        echo "run: use $argument without a campaign or other DSH arguments" >&2
+        exit 2
+      fi
+      launcher_only=1
+      ;;
+  esac
+done
+PORT_ARGS=''
+if [ "$seen_port" -eq 0 ] && [ "$launcher_only" -eq 0 ]; then
+  PORT_ARGS="--port ${EU4_DSH_PORT:-0}"
+fi
+
 if [ -n "$WORKSPACE" ]; then
   [ -d "$WORKSPACE" ] || {
     echo "run: --workspace is not a directory: $WORKSPACE" >&2
@@ -252,36 +282,6 @@ from automation.dsh_profile import register_workspace
 register_workspace(Path(sys.argv[1]), Path(sys.argv[2]), strict=False)
 ' "$INFRA" "$DSH_HOME" "$1"
 }
-
-# Never collide with a DSH that is already running: the composed web default is
-# 127.0.0.1:3080, where the operator's ordinary GUI usually listens. The flag is
-# appended rather than prepended, because a launcher option such as --dump-config
-# is only recognised before the first app argument.
-seen_port=0
-launcher_only=0
-option_value=0
-for argument in "$@"; do
-  if [ "$option_value" -eq 1 ]; then
-    option_value=0
-    continue
-  fi
-  case "$argument" in
-    --port) seen_port=1; option_value=1 ;;
-    --port=*) seen_port=1 ;;
-    --host|--public-url|--trusted-host|--tls-cert|--tls-key) option_value=1 ;;
-    --dump-config|--dump-config-schema|--dump-default-config|--help|-h|--version|-V)
-      if [ "$#" -ne 1 ]; then
-        echo "run: use $argument without other DSH arguments" >&2
-        exit 2
-      fi
-      launcher_only=1
-      ;;
-  esac
-done
-PORT_ARGS=''
-if [ "$seen_port" -eq 0 ] && [ "$launcher_only" -eq 0 ]; then
-  PORT_ARGS="--port ${EU4_DSH_PORT:-0}"
-fi
 
 if [ -n "$WORKSPACE" ]; then
   OFFLINE_PATCH=$INFRA/dsh/profile/offline-reconstruction.patch.yml
