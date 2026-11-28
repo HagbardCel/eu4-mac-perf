@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import os
+import signal
 import socket
 import sys
 import subprocess
@@ -575,6 +576,19 @@ int main(int argc, char **argv) {
             self.assertIn("Operation not permitted", denied.stderr)
             with self.assertRaises(subprocess.TimeoutExpired):
                 qualification_sandbox.run(["/bin/sleep", "5"], writable=job, timeout=0.01)
+            real_popen = subprocess.Popen
+            started = []
+
+            def interrupt_startup(*args, **kwargs):
+                process = real_popen(*args, **kwargs)
+                started.append(process)
+                signal.raise_signal(signal.SIGTERM)
+                return process
+
+            with mock.patch.object(subprocess, "Popen", side_effect=interrupt_startup):
+                with self.assertRaises(KeyboardInterrupt):
+                    qualification_sandbox.run(["/bin/sleep", "5"], writable=job)
+            self.assertIsNotNone(started[0].poll())
             commit = state.trusted_git(gfx_revision.ROOT, "rev-parse", "HEAD").strip()
             policy = {"run_root": str(root / "runs"), "trusted_revision": commit}
             workspace = root / "candidate"
