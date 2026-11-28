@@ -2,7 +2,6 @@
 # Boot the eu4-web profile, optionally with a campaign or an offline experiment
 # workspace already selected.
 #
-#   ./dsh/scripts/run.sh                       # plain profile, free port
 #   ./dsh/scripts/run.sh --campaign <sidecar>  # prepare the campaign, then boot
 #   ./dsh/scripts/run.sh --workspace <dir>     # start a bounded offline window in <dir>
 #
@@ -105,6 +104,10 @@ if [ -n "$CAMPAIGN" ] && [ -n "$WORKSPACE" ]; then
 fi
 if [ -n "$MINUTES" ] && [ -z "$WORKSPACE" ]; then
   echo "run: --minutes requires --workspace" >&2
+  exit 2
+fi
+if [ -n "$CAMPAIGN_STATE" ] && [ -z "$WORKSPACE$CAMPAIGN" ]; then
+  echo "run: --campaign-state requires --workspace or --campaign" >&2
   exit 2
 fi
 # A campaign carries an operator deadline and a safety mode. Without a state
@@ -259,7 +262,7 @@ launcher_only=0
 for argument in "$@"; do
   case "$argument" in
     --port|--port=*) seen_port=1 ;;
-    --dump-config|--dump-config-schema|--dump-default-config) launcher_only=1 ;;
+    --dump-config|--dump-config-schema|--dump-default-config|--help|-h|--version|-V) launcher_only=1 ;;
   esac
 done
 PORT_ARGS=''
@@ -298,6 +301,10 @@ exec_native(Path(sys.argv[1]), Path(sys.argv[2]) if sys.argv[2] else None,
 fi
 
 if [ -z "$CAMPAIGN" ]; then
+  if [ "$launcher_only" -eq 0 ]; then
+    echo "run: specify --workspace <linked-worktree> for an offline session, or --campaign <sidecar> --campaign-state <path>" >&2
+    exit 2
+  fi
   # shellcheck disable=SC2086  # PORT_ARGS is a deliberate two-word flag pair
   exec dsh --profile eu4-web "$@" $PORT_ARGS
 fi

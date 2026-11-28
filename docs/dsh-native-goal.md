@@ -421,7 +421,7 @@ code**.
 ./dsh/scripts/preflight.sh             # fail-closed checks on the composed profile
 ./dsh/scripts/smoke-boot.sh            # prove the plugin mounted and registered
 ./dsh/scripts/skill-catalog.sh         # prove the agent's catalog has the skill
-./dsh/scripts/run.sh                   # boot the eu4-web profile
+./dsh/scripts/run.sh --workspace <linked-worktree>  # bounded offline reconstruction
 ./dsh/scripts/smoke-goal.sh [sidecar]  # print the exact /goal objective
 ```
 

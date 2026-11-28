@@ -448,7 +448,7 @@ class LauncherInterpreterTests(unittest.TestCase):
 
     def _run(self, extra_env: dict | None = None) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [str(RUN)], cwd=self.root, env=self._env(extra_env),
+            [str(RUN), "--dump-config"], cwd=self.root, env=self._env(extra_env),
             capture_output=True, text=True, check=False, timeout=180,
         )
 

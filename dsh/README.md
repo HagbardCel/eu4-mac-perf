@@ -28,7 +28,6 @@ Two deliberate deviations from the shipped web profile:
 ./dsh/scripts/preflight.sh          # fail-closed checks on the composed profile
 ./dsh/scripts/smoke-boot.sh         # boot a session and prove the plugin mounted
 ./dsh/scripts/skill-catalog.sh      # prove the agent's catalog has the skill
-./dsh/scripts/run.sh                # boot the profile on a free port
 ./dsh/scripts/run.sh --workspace <dir>  # bounded offline reconstruction
 ./dsh/scripts/smoke-goal.sh [sidecar]  # print the exact /goal objective
 EU4_CAMPAIGN_STATE=<path> ./dsh/scripts/run-campaign.sh <sidecar>  # one-turn campaign (state required)
@@ -182,7 +181,8 @@ procedure.
 Override the model without editing tracked config:
 
 ```sh
-EU4_DSH_PROVIDER=opencode-go EU4_DSH_MODEL=deepseek-v4.1-flash ./dsh/scripts/run.sh
+EU4_DSH_PROVIDER=opencode-go EU4_DSH_MODEL=deepseek-v4.1-flash \
+  ./dsh/scripts/run.sh --workspace <linked-worktree>
 ```
 
 ## Pinned runtime
