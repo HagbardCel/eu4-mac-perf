@@ -4,7 +4,7 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 const foregroundTools = new Set([
-  'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image',
+  'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image', 'skill',
   'get_goal', 'create_goal', 'update_goal', 'eu4_re_query', 'eu4_research',
 ])
 const checkpointScript = `
@@ -16,6 +16,7 @@ paths = tuple(f"{root}/*.{suffix}" for root, suffixes in {
     "renderer": "c h cpp hpp m mm metal S def",
     "tests": "c h cpp m mm py",
     "docs/renderer": "md",
+    "analysis/reconstruction": "md",
 }.items() for suffix in suffixes.split())
 print(checkpoint(Path(workspace), Path.cwd(), branch, identity, allowed=paths))
 `
