@@ -168,6 +168,22 @@ key file was also readable under the pinned DSH write fence. No key bytes were
 read. It must be outside routine candidate read access at native cutover, as
 must the separate DSH provider credentials.
 
+The Git checkpoint owner now verifies the intended tree against the worktree,
+uses an expected-old branch update, and can reconcile an interrupted index
+update by retrying the same turn identity. The pinned SessionStore and native
+round-driver probe ran this operation on disposable linked worktrees. A
+successful checkpoint released the next round and an excluded path disarmed the
+goal. That probe exercised the hook boundary with an in-memory agent. The
+production admission hook, persisted session deadline and scientific demo
+remain open.
+
+DSH provisioning now leaves credential storage to DSH. A fresh-profile
+synthetic probe resolved the launch credential with no persistent copy, and
+the native child scrubbed that variable. An unconfined same-user child could
+inspect the synthetic parent environment. The fenced shell refused that
+inspection command. Routine provider-key deployment and offline storage of the
+separate R2b key are prerequisites for the model-backed demonstration.
+
 ### R3 enabling-code removal candidates
 
 Keep the R0 estimate of 400 additions, 600 verified removals and net −200 enabling lines. The first candidates are duplicated M7 event-20 reference admission and verdict plumbing, overlapping candidate worktree/path validation, and repeated ordinary file digest routines in evidence discovery and GL qualification. Existing campaign callers, historic receipt formats and no-follow evidence digests keep their established semantics. Count removed bodies once and record the consuming tests before removal. Measure native state observation and offscreen renderer behavior separately. The verified deletion total, cumulative result and any exception belong in the closure review.

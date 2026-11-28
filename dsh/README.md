@@ -129,21 +129,24 @@ so the new-session flow selects it without an operator pick.
 
 ## Provider and credentials
 
-The shipped `web` bundle mounts `llm-pi-ai` with no providers and leaves the base
-default model (`deepseek-official`/`deepseek-flash`) in place. A dedicated home
-has no credentials for that, so the UI asks for an API key. Three things fix it,
-and `provision.sh` handles all three:
+The profile uses native DSH authentication through
+`apiKeyEnv: OPENCODE_GO_API_KEY`. Supply a dedicated revocable provider key
+in the launch environment, without putting it in a command argument, `.env`,
+or the Web credential editor. For OpenCode Go, keep Extra Usage disabled if
+the session should stop at the included allowance.
 
-1. the tracked overlay declares the `opencode-go` provider
-   (`apiKeyEnv: OPENCODE_GO_API_KEY`) and an `agent-default-model`;
-2. `provision.sh` copies `~/.dsh/.credentials.yaml` into the dedicated home
-   (mode `0600`), so the key is shared with the host installation;
-3. re-provisioning refreshes it — `--refresh-credentials` forces a re-copy after
-   the host rotates a key.
+Provisioning leaves credential files alone. Existing stored credentials take
+precedence over the launch environment and remain readable to same-user tools.
+Before autonomous use, remove the active key from both the interactive and
+EU4 DSH stores through native DSH or revoke the copied key and use a fresh
+environment-only credential. Store the R2b signing key offline during native
+sessions. R3 qualification does not use it.
 
-Copying is deliberate: a key saved through the UI then cannot write back into the
-host's credential store. If you would rather supply the key at run time, export
-`OPENCODE_GO_API_KEY` in the shell that launches `run.sh` and skip the file.
+The pinned subprocess provider scrubs inherited provider variables for ordinary
+child invocations. An unconfined same-user process on macOS can inspect the
+launch environment. The fenced shell refused the same process-inspection
+probe. The provider-key exception for residual same-user exposure requires an
+operator decision before an autonomous run.
 
 Override the model without editing tracked config:
 

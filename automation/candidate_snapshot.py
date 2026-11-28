@@ -20,7 +20,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from automation.state import trusted_git
+from automation.state import require_worktree, trusted_git
 
 SCHEMA = "eu4-candidate-snapshot/v1"
 KINDS = ("add", "modify", "delete", "rename", "typechange")
@@ -242,6 +242,58 @@ def build_candidate(
         "tree": tree,
         "paths": touched,
     }
+
+
+def _matches_checkpoint(workspace: Path, commit: str) -> bool:
+    with tempfile.TemporaryDirectory(prefix="eu4-checkpoint-index-") as temp:
+        index = Path(temp) / "index"
+        trusted_git(workspace, "read-tree", commit, index_file=index)
+        return not (trusted_git(workspace, "diff", "--no-ext-diff", "--name-only", index_file=index)
+                    or trusted_git(workspace, "ls-files", "--others", "--exclude-standard",
+                                   index_file=index))
+
+
+def checkpoint(workspace: Path, repo: Path, branch: str, identity: str, *,
+               allowed: tuple[str, ...], forbidden: tuple[str, ...] = ()) -> str:
+    """Publish a settled turn's changes while the caller owns the workspace.
+
+    Retry the same identity after an interrupted ref update. Reconciliation
+    rewrites only the index and only when the files match the protected commit.
+    """
+    if not branch.startswith("refs/heads/") or trusted_git(
+            workspace, "symbolic-ref", "HEAD").strip() != branch:
+        raise SnapshotError("checkpoint requires the bound candidate branch")
+    baseline = trusted_git(repo, "rev-parse", "--verify", branch).strip()
+    require_worktree(workspace, repo, baseline)
+    message = f"Candidate checkpoint {identity}"
+    tree = trusted_git(repo, "rev-parse", f"{baseline}^{{tree}}").strip()
+    index_tree = trusted_git(workspace, "write-tree").strip()
+    if trusted_git(repo, "show", "-s", "--format=%B", baseline).strip() == message:
+        if not _matches_checkpoint(workspace, baseline):
+            raise SnapshotError("checkpoint recovery found newer workspace changes")
+        if index_tree != tree:
+            parent_tree = trusted_git(repo, "rev-parse", f"{baseline}^1^{{tree}}").strip()
+            if index_tree != parent_tree:
+                raise SnapshotError("checkpoint recovery found unexpected staged changes")
+            trusted_git(workspace, "read-tree", "--reset", baseline)
+        return baseline
+    if index_tree != tree:
+        raise SnapshotError("checkpoint requires an unchanged index")
+    delta = enumerate_delta(workspace)
+    if not delta:
+        return baseline
+    problems = validate_delta(delta, allowed, forbidden)
+    if problems:
+        raise SnapshotError("; ".join(problems))
+    commit = build_candidate(workspace, repo, baseline, delta, message)["candidate"]
+    problems = verify_round_trip(repo, baseline, commit, delta)
+    if problems or not _matches_checkpoint(workspace, commit):
+        raise SnapshotError("; ".join(problems) or "workspace changed during checkpoint")
+    trusted_git(repo, "update-ref", "--no-deref", branch, commit, baseline)
+    trusted_git(workspace, "read-tree", "--reset", commit)
+    if trusted_git(workspace, "status", "--porcelain", "--untracked-files=all"):
+        raise SnapshotError("checkpoint published, but the worktree is not settled")
+    return commit
 
 
 def materialize_commit(repo: Path, revision: str, destination: Path,

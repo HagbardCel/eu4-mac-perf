@@ -28,9 +28,8 @@
 # Provider and model. The shipped web bundle mounts `llm-pi-ai` without any
 # providers and leaves the base default model (deepseek-official/deepseek-flash)
 # in place, which this dedicated home has no credentials for -- so the UI asks
-# for an API key. These two rows mirror the host profile's own user layer, and
-# the secret itself is shared by provision.sh. Both are env-overridable so a
-# different provider can be used without editing tracked config.
+# for an API key. The provider resolves it through DSH's native credentials
+# service. The provider/model are env-overridable without editing tracked config.
 - id: llm-pi-ai
   name: "@deepseek-ai/dsh-llm-pi-ai"
   config:
