@@ -118,7 +118,7 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
 
     def protect(path: Path) -> Path:
         path = state.outside_workspace(path, workspace)
-        if any(path.is_relative_to(root) for root in temp_roots):
+        if any(path.is_relative_to(root) or root.is_relative_to(path) for root in temp_roots):
             raise ProfileError("unprotected_path", str(path))
         return path
 
@@ -132,8 +132,17 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
     if version != runtime["dsh"]["version"]:
         raise ProfileError("version-pin", f"pinned DSH {runtime['dsh']['version']}, found {version}")
     pins = runtime["required_plugins"]
+    profile = home / "profiles/eu4-web"
+    if (profile / "cordis.patch.yml").read_bytes() != (
+            repo / "dsh/profile/eu4-web/cordis.patch.yml").read_bytes():
+        raise ProfileError("profile", "synchronize the native profile with dsh/scripts/provision.sh")
+    dump = subprocess.run([*argv[:5], "--dump-config"], text=True, capture_output=True, check=True)
+    if "patch: entry" in dump.stderr or any(
+            not any(line.strip() == f"- id: {name}" for line in dump.stdout.splitlines())
+            for name in ("eu4-goal", "eu4-tools")):
+        raise ProfileError("profile", "required rows are missing from the composed DSH profile")
     for plugin in ("eu4-goal", "eu4-tools"):
-        problems = verify_local_plugin(plugin, pins[plugin], home / "profiles/eu4-web", repo)
+        problems = verify_local_plugin(plugin, pins[plugin], profile, repo)
         if problems:
             raise ProfileError("profile", "; ".join(problems))
     if os.environ.get("DSH_PERMISSION_MODE", "workspace-write") != "workspace-write":

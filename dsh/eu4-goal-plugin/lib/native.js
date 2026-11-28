@@ -129,10 +129,15 @@ export function nativeSession(ctx, config) {
     ctx.logger.error(failure)
   })
   ctx.on('session/event', (session, event) => {
-    if (session === owner?.session && event.type === 'turn/end' && event.data.turn === admitted) {
+    if (event.type !== 'turn/end' || session.header.cwd !== workspace ||
+        (owner && session !== owner.session)) return
+    if (event.data.turn === admitted) {
       pending = admitted
       admitted = undefined
-      if (event.data.reason.kind === 'aborted') stop(false)?.catch(error => ctx.logger.error(error))
+    }
+    if (event.data.reason.kind === 'aborted' &&
+        (owner || event.data.reason.reason?.kind === 'user')) {
+      stop(false)?.catch(error => ctx.logger.error(error))
     }
   })
   ctx.on('agent/status', ({ agent, status }) => {

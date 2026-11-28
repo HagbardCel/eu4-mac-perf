@@ -24,7 +24,14 @@ from automation import gfx_session, launch_ledger  # noqa: E402
 
 _REAL_PROCESS_INFO = gfx_session.process_info
 
-CHILD = [sys.executable, "-c", "import time; time.sleep(60)"]
+CHILD = [sys.executable, "-c", """
+import os, sys, time
+parent = int(sys.argv[1])
+for _ in range(600):
+    if os.getppid() != parent:
+        break
+    time.sleep(0.1)
+"""]
 
 
 def portable_process_info(pid: int) -> dict | None:
@@ -59,7 +66,7 @@ def portable_process_info(pid: int) -> dict | None:
 
 
 def spawn_child() -> subprocess.Popen:
-    return subprocess.Popen(CHILD, start_new_session=True,
+    return subprocess.Popen([*CHILD, str(os.getpid())], start_new_session=True,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
