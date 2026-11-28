@@ -139,12 +139,12 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
         raise ProfileError("profile", "synchronize the native profile with dsh/scripts/provision.sh")
     dump = subprocess.run([*argv[:5], "--dump-config"], text=True, capture_output=True, check=True)
     rows = {}
-    for section in re.split(r"(?m)^[ \t]*- id: +", dump.stdout)[1:]:
+    for section in re.split(r"(?m)^- id: +", dump.stdout)[1:]:
         name, _, row = section.partition("\n")
         rows[name.strip()] = row
     for name, binding in (("eu4-goal", "native:"), ("eu4-tools", "nativeWorkspace:")):
         row = rows.get(name, "")
-        disabled = re.search(r"(?m)^[ \t]*disabled:[ \t]*(.*)$", row)
+        disabled = re.search(r"(?m)^  disabled:[ \t]*(.*)$", row)
         enabled_value = "!!js Boolean(!process.env.EU4_NATIVE_WORKSPACE)" if name == "eu4-goal" else "false"
         if ("patch: entry" in dump.stderr or binding not in row
                 or (disabled and disabled[1].strip() not in ("false", enabled_value))):
