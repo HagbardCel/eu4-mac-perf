@@ -411,7 +411,7 @@ test('native admission waits for one real checkpoint and rejects writes after a 
   const git = (cwd, ...args) => execFileSync('/usr/bin/git', ['-C', cwd, ...args], {
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
   }).trim()
-  let unmount
+  const disposers = []
   try {
     fs.mkdirSync(repo)
     fs.symlinkSync(path.join(INFRA, 'automation'), path.join(repo, 'automation'), 'dir')
@@ -433,11 +433,15 @@ test('native admission waits for one real checkpoint and rejects writes after a 
       kill: () => {},
       wait: async () => { active = false },
     }
+    let finishShell
+    const runtime = { spawn: () => ({
+      waitForExit: () => new Promise(resolve => { finishShell = resolve }),
+    }) }
     ctx.get = name => name === 'sandboxPolicy' ? {
       resolve: () => ({ mode, workspaceRoot: workspace }),
-    } : name === 'jobs' ? jobs : undefined
+    } : { jobs, subprocess: runtime }[name]
     ctx.on = (name, handler) => handlers.set(name, handler)
-    ctx.effect = (fn) => { const dispose = fn(); if (!unmount) unmount = dispose }
+    ctx.effect = (fn) => { disposers.push(fn()) }
     ctx.sessions = { flush: (session) => handlers.get('session/flush')(session) }
     const session = { id: 'native-fixture', header: { cwd: workspace }, snapshotEvents: () => [] }
     const agent = { session }
@@ -454,8 +458,14 @@ test('native admission waits for one real checkpoint and rejects writes after a 
     mode = 'workspace-write'
     assert.match(ctx._state.guards.at(-1)({ agent, name: 'bash', arguments: { run_in_background: true } }), /foreground/)
     assert.equal(ctx._state.guards.at(-1)({ agent, name: 'eu4_replay', arguments: { op: 'qualify' } }), undefined)
+    runtime.spawn({})
+    assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
     end(1)
-    await Promise.all([ctx.sessions.flush(session), ctx.sessions.flush(session)])
+    const flush = Promise.all([ctx.sessions.flush(session), ctx.sessions.flush(session)])
+    await delay(30)
+    assert.equal(git(workspace, 'rev-parse', 'HEAD'), baseline)
+    finishShell(true)
+    await flush
     assert.equal(active, false)
     const checkpoint = git(workspace, 'rev-parse', 'HEAD')
     assert.notEqual(checkpoint, baseline)
@@ -467,7 +477,7 @@ test('native admission waits for one real checkpoint and rejects writes after a 
     assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'reject')
     assert.equal(git(workspace, 'rev-parse', 'HEAD'), checkpoint)
   } finally {
-    unmount?.()
+    for (const dispose of disposers.reverse()) dispose?.()
     fs.rmSync(scratch, { recursive: true, force: true })
   }
 })
@@ -476,10 +486,10 @@ test('persisted expiry rejects old windows and cancels and closes admission at t
   const handlers = new Map()
   const { ctx } = harness([])
   let cancelled = 0
-  let unmount
-  ctx.get = () => undefined
+  const disposers = []
+  ctx.get = name => name === 'subprocess' ? { spawn() {} } : undefined
   ctx.on = (name, handler) => handlers.set(name, handler)
-  ctx.effect = (fn) => { const dispose = fn(); if (!unmount) unmount = dispose }
+  ctx.effect = (fn) => { disposers.push(fn()) }
   ctx.goals.disarm = () => {}
   const session = { header: { cwd: '/test-worktree' }, snapshotEvents: () => [] }
   const agent = { session, status: 'running', cancel: () => { cancelled++ } }
@@ -496,6 +506,6 @@ test('persisted expiry rejects old windows and cancels and closes admission at t
     assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'reject')
     assert.throws(() => apply(ctx, { native }), /unexpired/)
   } finally {
-    unmount?.()
+    for (const dispose of disposers.reverse()) dispose?.()
   }
 })

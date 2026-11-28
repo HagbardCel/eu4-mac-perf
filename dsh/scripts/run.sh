@@ -353,6 +353,14 @@ INFO
   # applied after it, so an operator overlay can still override individual rows.
   # shellcheck disable=SC2086  # PORT_ARGS is a deliberate two-word flag pair
   if [ -n "$CAMPAIGN_STATE" ] && [ "$launcher_only" -eq 0 ]; then
+    for argument in "$@"; do
+      case "$argument" in
+        --patch|--patch=*|--profile|--profile=*|--from-default-profile|--from-default-profile=*)
+          echo "run: bounded native sessions use the provisioned Web profile and its offline overlay" >&2
+          exit 2
+          ;;
+      esac
+    done
     exec "$EU4_DSH_PYTHON" -I -c '
 import sys
 from pathlib import Path

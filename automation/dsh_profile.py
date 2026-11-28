@@ -100,6 +100,7 @@ def verify_local_plugin(plugin_id: str, spec: dict, profile_dir: Path | str,
 def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[str]) -> None:
     """Lease the linked worktree for one native DSH host process."""
     import math
+    import subprocess
     import tempfile
 
     from automation import campaign_guard, gfx_revision, state
@@ -111,7 +112,8 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
     if not math.isfinite(minutes) or not 0 < minutes <= 120:
         raise ProfileError("deadline", "minutes must be positive and at most 120")
     # Seatbelt's standard temp write grants also apply outside the worktree.
-    temp_roots = Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()
+    dsh_temp = os.environ.get("TMPDIR") or os.environ.get("TMP") or os.environ.get("TEMP") or "/tmp"
+    temp_roots = {Path(path).resolve() for path in ("/tmp", dsh_temp, tempfile.gettempdir())}
 
     def protect(path: Path) -> Path:
         path = state.outside_workspace(path, workspace)
@@ -123,7 +125,11 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
     for path in (repo, common, state_path, campaign_guard._marker_path(),
                  Path(os.environ[gfx_revision.POLICY])):
         protect(path)
-    pins = json.loads((repo / "dsh/runtime.json").read_text())["required_plugins"]
+    runtime = json.loads((repo / "dsh/runtime.json").read_text())
+    version = subprocess.check_output([argv[0], "--version"], text=True).strip()
+    if version != runtime["dsh"]["version"]:
+        raise ProfileError("version-pin", f"pinned DSH {runtime['dsh']['version']}, found {version}")
+    pins = runtime["required_plugins"]
     for plugin in ("eu4-goal", "eu4-tools"):
         problems = verify_local_plugin(plugin, pins[plugin], home / "profiles/eu4-web", repo)
         if problems:

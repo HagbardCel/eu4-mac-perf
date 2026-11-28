@@ -1,5 +1,6 @@
 /** Checkpoint native turns and enforce one operator-owned session deadline. */
 import { execFile } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
@@ -35,16 +36,38 @@ export function nativeSession(ctx, config) {
   let failure
   let stopped = false
   let shutdown
+  let round
   const expired = () => stopped || performance.now() >= expires || Date.now() >= Number(deadline) * 1000
   const owns = (agent) => agent && agent.session === owner?.session
   const activeJobs = () => ctx.get('jobs')?.list(owner.session.id).filter(job => job.finishedAt === undefined) ?? []
 
-  async function settleJobs() {
+  // A job result records the shell's exit. Only DSH's subprocess handle
+  // confirms that its observable process group has exited.
+  ctx.effect(() => {
+    const runtime = ctx.get('subprocess')
+    const spawn = runtime.spawn
+    runtime.spawn = function (spec) {
+      const current = round
+      if (!current) return spawn.call(this, spec)
+      const signal = spec.signal ? AbortSignal.any([spec.signal, current.stop.signal]) : current.stop.signal
+      const handle = spawn.call(this, { ...spec, signal })
+      const exited = handle.waitForExit().catch(() => false)
+      current.exited = Promise.all([current.exited, exited]).then(([prior, next]) => prior && next)
+      return handle
+    }
+    return () => { runtime.spawn = spawn }
+  })
+
+  async function settleWriters() {
+    round?.stop.abort()
     const jobs = activeJobs()
     const registry = ctx.get('jobs')
     for (const job of jobs) registry.kill(job.id, owner.session.id)
     await Promise.all(jobs.map(job => registry.wait(job.id, 15_000, owner.session.id)))
     if (activeJobs().length) throw new Error('native jobs did not confirm shutdown')
+    if (round && !await Promise.race([round.exited, delay(15_000, false, { ref: false })])) {
+      throw new Error('native shell processes did not confirm shutdown')
+    }
   }
 
   async function flush(session) {
@@ -54,7 +77,7 @@ export function nativeSession(ctx, config) {
     const turn = pending
     writing = (async () => {
       await shutdown
-      await settleJobs()
+      await settleWriters()
       if (ctx.get('terminals')?.list(owner).length) {
         throw new Error('cannot checkpoint while native terminals remain active')
       }
@@ -63,6 +86,7 @@ export function nativeSession(ctx, config) {
         infra, workspace, branch, `${session.id}:${turn}`], { cwd: infra, timeout: 120_000,
         env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } })
       pending = undefined
+      round = undefined
       ctx.logger.info(`candidate checkpoint ${stdout.trim()}`)
     })().catch(error => { failure = error; throw error }).finally(() => { writing = undefined })
     return writing
@@ -75,7 +99,7 @@ export function nativeSession(ctx, config) {
     shutdown = Promise.resolve().then(async () => {
       ctx.goals.disarm(owner)
       if (cancelTurn) owner.cancel({ kind: 'user' })
-      await settleJobs()
+      await settleWriters()
     })
     return shutdown
   }
@@ -121,7 +145,10 @@ export function nativeSession(ctx, config) {
     if (expired()) return { kind: 'reject' }
     const decision = await next()
     if (expired() || failure) return { kind: 'reject' }
-    if (decision.kind === 'enter') admitted = turn
+    if (decision.kind === 'enter' && admitted !== turn) {
+      round = { stop: new AbortController(), exited: Promise.resolve(true) }
+      admitted = turn
+    }
     return decision
   })
   ctx.effect(() => ctx.tools.guard(exec => {

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from automation import (
-    case_locator, dsh_receipts, gfx_frame_compare,
+    campaign_guard, case_locator, dsh_receipts, gfx_frame_compare,
     gfx_gl_control_qualification, gfx_prefix_check, gfx_sprite_replay, state,
 )
 from automation.state import outside_workspace as _outside
@@ -175,6 +175,7 @@ def qualify(workspace: Path | str, commit: str, case_id: str | None = None) -> d
         "required_cases": required, "cases": results, **decision,
         "policy_contract_sha256": sha256_bytes(contract_bytes),
     }
+    campaign_guard.require_active_from_env()
     path, _ = dsh_receipts.write_receipt(directory, result)
     if case_id is None:
         dsh_receipts.verify_revision(path, revision=commit, policy_sha256=policy_digest,
@@ -182,5 +183,6 @@ def qualify(workspace: Path | str, commit: str, case_id: str | None = None) -> d
     if qualified_ref is not None and result["qualified"]:
         if _policy(workspace, commit)[1] != policy_digest:
             raise QualificationError("qualification deployment changed during execution")
+        campaign_guard.require_active_from_env()
         state.trusted_git(ROOT, "update-ref", "--no-deref", qualified_ref, commit, previous_qualified)
     return {**result, "receipt": str(path)}

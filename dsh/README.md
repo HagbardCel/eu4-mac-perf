@@ -141,15 +141,18 @@ and start with an unused state path:
 Use `--minutes <n>` to shorten the 120-minute window. The deadline starts when
 the launcher sets the existing guard state immediately before boot. Open a
 fresh Web session and start a native `/goal` for the workstream. The same
-running host retains the deadline when the browser reconnects. Expiry cancels
-the admitted agent and closes both tool and turn admission. A restart with an
+running host retains the deadline when the browser reconnects. Use Web Cancel
+to stop the native session. Expiry likewise cancels the admitted agent and
+closes tool and turn admission. A restart with an
 existing state path is refused pending worker and Git recovery. After confirming
 shutdown, use the existing `campaign_guard deactivate --state <protected-state>`
 operation to release the host marker. Inspect the retained worktree and
 checkpoint or stash any pending edits before starting a fresh native window
 with a new state path. Checkpoints
 capture renderer source, tests and canonical renderer knowledge. The dedicated
-mode uses confined foreground tools and the trusted R3 qualifier.
+mode uses confined foreground tools and the trusted R3 qualifier. Stop and
+deactivate any campaign from an older checkout before launching a native
+window, and use the current checkout for governed work after that transition.
 
 The checkout, its Git metadata, the deployed policy, result root and evidence
 must be outside the workspace and DSH's writable temporary roots. A checkout

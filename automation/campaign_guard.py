@@ -18,6 +18,8 @@ import pwd
 import time
 from pathlib import Path
 
+from automation.launch_lease import DEFAULT_LEASE_DIR
+
 SCHEMA = "eu4-campaign-state/v3"
 REFUSAL_SCHEMA = "eu4-campaign-refusal/v1"
 MARKER_SCHEMA = "eu4-campaign-active/v1"
@@ -209,6 +211,9 @@ class Guard:
                 fcntl.flock(marker_lock.fileno(), fcntl.LOCK_UN)
 
     def _activate_locked(self, state: dict, path: Path) -> dict:
+        if (DEFAULT_LEASE_DIR / MARKER_NAME).exists():
+            raise CampaignRefusal("campaign_active",
+                                  "deactivate the old campaign from its original checkout first")
         if path.exists():
             try:
                 existing = json.loads(path.read_text(encoding="utf-8"))
@@ -347,6 +352,11 @@ def _marker_campaign() -> Guard | None:
     which fails closed for the same reason.
     """
     path = _marker_path()
+    legacy = DEFAULT_LEASE_DIR / MARKER_NAME
+    if legacy.exists():
+        if path.exists():
+            return Guard(legacy)
+        path = legacy
     if not path.exists():
         return None
     try:
