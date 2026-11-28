@@ -131,6 +131,33 @@ class RoundTripTests(RepoCase):
 
 
 class CheckpointTests(RepoCase):
+    def test_native_checkpoint_distinguishes_authored_and_generated_build_files(self):
+        workspace = Path(self.tmp.name).resolve() / "candidate"
+        self.git("worktree", "add", "-qb", "candidate", str(workspace))
+        branch = "refs/heads/candidate"
+        subdir = workspace / "renderer" / "gl"
+        subdir.mkdir(parents=True)
+        makefile = subdir / "Makefile"
+        database = subdir / "compile_commands.json"
+
+        def checkpoint():
+            return snapshot.checkpoint(
+                workspace, self.repo, branch, "session:1",
+                allowed=snapshot.NATIVE_SCIENTIFIC_PATHS,
+                excluded=snapshot.NATIVE_EXCLUDED_PATHS,
+            )
+
+        makefile.write_text("# CMAKE generated file: DO NOT EDIT!\n")
+        with self.assertRaisesRegex(snapshot.SnapshotError, "generated: renderer/gl/Makefile"):
+            checkpoint()
+        makefile.write_text("all:\n\t@true\n")
+        database.write_text("[]\n")
+        with self.assertRaisesRegex(snapshot.SnapshotError, "excluded: renderer/gl/compile_commands.json"):
+            checkpoint()
+        self.assertEqual(self.git("rev-parse", branch).strip(), self.baseline)
+        database.unlink()
+        self.assertEqual(self.git("show", f"{checkpoint()}:renderer/gl/Makefile"), "all:\n\t@true\n")
+
     def test_checkpoint_recovers_only_the_index_after_interrupted_ref_update(self):
         workspace = Path(self.tmp.name).resolve() / "candidate"
         self.git("worktree", "add", "-qb", "candidate", str(workspace))

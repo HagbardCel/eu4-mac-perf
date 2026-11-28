@@ -79,9 +79,9 @@ Use [test_runner](automation/test_runner.py). It records complete logs under
    --candidate <id|record>`.
 5. Use `test_runner status --id <id>` for progress and results.
 
-Keep `test_runner.py` unchanged and avoid test caching. A valid build may be
-reused after a byte-identical rollback. Resolve the diagnostic interpreter
-with `python3.14 -m automation.python_runtime resolve`. Fix
+Keep `test_runner.py` fixed during scientific candidate work and avoid test
+caching. A valid build may be reused after a byte-identical rollback. Resolve
+the diagnostic interpreter with `python3.14 -m automation.python_runtime resolve`. Fix
 `EU4_DSH_PYTHON` if a native tool reports an interpreter or NumPy mismatch.
 
 ## Capture and debugging

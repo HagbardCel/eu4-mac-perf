@@ -49,7 +49,7 @@ NATIVE_PROTECTED_PATHS = (
 )
 NATIVE_EXCLUDED_PATHS = (
     "*/build/*", "*/cmake-build-*/*", "*/CMakeFiles/*", "*/CMakeCache.txt",
-    "*/cmake_install.cmake", "*/CTestTestfile.cmake",
+    "*/cmake_install.cmake", "*/CTestTestfile.cmake", "*/compile_commands.json",
     "*/.credentials.*", "*/credentials.json", "*/frame-events.jsonl",
 )
 MODE_FILE = "100644"
@@ -317,6 +317,12 @@ def checkpoint(workspace: Path, repo: Path, branch: str, identity: str, *,
     problems = validate_delta(delta, allowed, forbidden, excluded=excluded)
     if problems:
         raise SnapshotError("; ".join(problems))
+    for entry in delta:
+        path = workspace / entry["path"]
+        if path.name == "Makefile" and entry["exists"]:
+            with path.open("rb") as source:
+                if source.read(40).startswith(b"# CMAKE generated file:"):
+                    raise SnapshotError(f"candidate path is generated: {entry['path']}")
     commit = build_candidate(workspace, repo, baseline, delta, message)["candidate"]
     problems = verify_round_trip(repo, baseline, commit, delta)
     if problems or not _matches_checkpoint(workspace, commit):
