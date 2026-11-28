@@ -11,6 +11,7 @@
 - id: eu4-goal
   disabled: !!js Boolean(!process.env.EU4_NATIVE_WORKSPACE)
   config:
+    python: !!js process.env.EU4_DSH_PYTHON ?? ""
     native: !!js >-
       process.env.EU4_NATIVE_WORKSPACE ? {
         workspace: process.env.EU4_NATIVE_WORKSPACE,

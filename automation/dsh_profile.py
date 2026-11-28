@@ -101,6 +101,7 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
     """Lease the linked worktree for one native DSH host process."""
     import math
     import subprocess
+    import sys
     import tempfile
 
     from automation import campaign_guard, gfx_revision, state
@@ -123,6 +124,7 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
 
     home = protect(Path(os.environ["DSH_HOME"]))
     for path in (repo, common, state_path, campaign_guard._marker_path(),
+                 Path(sys.executable), Path(sys.prefix),
                  Path(os.environ[gfx_revision.POLICY])):
         protect(path)
     runtime = json.loads((repo / "dsh/runtime.json").read_text())
