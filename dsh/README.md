@@ -145,7 +145,9 @@ running host retains the deadline when the browser reconnects. Expiry cancels
 the admitted agent and closes both tool and turn admission. A restart with an
 existing state path is refused pending worker and Git recovery. After confirming
 shutdown, use the existing `campaign_guard deactivate --state <protected-state>`
-operation to release the host marker. Checkpoints
+operation to release the host marker. Inspect the retained worktree and
+checkpoint or stash any pending edits before starting a fresh native window
+with a new state path. Checkpoints
 capture renderer source, tests and canonical renderer knowledge. The dedicated
 mode uses confined foreground tools and the trusted R3 qualifier.
 
@@ -157,25 +159,13 @@ acceptance gate has passed.
 
 ## Provider and credentials
 
-The profile uses native DSH authentication through
-`apiKeyEnv: OPENCODE_GO_API_KEY`. Supply a dedicated revocable provider key
-in the launch environment, without putting it in a command argument, `.env`,
-or the Web credential editor. For OpenCode Go, keep Extra Usage disabled if
-the session should stop at the included allowance.
-
-Provisioning leaves credential files alone. Existing stored credentials take
-precedence over the launch environment and remain readable to same-user tools.
-Before autonomous use, remove the active key from both the interactive and
-EU4 DSH stores through native DSH or revoke the copied key and use a fresh
-environment-only credential. Store the R2b signing key offline during native
-sessions. R3 qualification does not use it.
-
-The pinned subprocess provider scrubs inherited provider variables for ordinary
-child invocations. An unconfined same-user process on macOS can inspect the
-launch environment. The fenced shell refused the same process-inspection
-probe. The approved exception covers deliberate same-user extraction of the
-dedicated provider key only. Repository signing keys and protected science
-assets stay outside that exception.
+Use native DSH authentication. Sign in through the Web profile or supply
+`OPENCODE_GO_API_KEY` in the launch environment. A dedicated revocable key is
+recommended. Provider permissions and spending settings are operator choices.
+Provisioning leaves stored credentials alone, and DSH scrubs inherited provider
+variables from ordinary children. Keep the R2b signing key offline during
+autonomous work and make it available only for the separate R2b operator
+procedure.
 
 Override the model without editing tracked config:
 

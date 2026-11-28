@@ -431,8 +431,11 @@ Known surviving workspace writers or unresolved quiescence block checkpoint
 completion and further admission. Deliberate escape from the observable
 process range is outside the single-operator offline threat model. Such a
 descendant can retain the original workspace write access after DSH settles.
-Credential confidentiality, protected metadata and evidence integrity,
-offline launch denial and independent qualification remain separate gates.
+Protected metadata and evidence integrity, offline execution and independent
+qualification remain gates. Native DSH provider authentication and billing
+settings are operator responsibilities. Web reconnect preserves the deadline.
+An exceptional runtime restart may fail closed while the operator resolves
+owned workers and recovers the existing Git and workspace state.
 
 **R3 publication amendment.** The independent qualifier publishes new
 revision decisions and artifact digests directly to protected result storage.

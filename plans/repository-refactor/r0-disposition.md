@@ -154,8 +154,9 @@ Ordinary tool shutdown remains required. A separate read-only probe opened
 the dedicated and interactive DSH credential files under the pinned Seatbelt
 policy. The policy also allowed opening the signing key named by the retained
 R3 deployment. The probe closed the descriptors without reading any credential
-bytes. Native cutover requires credential isolation in addition to the
-approved process boundary.
+bytes. The operator subsequently accepted native DSH authentication as a
+deployment choice. Provider credential and billing settings are outside R4
+acceptance.
 
 The R3 revision signer retires with keyless protected publication. Historical
 v1 receipts, their public key and the verifier at `62987738` preserve prior
@@ -165,8 +166,8 @@ and recheck the registered authority before granting causal attribution.
 Keep this signer and its tests until the default-drawable workflow migrates to
 protected publication or is retired to Git reproduction. The documented R2b
 key file was also readable under the pinned DSH write fence. No key bytes were
-read. It must be outside routine candidate read access at native cutover, as
-must the separate DSH provider credentials.
+read. Keep the key offline during autonomous runs and use it only for the
+separate operator procedure.
 
 The Git checkpoint owner now verifies the intended tree against the worktree,
 uses an expected-old branch update, and can reconcile an interrupted index
@@ -181,8 +182,8 @@ DSH provisioning now leaves credential storage to DSH. A fresh-profile
 synthetic probe resolved the launch credential with no persistent copy, and
 the native child scrubbed that variable. An unconfined same-user child could
 inspect the synthetic parent environment. The fenced shell refused that
-inspection command. Routine provider-key deployment and offline storage of the
-separate R2b key are prerequisites for the model-backed demonstration.
+inspection command. The demonstration uses ordinary DSH authentication and
+keeps the R2b signer separate.
 
 ### R3 enabling-code removal candidates
 

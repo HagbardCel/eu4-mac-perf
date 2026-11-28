@@ -129,8 +129,6 @@ def exec_native(workspace: Path, state_path: Path, minutes: float, argv: list[st
             raise ProfileError("profile", "; ".join(problems))
     if os.environ.get("DSH_PERMISSION_MODE", "workspace-write") != "workspace-write":
         raise ProfileError("permissions", "native reconstruction requires workspace-write")
-    if not os.environ.get("OPENCODE_GO_API_KEY"):
-        raise ProfileError("provider", "export the dedicated provider key in the launch environment")
     with state.campaign_lock(common / "eu4-native.lock") as lease:
         head = state.trusted_git(workspace, "rev-parse", "HEAD").strip()
         branch = state.trusted_git(workspace, "symbolic-ref", "HEAD").strip()
