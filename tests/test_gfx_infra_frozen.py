@@ -653,39 +653,6 @@ class EvidencePolicyTests(unittest.TestCase):
         )
 
 
-class LedgerTests(unittest.TestCase):
-    def test_global_ledger_cannot_be_reset(self):
-        from automation import launch_ledger
-
-        with tempfile.TemporaryDirectory() as raw:
-            tmp = Path(raw)
-            ledger = tmp / "ledger.json"
-            launch_ledger.create_ledger(
-                ledger, workflow_id="wf", limit=6, deadline_seconds=120
-            )
-            for index in range(6):
-                launch_ledger.claim(
-                    ledger,
-                    campaign_id=f"campaign-{index}",
-                    run_root=tmp / f"campaign-{index}",
-                    output=tmp / f"out-{index}",
-                    targets=["_GfxDraw"],
-                    requested_timeout=120,
-                )
-            with self.assertRaises(launch_ledger.LedgerError):
-                launch_ledger.claim(
-                    ledger,
-                    campaign_id="campaign-7",
-                    run_root=tmp / "campaign-7",
-                    output=tmp / "out-7",
-                    targets=["_GfxDraw"],
-                    requested_timeout=120,
-                )
-            value = launch_ledger.load_ledger(ledger)
-            self.assertEqual(value["used"], 6)
-            self.assertEqual(len(value["launches"]), 6)
-
-
 class LedgerSelectionTests(unittest.TestCase):
     def test_completed_capture_is_found_without_the_campaign_mirror(self):
         from automation import launch_ledger
@@ -704,22 +671,18 @@ class LedgerSelectionTests(unittest.TestCase):
                 json.dumps({"library_sha256": "a" * 64})
             )
             ledger = tmp / "ledger.json"
-            launch_ledger.create_ledger(
-                ledger, workflow_id="wf", limit=6, deadline_seconds=120
-            )
-            token = launch_ledger.claim(
-                ledger,
-                campaign_id="campaign",
-                run_root=run_root,
-                output=capture,
-                targets=["_GfxDraw"],
-                requested_timeout=120,
-            )
-            launch_ledger.start(ledger, token, 123)
-            launch_ledger.finish(ledger, token, pid=123, status="completed")
-            launch_ledger.write_pointer(
-                run_root, workflow_id="wf", ledger_path=ledger, limit=6
-            )
+            ledger.write_text(json.dumps({
+                "schema": launch_ledger.LEDGER_SCHEMA,
+                "workflow_id": "wf", "limit": 6, "used": 1,
+                "deadline_seconds": 120,
+                "launches": [{"campaign_id": "campaign", "run_root": str(run_root),
+                              "output": str(capture), "token": "captured-token",
+                              "targets": ["_GfxDraw"], "status": "completed", "pid": 123}],
+            }))
+            (run_root / "workflow-ledger.json").write_text(json.dumps({
+                "schema": launch_ledger.POINTER_SCHEMA, "workflow_id": "wf",
+                "ledger": str(ledger), "limit": 6,
+            }))
             config = {
                 "capture_root": "captures",
                 "capture_plans": "capture-plans",

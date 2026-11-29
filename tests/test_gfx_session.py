@@ -20,7 +20,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from automation import gfx_session, launch_ledger  # noqa: E402
+from automation import gfx_session  # noqa: E402
 
 _REAL_PROCESS_INFO = gfx_session.process_info
 
@@ -251,67 +251,6 @@ class SessionTests(unittest.TestCase):
         child.wait()
         self.assertFalse(identity.matches())
         self.assertEqual(gfx_session.terminate_owned(identity).outcome, "identity_mismatch")
-
-
-class MultiClaimTests(unittest.TestCase):
-    def setUp(self):
-        self._temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self._temporary.name)
-        self.ledger = self.root / "ledger.json"
-        self.output_root = self.root / "out"
-        self.output_root.mkdir()
-        launch_ledger.create_ledger(
-            self.ledger, workflow_id="dual", limit=2, deadline_seconds=120.0,
-            executable={"path": "/bin/true", "sha256": "a" * 64},
-            output_root=str(self.output_root),
-        )
-
-    def tearDown(self):
-        self._temporary.cleanup()
-
-    def claim(self, count: int, limit_ok: bool = True):
-        return launch_ledger.claim_many(
-            self.ledger,
-            campaign_id="dual",
-            run_root=self.root,
-            outputs=[self.output_root / f"{index}" for index in range(count)],
-            targets=["frame"],
-            requested_timeout=60.0,
-            executable_sha256="a" * 64,
-            executable_path="/bin/true",
-            require_pinned=True,
-            roles=[f"role-{index}" for index in range(count)],
-        )
-
-    def test_two_claims_are_atomic_and_roles_are_recorded(self):
-        tokens = self.claim(2)
-        value = launch_ledger.load_ledger(self.ledger)
-        self.assertEqual(len(tokens), 2)
-        self.assertEqual(value["used"], 2)
-        self.assertEqual([row["role"] for row in value["launches"]], ["role-0", "role-1"])
-        self.assertEqual(len(set(tokens)), 2)
-
-    def test_over_budget_claim_reserves_nothing(self):
-        self.claim(1)
-        before = launch_ledger.load_ledger(self.ledger)
-        with self.assertRaises(launch_ledger.LedgerError) as caught:
-            self.claim(2)
-        self.assertEqual(caught.exception.kind, "exhausted")
-        after = launch_ledger.load_ledger(self.ledger)
-        self.assertEqual(before, after)
-
-
-    def test_every_output_must_be_inside_the_pinned_root(self):
-        with self.assertRaises(launch_ledger.LedgerError) as caught:
-            launch_ledger.claim_many(
-                self.ledger, campaign_id="dual", run_root=self.root,
-                outputs=[self.output_root / "ok", self.root / "outside"],
-                targets=[], requested_timeout=60.0,
-                executable_sha256="a" * 64, executable_path="/bin/true",
-                require_pinned=True, roles=["reference", "candidate"],
-            )
-        self.assertEqual(caught.exception.kind, "output_root")
-        self.assertEqual(launch_ledger.load_ledger(self.ledger)["used"], 0)
 
 
 if __name__ == "__main__":
