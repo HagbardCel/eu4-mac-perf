@@ -171,23 +171,39 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+_HOST = None
+
+
+def setUpModule() -> None:
+    global _HOST
+    _HOST = None
+
+
+def _scenario_host() -> Path:
+    """Compile the shared scenario writer once per module execution."""
+    global _HOST
+    if _HOST is None:
+        directory = tempfile.TemporaryDirectory(prefix="eu4-event20-")
+        unittest.addModuleCleanup(directory.cleanup)
+        binary = Path(directory.name) / "gfx_frame_trace_scenarios"
+        sources = [ROOT / "tests" / "gfx_frame_trace_scenarios.c",
+                   BENCH / "eu4_gfx_frame_trace.c"]
+        native_build.require_build(
+            ["clang", "-O1", "-Wall", "-Wextra", "-I", str(BENCH), "-o",
+             str(binary), *map(str, sources), "-framework", "OpenGL"],
+            label="event20-scenarios", sources=sources,
+            frameworks=("OpenGL",), require_arm64=False)
+        _HOST = binary
+    return _HOST
+
+
 @unittest.skipUnless(sys.platform == "darwin", "native trace host is macOS")
 class Event20PrefixTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temporary = tempfile.TemporaryDirectory()
-        cls.binary = Path(cls.temporary.name) / "gfx_frame_trace_scenarios"
-        sources = [ROOT / "tests" / "gfx_frame_trace_scenarios.c",
-                   BENCH / "eu4_gfx_frame_trace.c"]
-        native_build.require_build(
-            ["clang", "-O1", "-Wall", "-Wextra", "-I", str(BENCH), "-o",
-             str(cls.binary), *map(str, sources), "-framework", "OpenGL"],
-            label="event20-prefix-scenarios", sources=sources,
-            frameworks=("OpenGL",), require_arm64=False)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temporary.cleanup()
+        cls.addClassCleanup(cls.temporary.cleanup)
+        cls.binary = _scenario_host()
 
     def _sealed_frame(self, directory: Path) -> None:
         result = subprocess.run(
@@ -1006,18 +1022,8 @@ class TrustedExecutionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temporary = tempfile.TemporaryDirectory()
-        cls.binary = Path(cls.temporary.name) / "gfx_frame_trace_scenarios"
-        sources = [ROOT / "tests" / "gfx_frame_trace_scenarios.c",
-                   BENCH / "eu4_gfx_frame_trace.c"]
-        native_build.require_build(
-            ["clang", "-O1", "-Wall", "-Wextra", "-I", str(BENCH), "-o",
-             str(cls.binary), *map(str, sources), "-framework", "OpenGL"],
-            label="event20-trusted-scenarios", sources=sources,
-            frameworks=("OpenGL",), require_arm64=False)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temporary.cleanup()
+        cls.addClassCleanup(cls.temporary.cleanup)
+        cls.binary = _scenario_host()
 
     def _frame(self, directory: Path) -> None:
         result = subprocess.run(

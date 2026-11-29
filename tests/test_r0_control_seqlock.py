@@ -14,8 +14,44 @@ import r0_probe
 
 @unittest.skipUnless(sys.platform == "darwin", "R0 control mmap requires macOS")
 class R0ControlAtomicTests(unittest.TestCase):
-    def test_native_publish_updates_atomic_word(self) -> None:
+    @classmethod
+    def setUpClass(cls) -> None:
         r0_probe.build()
+        cls._consumer = None
+
+    @classmethod
+    def _cross_arch_consumer(cls) -> Path:
+        if platform.machine() != "arm64":
+            raise unittest.SkipTest("cross-arch consumer test expects arm64 host")
+        if not shutil.which("arch"):
+            raise unittest.SkipTest("arch wrapper unavailable")
+        if cls._consumer is None:
+            directory = tempfile.TemporaryDirectory(prefix="eu4-r0-consumer-")
+            cls.addClassCleanup(directory.cleanup)
+            consumer = Path(directory.name) / "r0_control_consume_x86_64"
+            subprocess.run(
+                [
+                    "clang",
+                    "-arch",
+                    "x86_64",
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-std=c11",
+                    "-I",
+                    str(r0_probe.BENCHMARK),
+                    "-o",
+                    str(consumer),
+                    str(r0_probe.ROOT / "tests/r0_control_consume_x86.c"),
+                    str(r0_probe.CONTROL_SOURCE),
+                ],
+                check=True,
+            )
+            cls._consumer = consumer
+        return cls._consumer
+
+    def test_native_publish_updates_atomic_word(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "control.bin"
             path.write_bytes(b"\x00" * r0_control.EU4_R0_CONTROL_PAGE_SIZE)
@@ -28,38 +64,13 @@ class R0ControlAtomicTests(unittest.TestCase):
             self.assertEqual((generation, mode, scenario_id, version), (3, 1, 9, 1))
 
     def test_atomics_supported_on_host(self) -> None:
-        r0_probe.build()
         lib = ctypes.CDLL(str(r0_probe.HOST_CONTROL_LIBRARY))
         supported = lib.eu4_r0_control_atomics_supported
         supported.restype = ctypes.c_bool
         self.assertTrue(supported())
 
     def test_cross_arch_native_consume(self) -> None:
-        if platform.machine() != "arm64":
-            self.skipTest("cross-arch consume test expects arm64 host")
-        if not shutil.which("arch"):
-            self.skipTest("arch wrapper unavailable")
-        r0_probe.build()
-        consumer = r0_probe.BENCHMARK / ".build/r0_control_consume_x86_64"
-        subprocess.run(
-            [
-                "clang",
-                "-arch",
-                "x86_64",
-                "-O2",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-std=c11",
-                "-I",
-                str(r0_probe.BENCHMARK),
-                "-o",
-                str(consumer),
-                str(r0_probe.ROOT / "tests/r0_control_consume_x86.c"),
-                str(r0_probe.CONTROL_SOURCE),
-            ],
-            check=True,
-        )
+        consumer = self._cross_arch_consumer()
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "control.bin"
             path.write_bytes(b"\x00" * r0_control.EU4_R0_CONTROL_PAGE_SIZE)
@@ -78,31 +89,7 @@ class R0ControlAtomicTests(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), "42 0 7")
 
     def test_cross_arch_tuple_stress(self) -> None:
-        if platform.machine() != "arm64":
-            self.skipTest("cross-arch stress expects arm64 host")
-        if not shutil.which("arch"):
-            self.skipTest("arch wrapper unavailable")
-        r0_probe.build()
-        consumer = r0_probe.BENCHMARK / ".build/r0_control_consume_x86_64"
-        subprocess.run(
-            [
-                "clang",
-                "-arch",
-                "x86_64",
-                "-O2",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-std=c11",
-                "-I",
-                str(r0_probe.BENCHMARK),
-                "-o",
-                str(consumer),
-                str(r0_probe.ROOT / "tests/r0_control_consume_x86.c"),
-                str(r0_probe.CONTROL_SOURCE),
-            ],
-            check=True,
-        )
+        consumer = self._cross_arch_consumer()
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "control.bin"
             path.write_bytes(b"\x00" * r0_control.EU4_R0_CONTROL_PAGE_SIZE)
@@ -128,31 +115,7 @@ class R0ControlAtomicTests(unittest.TestCase):
                 )
 
     def test_cross_arch_concurrent_stress(self) -> None:
-        if platform.machine() != "arm64":
-            self.skipTest("cross-arch concurrent stress expects arm64 host")
-        if not shutil.which("arch"):
-            self.skipTest("arch wrapper unavailable")
-        r0_probe.build()
-        consumer = r0_probe.BENCHMARK / ".build/r0_control_consume_x86_64"
-        subprocess.run(
-            [
-                "clang",
-                "-arch",
-                "x86_64",
-                "-O2",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-std=c11",
-                "-I",
-                str(r0_probe.BENCHMARK),
-                "-o",
-                str(consumer),
-                str(r0_probe.ROOT / "tests/r0_control_consume_x86.c"),
-                str(r0_probe.CONTROL_SOURCE),
-            ],
-            check=True,
-        )
+        consumer = self._cross_arch_consumer()
         publish_count = 128
         min_distinct = 32
         with tempfile.TemporaryDirectory() as temporary:

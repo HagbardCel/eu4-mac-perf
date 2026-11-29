@@ -88,6 +88,9 @@ WORKDIR: Path | None = None
 COMPILER: str | None = None
 HARNESS: Path | None = None
 BUILD_NOTE = "build not attempted"
+#: Committed artifacts, loaded once; mutation tests deep-copy what they change.
+CORPUS: dict = {}
+REFERENCE: dict = {}
 
 
 def ghidra_available() -> bool:
@@ -147,7 +150,7 @@ def _mutated_source_dir(name: str, mutation: tuple[str, str]) -> Path:
 
 
 def setUpModule() -> None:
-    global WORKDIR, COMPILER, HARNESS, BUILD_NOTE
+    global WORKDIR, COMPILER, HARNESS, BUILD_NOTE, CORPUS, REFERENCE
     # The reference is committed evidence, not an optional facility: without it this module's
     # subject - the comparison and what it qualifies - does not exist, so its absence fails the
     # module instead of quietly skipping it. A missing compiler is different: the RE1 gate fails the
@@ -155,6 +158,8 @@ def setUpModule() -> None:
     if not diff.REFERENCE_PATH.is_file():
         raise AssertionError(
             f"the committed RE2 reference is required and is missing: {diff.REFERENCE_PATH}")
+    CORPUS = diff.load_corpus()
+    REFERENCE = diff.load_reference()
     COMPILER = _find_compiler()
     if COMPILER is None:
         BUILD_NOTE = "no C++ compiler on PATH"
@@ -196,7 +201,7 @@ def _flip_byte(hex_text: str, index: int) -> str:
 
 class FrozenCorpusTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.corpus = diff.load_corpus()
+        self.corpus = CORPUS
 
     def test_pins_the_target_binary(self) -> None:
         self.assertEqual(self.corpus["schema"], diff.CORPUS_SCHEMA)
@@ -271,7 +276,7 @@ class ReferenceRecordTests(unittest.TestCase):
     """The committed reference is validated in CI without Ghidra, a project or the binary."""
 
     def setUp(self) -> None:
-        self.reference = diff.load_reference()
+        self.reference = REFERENCE
 
     def test_reference_validates_against_the_frozen_corpus(self) -> None:
         self.assertEqual(diff.validate_reference(self.reference), [])
@@ -296,7 +301,7 @@ class ReferenceRecordTests(unittest.TestCase):
         digest still names the untouched file. Only binding the corpus itself catches it, and this
         asserts that it is the *only* thing that does: the failure list is exactly that refusal.
         """
-        corpus = copy.deepcopy(diff.load_corpus())
+        corpus = copy.deepcopy(CORPUS)
         row = next(row for row in corpus["scenarios"] if row["id"] == "d002")
         self.assertEqual(row["buffer_first_dword"], "0x00000001")
         row["buffer_first_dword"] = "0x00000002"
@@ -319,11 +324,11 @@ class ReferenceRecordTests(unittest.TestCase):
                          [binding])
         self.assertTrue(diff.compare_corpus(Path("/nonexistent/harness"), {}, {}))
         self.assertIn("the reference has no canonical block",
-                      diff.compare_corpus(Path("/nonexistent/harness"), diff.load_corpus(), {}))
+                      diff.compare_corpus(Path("/nonexistent/harness"), CORPUS, {}))
 
     def test_both_paths_are_recorded_qualified(self) -> None:
         results = self.reference["canonical"]["results"]
-        self.assertEqual(len(results), len(diff.load_corpus()["scenarios"]))
+        self.assertEqual(len(results), len(CORPUS["scenarios"]))
         self.assertEqual({result["path"] for result in results},
                          {"length_from_buffer", "explicit_length"})
         self.assertTrue(all(result["qualified"] for result in results))
@@ -352,8 +357,8 @@ class ForgedReferenceTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self.corpus = diff.load_corpus()
-        self.reference = diff.load_reference()
+        self.corpus = CORPUS
+        self.reference = REFERENCE
 
     def failures(self, mutate) -> list[str]:
         reference = copy.deepcopy(self.reference)
@@ -576,7 +581,7 @@ class SanitizerEnvironmentTests(unittest.TestCase):
         # A shell probe stands in for the compiled harness: it prints its own environment as
         # `key=value` lines, which is the shape the harness protocol is read in, and ignores the
         # harness arguments. This checks the wiring, not a second copy of the policy.
-        corpus = diff.load_corpus()
+        corpus = CORPUS
         with tempfile.TemporaryDirectory() as work:
             probe = Path(work) / "environment-probe"
             probe.write_text("#!/bin/sh\n/usr/bin/env\n")
@@ -589,18 +594,23 @@ class SanitizerEnvironmentTests(unittest.TestCase):
 class ComparatorTests(NeedsHarness):
     """What the comparison itself must catch: this is the gate that carries the evidence."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        assert HARNESS is not None
+        # The same immutable execution answers each recorded-field mutation.
+        cls.recon = diff.run_reconstruction(HARNESS, CORPUS["scenarios"][0], CORPUS)
+
     def setUp(self) -> None:
-        self.corpus = diff.load_corpus()
-        self.reference = diff.load_reference()
+        self.corpus = CORPUS
+        self.reference = REFERENCE
 
     def row_failures(self, mutate) -> list[str]:
         """One row's recorded original, mutated, against that row's reconstruction."""
-        assert HARNESS is not None
         row = self.corpus["scenarios"][0]
         result = copy.deepcopy(self.reference["canonical"]["results"][0])
         mutate(result)
-        recon = diff.run_reconstruction(HARNESS, row, self.corpus)
-        return diff.compare_row(row, result, recon, self.corpus)
+        return diff.compare_row(row, result, type(self).recon, self.corpus)
 
     def test_an_altered_recorded_word_count_is_rejected(self) -> None:
         """The recorded original is the reference; changing it must break the comparison."""
@@ -677,15 +687,28 @@ class ComparatorTests(NeedsHarness):
 
 class DifferentialTests(NeedsHarness):
     def test_the_reconstruction_matches_the_recorded_original_on_every_row(self) -> None:
-        corpus = diff.load_corpus()
-        failures = diff.compare_corpus(HARNESS, corpus, diff.load_reference())  # type: ignore[arg-type]
+        failures = diff.compare_corpus(HARNESS, CORPUS, REFERENCE)  # type: ignore[arg-type]
         self.assertEqual(failures, [], "\n".join(failures[:20]))
         # The comparison is the evidence, so it must have covered the whole frozen corpus.
-        self.assertGreater(len(corpus["scenarios"]), 400)
+        self.assertEqual(len(CORPUS["scenarios"]), 414)
+
+
+#: Frozen discriminating rows for the sampled controls below; DifferentialTests
+#: still compares all 414 rows.
+NEAR_MISS_SAMPLES = {
+    "near_miss_buffer": {
+        "failing": ("d019", "d026", "d088", "d095"),
+        "passing": ("d001", "d030", "d048"),
+    },
+    "near_miss_selector": {
+        "failing": ("d031", "d048", "d051", "d065", "d124"),
+        "passing": ("d030", "d034", "d047", "d001", "d026"),
+    },
+}
 
 
 class NearMissTests(NeedsHarness):
-    """The controls: a deliberately wrong reconstruction must be caught, on its own path only."""
+    """Sampled sensitivity controls; the exhaustive positive qualification is DifferentialTests."""
 
     def test_a_signed_division_on_the_buffer_path_is_rejected(self) -> None:
         self._rejected(NEAR_MISSES["signed_division_on_the_buffer_path"],
@@ -697,18 +720,23 @@ class NearMissTests(NeedsHarness):
 
     def _rejected(self, mutation: tuple[str, str], *, name: str, path: str) -> None:
         assert WORKDIR is not None
-        source_dir = _mutated_source_dir(name, mutation)
-        harness = _compile_harness(WORKDIR, source_dir, f"harness_{name}")
-        corpus = diff.load_corpus()
-        failures = diff.compare_corpus(harness, corpus, diff.load_reference())
-        self.assertTrue(failures, f"the comparator accepted the {name} reconstruction")
-        rows = {row["id"]: row for row in corpus["scenarios"]}
-        failed = {message.split(":")[0] for message in failures}
-        self.assertTrue(failed <= set(rows))
+        sample = NEAR_MISS_SAMPLES[name]
+        harness = _compile_harness(
+            WORKDIR, _mutated_source_dir(name, mutation), f"harness_{name}")
+        rows = {row["id"]: row for row in CORPUS["scenarios"]}
+        recorded = {result["id"]: result for result in REFERENCE["canonical"]["results"]}
+        failures = {}
+        for tag in (*sample["failing"], *sample["passing"]):
+            recon = diff.run_reconstruction(harness, rows[tag], CORPUS)
+            failures[tag] = diff.compare_row(rows[tag], recorded[tag], recon, CORPUS)
+        failed = {tag for tag, messages in failures.items() if messages}
+        self.assertEqual(failed, set(sample["failing"]),
+                         f"{name}: the discriminating rows were not rejected exactly")
         self.assertEqual({rows[tag]["path"] for tag in failed}, {path},
                          f"{name}: the rejection reached the wrong path")
-        # ... and the faithful build was accepted, so the comparator is not simply refusing
-        # everything: the positive case is exercised in DifferentialTests.
+        for tag in sample["failing"]:
+            self.assertIn("word_count differs", " ".join(failures[tag]),
+                          f"{name}: {tag} was not rejected for its arithmetic")
 
 
 @unittest.skipUnless(BINARY_PRESENT, "pinned binary not present")
@@ -727,7 +755,7 @@ class CodeWindowPinTests(unittest.TestCase):
             body = mapper.read_bytes_at_rva(paths.load_target()["image_base"], entry, body_length)
         self.assertEqual(hashlib.sha256(body).hexdigest(), window["sha256"])
         # ... and the pin is the corpus's own function, so the reference is held to its bytes.
-        corpus = diff.load_corpus()
+        corpus = CORPUS
         self.assertEqual(corpus["function"], "_GfxSetConstantBuffer")
 
 
@@ -742,7 +770,7 @@ class ReferenceRunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             reference = diff.run_twice(Path(work))
         self.assertTrue(reference["determinism"]["identical"], "two runs disagree")
-        committed = diff.load_reference()
+        committed = REFERENCE
         self.assertEqual(pilot.canonical_digest(reference["canonical"]),
                          pilot.canonical_digest(committed["canonical"]),
                          "a re-run does not reproduce the committed canonical block")
@@ -765,7 +793,7 @@ class ReferenceNegativeControlTests(unittest.TestCase):
     """
 
     def test_withheld_required_input_fails_qualification(self) -> None:
-        broken = copy.deepcopy(diff.load_corpus())
+        broken = copy.deepcopy(CORPUS)
         target = next(row for row in broken["scenarios"] if row["path"] == "length_from_buffer")
         target["buffer_first_dword"] = None
 

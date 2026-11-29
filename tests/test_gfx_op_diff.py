@@ -20,6 +20,27 @@ import eu4_gfx_shadow_worker as shadow  # noqa: E402
 import eu4_gfx_startup_trace as startup  # noqa: E402
 
 
+_SHADOW_BINARY = None
+
+
+def setUpModule() -> None:
+    """A module execution builds its own executable; a later run must not trust it."""
+    global _SHADOW_BINARY
+    _SHADOW_BINARY = None
+
+
+def _shadow_binary() -> Path:
+    """Build the shared worker once per module; tests still spawn fresh processes."""
+    global _SHADOW_BINARY
+    if _SHADOW_BINARY is None:
+        _SHADOW_BINARY = shadow.build()
+    return _SHADOW_BINARY
+
+
+def _fixture_worker() -> shadow.Worker:
+    return shadow.Worker(binary=_shadow_binary())
+
+
 def _pin_artifact(directory: Path) -> None:
     metadata = json.loads((directory / "metadata.json").read_text())
     metadata["executable_sha256"] = capture.PINNED_SHA
@@ -199,7 +220,7 @@ class OpDiffTests(unittest.TestCase):
             root = Path(tmp)
             artifact = self._artifact(root, "observe-buffers")
             output = root / "diff-resources"
-            result = diff.run(artifact, output)
+            result = diff.run(artifact, output, worker_factory=_fixture_worker)
             self.assertEqual(result["status"], "pass")
             comparison = json.loads(Path(result["comparison"]).read_text())
             self.assertTrue(comparison["teardown_ok"])
@@ -215,7 +236,7 @@ class OpDiffTests(unittest.TestCase):
             root = Path(tmp)
             artifact = self._artifact(root, "observe-bind-explicit")
             output = root / "diff-explicit-words"
-            result = diff.run(artifact, output)
+            result = diff.run(artifact, output, worker_factory=_fixture_worker)
             self.assertEqual(result["status"], "unsupported")
             comparison = json.loads(Path(result["comparison"]).read_text())
             bind = next(
@@ -231,7 +252,8 @@ class OpDiffTests(unittest.TestCase):
             root = Path(tmp)
             artifact = self._artifact(root, "observe-unknown-update")
             output = root / "diff-recovered"
-            result = diff.run(artifact, output, skip_unknown=True)
+            result = diff.run(artifact, output, skip_unknown=True,
+                              worker_factory=_fixture_worker)
             self.assertEqual(result["status"], "unsupported")
             comparison = json.loads(Path(result["comparison"]).read_text())
             self.assertTrue(comparison["partial"])
@@ -249,7 +271,7 @@ class OpDiffTests(unittest.TestCase):
             root = Path(tmp)
             artifact = self._artifact(root, "observe-zero-length")
             output = root / "diff-zero"
-            result = diff.run(artifact, output)
+            result = diff.run(artifact, output, worker_factory=_fixture_worker)
             self.assertEqual(result["status"], "pass")
             comparison = json.loads(Path(result["comparison"]).read_text())
             self.assertEqual(comparison["counts"].get("matched"), 1)
@@ -259,7 +281,7 @@ class OpDiffTests(unittest.TestCase):
     def test_resource_corruption_is_precise(self):
         class CorruptObserve:
             def __init__(self):
-                self.inner = shadow.Worker()
+                self.inner = shadow.Worker(binary=_shadow_binary())
 
             @property
             def next_seq(self):
@@ -305,7 +327,7 @@ class OpDiffTests(unittest.TestCase):
             lines[0] = json.dumps(record)
             (artifact / "operations.jsonl").write_text("\n".join(lines) + "\n")
             output = root / "diff-unknown"
-            result = diff.run(artifact, output)
+            result = diff.run(artifact, output, worker_factory=_fixture_worker)
             self.assertEqual(result["status"], "unsupported")
             comparison = json.loads(Path(result["comparison"]).read_text())
             self.assertIn("unknown_original_contents", comparison["operations"][0]["reason"])
@@ -320,7 +342,7 @@ class OpDiffTests(unittest.TestCase):
             lines[2] = json.dumps(record)
             (artifact / "operations.jsonl").write_text("\n".join(lines) + "\n")
             output = root / "diff-offsets"
-            result = diff.run(artifact, output)
+            result = diff.run(artifact, output, worker_factory=_fixture_worker)
             self.assertEqual(result["status"], "unsupported")
             comparison = json.loads(Path(result["comparison"]).read_text())
             self.assertIn(
@@ -369,6 +391,19 @@ class OpDiffTests(unittest.TestCase):
             artifact = self._artifact(root)
             result = self._run(artifact, root, fail_op="set_viewport")
             self.assertEqual(result["status"], "unavailable")
+
+    def test_real_worker_startup_failure_is_unavailable(self):
+        # The real Worker spawn path, not a mock: an absent executable must
+        # surface as a startup refusal, not as a comparison verdict.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact = self._artifact(root)
+            with self.assertRaises(diff.DiffUnavailable) as raised:
+                diff.run(
+                    artifact, root / "diff-startup-failure",
+                    worker_factory=lambda: shadow.Worker(
+                        binary=root / "missing-shadow-worker"))
+            self.assertEqual(raised.exception.reason, "worker_start_failed")
 
     def test_unknown_operation_is_unsupported(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -444,6 +479,7 @@ class OpDiffTests(unittest.TestCase):
             self.assertEqual(comparison["reason"], "viewport_shape")
 
     def test_real_worker_matches(self):
+        # Default factory on purpose: the maintained build-and-spawn smoke test.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             artifact = self._artifact(root)
@@ -496,7 +532,7 @@ class CommittedCaptureTests(unittest.TestCase):
     def test_committed_capture_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "committed"
-            result = diff.run(COMMITTED, output)
+            result = diff.run(COMMITTED, output, worker_factory=_fixture_worker)
             self.assertEqual(result["status"], "pass")
             comparison = json.loads(Path(result["comparison"]).read_text())
             self.assertEqual(comparison["startup"]["status"], "matched")
@@ -525,7 +561,8 @@ class AuthenticResourceTests(unittest.TestCase):
     def test_known_resources_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "resources"
-            result = diff.run(RESOURCE_CAPTURE, output, skip_unknown=True)
+            result = diff.run(RESOURCE_CAPTURE, output, skip_unknown=True,
+                              worker_factory=_fixture_worker)
             self.assertEqual(result["status"], "unsupported")
             comparison = json.loads(Path(result["comparison"]).read_text())
             self.assertTrue(comparison["skip_unknown"])

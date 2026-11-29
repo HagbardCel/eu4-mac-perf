@@ -46,29 +46,47 @@ def _fixture():
     return None, None
 
 
-@unittest.skipUnless(sys.platform == "darwin",
-                     "the Metal replay core runs on macOS")
-class ContinuousReplayHistoryTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.temporary = tempfile.TemporaryDirectory()
-        cls.base = Path(cls.temporary.name)
-        cls.source, cls.shaders = _fixture()
-        if cls.source is None:
-            raise unittest.SkipTest("canonical frame fixture is not available")
-        cls.host = cls.base / "gfx_metal_replay_abi"
+_HOST_BINARY = None
+
+
+def setUpModule() -> None:
+    global _HOST_BINARY
+    _HOST_BINARY = None
+
+
+def _build_host() -> Path:
+    """Compile the shared replay ABI host once per module execution."""
+    global _HOST_BINARY
+    if _HOST_BINARY is None:
+        directory = tempfile.TemporaryDirectory(prefix="eu4-replay-abi-")
+        unittest.addModuleCleanup(directory.cleanup)
+        binary = Path(directory.name) / "gfx_metal_replay_abi"
         native_build.require_build(
             ["clang", "-arch", "arm64", "-O2", "-fobjc-arc", "-lc++",
              "-I", str(BENCH), "-framework", "Foundation",
-             "-framework", "Metal", "-o", str(cls.host),
+             "-framework", "Metal", "-o", str(binary),
              str(HOST), str(CORE)],
             label="continuous-replay-abi", sources=[HOST, CORE],
             frameworks=("Foundation", "Metal"), require_arm64=True,
             timeout=300)
+        _HOST_BINARY = binary
+    return _HOST_BINARY
+
+
+@unittest.skipUnless(sys.platform == "darwin",
+                     "the Metal replay core runs on macOS")
+class ContinuousReplayFixture:
+    """Shared fixture and helpers; a mixin, not a collected ``TestCase``."""
 
     @classmethod
-    def tearDownClass(cls):
-        cls.temporary.cleanup()
+    def setUpClass(cls):
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temporary.cleanup)
+        cls.base = Path(cls.temporary.name)
+        cls.source, cls.shaders = _fixture()
+        if cls.source is None:
+            raise unittest.SkipTest("canonical frame fixture is not available")
+        cls.host = _build_host()
 
     def make_frame(self, name: str, *, remove_events=()) -> Path:
         frame = self.base / name
@@ -150,6 +168,9 @@ class ContinuousReplayHistoryTests(unittest.TestCase):
         self.assertTrue(row.get("ok"), row)
         self.assertEqual(row.get("history_status"), 1, row)
 
+
+class ContinuousReplayHistoryTests(ContinuousReplayFixture,
+                                   unittest.TestCase):
     def test_frame_n_output_is_sampled_from_metal_in_frame_n_plus_one(self):
         frame1 = self.make_frame("carry-1")
         frame2 = self.make_frame("carry-2", remove_events=(288, 289))
@@ -471,10 +492,8 @@ class ContinuousReplayHistoryTests(unittest.TestCase):
         self.assertEqual(rows[1]["encoded"], 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-class ControlledFrameFaultTests(ContinuousReplayHistoryTests):
+class ControlledFrameFaultTests(ContinuousReplayFixture,
+                                 unittest.TestCase):
     def test_frame_scoped_fault_only_changes_the_selected_frame(self):
         frame1 = self.make_frame("fault-1")
         frame2 = self.make_frame("fault-2")
@@ -537,3 +556,7 @@ class ControlledFrameFaultTests(ContinuousReplayHistoryTests):
     @staticmethod
     def row_fault_count(rows):
         return sum(1 for row in rows if row.get("faulted"))
+
+
+if __name__ == "__main__":
+    unittest.main()
