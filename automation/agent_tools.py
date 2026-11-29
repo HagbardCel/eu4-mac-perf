@@ -96,8 +96,13 @@ def _run_module(module: str, args: list[str], *, timeout: float = 600.0) -> dict
 
 
 def _subprocess_failure(tool: str, run: dict) -> dict:
-    return _envelope(tool, "failed", {"exit_code": run["exit_code"]},
-                     reason=f"{run['module']}: {run['parse_error'] or (run['value'] or {}).get('reason') or run['stderr'] or 'execution failed'}")
+    report = run["value"] or {}
+    detail = run["parse_error"] or report.get("reason") or report.get("stderr") or run["stderr"]
+    result = {"exit_code": run["exit_code"]}
+    if (returncode := report.get("returncode")) is not None:
+        result["worker_exit_code"] = returncode
+        detail = detail or f"worker exited with status {returncode}"
+    return _envelope(tool, "failed", result, reason=f"{run['module']}: {detail or 'execution failed'}")
 
 
 def _session_dirs(path: Path) -> list[Path]:

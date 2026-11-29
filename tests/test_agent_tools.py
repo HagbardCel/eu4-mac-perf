@@ -2251,6 +2251,13 @@ class SubprocessDiagnosticTests(unittest.TestCase):
         self.assertEqual(value["status"], "failed")
         self.assertIn("frame is invalid", value["reason"])
 
+    def test_frame_replay_retains_the_native_worker_exit_code(self):
+        code, value, _ = self.replay_call({"status": "error", "returncode": -11}, code=1)
+        self.assertEqual(code, 2)
+        self.assertEqual(value["status"], "failed")
+        self.assertEqual(value["result"]["worker_exit_code"], -11)
+        self.assertIn("worker exited with status -11", value["reason"])
+
     def test_frame_replay_malformed_output_is_failed_not_complete(self):
         code, value, run = self.replay_call("", code=0, stderr="no output")
         self.assertEqual(code, 2)
