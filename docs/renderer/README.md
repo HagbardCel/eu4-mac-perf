@@ -1,6 +1,7 @@
 # Renderer knowledge
 
-Start with [project status](../status.md) for current capabilities,
+Start with [project status](../status.md) for current capabilities, the
+[permanent architecture](../architecture.md) for the capability contract,
 [harness operations](../harness.md) for commands, and
 [protected evidence](../evidence-retention.md#protected-collections-and-recovery-status)
 for recovery status.

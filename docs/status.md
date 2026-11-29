@@ -3,7 +3,8 @@
 The production target is a native Metal renderer behind the Clausewitz/Gfx
 boundary. Original EU4 observations are authoritative. A reconstructed OpenGL
 result becomes a reference only within the conditions independently exercised.
-[Rendering strategy](eu4_recommended_strategy.md) · [Renderer knowledge](renderer/README.md)
+[Permanent architecture](architecture.md) · [Architecture budget](architecture-budget.md) ·
+[Near-term strategy](eu4_recommended_strategy.md) · [Renderer knowledge](renderer/README.md)
 
 ## Workstreams
 
@@ -75,7 +76,12 @@ for reproducible performance measurements.
 
 ## History and next work
 
-Proceed with offline renderer reconstruction and the planned R5 test and legacy
-reduction. The [agent recovery record](dsh-native-goal.md) links retired workflows to their pinned source and evidence. The dated status
-history through R4 remains available at its
+Proceed with the R6 operating-model proof and the contraction work packages in
+the [architecture budget](architecture-budget.md). R5a, R5b and R5d have merged.
+R5c1, R5c2 and R5e are partially complete; their residual scope is proposed for transfer
+to the contraction owners and requires operator review. The R5 programme is not
+claimed complete. The
+[agent recovery record](dsh-native-goal.md) links retired workflows to their
+pinned source and evidence. The dated status history through R4 remains
+available at its
 [pinned revision](https://github.com/HagbardCel/eu4-mac-perf/blob/804d74996f60c64d0336e45252ee0b603ad8949d/docs/status.md).

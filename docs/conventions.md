@@ -1,5 +1,11 @@
 # Documentation and repository conventions
 
+Permanent functionality and execution architecture are defined in
+[architecture.md](architecture.md). Functional ownership and the contraction
+target are in [architecture-budget.md](architecture-budget.md). The legacy path
+responsibilities below describe migration-era locations; they are not the
+target architecture.
+
 ## Five responsibilities
 
 | Area | Path | Responsibility |
@@ -10,7 +16,7 @@
 | Findings | `docs/findings/` | Current conclusions and architectural decisions |
 | Patches | `patches/` | Version-pinned modifications with validation |
 
-During migration, profiler code remains under `benchmark/` and investigative artifacts under `analysis/`. New work should prefer the target paths when practical; note legacy usage in PR descriptions.
+During migration, profiler code remains under `benchmark/` and investigative artifacts under `analysis/`. New work should prefer the functional owner described in the [architecture budget](architecture-budget.md) when practical; note legacy usage in PR descriptions. Do not create a new milestone-specific path.
 
 ## Lifecycles
 
