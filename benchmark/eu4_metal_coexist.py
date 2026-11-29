@@ -153,6 +153,9 @@ def wait_for_receipt(path: Path, game: subprocess.Popen, timeout: float) -> dict
 
 def launch_session(run_dir: Path, settle_seconds: float = 45) -> dict:
     """One EU4 launch. Does not replace the GL view. Stops the process after the receipt."""
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     identity = base.gog_identity()
     if base.command("lipo", "-archs", str(base.GOG_EXE)).strip() != "x86_64":
         raise base.BenchmarkError("This probe is for the installed x86_64 GOG EU IV build only")

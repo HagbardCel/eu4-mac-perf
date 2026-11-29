@@ -331,6 +331,9 @@ def inspect(executable: Path | str, *,
     should not attempt a pointless launch; the lease itself remains the
     authority and is still acquired immediately before spawn.
     """
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     path = lease_path(executable, override=lease_dir_override)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     state = "free"
@@ -408,12 +411,13 @@ def acquire(
         # Diagnostics are best effort; the kernel lock is the authority.
         pass
     lease = ProcessLease(executable, fd, path, identity)
-    if check_manual:
-        try:
+    try:
+        campaign_guard.require_live_campaign()
+        if check_manual:
             lease.check_manual_game()
-        except Exception:
-            lease.release()
-            raise
+    except Exception:
+        lease.release()
+        raise
     return lease
 
 

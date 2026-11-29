@@ -41,10 +41,10 @@ OFFLINE_ONLY_ENV = "EU4_OFFLINE_ONLY"
 MANDATORY_OFFLINE_TEST_IDS = (
     "tests.test_case_baseline.BaselineIdentityTests."
     "test_record_and_check_reuses_the_same_identity",
-    "tests.test_failure_taxonomy.FailureTaxonomyTests."
-    "test_timeout_is_not_success",
-    "tests.test_m7_evidence_identity.CompactEvidenceTests."
-    "test_compact_case_stays_bounded_and_keeps_next_checkpoint",
+    "tests.test_agent_tools.CompactResultTests."
+    "test_large_qualification_retains_the_authoritative_decision",
+    "tests.test_gfx_event_evidence.EventEvidenceTests."
+    "test_seal_compact_and_default_behavior",
     "tests.test_p2_workflow.P2WorkflowTests."
     "test_compact_case_read_is_under_the_cap_and_actionable",
     "tests.test_replay_host_dependencies.IncrementalBuildTests."
@@ -56,7 +56,6 @@ MANDATORY_OFFLINE_TEST_IDS = (
 MANDATORY_OFFLINE_MODULES = (
     "tests.test_agent_tools",
     "tests.test_case_baseline",
-    "tests.test_failure_taxonomy",
     "tests.test_gfx_frame_graph",
     "tests.test_gfx_replay_case",
     "tests.test_gfx_replay_case_sequence",

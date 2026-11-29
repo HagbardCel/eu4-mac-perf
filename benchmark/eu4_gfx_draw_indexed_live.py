@@ -135,6 +135,9 @@ def _receipt_text(outcome: str, header: dict[str, str],
 
 
 def run(output: Path, *, authorize_live: bool) -> dict:
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     if not authorize_live:
         raise live.LiveError("Refusing to launch EU IV without --authorize-live")
     output_root = output.expanduser().resolve()

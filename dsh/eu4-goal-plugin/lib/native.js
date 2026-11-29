@@ -8,7 +8,7 @@ const run = promisify(execFile)
 const foregroundTools = new Set([
   'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image', 'skill',
   'get_goal', 'create_goal', 'update_goal', 'eu4_re_query', 'eu4_research', 'eu4_case_inspect',
-  'eu4_session', 'eu4_diff_inspect', 'eu4_replay', 'eu4_qualify',
+  'eu4_session', 'eu4_diff_inspect', 'eu4_capture', 'eu4_replay', 'eu4_qualify',
 ])
 const checkpointScript = `
 from pathlib import Path

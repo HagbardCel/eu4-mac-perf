@@ -862,6 +862,9 @@ def run(output: Path, save: Path | None = None, deadline_seconds: int = 120,
         auto_venice: bool = False,
         allow_unfocused_venice: bool = False,
         max_unique: int = 64) -> dict:
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     if not authorized:
         raise LiveError("Live launch requires the explicit --authorize-live flag")
     if auto_venice and save is not None:

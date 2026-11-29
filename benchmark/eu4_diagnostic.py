@@ -506,6 +506,9 @@ def screenshot(path: Path) -> bool:
 
 
 def run(args: argparse.Namespace) -> None:
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     evidence = preflight()
     with tempfile.TemporaryDirectory(prefix="eu4-diag-screen-") as temporary:
         screen_capture_available = screenshot(Path(temporary) / "permission-check.png")

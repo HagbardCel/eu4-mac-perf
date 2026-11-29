@@ -92,6 +92,9 @@ def wait_for_first_bucket(log: Path, game: subprocess.Popen, timeout: float = 5)
 
 
 def measure(args: argparse.Namespace) -> None:
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     identity = base.gog_identity()
     if base.command("lipo", "-archs", str(base.GOG_EXE)).strip() != "x86_64":
         raise base.BenchmarkError("This counter is for the installed x86_64 GOG EU IV build only")

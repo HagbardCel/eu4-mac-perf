@@ -437,6 +437,9 @@ def summarize(run_dir: Path, metadata: dict) -> dict:
 
 
 def run(output_root: Path) -> Path:
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     evidence = auto.preflight(require_privilege=True)
     tracer = offline_preflight()
     base.running_game_pid("idle")

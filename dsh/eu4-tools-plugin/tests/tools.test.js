@@ -48,7 +48,7 @@ test('native discovery uses the CLI contract and forwards the complete Python re
     const { mounted, spawned, exec } = mount(workspace)
     const catalog = JSON.parse(execFileSync(python, ['-m', 'automation.agent_tools', 'describe'],
       { cwd: infra, encoding: 'utf8' }))
-    assert.equal(mounted.size, 7)
+    assert.equal(mounted.size, 8)
     assert.deepEqual([...mounted.keys()], catalog.map(definition => definition.name))
     assert(!mounted.get('eu4_session').parameters.properties.op.enum.includes('terminate'))
     assert(!mounted.get('eu4_replay').parameters.properties.op.enum.includes('qualify'))
