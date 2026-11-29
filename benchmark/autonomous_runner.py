@@ -850,55 +850,50 @@ def run(output_root: Path, evidence: dict, bootstrap: bool = False) -> Path:
             installed = True
             metadata["working_save"] = str(working_save)
             pm_path = run_dir / "powermetrics.pliststream"
-            with pm_path.open("wb") as raw, (run_dir / "powermetrics.stderr").open("wb") as errors:
-                pm = subprocess.Popen(["sudo", "-n", str(HELPER_INSTALLED)],
-                                      stdout=raw, stderr=errors)
-                time.sleep(2)
+            pm = start_power(pm_path)
+            env = {**os.environ, "DYLD_INSERT_LIBRARIES": str(PROBE),
+                   "EU4_AUTO_PROBE_LOG": str(run_dir / "auto-probe.csv")}
+            with (run_dir / "game.stdout").open("wb") as stdout, \
+                 (run_dir / "game.stderr").open("wb") as stderr:
+                lease = launch_lease.acquire(base.GOG_EXE, output=run_dir)
+                try:
+                    game = subprocess.Popen(["./eu4", *evidence["launcher_args"],
+                                             "--continuelastsave"], cwd=base.GOG_EXE.parent,
+                                            env=env, stdout=stdout, stderr=stderr,
+                                            pass_fds=lease.child_fds())
+                except BaseException:
+                    lease.release()
+                    raise
+            metadata["game_pid"] = game.pid
+            tail = PowerTail(pm_path)
+            ready = wait_until_ready(game, run_dir / "auto-probe.csv", tail, anchor,
+                                     game_log, old_log)
+            metadata["readiness"] = ready
+            mark(events, "ready", **ready)
+            metadata["display_with_game"] = base.display_mode()
+            if (not metadata["display_with_game"].get("verified") or
+                    abs(metadata["display_with_game"]["refresh_hz"]-120)>1):
+                raise base.BenchmarkError("EU IV changed the display away from 120 Hz")
+            metadata["warmup"] = warm_up(game, run_dir / "auto-probe.csv", tail, anchor)
+            mark(events, "warmup_complete")
+            capture_scene(run_dir / "ready-scene.png")
+            metadata["scene_alignment"] = verify_scene(
+                run_dir / "ready-scene.png", bootstrap)
+            start = mark(events, "phase_start", phase="measure")
+            deadline = time.monotonic()+MEASURE_S
+            while time.monotonic() < deadline:
+                if game.poll() is not None:
+                    raise base.BenchmarkError("EU IV exited during measurement")
                 if pm.poll() is not None:
-                    raise base.BenchmarkError("Powermetrics helper exited before EU IV launch")
-                env = {**os.environ, "DYLD_INSERT_LIBRARIES": str(PROBE),
-                       "EU4_AUTO_PROBE_LOG": str(run_dir / "auto-probe.csv")}
-                with (run_dir / "game.stdout").open("wb") as stdout, \
-                     (run_dir / "game.stderr").open("wb") as stderr:
-                    lease = launch_lease.acquire(base.GOG_EXE, output=run_dir)
-                    try:
-                        game = subprocess.Popen(["./eu4", *evidence["launcher_args"],
-                                                 "--continuelastsave"], cwd=base.GOG_EXE.parent,
-                                                env=env, stdout=stdout, stderr=stderr,
-                                                pass_fds=lease.child_fds())
-                    except BaseException:
-                        lease.release()
-                        raise
-                metadata["game_pid"] = game.pid
-                tail = PowerTail(pm_path)
-                ready = wait_until_ready(game, run_dir / "auto-probe.csv", tail, anchor,
-                                         game_log, old_log)
-                metadata["readiness"] = ready
-                mark(events, "ready", **ready)
-                metadata["display_with_game"] = base.display_mode()
-                if (not metadata["display_with_game"].get("verified") or
-                        abs(metadata["display_with_game"]["refresh_hz"]-120)>1):
-                    raise base.BenchmarkError("EU IV changed the display away from 120 Hz")
-                metadata["warmup"] = warm_up(game, run_dir / "auto-probe.csv", tail, anchor)
-                mark(events, "warmup_complete")
-                capture_scene(run_dir / "ready-scene.png")
-                metadata["scene_alignment"] = verify_scene(
-                    run_dir / "ready-scene.png", bootstrap)
-                start = mark(events, "phase_start", phase="measure")
-                deadline = time.monotonic()+MEASURE_S
-                while time.monotonic() < deadline:
-                    if game.poll() is not None:
-                        raise base.BenchmarkError("EU IV exited during measurement")
-                    if pm.poll() is not None:
-                        raise base.BenchmarkError("Powermetrics helper exited during measurement")
-                    if not focus("interior", game.pid):
-                        raise base.BenchmarkError("EU IV lost focus or the pointer left the safe interior during measurement")
-                    time.sleep(min(1, max(0, deadline-time.monotonic())))
-                end = mark(events, "phase_end", phase="measure")
-                phase = {"name": "measure", "start_ns": start["monotonic_ns"],
-                         "end_ns": end["monotonic_ns"]}
-                metadata["phases"] = [phase]
-                stop_process(pm, 5)
+                    raise base.BenchmarkError("Powermetrics helper exited during measurement")
+                if not focus("interior", game.pid):
+                    raise base.BenchmarkError("EU IV lost focus or the pointer left the safe interior during measurement")
+                time.sleep(min(1, max(0, deadline-time.monotonic())))
+            end = mark(events, "phase_end", phase="measure")
+            phase = {"name": "measure", "start_ns": start["monotonic_ns"],
+                     "end_ns": end["monotonic_ns"]}
+            metadata["phases"] = [phase]
+            stop_process(pm, 5)
             tail.poll()
             metadata["summary"] = summarize(run_dir, [phase], anchor, game.pid,
                                              tail.samples)
