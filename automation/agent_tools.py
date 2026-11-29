@@ -299,7 +299,7 @@ def eu4_research(args: argparse.Namespace) -> dict:
         try:
             code = research.main(argv)
         except SystemExit as exc:
-            return _envelope(args.tool, "error", reason=errors.getvalue().strip() or f"sealed research rejected arguments (exit {exc.code})")
+            return _envelope("eu4_research", "error", reason=errors.getvalue().strip() or f"sealed research rejected arguments (exit {exc.code})")
     text = buffer.getvalue().strip()
     if not text:
         return _envelope(
@@ -336,7 +336,7 @@ def discover_evidence(*, roots, query=None, classification=None, since=None,
 
 def eu4_session(args: argparse.Namespace) -> dict:
     if args.session_op == "list":
-        return _envelope(args.tool, "ok", gfx_session.list_sessions(
+        return _envelope("eu4_session", "ok", gfx_session.list_sessions(
             include_history=args.include_history, status=args.status,
             limit=args.limit, offset=args.offset))
     if args.session_op == "lease":
@@ -360,7 +360,7 @@ def eu4_session(args: argparse.Namespace) -> dict:
         )
         return _envelope("eu4_session", "ok", discovery)
     if not args.run:
-        return _envelope(args.tool, "error", reason="inspect and terminate require --run")
+        return _envelope("eu4_session", "error", reason="inspect and terminate require --run")
     run = Path(args.run).expanduser().resolve()
     if args.session_op == "inspect":
         return _envelope("eu4_session", "ok", gfx_session.Session.load(run))
@@ -531,21 +531,21 @@ def eu4_capture(args: argparse.Namespace) -> dict:
         if not frames and run and (run / "frame-events.jsonl").is_file():
             frames = [run]
         if not frames:
-            return _envelope(args.tool, "error", reason="gl-control requires --frame-dir or a run with frames")
+            return _envelope("eu4_capture", "error", reason="gl-control requires --frame-dir or a run with frames")
         reports = []
         try:
             for frame in frames:
                 reports.append(gfx_gl_control.control_frame(frame))
         except gfx_gl_control.ControlError as exc:
-            return _envelope(args.tool, "invalid", {"frame": str(frame), "kind": exc.kind},
+            return _envelope("eu4_capture", "invalid", {"frame": str(frame), "kind": exc.kind},
                              evidence="invalid", reason=str(exc))
         statuses = {report["status"] for report in reports}
-        status = next(state for state in ("invalid", "different", "incomplete", "match")
-                      if state in statuses)
+        status = ("match" if statuses == {"match"} else
+                  next((state for state in ("invalid", "different") if state in statuses), "incomplete"))
         summary = {"frame_dir": str(args.frame_dir or run), "scope": "captured_transfer",
                    "frame_count": len(reports)}
         result = {**summary, "reports": reports}
-        value = _envelope(args.tool, "ok" if status in ("match", "different") else status,
+        value = _envelope("eu4_capture", "ok" if status in ("match", "different") else status,
                           result, verdict="equal" if status == "match" else status,
                           evidence={"invalid": "invalid", "incomplete": "unverified"}.get(status, "valid"))
         return value if args.full else _summary(value, summary, save=True)
@@ -572,23 +572,27 @@ def eu4_capture(args: argparse.Namespace) -> dict:
 
     if args.capture_op == "graph":
         if not args.frame_dir:
-            return _envelope(args.tool, "error", reason="graph requires --frame-dir")
-        graph = gfx_frame_graph.build(Path(args.frame_dir))
+            return _envelope("eu4_capture", "error", reason="graph requires --frame-dir")
+        from automation import gfx_prefix_check
+
+        frame = Path(args.frame_dir)
+        trusted = gfx_prefix_check.verify_adjacent_trusted_evidence(frame)
+        graph = gfx_frame_graph.build(frame, trusted_evidence=trusted)
         request = gfx_frame_graph.checkpoint_request(graph)
         result = {"frame_dir": str(args.frame_dir), "counts": graph.get("counts"),
                   "boundary": graph.get("boundary"), "reasons": graph.get("reasons"),
                   "checkpoints": gfx_frame_graph.provenance_matrix(graph, request.get("checkpoints") or [])}
         status = {"complete": "ok", "partial": "partial"}.get(graph["status"], "invalid")
         if args.full:
-            return _envelope(args.tool, status, graph)
+            return _envelope("eu4_capture", status, graph)
         path = _save_report(graph, "dependency-graph.json")
         result["report"] = str(path)
-        return _summary(_envelope(args.tool, status, result),
+        return _summary(_envelope("eu4_capture", status, result),
                         {"report": str(path), "counts": result["counts"]})
     run = Path(args.run).expanduser().resolve() if args.run else None
     if args.capture_op == "health":
         if run is None:
-            return _envelope(args.tool, "error", reason="health requires --run")
+            return _envelope("eu4_capture", "error", reason="health requires --run")
         sessions = _session_dirs(run) or [run]
         def inspect(directory):
             recorded = _optional_json(directory / "result.json")
@@ -599,14 +603,14 @@ def eu4_capture(args: argparse.Namespace) -> dict:
         if len(sessions) == 1:
             result = inspect(sessions[0])
             gate = result["gate"]
-            return _envelope(args.tool, "ok", result, reason=gate.get("reason") or "",
+            return _envelope("eu4_capture", "ok", result, reason=gate.get("reason") or "",
                              verdict=result["health"]["verdict"],
                              evidence="invalid" if gate.get("status") == "failed" else gate.get("status"))
         limit = max(1, min(args.limit, 50))
         offset = max(0, args.offset)
         end = offset + limit
         rows = [inspect(directory) for directory in sessions[offset:end]]
-        return _envelope(args.tool, "ok", {
+        return _envelope("eu4_capture", "ok", {
             "sessions": [{"run_dir": row["run_dir"], "health": row["health"]["verdict"],
                           "gate": row["gate"]["status"]} for row in rows],
             "next_offset": end if end < len(sessions) else None,
@@ -665,6 +669,8 @@ def eu4_capture(args: argparse.Namespace) -> dict:
             "capacity": gfx_dual_run.NATIVE_REQUEST_CAPACITY,
         })
     if args.capture_op == "probe":
+        if not args.output:
+            return _envelope("eu4_capture", "error", reason="probe requires --output")
         argv = ["automation.live_gfx", "probe", "--backend", "metal",
                 "--checkpoint", args.checkpoint, "--occurrence", str(args.occurrence),
                 "--output", args.output]
@@ -678,11 +684,11 @@ def eu4_capture(args: argparse.Namespace) -> dict:
                           timeout=(args.timeout or 300) + 120)
         value = run["value"]
         if value is None:
-            return _subprocess_failure(args.tool, run)
+            return _subprocess_failure("eu4_capture", run)
         overall = value.get("overall")
         complete = (run["exit_code"] == 0 and overall in ("presented", "captured")
                     and (value.get("status") or {}).get("pixels_captured") is True)
-        return _envelope(args.tool, "ok" if complete else "incomplete" if run["exit_code"] in (0, 2, 3)
+        return _envelope("eu4_capture", "ok" if complete else "incomplete" if run["exit_code"] in (0, 2, 3)
                          else "failed", value, verdict=overall,
                          evidence="valid" if complete else "unverified",
                          reason="" if complete else run["stderr"] or "no accepted pixel result")
@@ -711,7 +717,7 @@ def eu4_diff_run(args: argparse.Namespace) -> dict:
             result, scenario,
             max_frames=int(args.max_frames or scenario["observation"]["max_frames"]),
         )
-    return _envelope(args.tool, "failed" if result.get("error") else "ok", {
+    return _envelope("eu4_diff_run", "failed" if result.get("error") else "ok", {
         "run_dir": result.get("run_dir"),
         "classification": qualification["status"],
         "stop": result.get("stop"),
@@ -735,13 +741,13 @@ def eu4_diff_inspect(args: argparse.Namespace) -> dict:
     if not sessions:
         for name in ("diagnostic-report.json", "replay-report.json"):
             if (path := run / name).is_file():
-                return _diagnosis_result(_read_json(path), path, full=args.full, tool=args.tool)
-        return _envelope(args.tool, "not_found", {"run_dir": str(run)},
+                return _diagnosis_result(_read_json(path), path, full=args.full, tool="eu4_diff_inspect")
+        return _envelope("eu4_diff_inspect", "not_found", {"run_dir": str(run)},
                          reason="no retained result, replay or diagnostic report")
     if len(sessions) > 1:
         page = sessions[args.offset:args.offset + min(args.limit, 50)]
         end = args.offset + len(page)
-        return _envelope(args.tool, "ok", {
+        return _envelope("eu4_diff_inspect", "ok", {
             "sessions": [str(directory) for directory in page],
             "next_offset": end if end < len(sessions) else None,
         })
@@ -780,7 +786,7 @@ def eu4_diff_inspect(args: argparse.Namespace) -> dict:
     evidence = "unverified" if report["missing_evidence"] else "valid"
     if classification in ("gpu_execution_failure", "process_failure", "infrastructure_failure"):
         evidence = "invalid"
-    return _envelope(args.tool, status, report, evidence=evidence, reason=reason,
+    return _envelope("eu4_diff_inspect", status, report, evidence=evidence, reason=reason,
                      verdict=_verdict_from_status(comparison.get("status")))
 
 
@@ -842,7 +848,7 @@ def _strategy_b_verify(case_path: Path) -> dict:
     try:
         return gfx_replay_case.verify(case_path)
     except (RuntimeError, OSError, ValueError) as exc:
-        return {"ok": False, "problems": [str(exc)]}
+        return {"ok": False, "problems": [f"{type(exc).__name__}: {exc}"]}
 
 
 def _strategy_b_verify_result(case_path: Path, schema: str, manifest: dict,
@@ -1098,7 +1104,7 @@ def eu4_replay(args: argparse.Namespace) -> dict:
         return value if args.full else _summary(value, {"report": result["report"]})
     if args.replay_op == "case":
         if not args.case:
-            return _envelope(args.tool, "error", reason="case replay requires --case")
+            return _envelope("eu4_replay", "error", reason="case replay requires --case")
         case_path = Path(args.case)
         if not case_path.is_dir():
             return _envelope("eu4_replay", "not_found", {
@@ -1114,7 +1120,7 @@ def eu4_replay(args: argparse.Namespace) -> dict:
                 report = gfx_replay_case.replay_case(case_path, Path(args.replay_out))
             except gfx_replay_case.CaseError as exc:
                 if exc.kind != "verification":
-                    return _envelope(args.tool, "failed", {"case": str(case_path)}, reason=str(exc))
+                    return _envelope("eu4_replay", "failed", {"case": str(case_path)}, reason=str(exc))
                 return _strategy_b_verify_result(
                     case_path, schema, manifest, exc.verification, compact=not args.full)
             destination = Path(args.replay_out) / "replay-report.json"
@@ -1158,11 +1164,11 @@ def eu4_replay(args: argparse.Namespace) -> dict:
         run = _run_module("automation.gfx_frame", argv[1:])
         report = run["value"]
         if report is None or run["exit_code"] not in (0, 2):
-            return _subprocess_failure(args.tool, run)
+            return _subprocess_failure("eu4_replay", run)
         verdict = _verdict_from_status(report.get("status"))
         result = {"report": str(Path(args.replay_out) / "replay.json")}
         completed = report.get("status") == "ok" or verdict in ("equal", "different")
-        return _envelope(args.tool, "ok" if completed else "incomplete",
+        return _envelope("eu4_replay", "ok" if completed else "incomplete",
                          {**report, **result} if args.full else result, verdict=verdict,
                          evidence="valid" if verdict in ("equal", "different") else "unverified",
                          reason=report.get("reason") or "")
@@ -1263,17 +1269,21 @@ def eu4_case_inspect(args: argparse.Namespace) -> dict:
             compact=not bool(getattr(args, "full", False)), tool="eu4_case_inspect")
     if kind == gfx_replay_case.CASE_KIND_MISSING:
         trace_path = path / "frame-trace.json"
+        frame = path
+        if (path / "trusted-evidence.json").is_file():
+            frame = path / "frame"
+            trace_path = frame / "frame-trace.json"
         if not trace_path.is_file():
-            return _envelope(args.tool, "not_found", {"case": str(path)}, reason=detail)
-        seal_path = path / "frame-seal.json"
+            return _envelope("eu4_case_inspect", "not_found", {"case": str(path)}, reason=detail)
+        seal_path = frame / "frame-seal.json"
         seal = _optional_json(seal_path)
         capture = {key: seal[key] for key in ("session_id", "capture_frame_id",
                                               "present_index", "event_count") if key in seal}
-        return _envelope(args.tool, "ok", {"frame_dir": str(path), "capture": capture,
+        return _envelope("eu4_case_inspect", "ok", {"frame_dir": str(frame), "capture": capture,
                                           "report": str(trace_path),
                                           "seal": str(seal_path) if seal else None})
     if kind != gfx_replay_case.CASE_KIND_LEGACY:
-        return _case_invalid_envelope(args.tool, path, kind, schema, detail)
+        return _case_invalid_envelope("eu4_case_inspect", path, kind, schema, detail)
     value = gfx_replay_case.inspect_legacy_case(path)
     return _envelope("eu4_case_inspect", "ok", value,
                      verdict=_verdict_from_status(value.get("comparison_status")),

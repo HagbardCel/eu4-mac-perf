@@ -445,7 +445,7 @@ class ComparisonTests(unittest.TestCase):
                     control.write_bytes(payload)
                     result = agent_tools.eu4_capture(args)
                     self.assertEqual(result["status"], status)
-                    self.assertEqual(result["outcome"]["verdict"], verdict)
+                    self.assertEqual(result["outcome"].get("verdict"), verdict)
                     self.assertFalse(result["outcome"]["qualified"])
                     self.assertNotIn("attribution", result["result"])
                     self.assertNotIn("metal_blame_allowed", result["result"])

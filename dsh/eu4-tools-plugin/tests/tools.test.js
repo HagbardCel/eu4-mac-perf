@@ -62,6 +62,13 @@ test('native discovery uses the CLI contract and forwards the complete Python re
     const invalid = await tool.execute({ op: 'discover', limit: 'bad' }, exec)
     assert.equal(invalid.status, 'error')
     assert.match(invalid.reason, /invalid limit/)
+    const capture = mounted.get('eu4_capture')
+    assert.deepEqual(capture.parameters.properties.op.enum,
+      ['health', 'frames', 'graph', 'gl-control', 'gl-control-compare'])
+    const health = await capture.execute({ op: 'health', run: workspace }, exec)
+    const cli = JSON.parse(execFileSync(python, ['-m', 'automation.agent_tools',
+      'eu4_capture', 'health', '--run', workspace], { cwd: infra, encoding: 'utf8' }))
+    assert.deepEqual(health, cli)
   } finally {
     rmSync(workspace, { recursive: true, force: true })
   }

@@ -1149,18 +1149,6 @@ def sequence_outcome(report: dict) -> tuple[str, str, str | None, str | None,
         (row.get("sequence") for row in rows
          if row.get("classification") != "qualified_match"), None)
     terminal = _campaign_terminal_failure(report)
-    identities = {
-        int(row.get("sequence")): {
-            "present_index": row.get("present_index"),
-            "scene_index": row.get("scene_index"),
-        }
-        for row in rows
-        if isinstance(row.get("sequence"), int)
-    }
-
-    def identity_for(sequence):
-        return identities.get(sequence) if sequence is not None else None
-
     details = {
         "campaign_status": report.get("status"),
         "campaign_execution": "ok",
@@ -1168,16 +1156,9 @@ def sequence_outcome(report: dict) -> tuple[str, str, str | None, str | None,
         "stopped_at": report.get("stopped_at"),
         "first_difference": first_difference,
         "first_pixel_divergent_frame": first_pixel,
-        "first_pixel_divergent_frame_identity": identity_for(first_pixel),
         "first_checkpoint_divergent_frame": first_checkpoint,
-        "first_checkpoint_divergent_frame_identity": identity_for(
-            first_checkpoint),
         "first_unqualified_frame": first_unqualified,
-        "first_unqualified_frame_identity": identity_for(first_unqualified),
-        "frame_identities": identities,
-        "engine_identity": report.get("engine_identity"),
         "terminal_failure": terminal,
-        "sequence_order": report.get("sequence_order"),
         "qualified": False,
     }
     if terminal is not None:

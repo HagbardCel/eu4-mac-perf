@@ -54,8 +54,8 @@ or sequence package or compare a diagnostic legacy image pair. Complete
 details remain in report artifacts. The optional `--full` output is suitable
 for direct CLI use.
 
-Read the execution, diagnostic verdict, evidence state and qualification
-fields together. Disagreement can be the result of a complete comparison.
+Read the execution status alongside the scoped verdict and evidence state.
+A complete comparison can report disagreement.
 Missing, invalid and unsupported observations remain explicit. Use
 `automation.gfx_prefix_check` for independent sealed prefix checks and
 `automation.correction_accept` for before/after acceptance with regression
@@ -83,7 +83,8 @@ Focused, failed, incomplete and cancelled runs leave the qualified ref in
 place. Passing mandatory runs recheck the candidate and policy before a
 compare-and-update of the ref.
 
-Receipts bind the tested revision and case artifacts. Reuse of a prior
+Compact responses retain the verdict, tested revision, mode and protected receipt.
+The receipt holds complete case results and evidence. Reuse of a prior
 execution checks source closure, recipe, environment and reference identity.
 Verify historical signed v1 receipts at `62987738` with the recorded public
 key and artifacts. [Evidence retention](evidence-retention.md)
@@ -97,8 +98,10 @@ process boundary. [R3 evidence and scope](../plans/repository-refactor/r3-captur
 
 ## Operator operations
 
-The Python and CLI surface retains capture inspection and requests through
-`eu4_capture`, live differential runs through `eu4_diff_run`, and the
+Native `eu4_capture` exposes health, frames, dependency graphs, offline GL
+transfer controls and raw BGRA comparison. Use graph inspection to identify
+resources and their writers. Capture requests and probes remain available from
+the Python and CLI interface. Operators also have `eu4_diff_run` and the
 [operator-controlled launch, capture and measurement entry points](../automation/README.md).
 Benchmark comparable workloads against the appropriate qualified revision
 using the [profiler operations manual](reference/profiler-and-benchmark-operations.md).

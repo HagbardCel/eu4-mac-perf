@@ -61,6 +61,28 @@ class NativeWindowTests(unittest.TestCase):
             with self.assertRaisesRegex(campaign_guard.CampaignRefusal, "live_capture_disabled"):
                 campaign_guard.require_live_campaign()
 
+    def test_maintained_benchmarks_refuse_before_live_side_effects(self):
+        import autonomous_runner
+        import eu4_diagnostic
+        import eu4_frame_counter
+
+        self.start()
+        with mock.patch.dict(os.environ, clear=True):
+            for launch in (lambda: autonomous_runner.run(self.root, {}),
+                           lambda: eu4_diagnostic.run(None),
+                           lambda: eu4_frame_counter.measure(None)):
+                with self.assertRaisesRegex(campaign_guard.CampaignRefusal, "live_capture_disabled"):
+                    launch()
+
+    def test_live_executable_lease_checks_host_marker(self):
+        from automation import launch_lease
+
+        self.start()
+        with mock.patch.dict(os.environ, clear=True), mock.patch.object(launch_lease, "lease_path") as path:
+            with self.assertRaisesRegex(campaign_guard.CampaignRefusal, "live_capture_disabled"):
+                launch_lease.acquire(self.root / "eu4")
+        path.assert_not_called()
+
     def _replay_lock_case(self, action):
         self.start()
         frame = self.root / "frame"

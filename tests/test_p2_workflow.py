@@ -133,7 +133,7 @@ class P2WorkflowTests(unittest.TestCase):
                         ["eu4_case_inspect", "--case", str(case)]))
         encoded = agent_tools._emit_text(value).encode("utf-8")
         self.assertLessEqual(len(encoded), agent_tools.COMPACT_OUTPUT_CAP)
-        diagnosis = value["result"]["diagnosis"]
+        diagnosis = value["result"]
         self.assertEqual(diagnosis["first_divergence"]["event"], 142)
         self.assertIsNone(
             diagnosis["first_divergence"]["unresolved_interval"]["start_event"])
@@ -142,8 +142,7 @@ class P2WorkflowTests(unittest.TestCase):
         self.assertTrue(
             diagnosis["first_divergence"]["next_checkpoint"]
             ["requires_capture"])
-        self.assertEqual(value["result"]["capture"]["session_id"],
-                         "session-a")
+        self.assertTrue(value["result"]["report"].endswith("report.json"))
 
     def test_existing_baseline_is_reused_without_a_new_replay(self):
         with tempfile.TemporaryDirectory() as temporary:

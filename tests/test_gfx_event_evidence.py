@@ -429,9 +429,11 @@ class EventEvidenceTests(unittest.TestCase):
                                return_value=huge):
             code, value = _call(["eu4_case_inspect", "--case",
                                  str(self.frame), "--event", "1"])
-        self.assertEqual(code, 2)
-        self.assertEqual(value["result"]["error"],
-                         "event_output_cap_exceeded")
+        self.assertEqual(code, 0)
+        self.assertEqual(value["outcome"], {"verdict": "equal", "evidence": "valid", "qualified": False})
+        self.assertTrue(value["result"]["details_omitted"])
+        artifact = Path(value["result"]["report"])
+        self.assertEqual(json.loads(artifact.read_text())["result"]["padding"], huge["padding"])
 
 AUTHENTIC = ROOT / ".local" / "m7" / "event20" / "trusted-copy" / "47590918"
 AUTHENTIC_FRAME = AUTHENTIC / "frame"

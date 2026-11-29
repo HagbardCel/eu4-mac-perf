@@ -455,9 +455,11 @@ class TrustedReferenceTests(unittest.TestCase):
                     "verdict": "different", "qualified": False}
         cli_result = json.loads(cli.getvalue())
         self.assertEqual(cli_result["outcome"], cli_result["diagnostic_outcome"])
-        for outcome in (core, cli_result["diagnostic_outcome"],
-                        json.loads(tool.getvalue())["outcome"]):
+        for outcome in (core, cli_result["diagnostic_outcome"]):
             self.assertEqual({key: outcome[key] for key in expected}, expected)
+        result = json.loads(tool.getvalue())
+        self.assertEqual(result["outcome"], {"verdict": "different", "evidence": "valid"})
+        self.assertTrue(Path(result["result"]["report"]).is_file())
 
 class R32FComparisonTests(unittest.TestCase):
     def test_negative_float_ulp_distance_is_ordered(self):

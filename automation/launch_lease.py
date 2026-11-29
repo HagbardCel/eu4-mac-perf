@@ -331,9 +331,6 @@ def inspect(executable: Path | str, *,
     should not attempt a pointless launch; the lease itself remains the
     authority and is still acquired immediately before spawn.
     """
-    from automation import campaign_guard
-
-    campaign_guard.require_live_campaign()
     path = lease_path(executable, override=lease_dir_override)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     state = "free"
@@ -372,6 +369,9 @@ def acquire(
     ``wait`` of zero refuses immediately when another cooperative launcher or a
     manually started game holds the installation. No JSON status is polled.
     """
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     path = lease_path(executable, override=lease_dir_override)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     deadline = time.monotonic() + max(0.0, wait)
