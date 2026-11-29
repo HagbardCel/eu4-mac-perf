@@ -304,61 +304,29 @@ new game run.
 
 ## Retired state-cache and sampler-uniform experiments
 
-Both experiments are retired. Their controllers and native probes were removed in
-R5b; recover them from the pinned pre-retirement revision
-[`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
-The outcomes remain negative and workload-scoped; neither justified an executable
-patch.
-
-**State cache.** Two paused-Venice captures tested texture, vertex and uniform
-state deduplication with interleaved pass-through phases. The first
-[validation](../../results/20260927T135005Z-state-cache/validation.md) suppressed
-zero calls because the fail-open context/thread guard kept the cache off. In the
-second, texture and vertex suppression engaged (8,611,570 and 18,981,146 skipped
-calls in the vertex phase), but the paired comparisons remained inconclusive:
-the texture phase reported EU IV CPU -4.92% and combined power -6.94% while
-A-phase drift exceeded 5%, and the texture+vertex phase reported -0.65% CPU and
--2.47% power. The uniform phase was invalid because a broad invalidation scan
-halved swaps; the targeted replacement was never measured live. Scope: one
-paused Venice fixture, roughly 50 swaps/s, six 20-second phases in one launch.
-
-**Sampler uniforms.** The A-U-A-U-A run suppressed about 68% of the targeted
-`SShaderOpenGL::SetAll()` sampler assignments (4,871,506/7,098,040 in `u1`,
-4,620,669/6,756,102 in `u2`) with the same paused scene in all five screenshots.
-Paired changes were inconsistent: `u1` reported CPU +11.13%, combined power
-+9.37% and swaps +10.90%; `u2` reported CPU -0.51%, power +2.32% and swaps
--0.30%. The recorded decision was `no_major_benefit`
-([validation](../../results/20260928T081714Z-sampler-uniform/validation.md)).
-Scope: shader setup is a small share of the frame, the shim drops its cache on
-frequent GL context switches, and one fixture does not establish a general
-result.
+Both experiments are retired; their controllers, native probes and tests were
+removed in R5b. Recover the implementation from the pinned pre-retirement
+revision [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f). The measured outcomes, negative results and
+workload limits are recorded in the
+[canonical rendering findings](../eu4_macos_rendering_findings.md#retired-investigation-summaries-kept-for-reconstructionmetal-work). Neither experiment justified an
+executable patch.
 
 ## Retired paused-idle pacer experiment
 
 The pacer is retired; recover its controller and native probe from the pinned
-pre-retirement revision
-[`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
-
-The experiment capped OpenGL swaps at 60/s only when the exact GOG binary
-reported paused and there had been no keyboard or mouse input for three
-seconds; input, unpausing, an unknown game state and OFF disabled the cap. The
-measured paused-Venice scene already ran at about 60 swaps/s, leaving no
-headroom for a 60/s cap, so the controller's ten-second OFF gate stopped before
-the full ABAB capture and no measurement justified promotion. The only retained
-idle capture was five seconds of parser validation. Rendering was never skipped;
-the mechanism was a swap cap, and the version-specific pause gate made the
-result non-portable. General frame timing and workload control remain maintained
-in `autonomous_runner.py`.
+pre-retirement revision [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f). The measured outcome and its
+version-specific pause-gate limits are recorded in the
+[canonical rendering findings](../eu4_macos_rendering_findings.md#retired-investigation-summaries-kept-for-reconstructionmetal-work). General frame timing and workload
+control remain in `autonomous_runner.py`.
 
 ## Retired paused-frame (Phase C) profiler
 
 The closed historical profiler was retired in R5b. Its implementation is
-recoverable from the pinned pre-retirement revision
-[`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
-The sealed capsule and its verifier remain retained.
+recoverable from the pinned pre-retirement revision [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+Phase C is closed; do not repeat its live capture.
 
-- Capsule: `results/20261003T210202Z-intrusive-diagnostic`.
-- Profile: `intrusive_complete_v1`.
+- Capsule: `results/20261003T210202Z-intrusive-diagnostic`
+- Profile: `intrusive_complete_v1`
 - Verification command at the pinned revision:
 
   ```sh
@@ -366,18 +334,15 @@ The sealed capsule and its verifier remain retained.
     results/20261003T210202Z-intrusive-diagnostic --profile intrusive_complete_v1
   ```
 
-  Outcome: `status: passed`; all 14 declared files and 269 semantic power
-  samples (`raw_evidence.json` SHA-256
-  `c4aba2a347ebb0f32632cd77fef03e6d5212e51fa8bf8ac15c37fbe8c73896c0`).
+  Recorded outcome: `status: passed`, all 14 declared files and semantic power
+  evidence.
 - Original workload and environment: paused Venice scene, verified 120 Hz
   display, Normal power mode, AC power, reviewed root-owned powermetrics helper,
   pinned GOG x86-64 binary under Rosetta.
 
-Phase C is closed. Do not repeat the live capture, and do not treat the
-intrusive diagnostic as a quantitative baseline. The recorded interpretation
-and diagnostic limitations are in the
-[canonical rendering findings](../eu4_macos_rendering_findings.md) and
-[evidence retention](../evidence-retention.md).
+The diagnostic interpretation, structural observations and limitations are in
+the [canonical rendering findings](../eu4_macos_rendering_findings.md#retired-investigation-summaries-kept-for-reconstructionmetal-work); the retained capsule identity and
+evidence commitments are in [evidence retention](../evidence-retention.md).
 
 ## Report
 
@@ -407,18 +372,10 @@ python3 -m unittest discover -s tests -v
 ## Retired measurement qualification contract
 
 The `qualified_v1` / `intrusive_diagnostic_v1` admission machinery belonged to
-the retired profiler. Its scientific result remains binding:
-
-- The Phase C capsule is an **intrusive diagnostic**, not a qualified
-  performance baseline. Its absolute profiler microseconds are not
-  uninstrumented EU IV measurements.
-- Phase C structure (2026-10-03, intrusive): about 86k GL state calls and 5.9k
-  draws per instrumented frame; about 98% of update-wall time was outside
-  measured update-thread execution, with causes unattributed. The counters path
-  reduced throughput about 33%, a different regime; component-level bias
-  subtraction was never validated for that archive.
-- WP11 (`33339073`, policy `tier1_causal_steady_state_hybrid_v4`) is the
-  terminal failed v4 admission.
+the retired profiler. The sealed capsule remains an intrusive diagnostic, not a
+qualified performance baseline; its recorded interpretation and structural
+limitations are in the
+[canonical rendering findings](../eu4_macos_rendering_findings.md#retired-investigation-summaries-kept-for-reconstructionmetal-work).
 
 Maintained measurement capabilities remain in `autonomous_runner.py`,
 `eu4_benchmark.py`, `eu4_diagnostic.py` and the Gfx capture and frame-timing
