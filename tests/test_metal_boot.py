@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmark"))
 import eu4_metal_boot as probe  # noqa: E402
-import eu4_metal_triage as triage  # noqa: E402
+from automation import next_blocker as triage  # noqa: E402
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Metal boot patch runs on macOS")
