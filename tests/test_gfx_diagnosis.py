@@ -1903,6 +1903,17 @@ class CheckpointBisectionTests(unittest.TestCase):
             graph, [upper | {"status": "match"}], final)
         self.assertIsNone(value["recommended_checkpoint"])
 
+    def test_observed_framebuffer_midpoint_is_not_recommended_again(self):
+        checkpoints = [
+            self.checkpoint(event, status)
+            for event, status in ((4, "match"), (12, "divergent_diagnostic"),
+                                  (20, "divergent"))
+        ]
+        value = gfx_independent_replay.first_divergence(
+            self.graph(), checkpoints, {"status": "divergent"})
+        self.assertEqual(value["unresolved_interval"]["start_event"], 4)
+        self.assertNotEqual(value["recommended_checkpoint"]["event"], 12)
+
     def test_identity_without_an_event_stream_does_not_match(self):
         capture = self.capture()
         partial = {"session_id": "session-1", "capture_frame_id": 7}

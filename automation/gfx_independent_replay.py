@@ -1612,11 +1612,10 @@ def first_divergence(graph: dict, checkpoints: list[dict],
                 "lower_bound": "unbounded",
                 "reason": "Inspect an earlier observation of the same texture.",
             }
-        if (next_checkpoint and next_checkpoint.get("interval")
-                and str(next_checkpoint["resource"]).startswith("tex:")):
+        if next_checkpoint and next_checkpoint.get("interval"):
             resource = next_checkpoint["resource"]
             start, stop = next_checkpoint["interval"]
-            if next_checkpoint["lower_bound"] == "unbounded":
+            if next_checkpoint["lower_bound"] == "unbounded" and resource.startswith("tex:"):
                 changes = _texture_lifetime_changes(graph, resource) or []
                 start = max((change for change in changes if start <= change < stop), default=start)
             observed = {int(item["event"]) for item in checkpoints
