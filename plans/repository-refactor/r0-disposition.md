@@ -160,14 +160,10 @@ acceptance.
 
 The R3 revision signer retires with keyless protected publication. Historical
 v1 receipts, their public key and the verifier at `62987738` preserve prior
-qualification. The active R2b consumer is `eu4_capture gl-control-qualify` and
-its direct qualifier CLI. They write an operator-selected result directory
-and recheck the registered authority before granting causal attribution.
-Keep this signer and its tests until the default-drawable workflow migrates to
-protected publication or is retired to Git reproduction. The documented R2b
-key file was also readable under the pinned DSH write fence. No key bytes were
-read. Keep the key offline during autonomous runs and use it only for the
-separate operator procedure.
+qualification. At the R4 merge, R2b still used an operator-selected
+renderer and signed files through `eu4_capture gl-control-qualify`. Reproduce
+that historical workflow at `07453ebc`. Current use is described in the
+follow-up disposition below.
 
 The Git checkpoint owner verifies the intended tree against the worktree,
 uses an expected-old branch update, and can reconcile an interrupted index

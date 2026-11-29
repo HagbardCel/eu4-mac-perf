@@ -424,9 +424,10 @@ class SamplerBindingValidationTests(unittest.TestCase):
 
 
 class ComparisonTests(unittest.TestCase):
-    def test_equal_caller_images_are_diagnostic(self):
+    def test_caller_images_only_produce_diagnostic_results(self):
         with tempfile.TemporaryDirectory() as temporary:
             image = Path(temporary) / "output.bgra"
+            control = image.with_name("control.bgra")
             image.write_bytes(bytes((1, 2, 3, 4)))
             with self.assertRaises(SystemExit) as retired:
                 agent_tools._parser().parse_args(["eu4_capture", "gl-control-qualify"])
@@ -434,11 +435,22 @@ class ComparisonTests(unittest.TestCase):
 
             args = agent_tools._parser().parse_args([
                 "eu4_capture", "gl-control-compare", "--live-image", str(image),
-                "--control-image", str(image), "--width", "1", "--height", "1",
+                "--control-image", str(control), "--width", "1", "--height", "1",
             ])
-            result = agent_tools.eu4_capture(args)
-            self.assertEqual(result["outcome"]["verdict"], "equal")
-            self.assertFalse(result["outcome"]["qualified"])
+            for payload, status, verdict in (
+                    (bytes((1, 2, 3, 4)), "ok", "equal"),
+                    (bytes((1, 2, 3, 5)), "ok", "different"),
+                    (bytes(3), "invalid", None)):
+                with self.subTest(verdict=verdict):
+                    control.write_bytes(payload)
+                    result = agent_tools.eu4_capture(args)
+                    self.assertEqual(result["status"], status)
+                    self.assertEqual(result["outcome"]["verdict"], verdict)
+                    self.assertFalse(result["outcome"]["qualified"])
+                    self.assertNotIn("attribution", result["result"])
+                    self.assertNotIn("metal_blame_allowed", result["result"])
+                    if status == "invalid":
+                        self.assertEqual(result["result"]["kind"], "invalid_payload")
 
     def test_alpha_difference_and_truncated_payload_are_visible(self):
         compare = gfx_gl_control_qualification.compare_payloads

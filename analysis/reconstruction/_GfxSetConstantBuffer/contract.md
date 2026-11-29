@@ -50,11 +50,10 @@ System V x86-64. Only four of the argument registers are read:
 | `R9` (`R9D`) | signed length selector: `-1` means "read the length from `[RSI]`" | yes |
 
 Return register: **no consumer in the audited direct fall-through windows.** The instructions establish that `RAX` holds
-the context base when the function returns. The [caller census](caller-census.md#caller-liveness-no-direct-caller-consumes-the-return-register)
-audits all 62 direct call sites in 39 functions: every post-call `RAX` is overwritten by a write
-or clobbered by an intervening call before any read on the fall-through path, and the eight reads
-of `EAX`/`RAX` in the sample consume the intervening call's result. Direct-caller behaviour
-therefore cannot distinguish a `void` return from a `void *` return, so the differential contract
+the context base when the function returns. The [caller census](caller-census.md#return-register-audit-of-62-direct-call-windows)
+found no consumer of the returned register value in 62 bounded fall-through windows
+across 39 functions. All eight explicit reads follow an intervening call that may
+clobber `RAX`. These observations cannot distinguish a `void` return from a `void *` return, so the differential contract
 keeps `RAX` as an **observed register outcome to record**, not a declared return.
 `RBP` is saved and restored; no stack frame other than the saved `RBP`. `R8` is never read.
 `RDX` is **dead at entry**: the only reads of `EDX` (`TEST`, `CMOVNS`) consume the value written
@@ -159,7 +158,7 @@ offline-execution target.
 ## Uncertainties
 
 - **Return register.** `RAX` holds `ctx` at `RET`, and no audited direct fall-through reads it
-  before an overwrite or intervening call ([caller census](caller-census.md#caller-liveness-no-direct-caller-consumes-the-return-register)).
+  before an overwrite or intervening call ([caller census](caller-census.md#return-register-audit-of-62-direct-call-windows)).
   The true source-level return type is therefore unobservable from direct call sites and stays
   unresolved; the differential records `RAX` as an observed outcome.
 - **`RDX`/`R8` are unused.** `RDX` is provably dead at entry (overwritten before either read on

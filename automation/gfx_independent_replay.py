@@ -955,21 +955,21 @@ def fault_evidence(provenance: list[dict], request: dict | None) -> dict | None:
     at zero.  A fired fault can still be pixel-neutral when the affected draw
     is overdrawn.  Neither case may be reported as a qualified campaign.
     """
-    if not request:
-        return None
     shifted = [
         row for row in provenance
         if int(row.get("fault_sampler_shift") or 0) != 0
         or (row.get("fault_missing_engine_unit") is not None
             and int(row.get("fault_missing_engine_unit")) >= 0)
     ]
+    if not request and not shifted:
+        return None
     events = sorted({
         int(row.get("event")) for row in shifted
         if row.get("event") is not None
     })
     return {
         "schema": "gfx-fault-evidence/v1",
-        "requested": dict(request),
+        "requested": dict(request or {}),
         "fired": bool(shifted),
         "shifted_bindings": len(shifted),
         "events": events[:32],
@@ -1220,23 +1220,26 @@ def _checkpoint_matches_resource(item: dict, resource, target) -> bool:
 
 
 def _same_checkpoint_lifetime(graph: dict, lower: dict, upper: dict) -> bool:
-    """Reject known texture lifetime changes while allowing ordinary draws."""
+    """Require a shared observed lifetime while allowing ordinary draws."""
     resource = upper.get("resource")
     target = upper.get("target")
     if (lower.get("authoritative") is not True or upper.get("authoritative") is not True
             or lower.get("target") != target
             or not _checkpoint_matches_resource(lower, resource, target)):
         return False
-    history = graph.get("history") or {}
-    if history.get("status") != "verified" or not str(resource).startswith("tex:"):
+    if resource == "fb:0" or (resource is None and str(target) == "0"):
         return True
+    history = graph.get("history") or {}
+    if (not str(resource).startswith("tex:") or history.get("status") != "verified"
+            or history.get("lifecycle_recorded") is not True):
+        return False
     name = resource.split(":", 1)[1]
     # The replay generation counts ordinary writes. Only verified history can
     # identify a deletion or CPU texture mutation that may replace storage.
     # Replay applies lifecycle changes before readbacks at the same event.
     start, end = int(lower["event"]), int(upper["event"])
     return not any(start < event <= end
-                   for kind in ("delete_events", "mutation_events")
+                   for kind in ("delete_events", "mutation_events", "replacement_events")
                    for event in (history.get(kind) or {}).get(name, []))
 
 
@@ -1596,6 +1599,17 @@ def first_divergence(graph: dict, checkpoints: list[dict],
                 }
         interval_start = (source_previous
                           if copy_case and event_is_transfer else previous)
+        if (interval_start is None and next_checkpoint is None and recommended_action is None
+                and str(divergent_resource).startswith("tex:") and int(event) > 0):
+            next_checkpoint = {
+                "event": int(event) // 2,
+                "target": first.get("target"),
+                "resource": divergent_resource,
+                "requires_capture": True,
+                "interval": [0, int(event)],
+                "lower_bound": "unbounded",
+                "reason": "Inspect an earlier observation of the same texture.",
+            }
         if (copy_case and source_evidence is not None
                 and source_evidence.get("status") == "unobserved"
                 and not (event_is_transfer
@@ -1682,8 +1696,8 @@ def first_divergence(graph: dict, checkpoints: list[dict],
                                        if interval_start is not None else 0),
                 "note": (
                     "the first confirmed divergent checkpoint; the lower "
-                    "bound is the last matching checkpoint for the same "
-                    "resource when one exists, otherwise it is unbounded. "
+                    "bound requires a matching checkpoint for the same "
+                    "resource lifetime, otherwise it is unbounded. "
                     "Event 0 is only an operational search start, not "
                     "observed matching evidence"),
             },
@@ -1738,6 +1752,7 @@ def first_divergence(graph: dict, checkpoints: list[dict],
             and item.get("authoritative") is True
             and item.get("event") is not None
             and _checkpoint_matches_resource(item, "fb:0", "0")
+            and _checkpoint_capture_matches(item.get("capture"), final.get("capture"))
         ]
         final_previous = max(final_matching) if final_matching else None
         return {
@@ -2647,10 +2662,7 @@ def classify_diagnosis(*, capture_validity: str, identity: str,
         "classification": classification,
         "qualified": qualified_match,
         "diagnostic_qualified": classification in (
-            "qualified_match", "qualified_difference")
-        or (classification == "fault_experiment"
-            and base_classification in ("qualified_match",
-                                        "qualified_difference")),
+            "qualified_match", "qualified_difference"),
         "renderer_equivalence": qualified_match,
         "claim": {
             "qualified_match": "complete evidence, no observed difference",
@@ -2920,56 +2932,56 @@ def analyse_frame(frame_dir: Path | str, metal_result_dir: Path | str,
         replay.get("_provenance_samples") or [], faults)
     states = state_coverage(frame_dir, trace=trace, evidence=state_evidence)
     final = final_comparison_report(frame_dir, metal_dir, policy)
+    # A final comparison can supply a causal endpoint only when the replay
+    # identity was verified against the capture used for reconciliation.
+    final["capture"] = capture if identity.get("status") == "verified" else {}
     frame_info = trace.get("frame") or {}
     frame_id = (seal or {}).get("capture_frame_id")
     present_index = (seal or {}).get("present_index",
                                      trace.get("present_index"))
     scene_index = (seal or {}).get("scene_index", trace.get("scene_index"))
-    divergence = first_divergence(
-        graph, checkpoints, final, binding_audit=audit,
-        fault=faults or None, checkpoint_validation=validation,
-        frame_id=frame_id, state_coverage_report=states,
-        event_count=trace_events)
-    divergence["present_index"] = present_index
-    divergence["scene_index"] = scene_index
     encoded = replay.get("encoded")
     failed = replay.get("failed")
     command_status = replay.get("command_status")
     readback = bool(replay.get("readback"))
-    execution_ok = (
-        host_returncode in (None, 0)
-        and replay.get("status") == "ok"
-        and isinstance(encoded, int) and isinstance(replay.get("events"), int)
-        and encoded == replay.get("events")
-        and failed == 0
-        and command_status == 4
-        and readback
-        and not replay.get("timed_out")
-    )
+    partial = replay.get("partial") is True
+    execution_problems = _completion_problems(replay, allow_partial=True)
+    if host_returncode not in (None, 0):
+        execution_problems.append(f"replay host exited {host_returncode}")
     execution = {
-        "status": "ok" if execution_ok else "failed",
+        "status": "failed" if execution_problems else "ok",
+        "problems": execution_problems,
         "events": replay.get("events"),
         "encoded": encoded,
         "failed": failed,
         "command_status": command_status,
         "readback_ok": readback,
-        "partial": bool(replay.get("partial")),
+        "partial": partial,
         "timed_out": bool(replay.get("timed_out")),
         "stage": replay.get("stage"),
         "error": replay.get("error"),
         "failure": replay.get("failure"),
         "failures": replay.get("failures"),
     }
-    if replay.get("partial"):
-        operation_coverage = "partial"
-    elif not execution_ok:
-        operation_coverage = "invalid"
-    elif (isinstance(replay.get("events"), int)
-          and encoded == replay.get("events")
-          and failed == 0):
-        operation_coverage = "complete"
+    operation_coverage = ("invalid" if execution_problems else
+                          "partial" if partial else "complete")
+    if execution_problems or partial or fault_record:
+        divergence = {
+            "schema": "gfx-first-divergence/v1",
+            "frame_id": frame_id,
+            "kind": "diagnostic_execution",
+            "event": None,
+            "confidence": "inconclusive",
+            "root_cause": "not_established",
+            "reason": "A clean full-frame replay is required for causal localization.",
+        }
     else:
-        operation_coverage = "partial"
+        divergence = first_divergence(
+            graph, checkpoints, final, binding_audit=audit,
+            checkpoint_validation=validation, frame_id=frame_id,
+            state_coverage_report=states, event_count=trace_events)
+    divergence["present_index"] = present_index
+    divergence["scene_index"] = scene_index
 
     graph_status = graph.get("status")
     if graph_status == "invalid":
@@ -2997,7 +3009,7 @@ def analyse_frame(frame_dir: Path | str, metal_result_dir: Path | str,
         pixels=pixels,
         divergence=str(divergence.get("kind")),
         checkpoint_validation=validation,
-        fault_experiment=bool(faults),
+        fault_experiment=bool(fault_record),
         fault_status=(
             "fired" if fault_record and fault_record.get("fired")
             else "not_fired" if fault_record else None),
@@ -3442,6 +3454,11 @@ def full_frame_completion_problems(replay: dict) -> list[str]:
     no failures, a completed Metal command buffer, a real readback and no
     partial/timeout mode.  Missing metadata is a problem, not an implicit pass.
     """
+    return _completion_problems(replay)
+
+
+def _completion_problems(replay: dict, *, allow_partial: bool = False) -> list[str]:
+    partial = allow_partial and replay.get("partial") is True
     problems: list[str] = []
     if replay.get("status") != "ok":
         problems.append(f"status is {replay.get('status')!r}")
@@ -3449,19 +3466,19 @@ def full_frame_completion_problems(replay: dict) -> list[str]:
         problems.append(f"stage is {replay.get('stage')!r}")
     if replay.get("readback") is not True:
         problems.append("readback is not true")
-    if replay.get("partial") is not False:
+    if not partial and replay.get("partial") is not False:
         problems.append("partial is not false")
     if replay.get("timed_out") is not False:
         problems.append("timed_out is not false")
     if replay.get("failed") != 0:
         problems.append(f"failed is {replay.get('failed')!r}")
-    if replay.get("failure") or replay.get("failures"):
+    if replay.get("failure") or replay.get("failures") or replay.get("error"):
         problems.append("replay carries failure records")
     events = replay.get("events")
     encoded = replay.get("encoded")
     if type(events) is not int or type(encoded) is not int:
         problems.append("encoded/events are not integers")
-    elif encoded != events:
+    elif not 0 <= encoded <= events or (not partial and encoded != events):
         problems.append(f"encoded {encoded} != events {events}")
     if replay.get("command_status") != 4:
         problems.append(f"command_status is {replay.get('command_status')!r}")

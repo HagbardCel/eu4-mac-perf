@@ -38,8 +38,8 @@ positions:
 | 6 | `R9D` | length selector |
 
 `void *` is a provisional return carrier because the original leaves the context in `RAX`. That
-does **not** establish the original's return type: the caller census shows that no direct caller
-reads the post-call `RAX` before a kill, so direct-caller behaviour is consistent with `void` and
+does **not** establish the original's return type: the bounded census identified no consumer of the returned register value in its 62
+direct-call windows. These observations are consistent with `void` and
 `void *` alike, and the contract treats `RAX` as a recorded register outcome.
 
 For ordinary use, `gfx_set_constant_buffer` takes only the four meaningful inputs and the adapter

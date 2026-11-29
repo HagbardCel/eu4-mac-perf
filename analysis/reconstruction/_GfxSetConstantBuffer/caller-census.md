@@ -158,7 +158,7 @@ setter variants or feed a later call (for example a shader-stage argument)?
 Answering it needs a bounded caller dataflow audit at a few recovered sites and
 still cannot alter this function's contract.
 
-## Caller liveness: no direct caller consumes the return register
+## Return-register audit of 62 direct-call windows
 
 **Question.** `RAX` holds `ctx` at `RET` (see the [ABI](contract.md#abi)). Does
 any of the 62 direct call sites read that post-call `RAX` before it is
@@ -182,8 +182,8 @@ first kill (a write or a `call`), and their order. The pseudocode side counts
 caller's edge count, and flags an occurrence used as an assignment right-hand
 side.
 
-**Result.** 62/62 sites kill the post-call value before any read on the
-fall-through path. Counts match this census's 62 edges in 39 callers, and the
+**Result.** No consumer of the setter’s returned register value was
+identified in the 62 audited fall-through windows. Counts match this census's 62 edges in 39 callers, and the
 pseudocode scan reports 0 occurrence/edge mismatches and 0 assigned
 occurrences.
 
@@ -195,7 +195,7 @@ occurrences.
 | none | write | 1 |
 | read | call clobber before the read | 8 |
 
-The eight reads consume the intervening call's result, not `ctx`. Each was
+All eight explicit reads follow an intervening call that may clobber `RAX`. Each was
 re-disassembled from the pinned binary in this round:
 
 | Site | Intervening callee | First read |
@@ -209,8 +209,8 @@ re-disassembled from the pinned binary in this round:
 | `0x14c8dd8` | `_GfxGetVertexCount` | `movl %eax,%edx` |
 | `0x14d48f1` | `_GfxIsOpenGL` | `movl %eax,-0x3c(%rbp)` |
 
-**Interpretation.** The bounded fall-through audit found no direct consumer of the returned
-register value. These observations do not distinguish `void` from `void *`. The reconstruction's `void *` carrier is a
+**Interpretation.** The 62 audited direct-call windows showed no identified consumer of the
+returned register value. These observations do not distinguish `void` from `void *`. The reconstruction's `void *` carrier is a
 faithful *register outcome* — it leaves `ctx` in `RAX` exactly as the original
 does — but the original's source-level return type is not recoverable from
 direct callers and stays undeclared. The differential must keep recording the
@@ -226,8 +226,8 @@ comparison is involved, so this is not a runtime qualification.
 not in `call_edges` and could observe `RAX`. The linear window is not
 path-sensitive: a conditional branch before the first kill could in principle
 reach a read on another path, and the 160-byte cap does not exclude that; the
-whole-body pseudocode scan mitigates it but is decompiler-attributed rather than
-executed. A call counts as a kill only because the ABI lets a callee clobber
+pseudocode scan corroborates the result but is decompiler-attributed. A partial
+register write such as a write to `AL` alone does not kill the rest of `RAX`. A call counts as a kill only because the ABI lets a callee clobber
 `RAX`; a hypothetical callee that deliberately returned `ctx` would make a later
 read a consumer, and no such contract is recorded. Corpus revision
 `auto-v1-20261013`.
