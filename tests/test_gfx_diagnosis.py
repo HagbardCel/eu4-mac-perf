@@ -1787,6 +1787,20 @@ class CheckpointBisectionTests(unittest.TestCase):
             value["cross_capture_excluded"]["capture_matches"], [71])
         self.assertEqual(value["next_checkpoint"]["event"], 71)
 
+    def test_only_authoritative_same_target_and_generation_match_can_bound(self):
+        capture = self.capture()
+        lower = self.checkpoint_with_capture(71, "match", capture)
+        upper = self.checkpoint_with_capture(142, "divergent", capture, mismatched=4)
+        upper["generation"] = 2
+        for metadata in ({"generation": 1}, {"generation": 2, "target": "3"},
+                         {"generation": 2, "authoritative": False}):
+            with self.subTest(metadata=metadata):
+                value = gfx_independent_replay.first_divergence(
+                    self.graph(), [lower | metadata, upper],
+                    {"status": "divergent", "statistics": {}},
+                    checkpoint_validation={"status": "ok"})
+                self.assertIsNone(value["unresolved_interval"]["start_event"])
+
     def test_identity_without_an_event_stream_does_not_match(self):
         capture = self.capture()
         partial = {"session_id": "session-1", "capture_frame_id": 7}

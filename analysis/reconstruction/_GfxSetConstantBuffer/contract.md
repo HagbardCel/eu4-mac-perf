@@ -49,14 +49,19 @@ System V x86-64. Only four of the argument registers are read:
 | `R8` | — | no |
 | `R9` (`R9D`) | signed length selector: `-1` means "read the length from `[RSI]`" | yes |
 
-Return value: **unresolved.** The instructions establish only that `RAX` holds the context base
-when the function returns; they do **not** show that callers ignore it — a `void` function may
-leave anything in `RAX`. Whether the real return type is `void`, or a value the 37 callers
-consume, needs a caller-liveness audit that RE0 has not done. Until then the differential
-contract treats `RAX` as an **observed register outcome to record**, not a declared return.
-`RBP` is saved and restored; no stack frame other than the saved `RBP`. `RDX` and `R8` are
-unused by this body — whether they are genuinely absent from the prototype or merely dead here
-is likewise **unresolved** (see *Uncertainties*).
+Return register: **no consumer in the audited direct fall-through windows.** The instructions establish that `RAX` holds
+the context base when the function returns. The [caller census](caller-census.md#caller-liveness-no-direct-caller-consumes-the-return-register)
+audits all 62 direct call sites in 39 functions: every post-call `RAX` is overwritten by a write
+or clobbered by an intervening call before any read on the fall-through path, and the eight reads
+of `EAX`/`RAX` in the sample consume the intervening call's result. Direct-caller behaviour
+therefore cannot distinguish a `void` return from a `void *` return, so the differential contract
+keeps `RAX` as an **observed register outcome to record**, not a declared return.
+`RBP` is saved and restored; no stack frame other than the saved `RBP`. `R8` is never read.
+`RDX` is **dead at entry**: the only reads of `EDX` (`TEST`, `CMOVNS`) consume the value written
+by `LEA EDX,[R9+3]` on the same branch, and the `R9D == -1` path skips that instruction. The
+incoming third argument therefore cannot affect any output for any input; whether the prototype
+declares it is a source-level interface question that this body cannot settle (see
+*Uncertainties* and the [caller census](caller-census.md#body-register-read-resolution-the-third-argument-is-dead-at-entry)).
 
 ## Behaviour, from the instructions
 
@@ -134,7 +139,7 @@ established here; it is a caller invariant.
   independent, which is what makes the differential contract well posed.
 - `slot ≥ 6` is **not** tested and must **not** be treated as impossible. The aliasing is
   recorded, and the valid range is an open question for a caller-side audit (the array length,
-  and whether any of the 37 callers passes ≥ 6).
+  and whether any indirect caller passes ≥ 6).
 
 ## Dependency map
 
@@ -153,12 +158,14 @@ offline-execution target.
 
 ## Uncertainties
 
-- **Return register.** `RAX` holds `ctx` at `RET`; whether callers consume it — i.e. the true
-  return type — is unresolved pending a caller-liveness audit, and is treated as a recorded
-  outcome rather than a declared return.
-- **`RDX`/`R8` are unused.** The prototype may have more parameters (e.g. a shader stage or a
-  byte-stride) that this particular implementation ignores, or the scope's caller set may
-  pass fewer. Recorded; not needed for the declared observable domain.
+- **Return register.** `RAX` holds `ctx` at `RET`, and no audited direct fall-through reads it
+  before an overwrite or intervening call ([caller census](caller-census.md#caller-liveness-no-direct-caller-consumes-the-return-register)).
+  The true source-level return type is therefore unobservable from direct call sites and stays
+  unresolved; the differential records `RAX` as an observed outcome.
+- **`RDX`/`R8` are unused.** `RDX` is provably dead at entry (overwritten before either read on
+  the only path that reads it); `R8` is never read. The prototype may still declare parameters
+  (e.g. a shader stage or byte-stride) that this body ignores, and most recovered direct expressions supply small values in `RDX`. The
+  incoming register does not affect this body.
 - **Field names and the `+0x128` flag's meaning** are inferred from use, not proven.
 - **The slot array's length.** Six is inferred from `0xc8 + 6*0x10 = 0x128`, not established by
   the function, which does not check it (see *Slot range*).

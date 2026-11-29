@@ -35,7 +35,7 @@ ownership and the order of reconstruction, qualification and migration.
 - Verify the immutable original seal, candidate revision, effective command,
   execution environment, observations and output bytes independently.
 - Keep original evidence, derived portable evidence and restricted candidate
-  inputs distinct. Keep protected expectations and signing keys on the
+  inputs distinct. Keep qualification policy and result publication on the
   verifier side. Document shared-address-space limits and unsupported scopes.
 - Require exact observations for exact claims. Keep tolerated policy outcomes,
   execution success and evidence verification distinct from qualification.
@@ -95,6 +95,4 @@ Offline qualification cannot launch EU4. For live development captures, use a
 specific diagnostic objective, a fresh output path and a bounded timeout.
 Stop on capture-health failure or incomplete evidence. Active campaigns also
 apply their mode, deadline and stop state. Use normal execution permissions and keep temporary outputs within
-the authorized worktree where practical. For the historical draw-packet
-completion campaign, follow its [coordinator contract](automation/gfx_l32b_complete.py);
-the frozen v1 checker remains historical and v2 owns new campaign checks.
+the authorized worktree where practical. Recover historical draw-packet campaigns from their [pinned evidence](docs/evidence-retention.md#protected-collections-and-recovery-status).

@@ -27,7 +27,6 @@ from automation import dsh_receipts as receipts
 from automation import dsh_review as review
 from automation import candidate_snapshot as snapshot
 from automation import session_state
-from automation import handoff as handoff_primitives
 from automation.review_result import validate_review
 from automation.dsh_campaign import (
     Sidecar,
@@ -309,7 +308,6 @@ TRUSTED_MODULES = (
     "campaign_contract",
     "candidate_snapshot",
     "dsh_campaign",
-    "handoff",
     "review_result",
     "state",
     "verification_manifest",
@@ -1700,8 +1698,8 @@ def _review_paths(sidecar: Sidecar) -> dict:
     return {
         "base": base,
         "report": report,
-        "receipt": handoff_primitives.reviewer_receipt_path_for(report),
-        "invocation": handoff_primitives.reviewer_invocation_path_for(report),
+        "receipt": review.reviewer_receipt_path_for(report),
+        "invocation": review.reviewer_invocation_path_for(report),
         "worktree": base / "worktree",
     }
 
@@ -1739,9 +1737,9 @@ def _review_problem(sidecar: Sidecar, frozen: dict, *, require_live: bool = True
         return [f"review outcome was {report.get('outcome')} (findings: {detail})"]
     if not paths["receipt"].is_file():
         return ["the reviewer receipt is missing"]
-    receipt = handoff_primitives.load_reviewer_receipt(paths["receipt"])
+    receipt = review.load_reviewer_receipt(paths["receipt"])
     report_sha = receipts.digest_file(paths["report"])
-    problems = handoff_primitives.verify_reviewer_receipt(
+    problems = review.verify_reviewer_receipt(
         receipt,
         campaign_id=sidecar.campaign_id,
         candidate_commit=frozen.get("commit") or "",
@@ -2007,7 +2005,7 @@ def op_review_run(args) -> int:
             infra_root().resolve(), paths["worktree"], frozen["commit"]
         )
         oracle = _oracle_digest(sidecar, current)
-        handoff_primitives.write_reviewer_invocation(
+        review.write_reviewer_invocation(
             paths["invocation"],
             campaign_id=sidecar.campaign_id,
             candidate_commit=frozen["commit"],
@@ -2112,7 +2110,7 @@ def op_review_run(args) -> int:
             return EXIT_INTEGRITY
 
         report_sha = receipts.digest_file(paths["report"])
-        handoff_primitives.write_reviewer_receipt(
+        review.write_reviewer_receipt(
             paths["receipt"],
             campaign_id=sidecar.campaign_id,
             candidate_commit=frozen["commit"],

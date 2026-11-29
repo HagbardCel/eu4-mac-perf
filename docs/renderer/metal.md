@@ -117,7 +117,7 @@ including alpha. The paired omission restores the same state, submits
 zero draws and preserves the initial attachment, which differs from the
 original result at all 482,112 pixels.
 
-Use governed DSH `eu4_replay` with `op=qualify` and a full candidate commit
+Use bounded native DSH `eu4_replay` with `op=qualify` and a full candidate commit
 for mandatory qualification. The equivalent maintained CLI is
 `python3.14 -m automation.agent_tools eu4_replay qualify --workspace <path> --commit <sha>`.
 The operator deployment pins the reference and policy. Candidate inputs
@@ -131,36 +131,17 @@ remain outside the qualified scope.
 [Native executor](../../renderer/gl/eu4_gfx_draw_control.c) ·
 [Authenticated original and receipts](../evidence-retention.md#r3-authentic-opengl-selected-draw)
 
-### Historical default-framebuffer authority
+### Historical default-framebuffer evidence
 
-The [authority registry](../../automation/gfx_gl_control_authorities.py) pins
-the UUID-linked driver `153fd964…`, native executor `092a3cdb…`, restricted
-input verifier and receipt signer for the default-framebuffer route. Run
-`python3.14 -m automation.native_build gl-control` to deploy the pinned pair.
-The [operator invocation](../agent-tools.md#eu4_capture) uses both reported
-paths and the authorized signing-key file. The [native review record](https://github.com/HagbardCel/eu4-mac-perf/pull/304)
-records the toolchain and tested signed synthetic draw. The [authority evidence inventory](../evidence-retention.md#r2b-opengl-authority)
-locates the retained native review, exact executables, and the synthetic and
-production receipts.
-
-Historical driver `19f819b4…`, executor `254618ef…` and their component
-bindings remain available for validating older receipts with the recorded
-files. The executor's original link recipe lacks `LC_UUID`. Preserve the
-historic files at their recorded paths when rechecking an archived receipt.
-[Historical independent review](../../analysis/m7/final-review-279.md)
-
-The Ed25519 receipt authenticates the registered execution identity, challenge,
-capture and selected draw, effective input package, output digest and geometry,
-and completed status. The [qualifier](../../automation/gfx_gl_control_qualification.py)
-separately verifies same-seal input and checkpoint identity, live-drawable
-equivalence, and exact output against the original. The historical
-[`90825686…` control](../../analysis/m7/gl-control-qualification-90825686.md)
-remains unqualified. Drawable equivalence is unproven and the earlier comparison
-differed at 347 pixels. M7 event 1 targets offscreen framebuffer 6
-(`tex:433`) and has no qualified same-target OpenGL execution control.
-[Native fixture and receipt tests](../../tests/test_gfx_gl_draw_control.py) and
-[qualification tests](../../tests/test_gfx_gl_control_qualification.py) cover
-the supported route and authority checks.
+The R2b synthetic fixture covers a 4 × 4 default-framebuffer draw. Its
+retained executor reproduced all 16 pixels, and the original signed result
+verifies with the public key and verifier pinned at `07453ebc`.
+The authentic [`90825686…` control](../../analysis/m7/gl-control-qualification-90825686.md)
+remains unqualified. Drawable equivalence is unproven and the diagnostic
+comparison differed at 347 pixels. M7 event 1 targets offscreen framebuffer 6
+(`tex:433`) and still lacks a qualified same-target OpenGL control.
+[Historical verifier and artifacts](../evidence-retention.md#r2b-opengl-authority) ·
+[Native executor coverage](../../tests/test_gfx_gl_draw_control.py)
 
 ## Current verification boundary
 

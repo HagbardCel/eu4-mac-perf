@@ -1325,6 +1325,9 @@ def first_divergence(graph: dict, checkpoints: list[dict],
         foreign_capture: list[int] = []
         for item in checkpoints:
             if (item.get("status") != "match"
+                    or item.get("authoritative") is not True
+                    or item.get("generation") != first.get("generation")
+                    or item.get("target") != divergent_target
                     or item.get("event") is None
                     or int(item["event"]) >= int(event or 0)
                     or not _checkpoint_matches_resource(
@@ -3433,6 +3436,8 @@ def full_frame_completion_problems(replay: dict) -> list[str]:
         problems.append("timed_out is not false")
     if replay.get("failed") != 0:
         problems.append(f"failed is {replay.get('failed')!r}")
+    if replay.get("failure") or replay.get("failures"):
+        problems.append("replay carries failure records")
     events = replay.get("events")
     encoded = replay.get("encoded")
     if type(events) is not int or type(encoded) is not int:

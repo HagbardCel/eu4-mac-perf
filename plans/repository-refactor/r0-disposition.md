@@ -125,9 +125,9 @@ The R7 gross set is `dsh/scripts/{m7-event3,run-campaign,run-pilot}.sh`, `automa
 
 The original R0 publication added **1,031 authored lines** against the pin. This amendment adds a net **96**, bringing R0 to **+1,127 LOC**. The planned cumulative enabling change is **−1,143 LOC** through R6 and **−3,103 LOC** through R7, excluding pure moves and new scientific development. Carry forward only verified removals and recalculate cumulatively after each PR. [Validation targets and measured opportunity](r0-measurements.md#optimization-budget)
 
-### R4 retirement and macOS boundary
+### R4 retirement and macOS boundary at merge
 
-The first retirement slice is based on `62987738`. The retired headless M7
+This section records the state at R4 merge `804d7499`, from base `62987738`. See the follow-up disposition below for current consumers. The retired headless M7
 pilot launcher, DSH efficiency analyzer and A0 outer handoff controller are
 historical-only. Their source, fixtures and wrapper checks are reproducible at
 that tree. The published M7 observations and R0 measurements retain their
@@ -192,6 +192,46 @@ the native child scrubbed that variable. An unconfined same-user child could
 inspect the synthetic parent environment. The fenced shell refused that
 inspection command. The demonstration uses ordinary DSH authentication and
 keeps the R2b signer separate.
+
+### Qualification and legacy cleanup after R4
+
+The base is `804d74996f60c64d0336e45252ee0b603ad8949d`.
+Use the original [R0 physical-line count](r0-audit.md#source-baseline):
+tracked UTF-8 authored blobs by responsibility, LF-delimited with a final
+unterminated line counted, and logical bytes for data, fixtures and evidence.
+The original audit recipe ran against this exact base before edits. Its
+unadjusted responsibility totals were 34,372 orchestration/CI lines,
+157,254 tooling/experiment lines, 20,260 reverse-engineering lines, 5,303
+renderer lines, 125,762 test lines and 48,202 documentation lines.
+The renderer count reflects the original recipe's pre-move path selectors.
+Attribution for cumulative comparisons follows responsibility across moves.
+Generated, data and evidence blobs total 58,588,472 bytes at this base.
+
+| Responsibility | Current disposition and condition |
+| --- | --- |
+| R2b signed default-drawable driver, signer, registry, deploy CLI and attribution | Historical-only. The old operator-selected renderer and caller-addressable result had no maintained scientific caller. Use `07453ebc` for signed reproduction. The restricted input translation, native OpenGL executor and trusted R3 selected-draw qualifier remain active. The BGRA comparison route reports diagnostics only. |
+| DSH pilot package, objective wrappers, conclusion and summary | Historical-only at `804d7499`. The CLI and mandatory test module had no active consumers. Use `gfx_replay_case.verify` for manifests, artifacts and producer binding, `case_baseline` for complete execution, and `gfx_independent_replay.first_divergence` for authoritative same-seal, same-target interval endpoints. Recorded endpoint generations must agree. `correction_accept` retains before/after artifacts, protected regressions and causal correction. The old serialized conclusion's format, claimed endpoint lookup and summary are historical. |
+| Legacy A0 snapshot, reviewer worktree and generic handoff helpers | Historical-only at `804d7499`. The remaining bridge reviewer invocation and receipt functions now live with `dsh_review`. The governed bridge already snapshots through `candidate_snapshot`; the native qualifier also materializes immutable source there. |
+| L3.2b coordinator and manual snapshot adapter | Historical-only at `b633b9ad`. The coordinator CLI could read state but had no Runner-backed hooks to start a new workflow. The manual adapter served the published v1 candidate and reviewer. Retained v1 and v2 verification is documented in [evidence retention](../../docs/evidence-retention.md#protected-collections-and-recovery-status). Keep the packet checker, checkpoint validator and field evidence policy. |
+| Launch accounting | Reconciliation had no operator or scientific caller. Live `eu4_diff_run --ledger`, `gfx_dual_run`, `live_gfx`, and v2 packet checking still accept budgeted launch or receipt input. Preserve those contracts and host/GPU leases. Reassess claim and pointer retirement at R6/R7 when the last budgeted dual-run and v2 packet lookup are off main or verified at their historical pins. |
+| Governed DSH and OpenCode | Event-20 prefix review, M7 autonomy/event-3, and remaining governed checker and review invocations use the bridge, protected review records and the explicit launchers. Retire with R6 recovery proof and R7 migration of each remaining runbook to native sessions or verified pinned reproduction. Keep the actual scientific checker at its maintained owner. |
+| Correction acceptance | Keep the standalone CLI and existing replay baseline, comparison, and completion helpers. It still owns independent before/after correction and protected regression evidence. Reassess orchestration only after R6 proves equivalent seeded defect repair and protected regressions. |
+
+Checkpoint eligibility still uses Git deltas plus explicit protected paths
+and exclusions for generated output, credentials and raw evidence. Broadening
+to every unignored file would admit locally authored raw streams or secrets
+with new names. The composed DSH profile check verifies the **effective** tool
+and verifier bindings after local overlays, which installed-package preflight
+alone cannot establish. Ordinary shutdown retains the documented manual
+marker release. A crash may leave the marker for operator inspection.
+The public tools remain thin routes through the maintained CLI and qualifier.
+
+The mandatory offline profile's separate per-ID executions verify that named
+methods really execute, including runtime skips. The ordinary gate currently
+records aggregate counts. Those counts cannot replace the per-ID check.
+Removed tests include the signature suite, repeated fake signed-control
+subprocesses, the pilot verifier and coordinator-only fixtures. Broader
+performance work remains with R5.
 
 ### R3 enabling-code removal candidates
 

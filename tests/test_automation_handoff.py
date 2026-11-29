@@ -1,4 +1,4 @@
-"""Legacy snapshot, review, and oracle-promotion checks."""
+"""Independent review and oracle-promotion checks."""
 
 from __future__ import annotations
 
@@ -10,12 +10,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from automation.handoff import (
-    ensure_reviewer_worktree,
-    path_allowlisted,
-    snapshot_candidate,
-    verify_ref_unmodified,
-)
 from automation.oracle_promote import (
     PromotionDecision,
     classify_finding,
@@ -169,122 +163,6 @@ class ReviewSchemaTests(unittest.TestCase):
         self.assertEqual(validate_review(review), [])
 
 
-class SnapshotTests(unittest.TestCase):
-    def test_complete_snapshot_parented_and_allowlisted(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            pin = _init_git_repo(root)
-            # Baseline must contain a tracked file outside allowlist
-            (root / "automation" / "keep.txt").write_text("keep\n", encoding="utf-8")
-            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True)
-            subprocess.run(
-                ["git", "commit", "-m", "baseline"],
-                cwd=root,
-                check=True,
-                capture_output=True,
-            )
-            pin = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip()
-            workspace = root / "ws"
-            qual = workspace / "analysis" / "qualification" / "v0"
-            qual.mkdir(parents=True)
-            (qual / "primitive-lookup.candidate.json").write_text(
-                '{"ok":1}\n', encoding="utf-8"
-            )
-            (workspace / "progress.md").write_text("# p\n", encoding="utf-8")
-            snap = snapshot_candidate(
-                root,
-                workspace,
-                workflow_id="wf",
-                round_id=0,
-                parent_commit=pin,
-            )
-            self.assertEqual(snap["candidate_parent"], pin)
-            # Full tree includes baseline automation
-            names = subprocess.run(
-                ["git", "-C", str(root), "ls-tree", "-r", "--name-only", snap["candidate_commit"]],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.splitlines()
-            self.assertIn("automation/keep.txt", names)
-            self.assertIn(
-                "analysis/qualification/v0/primitive-lookup.candidate.json", names
-            )
-            for path in snap["changed_paths"]:
-                self.assertTrue(path_allowlisted(path), path)
-            self.assertEqual(
-                verify_ref_unmodified(
-                    root, snap["candidate_ref"], snap["candidate_commit"]
-                ),
-                [],
-            )
-
-    def test_snapshot_ignores_workspace_protected_evidence(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            _init_git_repo(root)
-            baseline_qual = root / "analysis" / "qualification" / "v0"
-            baseline_qual.mkdir(parents=True)
-            (baseline_qual / "primitive-table.evidence.json").write_text(
-                '{"trusted":true}\n', encoding="utf-8"
-            )
-            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True)
-            subprocess.run(
-                ["git", "commit", "-m", "evidence"],
-                cwd=root,
-                check=True,
-                capture_output=True,
-            )
-            pin = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip()
-            workspace = root / "ws"
-            qual = workspace / "analysis" / "qualification" / "v0"
-            qual.mkdir(parents=True)
-            (qual / "primitive-lookup.candidate.json").write_text(
-                '{"ok":1}\n', encoding="utf-8"
-            )
-            # Divergent workspace-local evidence must not enter the snapshot overlay
-            (qual / "primitive-table.evidence.json").write_text(
-                '{"trusted":false,"tampered":1}\n', encoding="utf-8"
-            )
-            (workspace / "progress.md").write_text("# p\n", encoding="utf-8")
-            snap = snapshot_candidate(
-                root,
-                workspace,
-                workflow_id="wf-ev",
-                round_id=0,
-                parent_commit=pin,
-            )
-            evidence_blob = subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(root),
-                    "show",
-                    f"{snap['candidate_commit']}:analysis/qualification/v0/primitive-table.evidence.json",
-                ],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout
-            self.assertEqual(evidence_blob, '{"trusted":true}\n')
-            self.assertNotIn(
-                "analysis/qualification/v0/primitive-table.evidence.json",
-                snap["changed_paths"],
-            )
-
-
 class OraclePromotionTests(unittest.TestCase):
     def test_unestablished_reject_only(self) -> None:
         evidence = json.loads(
@@ -403,52 +281,6 @@ class OraclePromotionTests(unittest.TestCase):
             root_regs = resolve_regression_root(oracle, tip)
             self.assertIsNotNone(root_regs)
             self.assertEqual(root_regs.parent.name, v2)
-
-
-class ReviewerWorktreeTests(unittest.TestCase):
-    def test_restart_reuses_registered_worktree(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            pin = _init_git_repo(root)
-            wt = ensure_reviewer_worktree(
-                root,
-                workflow_id="wf1",
-                round_id=0,
-                candidate_commit=pin,
-            )
-            self.assertTrue(wt.is_dir())
-            head = subprocess.run(
-                ["git", "-C", str(wt), "rev-parse", "HEAD"],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip()
-            self.assertEqual(head, pin)
-            again = ensure_reviewer_worktree(
-                root,
-                workflow_id="wf1",
-                round_id=0,
-                candidate_commit=pin,
-            )
-            self.assertEqual(again.resolve(), wt.resolve())
-
-    def test_progress_md_dirty_is_allowed(self) -> None:
-        from automation.handoff import verify_worktree_clean
-
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            pin = _init_git_repo(root)
-            wt = ensure_reviewer_worktree(
-                root,
-                workflow_id="wf-prog",
-                round_id=0,
-                candidate_commit=pin,
-            )
-            (wt / "progress.md").write_text("# reviewer notes\n", encoding="utf-8")
-            self.assertEqual(verify_worktree_clean(root, wt), [])
-            (wt / "README").write_text("tamper\n", encoding="utf-8")
-            errs = verify_worktree_clean(root, wt)
-            self.assertTrue(any("README" in e for e in errs))
 
 
 class OraclePublishOrderTests(unittest.TestCase):
