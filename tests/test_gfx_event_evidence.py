@@ -393,6 +393,15 @@ class EventEvidenceTests(unittest.TestCase):
         whole = gfx_independent_replay.compare_r32f(
             reference, struct.pack("<II", 0x00000000, 0x7FC00002), 2, 1)
         self.assertEqual(whole["first_differing_pixel"]["x"], 1)
+    def test_event_accepts_a_retained_reference_bundle(self):
+        bundle = self.frame.parent
+        (bundle / "trusted-evidence.json").touch()
+        observed = {"capture": {"sealed": True, "authority": "authentic"}}
+        with mock.patch.object(gfx_event_evidence, "inspect_event", return_value=observed) as inspect:
+            code, result = _call(["eu4_case_inspect", "--case", str(bundle), "--event", "1"])
+        self.assertEqual(code, 0, result)
+        self.assertEqual(inspect.call_args.args, (bundle / "frame", 1))
+
     def test_seal_compact_and_default_behavior(self):
         code, value = _call([
             "eu4_case_inspect", "--case", str(self.frame),

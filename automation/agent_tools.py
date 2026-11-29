@@ -781,6 +781,7 @@ def eu4_diff_inspect(args: argparse.Namespace) -> dict:
         status = {"error": "refused", "incomplete": "incomplete",
                   "partial": "partial"}.get(temporal.get("status"), "ok")
         reason = temporal.get("reason") or ""
+        report["temporal_report"] = str(_save_report(temporal, "temporal-report.json"))
     if args.full:
         report["recorded"] = result
     evidence = "unverified" if report["missing_evidence"] else "valid"
@@ -1250,7 +1251,9 @@ def eu4_case_inspect(args: argparse.Namespace) -> dict:
         return _envelope(
             "eu4_case_inspect", "invalid",
             reason="--pixel, --frame, --metal and --shaders require --event")
-    if args.event is not None or getattr(args, "pixel", None) is not None:
+    if args.event is not None:
+        if (path / "trusted-evidence.json").is_file():
+            path = path / "frame"
         if not path.is_dir():
             return _envelope("eu4_case_inspect", "not_found", {
                 "case": str(path), "exists": False,
@@ -1623,7 +1626,7 @@ def invoke(tool: str, arguments: dict, *, workspace: str | None = None) -> dict:
     if tool in {"eu4_capture", "eu4_diff_inspect", "eu4_replay", "eu4_case_inspect", "eu4_session"}:
         result = value["result"]
         locators = {key: result[key] for key in ("case", "case_id", "run_dir", "report",
-                                                 "next_offset") if key in result}
+                                                 "temporal_report", "next_offset") if key in result}
         return _summary(value, locators, save="report" not in locators)
     return value
 
