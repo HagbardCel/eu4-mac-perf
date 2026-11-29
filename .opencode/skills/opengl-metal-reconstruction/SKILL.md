@@ -52,15 +52,16 @@ Prefer the mounted DSH tools where available. Use the maintained
 - original function semantics → `eu4_re_query` (fast indexed symbols,
   relationships, ABI, layouts) or `eu4_research` (sealed instructions, detailed
   decompilation, paginated static cross-references);
-- captured event resource graph → `eu4_capture` with `op=graph`;
+- retained capture and replay discovery → `eu4_session` with `op=discover`;
 - existing differential evidence → `eu4_diff_inspect`;
 - one captured event's original inputs, exact uniform bits, bound Metal
   correspondence and first divergence → `eu4_case_inspect` with `event`;
-- replay/case inspection → `eu4_replay` / `eu4_case_inspect`.
+- supported retained replay or comparison → `eu4_replay`;
+- protected scientific evaluation of a clean immutable checkpoint → `eu4_qualify`.
 
 Before a speculative experiment, inspect the first verified divergence and
 its exact inputs, bindings and pixels.
 
-Use shell commands for work the native tools do not cover: editing source,
-compiling, focused tests and specialized analysis. Do not wrap routine shell
-commands in a new generic DSH tool.
+Use the shell for editing, compiling, focused tests and specialized analysis.
+For measured work, compare equivalent workloads against the relevant qualified
+baseline. Record useful negative findings and evidence limits in the knowledge base.

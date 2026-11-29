@@ -265,8 +265,7 @@ class ToolTests(unittest.TestCase):
                                return_value=scenario_value):
             code, value = self.call([
                 "eu4_diff_run", "--scenario", str(scenario),
-                "--run-root", str(self.root), "--ledger",
-                str(self.root / "missing.json")])
+                "--run-root", str(self.root)])
         self.assertEqual(code, 0)
         self.assertTrue(value["ok"])
         self.assertEqual(value["result"]["classification"], "incomplete")
@@ -536,7 +535,7 @@ class ToolTests(unittest.TestCase):
             qualified=False)
         envelope["outcome"]["note"] = huge
         envelope["failure"]["detail"] = huge
-        bounded = tools._bound_replay_compact(envelope)
+        bounded = tools._bounded_envelope(envelope)
         size = tools._utf8_len(bounded)
         self.assertLessEqual(size, tools.COMPACT_OUTPUT_CAP)
         self.assertEqual(bounded["result"]["output_bytes"], size)
@@ -566,7 +565,7 @@ class ToolTests(unittest.TestCase):
             diagnostic="complete", verdict="different", evidence="valid",
             qualified=False)
         envelope["outcome"]["evidence"] = nested
-        bounded = tools._bound_replay_compact(envelope)
+        bounded = tools._bounded_envelope(envelope)
         size = tools._utf8_len(bounded)
         self.assertLessEqual(size, tools.COMPACT_OUTPUT_CAP)
         self.assertIn("result", bounded)
@@ -586,40 +585,9 @@ class ToolTests(unittest.TestCase):
         envelope = tools._envelope(
             "eu4_replay", "ok", view, diagnostic="complete",
             verdict="different", evidence="valid", qualified=False)
-        bounded = tools._bound_replay_compact(envelope)
+        bounded = tools._bounded_envelope(envelope)
         self.assertLessEqual(tools._utf8_len(bounded), tools.COMPACT_OUTPUT_CAP)
 
-    def test_diff_run_without_ledger_is_an_error_envelope(self):
-        scenario = self.root / "scenario.json"
-        scenario.write_text(json.dumps({
-            "schema": "gfx-dual-scenario/v1",
-            "executable_sha256": json.loads(
-                (ROOT / "reverse_engineering" / "target.json").read_text())["sha256"],
-            "logical_extent": [64, 64],
-            "comparison": {"regions": {"all": {"rect": [0, 64, 0, 64]}}},
-        }))
-        from automation import gfx_dual_run, gfx_launch
-
-        identity = {
-            "executable_sha256": json.loads(
-                (ROOT / "reverse_engineering" / "target.json").read_text())["sha256"],
-            "executable": "/tmp/eu4-fixture",
-        }
-        user_data = self.root / "user"
-        user_data.mkdir(exist_ok=True)
-        with mock.patch.object(gfx_dual_run.base_benchmark, "gog_identity",
-                               return_value=identity), \
-             mock.patch.object(gfx_launch, "preflight_user_data",
-                               return_value={"writable": True,
-                                             "user_data": str(user_data)}):
-            code, value = self.call([
-                "eu4_diff_run", "--scenario", str(scenario),
-                "--run-root", str(self.root),
-                "--ledger", str(self.root / "missing.json"),
-            ])
-        self.assertEqual(code, 2)
-        self.assertFalse(value["ok"])
-        self.assertIn("LedgerError", value["result"].get("error", ""))
 
     def run_fixture(self) -> Path:
         try:

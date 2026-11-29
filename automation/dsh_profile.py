@@ -122,7 +122,8 @@ def exec_native(workspace: Path, minutes: float) -> None:
         for plugin, binding in (("eu4-goal", "stopPath: process.env.EU4_NATIVE_SESSION"),
                                 ("eu4-tools", "nativeWorkspace: !!js process.env.EU4_NATIVE_WORKSPACE")):
             row = rows[plugin]
-            if ("infra: !!js process.env.EU4_DSH_INFRA_ROOT" not in row
+            if (f"  name: '@eu4/dsh-{plugin.removeprefix('eu4-')}'" not in row
+                    or "infra: !!js process.env.EU4_DSH_INFRA_ROOT" not in row
                     or "python: !!js process.env.EU4_DSH_PYTHON" not in row
                     or binding not in row):
                 raise ValueError(f"unexpected {plugin} execution binding")

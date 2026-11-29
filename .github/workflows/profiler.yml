@@ -62,8 +62,6 @@ jobs:
           patches/README.md
           measurements/INDEX.md
           automation/README.md
-          campaigns/eu4-re2-pilot/README.md
-          campaigns/eu4-index-buffer/README.md
           AGENTS.md
           dsh/README.md
           benchmark/README.md

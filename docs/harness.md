@@ -7,13 +7,9 @@ in [status](status.md); the review remediation matrix is
 
 ## Ownership
 
-- **DSH** owns an operator-started native `/goal` reconstruction experiment.
-- **OpenCode** is the supported default for campaign-run work through
-  `python3 -m automation.cli` and the reconstruction skill.
-- Do not start a second scheduler, a replacement agent loop or a new
-  capture/launch script. Use the existing entry points below.
-- A campaign checker `pass` is offline qualification only. Independent PR
-  review is the merge gate.
+DSH owns native autonomous sessions and Git checkpoint continuation. The
+independent qualifier owns empirical decisions for immutable revisions.
+[Native runtime](../dsh/README.md) · [Qualification](agent-tools.md#eu4_qualify)
 
 ## First steps
 
@@ -41,26 +37,6 @@ python3.14 -m automation.agent_tools eu4_replay frame --frame <frame> --replay-o
 `frame` is raw execution; `diagnose` analyzes existing Metal output;
 `independent` executes and diagnoses. Use the narrowest one that answers the
 question.
-
-## Campaign context and resume
-
-The launcher sends a verified `goal_text` (objective + workspace/HEAD/limits/
-budget/next commands) as the initial `/goal` message:
-
-```sh
-dsh/scripts/run.sh --campaign <sidecar.json>
-```
-
-On reconnect, rebuild the same read-only facts without anchoring, probing or
-locking:
-
-```sh
-python3.14 -m automation.dsh_bridge context --sidecar <sidecar.json>
-```
-
-A missing campaign binding is reported as such; do not invent a trusted
-checker. `eu4_finalize_candidate` is the only completion path and requires a
-fresh checker pass (and independent review when the sidecar requires it).
 
 ## Focused verification
 
@@ -103,7 +79,7 @@ hashes, not proprietary payloads.
 | Terminal shadow result | The owned launch is stopped and settings restored; optional ops traces may be absent and are reported as such. |
 | Stale/foreign receipt | Fail closed. Re-run the producer for the current candidate/seal; never repair a receipt by editing it. |
 
-## Leases and campaign deadlines
+## Host coordination
 
 The host-wide lease serializes EU4 launches. Active campaigns add a mode,
 a stop state and a deadline. The offline test profile refuses live launches.
@@ -120,7 +96,7 @@ python3.14 -m automation.gfx_frame capture --output "$OUT" --prefix-end 1 \
 python3.14 -m automation.gfx_frame translate --frame "$OUT/frame" --out "$OUT/translated"
 python3.14 -m automation.gfx_frame replay --frame "$OUT/frame" --shaders "$OUT/translated" \
   --out "$OUT/metal" --uv2-probe --uv2-probe-event 1 --uv2-probe-program 310 \
-  --uv2-probe-framebuffer 6 --uv2-probe-texture 433 --rationale 'event-1 uv2'
+  --uv2-probe-framebuffer 6 --uv2-probe-texture 433
 python3.14 -m automation.gfx_uv2_probe compare --gl "$OUT/uv2-probe" \
   --metal "$OUT/metal/uv2-probe" --frame "$OUT/frame" --out "$OUT/uv2-probe"
 ```

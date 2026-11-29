@@ -346,7 +346,7 @@ within the sidecar's allowed `benchmark/**` scope.
 The existing campaign objective includes this index's infrastructure path in
 the prepared goal text. The pinned workspace can read that path in the
 reviewed infrastructure checkout. [Campaign
-objective](../../campaigns/eu4-m7-event20/objective.md#evidence-convention).
+objective](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/campaigns/eu4-m7-event20/objective.md#evidence-convention).
 
 [gl]: ../../.local/m7/event20/trusted-copy/47590918/frame/prefix-observations.jsonl
 [trusted]: ../../.local/m7/event20/trusted-copy/47590918/trusted-evidence.json

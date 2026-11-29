@@ -37,9 +37,8 @@ NATIVE_SCIENTIFIC_PATHS = tuple(
     )
 NATIVE_PROTECTED_PATHS = (
     "automation/campaign_guard.py", "automation/candidate_snapshot.py",
-    "automation/dsh_bridge.py", "automation/dsh_campaign.py",
     "automation/dsh_profile.py", "automation/dsh_receipts.py",
-    "automation/dsh_review.py", "automation/gfx_revision.py",
+    "automation/gfx_revision.py",
     "automation/gfx_gl_control_qualification.py",
     "automation/launch_lease.py", "automation/launch_ledger.py", "automation/qualification-policy-v1.json",
     "automation/qualification_sandbox.py", "automation/state.py",

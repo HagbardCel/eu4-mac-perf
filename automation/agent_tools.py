@@ -1119,7 +1119,6 @@ def eu4_diff_run(args: argparse.Namespace) -> dict:
     result = gfx_dual_run.run_campaign(
         scenario,
         run_root=Path(args.run_root),
-        ledger_path=Path(args.ledger) if args.ledger else None,
         shader_cache=Path(args.shader_cache) if args.shader_cache else None,
         qualified_sources=(Path(args.qualified_sources) if args.qualified_sources
                            else ROOT / "analysis" / "gfx-shader" / "v0" / "qualified-sources.json"),
@@ -1563,18 +1562,7 @@ def _utf8_len(value) -> int:
 
 
 def _emit_text(value) -> str:
-    """Serialize the emitted envelope and report its exact UTF-8 size."""
-    text = _json_text(value)
-    result = value.get("result") if isinstance(value.get("result"), dict) else None
-    if result is None or "output_bytes" not in result:
-        return text
-    for _attempt in range(4):
-        size = len(text.encode("utf-8"))
-        if result.get("output_bytes") == size:
-            break
-        result["output_bytes"] = size
-        text = _json_text(value)
-    return text
+    return _json_text(value)
 
 
 def _essential_divergence(first: dict) -> dict:
@@ -1604,130 +1592,63 @@ def _essential_divergence(first: dict) -> dict:
     return result
 
 
-def _essential_compact(result: dict, original: int, cap: int) -> dict:
-    """Smallest projection that still carries the evidence contract.
-
-    Identity, verification state, qualification, first divergence, unresolved
-    interval, recommended checkpoint and artifact references are never removed.
-    Only descriptions, selected inputs/checkpoints and optional axes are shed.
-    """
-    diagnosis = result.get("diagnosis") if isinstance(
-        result.get("diagnosis"), dict) else {}
-    first = diagnosis.get("first_divergence") if isinstance(
-        diagnosis.get("first_divergence"), dict) else {}
-    artifacts = result.get("artifacts")
-    if isinstance(artifacts, dict):
-        artifacts = {
-            name: {"bytes": value.get("bytes"), "path": value.get("path")}
-            if isinstance(value, dict) else value
-            for name, value in list(artifacts.items())[:6]
-        }
-    verification = result.get("verification") if isinstance(
-        result.get("verification"), dict) else {}
-    value = {
-        "schema": result.get("schema"),
-        "case_id": result.get("case_id"),
-        "capture": result.get("capture") or {},
-        "verification": {
-            "ok": verification.get("ok"),
-            "case_id": verification.get("case_id"),
-            "independently_reproducible": verification.get(
-                "independently_reproducible"),
-            "graph_status": verification.get("graph_status"),
-            "problems": (verification.get("problems") or [])[:2],
-        },
-        "diagnosis": {
-            "schema": diagnosis.get("schema"),
-            "classification": diagnosis.get("classification"),
-            "qualified": diagnosis.get("qualified"),
-            "first_divergence": _essential_divergence(first),
-            "final": diagnosis.get("final"),
-            "next_action": diagnosis.get("next_action"),
-        },
-        "artifacts": artifacts,
-        "files": result.get("files"),
-        "truncated": True,
-        "output_bytes_before_cap": original,
-        "output_cap_bytes": cap,
-    }
-    return value
-
-
-def _essential_cap_error(value: dict, cap: int, original: int, *, required_fields=()) -> dict:
-    """A bounded error when essential evidence cannot fit the cap.
-
-    Silently dropping identity, provenance or the causal interval would make a
-    truncated result look complete.  Failing explicitly is the only safe
-    option.
-    """
-    result = {
-        "truncated": True,
-        "output_cap_bytes": cap,
-        "output_bytes_before_cap": original,
-        "error": "essential_fields_exceed_cap",
-        "detail": "the essential fields exceed the compact output cap",
-    }
-    if required_fields:
-        result["required_fields"] = list(required_fields)
-    envelope = _envelope(
-        str(value.get("tool") or "eu4_case_inspect"), "failed", result,
-        reason="essential diagnostic fields exceed the compact output cap",
-        diagnostic="failed", evidence="invalid", qualified=False)
-    failure = {"kind": "output_cap_exceeded", "class": "failure",
-               "detail": "essential evidence could not be represented within "
-                         "the output cap"}
-    envelope["failure"] = failure
-    envelope["outcome"]["failure_kind"] = failure["kind"]
-    envelope["outcome"]["failure_class"] = failure["class"]
-    envelope["truncated"] = True
-    envelope["output_cap_bytes"] = cap
-    envelope["output_bytes_before_cap"] = original
-    # The error envelope is small, but keep the hard guarantee if a caller
-    # deliberately sets a tiny cap.
-    if _utf8_len(envelope) > cap:
-        envelope.pop("runtime", None)
-    if _utf8_len(envelope) > cap:
-        envelope["reason"] = "output cap exceeded"
-    if _utf8_len(envelope) > cap:
-        result.pop("required_fields", None)
-        result.pop("detail", None)
-    return _measured_envelope(envelope)
-
-
 def _measured_envelope(value: dict) -> dict:
-    result = value["result"]
-    result["output_bytes"] = 0
+    body = value["result"]
+    body["output_bytes"] = 0
     for _ in range(3):
-        result["output_bytes"] = _utf8_len(value)
+        body["output_bytes"] = _utf8_len(value)
     return value
+
+
+def _essential_cap_error(value: dict, cap: int, original: int) -> dict:
+    result = {"error": "essential_fields_exceed_cap", "output_cap_bytes": cap,
+              "output_bytes_before_cap": original}
+    refused = _envelope(value["tool"], "failed", result,
+                        reason="essential diagnostic fields exceed the response limit",
+                        evidence="invalid", qualified=False)
+    refused["failure"]["kind"] = "output_cap_exceeded"
+    refused["outcome"]["failure_kind"] = "output_cap_exceeded"
+    refused["truncated"] = True
+    return _measured_envelope(refused)
 
 
 def _bounded_envelope(value: dict, cap: int = COMPACT_OUTPUT_CAP) -> dict:
-    """Keep the complete compact view or one fixed evidence projection."""
-    original = _utf8_len(value)
-    normal = _measured_envelope({**value, "result": dict(value.get("result") or {})})
-    if _utf8_len(normal) <= cap:
+    normal = _measured_envelope({**value, "result": dict(value["result"])})
+    size = _utf8_len(normal)
+    if size <= cap:
         return normal
-    result = _essential_compact(value.get("result") or {}, original, cap)
+    result = value["result"]
+    summary = {key: result[key] for key in (
+        "schema", "case_id", "classification", "qualified", "capture", "report",
+    ) if key in result}
+    if "first_divergence" in result:
+        summary["first_divergence"] = _essential_divergence(result["first_divergence"])
     if diagnosis := result.get("diagnosis"):
-        diagnosis.pop("final", None)
-        diagnosis["next_action"] = _truncate_utf8(diagnosis.get("next_action"), 160)
-    result["verification"]["problems"] = [
-        _truncate_utf8(item, 80) for item in result["verification"]["problems"]]
-    result.pop("files", None)
+        summary["diagnosis"] = {
+            "classification": diagnosis.get("classification"),
+            "qualified": diagnosis.get("qualified"),
+            "first_divergence": _essential_divergence(diagnosis.get("first_divergence") or {}),
+            "next_action": _truncate_utf8(diagnosis.get("next_action"), 160),
+        }
+    if verification := result.get("verification"):
+        summary["verification"] = {key: verification[key] for key in (
+            "ok", "case_id", "independently_reproducible", "graph_status",
+        ) if key in verification}
+        summary["verification"]["problems"] = [_truncate_utf8(item, 160)
+                                                   for item in (verification.get("problems") or [])[:2]]
+    if artifacts := result.get("artifacts"):
+        summary["artifacts"] = dict(list(artifacts.items())[:6])
     projected = _measured_envelope({
-        **{key: value[key] for key in ("schema", "tool", "ok", "status", "outcome", "failure")
-           if key in value},
-        "reason": _truncate_utf8(value.get("reason"), 120), "result": result,
-        "truncated": True, "output_cap_bytes": cap, "output_bytes_before_cap": original,
-        "truncated_fields": ["optional_diagnostics"],
+        **{key: value[key] for key in ("schema", "tool", "ok", "status")},
+        "reason": _truncate_utf8(value.get("reason"), 200),
+        "outcome": {key: item for key, item in value["outcome"].items()
+                    if isinstance(item, (str, int, bool)) or item is None},
+        "failure": {key: value["failure"][key] for key in ("class", "kind")},
+        "result": summary,
+        "truncated": True, "truncated_fields": ["optional_diagnostics"],
+        "output_cap_bytes": cap, "output_bytes_before_cap": size,
     })
-    if _utf8_len(projected) <= cap:
-        return projected
-    return _essential_cap_error(value, cap, original, required_fields=(
-        "capture_identity", "verification", "first_divergence",
-        "unresolved_interval", "next_checkpoint", "artifact_references",
-    ))
+    return projected if _utf8_len(projected) <= cap else _essential_cap_error(value, cap, size)
 
 
 def _diagnosis_outcome(report: dict, *, verification_ok: bool = True,
@@ -1781,41 +1702,6 @@ def _truncate_utf8(value, max_bytes: int) -> str:
     if len(raw) <= max_bytes:
         return text
     return raw[:max_bytes].decode("utf-8", errors="ignore")
-
-
-def _bound_replay_compact(envelope: dict, cap: int = COMPACT_OUTPUT_CAP) -> dict:
-    """Project oversized diagnostics onto a fixed set of actionable fields."""
-    result = dict(envelope["result"], output_bytes=0)
-
-    normal = _measured_envelope({**envelope, "result": result})
-    if _utf8_len(normal) <= cap:
-        return normal
-
-    def fields(source, names):
-        return {key: value for key in names
-                if isinstance(source, dict) and (value := source.get(key)) is not None
-                and isinstance(value, (str, int, float, bool))
-                and _utf8_len(value) <= 256}
-
-    divergence = _essential_divergence(result.get("first_divergence") or {})
-    report = result.get("report")
-    core = {**fields(result, ("schema", "classification", "qualified")),
-            "first_divergence": divergence, "truncated": True, "output_bytes": 0,
-            "output_cap_bytes": cap}
-    if isinstance(report, str):
-        core["report"] = report
-    projected = _measured_envelope({
-        **fields(envelope, ("schema", "tool", "ok", "status")),
-        "reason": _truncate_utf8(envelope.get("reason"), 200),
-        "result": core,
-        "outcome": fields(envelope.get("outcome"), ("execution", "diagnostic",
-                          "diagnostic_complete", "verdict", "evidence", "qualified")),
-        "failure": fields(envelope.get("failure"), ("kind", "class")),
-        "truncated": True, "output_cap_bytes": cap,
-    })
-    if _utf8_len(projected) <= cap:
-        return projected
-    return _essential_cap_error(envelope, cap, _utf8_len(normal))
 
 
 def _replay_report_view(report: dict) -> dict:
@@ -1962,7 +1848,7 @@ def _replay_diagnosis_envelope(report: dict, destination: Path, *, full: bool) -
         result = _replay_compact_view(report, str(destination))
     value = _envelope("eu4_replay", status, result, reason=_replay_reason(report),
                       diagnostic=diagnostic, verdict=verdict, evidence=evidence, qualified=qualified)
-    return value if full else _bound_replay_compact(value)
+    return value if full else _bounded_envelope(value)
 
 
 def eu4_qualify(args: argparse.Namespace) -> dict:
@@ -2511,7 +2397,6 @@ def _parser() -> argparse.ArgumentParser:
     diff_run = sub.add_parser("eu4_diff_run")
     diff_run.add_argument("--scenario", required=True)
     diff_run.add_argument("--run-root", required=True)
-    diff_run.add_argument("--ledger")
     diff_run.add_argument("--shader-cache", default=None)
     diff_run.add_argument("--qualified-sources", default=None)
     diff_run.add_argument("--mode", choices=("streaming", "lockstep"), default=None)

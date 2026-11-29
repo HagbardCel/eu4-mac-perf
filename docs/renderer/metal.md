@@ -119,7 +119,7 @@ original result at all 482,112 pixels.
 
 Use bounded native DSH `eu4_replay` with `op=qualify` and a full candidate commit
 for mandatory qualification. The equivalent maintained CLI is
-`python3.14 -m automation.agent_tools eu4_replay qualify --workspace <path> --commit <sha>`.
+`python3.14 -m automation.agent_tools eu4_qualify --workspace <path> --commit <sha>`.
 The operator deployment pins the reference and policy. Candidate inputs
 exclude the expected post-draw image. This result covers the captured
 transaction. Broader `_GfxDraw` engine behavior, general drawable equivalence,

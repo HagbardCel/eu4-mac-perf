@@ -31,7 +31,6 @@ from automation import (  # noqa: E402
     campaign_guard, gfx_frame_graph, gfx_independent_replay, gfx_prefix_case,
     gfx_prefix_check, gfx_frame, native_build, replay_host_dependencies)
 BENCH = ROOT / "benchmark"
-CHECKER = ROOT / "campaigns" / "eu4-m7-event20" / "accept.py"
 
 
 def build_candidate_fixture(root: Path) -> Path:
