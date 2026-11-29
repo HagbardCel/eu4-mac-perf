@@ -42,7 +42,7 @@ ownership and the order of reconstruction, qualification and migration.
 - Verify historical receipt authenticity and artifacts without rebuilding.
   Current-candidate applicability requires a trusted check of the relevant
   source closure, recipe, environment and reference. Aggregate verification
-  checks protected policy and signed case decisions.
+  checks the protected policy, published case results and their artifacts.
 - Discover retained evidence with `python3 -m automation.agent_tools
   eu4_session discover`. Set `EU4_EVIDENCE_ROOT` to the intended worktrees.
   Discovery is read-only. Select a session with `eu4_diff_inspect --run`.

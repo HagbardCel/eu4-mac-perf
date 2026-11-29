@@ -246,3 +246,6 @@ Both are reachable from local branch `research/r4-faithful-opengl`.
 The R4 demo retention directory has `96c9b4c9-support.sha256`, which binds
 the compressed session record, the audit scripts and JSON results, and the
 window state. See [evidence retention](../../../docs/evidence-retention.md#r4-static-abi-audits).
+
+The source comments live in the maintained ABI probe. The certified E1
+source and its historical build digest are byte-identical.

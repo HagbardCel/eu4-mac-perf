@@ -825,6 +825,12 @@ def reconcile_checkpoints(graph: dict, request: dict, replay: dict,
             "candidate_pixel_format": _normalize_format(item.get("pixel_format"))
             or None,
         }
+        if "generation" in item:
+            generation = item["generation"]
+            if type(generation) is not int or generation < 0:
+                fail("checkpoint has an invalid resource generation")
+                continue
+            entry["generation"] = generation
         for optional in ("max_ulp_error", "exact_bitwise", "format_scope"):
             if optional in statistics:
                 entry["statistics"][optional] = statistics[optional]
@@ -1119,7 +1125,7 @@ def _suggested_checkpoint(graph: dict, final: dict) -> dict | None:
 
 def _copy_source_evidence(checkpoints: list[dict],
                           producer_event: int | None,
-                          source_target: str = "0") -> dict:
+                          source_target: str = "0", capture=None) -> dict:
     """Return independent evidence for a copy source checkpoint.
 
     Destination ``captured_versions`` are not source evidence.  The only
@@ -1134,6 +1140,7 @@ def _copy_source_evidence(checkpoints: list[dict],
         item for item in checkpoints
         if item.get("event") == producer_event
         and str(item.get("target")) == str(source_target)
+        and _checkpoint_capture_matches(item.get("capture"), capture)
     ]
     if not matching:
         return {
@@ -1173,7 +1180,8 @@ def _copy_source_evidence(checkpoints: list[dict],
                 "diagnostic observation"),
             "checkpoint": diagnostic[0],
         }
-    if all(item.get("status") == "match" for item in matching):
+    if all(item.get("status") == "match" and item.get("authoritative") is True
+           for item in matching):
         return {
             "status": "match",
             "reason": "the copy-source checkpoint was independently observed "
@@ -1373,7 +1381,7 @@ def first_divergence(graph: dict, checkpoints: list[dict],
             event if event_is_transfer
             else producer_event if producer is not None else event)
         source_evidence = _copy_source_evidence(
-            checkpoints, source_lookup_event, source_target)
+            checkpoints, source_lookup_event, source_target, divergent_capture)
         if event_is_transfer and str(first.get("target")) == "0":
             # This checkpoint is itself the copy source.  It is independent
             # source evidence, not a destination-version proxy.
@@ -1391,14 +1399,18 @@ def first_divergence(graph: dict, checkpoints: list[dict],
         # destination divergence must not treat a post-transfer source match
         # as evidence about the destination version.
         source_bound = event if event_is_transfer else producer_event
+        source_observation = source_evidence.get("checkpoint") or {}
         source_matching = []
         source_foreign: list[int] = []
         for item in checkpoints:
             if (item.get("status") != "match"
+                    or item.get("authoritative") is not True
+                    or source_observation.get("authoritative") is not True
+                    or item.get("generation") != source_observation.get("generation")
                     or item.get("event") is None
                     or int(item["event"]) >= int(source_bound or event or 0)
-                    or not (str(item.get("resource")) == source_resource
-                            or str(item.get("target")) == source_target)):
+                    or str(item.get("target")) != source_target
+                    or not _checkpoint_matches_resource(item, source_resource, source_target)):
                 continue
             if _checkpoint_capture_matches(item.get("capture"),
                                            divergent_capture):
@@ -1717,6 +1729,7 @@ def first_divergence(graph: dict, checkpoints: list[dict],
         final_matching = [
             int(item["event"]) for item in checkpoints
             if item.get("status") == "match"
+            and item.get("authoritative") is True
             and item.get("event") is not None
             and _checkpoint_matches_resource(item, "fb:0", "0")
         ]

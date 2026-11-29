@@ -459,7 +459,12 @@ class DiagnosisContractTests(unittest.TestCase):
         self.fixture.write_metal(
             candidate=(bytes([2]) + self.fixture.reference[1:]),
             checkpoint_payload=bytes([9]) * (WIDTH * HEIGHT * 4))
+        replay_path = self.fixture.metal / "replay.json"
+        replay = json.loads(replay_path.read_text())
+        replay["checkpoints"][0]["generation"] = 3
+        replay_path.write_text(json.dumps(replay))
         report = self.fixture.diagnose()
+        self.assertEqual(report["checkpoints"][0]["generation"], 3)
         divergence = report["first_divergence"]
         self.assertEqual(divergence["kind"], "intermediate")
         self.assertEqual(divergence["event"], 4)
@@ -1686,6 +1691,20 @@ class CheckpointBisectionTests(unittest.TestCase):
         self.assertTrue(checkpoint["requires_capture"])
         self.assertEqual(checkpoint["interval"], [142, 284])
         self.assertEqual(checkpoint["lower_bound"], "same_resource_match")
+
+    def test_copy_source_lower_bound_requires_authority_and_generation(self):
+        capture = self.capture()
+        lower = self.checkpoint_with_capture(142, "match", capture)
+        upper = self.checkpoint_with_capture(284, "divergent", capture, mismatched=4)
+        upper["generation"] = 4
+        for metadata in ({"generation": 3}, {"generation": 4, "authoritative": False},
+                         {"generation": 4, "capture": self.capture(frame=8)}):
+            with self.subTest(metadata=metadata):
+                value = gfx_independent_replay.first_divergence(
+                    self.graph(), [lower | metadata, upper],
+                    {"status": "divergent", "statistics": {}},
+                    checkpoint_validation={"status": "ok"})
+                self.assertIsNone(value["unresolved_interval"]["start_event"])
 
     def test_divergent_142_is_unbounded_and_recommends_71(self):
         value = gfx_independent_replay.first_divergence(

@@ -125,7 +125,7 @@ The R7 gross set is `dsh/scripts/{m7-event3,run-campaign,run-pilot}.sh`, `automa
 
 The original R0 publication added **1,031 authored lines** against the pin. This amendment adds a net **96**, bringing R0 to **+1,127 LOC**. The planned cumulative enabling change is **−1,143 LOC** through R6 and **−3,103 LOC** through R7, excluding pure moves and new scientific development. Carry forward only verified removals and recalculate cumulatively after each PR. [Validation targets and measured opportunity](r0-measurements.md#optimization-budget)
 
-### R4 retirement and macOS boundary at merge
+### R4 retirement and macOS boundary
 
 This section records the state at R4 merge `804d7499`, from base `62987738`. See the follow-up disposition below for current consumers. The retired headless M7
 pilot launcher, DSH efficiency analyzer and A0 outer handoff controller are
@@ -205,7 +205,11 @@ unadjusted responsibility totals were 34,372 orchestration/CI lines,
 renderer lines, 125,762 test lines and 48,202 documentation lines.
 The renderer count reflects the original recipe's pre-move path selectors.
 Attribution for cumulative comparisons follows responsibility across moves.
-Generated, data and evidence blobs total 58,588,472 bytes at this base.
+The role-adjusted base has 217,189 production lines, including 161,734
+enabling and 55,455 scientific production lines, plus 125,762 test and
+48,202 documentation lines. The explicitly enumerated compatibility subset
+has 8,277 lines, included in those totals. Generated, data and evidence blobs
+total 58,588,472 bytes at this base.
 
 | Responsibility | Current disposition and condition |
 | --- | --- |

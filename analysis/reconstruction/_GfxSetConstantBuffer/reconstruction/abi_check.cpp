@@ -81,10 +81,13 @@ int main() {
     check("slot_from_rcx", read_u32(first, kWordCount) == 4u);
     check("buffer_from_rsi", read_u64(first, kBuffer) == reinterpret_cast<std::uint64_t>(buffer));
     check("dirty_written", first.dirty == eu4::re::gfx::kDirtyValue);
+    // Observe the original register outcome. The bounded direct-call audit found
+    // no use before overwrite or call clobber and leaves the return type open.
     check("rax_is_context", rax == reinterpret_cast<std::uint64_t>(&first));
 
-    // Same call, different garbage in the unused positions: the effects must not change, which
-    // is what "the original never reads RDX or R8" means at this boundary.
+    // The original overwrites incoming RDX before reading its scratch value
+    // and never reads R8. Changing either incoming position must leave the
+    // observed effects unchanged.
     Context second = seeded();
     call_via_registers(second, 3, 13, buffer, 0x0123456789ABCDEFull, 0x1111111111111111ull);
     check("unused_positions_ignored",
