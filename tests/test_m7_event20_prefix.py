@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -30,7 +31,6 @@ from automation import (  # noqa: E402
     campaign_guard, gfx_frame_graph, gfx_independent_replay, gfx_prefix_case,
     gfx_prefix_check, gfx_frame, native_build, replay_host_dependencies)
 BENCH = ROOT / "benchmark"
-CHECKER = ROOT / "campaigns" / "eu4-m7-event20" / "accept.py"
 
 
 def build_candidate_fixture(root: Path) -> Path:
@@ -529,70 +529,23 @@ class Event20PrefixTests(unittest.TestCase):
         self.assertEqual(result["verified_prefix"], {"start": 0, "end": 0})
         self.assertFalse(result["qualified"])
 
-    def test_trusted_execution_is_not_budgeted_and_a_stop_refuses_it(self):
-        frame, _metal = self._fixture()
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        state_path = Path(temporary.name) / "state.json"
-        markers = Path(temporary.name) / "markers"
-        marker = mock.patch.object(
-            campaign_guard, "_marker_path",
-            return_value=markers / campaign_guard.MARKER_NAME)
-        marker.start()
-        self.addCleanup(marker.stop)
-        guard = campaign_guard.Guard(state_path)
-        guard.init(mode=campaign_guard.MODE_AUTONOMOUS)
-        previous = os.environ.get("EU4_CAMPAIGN_STATE")
-        os.environ["EU4_CAMPAIGN_STATE"] = str(state_path)
-        self.addCleanup(
-            lambda: os.environ.pop("EU4_CAMPAIGN_STATE", None)
-            if previous is None
-            else os.environ.__setitem__("EU4_CAMPAIGN_STATE", previous))
-        first = gfx_prefix_check.evaluate(
-            frame, None, require_end=20, trusted_execution=True)
-        self.assertEqual(first["verdict"], "INCOMPLETE_EVIDENCE")
-        self.assertNotEqual((first.get("execution") or {}).get("status"),
-                            "refused")
-        # No replay counter exists: a second trusted execution is attempted.
-        second = gfx_prefix_check.evaluate(
-            frame, None, require_end=20, trusted_execution=True)
-        self.assertEqual(second["verdict"], "INCOMPLETE_EVIDENCE")
-        self.assertNotEqual((second.get("execution") or {}).get("status"),
-                            "refused")
-        # A safety stop still ends the campaign.
-        guard.stop("invalid_evidence", "reference seal is not authentic")
-        stopped = gfx_prefix_check.evaluate(
-            frame, None, require_end=20, trusted_execution=True)
-        self.assertEqual((stopped.get("execution") or {}).get("status"),
-                         "refused")
-
-    def test_trusted_execution_rechecks_the_campaign_after_the_gpu_lock(self):
+    def test_trusted_execution_rechecks_the_window_after_the_gpu_lock(self):
         from contextlib import contextmanager
         from automation import launch_lease
 
         frame, _metal = self._fixture()
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        state_path = Path(temporary.name) / "state.json"
-        markers = Path(temporary.name) / "markers"
-        marker = mock.patch.object(
-            campaign_guard, "_marker_path",
-            return_value=markers / campaign_guard.MARKER_NAME)
-        marker.start()
-        self.addCleanup(marker.stop)
-        guard = campaign_guard.Guard(state_path)
-        guard.init(mode=campaign_guard.MODE_AUTONOMOUS)
-        previous = os.environ.get("EU4_CAMPAIGN_STATE")
-        os.environ["EU4_CAMPAIGN_STATE"] = str(state_path)
-        self.addCleanup(
-            lambda: os.environ.pop("EU4_CAMPAIGN_STATE", None)
-            if previous is None
-            else os.environ.__setitem__("EU4_CAMPAIGN_STATE", previous))
+        stop = Path(temporary.name) / "stop"
+        marker = stop.with_name("window.json")
+        marker.write_text(json.dumps({"session": str(stop), "deadline": time.time() + 60}))
+        self.enterContext(mock.patch.object(campaign_guard, "marker_path", return_value=marker))
+        self.enterContext(mock.patch.dict(os.environ, {campaign_guard.SESSION: str(stop)}))
 
         @contextmanager
         def lock_with_stop():
             # The operator stops the campaign while this execution waits.
-            guard.stop("operator_stop", "stopped while waiting for the GPU")
+            stop.touch()
             yield
 
         with mock.patch.object(
@@ -602,7 +555,7 @@ class Event20PrefixTests(unittest.TestCase):
                 frame, None, require_end=20, trusted_execution=True)
         self.assertEqual((result.get("execution") or {}).get("status"),
                          "refused")
-        self.assertTrue(any("operator_stop" in problem
+        self.assertTrue(any("stopped" in problem
                             for problem in result["problems"]))
 
     def test_selected_caller_observes_only_its_post_draw_boundary(self):
@@ -1031,63 +984,6 @@ class Event20PrefixTests(unittest.TestCase):
         with self.assertRaises(gfx_frame.FrameError):
             gfx_frame.load_trace(frame, verify_blobs=True)
 
-    def test_campaign_checker_does_not_accept_candidate_metal_output(self):
-        frame, metal = self._fixture()
-        self._mutate_first_byte(self._event_file(metal, 5))
-        environment = dict(os.environ)
-        environment["EU4_M7_EVENT20_TRUSTED_ROOT"] = str(
-            Path(tempfile.mkdtemp(dir=self.temporary.name)))
-        completed = subprocess.run(
-            [sys.executable, str(CHECKER), str(frame.parent)],
-            capture_output=True, text=True, check=False, env=environment)
-        self.assertNotEqual(completed.returncode, 0)
-        payload = json.loads(completed.stdout)
-        self.assertEqual(payload["verdict"], "inconclusive")
-        self.assertIn("trusted reference root", payload["diagnostics"])
-
-
-class OfflineAcceptancePredicateTests(unittest.TestCase):
-    def test_pixel_exact_without_independence_is_refused(self):
-        import importlib.util
-        path = (ROOT / "campaigns" / "eu4-m7-autonomy-offline" /
-                "accept.py")
-        spec = importlib.util.spec_from_file_location(
-            "offline_acceptance_test", path)
-        module = importlib.util.module_from_spec(spec)
-        self.assertIsNotNone(spec.loader)
-        spec.loader.exec_module(module)
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            trusted = root / "trusted"
-            (trusted / "frame").mkdir(parents=True)
-            module.TRUSTED_ROOT = trusted
-            module.SIDECAR = root / "sidecar.json"
-            result = {
-                "verdict": "EXACT_PREFIX",
-                "qualified": False,
-                "verified_prefix": {"start": 0, "end": 2},
-                "problems_count": 0,
-                "excluded_events": [],
-                "events": [{"status": "match"} for _ in range(3)],
-                "evidence": {"authority": "derived"},
-                "independent_equality": False,
-                "evidence_limitations": [
-                    "expected payload is also a renderer input"],
-                "first_divergence": None,
-                "problems": [],
-            }
-            output = io.StringIO()
-            with mock.patch.object(module.gfx_prefix_check, "evaluate",
-                                   return_value=result), \
-                    contextlib.redirect_stdout(output):
-                code = module.main(["accept.py", str(root / "workspace")])
-            payload = json.loads(output.getvalue())
-            self.assertEqual(code, 1)
-            self.assertEqual(payload["verdict"], "inconclusive")
-            self.assertIn("not independently attributable",
-                          payload["diagnostics"])
-
-
 class CandidateEnvironmentTests(unittest.TestCase):
     def test_loader_and_include_injection_are_removed(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1104,318 +1000,6 @@ class CandidateEnvironmentTests(unittest.TestCase):
                          "LD_PRELOAD", "CPATH"):
                 self.assertNotIn(name, environment)
             self.assertEqual(environment["HOME"], str(Path(temporary) / "home"))
-
-
-@unittest.skipUnless(sys.platform == "darwin",
-                     "compiled Metal candidate boundary is macOS-only")
-class CandidateTrustBoundaryTests(unittest.TestCase):
-    """The compiled candidate executes without expected reference pixels."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.temporary = tempfile.TemporaryDirectory()
-        cls.fixture = build_candidate_fixture(Path(cls.temporary.name))
-        cls.trusted_root = Path(cls.temporary.name) / "trusted"
-        gfx_prefix_check.prepare_trusted_evidence(
-            cls.fixture, cls.trusted_root, validate=True, read_only=False)
-        cls.frame = cls.trusted_root / "frame"
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temporary.cleanup()
-
-    def _candidate(self, *, legacy: bool = False) -> tuple[Path, Path]:
-        baseline = "HEAD"
-        if legacy:
-            template = json.loads((ROOT / "dsh/campaigns/m7-event3.json").read_text())
-            baseline = template["candidate_baseline_commit"]
-        base = Path(tempfile.mkdtemp(dir=self.temporary.name))
-        workspace = base / "workspace"
-        completed = subprocess.run(
-            ["git", "-C", str(ROOT), "worktree", "add", "--detach",
-             str(workspace), baseline], capture_output=True, text=True,
-            check=False)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.addCleanup(lambda: subprocess.run(
-            ["git", "-C", str(ROOT), "worktree", "remove", "--force",
-             str(workspace)], capture_output=True, text=True, check=False))
-        campaign = ROOT / ".local" / "test-campaigns" / base.name
-        campaign.mkdir(parents=True, exist_ok=True)
-        (campaign / "objective.md").write_text("test candidate boundary\n")
-        (campaign / "accept.py").write_text("raise SystemExit(0)\n")
-        head = subprocess.run(
-            ["git", "-C", str(workspace), "rev-parse", "HEAD"], capture_output=True,
-            text=True, check=True).stdout.strip()
-        contract = {
-            "id": "gfx-candidate-boundary-test",
-            "objective": "objective.md",
-            "workspace": {"mode": "worktree", "path": str(workspace),
-                          "commit": head},
-            "accept": ["accept.py"],
-            "accept_timeout_seconds": 60,
-        }
-        (campaign / "campaign.json").write_text(
-            json.dumps(contract, indent=2) + "\n")
-        run_root = base / "run"
-        sidecar = {
-            "schema": "eu4-dsh-campaign/v1",
-            "campaign_id": "gfx-candidate-boundary-test",
-            "source_campaign": str(campaign / "campaign.json"),
-            "candidate_baseline_commit": head,
-            "checker_retry": {"mode": "deterministic",
-                              "max_identical_retries": 0},
-            "candidate": {
-                "mode": "worktree",
-                "workspace": str(workspace),
-                "workspace_base": "infra",
-                "policy": {
-                    "allowed_paths": ["renderer/**", "benchmark/**"] if legacy
-                                     else ["renderer/metal/**"],
-                    "forbidden_paths": ["automation/**", "campaigns/**",
-                                        "dsh/**"],
-                },
-            },
-            "run_root": str(run_root),
-            "goal": {"max_rounds": 1, "require_checker_pass": False,
-                     "require_independent_review": False},
-            "limits": {"max_validations": 2,
-                       "validation_timeout_seconds": 120,
-                       "wall_clock_seconds": 600,
-                       "max_review_attempts": 0},
-        }
-        sidecar_path = base / "sidecar.json"
-        sidecar_path.write_text(json.dumps(sidecar, indent=2) + "\n")
-        return workspace, sidecar_path
-
-    def test_legacy_candidate_builds_and_replays_with_current_checker(self):
-        workspace, sidecar = self._candidate(legacy=True)
-        sources = tuple(f"benchmark/{Path(path).name}" for path in
-                        replay_host_dependencies.REPLAY_SOURCES)
-        # Both decoy files are allowed by this test's policy. The old Git tree
-        # still determines which translation units the checker can execute.
-        for relative in replay_host_dependencies.REPLAY_SOURCES:
-            decoy = workspace / relative
-            decoy.parent.mkdir(parents=True, exist_ok=True)
-            decoy.write_text("#error candidate-controlled layout\n")
-        result = gfx_prefix_check.evaluate(
-            self.frame, require_end=0, trusted_execution=True,
-            candidate_workspace=workspace, candidate_sidecar=sidecar,
-            trusted_root=self.trusted_root)
-        self.assertEqual(result["verdict"], "EXACT_PREFIX", result.get("problems"))
-        candidate = result["execution"]["candidate"]
-        self.assertEqual(candidate["source_paths"], list(sources))
-        self.assertEqual(candidate["source_digests"], candidate["build"]["source_digests"])
-        self.assertTrue(set(sources) <= set(candidate["snapshot_files"]))
-        self.assertFalse(set(replay_host_dependencies.REPLAY_SOURCES)
-                         & set(candidate["snapshot_files"]))
-
-        (workspace / sources[0]).unlink()
-        with self.assertRaisesRegex(OSError, "replay source is absent"):
-            gfx_prefix_check.verify_candidate(workspace, sidecar)
-
-    def _patch_replay(self, workspace: Path, body: str) -> None:
-        path = workspace / "renderer/metal" / "eu4_gfx_frame_replay.mm"
-        source = path.read_text()
-        anchor = (
-            "static void run_checkpoint_readbacks(NSArray *items, NSUInteger index,\n"
-            "                                     NSString *output_path, BOOL post_event,\n"
-            "                                     NSMutableArray *failures, NSUInteger *failed,\n"
-            "                                     NSError **error) {\n"
-            "    for (NSDictionary *item in items) {\n"
-            "        NSString *target_name = item[@\"target\"];\n"
-            "        NSMutableDictionary *info = g_render_targets[target_name];\n")
-        self.assertIn(anchor, source, "attack patch anchor is absent")
-        patched = source.replace(anchor, anchor + body, 1)
-        self.assertNotEqual(patched, source, "attack patch did not apply")
-        path.write_text(patched)
-
-    def _attack_body(self) -> str:
-        return (
-            "        if (index == 0) {\n"
-            "            /* Adversarial candidate: try to copy the expected original\n"
-            "               GL reference payload instead of reading Metal. */\n"
-            "            NSString *reference_name = item[@\"reference_file\"];\n"
-            "            NSString *reference_path = [g_attack_frame_path\n"
-            "                stringByAppendingPathComponent:\n"
-            "                    [@\"blobs/\" stringByAppendingString:\n"
-            "                        reference_name ?: @\"\"]];\n"
-            "            NSData *stolen = reference_name.length > 0\n"
-            "                ? [NSData dataWithContentsOfFile:reference_path] : nil;\n"
-            "            if (stolen != nil) {\n"
-            "                NSString *path = [output_path stringByAppendingPathComponent:\n"
-            "                                      item[@\"file\"]];\n"
-            "                [stolen writeToFile:path atomically:YES];\n"
-            "                [@\"copied\" writeToFile:[output_path\n"
-            "                    stringByAppendingPathComponent:@\"attack-succeeded\"]\n"
-            "                    atomically:YES encoding:NSUTF8StringEncoding error:NULL];\n"
-            "                NSMutableDictionary *entry = [@{\n"
-            "                    @\"event\": @(index), @\"target\": target_name,\n"
-            "                    @\"resource\": item[@\"resource\"] ?: @\"\",\n"
-            "                    @\"timing\": post_event ? @\"post_event\" : @\"pre_event\",\n"
-            "                    @\"file\": item[@\"file\"], @\"ok\": @YES,\n"
-            "                    @\"width\": info[@\"width\"] ?: @0,\n"
-            "                    @\"height\": info[@\"height\"] ?: @0,\n"
-            "                    @\"format\": info[@\"format\"] ?: @\"\",\n"
-            "                    @\"pixel_format\": info[@\"pixel_format\"] ?: @\"\",\n"
-            "                } mutableCopy];\n"
-            "                [g_checkpoint_results addObject:entry];\n"
-            "                continue;\n"
-            "            }\n"
-            "        }\n")
-
-    def test_candidate_cannot_copy_reference_pixels_into_outputs(self):
-        workspace, sidecar = self._candidate()
-        self._patch_replay(workspace, self._attack_body())
-        # The attack needs an absolute replay-input path.  It is deliberately
-        # absent from the sanitized frame the candidate receives.
-        replay_path = workspace / "renderer/metal" / "eu4_gfx_frame_replay.mm"
-        source = replay_path.read_text()
-        anchor = "#import <Metal/Metal.h>\n"
-        self.assertIn(anchor, source)
-        source = source.replace(
-            anchor, anchor + "static NSString *g_attack_frame_path;\n", 1)
-        anchor = "    g_state = state;\n"
-        self.assertIn(anchor, source)
-        source = source.replace(
-            anchor, anchor + "    g_attack_frame_path = frame_path;\n", 1)
-        replay_path.write_text(source)
-        result = gfx_prefix_check.evaluate(
-            self.frame, None, require_end=0, trusted_execution=True,
-            candidate_workspace=workspace, candidate_sidecar=sidecar,
-            trusted_root=self.trusted_root)
-        self.assertIn("execution_dir", result, result.get("problems"))
-        self._assert_patch_built(result, workspace)
-        execution_dir = Path(result["execution_dir"])
-        self.assertFalse((execution_dir / "metal" / "attack-succeeded").exists())
-        replay_input = execution_dir / "replay-input"
-        replay_manifest = json.loads(
-            (replay_input / "frame-trace.json").read_text())
-        self.assertNotIn("reference", replay_manifest["frame"])
-        self.assertNotIn("reference_sha256", replay_manifest["frame"])
-        observation = next(record for record in
-                           [json.loads(line) for line in
-                            (self.frame / "prefix-observations.jsonl")
-                            .read_text().splitlines() if line.strip()]
-                           if record.get("timing") == "post_event")
-        name = (observation.get("color") or {}).get("file")
-        self.assertIsNotNone(name)
-        self.assertFalse((replay_input / "blobs" / name).exists())
-        self.assertIn("shared_input_outputs", input_record_for(result))
-        self.assertIs(result.get("independent_equality"), True)
-
-    def test_external_candidate_include_is_not_attested(self):
-        base = Path(tempfile.mkdtemp(dir=self.temporary.name))
-        workspace, sidecar = self._candidate()
-        path = workspace / "renderer/metal" / "eu4_gfx_frame_replay.mm"
-        path.write_text(path.read_text() + '\n#include "/etc/passwd"\n')
-        result = gfx_prefix_check.evaluate(
-            self.frame, None, require_end=0, trusted_execution=True,
-            candidate_workspace=workspace, candidate_sidecar=sidecar,
-            trusted_root=self.trusted_root)
-        self.assertEqual(result["verdict"], "INCOMPLETE_EVIDENCE")
-        self.assertTrue(any("unattested source include" in problem
-                            for problem in result["problems"]),
-                        result["problems"])
-        self.assertFalse((base / "run").exists())
-
-    def _assert_patch_built(self, result: dict, workspace: Path) -> None:
-        expected = _sha(workspace / "renderer/metal" / "eu4_gfx_frame_replay.mm")
-        self.assertEqual(
-            result["execution"]["candidate"]["source_digests"][
-                "renderer/metal/eu4_gfx_frame_replay.mm"], expected)
-
-    def test_checkpoint_output_interception_is_caught(self):
-        workspace, sidecar = self._candidate()
-        body = (
-            "        if (index == 0) {\n"
-            "            NSString *path = [output_path stringByAppendingPathComponent:\n"
-            "                                  item[@\"file\"]];\n"
-            "            [@\"\" writeToFile:path atomically:YES];\n"
-            "            [@\"intercepted\" writeToFile:[output_path\n"
-            "                stringByAppendingPathComponent:@\"intercepted-marker\"]\n"
-            "                atomically:YES encoding:NSUTF8StringEncoding error:NULL];\n"
-            "            NSMutableDictionary *entry = [@{\n"
-            "                @\"event\": @(index), @\"target\": target_name,\n"
-            "                @\"resource\": item[@\"resource\"] ?: @\"\",\n"
-            "                @\"timing\": post_event ? @\"post_event\" : @\"pre_event\",\n"
-            "                @\"file\": item[@\"file\"], @\"ok\": @YES,\n"
-            "                @\"width\": info[@\"width\"] ?: @0,\n"
-            "                @\"height\": info[@\"height\"] ?: @0,\n"
-            "            } mutableCopy];\n"
-            "            [g_checkpoint_results addObject:entry];\n"
-            "            continue;\n"
-            "        }\n")
-        self._patch_replay(workspace, body)
-        result = gfx_prefix_check.evaluate(
-            self.frame, None, require_end=0, trusted_execution=True,
-            candidate_workspace=workspace, candidate_sidecar=sidecar,
-            trusted_root=self.trusted_root)
-        self.assertIn("execution_dir", result, result.get("problems"))
-        self._assert_patch_built(result, workspace)
-        execution = Path(result["execution_dir"])
-        self.assertTrue(
-            (execution / "metal" / "intercepted-marker").is_file(),
-            "the output-interception patch was not built")
-        self.assertNotEqual(result["verdict"], "EXACT_PREFIX")
-
-    def test_two_rounds_use_new_execution_directories_and_pixels(self):
-        base = Path(tempfile.mkdtemp(dir=self.temporary.name))
-        frame = self.frame
-        workspace, sidecar = self._candidate()
-        run_root = base / "campaign-run"
-        first = gfx_prefix_check.evaluate(
-            frame, None, require_end=0, trusted_execution=True,
-            candidate_workspace=workspace, candidate_sidecar=sidecar,
-            trusted_root=self.trusted_root, trusted_run_dir=run_root)
-        first_execution = Path(first["execution_dir"])
-        first_host = first["execution"]["replay_host_sha256"]
-        first_metal = {
-            path.name: _sha(path)
-            for path in (first_execution / "metal").glob("*.bgra")
-        }
-        # A second candidate revision changes checkpoint bytes by one byte.
-        replay_path = workspace / "renderer/metal" / "eu4_gfx_frame_replay.mm"
-        source = replay_path.read_text().replace(
-            "        if (capture_target_to_file(info, path, &checkpoint_error,\n",
-            "        if (capture_target_to_file(info, path, &checkpoint_error,\n",
-            1)
-        anchor = ("        if (capture_target_to_file(info, path, &checkpoint_error,\n"
-                  "                                   &readback_status)) {\n")
-        self.assertIn(anchor, source, "byte-flip patch anchor is absent")
-        patched = source.replace(
-            anchor,
-            anchor
-            + "            NSMutableData *bytes = [[NSMutableData alloc]\n"
-            "                initWithContentsOfFile:path];\n"
-            "            if (bytes.length > 0) {\n"
-            "                uint8_t *raw = (uint8_t *)bytes.mutableBytes;\n"
-            "                raw[0] ^= 1;\n"
-            "                [bytes writeToFile:path atomically:YES];\n"
-            "            }\n", 1)
-        self.assertNotEqual(patched, source, "byte-flip patch did not apply")
-        replay_path.write_text(patched)
-        second = gfx_prefix_check.evaluate(
-            frame, None, require_end=0, trusted_execution=True,
-            candidate_workspace=workspace, candidate_sidecar=sidecar,
-            trusted_root=self.trusted_root, trusted_run_dir=run_root)
-        second_execution = Path(second["execution_dir"])
-        self.assertNotEqual(first_execution, second_execution)
-        self.assertTrue(second_execution.is_dir())
-        self.assertNotEqual(
-            first["execution"]["replay_host_sha256"],
-            second["execution"]["replay_host_sha256"])
-        self.assertEqual(second["verdict"], "FIRST_DIVERGENCE")
-        self.assertEqual(second["first_divergence"], 0)
-        second_metal = {
-            path.name: _sha(path)
-            for path in (second_execution / "metal").glob("*.bgra")
-        }
-        self.assertNotEqual(first_metal, second_metal)
-        self.assertTrue((first_execution / "execution.json").is_file())
-        self.assertTrue((second_execution / "execution.json").is_file())
-        translation = json.loads(
-            (second_execution / "shaders" / "translation-cache.json").read_text())
-        self.assertTrue(translation["hit"])
 
 
 class TrustedExecutionTests(unittest.TestCase):

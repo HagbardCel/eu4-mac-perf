@@ -6,7 +6,7 @@ This repository measures and profiles the **GOG** macOS build of Europa Universa
 - **Renderer knowledge** · [Components, functions, and findings](docs/renderer/README.md)
 - **Strategy (canonical):** [docs/eu4_recommended_strategy.md](docs/eu4_recommended_strategy.md) ([navigation index](docs/roadmap.md))
 - **Live graphics experiments:** [docs/live-gfx-experiments.md](docs/live-gfx-experiments.md)
-- **OpenCode campaigns:** [automation/README.md](automation/README.md)
+- **Scientific operations:** [automation/README.md](automation/README.md)
 - **DSH native-goal path:** [dsh/README.md](dsh/README.md)
 - **Full profiler and benchmark manual:** [docs/reference/profiler-and-benchmark-operations.md](docs/reference/profiler-and-benchmark-operations.md)
 

@@ -814,6 +814,9 @@ def stop_process(process: subprocess.Popen | None, timeout: float = 10) -> None:
 
 
 def run(output_root: Path, evidence: dict, bootstrap: bool = False) -> Path:
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     base.running_game_pid("idle")
     with FixtureManager(output_root, base.USER_DATA, FIXTURE,
                         evidence["fixture"]["save_sha256"]) as fixture:

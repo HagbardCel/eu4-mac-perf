@@ -448,22 +448,39 @@ or move to pinned historical reproduction.
 
 ### R5 — Test optimization and legacy reduction
 
-**Depends on:** R0 measurements, R1 evidence preservation and relevant replacement gates. Run safe independent cleanup throughout R1–R4; defer removal of still-required campaign runtime until R6 proves the replacement.
+**Depends on:** R0 measurement, R1 evidence preservation, R4 native lifecycle
+and the protected keyless revision qualifier delivered by PR #307.
 
-- Apply the ranked R0 test-cost remediation, starting with unnecessary repeated builds/replays, overlapping wrapper tests and obsolete mechanism tests. Preserve unique correctness and safety coverage. Measure actual before/after cost and suite coverage on comparable revisions and environment.
-- Consolidate reusable profiling and experiment helpers; remove stale experiment-specific code, configs, fixtures and launchers with a justified disposition. Move bulk data out of the working tree only after verifying retained evidence or explicitly documenting why it is disposable.
-- Remove legacy milestone docs/paths that duplicate canonical knowledge. Remove superseded tests together with their mechanisms; ensure the replacement invariant is covered.
-- Inventory candidate orchestration deletions (`campaigns/`, DSH sidecars, custom plugin, bridge, OpenCode runner and related tests); delete only portions no longer required. Maintain CLI/skill interoperability if inexpensive, but not a second full orchestration stack by default.
+#### R5a — Lean native migration agent
 
-- The GL qualification owner retains signed-authority execution until its
-  active default-drawable, depth and receipt consumers migrate to the maintained
-  qualifier with equivalent coverage, or to an approved pinned historical
-  deployment. The validator and evidence owners coordinate any package-format
-  consolidation. Preserve published package and receipt identities.
-- The DSH lifecycle and prefix-check owners retain the mutable worktree
-  verifier and cached candidate build. Retire them after R4 implements and R6
-  verifies checkpointed continuation with independent immutable qualification,
-  including the failure and recovery paths used by active campaigns.
+R5a replaces the original narrow feedback-loop slice. Start at
+`10afc9ab3e1aebd3dddde37edac9526744de3c8f`, the reviewed and fetched main.
+Keep native DSH as the only autonomous execution path. Retire OpenCode
+orchestration, governed DSH campaigns and the Oracle agent experiments after
+checking permanent consumers and pinning historical recovery. Use the R4
+bounded session and changed-round checkpoints, Python-owned scientific tools,
+and the independent nine-case qualifier. Verify the actual native profile,
+model-backed multi-round use and isolated qualification. Preserve operator
+live acquisition and host coordination.
+
+The R0 physical-line recipe counted 381,299 authored lines at the baseline,
+including 122,278 tests and 46,695 documentation lines. Aim for 3,000–4,000
+lines for the complete agent and public interfaces, 1,000–2,000 agent test
+lines, and net reductions near 15,000 production and 35,000 authored lines.
+Use measured dependency ownership and charge replacement lines to this work.
+
+#### Test performance and reliability
+
+Carry forward R0's ranked opportunities for repeated builds and replay,
+duplicated fixtures, test feedback and comparable timing. Removal of obsolete
+agent execution supersedes optimizing its tests. The intermittent sequence
+worker test remains a specific R5a reliability task. Preserve its two
+observations, progress before timeout and bounded worker termination.
+[Timing evidence](r0-disposition.md#r5a-test-reliability-observation)
+
+Keep unrelated profiling cleanup, test-cost work and evidence-format
+consolidation in their existing follow-up scope. Keep signed historical
+qualification packages verifiable at their recorded revisions.
 
 **Gate R5:** measured net reduction in enabling infrastructure/test overhead, no silent loss of unique evidence or semantic coverage, no broken entry points, no indefinite duplicate implementation. Report comparable timing results and actual test composition. If proposed performance targets are missed, report reasons and remaining opportunities. Do not manufacture a smaller gate by excluding protected cases.
 

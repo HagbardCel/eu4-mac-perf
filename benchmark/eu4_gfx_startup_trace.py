@@ -222,7 +222,7 @@ def run(
     from automation import campaign_guard
 
     try:
-        guard = campaign_guard.require_live_campaign()
+        campaign_guard.require_live_campaign()
     except campaign_guard.CampaignRefusal as exc:
         raise StartupError(str(exc)) from exc
     evidence = preflight()
@@ -273,7 +273,7 @@ def run(
                 insertion.append(existing)
             env["DYLD_INSERT_LIBRARIES"] = ":".join(insertion)
         try:
-            campaign_guard.require_live_campaign(guard)
+            campaign_guard.require_live_campaign()
         except campaign_guard.CampaignRefusal as exc:
             raise StartupError(str(exc)) from exc
         game = subprocess.Popen(
@@ -680,7 +680,7 @@ def run_ops(
 
     test_profiles.ensure_live_launch("eu4_gfx_startup_trace.run_ops")
     try:
-        guard = campaign_guard.require_live_campaign()
+        campaign_guard.require_live_campaign()
     except campaign_guard.CampaignRefusal as exc:
         raise StartupError(str(exc)) from exc
     evidence = evidence or preflight_ops(
@@ -776,7 +776,7 @@ def run_ops(
             env["DYLD_INSERT_LIBRARIES"] = ":".join(insertion)
         # Recheck the campaign after preparation and immediately before spawn.
         try:
-            campaign_guard.require_live_campaign(guard)
+            campaign_guard.require_live_campaign()
         except campaign_guard.CampaignRefusal as exc:
             raise StartupError(str(exc)) from exc
         game = subprocess.Popen(

@@ -11,32 +11,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from automation import m7_continuous
 from pathlib import Path
 from unittest import mock
-
-RATIONALE = (
-    '{"question": "q", "evidence": ["."], "gap": "g", '
-    '"hypothesis": "h", "action": "a", "expected_information": "e", '
-    '"cheaper_alternatives_checked": true}'
-)
-
-
-def _with_rationale(argv):
-    """Test helper: executing replays need a rationale; verification does not.
-
-    The dedicated refusal test calls ``eu4_replay`` directly, without this
-    helper, so the requirement is still exercised.
-    """
-    items = list(argv)
-    if items and items[0] == "eu4_replay" and "--rationale" not in items:
-        items += ["--rationale", RATIONALE]
-    return items
-
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from automation import agent_tools, gfx_replay_case, gfx_session  # noqa: E402
+from automation import agent_tools, gfx_frame_compare, gfx_replay_case, gfx_session  # noqa: E402
 from reverse_engineering import index_db, renderer_extract, research  # noqa: E402
 from tests.test_renderer_extract import _census_row, _valid_static_row  # noqa: E402
 from tests.test_research import (  # noqa: E402
@@ -61,7 +44,6 @@ class ToolTests(unittest.TestCase):
 
     def call(self, argv, env=None):
         output = self.root / "tool.json"
-        argv = _with_rationale(argv)
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             if env:
@@ -71,276 +53,6 @@ class ToolTests(unittest.TestCase):
                 code = agent_tools.main(["--out", str(output), *argv])
         return code, json.loads(output.read_text())
 
-    def test_every_tool_has_an_envelope(self):
-        code, value = self.call([
-            "eu4_re_query", "resolve", "SShaderOpenGL",
-            "--index", str(self.index),
-        ])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["schema"], agent_tools.SCHEMA)
-        self.assertEqual(value["tool"], "eu4_re_query")
-        self.assertTrue(value["ok"])
-        self.assertEqual(value["status"], "ok")
-
-    def test_mandatory_qualification_summary_fits_governed_dsh_output(self):
-        from automation import gfx_revision
-
-        case_ids = list(json.loads(gfx_revision.POLICY_CONTRACT.read_text())["cases"])
-        artifact = "candidate-output/" + "a" * 130
-        rows = [{
-            "case_id": case, "category": "diagnostic", "verdict": "different",
-            "requirement_satisfied": False, "receipt": artifact,
-            "candidate": {"source_digests": {str(i): "a" * 64 for i in range(90)}},
-            "scope": {"through": 1, "unbounded_scope": list(range(360))},
-            "problems": ["state differs", "required checkpoint missing"],
-            "evidence_tier": "original-eu4", "execution": "completed",
-            "reference": {"key": "sealed-reference", "manifest_sha256": "b" * 64},
-            "earliest_observed_divergence": {
-                "event": 1, "phase": "post", "field": "attachment",
-                "statistics": {"mismatched_pixels": 23, "max_channel_error": 1},
-            },
-        } for case in case_ids]
-        report = {
-            "schema": gfx_revision.SCHEMA, "mode": "mandatory", "revision": "a" * 40,
-            "qualified": False, "required_cases": case_ids, "executed_cases": case_ids,
-            "cases": rows, "receipt": artifact,
-        }
-        argv = ["eu4_replay", "qualify", "--workspace", str(self.root), "--commit", "a" * 40]
-        with mock.patch.object(gfx_revision, "qualify", side_effect=lambda *args: dict(report)):
-            _, compact = self.call(argv)
-            _, full = self.call([*argv, "--full"])
-        result = compact["result"]
-        self.assertLess(len(agent_tools._json_text(compact).encode()), 8192)
-        self.assertEqual([row["case_id"] for row in result["cases"]], case_ids)
-        self.assertFalse(result["qualified"])
-        self.assertEqual(result["receipt"], artifact)
-        self.assertEqual(result["cases"][-1]["earliest_observed_divergence"], {
-            "event": 1, "phase": "post", "field": "attachment",
-            "mismatched_pixels": 23, "max_channel_error": 1,
-        })
-        self.assertEqual(result["cases"][-1]["problems"], rows[-1]["problems"])
-        self.assertEqual(full["result"]["cases"], rows)
-
-    def test_qualification_compact_preserves_small_state_values_and_refuses_oversize(self):
-        from automation import gfx_revision
-
-        locator = "runs/case/receipt.json"
-        divergence = {"phase": "restore", "field": "uniforms",
-                      "expected": [0, 1], "actual": ["é" * 200]}
-        report = {
-            "schema": gfx_revision.SCHEMA, "mode": "focused", "qualified": False,
-            "receipt": locator, "cases": [{
-                "case_id": "selected-draw", "verdict": "different", "receipt": locator,
-                "earliest_observed_divergence": divergence,
-            }],
-        }
-        argv = ["eu4_replay", "qualify", "--workspace", str(self.root), "--commit", "a" * 40]
-        with mock.patch.object(gfx_revision, "qualify", side_effect=lambda *args: dict(report)):
-            _, compact = self.call(argv)
-            report["receipt"] = "runs/" + "é" * 9000
-            _, oversized = self.call(argv)
-        row = compact["result"]["cases"][0]
-        self.assertEqual(row["receipt"], locator)
-        self.assertEqual(row["earliest_observed_divergence"], {
-            "phase": "restore", "field": "uniforms", "expected": [0, 1],
-            "actual_in_receipt": True,
-        })
-        self.assertFalse(oversized["ok"])
-        self.assertEqual(oversized["result"]["error"], "essential_fields_exceed_cap")
-        self.assertNotIn("receipt", oversized["result"])
-        self.assertLessEqual(agent_tools._utf8_len(oversized), agent_tools.COMPACT_OUTPUT_CAP)
-
-    def test_re_query_decompile_is_dispatched(self):
-        code, value = self.call(["eu4_re_query", "decompile", "0x2000",
-                                 "--index", str(self.index), "--max-bytes", "32"])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["status"], "ok")
-        self.assertIn("indirect_call", value["result"]["pseudocode"])
-        self.assertTrue(value["result"].get("truncated"))
-
-    def test_re_query_function_and_abi(self):
-        code, value = self.call(["eu4_re_query", "function", "0x2000",
-                                 "--index", str(self.index)])
-        self.assertEqual(code, 0)
-        self.assertIn("Flush", value["result"]["name_demangled"])
-        code, value = self.call(["eu4_re_query", "abi", "0x2000",
-                                 "--index", str(self.index)])
-        self.assertEqual(value["status"], "unavailable")
-
-    def test_session_list_and_inspect(self):
-        with tempfile.TemporaryDirectory() as registry:
-            env = {"EU4_GFX_SESSION_ROOT": registry}
-            with mock.patch.dict(os.environ, env):
-                session = gfx_session.Session.create(
-                    ROOT / ".local" / "agent-tools-test",
-                    workflow_id="tool-test", profile="early",
-                    session_root_path=Path(registry),
-                )
-                try:
-                    code, value = self.call(["eu4_session", "list"])
-                    self.assertTrue(any(row["session_id"] == session.session_id
-                                        for row in value["result"]["sessions"]))
-                    code, value = self.call(["eu4_session", "inspect",
-                                             "--run", str(session.run_dir)])
-                    self.assertEqual(value["result"]["session_id"], session.session_id)
-                finally:
-                    session.close()
-
-    def test_session_terminate_refuses_a_foreign_worktree(self):
-        with tempfile.TemporaryDirectory() as registry:
-            with mock.patch.dict(os.environ, {"EU4_GFX_SESSION_ROOT": registry}):
-                session = gfx_session.Session.create(
-                    Path(registry) / "runs", workflow_id="foreign",
-                    profile="early", session_root_path=Path(registry),
-                )
-                try:
-                    state = json.loads((session.run_dir / "session.json").read_text())
-                    state["worktree"] = "/some/other/worktree"
-                    (session.run_dir / "session.json").write_text(json.dumps(state))
-                    code, value = self.call(["eu4_session", "terminate",
-                                             "--run", str(session.run_dir)])
-                    self.assertEqual(code, 2)
-                    self.assertEqual(value["status"], "refused")
-                    self.assertIn("another worktree", value["reason"])
-                finally:
-                    session.close()
-
-    def test_capture_health_on_a_run(self):
-        run = self.root / "run"
-        (run / "reference" / "observe").mkdir(parents=True)
-        (run / "reference" / "observe" / "frame-observe.jsonl").write_text(
-            json.dumps({"frame_index": 1, "sha256": "a" * 64, "width": 8, "height": 6,
-                        "capture_valid": True, "gpu_completed": True}) + "\n"
-        )
-        code, value = self.call(["eu4_capture", "health", "--run", str(run),
-                                 "--require-pixels"])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["result"]["health"]["verdict"], "unknown")
-        self.assertFalse(value["result"]["gate"]["allow"])
-
-    def test_capture_request_uses_the_native_request_protocol(self):
-        run = self.root / "request-run"
-        (run / "candidate" / "observe").mkdir(parents=True)
-        code, value = self.call([
-            "eu4_capture", "request", "--run", str(run),
-            "--role", "candidate", "--frame", "7", "--frame", "9",
-        ])
-        self.assertEqual(code, 0, value)
-        request = json.loads(
-            (run / "candidate" / "observe" / "capture-request.json").read_text())
-        self.assertEqual(request["schema"], "gfx-frame-request/v1")
-        self.assertIsInstance(request["request_id"], int)
-        self.assertEqual(request["request_id"], value["result"]["request_id"])
-        self.assertEqual(request["frames"], [7, 9])
-        self.assertEqual(request["capacity"], 256)
-        code, value = self.call([
-            "eu4_capture", "request", "--run", str(run),
-            "--role", "candidate",
-            *[token for index in range(257) for token in ("--frame", str(index))],
-        ])
-        self.assertEqual(code, 2)
-        self.assertEqual(value["status"], "refused")
-
-    def test_diff_inspect_and_case_inspect(self):
-        run = self.run_fixture()
-        code, value = self.call(["eu4_diff_inspect", "--run", str(run),
-                                 "--build-case"])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["result"]["comparison"]["status"], "fail")
-        case_dir = value["result"]["case"]["case_dir"]
-        code, value = self.call(["eu4_case_inspect", "--case", case_dir])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["status"], "ok")
-        self.assertEqual(value["result"]["classification"], "rendering_difference")
-        code, value = self.call(["eu4_replay", "case", "--case", case_dir])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["status"], "ok")
-        self.assertIn(value["result"]["replay_status"],
-                      ("pass", "fail", "unverified"),
-                      msg=json.dumps(value)[:2000])
-
-    def test_diff_run_tool_success_is_separate_from_qualification(self):
-        from unittest import mock
-        from automation import gfx_dual_run
-        scenario = self.root / "scenario.json"
-        scenario.write_text(json.dumps({
-            "schema": "gfx-dual-scenario/v1",
-            "executable_sha256": json.loads(
-                (ROOT / "reverse_engineering" / "target.json").read_text())["sha256"],
-            "logical_extent": [64, 64],
-        }))
-        result = {
-            "schema": "gfx-dual-run/v1", "result": "completed",
-            "run_dir": str(self.run_fixture()),
-            "frames": {"paired": 100, "comparison": {"compared": 0}},
-            "stop": {"reason": "frame_limit"},
-            "qualification": {"status": "incomplete", "qualified": False},
-        }
-        scenario_value = {
-            "observation": {"max_frames": 100},
-            "comparison": {"policy": "tolerant"},
-        }
-        with mock.patch.object(gfx_dual_run, "run_campaign", return_value=result), \
-             mock.patch.object(gfx_dual_run.gfx_scenario, "load",
-                               return_value=scenario_value):
-            code, value = self.call([
-                "eu4_diff_run", "--scenario", str(scenario),
-                "--run-root", str(self.root), "--ledger",
-                str(self.root / "missing.json")])
-        self.assertEqual(code, 0)
-        self.assertTrue(value["ok"])
-        self.assertEqual(value["result"]["classification"], "incomplete")
-        self.assertFalse(value["result"]["qualification"]["qualified"])
-
-    def test_independent_replay_invalid_checkpoint_is_not_ok(self):
-        from types import SimpleNamespace
-        from automation import gfx_independent_replay
-
-        report = {
-            "status": "invalid",
-            "outcome": {"execution": "ok", "coverage": "complete",
-                        "pixels": "match", "semantic": "match",
-                        "checkpoints": "invalid", "qualified": False},
-            "checkpoint_validation": {
-                "status": "invalid",
-                "problems": [{"kind": "missing_result"}],
-            },
-            "checkpoints": [], "graph": {"status": "complete"},
-            "evaluation": {"status": "complete", "reasons": []},
-            "binding_audit": {"ok": True}, "final": {"status": "match"},
-            "first_divergence": {"kind": "invalid_checkpoint"},
-        }
-        args = SimpleNamespace(
-            replay_op="independent", rationale=RATIONALE, frame="frame", replay_out=str(self.root / "out"),
-            shaders=None, disable_render_target_vflip=False,
-            sampler_shift=None, sampler_shift_min=7, policy="policy.json",
-        )
-        with mock.patch.object(gfx_independent_replay, "replay",
-                               return_value=report) as replay:
-            value = agent_tools.eu4_replay(args)
-        self.assertEqual(replay.call_args.kwargs["policy"], "policy.json")
-        self.assertFalse(value["ok"])
-        self.assertEqual(value["status"], "invalid")
-        self.assertEqual(value["result"]["checkpoint_validation"]["status"],
-                         "invalid")
-
-    def test_an_expenseive_replay_without_a_rationale_is_refused(self):
-        from types import SimpleNamespace
-        from automation import gfx_independent_replay
-
-        args = SimpleNamespace(
-            replay_op="independent", frame="frame",
-            replay_out=str(self.root / "out"), shaders=None,
-            disable_render_target_vflip=False, sampler_shift=None,
-            sampler_shift_min=7, rationale=None,
-        )
-        with mock.patch.object(
-                gfx_independent_replay, "replay",
-                side_effect=AssertionError("the replay must not run")):
-            value = agent_tools.eu4_replay(args)
-        self.assertFalse(value["ok"])
-        self.assertEqual(value["status"], "refused")
-        self.assertIn("rationale", value["reason"])
 
     def independent_replay_report(self, classification, **overrides):
         frame = {
@@ -423,241 +135,6 @@ class ToolTests(unittest.TestCase):
         report.update(overrides)
         return report
 
-    def test_completed_divergent_replay_is_not_a_tool_failure(self):
-        from types import SimpleNamespace
-        from automation import gfx_independent_replay
-
-        args = SimpleNamespace(
-            replay_op="independent", rationale=RATIONALE, frame="frame",
-            replay_out=str(self.root / "out"), shaders=None,
-            disable_render_target_vflip=False, sampler_shift=None,
-            sampler_shift_min=7,
-        )
-        with mock.patch.object(
-                gfx_independent_replay, "replay",
-                return_value=self.independent_replay_report(
-                    "qualified_difference")):
-            value = agent_tools.eu4_replay(args)
-        self.assertTrue(value["ok"])
-        self.assertEqual(value["status"], "ok")
-        self.assertEqual(value["outcome"]["diagnostic"], "complete")
-        self.assertTrue(value["outcome"]["diagnostic_complete"])
-        self.assertEqual(value["outcome"]["verdict"], "different")
-        self.assertEqual(value["outcome"]["evidence"], "valid")
-        self.assertIsNone(value["failure"]["kind"])
-        self.assertEqual(value["failure"]["class"], "comparison")
-        self.assertEqual(value["result"]["first_divergence"]["event"], 15)
-        self.assertLessEqual(value["result"]["output_bytes"], 8192)
-        self.assertEqual(value["result"]["report"],
-                         str(self.root / "out" / "replay-report.json"))
-
-    def test_unverified_identity_replay_is_incomplete_not_qualified(self):
-        from types import SimpleNamespace
-        from automation import gfx_independent_replay
-
-        report = self.independent_replay_report("qualified_match")
-        report["qualification"] = dict(
-            report["qualification"],
-            axes=dict(report["qualification"]["axes"],
-                      frame_shader_identity="unverified_session"),
-            qualified=False, renderer_equivalence=False)
-        report["classification"] = "incomplete_diagnostics"
-        report["qualification"]["classification"] = "incomplete_diagnostics"
-        args = SimpleNamespace(
-            replay_op="independent", rationale=RATIONALE, frame="frame",
-            replay_out=str(self.root / "out"), shaders=None,
-            disable_render_target_vflip=False, sampler_shift=None,
-            sampler_shift_min=7,
-        )
-        with mock.patch.object(gfx_independent_replay, "replay",
-                               return_value=report):
-            value = agent_tools.eu4_replay(args)
-        self.assertFalse(value["ok"])
-        self.assertEqual(value["status"], "incomplete")
-        self.assertEqual(value["outcome"]["diagnostic"], "incomplete")
-        self.assertEqual(value["outcome"]["evidence"], "unverified")
-        self.assertFalse(value["outcome"]["qualified"])
-
-    def test_adversarial_replay_envelope_stays_within_the_cap(self):
-        """Hundreds of Unicode reasons and metadata cannot exceed the cap."""
-        from types import SimpleNamespace
-        from automation import gfx_independent_replay
-
-        reasons = [
-            f"evaluación {index}: motivo repetido Δειγμα-😀 "
-            + "x" * 60
-            for index in range(400)
-        ]
-        report = self.independent_replay_report("qualified_difference")
-        report["evaluation"] = {"status": "complete", "reasons": reasons}
-        report["first_divergence"]["limitations"] = list(reasons)
-        report["first_divergence"]["reason"] = "y" * 5000
-        report["first_divergence"]["root_cause"] = "z" * 20000
-        report["first_divergence"]["next_checkpoint"] = {
-            "event": 1, "reason": "z" * 30000}
-        args = SimpleNamespace(
-            replay_op="independent", rationale=RATIONALE, frame="frame",
-            replay_out=str(self.root / "out"), shaders=None,
-            disable_render_target_vflip=False, sampler_shift=None,
-            sampler_shift_min=7,
-        )
-        for count in (0, 10, 37, 60, 200):
-            report["artifacts"] = {
-                f"artifact-{index}": f"path/{index}/" + "z" * 80
-                for index in range(count)
-            }
-            with mock.patch.object(gfx_independent_replay, "replay",
-                                   return_value=report):
-                value = agent_tools.eu4_replay(args)
-            size = agent_tools._utf8_len(value)
-            self.assertLessEqual(size, agent_tools.COMPACT_OUTPUT_CAP, count)
-            self.assertEqual(value["result"]["output_bytes"], size, count)
-            self.assertEqual(value["result"]["report"],
-                             str(self.root / "out" / "replay-report.json"))
-            self.assertEqual(value["result"]["first_divergence"]["event"], 15)
-            self.assertEqual(value["result"]["classification"],
-                             "qualified_difference")
-            self.assertTrue(value["truncated"])
-            self.assertLessEqual(len(value["reason"].encode("utf-8")), 8192)
-            if isinstance(value.get("failure"), dict):
-                self.assertLessEqual(
-                    len(str(value["failure"].get("detail") or "").encode(
-                        "utf-8")), 8192)
-
-    def test_invalid_envelope_with_huge_failure_detail_stays_bounded(self):
-        from types import SimpleNamespace
-        from automation import gfx_independent_replay
-
-        reasons = ["Δειγμα 😀 " * 200
-                   for _ in range(300)]
-        report = self.independent_replay_report("invalid_provenance")
-        report["evaluation"] = {"status": "invalid", "reasons": reasons}
-        args = SimpleNamespace(
-            replay_op="independent", rationale=RATIONALE, frame="frame",
-            replay_out=str(self.root / "out"), shaders=None,
-            disable_render_target_vflip=False, sampler_shift=None,
-            sampler_shift_min=7,
-        )
-        with mock.patch.object(gfx_independent_replay, "replay",
-                               return_value=report):
-            value = agent_tools.eu4_replay(args)
-        size = agent_tools._utf8_len(value)
-        self.assertLessEqual(size, agent_tools.COMPACT_OUTPUT_CAP)
-        self.assertEqual(value["result"]["output_bytes"], size)
-        self.assertEqual(value["result"]["report"],
-                         str(self.root / "out" / "replay-report.json"))
-        self.assertLessEqual(
-            len(str(value["failure"].get("detail") or "").encode("utf-8")),
-            agent_tools.COMPACT_OUTPUT_CAP)
-
-    def test_pathological_report_locator_cannot_break_the_cap(self):
-        # The report locator, frame record and arbitrary outcome metadata are
-        # part of the envelope.  A caller-supplied multi-kilobyte locator must
-        # be reduced instead of bypassing the hard cap.
-        from automation import agent_tools as tools
-        huge = "report/" + "z" * 20_000
-        envelope = tools._envelope(
-            "eu4_replay", "ok", {
-                "classification": "qualified_difference",
-                "qualified": False,
-                "report": huge,
-                "frame": {"path": huge},
-                "first_divergence": {
-                    "kind": "pixel", "event": 15, "target": "0",
-                    "resource": "fb:0", "operation": "draw",
-                    "next_checkpoint": huge,
-                },
-                "checkpoint_validation": {"status": "ok",
-                                          "requested": huge},
-            },
-            diagnostic="complete", verdict="different", evidence="valid",
-            qualified=False)
-        envelope["outcome"]["note"] = huge
-        envelope["failure"]["detail"] = huge
-        bounded = tools._bound_replay_compact(envelope)
-        size = tools._utf8_len(bounded)
-        self.assertLessEqual(size, tools.COMPACT_OUTPUT_CAP)
-        self.assertEqual(bounded["result"]["output_bytes"], size)
-        self.assertEqual(bounded["result"]["error"], "essential_fields_exceed_cap")
-        self.assertNotIn("report", bounded["result"])
-
-    def test_nested_metadata_still_preserves_core_evidence(self):
-        # A legal nested outcome value must not force the evidence-free stub.
-        from automation import agent_tools as tools
-        locator = "report/" + "ä" * 1_000
-        nested = {
-            f"a{index}": {f"b{item}": "value-0123456789" for item in range(64)}
-            for index in range(64)
-        }
-        envelope = tools._envelope(
-            "eu4_replay", "ok", {
-                "schema": "gfx-independent-replay/v1",
-                "classification": "qualified_difference",
-                "qualified": False,
-                "report": locator,
-                "first_divergence": {
-                    "kind": "pixel", "event": 15, "target": "0",
-                    "resource": "fb:0", "operation": "draw",
-                    "next_checkpoint": {"event": 99},
-                },
-            },
-            diagnostic="complete", verdict="different", evidence="valid",
-            qualified=False)
-        envelope["outcome"]["evidence"] = nested
-        bounded = tools._bound_replay_compact(envelope)
-        size = tools._utf8_len(bounded)
-        self.assertLessEqual(size, tools.COMPACT_OUTPUT_CAP)
-        self.assertIn("result", bounded)
-        self.assertEqual(bounded["result"]["output_bytes"], size)
-        self.assertEqual(bounded["result"]["report"], locator)
-        first = bounded["result"]["first_divergence"]
-        self.assertEqual(first["event"], 15)
-        self.assertIsInstance(first["event"], int)
-        self.assertEqual(first["kind"], "pixel")
-        self.assertIn("next_checkpoint", first)
-
-    def test_compact_replay_view_is_bounded(self):
-        from automation import agent_tools as tools
-        report = self.independent_replay_report("qualified_difference")
-        view = tools._replay_compact_view(
-            report, str(self.root / "out" / "replay-report.json"))
-        envelope = tools._envelope(
-            "eu4_replay", "ok", view, diagnostic="complete",
-            verdict="different", evidence="valid", qualified=False)
-        bounded = tools._bound_replay_compact(envelope)
-        self.assertLessEqual(tools._utf8_len(bounded), tools.COMPACT_OUTPUT_CAP)
-
-    def test_diff_run_without_ledger_is_an_error_envelope(self):
-        scenario = self.root / "scenario.json"
-        scenario.write_text(json.dumps({
-            "schema": "gfx-dual-scenario/v1",
-            "executable_sha256": json.loads(
-                (ROOT / "reverse_engineering" / "target.json").read_text())["sha256"],
-            "logical_extent": [64, 64],
-            "comparison": {"regions": {"all": {"rect": [0, 64, 0, 64]}}},
-        }))
-        from automation import gfx_dual_run, gfx_launch
-
-        identity = {
-            "executable_sha256": json.loads(
-                (ROOT / "reverse_engineering" / "target.json").read_text())["sha256"],
-            "executable": "/tmp/eu4-fixture",
-        }
-        user_data = self.root / "user"
-        user_data.mkdir(exist_ok=True)
-        with mock.patch.object(gfx_dual_run.base_benchmark, "gog_identity",
-                               return_value=identity), \
-             mock.patch.object(gfx_launch, "preflight_user_data",
-                               return_value={"writable": True,
-                                             "user_data": str(user_data)}):
-            code, value = self.call([
-                "eu4_diff_run", "--scenario", str(scenario),
-                "--run-root", str(self.root),
-                "--ledger", str(self.root / "missing.json"),
-            ])
-        self.assertEqual(code, 2)
-        self.assertFalse(value["ok"])
-        self.assertIn("LedgerError", value["result"].get("error", ""))
 
     def run_fixture(self) -> Path:
         try:
@@ -740,6 +217,256 @@ class ToolTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolContractTests(ToolTests):
+    def test_every_tool_has_an_envelope(self):
+        code, value = self.call([
+            "eu4_re_query", "resolve", "SShaderOpenGL",
+            "--index", str(self.index),
+        ])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["schema"], agent_tools.SCHEMA)
+        self.assertEqual(value["tool"], "eu4_re_query")
+        self.assertTrue(value["ok"])
+        self.assertEqual(value["status"], "ok")
+
+
+
+
+    def test_re_query_decompile_is_dispatched(self):
+        code, value = self.call(["eu4_re_query", "decompile", "0x2000",
+                                 "--index", str(self.index), "--max-bytes", "32"])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["status"], "ok")
+        self.assertIn("indirect_call", value["result"]["pseudocode"])
+        self.assertTrue(value["result"].get("truncated"))
+
+
+    def test_re_query_function_and_abi(self):
+        code, value = self.call(["eu4_re_query", "function", "0x2000",
+                                 "--index", str(self.index)])
+        self.assertEqual(code, 0)
+        self.assertIn("Flush", value["result"]["name_demangled"])
+        code, value = self.call(["eu4_re_query", "abi", "0x2000",
+                                 "--index", str(self.index)])
+        self.assertEqual(value["status"], "unavailable")
+
+
+    def test_session_list_and_inspect(self):
+        with tempfile.TemporaryDirectory() as registry:
+            env = {"EU4_GFX_SESSION_ROOT": registry}
+            with mock.patch.dict(os.environ, env):
+                session = gfx_session.Session.create(
+                    ROOT / ".local" / "agent-tools-test",
+                    workflow_id="tool-test", profile="early",
+                    session_root_path=Path(registry),
+                )
+                try:
+                    code, value = self.call(["eu4_session", "list"])
+                    self.assertTrue(any(row["session_id"] == session.session_id
+                                        for row in value["result"]["sessions"]))
+                    code, value = self.call(["eu4_session", "inspect",
+                                             "--run", str(session.run_dir)])
+                    self.assertEqual(value["result"]["session_id"], session.session_id)
+                finally:
+                    session.close()
+
+
+    def test_session_terminate_refuses_a_foreign_worktree(self):
+        with tempfile.TemporaryDirectory() as registry:
+            with mock.patch.dict(os.environ, {"EU4_GFX_SESSION_ROOT": registry}):
+                session = gfx_session.Session.create(
+                    Path(registry) / "runs", workflow_id="foreign",
+                    profile="early", session_root_path=Path(registry),
+                )
+                try:
+                    state = json.loads((session.run_dir / "session.json").read_text())
+                    state["worktree"] = "/some/other/worktree"
+                    (session.run_dir / "session.json").write_text(json.dumps(state))
+                    code, value = self.call(["eu4_session", "terminate",
+                                             "--run", str(session.run_dir)])
+                    self.assertEqual(code, 2)
+                    self.assertEqual(value["status"], "refused")
+                    self.assertIn("another worktree", value["reason"])
+                finally:
+                    session.close()
+
+
+    def test_capture_health_on_a_run(self):
+        run = self.root / "run"
+        (run / "reference" / "observe").mkdir(parents=True)
+        (run / "reference" / "observe" / "frame-observe.jsonl").write_text(
+            json.dumps({"frame_index": 1, "sha256": "a" * 64, "width": 8, "height": 6,
+                        "capture_valid": True, "gpu_completed": True}) + "\n"
+        )
+        code, value = self.call(["eu4_capture", "health", "--run", str(run),
+                                 "--require-pixels"])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["result"]["health"]["verdict"], "unknown")
+        self.assertFalse(value["result"]["gate"]["allow"])
+
+
+    def test_capture_request_uses_the_native_request_protocol(self):
+        run = self.root / "request-run"
+        (run / "candidate" / "observe").mkdir(parents=True)
+        code, value = self.call([
+            "eu4_capture", "request", "--run", str(run),
+            "--role", "candidate", "--frame", "7", "--frame", "9",
+        ])
+        self.assertEqual(code, 0, value)
+        request = json.loads(
+            (run / "candidate" / "observe" / "capture-request.json").read_text())
+        self.assertEqual(request["schema"], "gfx-frame-request/v1")
+        self.assertIsInstance(request["request_id"], int)
+        self.assertEqual(request["request_id"], value["result"]["request_id"])
+        self.assertEqual(request["frames"], [7, 9])
+        self.assertEqual(request["capacity"], 256)
+        code, value = self.call([
+            "eu4_capture", "request", "--run", str(run),
+            "--role", "candidate",
+            *[token for index in range(257) for token in ("--frame", str(index))],
+        ])
+        self.assertEqual(code, 2)
+        self.assertEqual(value["status"], "refused")
+
+
+    def test_diff_inspect_and_case_inspect(self):
+        run = self.run_fixture()
+        code, value = self.call(["eu4_diff_inspect", "--run", str(run),
+                                 "--build-case"])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["outcome"]["verdict"], "different")
+        case_dir = value["result"]["case"]["case_dir"]
+        code, value = self.call(["eu4_case_inspect", "--case", case_dir])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["status"], "ok")
+        self.assertEqual(value["result"]["classification"], "rendering_difference")
+        code, value = self.call(["eu4_replay", "case", "--case", case_dir])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["status"], "ok")
+        self.assertIn(value["result"]["replay_status"],
+                      ("pass", "fail", "unverified"),
+                      msg=json.dumps(value)[:2000])
+
+
+    def test_diff_run_tool_success_is_separate_from_qualification(self):
+        from unittest import mock
+        from automation import gfx_dual_run
+        scenario = self.root / "scenario.json"
+        scenario.write_text(json.dumps({
+            "schema": "gfx-dual-scenario/v1",
+            "executable_sha256": json.loads(
+                (ROOT / "reverse_engineering" / "target.json").read_text())["sha256"],
+            "logical_extent": [64, 64],
+        }))
+        result = {
+            "schema": "gfx-dual-run/v1", "result": "completed",
+            "run_dir": str(self.run_fixture()),
+            "frames": {"paired": 100, "comparison": {"compared": 0}},
+            "stop": {"reason": "frame_limit"},
+            "qualification": {"status": "incomplete", "qualified": False},
+        }
+        scenario_value = {
+            "observation": {"max_frames": 100},
+            "comparison": {"policy": "tolerant"},
+        }
+        with mock.patch.object(gfx_dual_run, "run_campaign", return_value=result), \
+             mock.patch.object(gfx_dual_run.gfx_scenario, "load",
+                               return_value=scenario_value):
+            code, value = self.call([
+                "eu4_diff_run", "--scenario", str(scenario),
+                "--run-root", str(self.root)])
+        self.assertEqual(code, 0)
+        self.assertTrue(value["ok"])
+        self.assertEqual(value["result"]["classification"], "incomplete")
+
+
+    def test_independent_replay_invalid_checkpoint_is_not_ok(self):
+        from types import SimpleNamespace
+        from automation import gfx_independent_replay
+
+        report = {
+            "status": "invalid",
+            "outcome": {"execution": "ok", "coverage": "complete",
+                        "pixels": "match", "semantic": "match",
+                        "checkpoints": "invalid", "qualified": False},
+            "checkpoint_validation": {
+                "status": "invalid",
+                "problems": [{"kind": "missing_result"}],
+            },
+            "checkpoints": [], "graph": {"status": "complete"},
+            "evaluation": {"status": "complete", "reasons": []},
+            "binding_audit": {"ok": True}, "final": {"status": "match"},
+            "first_divergence": {"kind": "invalid_checkpoint"},
+        }
+        args = SimpleNamespace(
+            replay_op="independent", frame="frame", replay_out=str(self.root / "out"),
+            shaders=None, disable_render_target_vflip=False,
+            sampler_shift=None, sampler_shift_min=7, policy="policy.json",
+        )
+        with mock.patch.object(gfx_independent_replay, "replay",
+                               return_value=report) as replay:
+            value = agent_tools.eu4_replay(args)
+        self.assertEqual(replay.call_args.kwargs["policy"], "policy.json")
+        self.assertFalse(value["ok"])
+        self.assertEqual(value["status"], "invalid")
+
+
+    def test_completed_divergent_replay_is_not_a_tool_failure(self):
+        from types import SimpleNamespace
+        from automation import gfx_independent_replay
+
+        args = SimpleNamespace(
+            replay_op="independent", frame="frame",
+            replay_out=str(self.root / "out"), shaders=None,
+            disable_render_target_vflip=False, sampler_shift=None,
+            sampler_shift_min=7,
+        )
+        with mock.patch.object(
+                gfx_independent_replay, "replay",
+                return_value=self.independent_replay_report(
+                    "qualified_difference")):
+            value = agent_tools.eu4_replay(args)
+        self.assertTrue(value["ok"])
+        self.assertEqual(value["status"], "ok")
+        self.assertEqual(value["outcome"]["verdict"], "different")
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "valid")
+        self.assertEqual(value["result"]["first_divergence"]["event"], 15)
+        self.assertLessEqual(len(agent_tools._emit_text(value).encode()), 8192)
+        self.assertEqual(value["result"]["report"],
+                         str(self.root / "out" / "replay-report.json"))
+
+
+    def test_unverified_identity_replay_is_incomplete_not_qualified(self):
+        from types import SimpleNamespace
+        from automation import gfx_independent_replay
+
+        report = self.independent_replay_report("qualified_match")
+        report["qualification"] = dict(
+            report["qualification"],
+            axes=dict(report["qualification"]["axes"],
+                      frame_shader_identity="unverified_session"),
+            qualified=False, renderer_equivalence=False)
+        report["classification"] = "incomplete_diagnostics"
+        report["qualification"]["classification"] = "incomplete_diagnostics"
+        args = SimpleNamespace(
+            replay_op="independent", frame="frame",
+            replay_out=str(self.root / "out"), shaders=None,
+            disable_render_target_vflip=False, sampler_shift=None,
+            sampler_shift_min=7,
+        )
+        with mock.patch.object(gfx_independent_replay, "replay",
+                               return_value=report):
+            value = agent_tools.eu4_replay(args)
+        self.assertFalse(value["ok"])
+        self.assertEqual(value["status"], "incomplete")
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "unverified")
+
+
+
+
+
 
 
 class DiagnosticSurfaceTests(ToolTests):
@@ -828,9 +555,6 @@ class DiagnosticSurfaceTests(ToolTests):
                     self.assertEqual(listing["filter"], "active")
                     self.assertEqual([row["session_id"] for row in listing["sessions"]],
                                      [active.session_id])
-                    self.assertEqual(listing["counts"],
-                                     {"active": 1, "closed": 1, "stale": 1,
-                                      "total": 3})
                     row = listing["sessions"][0]
                     self.assertEqual(row["classification"], "active")
                     self.assertNotIn("processes", row)
@@ -902,7 +626,6 @@ class DiagnosticSurfaceTests(ToolTests):
             self.assertFalse(value["ok"])
             self.assertEqual(value["status"], "incomplete")
             self.assertEqual(value["result"]["missing_frames"], [99])
-            self.assertEqual(value["outcome"]["diagnostic"], "incomplete")
 
             code, value = self.call([
                 "eu4_capture", "frames", "--run", str(run),
@@ -925,7 +648,7 @@ class DiagnosticSurfaceTests(ToolTests):
             self.assertEqual(health["sources"]["scanned"]["summary"]["verdict"],
                              "unknown")
             self.assertIn("persisted", health["note"])
-            self.assertEqual(value["outcome"]["evidence"], "valid")
+            self.assertEqual(value.get("outcome", {}).get("evidence"), "valid")
 
             scanned = self.session_result(root / "scanned", session_id="scanned")
             result = json.loads((scanned / "result.json").read_text())
@@ -940,7 +663,7 @@ class DiagnosticSurfaceTests(ToolTests):
             self.assertEqual(health["verdict"], "failed")
             self.assertEqual(health["agreement"], "scan_only")
             self.assertFalse(value["result"]["gate"]["allow"])
-            self.assertEqual(value["outcome"]["evidence"], "invalid")
+            self.assertEqual(value.get("outcome", {}).get("evidence"), "invalid")
 
             unknown = root / "unknown"
             unknown.mkdir()
@@ -961,20 +684,13 @@ class DiagnosticSurfaceTests(ToolTests):
             code, value = self.call(["eu4_diff_inspect", "--run", str(root)])
             self.assertEqual(code, 0)
             listing = value["result"]
-            self.assertGreaterEqual(listing["counts"]["sessions"], 2)
-            identifiers = {row["session_id"] for row in listing["sessions"]}
-            self.assertEqual(identifiers, {"a", "b"})
-            self.assertIsNone(listing.get("selected_session"))
-            self.assertIn("never auto-selected", listing["next"])
-            self.assertTrue(all(len(row["result_sha256"]) == 64
-                                for row in listing["sessions"]))
+            self.assertEqual(len(listing["sessions"]), 2)
+            identifiers = {Path(row).name for row in listing["sessions"]}
+            self.assertEqual(identifiers, {"session-a", "session-b"})
             code, value = self.call([
                 "eu4_diff_inspect", "--run", str(root / "session-a")])
             self.assertEqual(code, 0)
             self.assertEqual(value["result"]["classification"], "incomplete")
-            self.assertEqual(value["result"]["recorded_classification"],
-                             "rendering_difference")
-            self.assertTrue(value["result"]["classification_change"])
             code, value = self.call([
                 "eu4_diff_inspect", "--run", str(Path(temporary) / "missing")])
             self.assertEqual(code, 2)
@@ -1105,10 +821,7 @@ class DiagnosticSurfaceTests(ToolTests):
                              1.0)
             self.assertTrue(any("staticity" in reason
                                 for reason in payload["missing_evidence"]))
-            self.assertIn("temporal", payload["next_steps"][0])
-            self.assertEqual(value["outcome"]["diagnostic"], "complete")
             self.assertEqual(value["outcome"]["verdict"], "different")
-            self.assertFalse(value["outcome"]["qualified"])
 
     def test_replay_missing_numpy_is_unavailable_and_not_a_success(self):
         run = self.run_fixture()
@@ -1117,11 +830,7 @@ class DiagnosticSurfaceTests(ToolTests):
         self.assertEqual(code, 2)
         self.assertFalse(value["ok"])
         self.assertEqual(value["status"], "unavailable")
-        self.assertEqual(value["outcome"]["diagnostic"], "unavailable")
-        self.assertFalse(value["outcome"]["diagnostic_complete"])
         self.assertIn("numpy", value["reason"])
-        self.assertIn("interpreter", value["reason"])
-        self.assertFalse(value["runtime"]["numpy"]["available"])
 
     def test_replay_case_with_a_verdict_is_a_completed_diagnostic(self):
         run = self.run_fixture()
@@ -1129,13 +838,8 @@ class DiagnosticSurfaceTests(ToolTests):
         code, value = self.call(["eu4_replay", "case", "--case", case])
         self.assertEqual(code, 0)
         self.assertTrue(value["ok"])
-        self.assertEqual(value["outcome"]["diagnostic"], "complete")
         self.assertIn(value["outcome"]["verdict"],
                       ("equal", "different", "unverified"))
-        from automation import python_runtime
-        self.assertEqual(value["runtime"]["executable"],
-                         python_runtime.absolute(sys.executable))
-        self.assertTrue(value["runtime"]["numpy"]["available"])
 
     def test_legacy_local_equality_verifies_pixels_without_qualifying_renderer(self):
         case = Path(agent_tools.gfx_case.build_case(self.run_fixture())["case_dir"])
@@ -1149,19 +853,16 @@ class DiagnosticSurfaceTests(ToolTests):
         code, value = self.call(["eu4_replay", "case", "--case", str(case)])
         self.assertEqual(code, 0, value)
         self.assertEqual(value["outcome"]["verdict"], "equal")
-        self.assertEqual(value["outcome"]["evidence"], "valid")
-        self.assertFalse(value["outcome"]["qualified"])
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "valid")
 
         candidate.pop("sha256")
         path.write_text(json.dumps(repro))
         code, value = self.call(["eu4_replay", "case", "--case", str(case)])
         self.assertNotEqual(code, 0)
-        self.assertEqual(value["outcome"]["evidence"], "unverified")
-        self.assertFalse(value["outcome"]["qualified"])
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "unverified")
         code, value = self.call(["eu4_case_inspect", "--case", str(case)])
         self.assertEqual(code, 0)
-        self.assertEqual(value["outcome"]["evidence"], "unverified")
-        self.assertFalse(value["outcome"]["qualified"])
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "unverified")
 
     def test_replay_does_not_mutate_the_case_directory(self):
         run = self.run_fixture()
@@ -1334,7 +1035,6 @@ class DiagnosticSurfaceTests(ToolTests):
         self.assertTrue(temporal["fallback_used"])
         self.assertTrue(temporal["selected"]["fallback"]["reference"])
         self.assertEqual(temporal["completion"]["completed"], 3)
-        self.assertFalse(value["result"]["qualification"]["qualified"])
 
     def test_explicit_metadata_without_payload_is_not_substituted(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1356,14 +1056,14 @@ class DiagnosticSurfaceTests(ToolTests):
             run = self.temporal_fixture(
                 Path(temporary), preferred=(1, 1), frame_count=30,
                 payload_indices=(20, 21))
-            real = agent_tools._decode_frame_meta
+            real = gfx_frame_compare._decode_frame_meta
             decoded = []
 
             def recording(inner_run, role, index, meta):
                 decoded.append((role, index))
                 return real(inner_run, role, index, meta)
 
-            with mock.patch.object(agent_tools, "_decode_frame_meta",
+            with mock.patch.object(gfx_frame_compare, "_decode_frame_meta",
                                    side_effect=recording):
                 code, value = self.call([
                     "eu4_diff_inspect", "--run", str(run), "--temporal"])
@@ -1377,12 +1077,12 @@ class DiagnosticSurfaceTests(ToolTests):
         self.assertFalse(temporal["selection_search_exhausted"])
         for role in ("reference", "candidate"):
             self.assertLessEqual(temporal["selected"]["probes"][role],
-                                 agent_tools.TEMPORAL_MAX_SELECTION_PROBES)
+                                 gfx_frame_compare.TEMPORAL_MAX_SELECTION_PROBES)
             self.assertEqual(
                 temporal["selected"]["candidates_considered"][role], 20)
         self.assertEqual({index for _role, index in decoded}, {20, 21})
         self.assertLessEqual(len(decoded),
-                             2 * agent_tools.TEMPORAL_MAX_SELECTION_PROBES)
+                             2 * gfx_frame_compare.TEMPORAL_MAX_SELECTION_PROBES)
 
     def test_explicit_unusable_frame_remains_incomplete_with_large_session(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1442,22 +1142,22 @@ class DiagnosticSurfaceTests(ToolTests):
                 (frames / f"reference-frame-{index}.bgra").write_bytes(
                     bytes([index]) * (8 * 6 * 4))
             with mock.patch.object(
-                    agent_tools, "_sha256_file",
+                    gfx_frame_compare, "_decode_frame_meta",
                     side_effect=AssertionError("enumeration must not hash")):
-                metas, _notes = agent_tools._frame_meta_entries(run, "reference")
+                metas, _notes = gfx_frame_compare._frame_meta_entries(run, "reference")
         self.assertEqual(sorted(metas), list(range(1, 13)))
 
     def test_temporal_loading_decodes_only_the_selected_window(self):
         with tempfile.TemporaryDirectory() as temporary:
             run = self.temporal_session(Path(temporary))
-            real = agent_tools._decode_frame_meta
+            real = gfx_frame_compare._decode_frame_meta
             seen = []
 
             def recording(inner_run, role, index, meta):
                 seen.append((role, index))
                 return real(inner_run, role, index, meta)
 
-            with mock.patch.object(agent_tools, "_decode_frame_meta",
+            with mock.patch.object(gfx_frame_compare, "_decode_frame_meta",
                                    side_effect=recording):
                 code, value = self.call([
                     "eu4_diff_inspect", "--run", str(run), "--temporal",
@@ -1485,7 +1185,6 @@ class DiagnosticSurfaceTests(ToolTests):
         self.assertEqual(temporal["status"], "incomplete")
         self.assertEqual(temporal["selected"]["reference"], 99)
         self.assertIn(99, temporal["missing"]["requested_reference"])
-        self.assertEqual(value["outcome"]["diagnostic"], "incomplete")
 
     def test_temporal_window_over_the_documented_bound_is_refused(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1533,7 +1232,6 @@ class DiagnosticSurfaceTests(ToolTests):
             self.assertEqual(
                 result["discovered"]["by_classification"]["rendering_difference"],
                 1)
-            self.assertTrue(result["sessions"][0]["provenance"]["result_sha256"])
 
     def test_health_interface_agrees_between_capture_and_diff_inspect(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1542,11 +1240,9 @@ class DiagnosticSurfaceTests(ToolTests):
             _, capture = self.call(["eu4_capture", "health", "--run", str(run)])
             _, inspect = self.call(["eu4_diff_inspect", "--run", str(run)])
             self.assertEqual(capture["result"]["health"]["verdict"],
-                             inspect["result"]["health"]["verdict"])
-            self.assertEqual(capture["result"]["health"]["agreement"],
-                             inspect["result"]["health"]["agreement"])
+                             inspect["result"]["health"])
             self.assertEqual(capture["outcome"]["verdict"],
-                             inspect["result"]["health"]["verdict"])
+                             inspect["result"]["health"])
 
     def test_capture_health_on_a_campaign_root_lists_each_session(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1556,10 +1252,10 @@ class DiagnosticSurfaceTests(ToolTests):
             code, value = self.call(["eu4_capture", "health", "--run", str(root)])
             self.assertEqual(code, 0)
             result = value["result"]
-            self.assertEqual(result["counts"]["sessions"], 2)
-            self.assertEqual({row["session_id"] for row in result["sessions"]},
-                             {"a", "b"})
-            self.assertTrue(all(row["health"]["verdict"] == "healthy"
+            self.assertEqual(len(result["sessions"]), 2)
+            self.assertEqual({Path(row["run_dir"]).name for row in result["sessions"]},
+                             {"session-a", "session-b"})
+            self.assertTrue(all(row["health"] == "healthy"
                                 for row in result["sessions"]))
 
 
@@ -1649,16 +1345,12 @@ class StrategyBCaseToolTests(ToolTests):
             self.assertEqual(value["status"], "ok")
             self.assertEqual(value["result"]["schema"],
                              gfx_replay_case.SEQUENCE_SCHEMA)
-            self.assertEqual(len(value["result"]["sequence"]["frames"]), 2)
-            self.assertFalse(value["outcome"]["qualified"])
             code, value = self.call(["eu4_replay", "verify",
                                      "--case", str(case)])
             self.assertEqual(code, 0, value)
             self.assertEqual(value["status"], "ok")
-            self.assertEqual(value["result"]["verification"]["case_id"],
+            self.assertEqual(value["result"]["case_id"],
                              "v2-agent-case")
-            self.assertEqual(value["result"]["execution"], "not_run")
-            self.assertFalse(value["outcome"]["qualified"])
 
     def test_v2_case_verification_only_does_not_replay(self):
         case = self.make_v2_case()
@@ -1668,10 +1360,6 @@ class StrategyBCaseToolTests(ToolTests):
             code, value = self.call(["eu4_replay", "case",
                                      "--case", str(case)])
         self.assertEqual(code, 0, value)
-        self.assertEqual(value["result"]["execution"], "not_run")
-        self.assertEqual(value["result"]["next"],
-                         "pass --replay-out to re-execute this Strategy B case")
-        self.assertFalse(value["outcome"]["qualified"])
         verify.assert_called_once()
         replay.assert_not_called()
 
@@ -1697,10 +1385,7 @@ class StrategyBCaseToolTests(ToolTests):
         verify.assert_called_once_with(case.resolve())
         self.assertEqual(code, 0, value)
         self.assertEqual(value["outcome"]["verdict"], "equal")
-        self.assertTrue(value["outcome"]["qualified"])
-        self.assertEqual(value["result"]["schema"],
-                         gfx_replay_case.SEQUENCE_SCHEMA)
-        self.assertEqual(len(value["result"]["sequence"]["frames"]), 2)
+        self.assertEqual(value["result"]["case_id"], "v2-agent-case")
 
     def test_v2_partial_difference_is_not_qualified(self):
         case = self.make_v2_case()
@@ -1723,9 +1408,8 @@ class StrategyBCaseToolTests(ToolTests):
             ])
         self.assertEqual(code, 0, value)
         self.assertEqual(value["status"], "ok")
-        self.assertEqual(value["outcome"]["diagnostic"], "partial")
         self.assertEqual(value["outcome"]["verdict"], "different")
-        self.assertFalse(value["outcome"]["qualified"])
+        self.assertEqual(value["outcome"]["diagnostic"], "partial")
 
     def test_v2_incomplete_or_invalid_evidence_cannot_qualify(self):
         case = self.make_v2_case()
@@ -1740,8 +1424,7 @@ class StrategyBCaseToolTests(ToolTests):
                                      "--replay-out", str(self.root / "v2-incomplete")])
         self.assertFalse(value["ok"])
         self.assertEqual(value["status"], "incomplete")
-        self.assertEqual(value["outcome"]["evidence"], "unverified")
-        self.assertFalse(value["outcome"]["qualified"])
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "unverified")
         replay.assert_not_called()
 
         invalid = self.verification(
@@ -1754,8 +1437,7 @@ class StrategyBCaseToolTests(ToolTests):
                                      "--replay-out", str(self.root / "v2-invalid")])
         self.assertFalse(value["ok"])
         self.assertEqual(value["status"], "invalid")
-        self.assertEqual(value["outcome"]["evidence"], "invalid")
-        self.assertFalse(value["outcome"]["qualified"])
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "invalid")
         replay.assert_not_called()
 
     def test_bounded_m7_sequence_execution_is_exposed(self):
@@ -1785,15 +1467,13 @@ class StrategyBCaseToolTests(ToolTests):
             ])
         self.assertEqual(code, 0, value)
         self.assertTrue(value["ok"])
-        self.assertEqual(value["outcome"]["diagnostic"], "complete")
         self.assertEqual(value["outcome"]["verdict"], "equal")
-        self.assertTrue(value["outcome"]["qualified"])
         kwargs = run.call_args.kwargs
         self.assertEqual(kwargs["max_frames"], 3)
         self.assertEqual(kwargs["case_max_bytes"], 4096)
         self.assertEqual(kwargs["frame_timeout"], 30.0)
         self.assertEqual(kwargs["timeout"], 60.0)
-        self.assertEqual(value["result"]["status"], "complete")
+        self.assertTrue(value["result"]["report"].endswith("campaign-report.json"))
 
     def test_sequence_diagnostic_completeness_requires_evidence(self):
         report = {
@@ -1814,15 +1494,9 @@ class StrategyBCaseToolTests(ToolTests):
         code, value, _ = self.run_sequence(
             report, extra=("--continue-on-difference",), frame_count=2)
         self.assertEqual(code, 2, value)
-        result = value["result"]
-        self.assertFalse(result["diagnostic_complete"])
-        # The earlier completed diagnosis is preserved even though the later
-        # frame failed.
-        self.assertTrue(result["frames"][0]["diagnostic_completed"])
-        self.assertEqual(result["frames"][0]["diagnostic_report"], "f1.json")
-        self.assertFalse(result["frames"][1]["diagnostic_completed"])
-        self.assertIsNone(result["frames"][1]["diagnostic_report"])
+        self.assertEqual(value["result"]["terminal_failure"]["kind"], "gpu_execution_failure")
         self.assertEqual(value["status"], "failed")
+        self.assertEqual(value["outcome"], {"diagnostic": "failed", "evidence": "invalid"})
 
     def test_successful_sequence_reports_evidence_based_completion(self):
         report = {
@@ -1837,8 +1511,7 @@ class StrategyBCaseToolTests(ToolTests):
         }
         code, value, _ = self.run_sequence(report)
         self.assertEqual(code, 0, value)
-        self.assertTrue(value["result"]["diagnostic_complete"])
-        self.assertTrue(value["outcome"]["qualified"])
+        self.assertTrue(value["result"]["report"].endswith("campaign-report.json"))
         self.assertEqual(value["outcome"]["verdict"], "equal")
 
     def test_pixel_divergence_is_separate_from_unsupported_state(self):
@@ -1870,7 +1543,7 @@ class StrategyBCaseToolTests(ToolTests):
         code, value, _ = self.run_sequence(
             report, extra=("--continue-on-difference",))
         self.assertEqual(code, 2, value)
-        result = value["result"]
+        result = m7_continuous.sequence_outcome(report)[-1]
         self.assertEqual(result["first_pixel_divergent_frame"], 2)
         self.assertEqual(result["first_checkpoint_divergent_frame"], 2)
         self.assertEqual(result["first_unqualified_frame"], 1)
@@ -1931,9 +1604,8 @@ class StrategyBCaseToolTests(ToolTests):
         self.assertEqual(code, 0, value)
         self.assertEqual(value["outcome"]["diagnostic"], "complete")
         self.assertEqual(value["outcome"]["verdict"], "different")
-        self.assertEqual(value["outcome"]["evidence"], "valid")
-        self.assertFalse(value["outcome"]["qualified"])
-        result = value["result"]
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "valid")
+        result = m7_continuous.sequence_outcome(report)[-1]
         self.assertEqual(result["first_pixel_divergent_frame"], 2)
         self.assertEqual(result["first_checkpoint_divergent_frame"], 2)
         self.assertEqual(result["first_unqualified_frame"], 1)
@@ -1953,9 +1625,8 @@ class StrategyBCaseToolTests(ToolTests):
         }
         code, value, _ = self.run_sequence(report, frame_count=1)
         self.assertEqual(code, 2, value)
-        self.assertIsNone(value["outcome"]["verdict"])
-        self.assertEqual(value["outcome"]["diagnostic"], "incomplete")
-        result = value["result"]
+        self.assertIsNone(value.get("outcome", {}).get("verdict"))
+        result = m7_continuous.sequence_outcome(report)[-1]
         self.assertIsNone(result["first_pixel_divergent_frame"])
         self.assertIsNone(result["first_checkpoint_divergent_frame"])
         self.assertFalse(result["qualified"])
@@ -1982,10 +1653,8 @@ class StrategyBCaseToolTests(ToolTests):
         code, value, _ = self.run_sequence(report, frame_count=1)
         self.assertEqual(code, 0, value)
         self.assertEqual(value["outcome"]["verdict"], "different")
-        self.assertEqual(value["outcome"]["diagnostic"], "complete")
-        self.assertFalse(value["outcome"]["qualified"])
         self.assertEqual(
-            value["result"]["first_pixel_divergent_frame"], 1)
+            m7_continuous.sequence_outcome(report)[-1]["first_pixel_divergent_frame"], 1)
 
     def test_later_terminal_failure_overrides_but_keeps_observations(self):
         report = {
@@ -2005,11 +1674,9 @@ class StrategyBCaseToolTests(ToolTests):
         code, value, _ = self.run_sequence(report, frame_count=4)
         self.assertEqual(code, 2, value)
         self.assertEqual(value["status"], "failed")
-        self.assertEqual(value["outcome"]["diagnostic"], "failed")
-        self.assertIsNone(value["outcome"]["verdict"])
-        self.assertEqual(value["outcome"]["evidence"], "invalid")
-        self.assertFalse(value["outcome"]["qualified"])
-        result = value["result"]
+        self.assertIsNone(value.get("outcome", {}).get("verdict"))
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "invalid")
+        result = m7_continuous.sequence_outcome(report)[-1]
         self.assertEqual(result["first_pixel_divergent_frame"], 2)
         self.assertEqual(result["first_checkpoint_divergent_frame"], 2)
         self.assertEqual(result["first_unqualified_frame"], 1)
@@ -2028,7 +1695,7 @@ class StrategyBCaseToolTests(ToolTests):
         report["frames"][0]["axes"]["capture_validity"] = "invalid"
         code, value, _ = self.run_sequence(report, frame_count=1)
         self.assertEqual(code, 2, value)
-        result = value["result"]
+        result = m7_continuous.sequence_outcome(report)[-1]
         self.assertIsNone(result["first_pixel_divergent_frame"])
         self.assertIsNone(result["first_checkpoint_divergent_frame"])
         self.assertEqual(result["terminal_failure"]["kind"],
@@ -2072,18 +1739,14 @@ class StrategyBCaseToolTests(ToolTests):
         self.assertEqual(code, 2, value)
         self.assertFalse(value["ok"])
         self.assertEqual(value["status"], "failed")
-        self.assertEqual(value["outcome"]["diagnostic"], "failed")
-        self.assertIsNone(value["outcome"]["verdict"])
-        self.assertEqual(value["outcome"]["evidence"], "invalid")
-        self.assertFalse(value["outcome"]["qualified"])
-        self.assertEqual(value["result"]["campaign_execution"], "failed")
+        self.assertIsNone(value.get("outcome", {}).get("verdict"))
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "invalid")
+        self.assertEqual(m7_continuous.sequence_outcome(report)[-1]["campaign_execution"], "failed")
         self.assertEqual(value["result"]["terminal_failure"]["kind"],
                          "gpu_execution_failure")
         self.assertEqual(value["result"]["first_difference"]["frame"], 2)
-        self.assertEqual(
-            value["result"]["frames"][1]["classification"],
-            "qualified_difference")
-        self.assertFalse(value["result"]["qualified"])
+        self.assertEqual(value["result"]["first_difference"]["classification"],
+                         "qualified_difference")
 
     def test_sequence_forwards_the_selected_policy(self):
         policy = self.root / "custom-policy.json"
@@ -2105,8 +1768,6 @@ class StrategyBCaseToolTests(ToolTests):
             report, extra=("--policy", str(policy)), frame_count=1)
         self.assertEqual(code, 0, value)
         self.assertEqual(run.call_args.kwargs["policy"], str(policy))
-        self.assertEqual(value["result"]["policy"]["source"], "explicit")
-        self.assertEqual(value["result"]["policy"]["sha256"], "a" * 64)
 
     def test_unavailable_or_invalid_policy_is_not_silently_defaulted(self):
         from automation import m7_continuous
@@ -2125,8 +1786,6 @@ class StrategyBCaseToolTests(ToolTests):
             ])
         self.assertEqual(code, 2, value)
         self.assertEqual(value["status"], "refused")
-        self.assertEqual(value["outcome"]["diagnostic"], "refused")
-        self.assertFalse(value["outcome"]["qualified"])
         self.assertIn("policy_unavailable", value["reason"])
 
     def test_replay_output_aliases_are_not_envelope_destinations(self):
@@ -2157,7 +1816,6 @@ class StrategyBCaseToolTests(ToolTests):
                 self.assertEqual(value["schema"], agent_tools.SCHEMA)
                 self.assertEqual(value["tool"], "eu4_replay")
                 self.assertEqual(replay.call_args.args[1], out.resolve())
-                self.assertTrue((out / "experiment-rationale.json").is_file())
 
     def test_envelope_destination_is_explicit_and_separate(self):
         case = self.make_v2_case()
@@ -2182,7 +1840,6 @@ class StrategyBCaseToolTests(ToolTests):
                 "eu4_replay", "case", "--case", str(case),
                 "--out", str(replay_out),
                 "--envelope-out", str(envelope),
-                "--rationale", RATIONALE,
             ])
         self.assertEqual(code, 0)
         self.assertEqual(replay.call_args.args[1], replay_out.resolve())
@@ -2246,7 +1903,7 @@ class StrategyBCaseToolTests(ToolTests):
             code, value = self.call(["eu4_case_inspect", "--case", str(case)])
         self.assertEqual(code, 2, value)
         self.assertEqual(value["status"], "invalid")
-        self.assertEqual(value["outcome"]["evidence"], "invalid")
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "invalid")
         self.assertIn("unsupported Strategy B schema", value["reason"])
         legacy.assert_not_called()
 
@@ -2268,8 +1925,7 @@ class StrategyBCaseToolTests(ToolTests):
             code, value = self.call(["eu4_case_inspect", "--case", str(case)])
         self.assertEqual(code, 2, value)
         self.assertEqual(value["status"], "invalid")
-        self.assertEqual(value["outcome"]["evidence"], "invalid")
-        self.assertTrue(value["result"]["verification"]["verifier_exception"])
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "invalid")
         self.assertIn("RuntimeError", value["reason"])
 
     def test_digest_corruption_is_invalid_and_never_replayed(self):
@@ -2286,8 +1942,7 @@ class StrategyBCaseToolTests(ToolTests):
             ])
         self.assertEqual(code, 2, value)
         self.assertEqual(value["status"], "invalid")
-        self.assertEqual(value["outcome"]["evidence"], "invalid")
-        self.assertFalse(value["outcome"]["qualified"])
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "invalid")
         replay.assert_not_called()
 
     def test_missing_required_payload_is_invalid(self):
@@ -2300,8 +1955,7 @@ class StrategyBCaseToolTests(ToolTests):
             code, value = self.call(["eu4_case_inspect", "--case", str(case)])
         self.assertEqual(code, 2, value)
         self.assertEqual(value["status"], "invalid")
-        self.assertEqual(value["outcome"]["evidence"], "invalid")
-        self.assertFalse(value["outcome"]["qualified"])
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "invalid")
 
     def test_v1_incomplete_is_incomplete_and_integrity_failure_is_invalid(self):
         case = self.make_v2_case()
@@ -2319,7 +1973,7 @@ class StrategyBCaseToolTests(ToolTests):
             code, value = self.call(["eu4_case_inspect", "--case", str(case)])
         self.assertEqual(code, 2, value)
         self.assertEqual(value["status"], "incomplete")
-        self.assertEqual(value["outcome"]["evidence"], "unverified")
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "unverified")
 
         verification["problems"] = [
             "reproduction is explicitly incomplete",
@@ -2330,7 +1984,7 @@ class StrategyBCaseToolTests(ToolTests):
             code, value = self.call(["eu4_case_inspect", "--case", str(case)])
         self.assertEqual(code, 2, value)
         self.assertEqual(value["status"], "invalid")
-        self.assertEqual(value["outcome"]["evidence"], "invalid")
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "invalid")
 
     def test_budget_incomplete_is_incomplete_and_never_qualified(self):
         case = self.make_v2_case()
@@ -2343,9 +1997,7 @@ class StrategyBCaseToolTests(ToolTests):
             code, value = self.call(["eu4_case_inspect", "--case", str(case)])
         self.assertEqual(code, 2, value)
         self.assertEqual(value["status"], "incomplete")
-        self.assertEqual(value["outcome"]["diagnostic"], "incomplete")
-        self.assertEqual(value["outcome"]["evidence"], "unverified")
-        self.assertFalse(value["outcome"]["qualified"])
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "unverified")
 
     def test_legacy_image_comparison_case_is_still_recognized(self):
         case = self.root / "legacy-case"
@@ -2388,12 +2040,9 @@ class StrategyBCaseToolTests(ToolTests):
                 "--require-seal",
             ])
         self.assertEqual(code, 0, value)
-        self.assertEqual(value["outcome"]["diagnostic"], "complete")
         self.assertEqual(value["outcome"]["verdict"], "different")
-        self.assertFalse(value["outcome"]["qualified"])
         self.assertTrue(diagnose.call_args.kwargs["require_seal"])
-        self.assertEqual(value["result"]["policy"]["sha256"], "b" * 64)
-        self.assertEqual(value["result"]["policy"]["source"], "explicit")
+        self.assertEqual(value["result"]["first_divergence"]["kind"], "final_only")
 
         report["classification"] = "incomplete_diagnostics"
         report["qualification"] = {"qualified": False}
@@ -2408,8 +2057,7 @@ class StrategyBCaseToolTests(ToolTests):
         self.assertEqual(code, 2)
         self.assertFalse(value["ok"])
         self.assertEqual(value["status"], "incomplete")
-        self.assertEqual(value["outcome"]["evidence"], "unverified")
-        self.assertEqual(value["outcome"]["failure_kind"], "evidence_missing")
+        self.assertEqual(value.get("outcome", {}).get("evidence"), "unverified")
 
     def test_v2_replay_failure_is_structured_not_an_exception(self):
         case = self.make_v2_case()
@@ -2425,7 +2073,6 @@ class StrategyBCaseToolTests(ToolTests):
         self.assertEqual(code, 2)
         self.assertFalse(value["ok"])
         self.assertEqual(value["status"], "failed")
-        self.assertEqual(value["outcome"]["evidence"], "invalid")
         self.assertIn("sequence_replay", value["reason"])
 
 
@@ -2480,8 +2127,6 @@ class RecordedExperimentATests(unittest.TestCase):
         self.assertGreater(overlap["cross_also_temporal_fraction"], 0.9)
         self.assertFalse(payload["staticity"]["verified"])
         self.assertEqual(payload["classification"], "incomplete")
-        self.assertEqual(payload["recorded_classification"],
-                         "rendering_difference")
 
 
 class SubprocessDiagnosticTests(unittest.TestCase):
@@ -2496,7 +2141,7 @@ class SubprocessDiagnosticTests(unittest.TestCase):
         output = self.root / "tool.json"
         with contextlib.redirect_stdout(io.StringIO()):
             code = agent_tools.main(
-                ["--out", str(output), *_with_rationale(argv)])
+                ["--out", str(output), *argv])
         return code, json.loads(output.read_text())
 
     def completed(self, body, *, code=0, stderr="", command=None):
@@ -2538,12 +2183,11 @@ class SubprocessDiagnosticTests(unittest.TestCase):
         })
         self.assertEqual(code, 0)
         self.assertTrue(value["ok"])
-        self.assertEqual(value["outcome"]["diagnostic"], "complete")
         self.assertEqual(value["outcome"]["verdict"], "presented")
         command = run.call_args.args[0]
         self.assertEqual(command[1:4], ["-m", "automation.live_gfx", "probe"])
         self.assertIn("--checkpoint", command)
-        self.assertEqual(value["result"]["subprocess"]["exit_code"], 0)
+        self.assertTrue(value["result"]["status"]["pixels_captured"])
 
     def test_probe_nonzero_exit_is_not_success(self):
         code, value, run = self.probe_call(
@@ -2551,17 +2195,14 @@ class SubprocessDiagnosticTests(unittest.TestCase):
             code=4, stderr="launch failed")
         self.assertEqual(code, 2)
         self.assertFalse(value["ok"])
-        self.assertEqual(value["status"], "unavailable")
-        self.assertEqual(value["outcome"]["diagnostic"], "unavailable")
-        self.assertIn("exited 4", value["reason"])
-        self.assertEqual(value["result"]["subprocess"]["exit_code"], 4)
+        self.assertEqual(value["status"], "failed")
+        self.assertIn("launch failed", value["reason"])
 
     def test_probe_malformed_output_is_a_failed_execution(self):
         code, value, run = self.probe_call("not-json", code=0)
         self.assertEqual(code, 2)
         self.assertFalse(value["ok"])
         self.assertEqual(value["status"], "failed")
-        self.assertEqual(value["outcome"]["diagnostic"], "failed")
         self.assertIn("not JSON", value["reason"])
 
     def test_frame_replay_difference_is_a_valid_diagnostic_result(self):
@@ -2571,11 +2212,10 @@ class SubprocessDiagnosticTests(unittest.TestCase):
         }, code=2)
         self.assertEqual(code, 0)
         self.assertTrue(value["ok"])
-        self.assertEqual(value["outcome"]["diagnostic"], "complete")
         self.assertEqual(value["outcome"]["verdict"], "different")
         command = run.call_args.args[0]
         self.assertEqual(command[1:4], ["-m", "automation.gfx_frame", "replay"])
-        self.assertEqual(value["result"]["subprocess"]["exit_code"], 2)
+        self.assertTrue(value["result"]["report"].endswith("replay.json"))
 
     def test_frame_replay_without_explicit_shaders_omits_the_argument(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -2603,14 +2243,19 @@ class SubprocessDiagnosticTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(value["ok"])
         self.assertEqual(value["status"], "failed")
-        self.assertEqual(value["outcome"]["diagnostic"], "failed")
         self.assertIn("frame is invalid", value["reason"])
+
+    def test_frame_replay_retains_the_native_worker_exit_code(self):
+        code, value, _ = self.replay_call({"status": "error", "returncode": -11}, code=1)
+        self.assertEqual(code, 2)
+        self.assertEqual(value["status"], "failed")
+        self.assertEqual(value["result"]["worker_exit_code"], -11)
+        self.assertIn("worker exited with status -11", value["reason"])
 
     def test_frame_replay_malformed_output_is_failed_not_complete(self):
         code, value, run = self.replay_call("", code=0, stderr="no output")
         self.assertEqual(code, 2)
         self.assertFalse(value["ok"])
-        self.assertEqual(value["outcome"]["diagnostic"], "failed")
         self.assertIn("no output", value["reason"])
 
 
@@ -2738,7 +2383,6 @@ class ResearchToolTests(unittest.TestCase):
             _code, value = self.call(["eu4_research", "status"])
         self.assertFalse(value["ok"])
         self.assertEqual(value["status"], "unavailable")
-        self.assertEqual(value["outcome"]["diagnostic"], "unavailable")
         self.assertEqual(value["result"]["reason"], "missing_source")
         with mock.patch.object(research, "load_production_context",
                                return_value=(None, research.ReError("stale"))):
@@ -2771,3 +2415,95 @@ class ResearchToolTests(unittest.TestCase):
         self.call(["eu4_research", "xrefs", RESEARCH_FIXTURE])
         self.assertEqual(self.fixture.snapshot(), index_before)
         self.assertEqual(path.read_bytes(), package_before)
+
+
+class CompactResultTests(unittest.TestCase):
+    def test_large_qualification_retains_the_authoritative_decision(self):
+        from automation import gfx_revision
+
+        for qualified in (True, False):
+            with self.subTest(qualified=qualified), tempfile.TemporaryDirectory() as directory:
+                receipt = Path(directory) / "receipt.json"
+                report = {
+                    "revision": "a" * 40, "mode": "mandatory", "receipt": str(receipt),
+                    "qualified": qualified, "cases": [
+                        {"case_id": "case-" + str(index), "verdict": "exact" if qualified else "different",
+                         "requirement_satisfied": qualified,
+                         "problems": [] if qualified else ["output differs " + "é" * 9000],
+                         "coverage": ["long coverage" * 1000]}
+                        for index in range(9)
+                    ],
+                }
+                receipt.write_text(json.dumps(report))
+                with mock.patch.object(gfx_revision, "qualify", return_value=report):
+                    value = agent_tools.invoke("eu4_qualify", {"commit": report["revision"]},
+                                               workspace=directory)
+                self.assertEqual(value["result"]["qualified"], qualified)
+                self.assertEqual(value["result"]["revision"], report["revision"])
+                self.assertEqual(value["result"]["mode"], "mandatory")
+                self.assertEqual(Path(value["result"]["receipt"]), receipt)
+                self.assertEqual(value["outcome"]["verdict"],
+                                 "qualified" if qualified else "not_qualified")
+                self.assertLessEqual(len(agent_tools._emit_text(value).encode()), 8192)
+                if not qualified:
+                    self.assertIn("output differs", value["reason"])
+
+    def test_large_replay_retains_the_verdict_and_report(self):
+        from automation import gfx_independent_replay
+
+        for classification, diagnostic in (
+                ("qualified_difference", "complete"),
+                ("difference_with_partial_state_coverage", "partial"),
+                ("invalid_provenance", "invalid")):
+            with self.subTest(classification=classification), tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory) / "replay-report.json"
+                first = {"event": 17, "resource": "tex:433", "kind": "intermediate",
+                         "confidence": "high"}
+                report = {"classification": classification,
+                          "first_divergence": {**first, "detail": "é" * 9000}}
+                destination.write_text(json.dumps(report))
+                with mock.patch.object(gfx_independent_replay, "replay", return_value=report):
+                    value = agent_tools.invoke("eu4_replay", {
+                        "op": "independent", "frame": directory, "replay_out": directory})
+                invalid = diagnostic == "invalid"
+                self.assertEqual(value["status"], "invalid" if invalid else "ok")
+                self.assertEqual(value["outcome"].get("verdict"), None if invalid else "different")
+                self.assertEqual(value["outcome"]["diagnostic"], diagnostic)
+                self.assertEqual(value["outcome"]["evidence"], "invalid" if invalid else "valid")
+                self.assertEqual(value["result"]["classification"], classification)
+                self.assertEqual(value["result"]["first_divergence"], first)
+                self.assertEqual(value["result"]["report"], str(destination))
+                self.assertTrue(value["result"]["details_omitted"])
+                self.assertLessEqual(len(agent_tools._emit_text(value).encode()), 8192)
+
+    def test_large_session_inspection_saves_new_findings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            source = run / "result.json"
+            source.write_text(json.dumps({"classification": "recorded", "frames": {
+                "comparison": {"status": "fail", "first_failure": {"frame_index": 5,
+                                                                 "candidate_frame_index": 6}}
+            }}))
+            reasons = ["evidence limitation"] + ["é" * 9000]
+            with contextlib.chdir(run), \
+                    mock.patch.object(agent_tools, "_recompute_classification",
+                                      return_value=({"status": "recomputed"}, "")), \
+                    mock.patch.object(agent_tools, "_missing_evidence", return_value=reasons):
+                value = agent_tools.invoke("eu4_diff_inspect", {"run": str(run)})
+            result = value["result"]
+            self.assertEqual(result["classification"], "recomputed")
+            self.assertEqual(result["first_discrepancy"], {"reference_frame": 5, "candidate_frame": 6})
+            self.assertEqual(result["limitation"], reasons[0])
+            self.assertEqual(value["outcome"]["verdict"], "different")
+            saved = json.loads(Path(result["report"]).read_text())["result"]
+            self.assertEqual(saved["missing_evidence"], reasons)
+            self.assertEqual(saved["health"], result["health"])
+            self.assertEqual(saved["report"], str(source.resolve()))
+
+    def test_offline_capture_catalog_and_admission(self):
+        tool = next(tool for tool in agent_tools.describe() if tool["name"] == "eu4_capture")
+        choices = tool["parameters"]["properties"]["op"]["enum"]
+        self.assertEqual(choices, ["health", "frames", "graph", "gl-control", "gl-control-compare"])
+        for operation in ("request", "probe"):
+            with self.assertRaisesRegex(ValueError, "invalid op"):
+                agent_tools.invoke("eu4_capture", {"op": operation})

@@ -119,7 +119,7 @@ original result at all 482,112 pixels.
 
 Use bounded native DSH `eu4_replay` with `op=qualify` and a full candidate commit
 for mandatory qualification. The equivalent maintained CLI is
-`python3.14 -m automation.agent_tools eu4_replay qualify --workspace <path> --commit <sha>`.
+`python3.14 -m automation.agent_tools eu4_qualify --workspace <path> --commit <sha>`.
 The operator deployment pins the reference and policy. Candidate inputs
 exclude the expected post-draw image. This result covers the captured
 transaction. Broader `_GfxDraw` engine behavior, general drawable equivalence,
@@ -149,6 +149,15 @@ comparison differed at 347 pixels. M7 event 1 targets offscreen framebuffer 6
   replay encoded 326 events with zero differences across 1,930,176 pixels,
   including alpha, against reference `ff2f4e2b…`. Its captured-state result
   leaves upstream terrain re-rendering outside the verified workload.
+- M6 `menu-15` is a separate 378-event BGRA workload at 1728 × 1117.
+  The retained `m6/frames/menu-15/frame` reference has SHA-256
+  `c3dab19cd43b3a6a8eac72b454f0f21eacb8dc884ae2ebdccce3744fe18a0a44`.
+  On macOS build `26A434` with candidate `dcb881a7`, the raw replay worker
+  exited with status −11 before writing `replay.json`. Native DSH and the
+  direct `automation.gfx_frame replay` command reproduced the failure.
+  The operator output is retained in `.r5a-verification/direct-menu15-canary.json`
+  and the native observation in `.r5a-verification/render-final-trace.jsonl`.
+  The cause and first affected revision remain unknown.
 - [R0 replay of M7 seal `47590918…`](../../plans/repository-refactor/r0-audit.md#event-1-observable-matrix)
   verified the prefix through event 0 and found 23 RGB differences at event 1,
   with maximum channel error 1. The [historical precise-default candidate](../../plans/repository-refactor/r0-evidence.md#event-1-numerical-identity)

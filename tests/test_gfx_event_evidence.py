@@ -393,6 +393,15 @@ class EventEvidenceTests(unittest.TestCase):
         whole = gfx_independent_replay.compare_r32f(
             reference, struct.pack("<II", 0x00000000, 0x7FC00002), 2, 1)
         self.assertEqual(whole["first_differing_pixel"]["x"], 1)
+    def test_event_accepts_a_retained_reference_bundle(self):
+        bundle = self.frame.parent
+        (bundle / "trusted-evidence.json").touch()
+        observed = {"capture": {"sealed": True, "authority": "authentic"}}
+        with mock.patch.object(gfx_event_evidence, "inspect_event", return_value=observed) as inspect:
+            code, result = _call(["eu4_case_inspect", "--case", str(bundle), "--event", "1"])
+        self.assertEqual(code, 0, result)
+        self.assertEqual(inspect.call_args.args, (bundle / "frame", 1))
+
     def test_seal_compact_and_default_behavior(self):
         code, value = _call([
             "eu4_case_inspect", "--case", str(self.frame),
@@ -429,9 +438,11 @@ class EventEvidenceTests(unittest.TestCase):
                                return_value=huge):
             code, value = _call(["eu4_case_inspect", "--case",
                                  str(self.frame), "--event", "1"])
-        self.assertEqual(code, 2)
-        self.assertEqual(value["result"]["error"],
-                         "event_output_cap_exceeded")
+        self.assertEqual(code, 0)
+        self.assertEqual(value["outcome"], {"verdict": "equal", "evidence": "valid", "qualified": False})
+        self.assertTrue(value["result"]["details_omitted"])
+        artifact = Path(value["result"]["report"])
+        self.assertEqual(json.loads(artifact.read_text())["result"]["padding"], huge["padding"])
 
 AUTHENTIC = ROOT / ".local" / "m7" / "event20" / "trusted-copy" / "47590918"
 AUTHENTIC_FRAME = AUTHENTIC / "frame"

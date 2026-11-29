@@ -1,8 +1,6 @@
 """Host-wide advisory process lease for launches of the installed EU4 binary.
 
-The lease is mutual exclusion, not accounting. ``automation.launch_ledger``
-remains the only authority for how many launches a workflow may make; this
-module only answers "is an EU4 already running for this installation?".
+One lease coordinates cooperating processes using the same installed executable.
 
 Properties
 ----------
@@ -256,11 +254,12 @@ def manual_game_pids(
 class ProcessLease:
     """One acquired advisory lease. Use :func:`acquire` rather than this class."""
 
-    def __init__(self, executable: Path | str, fd: int, path: Path, identity: dict):
+    def __init__(self, executable: Path | str, fd: int, path: Path, identity: dict, live_fd: int):
         self.executable = _resolved(executable)
         self.identity = identity
         self.path = path
         self._fd: int | None = fd
+        self._live_fd = live_fd
         self._closed = False
         self._release_error: OSError | None = None
 
@@ -272,7 +271,7 @@ class ProcessLease:
 
     def child_fds(self) -> tuple[int, ...]:
         """Descriptor list for ``subprocess.Popen(pass_fds=...)``."""
-        return (self.fd,)
+        return self.fd, self._live_fd
 
     def holder(self) -> dict | None:
         return _read_holder(self.path)
@@ -306,10 +305,11 @@ class ProcessLease:
         # description; an explicit unlock would release the lock for the game
         # as well. Closing this duplicate is what keeps the lease alive until
         # the last (game) descriptor is closed by process exit.
-        try:
-            os.close(fd)
-        except OSError as exc:
-            self._release_error = exc
+        for descriptor in (fd, self._live_fd):
+            try:
+                os.close(descriptor)
+            except OSError as exc:
+                self._release_error = exc
 
     def __enter__(self) -> "ProcessLease":
         return self
@@ -371,6 +371,9 @@ def acquire(
     ``wait`` of zero refuses immediately when another cooperative launcher or a
     manually started game holds the installation. No JSON status is polled.
     """
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     path = lease_path(executable, override=lease_dir_override)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     deadline = time.monotonic() + max(0.0, wait)
@@ -389,7 +392,27 @@ def acquire(
                 os.close(fd)
                 raise LeaseError("busy", _describe_holder(holder), holder)
             time.sleep(0.1)
-    identity = lease_identity(executable)
+    # The native launcher takes this same lock exclusively across exec.
+    # A live child's inherited shared descriptor protects the window even
+    # after the live launcher releases its own duplicate.
+    live_fd = None
+    try:
+        host_lock = campaign_guard.marker_path().with_suffix(".lock")
+        host_lock.parent.mkdir(parents=True, exist_ok=True)
+        live_fd = os.open(host_lock, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(live_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise campaign_guard.CampaignRefusal(
+                "live_capture_disabled", "an offline window owns the host") from exc
+        campaign_guard.require_live_campaign()
+        identity = lease_identity(executable)
+        lease = ProcessLease(executable, fd, path, identity, live_fd)
+    except BaseException:
+        if live_fd is not None:
+            os.close(live_fd)
+        os.close(fd)
+        raise
     body = {
         "schema": LEASE_SCHEMA,
         "pid": os.getpid(),
@@ -409,13 +432,12 @@ def acquire(
     except OSError:
         # Diagnostics are best effort; the kernel lock is the authority.
         pass
-    lease = ProcessLease(executable, fd, path, identity)
-    if check_manual:
-        try:
+    try:
+        if check_manual:
             lease.check_manual_game()
-        except Exception:
-            lease.release()
-            raise
+    except Exception:
+        lease.release()
+        raise
     return lease
 
 

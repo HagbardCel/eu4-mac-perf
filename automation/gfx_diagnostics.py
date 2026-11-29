@@ -788,6 +788,100 @@ def main(argv: list[str] | None = None) -> int:
     return 0 if combined["allow"] else 2
 
 
+def _scan_health(run: Path) -> dict:
+    """Freshly scan a session, including both role directories."""
+    health = GpuHealth()
+    for directory in (run, run / "reference", run / "candidate"):
+        if directory.is_dir():
+            scan_run(directory, health=health)
+    return health.summary()
+
+
+def _compact_health(summary: dict | None) -> dict:
+    summary = summary or {}
+    first = summary.get("first_failure") or {}
+    return {
+        "verdict": summary.get("verdict"),
+        "distinct_diagnostics": summary.get("distinct_diagnostics"),
+        "total_diagnostics": summary.get("total_diagnostics"),
+        "first_failure": (
+            {"kind": first.get("kind"), "message": first.get("message")}
+            if first else None
+        ),
+        "instrumentation_failures": len(summary.get("instrumentation_failures") or []),
+        "pixel_correctness": summary.get("pixel_correctness"),
+    }
+
+
+_HEALTH_RANK = {"unknown": 0, "healthy": 1, "degraded": 2, "failed": 3}
+
+
+def session_health(run: Path, result: dict) -> dict:
+    """Reconcile persisted session health with a fresh scan, with provenance.
+
+    Neither source silently wins: each is reported with its path and verdict,
+    the agreement is explicit, and an ``unknown`` verdict is never presented as
+    established healthy execution.
+    """
+    persisted = result.get("health") if isinstance(result.get("health"), dict) else None
+    scanned = _scan_health(run)
+    persisted_verdict = (persisted or {}).get("verdict")
+    scanned_verdict = scanned.get("verdict") or "unknown"
+    if persisted is None:
+        agreement = "scan_only"
+        chosen, source = scanned, "scan"
+    elif persisted_verdict == scanned_verdict:
+        agreement = "agree"
+        chosen, source = persisted, "persisted"
+    elif persisted_verdict in (None, "unknown"):
+        agreement = "scan_only"
+        chosen, source = scanned, "scan"
+    elif scanned_verdict in (None, "unknown"):
+        agreement = "persisted_only"
+        chosen, source = persisted, "persisted"
+    else:
+        agreement = "disagree"
+        if _HEALTH_RANK.get(scanned_verdict, 0) >= _HEALTH_RANK.get(
+                persisted_verdict, 0):
+            chosen, source = scanned, "scan"
+        else:
+            chosen, source = persisted, "persisted"
+    note = ""
+    if agreement == "disagree":
+        note = (f"persisted health is {persisted_verdict} but a fresh scan is "
+                f"{scanned_verdict}; the more severe verdict is reported and "
+                "the disagreement is preserved")
+    elif agreement == "persisted_only":
+        note = ("a fresh scan found no diagnostics; the persisted record is the "
+                "only evidence and is reported with that provenance")
+    elif agreement == "scan_only":
+        note = ("no persisted record was usable; the fresh scan is reported with "
+                "that provenance")
+    if chosen.get("verdict") == "unknown":
+        note = ("health is unknown, not healthy: no diagnostic event establishes "
+                "successful execution")
+    merged = dict(chosen)
+    merged.update({
+        "schema": "gfx-health-view/v1",
+        "verdict": chosen.get("verdict") or "unknown",
+        "agreement": agreement,
+        "source": source,
+        "sources": {
+            "persisted": {
+                "available": persisted is not None,
+                "path": str(run / "result.json"),
+                "summary": _compact_health(persisted),
+            },
+            "scanned": {
+                "available": True,
+                "path": str(run),
+                "summary": _compact_health(scanned),
+            },
+        },
+        "note": note,
+    })
+    return merged
+
 if __name__ == "__main__":
     raise SystemExit(main())
 

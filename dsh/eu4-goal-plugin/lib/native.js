@@ -1,5 +1,6 @@
 /** Checkpoint native turns and enforce one operator-owned session deadline. */
 import { execFile } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
@@ -7,6 +8,7 @@ const run = promisify(execFile)
 const foregroundTools = new Set([
   'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image', 'skill',
   'get_goal', 'create_goal', 'update_goal', 'eu4_re_query', 'eu4_research', 'eu4_case_inspect',
+  'eu4_session', 'eu4_diff_inspect', 'eu4_capture', 'eu4_replay', 'eu4_qualify',
 ])
 const checkpointScript = `
 from pathlib import Path
@@ -21,7 +23,7 @@ print(checkpoint(Path(workspace), Path.cwd(), branch, identity,
 `
 
 export function nativeSession(ctx, config) {
-  const { workspace, branch, deadline, infra, python } = config
+  const { workspace, branch, deadline, stopPath, infra, python } = config
   const remaining = Number(deadline) * 1000 - Date.now()
   const expires = performance.now() + remaining
   let owner
@@ -96,6 +98,7 @@ export function nativeSession(ctx, config) {
   function stop(cancelTurn) {
     if (stopped) return shutdown
     stopped = true
+    if (stopPath) writeFileSync(stopPath, "", { mode: 0o600 })
     if (!owner) return
     shutdown = Promise.resolve().then(async () => {
       ctx.goals.disarm(owner)
@@ -120,12 +123,6 @@ export function nativeSession(ctx, config) {
         change.operation === 'pause' && ctx.agents.currentInitiator() !== agent) {
       stop(true)?.catch(error => ctx.logger.error(error))
     }
-  })
-  ctx.on('eu4/worker-unsettled', session => {
-    if (session !== owner?.session) return
-    failure = new Error('native tool worker did not confirm shutdown')
-    stop(true)?.catch(error => ctx.logger.error(error))
-    ctx.logger.error(failure)
   })
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end' || session.header.cwd !== workspace ||
@@ -171,8 +168,6 @@ export function nativeSession(ctx, config) {
     if (policy?.mode !== 'workspace-write' || policy.workspaceRoot !== workspace ||
         policy.additionalWritableRoots?.length) return 'native reconstruction requires confined workspace writes'
     const args = exec.arguments ?? {}
-    if (exec.name === 'eu4_replay' && ['qualify', 'verify'].includes(args.op)) return
-    if (exec.name === 'eu4_diff_inspect' && !args.build_case && !args.temporal_artifacts) return
     if (!foregroundTools.has(exec.name) || args.run_in_background ||
         (args.sandbox_permissions && args.sandbox_permissions !== 'workspace-write')) {
       return 'use confined foreground tools for offline diagnostics'

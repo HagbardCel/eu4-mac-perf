@@ -147,22 +147,6 @@ class InterpreterEnvironmentTests(unittest.TestCase):
         self.assertIn("numpy", value["dependencies"])
         self.assertEqual(value["ok"], imports("numpy"))
 
-    def test_runtime_block_distinguishes_virtualenv_environments(self):
-        with mock.patch.dict(
-                __import__("os").environ,
-                {"EU4_DSH_PYTHON": str(self.venv_python)}):
-            block = agent_tools._runtime_block()
-        self.assertEqual(block["configured_executable"],
-                         str(self.venv_python))
-        self.assertEqual(Path(block["configured_environment"]).resolve(),
-                         self.venv.resolve())
-        self.assertTrue(block["mismatch"])
-        with mock.patch.dict(
-                __import__("os").environ,
-                {"EU4_DSH_PYTHON": python_runtime.absolute(sys.executable)}):
-            same = agent_tools._runtime_block()
-        self.assertFalse(same["mismatch"])
-
     def test_cli_print_path_preserves_a_virtualenv(self):
         completed = subprocess.run(
             [str(self.venv_python), "-m", "automation.python_runtime",

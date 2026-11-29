@@ -29,8 +29,8 @@ import time
 from pathlib import Path
 
 from automation import (
-    campaign_guard, dsh_campaign, gfx_frame_graph, gfx_independent_replay,
-    gfx_observation, gfx_frame, replay_host_dependencies, state,
+    campaign_guard, gfx_frame_graph, gfx_independent_replay,
+    gfx_observation, gfx_frame, replay_host_dependencies,
 )
 from automation.gfx_artifacts import sha256_file as _sha256
 
@@ -425,54 +425,6 @@ def verify_execution_outputs(execution: dict, metal_dir: Path) -> list[str]:
     return problems
 
 
-def verify_candidate(workspace: Path | str,
-                     sidecar_path: Path | str) -> dict:
-    """Verify the worktree, pinned layout, dependency closure and path policy."""
-    workspace = Path(workspace).expanduser().resolve()
-    sidecar = dsh_campaign.load_sidecar(Path(sidecar_path))
-    if sidecar.workspace.resolve() != workspace:
-        raise PrefixCheckError(
-            "candidate workspace is not the campaign sidecar workspace")
-    try:
-        state.require_worktree(
-            workspace, ROOT, sidecar.candidate_baseline_commit or "")
-    except RuntimeError as exc:
-        raise PrefixCheckError(f"candidate worktree is not authorized: {exc}") from exc
-    revision = state.trusted_git(workspace, "rev-parse", "HEAD").strip()
-    changed: set[str] = set()
-    status = state.trusted_git(workspace, "status", "--porcelain=v1", "-z")
-    for entry in status.split("\0"):
-        if len(entry) < 4:
-            continue
-        path = entry[3:]
-        if " -> " in path:
-            path = path.split(" -> ", 1)[1]
-        changed.add(path)
-    committed = state.trusted_git(
-        workspace, "diff", "--name-only",
-        sidecar.candidate_baseline_commit or "HEAD").splitlines()
-    changed.update(path for path in committed if path)
-    for path in sorted(changed):
-        if not dsh_campaign.path_allowed(path, sidecar.allowed_paths):
-            raise PrefixCheckError(
-                f"candidate change is outside the allowed paths: {path}")
-        if dsh_campaign.path_allowed(path, sidecar.forbidden_paths):
-            raise PrefixCheckError(
-                f"candidate change is in a forbidden path: {path}")
-    sources = replay_host_dependencies.candidate_sources(
-        ROOT, sidecar.candidate_baseline_commit or "")
-    return {
-        "workspace": str(workspace),
-        "sidecar": str(Path(sidecar_path).resolve()),
-        "baseline_commit": sidecar.candidate_baseline_commit,
-        "source_paths": list(sources),
-        "source_digests": replay_host_dependencies.relative_dependencies(workspace, sources, strict=True),
-        "revision": revision,
-        "changed_paths": sorted(changed),
-        "policy_digest": sidecar.policy_digest,
-    }
-
-
 def _execution_environment(execution_dir: Path) -> dict:
     """Environment for candidate replay execution.
 
@@ -500,54 +452,10 @@ def _execution_environment(execution_dir: Path) -> dict:
     return environment
 
 
-def _cached_candidate_build(snapshot_root: Path, destination: Path,
-                            cache_root: Path, sources) -> tuple[Path, dict]:
-    """Build or reuse a candidate host keyed by its complete source identity."""
-    identity = replay_host_dependencies.build_identity(snapshot_root, sources, strict=True)
-    cache_entry = cache_root / identity["fingerprint"]
-    metadata_path = cache_entry / "build.json"
-    cached_host = cache_entry / "gfx-frame-replay"
-    if metadata_path.is_file() and cached_host.is_file():
-        try:
-            metadata = _read_json(metadata_path)
-        except PrefixCheckError:
-            metadata = None
-        if (metadata is not None
-                and metadata.get("build_fingerprint") == identity["fingerprint"]
-                and metadata.get("source_digests") == identity["dependencies"]
-                and metadata.get("host_sha256") == _sha256(cached_host)):
-            shutil.copy2(cached_host, destination)
-            if _sha256(destination) != metadata["host_sha256"]:
-                raise OSError("cached candidate host changed while copying")
-            return destination, {
-                **metadata, "schema": "gfx-replay-host-candidate-build/v1",
-                "cache_hit": True, "host_path": str(destination),
-            }
-    temporary = destination.with_name(destination.name + ".tmp")
-    record = replay_host_dependencies.build_snapshot_host(
-        snapshot_root, temporary, sources=sources)
-    if record["build_fingerprint"] != identity["fingerprint"]:
-        raise OSError("snapshot identity changed before candidate build")
-    os.replace(temporary, destination)
-    record["cache_hit"] = False
-    record["host_path"] = str(destination)
-    record["host_sha256"] = _sha256(destination)
-    cache_entry.mkdir(parents=True, exist_ok=True)
-    metadata = {**record, "host_path": str(cached_host)}
-    (cache_entry / "build.json.tmp").write_text(
-        json.dumps(metadata, indent=2) + "\n")
-    os.replace(cache_entry / "build.json.tmp", metadata_path)
-    if not cached_host.exists():
-        shutil.copy2(destination, cached_host)
-    return destination, record
-
-
 def _run_trusted_replay(frame_dir: Path, request: dict | None,
                         run_dir: Path | str | None = None, *,
                         trace: dict | None = None,
                         graph: dict | None = None,
-                        candidate_workspace: Path | str | None = None,
-                        candidate_sidecar: Path | str | None = None,
                         diagnostics: dict | None = None,
                         fenced_host: tuple[Path, dict] | None = None) -> dict:
     """Execute one Metal replay in a fresh, self-contained execution directory.
@@ -595,37 +503,7 @@ def _run_trusted_replay(frame_dir: Path, request: dict | None,
             "trusted shader translation failed: "
             + (translated.stderr.strip() or translated.stdout.strip())[-400:])
     candidate = None
-    if candidate_workspace is not None:
-        if candidate_sidecar is None:
-            raise PrefixCheckError(
-                "trusted candidate execution requires an explicit sidecar")
-        candidate = verify_candidate(Path(candidate_workspace),
-                                     Path(candidate_sidecar))
-        workspace = Path(candidate["workspace"])
-        sources = candidate["source_paths"]
-        before = candidate["source_digests"]
-        snapshot_root = execution_dir / "candidate-snapshot"
-        snapshot = replay_host_dependencies.snapshot_sources(
-            workspace, snapshot_root, sources)
-        host = execution_dir / "candidate-gfx-frame-replay"
-        try:
-            host, candidate_build = _cached_candidate_build(
-                snapshot_root, host, run_root / "cache" / "hosts", sources)
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise PrefixCheckError(
-                f"candidate replay host build failed: {exc}") from exc
-        after = replay_host_dependencies.relative_dependencies(workspace, sources, strict=True)
-        if before != snapshot["digests"] or before != after:
-            raise PrefixCheckError(
-                "candidate renderer source changed between snapshot and build")
-        if candidate_build.get("source_digests") != after:
-            raise PrefixCheckError(
-                "candidate source digest does not match the built snapshot")
-        candidate["source_digest"] = hashlib.sha256(json.dumps(
-            after, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        candidate["snapshot_files"] = snapshot["files"]
-        candidate["build"] = candidate_build
-    elif fenced_host is not None:
+    if fenced_host is not None:
         host, candidate = fenced_host
     else:
         try:
@@ -647,13 +525,7 @@ def _run_trusted_replay(frame_dir: Path, request: dict | None,
             + (completed.stderr.strip() or completed.stdout.strip())[-2400:])
     if candidate is not None and execution["replay_host_sha256"] != candidate["build"]["host_sha256"]:
         raise PrefixCheckError("candidate replay host changed after execution")
-    if candidate is not None and fenced_host is None:
-        post_execution = replay_host_dependencies.relative_dependencies(workspace, sources, strict=True)
-        if post_execution != candidate["source_digests"]:
-            raise PrefixCheckError(
-                "candidate renderer source changed after the trusted build")
-    if candidate is not None and fenced_host is None and _sha256(host) != execution["replay_host_sha256"]:
-        raise PrefixCheckError("candidate replay host changed after execution")
+
     if not replay or replay.get("status") != "ok" or replay.get("failed") != 0:
         raise PrefixCheckError("trusted Metal replay did not complete cleanly")
     if fenced_host is not None:
@@ -680,18 +552,8 @@ def _run_trusted_replay(frame_dir: Path, request: dict | None,
         outputs = [{"file": path.name, "bytes": path.stat().st_size, "sha256": _sha256(path)}
                    for path in sorted(replay_dir.iterdir()) if path.is_file()
                    and path.name not in ("replay.json", "shader-receipt.json", "checkpoint-request.json")]
-    isolation = None
-    if fenced_host is not None:
-        isolation = {"mechanism": "seatbelt", "reference_roots": [str(frame_dir)]}
-    elif candidate is not None:
-        isolation = {
-            "mechanism": "input-separation",
-            "trust": (
-                "candidate agents are cooperative participants; the replay "
-                "input contains no reference pixels and the comparison is "
-                "performed by the checker after execution"),
-            "reference_roots": [str(frame_dir)],
-        }
+    isolation = ({"mechanism": "seatbelt", "reference_roots": [str(frame_dir)]}
+                 if fenced_host is not None else None)
     execution.update(
         schema="gfx-trusted-execution/v1",
         mode="candidate-build-and-replay" if candidate is not None else "checker-native-replay",
@@ -805,8 +667,6 @@ def evaluate(frame_dir: Path | str, metal_dir: Path | str | None = None,
              trusted_execution: bool = False,
              trusted_root: Path | str | None = None,
              trusted_run_dir: Path | str | None = None,
-             candidate_workspace: Path | str | None = None,
-             candidate_sidecar: Path | str | None = None,
              fenced_host: tuple[Path, dict] | None = None) -> dict:
     """Verify one sealed frame's exact prefix against its Metal replay.
 
@@ -935,8 +795,6 @@ def evaluate(frame_dir: Path | str, metal_dir: Path | str | None = None,
             trusted = _run_trusted_replay(
                 frame_dir, expected_request, trusted_run_dir,
                 trace=trace, graph=graph,
-                candidate_workspace=candidate_workspace,
-                candidate_sidecar=candidate_sidecar,
                 diagnostics=execution_diagnostics, fenced_host=fenced_host)
         except campaign_guard.CampaignRefusal as exc:
             problems.append(f"trusted replay refused: {exc}")

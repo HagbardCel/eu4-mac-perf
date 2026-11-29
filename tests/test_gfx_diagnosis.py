@@ -473,8 +473,8 @@ class DiagnosisContractTests(unittest.TestCase):
             "this is a reconciled request/response checkpoint whose captured "
             "reference digest and Metal output were verified; it is the "
             "earliest such checkpoint before the final framebuffer")
-        self.assertIsNotNone(divergence["gl_sha256"])
-        self.assertIsNotNone(divergence["metal_sha256"])
+        self.assertEqual(divergence["gl_sha256"], sha(self.fixture.rt_payload))
+        self.assertEqual(divergence["metal_sha256"], sha(bytes([9]) * (WIDTH * HEIGHT * 4)))
         self.assertEqual(divergence["root_cause"], "not_established")
         interval = divergence["unresolved_interval"]
         self.assertEqual(interval["end_event"], 4)
@@ -1165,251 +1165,6 @@ class FaultExperimentClassificationTests(unittest.TestCase):
         self.assertFalse(qualification["qualified"])
 
 
-class CompactAgentDiagnosisTests(unittest.TestCase):
-    def test_compact_projection_is_bounded_and_actionable(self):
-        report = {
-            "classification": "difference_with_partial_state_coverage",
-            "qualification": {"qualified": False,
-                              "axes": {"pixel_comparison": "divergent"}},
-            "frame": {"capture_frame_id": 3, "present_index": 617,
-                      "scene_index": 617, "events": 325, "sealed": True},
-            "execution": {"status": "ok", "events": 325, "encoded": 325,
-                          "failed": 0, "command_status": 4},
-            "first_divergence": {
-                "kind": "intermediate", "event": 286, "target": "442",
-                "resource": "tex:442", "operation": "glCopyTexSubImage2D",
-                "producer_event": 283, "producer_program": 346,
-                "confidence": "confirmed", "root_cause": "not_established",
-                "unresolved_interval": {"start_event": 13,
-                                        "end_event": 284},
-                "next_checkpoint": {"event": 148, "target": "0",
-                                    "resource": "fb:0",
-                                    "requires_capture": True,
-                                    "reason": "bisect the interval"},
-                "pixel_location": {"x": 0, "y": 0, "offset": 0},
-                "differing_bounds": {"x": 0, "y": 0, "width": 8,
-                                     "height": 8},
-                "inputs": [{"resource": "tex:428"}] * 40,
-                "limitations": ["not a root cause"],
-            },
-            "checkpoints": [{"event": index, "target": "442",
-                             "status": "divergent" if index == 286 else "match",
-                             "statistics": {"mismatched_pixels": index,
-                                            "max_channel_error": 1}}
-                            for index in range(1, 300)],
-            "pixels": {"status": "divergent",
-                       "final": {"statistics": {"mismatched_pixels": 10}}},
-            "checkpoint_validation": {"status": "ok", "requested": 7,
-                                      "returned": 7},
-            "graph": {"large": "not projected"},
-            "artifacts": {"diagnostic_report": "/tmp/diagnostic-report.json"},
-        }
-        compact = gfx_independent_replay.compact_diagnosis(report)
-        self.assertEqual(compact["schema"], "gfx-agent-diagnosis/v1")
-        self.assertEqual(compact["first_divergence"]["event"], 286)
-        self.assertEqual(compact["first_divergence"]["next_checkpoint"]["event"],
-                         148)
-        self.assertLessEqual(len(compact["checkpoints"]), 32)
-        self.assertGreater(compact["checkpoint_selection"]["total"], 32)
-        selected_events = {item["event"] for item in compact["checkpoints"]}
-        self.assertIn(286, selected_events)
-        self.assertIn(285, selected_events)
-        self.assertIn(148, selected_events)
-        self.assertIn(1, selected_events)
-        self.assertIn(299, selected_events)
-        self.assertEqual(compact["checkpoints"][0]["selected_because"],
-                         ["first_observation"])
-        self.assertIn("bisect", compact["next_action"])
-        self.assertEqual(compact["first_divergence"]["recommended_checkpoint"]
-                         ["source"], "next_checkpoint")
-
-    def test_selection_is_deterministic_and_causally_bounded(self):
-        report = {
-            "classification": "difference_with_partial_state_coverage",
-            "qualification": {"qualified": False, "axes": {}},
-            "frame": {"capture_frame_id": 1},
-            "execution": {"status": "ok"},
-            "first_divergence": {
-                "kind": "intermediate", "event": 150, "target": "442",
-                "resource": "tex:442", "producer_event": 148,
-                "recommended_checkpoint": {
-                    "event": 190, "target": "0", "resource": "fb:0",
-                    "requires_capture": True, "reason": "next bisection",
-                    "source": "next_checkpoint"},
-            },
-            "checkpoints": [{
-                "event": index, "target": "442",
-                "resource": "tex:442",
-                "status": "divergent" if index == 150 else "match",
-                "statistics": {"mismatched_pixels": 1},
-            } for index in range(1, 201)],
-            "pixels": {"status": "divergent"},
-            "checkpoint_validation": {"status": "ok"},
-        }
-        first = gfx_independent_replay.compact_diagnosis(report)
-        second = gfx_independent_replay.compact_diagnosis(report)
-        self.assertEqual(first["checkpoints"], second["checkpoints"])
-        events = {item["event"] for item in first["checkpoints"]}
-        self.assertLessEqual(len(first["checkpoints"]), 32)
-        for expected in (1, 149, 150, 190, 200):
-            self.assertIn(expected, events)
-        self.assertNotIn(50, events)
-        self.assertIn("150", str(first["checkpoints"]))
-        selected = {item["event"]: item["selected_because"]
-                    for item in first["checkpoints"]}
-        self.assertIn("first_divergent", selected[150])
-        self.assertIn("last_matching", selected[149])
-        self.assertIn("recommended_next", selected[190])
-
-    def test_compact_diagnosis_sanitizes_absolute_paths(self):
-        report = {
-            "classification": "invalid_provenance",
-            "qualification": {"qualified": False, "axes": {}},
-            "frame": {"capture_frame_id": 1},
-            "execution": {
-                "status": "failed",
-                "error": "open /Users/operator/evidence/replay.json failed",
-            },
-            "first_divergence": {
-                "kind": "intermediate",
-                "event": 4,
-                "target": "10",
-                "resource": "tex:10",
-                "reason": "checkpoint /private/tmp/metal/capture.bgra is invalid",
-                "limitations": ["read /var/folders/x/stage.bin failed"],
-            },
-            "checkpoints": [],
-            "pixels": {"status": "unavailable"},
-            "checkpoint_validation": {
-                "status": "invalid",
-                "problems": [{
-                    "kind": "invalid_result",
-                    "event": 4,
-                    "target": "10",
-                    "reason": (
-                        "checkpoint_size: /private/var/folders/x/metal/"
-                        "intermediate-event4-tex10.bgra is 7 bytes, expected "
-                        "256"),
-                }],
-            },
-            "artifacts": {"diagnostic_report": "/tmp/out/diagnostic-report.json"},
-        }
-        compact = gfx_independent_replay.compact_diagnosis(report)
-        text = json.dumps(compact)
-        for leaked in ("/private/", "/Users/", "/var/", "/tmp/"):
-            self.assertNotIn(leaked, text)
-        self.assertIn("intermediate-event4-tex10.bgra", text)
-        self.assertIn("replay.json", text)
-        self.assertIn("diagnostic-report.json", text)
-
-    def test_compact_diagnosis_is_written_next_to_the_report(self):
-        report = {
-            "classification": "qualified_match",
-            "qualification": {"qualified": True, "axes": {}},
-            "frame": {"capture_frame_id": 1},
-            "first_divergence": {"kind": "none"},
-            "artifacts": {},
-        }
-        with tempfile.TemporaryDirectory() as directory:
-            path = gfx_independent_replay.write_compact_diagnosis(
-                directory, report)
-            self.assertTrue(path.is_file())
-            value = json.loads(path.read_text())
-            self.assertEqual(value["schema"], "gfx-agent-diagnosis/v1")
-
-
-class CompactSourceEvidenceDigestTests(unittest.TestCase):
-    REFERENCE_SHA = "a" * 64
-    METAL_SHA = "b" * 64
-
-    def report(self, checkpoint=True):
-        if checkpoint:
-            evidence = {
-                "status": "match",
-                "reason": "the copy-source checkpoint was independently "
-                          "observed to match",
-                "event": 284,
-                "target": "0",
-                "checkpoint": {
-                    "event": 284,
-                    "target": "0",
-                    "resource": "fb:0",
-                    "status": "match",
-                    "authoritative": True,
-                    "statistics": {"mismatched_pixels": 0,
-                                   "max_channel_error": 0},
-                    "reference_sha256": self.REFERENCE_SHA,
-                    "metal_sha256": self.METAL_SHA,
-                },
-            }
-        else:
-            evidence = {
-                "status": "unobserved",
-                "reason": "no copy-source checkpoint was captured at the "
-                          "producer event",
-                "event": 284,
-                "target": "0",
-            }
-        return {
-            "classification": "difference_with_partial_state_coverage",
-            "qualification": {"qualified": False, "axes": {}},
-            "frame": {"capture_frame_id": 1},
-            "execution": {"status": "ok"},
-            "first_divergence": {
-                "kind": "intermediate",
-                "event": 286,
-                "target": "442",
-                "resource": "tex:442",
-                "producer_event": 284,
-                "copy_source_evidence": evidence,
-                "recommended_action": {
-                    "action": "investigate_transfer",
-                    "event": 284,
-                    "observation_event": 286,
-                    "reason": "the source checkpoint matches",
-                },
-            },
-            "checkpoints": [],
-            "pixels": {"status": "divergent"},
-            "checkpoint_validation": {"status": "ok"},
-            "artifacts": {},
-        }
-
-    def test_compact_source_evidence_preserves_both_digests(self):
-        report = self.report()
-        compact = gfx_independent_replay.compact_diagnosis(report)
-        evidence = compact["first_divergence"]["copy_source_evidence"]
-        source = report["first_divergence"]["copy_source_evidence"]
-        checkpoint = evidence["checkpoint"]
-        authoritative = source["checkpoint"]
-        # The reference digest is authoritative and must survive projection.
-        self.assertEqual(checkpoint["gl_sha256"], self.REFERENCE_SHA)
-        self.assertEqual(checkpoint["gl_sha256"],
-                         authoritative["reference_sha256"])
-        # The Metal digest is preserved independently.
-        self.assertEqual(checkpoint["metal_sha256"], self.METAL_SHA)
-        self.assertEqual(checkpoint["metal_sha256"],
-                         authoritative["metal_sha256"])
-        # Both digests still name the source checkpoint, not the divergent one.
-        self.assertEqual(checkpoint["event"], 284)
-        self.assertEqual(checkpoint["target"], "0")
-        self.assertEqual(checkpoint["resource"], "fb:0")
-        self.assertEqual(checkpoint["status"], "match")
-        self.assertEqual(compact["first_divergence"]["event"], 286)
-        self.assertEqual(compact["first_divergence"]["event"],
-                         report["first_divergence"]["event"])
-
-    def test_missing_source_checkpoint_stays_explicitly_missing(self):
-        report = self.report(checkpoint=False)
-        compact = gfx_independent_replay.compact_diagnosis(report)
-        evidence = compact["first_divergence"]["copy_source_evidence"]
-        self.assertEqual(evidence["status"], "unobserved")
-        self.assertIn("no copy-source checkpoint", evidence["reason"])
-        self.assertIsNone(evidence["checkpoint"])
-        self.assertIsNone(evidence["gl_sha256"])
-        self.assertIsNone(evidence["metal_sha256"])
-        self.assertEqual(evidence["event"], 284)
-        self.assertEqual(evidence["target"], "0")
 
 
 class CausalLowerBoundTests(unittest.TestCase):
@@ -1535,41 +1290,6 @@ class CausalLowerBoundTests(unittest.TestCase):
         self.assertEqual(interval["lower_bound"], "unbounded")
         self.assertEqual(interval["search_start_event"], 0)
 
-    def test_compact_selects_the_recorded_copy_source_identity(self):
-        report = {
-            "classification": "difference_with_partial_state_coverage",
-            "qualification": {"qualified": False, "axes": {}},
-            "frame": {"capture_frame_id": 1},
-            "first_divergence": {
-                "kind": "intermediate", "event": 286, "target": "442",
-                "resource": "tex:442", "producer_event": 284,
-                "copy_source_evidence": {
-                    "status": "match",
-                    "checkpoint": {
-                        "event": 284, "target": "123",
-                        "resource": "tex:123", "status": "match",
-                    },
-                },
-            },
-            "checkpoints": [
-                {"event": 284, "target": "0", "resource": "fb:0",
-                 "status": "match", "authoritative": True},
-                {"event": 284, "target": "123", "resource": "tex:123",
-                 "status": "match", "authoritative": True},
-                {"event": 286, "target": "442", "resource": "tex:442",
-                 "status": "divergent", "authoritative": True,
-                 "statistics": {"mismatched_pixels": 4}},
-            ],
-            "pixels": {"status": "divergent"},
-            "checkpoint_validation": {"status": "ok"},
-        }
-        compact = gfx_independent_replay.compact_diagnosis(report)
-        reasons = {(item["event"], str(item["target"])):
-                   item["selected_because"]
-                   for item in compact["checkpoints"]}
-        self.assertIn("copy_source", reasons[(284, "123")])
-        self.assertNotIn("copy_source", reasons[(284, "0")])
-
     def test_source_divergence_at_event_one_can_capture_event_zero(self):
         graph = {
             "events": [{"event": 1, "kind": "resolve",
@@ -1613,65 +1333,6 @@ class CausalLowerBoundTests(unittest.TestCase):
                          "investigate_initial_state")
         self.assertEqual(value["recommended_action"]["event"], 0)
         self.assertIn("event 0", value["recommended_action"]["reason"])
-
-    def test_compact_final_only_retains_lower_bound_checkpoint(self):
-        report = {
-            "classification": "difference_with_partial_state_coverage",
-            "qualification": {"qualified": False, "axes": {}},
-            "frame": {"capture_frame_id": 1},
-            "first_divergence": {
-                "kind": "final_only", "event": None,
-                "unresolved_interval": {
-                    "start_event": 5, "end_event": 9,
-                    "lower_bound": "same_resource_match",
-                },
-            },
-            "checkpoints": [
-                {"event": 2, "target": "10", "resource": "tex:10",
-                 "status": "match", "authoritative": True},
-                {"event": 5, "target": "0", "resource": "fb:0",
-                 "status": "match", "authoritative": True},
-                {"event": 7, "target": "11", "resource": "tex:11",
-                 "status": "match", "authoritative": True},
-            ],
-            "pixels": {"status": "divergent"},
-            "checkpoint_validation": {"status": "ok"},
-        }
-        compact = gfx_independent_replay.compact_diagnosis(report)
-        reasons = {(item["event"], str(item["target"])):
-                   item["selected_because"]
-                   for item in compact["checkpoints"]}
-        self.assertIn("last_matching", reasons[(5, "0")])
-
-    def test_compact_selection_does_not_label_unrelated_match(self):
-        report = {
-            "classification": "difference_with_partial_state_coverage",
-            "qualification": {"qualified": False, "axes": {}},
-            "frame": {"capture_frame_id": 1},
-            "first_divergence": {
-                "kind": "intermediate", "event": 4, "target": "0",
-                "resource": "fb:0", "producer_event": 3,
-                "copy_source_evidence": None,
-            },
-            "checkpoints": [
-                {"event": 2, "target": "0", "resource": "fb:0",
-                 "status": "match", "authoritative": True},
-                {"event": 3, "target": "10", "resource": "tex:10",
-                 "status": "match", "authoritative": True},
-                {"event": 4, "target": "0", "resource": "fb:0",
-                 "status": "divergent", "authoritative": True,
-                 "statistics": {"mismatched_pixels": 4}},
-            ],
-            "pixels": {"status": "divergent"},
-            "checkpoint_validation": {"status": "ok"},
-        }
-        compact = gfx_independent_replay.compact_diagnosis(report)
-        reasons = {item["event"]: item["selected_because"]
-                   for item in compact["checkpoints"]}
-        self.assertIn("last_matching", reasons[2])
-        self.assertNotIn("last_matching", reasons.get(3, []))
-        labels = {label for values in reasons.values() for label in values}
-        self.assertNotIn("copy_source", labels)
 
 
 class CheckpointBisectionTests(unittest.TestCase):
@@ -1986,6 +1647,7 @@ class FirstDivergenceSourceEvidenceTests(unittest.TestCase):
         checkpoints = [{
             "event": 284, "target": "0", "resource": "fb:0",
             "status": "divergent", "authoritative": True,
+            "reference_sha256": "a" * 64, "metal_sha256": "b" * 64,
             "statistics": {"mismatched_pixels": 10},
         }]
         value = gfx_independent_replay.first_divergence(
@@ -1994,6 +1656,9 @@ class FirstDivergenceSourceEvidenceTests(unittest.TestCase):
             checkpoint_validation={"status": "ok"})
         self.assertEqual(value["event"], 284)
         self.assertEqual(value["copy_source_evidence"]["status"], "divergent")
+        source = value["copy_source_evidence"]["checkpoint"]
+        self.assertEqual((source["resource"], source["reference_sha256"], source["metal_sha256"]),
+                         ("fb:0", "a" * 64, "b" * 64))
         self.assertTrue(value["recommended_checkpoint"]["requires_capture"])
         self.assertEqual(value["recommended_checkpoint"]["event"], 142)
         self.assertIn("copy source already differs",
@@ -2167,6 +1832,7 @@ class FirstDivergenceSourceEvidenceTests(unittest.TestCase):
             {"status": "divergent", "statistics": {}},
             checkpoint_validation={"status": "ok"})
         self.assertEqual(value["copy_source_evidence"]["status"], "unobserved")
+        self.assertIsNone(value["copy_source_evidence"].get("checkpoint"))
         self.assertEqual(value["next_checkpoint"]["event"], 284)
         self.assertEqual(value["next_checkpoint"]["target"], "0")
         self.assertTrue(value["next_checkpoint"]["requires_capture"])

@@ -523,14 +523,16 @@ class ControlledFrameFaultTests(ContinuousReplayHistoryTests):
         self.assertEqual(len(report["frames"]), 2)
         first = report["frames"][0]
         second = report["frames"][1]
-        self.assertIsNone(
-            (first.get("first_divergence") or {}).get("fault"))
-        self.assertEqual(second["fault_injection"]["frame"], 2)
+        self.assertIsNone(first["fault_evidence"])
+        fault = second["fault_evidence"]
+        self.assertTrue(fault["fired"], fault)
+        self.assertGreater(fault["shifted_bindings"], 0)
+        self.assertEqual(fault["requested"]["frame"], 2)
+        self.assertEqual(fault["events"], [1])
+        self.assertTrue(report["fault_evidence"]["fired"])
         divergence = second["first_divergence"]
-        self.assertEqual(divergence["kind"], "semantic")
-        self.assertEqual(divergence["event"], 1)
-        self.assertEqual(divergence["fault"]["frame"], 2)
-        self.assertEqual(divergence["fault"]["event"], 1)
+        self.assertEqual(divergence["kind"], "diagnostic_execution")
+        self.assertIsNone(divergence["event"])
 
     @staticmethod
     def row_fault_count(rows):

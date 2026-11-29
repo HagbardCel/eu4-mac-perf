@@ -954,3 +954,278 @@ def run_campaign(frames: list[Path], out_dir: Path, *,
     (out_dir / "metrics.json").write_text(
         json.dumps(result["metrics"], indent=2) + "\n")
     return result
+
+
+_CAMPAIGN_TERMINAL_CLASSIFICATIONS = {
+    "gpu_execution_failure", "invalid_provenance", "incomplete_capture",
+    "incomplete_diagnostics",
+}
+_CAMPAIGN_TERMINAL_REASONS = {
+    "gpu_execution_failure", "history_invalid", "host_failure",
+    "frame_timeout", "overall_timeout", "frame_identity", "sequence_order",
+    "tool_failure",
+}
+_CAMPAIGN_PIXEL_CLASSIFICATIONS = {
+    "qualified_difference", "difference_with_partial_state_coverage",
+    "unsupported_state",
+}
+_CAMPAIGN_PIXEL_AXIS = "divergent"
+
+
+def _campaign_terminal_failure(report: dict) -> dict | None:
+    """Return the first terminal execution/history/infrastructure failure.
+
+    A terminal failure outranks every pixel result, including an earlier
+    qualified difference.  A completed prefix that matched must never make a
+    failed campaign look successful.
+    """
+    for row in report.get("frames") or []:
+        if not isinstance(row, dict):
+            continue
+        sequence = row.get("sequence")
+        if row.get("ok") is False:
+            return {
+                "kind": "gpu_execution_failure",
+                "frame": sequence,
+                "sequence": sequence,
+                "detail": str(row.get("error") or row.get("stage")
+                              or "Metal execution failed"),
+            }
+        if row.get("history_status") not in (1, None):
+            return {
+                "kind": "resource_history_failure",
+                "frame": sequence,
+                "sequence": sequence,
+                "detail": f"history_status={row.get('history_status')}"
+                          + (f": {row.get('error')}" if row.get("error") else ""),
+            }
+        classification = row.get("classification")
+        if classification in _CAMPAIGN_TERMINAL_CLASSIFICATIONS:
+            return {
+                "kind": str(classification),
+                "frame": sequence,
+                "sequence": sequence,
+                "detail": str((row.get("first_divergence") or {}).get("reason")
+                              or row.get("error") or classification),
+            }
+    status = report.get("status")
+    stop_reason = report.get("stop_reason")
+    if status == "failed":
+        return {
+            "kind": str(stop_reason or "campaign_failure"),
+            "frame": report.get("stopped_at"),
+            "sequence": report.get("stopped_at"),
+            "detail": str(report.get("error") or stop_reason
+                          or "campaign failed"),
+        }
+    if stop_reason in _CAMPAIGN_TERMINAL_REASONS:
+        return {
+            "kind": str(stop_reason),
+            "frame": report.get("stopped_at"),
+            "sequence": report.get("stopped_at"),
+            "detail": str(report.get("error") or stop_reason),
+        }
+    return None
+
+
+def _campaign_row_trusted(row: dict) -> bool:
+    """True when a row's pixel/checkpoint evidence is trustworthy.
+
+    Only a frame whose diagnostic actually completed can supply pixel,
+    checkpoint or classification evidence.  A terminal row (GPU failure,
+    invalid provenance, incomplete capture or diagnostics), a failed history,
+    or an explicitly invalid capture/provenance axis must never be promoted
+    into a verified first-divergence claim.  Missing axes remain compatible
+    with older synthetic reports; a missing diagnostic-completion marker does
+    not.
+    """
+    if row.get("diagnostic_completed") is not True:
+        return False
+    if row.get("ok") is False:
+        return False
+    if row.get("history_status") not in (1, None):
+        return False
+    if row.get("classification") in _CAMPAIGN_TERMINAL_CLASSIFICATIONS:
+        return False
+    axes = row.get("axes") if isinstance(row.get("axes"), dict) else {}
+    if axes.get("capture_validity") not in (None, "valid"):
+        return False
+    if axes.get("resource_provenance") not in (None, "verified"):
+        return False
+    if axes.get("gpu_execution") not in (None, "ok"):
+        return False
+    return True
+
+
+def _campaign_pixel_divergence(row: dict) -> bool:
+    """True only for a verified divergent final-pixel comparison.
+
+    The classification alone is not enough: ``unsupported_state`` and some
+    ``qualified_difference`` rows can be caused by intermediate or semantic
+    mismatches while the final image matches.  Pixel divergence requires the
+    authoritative ``pixel_comparison`` qualification axis to be ``divergent``
+    and at least one mismatched final pixel, on a trustworthy frame.
+    """
+    if not _campaign_row_trusted(row):
+        return False
+    axes = row.get("axes") if isinstance(row.get("axes"), dict) else {}
+    statistics = row.get("pixels") if isinstance(row.get("pixels"), dict) else {}
+    try:
+        mismatched = int(statistics.get("mismatched_pixels") or 0)
+    except (TypeError, ValueError):
+        mismatched = 0
+    return (axes.get("pixel_comparison") == _CAMPAIGN_PIXEL_AXIS
+            and mismatched > 0)
+
+
+def _campaign_checkpoint_divergence(row: dict) -> bool:
+    """True only for a confirmed authoritative intermediate checkpoint diff."""
+    if not _campaign_row_trusted(row):
+        return False
+    validation = row.get("checkpoint_validation")
+    if not isinstance(validation, dict) or validation.get("status") != "ok":
+        return False
+    try:
+        return int(validation.get("divergent") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def sequence_outcome(report: dict) -> tuple[str, str, str | None, str | None,
+                                              bool, dict]:
+    """Apply terminal-first campaign precedence.
+
+    Returns ``(status, diagnostic, verdict, evidence, qualified, details)``.
+    Rendering differences remain visible in ``details`` even when a later
+    terminal failure supplies the overall verdict.
+
+    ``first_difference`` is retained for v1 consumers as the earliest frame
+    whose classification is any non-equivalence (including ``unsupported_state``
+    and semantic/intermediate mismatches).  It is *not* necessarily a pixel
+    difference.  The aggregate verdict, however, is derived from confirmed
+    evidence across all trusted, diagnosed frames: any verified final-pixel or
+    authoritative checkpoint difference makes the verdict ``different`` even
+    when an earlier frame only observed unsupported state.  Terminal failures
+    still outrank every rendering verdict.  Consumers that need the individual
+    evidence should use:
+
+    * ``first_pixel_divergent_frame`` -- first frame whose final pixel axis is
+      ``divergent`` with mismatched-pixel statistics.
+    * ``first_checkpoint_divergent_frame`` -- first frame with an authoritative
+      intermediate checkpoint difference.
+    * ``first_unqualified_frame`` -- first frame not classified
+      ``qualified_match``.
+    * ``terminal_failure`` -- first terminal execution/history/provenance
+      failure, which outranks every pixel result.
+    """
+    rows = [row for row in report.get("frames") or []
+            if isinstance(row, dict)]
+    differences = [row for row in rows
+                   if row.get("classification")
+                   in _CAMPAIGN_PIXEL_CLASSIFICATIONS]
+    first_difference = None
+    if differences:
+        row = differences[0]
+        divergence = row.get("first_divergence") or {}
+        first_difference = {
+            **{key: divergence[key] for key in ("kind", "event", "operation",
+                                                "resource", "target", "confidence")
+               if key in divergence},
+            "frame": row.get("sequence"),
+            "sequence": row.get("sequence"),
+            "classification": row.get("classification"),
+            "pixels": row.get("pixels"),
+            "pixel_divergent": _campaign_pixel_divergence(row),
+            "checkpoint_divergent": _campaign_checkpoint_divergence(row),
+            "meaning": (
+                "earliest classified non-equivalence; not necessarily a "
+                "divergent final image"),
+        }
+    first_pixel = next(
+        (row.get("sequence") for row in rows
+         if _campaign_pixel_divergence(row)), None)
+    first_checkpoint = next(
+        (row.get("sequence") for row in rows
+         if _campaign_checkpoint_divergence(row)), None)
+    first_unqualified = next(
+        (row.get("sequence") for row in rows
+         if row.get("classification") != "qualified_match"), None)
+    terminal = _campaign_terminal_failure(report)
+    details = {
+        "campaign_status": report.get("status"),
+        "campaign_execution": "ok",
+        "stop_reason": report.get("stop_reason"),
+        "stopped_at": report.get("stopped_at"),
+        "first_difference": first_difference,
+        "first_pixel_divergent_frame": first_pixel,
+        "first_checkpoint_divergent_frame": first_checkpoint,
+        "first_unqualified_frame": first_unqualified,
+        "terminal_failure": terminal,
+        "qualified": False,
+    }
+    if terminal is not None:
+        status = ("failed" if terminal["kind"] in (
+            "gpu_execution_failure", "host_failure", "frame_timeout",
+            "overall_timeout", "tool_failure", "frame_identity",
+            "sequence_order")
+            else "invalid")
+        details["campaign_execution"] = "failed"
+        details["qualified"] = False
+        return status, ("failed" if status == "failed" else "invalid"), None, \
+            "invalid", False, details
+    if report.get("status") == "cancelled":
+        details["campaign_execution"] = "cancelled"
+        return "refused", "refused", None, "unverified", False, details
+    if report.get("status") == "incomplete":
+        details["campaign_execution"] = "incomplete"
+        return "incomplete", "incomplete", None, "unverified", False, details
+    trusted = [row for row in rows if _campaign_row_trusted(row)]
+    trusted_classifications = {
+        row.get("classification") for row in trusted
+        if row.get("classification") in (
+            "qualified_difference", "difference_with_partial_state_coverage")
+    }
+    fault_experiment = report.get("fault_injection")
+    if fault_experiment:
+        evidence = report.get("fault_evidence") or {}
+        fired = evidence.get("fired") is True
+        details["fault_experiment"] = {
+            "request": fault_experiment,
+            "fired": fired,
+            "evidence": evidence,
+            "qualified": False,
+            "note": (
+                "a selected fault experiment is never a qualified campaign, "
+                "even when the fault is pixel-neutral or did not fire"),
+        }
+        details["qualified"] = False
+        if first_pixel is not None or first_checkpoint is not None                 or trusted_classifications:
+            diagnostic = ("complete"
+                          if "qualified_difference" in trusted_classifications
+                          else "partial")
+            return "ok", diagnostic, "different", "valid", False, details
+        if fired:
+            return "ok", "complete", "unverified", "valid", False, details
+        return "incomplete", "incomplete", None, "valid", False, details
+    # Aggregate from confirmed evidence across every diagnosed frame, not from
+    # the earliest classified non-equivalence.  A later verified pixel or
+    # checkpoint difference therefore outranks an earlier unsupported state.
+    if first_pixel is not None or first_checkpoint is not None \
+            or trusted_classifications:
+        diagnostic = ("complete"
+                      if "qualified_difference" in trusted_classifications
+                      else "partial")
+        return "ok", diagnostic, "different", "valid", False, details
+    if any(row.get("classification") == "unsupported_state"
+           for row in trusted):
+        # Unsupported state prevents an equivalence claim, but with no
+        # verified pixel or checkpoint difference the verdict is unverified.
+        return "ok", "partial", "unverified", "valid", False, details
+    if (report.get("qualified")
+            and first_unqualified is None
+            and all(row.get("classification") == "qualified_match"
+                    and row.get("diagnostic_completed") is True
+                    for row in rows)):
+        details["qualified"] = True
+        return "ok", "complete", "equal", "valid", True, details
+    return "incomplete", "incomplete", None, "unverified", False, details

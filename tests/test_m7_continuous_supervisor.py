@@ -1052,7 +1052,8 @@ class BoundedWorkerTests(unittest.TestCase):
             "time.sleep(60)\n")
         host = self.host(body)
         started = time.monotonic()
-        report = self.run_campaign(host)
+        # Allow cold worker startup on a loaded host before timing the stall.
+        report = self.run_campaign(host, frame_timeout=2.0)
         self.assert_bounded(started)
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["stop_reason"], "frame_timeout")
@@ -1210,8 +1211,7 @@ class FaultCampaignOutcomeTests(unittest.TestCase):
         return value
 
     def outcome(self, report):
-        from automation.agent_tools import _campaign_outcome
-        return _campaign_outcome(report)
+        return m7_continuous.sequence_outcome(report)
 
     def test_fault_campaign_never_reports_qualified(self):
         report = {

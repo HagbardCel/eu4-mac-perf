@@ -460,6 +460,9 @@ def _bootstrap_thread_cpu_sampling(manifest: dict[str, Any]) -> None:
 
 
 def run_integrated(output_dir: Path) -> dict[str, Any]:
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, Any] = {
         "schema": "r0_measurement_session_v1",
@@ -530,6 +533,7 @@ def run_integrated(output_dir: Path) -> dict[str, Any]:
                 with (output_dir / "game.stdout").open("wb") as stdout, (output_dir / "game.stderr").open(
                     "wb"
                 ) as stderr:
+                    campaign_guard.require_live_campaign()
                     game = subprocess.Popen(
                         ["./eu4", *evidence["launcher_args"], "--continuelastsave"],
                         cwd=base.GOG_EXE.parent,

@@ -916,9 +916,9 @@ class QualificationTests(unittest.TestCase):
 
 
 class CleanupFailureTests(unittest.TestCase):
-    def test_spawn_failure_finishes_both_ledger_claims_and_closes_session(self):
+    def test_spawn_failure_closes_session(self):
         from unittest import mock
-        from automation import gfx_launch, gfx_session, launch_ledger
+        from automation import gfx_launch, gfx_session
         import eu4_benchmark
 
         with tempfile.TemporaryDirectory() as temporary:
@@ -933,13 +933,6 @@ class CleanupFailureTests(unittest.TestCase):
                 "mode": "streaming",
                 "profile": "early",
             })
-            ledger = root / "authority.json"
-            launch_ledger.create_ledger(
-                ledger, workflow_id="spawn-failure", limit=2, deadline_seconds=60.0,
-                executable={"path": eu4_benchmark.gog_identity()["executable"],
-                            "sha256": eu4_benchmark.gog_identity()["executable_sha256"]},
-                output_root=str(root),
-            )
             libraries = {}
             for role in ("reference", "candidate"):
                 path = root / f"{role}.dylib"
@@ -960,7 +953,6 @@ class CleanupFailureTests(unittest.TestCase):
                 result = gfx_dual_run.run_campaign(
                     scenario,
                     run_root=root,
-                    ledger_path=ledger,
                     shader_cache=None,
                     qualified_sources=None,
                     max_frames=2,
@@ -969,10 +961,6 @@ class CleanupFailureTests(unittest.TestCase):
             self.assertEqual(result["result"], "failed")
             self.assertIn("injected spawn failure", result.get("error", ""))
             self.assertIn("qualification", result)
-            value = launch_ledger.load_ledger(ledger)
-            self.assertEqual(value["used"], 2)
-            self.assertEqual({row["status"] for row in value["launches"]},
-                             {"failed"})
             sessions = list((root / "sessions").glob("session-*.json"))
             self.assertEqual(len(sessions), 1)
             terminal = json.loads(
@@ -982,7 +970,7 @@ class CleanupFailureTests(unittest.TestCase):
 
 class BackgroundLifecycleOrderTests(unittest.TestCase):
     def make_case(self):
-        from automation import gfx_launch, launch_ledger
+        from automation import gfx_launch
         import eu4_benchmark
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -1000,19 +988,12 @@ class BackgroundLifecycleOrderTests(unittest.TestCase):
             "comparison": {"policy": "exact"},
             "mode": "streaming", "profile": "early",
         })
-        ledger = root / "authority.json"
-        launch_ledger.create_ledger(
-            ledger, workflow_id="background-order", limit=2,
-            deadline_seconds=60.0,
-            executable={"path": eu4_benchmark.gog_identity()["executable"],
-                        "sha256": eu4_benchmark.gog_identity()["executable_sha256"]},
-            output_root=str(root))
         libraries = {}
         for role in ("reference", "candidate"):
             path = root / f"{role}.dylib"
             path.write_bytes(role.encode())
             libraries[role] = path
-        return temporary, root, user, settings, scenario, ledger, libraries
+        return temporary, root, user, settings, scenario, libraries
 
     class FakeDisplay:
         def __init__(self, settings: Path, original: str):
@@ -1033,9 +1014,9 @@ class BackgroundLifecycleOrderTests(unittest.TestCase):
 
     def test_settings_are_untouched_before_the_lease_and_restored_after(self):
         from unittest import mock
-        from automation import gfx_launch, launch_lease, launch_ledger
+        from automation import gfx_launch, launch_lease
         import eu4_benchmark
-        temporary, root, user, settings, scenario, ledger, libraries = self.make_case()
+        temporary, root, user, settings, scenario, libraries = self.make_case()
         original = settings.read_text()
         observed = []
         real_acquire = launch_lease.acquire
@@ -1067,7 +1048,7 @@ class BackgroundLifecycleOrderTests(unittest.TestCase):
                  mock.patch.object(gfx_launch, "spawn",
                                    side_effect=RuntimeError("spawn failed")):
                 result = gfx_dual_run.run_campaign(
-                    scenario, run_root=root, ledger_path=ledger,
+                    scenario, run_root=root,
                     shader_cache=None, qualified_sources=None, max_frames=2,
                     session_root=root / "sessions", background=True)
         except BaseException:
@@ -1080,7 +1061,7 @@ class BackgroundLifecycleOrderTests(unittest.TestCase):
     def test_activation_failure_after_lease_writes_no_settings(self):
         from unittest import mock
         from automation import gfx_launch, launch_lease
-        temporary, root, user, settings, scenario, ledger, libraries = self.make_case()
+        temporary, root, user, settings, scenario, libraries = self.make_case()
         original = settings.read_text()
         try:
             with mock.patch("automation.launch_lease.lease_dir",
@@ -1099,7 +1080,7 @@ class BackgroundLifecycleOrderTests(unittest.TestCase):
                                    side_effect=gfx_display.DisplayError(
                                        "display_offline", "injected")):
                 result = gfx_dual_run.run_campaign(
-                    scenario, run_root=root, ledger_path=ledger,
+                    scenario, run_root=root,
                     shader_cache=None, qualified_sources=None, max_frames=2,
                     session_root=root / "sessions", background=True)
         except BaseException:
@@ -1110,9 +1091,9 @@ class BackgroundLifecycleOrderTests(unittest.TestCase):
 
 
 class CleanupActionFailureTests(unittest.TestCase):
-    def test_termination_failure_does_not_skip_ledger_or_session_cleanup(self):
+    def test_termination_failure_does_not_skip_session_cleanup(self):
         from unittest import mock
-        from automation import gfx_launch, gfx_session, launch_lease, launch_ledger
+        from automation import gfx_launch, gfx_session, launch_lease
         import eu4_benchmark
 
         with tempfile.TemporaryDirectory() as temporary:
@@ -1125,13 +1106,6 @@ class CleanupActionFailureTests(unittest.TestCase):
                 "comparison": {"policy": "exact"}, "mode": "streaming",
                 "profile": "early",
             })
-            ledger = root / "authority.json"
-            launch_ledger.create_ledger(
-                ledger, workflow_id="cleanup-failure", limit=2,
-                deadline_seconds=60.0,
-                executable={"path": eu4_benchmark.gog_identity()["executable"],
-                            "sha256": eu4_benchmark.gog_identity()["executable_sha256"]},
-                output_root=str(root))
             libraries = {}
             for role in ("reference", "candidate"):
                 path = root / f"{role}.dylib"
@@ -1150,23 +1124,20 @@ class CleanupActionFailureTests(unittest.TestCase):
                  mock.patch.object(gfx_dual_run, "_stop_processes",
                                    side_effect=RuntimeError("termination broke")):
                 result = gfx_dual_run.run_campaign(
-                    scenario, run_root=root, ledger_path=ledger,
+                    scenario, run_root=root,
                     shader_cache=None, qualified_sources=None, max_frames=2,
                     session_root=root / "sessions")
             errors = " ".join(result.get("cleanup_errors") or [])
             self.assertIn("termination broke", errors)
-            value = launch_ledger.load_ledger(ledger)
-            self.assertEqual({row["status"] for row in value["launches"]},
-                             {"failed"})
             terminal = json.loads(
                 (Path(result["run_dir"]) / "terminal-status.json").read_text())
             self.assertEqual(terminal["status"], gfx_session.FAILED)
 
 
 class PostReferenceCleanupTests(unittest.TestCase):
-    def test_candidate_spawn_failure_terminates_reference_and_finishes_tokens(self):
+    def test_candidate_spawn_failure_terminates_reference(self):
         from unittest import mock
-        from automation import gfx_launch, gfx_session, launch_lease, launch_ledger
+        from automation import gfx_launch, gfx_session, launch_lease
         import eu4_benchmark
         import subprocess
 
@@ -1182,14 +1153,6 @@ class PostReferenceCleanupTests(unittest.TestCase):
                 "mode": "streaming",
                 "profile": "early",
             })
-            ledger = root / "authority.json"
-            launch_ledger.create_ledger(
-                ledger, workflow_id="candidate-failure", limit=2,
-                deadline_seconds=60.0,
-                executable={"path": eu4_benchmark.gog_identity()["executable"],
-                            "sha256": eu4_benchmark.gog_identity()["executable_sha256"]},
-                output_root=str(root),
-            )
             libraries = {}
             for role in ("reference", "candidate"):
                 path = root / f"{role}.dylib"
@@ -1221,16 +1184,13 @@ class PostReferenceCleanupTests(unittest.TestCase):
                  mock.patch.object(gfx_launch, "spawn", side_effect=fake_spawn), \
                  mock.patch.object(real_lease, "manual_game_pids", return_value=[]):
                 result = gfx_dual_run.run_campaign(
-                    scenario, run_root=root, ledger_path=ledger,
+                    scenario, run_root=root,
                     shader_cache=None, qualified_sources=None, max_frames=2,
                     session_root=root / "sessions",
                 )
             self.assertEqual(result["result"], "failed")
             self.assertEqual(len(spawned), 1)
             self.assertIsNotNone(spawned[0].poll())
-            value = launch_ledger.load_ledger(ledger)
-            self.assertEqual({row["status"] for row in value["launches"]},
-                             {"failed"})
             terminal = json.loads(
                 (Path(result["run_dir"]) / "terminal-status.json").read_text())
             self.assertEqual(terminal["status"], gfx_session.FAILED)
@@ -1239,7 +1199,7 @@ class PostReferenceCleanupTests(unittest.TestCase):
 class PauseNegotiationTests(unittest.TestCase):
     def test_pause_failure_is_not_silently_treated_as_paused(self):
         from unittest import mock
-        from automation import gfx_launch, launch_lease, launch_ledger
+        from automation import gfx_launch, launch_lease
         import eu4_benchmark
         # The scenario parser accepts pause; the runner must identify a missing
         # pause record before pairing.  Exercised through the small helper path

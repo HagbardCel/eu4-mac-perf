@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "benchmark"))
 
 import eu4_gfx_op_capture as capture_reader  # noqa: E402
 import eu4_gfx_startup_trace as startup  # noqa: E402
-from automation import launch_ledger, state  # noqa: E402
+from automation import launch_ledger  # noqa: E402
 
 EXIT_COMPLETE = 0
 EXIT_INCOMPLETE = 2
@@ -390,35 +390,6 @@ def capture(args: argparse.Namespace) -> int:
         print(f"capture preflight failed: {exc}", file=sys.stderr)
         return EXIT_UNAVAILABLE
 
-    ledger_path = None
-    root = Path(args.campaign_run_root).resolve() if args.campaign_run_root else None
-    if root is not None:
-        try:
-            pointer = launch_ledger.read_pointer(root)
-            if pointer is None:
-                token = state.claim_capture_budget(root, output, args.target, timeout=args.timeout)
-            else:
-                ledger_path = Path(pointer["ledger"])
-                token = launch_ledger.claim(
-                    ledger_path, campaign_id=root.name, run_root=root, output=output,
-                    targets=args.target, requested_timeout=args.timeout,
-                    executable_sha256=evidence.get("executable_sha256"))
-        except (OSError, ValueError, RuntimeError) as exc:
-            print(f"workflow launch refused: {exc}", file=sys.stderr)
-            return EXIT_LIMIT
-
-    def finish_budget(pid, status):
-        if root is None:
-            return
-        try:
-            if ledger_path is not None:
-                launch_ledger.finish(ledger_path, token, pid=pid,
-                                     status="failed" if status.startswith("failed") else "completed")
-            else:
-                state.finish_capture_budget(root, token, pid=pid, status=status)
-        except (OSError, RuntimeError, ValueError, StopIteration) as exc:
-            print(f"workflow capture receipt could not be finalized: {exc}", file=sys.stderr)
-
     try:
         report = startup.run_ops(
             targets=args.target,
@@ -433,7 +404,6 @@ def capture(args: argparse.Namespace) -> int:
             gl_reference=bool(args.gl_reference),
         )
     except (startup.StartupError, OSError, RuntimeError) as exc:
-        finish_budget(None, f"failed: {exc}")
         cleanup_errors = list(getattr(exc, "cleanup_errors", None) or [])
         if cleanup_errors:
             print("capture cleanup failed: " + "; ".join(cleanup_errors),
@@ -492,7 +462,6 @@ def capture(args: argparse.Namespace) -> int:
     (output / "capture-report.json").write_text(
         json.dumps(result, indent=2) + "\n"
     )
-    finish_budget(report.get("pid"), status)
     print(json.dumps(result, indent=2))
     if status == "complete":
         return EXIT_COMPLETE
@@ -1906,7 +1875,6 @@ def _parser() -> argparse.ArgumentParser:
     cap.add_argument("--gl-reference", action="store_true")
     cap.add_argument("--timeout", type=float, default=120.0)
     cap.add_argument("--output", required=True)
-    cap.add_argument("--campaign-run-root", help="account against an existing workflow budget")
     cap.set_defaults(func=capture)
 
     rep = sub.add_parser("replay", description="offline Metal differential replay")

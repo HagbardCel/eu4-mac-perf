@@ -58,8 +58,8 @@ The default window is two hours. DSH continues after Git checkpoints changed
 rounds. Independently qualify completed candidate revisions when the evidence
 and scope warrant it.
 
-The [governed campaign commands](automation/README.md) serve their existing
-campaign consumers and operator-controlled captures.
+Use the [operator-controlled capture commands](automation/README.md) for
+separately authorized live observations. [Historical recovery](docs/dsh-native-goal.md)
 
 ## Verification workflow
 
@@ -93,6 +93,5 @@ question before any live diagnostic. Use the maintained
 
 Offline qualification cannot launch EU4. For live development captures, use a
 specific diagnostic objective, a fresh output path and a bounded timeout.
-Stop on capture-health failure or incomplete evidence. Active campaigns also
-apply their mode, deadline and stop state. Use normal execution permissions and keep temporary outputs within
+Stop on capture-health failure or incomplete evidence. Use normal execution permissions and keep temporary outputs within
 the authorized worktree where practical. Recover historical draw-packet campaigns from their [pinned evidence](docs/evidence-retention.md#protected-collections-and-recovery-status).

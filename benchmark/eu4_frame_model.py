@@ -5639,6 +5639,9 @@ def run(
     calibration_only: bool = False,
     diagnostic_only: bool = False,
 ) -> Path:
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     if diagnostic_only:
         return _run_intrusive_diagnostic_phase_c(output_root)
     if residual_discovery and calibration_only:

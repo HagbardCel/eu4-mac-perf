@@ -2,7 +2,7 @@
 
 Date: 23 November 2026 (Europe/Berlin). Session: `run-60m-03`, campaign
 `m7-event3-20261122` under the shared objective
-[eu4-m7-event20](../../campaigns/eu4-m7-event20/objective.md). Candidate
+[eu4-m7-event20](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/campaigns/eu4-m7-event20/objective.md). Candidate
 worktree: `.local/dsh/m7-event3/workspace` (baseline `9d92a0c0`).
 
 This record keeps the findings produced by the full session audit. It adds no

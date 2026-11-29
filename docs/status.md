@@ -26,14 +26,14 @@ candidate without advancing its qualified reference.
 3. Start the goal in the assigned workspace. DSH owns continuation and Git
    checkpoints recover changed rounds. Review the worktree and release the
    session marker after shutdown.
-4. Request `eu4_replay qualify` for a completed immutable checkpoint. The
+4. Request `eu4_qualify` for a completed immutable checkpoint. The
    independent qualifier publishes keyless decisions to protected storage.
    An applicable, successful mandatory run can advance the protected ref.
    Focused results are diagnostic.
 
 [Launcher, recovery and credential handling](../dsh/README.md#bounded-native-reconstruction) ·
 [CLI and native tools](agent-tools.md) ·
-[Remaining governed campaigns](dsh-native-goal.md)
+[Historical campaign recovery](dsh-native-goal.md)
 
 Live EU4 capture requires explicit operator authorization and a concrete
 evidence gap. Routine reconstruction and qualification use retained evidence.
@@ -76,7 +76,6 @@ for reproducible performance measurements.
 ## History and next work
 
 Proceed with offline renderer reconstruction and the planned R5 test and legacy
-reduction. The [disposition inventory](../plans/repository-refactor/r0-disposition.md)
-names the remaining governed consumers and removal conditions. The dated status
+reduction. The [agent recovery record](dsh-native-goal.md) links retired workflows to their pinned source and evidence. The dated status
 history through R4 remains available at its
 [pinned revision](https://github.com/HagbardCel/eu4-mac-perf/blob/804d74996f60c64d0336e45252ee0b603ad8949d/docs/status.md).

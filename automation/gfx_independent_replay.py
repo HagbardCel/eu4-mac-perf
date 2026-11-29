@@ -3180,268 +3180,6 @@ def _default_case_destination(frame_dir: Path, metal_dir: Path,
         "directories is available")
 
 
-def _compact_recommendation(divergence: dict) -> dict | None:
-    value = divergence.get("recommended_checkpoint")
-    if isinstance(value, dict):
-        return dict(value)
-    value = _normalise_checkpoint(
-        divergence.get("next_checkpoint"), "next_checkpoint")
-    if value is not None:
-        return value
-    return _normalise_checkpoint(
-        divergence.get("suggested_checkpoint"), "suggested_checkpoint")
-
-
-def _compact_source_evidence(evidence: dict | None) -> dict | None:
-    if not isinstance(evidence, dict):
-        return None
-    checkpoint = evidence.get("checkpoint")
-    if not isinstance(checkpoint, dict):
-        return {
-            "status": evidence.get("status"),
-            "reason": evidence.get("reason"),
-            "event": evidence.get("event"),
-            "target": evidence.get("target"),
-            "checkpoint": None,
-            "gl_sha256": None,
-            "metal_sha256": None,
-        }
-    statistics = checkpoint.get("statistics") or {}
-    return {
-        "status": evidence.get("status"),
-        "reason": evidence.get("reason"),
-        "event": evidence.get("event"),
-        "target": evidence.get("target"),
-        "checkpoint": {
-            "event": checkpoint.get("event"),
-            "target": checkpoint.get("target"),
-            "resource": checkpoint.get("resource"),
-            "status": checkpoint.get("status"),
-            "authoritative": checkpoint.get("authoritative"),
-            "mismatched_pixels": statistics.get("mismatched_pixels"),
-            "max_channel_error": statistics.get("max_channel_error"),
-            # ``reconcile_checkpoints()`` names the authoritative captured
-            # reference digest ``reference_sha256``.  The compact evidence
-            # keeps publishing it as ``gl_sha256`` so agents can independently
-            # verify the source-side comparison; the Metal digest already has
-            # its own field.  A missing digest stays explicitly null.
-            "gl_sha256": (checkpoint.get("reference_sha256")
-                          or checkpoint.get("gl_sha256")),
-            "metal_sha256": checkpoint.get("metal_sha256"),
-        },
-    }
-
-
-def _compact_checkpoints(report: dict) -> tuple[list[dict], dict]:
-    """Select a bounded, causally relevant checkpoint subset.
-
-    The selection is deterministic and prioritises the first divergent
-    checkpoint, the last matching checkpoint, the divergent resource's
-    producer/predecessor events, the recommended next checkpoint, and the
-    first/last observations.  It never simply returns the first 32 rows.
-    """
-    items = [item for item in (report.get("checkpoints") or [])
-             if isinstance(item, dict)]
-    divergence = report.get("first_divergence") or {}
-    recommended = _compact_recommendation(divergence) or {}
-    selected: list[dict] = []
-    reasons: dict[tuple, list[str]] = {}
-
-    def key(item: dict):
-        return (item.get("event"), str(item.get("target") or ""))
-
-    def add(item: dict | None, reason: str) -> None:
-        if not isinstance(item, dict):
-            return
-        item_key = key(item)
-        if not any(key(existing) == item_key for existing in selected):
-            selected.append(item)
-        reasons.setdefault(item_key, []).append(reason)
-
-    div_event = divergence.get("event")
-    div_target = str(divergence.get("target") or "")
-    if div_event is not None:
-        add(next((item for item in items
-                  if item.get("event") == div_event
-                  and str(item.get("target") or "") == div_target), None),
-            "first_divergent")
-        div_resource = divergence.get("resource")
-        matching = [
-            item for item in items
-            if item.get("status") == "match"
-            and isinstance(item.get("event"), int)
-            and item["event"] < int(div_event)
-            and _checkpoint_matches_resource(item, div_resource, div_target)
-        ]
-        if matching:
-            add(max(matching, key=lambda item: item["event"]), "last_matching")
-        producer_event = divergence.get("producer_event")
-        source_evidence = divergence.get("copy_source_evidence")
-        if producer_event is not None and isinstance(source_evidence, dict):
-            source_checkpoint = source_evidence.get("checkpoint")
-            if isinstance(source_checkpoint, dict):
-                add(next((item for item in items
-                          if item.get("event") == source_checkpoint.get("event")
-                          and str(item.get("target") or "")
-                          == str(source_checkpoint.get("target") or "")), None),
-                    "copy_source")
-        for prior in divergence.get("prior_producers") or []:
-            event = prior.get("event") if isinstance(prior, dict) else None
-            if event is not None:
-                add(next((item for item in items
-                          if item.get("event") == event), None),
-                    "resource_predecessor")
-        resource = divergence.get("resource")
-        if resource:
-            related = [item for item in items
-                       if item.get("resource") == resource
-                       and isinstance(item.get("event"), int)
-                       and (div_event is None
-                            or item["event"] <= int(div_event))]
-            for item in related[-4:]:
-                add(item, "resource_predecessor")
-    else:
-        start_event = (divergence.get("unresolved_interval") or {}).get(
-            "start_event")
-        if isinstance(start_event, int):
-            add(next((item for item in items
-                      if item.get("event") == start_event
-                      and _checkpoint_matches_resource(item, "fb:0", "0")),
-                     None),
-                "last_matching")
-    if recommended.get("event") is not None:
-        add(next((item for item in items
-                  if item.get("event") == recommended["event"]), None),
-            "recommended_next")
-    if items:
-        add(items[0], "first_observation")
-        add(items[-1], "last_observation")
-    selected.sort(key=lambda item: (
-        item.get("event") if isinstance(item.get("event"), int) else -1,
-        str(item.get("target") or "")))
-    bounded = selected[:32]
-    projected = []
-    for item in bounded:
-        statistics = item.get("statistics") or {}
-        projected.append({
-            "event": item.get("event"),
-            "target": item.get("target"),
-            "resource": item.get("resource"),
-            "status": item.get("status"),
-            "authoritative": item.get("authoritative"),
-            "mismatched_pixels": statistics.get("mismatched_pixels"),
-            "max_channel_error": statistics.get("max_channel_error"),
-            "selected_because": reasons.get(key(item), []),
-        })
-    return projected, {
-        "total": len(items),
-        "selected": len(projected),
-        "bounded": 32,
-        "eligible_for_selection": len(selected),
-    }
-
-
-def _sanitize_compact_paths(value):
-    """Recursively replace absolute path tokens with their basenames.
-
-    The compact diagnosis is handed to an agent and must not leak host paths.
-    Checkpoint problems and native execution errors can embed absolute paths,
-    so the whole projection is sanitized, not just the artifact map.
-    """
-    if isinstance(value, dict):
-        return {key: _sanitize_compact_paths(item)
-                for key, item in value.items()}
-    if isinstance(value, list):
-        return [_sanitize_compact_paths(item) for item in value]
-    if isinstance(value, str):
-        return _ABSOLUTE_PATH_RE.sub(
-            lambda match: Path(match.group(0)).name or match.group(0), value)
-    return value
-
-
-_ABSOLUTE_PATH_RE = re.compile(r"(?<![/\w<:>])/(?:[^\s\",',;:]+)")
-
-
-def compact_diagnosis(report: dict) -> dict:
-    """A bounded, machine-readable diagnosis for an autonomous coding agent.
-
-    The full ``diagnostic-report.json`` keeps the dependency graph and raw
-    evidence.  This projection carries only the fields needed to choose the
-    next diagnostic action, so an agent does not need to parse a multi-megabyte
-    report or infer the causal interval from prose.
-    """
-    qualification = report.get("qualification") or {}
-    divergence = report.get("first_divergence") or {}
-    checkpoints, selection = _compact_checkpoints(report)
-    recommendation = _compact_recommendation(divergence)
-    action = divergence.get("recommended_action")
-    next_action = (
-        (recommendation or {}).get("reason")
-        or (action or {}).get("reason")
-        or "no further checkpoint is recommended by this diagnosis")
-    compact = {
-        "schema": "gfx-agent-diagnosis/v1",
-        "classification": report.get("classification"),
-        "qualified": qualification.get("qualified"),
-        "axes": qualification.get("axes"),
-        "frame": {
-            key: (report.get("frame") or {}).get(key)
-            for key in ("capture_frame_id", "present_index", "scene_index",
-                        "events", "sealed")
-        },
-        "execution": {
-            key: (report.get("execution") or {}).get(key)
-            for key in ("status", "events", "encoded", "failed",
-                        "command_status", "stage", "error")
-        },
-        "first_divergence": {
-            **{
-                key: divergence.get(key)
-                for key in ("kind", "event", "target", "resource", "operation",
-                            "entry", "caller_rva", "program", "producer_event",
-                            "producer_program", "producer_entry",
-                            "producer_caller_rva", "confidence", "root_cause",
-                            "reason", "pixel_location", "differing_bounds",
-                            "unresolved_interval", "next_checkpoint",
-                            "suggested_checkpoint", "recommended_action",
-                            "unsupported_state", "limitations",
-                            "cross_capture_excluded")
-            },
-            "copy_source_evidence": _compact_source_evidence(
-                divergence.get("copy_source_evidence")),
-            "recommended_checkpoint": recommendation,
-        },
-        "inputs": (divergence.get("inputs") or [])[:16],
-        "checkpoints": checkpoints,
-        "checkpoint_selection": selection,
-        "final": {
-            "status": (report.get("pixels") or {}).get("status"),
-            "statistics": ((report.get("pixels") or {}).get("final")
-                           or {}).get("statistics"),
-        },
-        "checkpoint_validation": {
-            key: (report.get("checkpoint_validation") or {}).get(key)
-            for key in ("status", "requested", "returned", "matched",
-                        "diagnostic", "divergent", "invalid", "problems")
-        },
-        "artifacts": {
-            key: (Path(value).name
-                  if isinstance(value, str) and Path(value).is_absolute()
-                  else value)
-            for key, value in (report.get("artifacts") or {}).items()
-        },
-        "next_action": next_action,
-    }
-    return _sanitize_compact_paths(compact)
-
-
-def write_compact_diagnosis(out_dir: Path | str, report: dict) -> Path:
-    path = Path(out_dir) / "agent-diagnosis.json"
-    path.write_text(json.dumps(compact_diagnosis(report), indent=2) + "\n",
-                    encoding="utf-8")
-    return path
-
-
 def diagnose_frame(frame_dir: Path | str, metal_result_dir: Path | str,
                    output_dir: Path | str,
                    policy: Path | str | None = None, *,
@@ -3467,8 +3205,6 @@ def diagnose_frame(frame_dir: Path | str, metal_result_dir: Path | str,
     report["artifacts"]["diagnostic_report"] = str(report_path)
     report_path.write_text(json.dumps(report, indent=2) + "\n",
                            encoding="utf-8")
-    compact_path = write_compact_diagnosis(out_dir, report)
-    report["artifacts"]["agent_diagnosis"] = str(compact_path)
     if package:
         from automation import gfx_replay_case
 
@@ -3649,9 +3385,6 @@ def _parser():
     parser.add_argument("--disable-render-target-vflip", action="store_true")
     parser.add_argument("--sampler-shift", type=int, default=None)
     parser.add_argument("--sampler-shift-min", type=int, default=7)
-    parser.add_argument(
-        "--rationale", default=None,
-        help="JSON file or inline JSON justifying this expensive experiment")
     return parser
 
 
@@ -3722,18 +3455,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.sampler_shift is not None:
         faults["sampler_shift"] = args.sampler_shift
         faults["sampler_shift_min"] = args.sampler_shift_min
-    from automation import experiment_rationale
-
-    try:
-        rationale = experiment_rationale.require(
-            args.rationale, run_root=Path.cwd())
-    except experiment_rationale.RationaleError as exc:
-        print(json.dumps({"status": "refused", "reason": str(exc)}, indent=2))
-        return 2
     try:
         report = replay(args.frame, args.out, shaders=args.shaders,
-                        faults=faults, policy=args.policy,
-                        rationale=rationale)
+                        faults=faults, policy=args.policy)
     except ReplayError as exc:
         print(json.dumps({"status": "error", "reason": str(exc)}, indent=2))
         return 1
@@ -4179,20 +3903,9 @@ def replay(
     faults: dict | None = None,
     policy: Path | str | None = None,
     timeout: float = 1800.0,
-    rationale: dict | None = None,
 ) -> dict:
-    """Execute one independent replay.
-
-    Replays are not counted against a budget: an autonomous campaign may run as
-    many justified experiments as it can explain.  A safety stop is still
-    enforced.  A caller that supplies ``rationale`` states the question, the
-    existing evidence, the gap, the hypothesis, the expected information and the
-    cheaper alternatives already tried; the harness checks only that the record
-    is structurally complete and that its evidence resolves, then stores it
-    beside the result.  Scientific merit stays the agent's judgment, and no
-    result is cached or reused automatically.
-    """
-    from automation import campaign_guard, experiment_rationale
+    """Execute one independent replay within the active execution window."""
+    from automation import campaign_guard
 
     try:
         campaign_guard.require_active_from_env()
@@ -4201,18 +3914,8 @@ def replay(
                           f"{exc.kind}: {exc.detail}") from exc
     frame = Path(frame_dir).expanduser().resolve()
     out = Path(out_dir).expanduser().resolve()
-    if rationale is not None:
-        problems = (experiment_rationale.validate(rationale)
-                    or experiment_rationale.evidence_problems(
-                        rationale, run_root=out.parent))
-        if problems:
-            raise ReplayError("rationale_invalid", "; ".join(problems))
-    result = _replay_locked(
-        frame, out, shaders=shaders, faults=faults,
-        policy=policy, timeout=timeout)
-    if rationale is not None:
-        experiment_rationale.record(out, rationale, result=result)
-    return result
+    return _replay_locked(frame, out, shaders=shaders, faults=faults,
+                          policy=policy, timeout=timeout)
 
 
 def _replay_locked(

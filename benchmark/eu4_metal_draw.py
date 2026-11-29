@@ -42,6 +42,9 @@ def build_library() -> Path:
 
 
 def launch_session(run_dir: Path, wait_seconds: float = 300) -> dict:
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     identity = base.gog_identity()
     base.running_game_pid("idle")
     library = build_library()

@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from automation import gfx_independent_replay, gfx_frame  # noqa: E402
+from automation.state import atomic_write  # noqa: E402
 from tests.test_gfx_frame_seal import _write_frame  # noqa: E402
 
 
@@ -78,7 +79,7 @@ class ContinuousCoordinatorTests(unittest.TestCase):
                     "missing_history": 0, "stale_history": 0,
                 },
             }
-            (output / "shadow-report.json").write_text(json.dumps(report))
+            atomic_write(output / "shadow-report.json", json.dumps(report))
 
     def test_coordinator_stops_at_first_difference_and_keeps_sequence(self):
         diagnoses = [
@@ -117,9 +118,9 @@ class ContinuousCoordinatorTests(unittest.TestCase):
                                side_effect=diagnoses) as diagnose:
             status = gfx_frame.shadow_coordinator(args)
         thread.join(timeout=10)
-        self.assertEqual(status, 0)
-        self.assertEqual(diagnose.call_count, 2)
         report = json.loads((self.shadow / "coordinator.json").read_text())
+        self.assertEqual(status, 0, report)
+        self.assertEqual(diagnose.call_count, 2)
         self.assertEqual(report["mode"], "continuous")
         self.assertEqual(report["status"], "ok")
         self.assertEqual(report["stop_reason"], "first_qualified_difference")
@@ -164,7 +165,7 @@ class ContinuousCoordinatorTests(unittest.TestCase):
             frame = self.frames[0]
             seal = json.loads((frame / "frame-seal.json").read_text())
             request = output / "checkpoint-request.json"
-            (output / "shadow-report.json").write_text(json.dumps({
+            atomic_write(output / "shadow-report.json", json.dumps({
                 "schema": "m7-shadow-report/v1", "mode": "continuous",
                 "status": "ok", "stage": "complete",
                 "capture_frame_id": seal["capture_frame_id"],
@@ -248,7 +249,7 @@ class ContinuousCoordinatorTests(unittest.TestCase):
             frame = self.frames[0]
             seal = json.loads((frame / "frame-seal.json").read_text())
             request = output / "checkpoint-request.json"
-            (output / "shadow-report.json").write_text(json.dumps({
+            atomic_write(output / "shadow-report.json", json.dumps({
                 "schema": "m7-shadow-report/v1", "mode": "continuous",
                 "status": "failed", "stage": "event_encode",
                 "error": "event_encode (operation 1): program 1 has no "

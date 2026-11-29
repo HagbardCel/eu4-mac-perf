@@ -18,6 +18,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -176,8 +177,8 @@ class CorrectionAcceptanceTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(dir=base)
         self.root = Path(self.temporary.name)
         self.enterContext(mock.patch.object(
-            campaign_guard, "_marker_path",
-            return_value=self.root / campaign_guard.MARKER_NAME))
+            campaign_guard, "marker_path",
+            return_value=self.root / "native-window.json"))
         for name, value in (
                 ("_current_producer", producer_identity()),
                 ("current_producer", producer_identity())):
@@ -1259,18 +1260,11 @@ class CorrectionGovernanceTests(unittest.TestCase):
         producer_patch.start()
         self.addCleanup(producer_patch.stop)
         self.model = CorrectionFixture(self.root / "model")
-        self.state_path = self.root / "state.json"
-        self.markers = self.root / "markers"
-        self.guard = campaign_guard.Guard(self.state_path)
-        environment = mock.patch.dict(os.environ, {
-            "EU4_CAMPAIGN_STATE": str(self.state_path)})
-        environment.start()
-        self.addCleanup(environment.stop)
-        marker = mock.patch.object(
-            campaign_guard, "_marker_path",
-            return_value=self.markers / campaign_guard.MARKER_NAME)
-        marker.start()
-        self.addCleanup(marker.stop)
+        self.stop = self.root / "stopped"
+        self.marker = self.root / "native-window.json"
+        self.marker.write_text(json.dumps({"session": str(self.stop), "deadline": time.time() + 60}))
+        self.enterContext(mock.patch.dict(os.environ, {campaign_guard.SESSION: str(self.stop)}))
+        self.enterContext(mock.patch.object(campaign_guard, "marker_path", return_value=self.marker))
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -1295,32 +1289,13 @@ class CorrectionGovernanceTests(unittest.TestCase):
             "qualification_contract": contract(),
         }
 
-    def test_a_stopped_campaign_refuses_before_reading_evidence(self):
-        self.guard.init(mode=campaign_guard.MODE_AUTONOMOUS)
-        self.guard.stop("invalid_evidence", "trusted reference was modified")
+    def test_a_cancelled_session_refuses_before_reading_evidence(self):
+        self.stop.touch()
         arguments = self.arguments()
         arguments["case_dir"] = self.root / "never-read"
         with self.assertRaises(correction_accept.AcceptanceError) as raised:
             correction_accept.evaluate(**arguments)
         self.assertEqual(raised.exception.kind, "campaign_refused")
-
-    def test_repeated_corrections_are_not_quota_limited(self):
-        self.guard.init(mode=campaign_guard.MODE_AUTONOMOUS)
-        arguments = self.arguments()
-        first = correction_accept.evaluate(**arguments)
-        self.assertEqual(first["result"], "accepted", first)
-        second = correction_accept.evaluate(**arguments)
-        self.assertEqual(second["result"], "accepted", second)
-        state = self.guard.state()
-        self.assertNotIn("counts", state)
-        self.assertNotIn("corrections", json.dumps(state))
-
-    def test_the_guard_has_no_correction_counter(self):
-        self.guard.init(mode=campaign_guard.MODE_AUTONOMOUS)
-        status = self.guard.status()
-        self.assertNotIn("counts", status)
-        self.assertNotIn("remaining", status)
-
 
 if __name__ == "__main__":
     unittest.main()

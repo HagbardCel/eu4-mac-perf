@@ -9,6 +9,7 @@ It does not use image similarity to decide alignment.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from automation import gfx_frame_pixels
@@ -904,3 +905,449 @@ def compare_temporal(
                     "skipped": len(skipped)},
         "artifacts": artifact_paths,
     }
+
+
+def _optional_json(path: Path) -> dict:
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _frame_meta_entries(run: Path, role: str) -> tuple[dict[int, dict], list[str]]:
+    """Collect preserved full-resolution frame metadata from a session/case."""
+    metas: dict[int, dict] = {}
+    notes: list[str] = []
+
+    def add(value: dict | None) -> None:
+        if not isinstance(value, dict):
+            return
+        meta = value.get("meta") if isinstance(value.get("meta"), dict) else value
+        if not isinstance(meta, dict):
+            return
+        index = meta.get("frame_index", value.get("frame_index"))
+        if type(index) is not int:
+            return
+        merged = dict(meta)
+        if value.get("sha256") and not merged.get("sha256"):
+            merged["sha256"] = value["sha256"]
+        if value.get("raw_file") and not merged.get("raw_file"):
+            merged["raw_file"] = value["raw_file"]
+        if value.get("preserved") is False:
+            notes.append(f"{role} frame {index} was not preserved")
+            return
+        metas.setdefault(index, merged)
+
+    result = _optional_json(run / "result.json")
+    for container in (result.get("dumps"), (result.get("pair") or {}).get("dumps")):
+        payload = ((container or {}).get(role) or {})
+        for item in payload.get("captured") or []:
+            add(item)
+        for item in (payload.get("found") or {}).values():
+            add(item)
+    repro = _optional_json(run / "repro" / "repro.json")
+    for key, value in (repro.get("frames") or {}).items():
+        if key == role and isinstance(value, dict):
+            add(value)
+    for directory in (run / role / "observe" / "captured", run / role, run / "frames"):
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.json")):
+            value = _optional_json(path)
+            if value.get("raw_file") or value.get("schema") == "gfx-frame-dump/v1":
+                add(value)
+            elif value.get("sha256") and value.get("width"):
+                add(value)
+    for path in sorted((run / "frames").glob(f"{role}-frame-*.bgra")):
+        try:
+            index = int(path.stem.rsplit("-", 1)[-1])
+        except ValueError:
+            continue
+        # Do not read or hash every payload while merely enumerating
+        # candidates; the selected window is verified during decoding.
+        metas.setdefault(index, {
+            "frame_index": index,
+            "raw_file": str(path),
+        })
+    return metas, notes
+
+
+def _frame_candidates(run: Path, role: str, meta: dict) -> list[Path]:
+    paths: list[Path] = []
+    raw = meta.get("raw_file")
+    if isinstance(raw, str) and raw:
+        paths.append(Path(raw))
+    index = meta.get("frame_index")
+    for directory in (run / role / "observe" / "captured", run / role):
+        if type(index) is int:
+            paths.append(directory / f"frame-{index}.bgra")
+    if type(index) is int:
+        paths.append(run / "frames" / f"{role}-frame-{index}.bgra")
+    return paths
+
+
+TEMPORAL_MAX_WINDOW = 4
+TEMPORAL_MAX_COMPARISONS = 12
+TEMPORAL_MAX_SELECTION_PROBES = 16
+TEMPORAL_MAX_METADATA_CANDIDATES = 4096
+
+
+def _decode_frame_meta(run: Path, role: str, index: int,
+                       meta: dict) -> tuple[dict | None, str]:
+    path = next((item for item in _frame_candidates(run, role, meta)
+                 if item.is_file()), None)
+    if path is None:
+        return None, "payload file is absent"
+    try:
+        payload = path.read_bytes()
+    except OSError as exc:
+        return None, f"payload is unreadable: {exc}"
+    declared = meta.get("sha256")
+    if declared is not None:
+        if not isinstance(declared, str) or len(declared) != 64:
+            return None, "declared payload digest is malformed"
+        if sha256_bytes(payload) != declared.lower():
+            return None, "payload digest does not match its declaration"
+    try:
+        width = int(meta.get("width") or 0)
+        height = int(meta.get("height") or 0)
+        if width <= 0 or height <= 0:
+            return None, "frame extent is absent or invalid"
+        image = decode_frame(
+            payload, width, height,
+            origin=str(meta.get("origin") or "top_left"),
+            pixel_format=str(meta.get("pixel_format") or "BGRA8"),
+        )
+    except (OSError, ValueError, TypeError, CompareError) as exc:
+        return None, f"payload cannot be decoded: {exc}"
+    return {
+        "frame_index": index,
+        "image": image,
+        "sha256": declared,
+        "identity": {
+            key: meta.get(key) for key in (
+                "backend", "game_day", "update_identity", "caller_signature",
+                "draws", "width", "height", "origin", "pixel_format")
+            if meta.get(key) is not None
+        },
+        "path": str(path),
+    }, ""
+
+
+def _load_preserved_frames(
+    run: Path, role: str, indices: list[int] | None = None,
+) -> tuple[list[dict], list[int], list[dict]]:
+    """Index metadata cheaply and decode only the requested frame indices."""
+    metas, _notes = _frame_meta_entries(run, role)
+    if indices is None:
+        selected = sorted(metas)
+    else:
+        selected = sorted({int(index) for index in indices})
+    frames: list[dict] = []
+    missing: list[int] = []
+    problems: list[dict] = []
+    for index in selected:
+        meta = metas.get(index)
+        if meta is None:
+            missing.append(index)
+            problems.append({"role": role, "frame_index": index,
+                             "reason": "no preserved metadata"})
+            continue
+        frame, problem = _decode_frame_meta(run, role, index, meta)
+        if frame is None:
+            missing.append(index)
+            problems.append({"role": role, "frame_index": index,
+                             "reason": problem})
+            continue
+        frames.append(frame)
+    return frames, sorted(set(missing)), problems
+
+
+def _payload_available(run: Path, role: str, index: int, meta: dict) -> bool:
+    """Cheap availability probe: the selected payload exists and fits metadata.
+
+    This deliberately does not decode or hash the payload; decoding the chosen
+    window is the authoritative check.  It prevents an automatic selection from
+    preferring a metadata record whose payload is absent.
+    """
+    path = next((item for item in _frame_candidates(run, role, meta)
+                 if item.is_file()), None)
+    if path is None:
+        return False
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return False
+    if size <= 0:
+        return False
+    raw_bytes = meta.get("raw_bytes")
+    if type(raw_bytes) is int and raw_bytes > 0:
+        return size == raw_bytes
+    width = meta.get("width")
+    height = meta.get("height")
+    if type(width) is int and width > 0 and type(height) is int and height > 0:
+        return size == width * height * 4
+    return True
+
+
+def inspect_temporal(run: Path, pair: dict | None, *,
+                     window: int = 1, reference_frame: int | None = None,
+                     candidate_frame: int | None = None, write_artifacts: bool = False,
+                     artifact_dir: Path | None = None) -> dict:
+    scenario = _optional_json(run / "result.json").get("scenario") or {}
+    policy = dict(scenario.get("comparison") or {})
+    policy.setdefault("policy", "diagnostic")
+    regions = policy.get("regions") or {}
+    ref_metas, _ = _frame_meta_entries(run, "reference")
+    cand_metas, _ = _frame_meta_entries(run, "candidate")
+    reference_available = sorted(ref_metas)
+    candidate_available = sorted(cand_metas)
+    window = int(window or 1)
+    window = max(1, window)
+    if window > TEMPORAL_MAX_WINDOW:
+        return {
+            "schema": TEMPORAL_SCHEMA,
+            "status": "error",
+            "reason": (
+                f"temporal window {window} exceeds the documented bound "
+                f"({TEMPORAL_MAX_WINDOW} consecutive frames per role)"),
+            "bounds": {
+                "max_window": TEMPORAL_MAX_WINDOW,
+                "max_comparisons": TEMPORAL_MAX_COMPARISONS,
+                "requested_window": window,
+            },
+        }
+    explicit_reference = reference_frame is not None
+    explicit_candidate = candidate_frame is not None
+    requested_reference = reference_frame
+    requested_candidate = candidate_frame
+    if requested_reference is None:
+        requested_reference = (pair or {}).get("frame_index")
+    if requested_candidate is None:
+        requested_candidate = (pair or {}).get("candidate_frame_index")
+
+    def window_indices(start) -> list[int]:
+        return ([start + offset for offset in range(window + 1)]
+                if type(start) is int else [])
+
+    def select(role: str, metas: dict[int, dict], preferred,
+               explicit: bool) -> dict:
+        available = sorted(metas)
+        if explicit:
+            indices = window_indices(preferred)
+            frames, missing, problems = _load_preserved_frames(
+                run, role, indices)
+            return {
+                "start": preferred,
+                "indices": indices,
+                "frames": frames,
+                "missing": missing,
+                "problems": problems,
+                "source": "explicit",
+                "fallback": False,
+                "probes": 0,
+                "candidates_considered": 0,
+                "search_exhausted": False,
+                "search_reason": "",
+                "probe_problems": [],
+            }
+        starts: list[int] = []
+        if type(preferred) is int and preferred in metas:
+            starts.append(preferred)
+        starts.extend(index for index in available if index not in starts)
+        probes = 0
+        considered = 0
+        search_exhausted = False
+        search_reason = ""
+        probe_problems: list[dict] = []
+        # Metadata presence and cheap payload availability are checked for
+        # every candidate; only a candidate worth decoding consumes a probe.
+        # The two bounds are separate so many metadata-only or missing-payload
+        # frames cannot exhaust the decode allowance.
+        for start in starts:
+            if considered >= TEMPORAL_MAX_METADATA_CANDIDATES:
+                search_exhausted = True
+                search_reason = "metadata candidate scan bound reached"
+                break
+            considered += 1
+            indices = window_indices(start)
+            if not all(index in metas for index in indices):
+                continue
+            if not all(_payload_available(run, role, index, metas[index])
+                       for index in indices):
+                continue
+            if probes >= TEMPORAL_MAX_SELECTION_PROBES:
+                search_exhausted = True
+                search_reason = "decode-attempt bound reached"
+                break
+            probes += 1
+            frames, missing, problems = _load_preserved_frames(
+                run, role, indices)
+            probe_problems.extend(problems)
+            if not missing and not problems:
+                fallback = type(preferred) is int and start != preferred
+                return {
+                    "start": start,
+                    "indices": indices,
+                    "frames": frames,
+                    "missing": missing,
+                    "problems": problems,
+                    "source": ("recorded_pair" if start == preferred
+                               else "fallback_window" if type(preferred) is int
+                               else "first_usable"),
+                    "fallback": fallback,
+                    "probes": probes,
+                    "candidates_considered": considered,
+                    "search_exhausted": False,
+                    "search_reason": "",
+                    "probe_problems": probe_problems,
+                }
+        # No complete usable window.  Keep the recorded pair (or the first
+        # available index) and report exactly why it is incomplete.
+        start = (preferred if type(preferred) is int and preferred in metas
+                 else available[0] if available else None)
+        indices = window_indices(start)
+        frames, missing, problems = _load_preserved_frames(run, role, indices)
+        return {
+            "start": start,
+            "indices": indices,
+            "frames": frames,
+            "missing": missing,
+            "problems": problems,
+            "source": "first_available",
+            "fallback": type(preferred) is int and start != preferred,
+            "probes": probes,
+            "candidates_considered": considered,
+            "search_exhausted": search_exhausted,
+            "search_reason": search_reason,
+            "probe_problems": probe_problems,
+        }
+
+    reference_selection = select("reference", ref_metas, requested_reference,
+                                explicit_reference)
+    candidate_selection = select("candidate", cand_metas, requested_candidate,
+                                 explicit_candidate)
+    selected_reference = reference_selection["start"]
+    selected_candidate = candidate_selection["start"]
+    reference_indices = reference_selection["indices"]
+    candidate_indices = candidate_selection["indices"]
+    reference_frames = reference_selection["frames"]
+    candidate_frames = candidate_selection["frames"]
+    reference_missing = reference_selection["missing"]
+    candidate_missing = candidate_selection["missing"]
+    reference_problems = reference_selection["problems"]
+    candidate_problems = candidate_selection["problems"]
+    reference_pairs = ([(index, index + 1)
+                        for index in range(selected_reference,
+                                           selected_reference + window)]
+                       if type(selected_reference) is int else [])
+    candidate_pairs = ([(index, index + 1)
+                        for index in range(selected_candidate,
+                                           selected_candidate + window)]
+                       if type(selected_candidate) is int else [])
+    cross_pairs = ([(int(selected_reference), int(selected_candidate))]
+                   if type(selected_reference) is int
+                   and type(selected_candidate) is int else [])
+    requested_comparisons = (len(reference_pairs) + len(candidate_pairs)
+                             + len(cross_pairs))
+    if requested_comparisons > TEMPORAL_MAX_COMPARISONS:
+        return {
+            "schema": TEMPORAL_SCHEMA,
+            "status": "error",
+            "reason": (
+                f"{requested_comparisons} requested temporal comparisons "
+                f"exceed the documented bound ({TEMPORAL_MAX_COMPARISONS})"),
+            "bounds": {
+                "max_window": TEMPORAL_MAX_WINDOW,
+                "max_comparisons": TEMPORAL_MAX_COMPARISONS,
+                "requested_comparisons": requested_comparisons,
+            },
+        }
+
+    artifacts = None
+    if write_artifacts:
+        directory = artifact_dir
+        artifacts = {
+            "dir": Path(directory) if directory else run / "temporal",
+            "amplification": 4,
+        }
+    report = compare_temporal(
+        reference_frames, candidate_frames,
+        policy=policy, regions=regions,
+        cross_pairs=cross_pairs,
+        reference_consecutive=reference_pairs,
+        candidate_consecutive=candidate_pairs,
+        max_pairs=min(TEMPORAL_MAX_COMPARISONS,
+                      max(1, requested_comparisons)),
+        artifacts=artifacts,
+    )
+    report["selected"] = {
+        "reference": selected_reference,
+        "candidate": selected_candidate,
+        "window": window,
+        "explicit": {
+            "reference": explicit_reference,
+            "candidate": explicit_candidate,
+        },
+        "requested_pair": {
+            "reference": requested_reference,
+            "candidate": requested_candidate,
+        },
+        "source": {
+            "reference": reference_selection["source"],
+            "candidate": candidate_selection["source"],
+        },
+        "fallback": {
+            "reference": reference_selection["fallback"],
+            "candidate": candidate_selection["fallback"],
+        },
+        "probes": {
+            "reference": reference_selection["probes"],
+            "candidate": candidate_selection["probes"],
+        },
+        "candidates_considered": {
+            "reference": reference_selection["candidates_considered"],
+            "candidate": candidate_selection["candidates_considered"],
+        },
+        "search_exhausted": {
+            "reference": reference_selection["search_exhausted"],
+            "candidate": candidate_selection["search_exhausted"],
+        },
+        "search_reason": {
+            "reference": reference_selection["search_reason"],
+            "candidate": candidate_selection["search_reason"],
+        },
+        "indices": {
+            "reference": reference_indices,
+            "candidate": candidate_indices,
+        },
+    }
+    report["fallback_used"] = bool(
+        reference_selection["fallback"] or candidate_selection["fallback"])
+    report["selection_search_exhausted"] = bool(
+        reference_selection["search_exhausted"]
+        or candidate_selection["search_exhausted"])
+    report["preserved"] = {
+        "reference": reference_available,
+        "candidate": candidate_available,
+    }
+    report["missing"] = {
+        "reference": reference_missing,
+        "candidate": candidate_missing,
+        "requested_reference": [index for index in reference_indices
+                                if index not in ref_metas],
+        "requested_candidate": [index for index in candidate_indices
+                                if index not in cand_metas],
+    }
+    report["invalid"] = (
+        reference_problems + candidate_problems
+        + reference_selection.get("probe_problems", [])
+        + candidate_selection.get("probe_problems", []))
+    report["bounds"] = {
+        "max_window": TEMPORAL_MAX_WINDOW,
+        "max_comparisons": TEMPORAL_MAX_COMPARISONS,
+        "requested_window": window,
+        "requested_comparisons": requested_comparisons,
+    }
+    return report

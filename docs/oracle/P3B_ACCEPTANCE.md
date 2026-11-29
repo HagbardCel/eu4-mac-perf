@@ -1,5 +1,8 @@
 # P3-B acceptance memo
 
+Historical workflow. Use the [pinned recovery instructions](README.md#historical-agent-experiments)
+to run the verifier and replay the published artifact.
+
 **Status:** the single declared evaluation has been performed and **certified**,
 and its sealed receipt is published and re-verified by a model-free guard. Run
 `p3b-acceptance-20261017`; see [Results](#results). The design it references is

@@ -67,13 +67,10 @@ functionality. Aim for a nonpositive enabling change and review any exception
 explicitly. Pure moves carry no reduction credit. [Refactoring plan](../plans/repository-refactor/approved-plan.md)
 
 The repository owns scientific methodology, protected qualification and
-minimal safety enforcement. Development capture and replay tools run directly
-under operational safeguards. DSH owns constraints on unattended campaigns. OpenCode remains the supported transitional
-campaign runtime. Native DSH owns autonomous continuation in the permanent
-target and already operates explicitly authorized DSH experiments. The
-permanent default is a two-hour autonomous session with recoverable native
-continuation. Checkpoint the authorized Git worktree after each changed round
-and before continuation. R4 owns those lifecycle guarantees. [Runtime contracts](../automation/README.md)
+minimal safety enforcement. Native DSH owns autonomous goals and continuation.
+Use a two-hour offline window by default and checkpoint the linked Git worktree
+after each changed round. Operator live capture uses the same scientific
+owners under the applicable operational safeguards. [Native runtime](../dsh/README.md)
 
 The earlier domain-by-domain roadmap, its performance hypotheses and the
 exploratory GL/Metal interoperation rationale are preserved in the

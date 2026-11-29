@@ -289,6 +289,9 @@ def write_report(run_dir: Path, phases: list[dict], anchor: dict, game_pid: int,
 
 
 def run(output_root: Path) -> Path:
+    from automation import campaign_guard
+
+    campaign_guard.require_live_campaign()
     evidence = auto.preflight(require_privilege=True)
     sampler = offline_preflight()
     base.running_game_pid("idle")

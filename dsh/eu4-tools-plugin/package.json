@@ -7,7 +7,6 @@
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
-    "./bridge": "./lib/bridge.js",
     "./package.json": "./package.json"
   },
   "files": ["lib/*.js"],
