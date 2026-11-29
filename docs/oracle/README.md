@@ -1,13 +1,8 @@
 # EU IV Oracle — ground-truth acquisition and reconstruction
 
-**Status:** the P3 slice is **complete and on `main`**, released as annotated tag
-`oracle-v2-p3b-20261017` (merge `f751555`, PR #59): the deterministic
-infrastructure under `oracle/slice/`, the pinned OpenCode **binding**
-(`oracle/slice/opencode.py`) with its guarded, model-free CI re-verification
-(`tooling/common/check_oracle_receipt.py`), and the single declared P3-B
-acceptance run `p3b-acceptance-20261017`, which **certified** (visible 12/12,
-held-out 10/10) and whose sealed receipt is published under
-`docs/oracle/receipts/`. The program's **P4/P4b** stage is **complete and on
+P3 and G3a were historical synthetic agent experiments. Their sealed
+results and pinned recovery commands are below. The current Oracle retains
+function observations, recording and independent certification. The program's **P4/P4b** stage is **complete and on
 `main`**, released as annotated tag `oracle-v2-p4b-20261018` (merge `fdf0820`,
 PR #66): the function-agnostic, policy-pluggable recorder plus a synthetic target
 (**P4r-A**, **P4r-B**, **P4r-C** — the record schema and immutable evidence store;
@@ -29,6 +24,33 @@ directory is authoritative for **capture/validation infrastructure** only; the
 function-level reconstruction lifecycle stays in the reconstruction contract
 [`../renderer-reconstruction-and-differential-validation.md`](../renderer-reconstruction-and-differential-validation.md)
 (merged in PR #44).
+
+## Historical agent experiments
+
+P3-B certified a repair on the synthetic `synth:apply` slice (12 visible
+and 10 held-out fixtures). The [published acceptance memo](P3B_ACCEPTANCE.md)
+links the sealed receipt, pre-registration, artifact and sanitized event
+summary. The receipt digest is
+`39ed383b56d8e7f204fac973a75813cf47da73b9cabc3968837784f4f83af0c2`.
+From a separate checkout of `4acaef48f8906ff32301901fba1a1ac9b4c30815` run:
+
+```sh
+python3 tooling/common/check_oracle_receipt.py --require-receipts
+```
+
+R5a verified the receipt and replayed both corpora at that pin with Python
+3.14 and Apple Clang on arm64 macOS. The verifier uses the retrospective
+source pin `8901593ccdb539fde8f9d1adf82405d71df05837`. The actual
+launch driver was uncommitted, the per-tool journal and original agent
+trajectory remain unavailable for verification, and case coverage is
+synthetic. The [recorded-original transcript gap](../status.md#recovery-and-open-gaps)
+is a separate evidence limitation.
+
+G3a demonstrated a synthetic adapter seam on the same function package.
+At `1ddd4809703f74e2060ff01033d04790b1d19cf9`, run
+`python3 -m unittest discover -s tests -p 'test_oracle_function_agent_*.py'`.
+R5a ran all 34 tests on the same host. This is deterministic conformance
+evidence for the synthetic package. [G3a work order](work-orders/G3a.md)
 
 ## Purpose
 

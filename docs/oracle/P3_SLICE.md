@@ -1,5 +1,8 @@
 # P3 synthetic OpenCode slice
 
+Historical workflow. Use the [pinned recovery instructions](README.md#historical-agent-experiments)
+to run the verifier and replay the published artifact.
+
 **Status:** complete and released. PR-A (deterministic infrastructure) is
 implemented under `oracle/slice/`; PR-B binds the pinned OpenCode binary
 (`oracle/slice/opencode.py`, `oracle/slice/opencode_config/`), drives the pilot,
