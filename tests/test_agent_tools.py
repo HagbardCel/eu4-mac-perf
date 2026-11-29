@@ -1339,12 +1339,12 @@ class DiagnosticSurfaceTests(ToolTests):
         self.assertFalse(temporal["selection_search_exhausted"])
         for role in ("reference", "candidate"):
             self.assertLessEqual(temporal["selected"]["probes"][role],
-                                 agent_tools.TEMPORAL_MAX_SELECTION_PROBES)
+                                 gfx_frame_compare.TEMPORAL_MAX_SELECTION_PROBES)
             self.assertEqual(
                 temporal["selected"]["candidates_considered"][role], 20)
         self.assertEqual({index for _role, index in decoded}, {20, 21})
         self.assertLessEqual(len(decoded),
-                             2 * agent_tools.TEMPORAL_MAX_SELECTION_PROBES)
+                             2 * gfx_frame_compare.TEMPORAL_MAX_SELECTION_PROBES)
 
     def test_explicit_unusable_frame_remains_incomplete_with_large_session(self):
         with tempfile.TemporaryDirectory() as temporary:

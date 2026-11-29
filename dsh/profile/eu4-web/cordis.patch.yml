@@ -57,3 +57,5 @@
     graceMs: 12000
 - id: tool-goal
   disabled: false
+- id: command-goal
+  disabled: false
