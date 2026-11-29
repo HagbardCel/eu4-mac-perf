@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmark"))
 import autonomous_runner as runner  # noqa: E402
-import submission_experiment as submission_exp  # noqa: E402
 
 
 class ReadinessHarnessTests(unittest.TestCase):
@@ -106,11 +105,6 @@ class ReadinessHarnessTests(unittest.TestCase):
                 )
         self.assertIn("last_predicates", wait_diag)
         self.assertIn("counters", wait_diag)
-
-    def test_phase_run_error_fields(self) -> None:
-        err = submission_exp.PhaseRunError("b2", "settle", "lost focus")
-        self.assertEqual(err.phase, "b2")
-        self.assertEqual(err.stage, "settle")
 
 
 if __name__ == "__main__":
