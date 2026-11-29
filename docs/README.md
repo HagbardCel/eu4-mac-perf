@@ -4,6 +4,7 @@
 | -------- | ------- |
 | [architecture.md](architecture.md) | Permanent functionality, tool boundaries, execution modes and ownership principles |
 | [architecture-budget.md](architecture-budget.md) | Functional tree, exact source census, ownership and 30,000 LOC contraction target |
+| [architecture-census.csv](architecture-census.csv) | Version-controlled source ownership mapping (primary node, class, LOC) |
 | [status.md](status.md) | Current measured state, qualification gates, blockers |
 | [Renderer knowledge](renderer/README.md) | Original renderer, faithful backends, function contracts, and findings |
 | [roadmap.md](roadmap.md) | Navigation to the architecture and near-term strategy (not a second roadmap) |

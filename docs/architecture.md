@@ -26,7 +26,11 @@ not interchangeable.
 Production Metal rendering must not depend on OpenGL/Metal interoperability.
 OpenGL remains available for faithful reconstruction and independent
 comparison, and reconstructed faithful OpenGL is a permanent live-replacement
-target in its qualified scope.
+target in its qualified scope. [Decision 0005](decisions/0005-faithful-gl-reference-and-live-replacement.md)
+clarifies and partly supersedes [0001](decisions/0001-semantic-gfx-then-metal.md):
+the production-interoperation prohibition remains, while a maintained faithful
+OpenGL reference and future live replacement are explicit targets. Diagnostic
+differential execution is not production interoperation.
 
 Each architectural decision has one authoritative document. This document owns
 permanent functionality, tool boundaries, execution modes and naming policy.
@@ -379,9 +383,9 @@ cannot silently convert an unexplained divergence into an accepted result.
 `gfx_frame_pixels`, `gfx_align`, `gfx_diagnostics`, `gfx_prefix_check`,
 function-oracle comparison and correction acceptance.
 
-The comparison engine operates on typed observations and is shared by function
-and renderer testing. Milestone-specific comparison implementations are not
-retained. A successful execution is not a successful differential test; a
+The target comparison engine operates on typed observations and must be shared
+by function and renderer testing. Milestone-specific comparison implementations
+are not retained. A successful execution is not a successful differential test; a
 successful differential test is not independent qualification.
 
 ### 5.7 Independent qualification
@@ -409,6 +413,35 @@ or evidence primitives; shared primitives may run from a trusted revision while
 qualification authority remains separate. The simplified keyless direction is
 retained. Retired signing infrastructure and generalized governance mechanisms
 are not reintroduced.
+
+The following scientific validity constraints are permanent:
+
+- Independently verify the effective command, executable identity and execution
+  environment, not only the candidate revision.
+- Keep original evidence, derived portable evidence and restricted candidate
+  inputs distinct.
+- State shared-address-space and observation-perturbation limitations
+  explicitly; an in-process observation is not automatically equivalent to an
+  isolated execution.
+- Verify historical receipt authenticity and artifacts without unnecessarily
+  rebuilding the historical implementation.
+- For current-candidate applicability, check the relevant source closure,
+  recipe, environment and reference; a historical match is not current
+  applicability.
+- Verify aggregates against mandatory policy, individual case results and their
+  artifacts.
+- Keep offline qualification distinct from live EU4 execution; offline
+  qualification cannot authorize or claim a live run.
+- Preserve independently measured negative controls and require them in the
+  applicable mandatory policy.
+- State comparison applicability across differing architectures, GL
+  implementations, contexts, macOS environments and pinned executable
+  identities. A result from one environment does not automatically apply to
+  another.
+
+These remain requirements even when the maintained qualification path is
+keyless. Historical signed receipts keep their existing pinned verification
+procedures.
 
 ### 5.8 Profiling and optimization
 
@@ -512,7 +545,7 @@ semantically appropriate.
 **There is one maintained implementation of faithful OpenGL rendering
 semantics and one maintained implementation of Metal rendering semantics.**
 
-Both support offline and live execution:
+The target is that both support offline and live execution:
 
 ```text
 Offline case adapter ──┐
@@ -521,9 +554,10 @@ Live EU4 adapter ──────┘
 ```
 
 The offline adapter supplies captured or synthetic state and operations. The
-live adapter translates actual engine calls and state into the same relevant
-backend operations. Resource handling, state semantics, shader handling and
-draw execution are shared wherever appropriate. Input acquisition, context
+live adapter must translate actual engine calls and state into the same
+relevant backend operations. Resource handling, state semantics, shader
+handling and draw execution must be shared wherever appropriate; this sharing
+is a target requirement, not a current claim. Input acquisition, context
 ownership, synchronization and presentation may remain adapter-specific.
 
 Offline replay must not develop into a renderer that differs from the renderer
@@ -534,15 +568,19 @@ renderer.
 
 ### 6.2 Required execution modes
 
-| Execution mode | Faithful OpenGL | Metal | Current status |
-| --- | --- | --- | --- |
-| Offline selected-operation replay | Required | Required | Partial/diagnostic |
-| Offline selected-draw replay | Required | Required | Implemented; scoped qualification |
-| Offline full-frame replay | Required | Required | Implemented; case-bound |
-| Offline multi-frame replay | Required | Required | Implemented; case-bound |
-| Live differential replay | Required | Required | Partial/diagnostic |
-| Live shadow execution | Required | Required | Scoped implementation |
-| Live renderer replacement | Required | Required | Not implemented; future objective |
+| Execution mode | Faithful OpenGL requirement | Faithful OpenGL current | Metal requirement | Metal current |
+| --- | --- | --- | --- | --- |
+| Offline selected-operation replay | Required | Partial: selected-draw and function-level evidence; generic operation replay not established | Required | Partial: retained operation/draw cases |
+| Offline selected-draw replay | Required | Implemented and independently qualified for one offscreen 864 × 558 RGBA8 draw | Required | Implemented; case-bound qualified draws |
+| Offline full-frame replay | Required | Not established | Required | Implemented for retained captured frames; case-bound |
+| Offline multi-frame replay | Required | Not established | Required | Implemented for retained sequences; case-bound |
+| Live differential replay | Required | Partial/diagnostic: live capture plus offline GL control; no general live differential mode | Required | Partial/diagnostic: dual-process alignment and live capture; no general live differential mode |
+| Live shadow execution | Required | Not implemented | Required | Scoped implementation through the Metal shadow bridge |
+| Live renderer replacement | Required | Not implemented; permanent target | Required | Not implemented; future objective |
+
+The current values are summaries only. [Status](status.md) and the
+[renderer knowledge index](renderer/README.md) own the exact evidence and
+qualification scope.
 
 The operator has selected faithful OpenGL live replacement as a permanent
 target. It provides an additional fidelity check before Metal migration. It is
@@ -635,6 +673,9 @@ AGENTS.md
   targets, dispositions and trade-offs.
 - Status: current implementation and qualification state.
 - Renderer knowledge: established scientific findings and evidence.
+- Decision records: immutable architecture decisions. [0005](decisions/0005-faithful-gl-reference-and-live-replacement.md)
+  clarifies and partly supersedes [0001](decisions/0001-semantic-gfx-then-metal.md)
+  while retaining its production-interoperation prohibition.
 - Strategy: near-term ordering and priorities; it defers permanent
   architecture decisions to this document.
 

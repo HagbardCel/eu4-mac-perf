@@ -77,8 +77,10 @@ for reproducible performance measurements.
 ## History and next work
 
 Proceed with the R6 operating-model proof and the contraction work packages in
-the [architecture budget](architecture-budget.md). R5a, R5b and R5d have merged;
-the R5 test and legacy reduction is no longer pending. The
+the [architecture budget](architecture-budget.md). R5a, R5b and R5d have merged.
+R5c and R5e are partially complete; their residual scope is proposed for transfer
+to the contraction owners and requires operator review. The R5 programme is not
+claimed complete. The
 [agent recovery record](dsh-native-goal.md) links retired workflows to their
 pinned source and evidence. The dated status history through R4 remains
 available at its
