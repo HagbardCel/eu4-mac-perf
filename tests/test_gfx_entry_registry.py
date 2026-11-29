@@ -1,5 +1,3 @@
-import contextlib
-import io
 import json
 import shutil
 import sys
@@ -10,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmark"))
 import eu4_metal_boot as probe  # noqa: E402
-from automation import next_blocker as triage  # noqa: E402
+from automation import next_blocker  # noqa: E402
 
 
 _P6 = bytes.fromhex("554889e54157")
@@ -49,8 +47,6 @@ BASELINE = (
 _ROOT = Path(__file__).resolve().parents[1]
 _PR5 = _ROOT / "results/20261102T100321Z-metal-init"
 _PR6 = _ROOT / "results/20261102T120220Z-metal-init"
-_DISCLAIMER = "A diagnostic stop does not show that a replacement ran or that a frame was drawn."
-_RECEIPT = "Validated _GfxCreateVertexBuffer success receipt, recorded from this process."
 
 
 def _line(name: str, entry: str, end: str, fn: str, prefix: str) -> str:
@@ -139,7 +135,7 @@ class GfxEntryRegistryTests(unittest.TestCase):
     def _diagnose(self, path: Path) -> dict:
         before = _files(path)
         with patch("eu4_metal_boot._quarantine", side_effect=AssertionError("quarantine")):
-            diag = triage.diagnose(path)
+            diag = next_blocker.diagnose(path)
         self.assertEqual(_files(path), before)
         return diag
 
@@ -151,7 +147,6 @@ class GfxEntryRegistryTests(unittest.TestCase):
         for src, pid, symbol, rva, preceding, kind, inside in expected:
             with self.subTest(src=src.name):
                 diag = self._diagnose(self._copy(src))
-                text = triage.format_diagnosis(diag)
                 self.assertEqual(diag["kind"], kind)
                 self.assertEqual(diag["d1"], "not_started")
                 self.assertEqual(diag["process"], pid)
@@ -164,18 +159,8 @@ class GfxEntryRegistryTests(unittest.TestCase):
                 self.assertIs(diag["pinned_image"], True)
                 self.assertIs(diag["pinned_sha256"], True)
                 self.assertEqual(diag["vertex_buffer_receipt"], "validated")
-                self.assertIn(f"return_rva: {rva:#x}", text)
-                self.assertIn("inside_replaced_body: " + ("yes" if inside else "no"), text)
-                self.assertIn(_RECEIPT, text)
-                self.assertIn("reached its success-reporting point", text)
-                self.assertIn(_DISCLAIMER, text)
-                self.assertNotIn("callsite", text.lower())
-                self.assertNotIn("call byte", text.lower())
-                self.assertNotIn("_GfxInitializeTexture", text)
-                self.assertNotIn("CGraphics", text)
                 if preceding is not None:
                     self.assertEqual(diag["preceding_byte_rva"], preceding)
-                    self.assertIn(f"preceding_byte_rva: {preceding:#x}", text)
 
     def _pr6(self, edit) -> Path:
         names = ("metadata.json", "init.json", "stop.json", "create.json")
@@ -224,7 +209,6 @@ class GfxEntryRegistryTests(unittest.TestCase):
         diag = self._diagnose(path)
         self.assertEqual(diag["kind"], "gl_diagnostic")
         self.assertEqual(diag["vertex_buffer_receipt"], "absent")
-        self.assertIn("No vertex-buffer receipt was recorded.", triage.format_diagnosis(diag))
 
     def test_recorded_ranges_keep_pr6_outside_the_later_texture_body(self) -> None:
         recorded = self._diagnose(self._copy(_PR6))
@@ -307,16 +291,12 @@ class GfxEntryRegistryTests(unittest.TestCase):
         (broken / "create.json").write_text("{")
         self.assertEqual(self._diagnose(broken)["kind"], "incomplete")
 
-    def test_main_exit_is_not_the_game_result(self) -> None:
+    def test_diagnosis_is_read_only(self) -> None:
         path = self._copy(_PR6)
         before = _files(path)
         with patch("eu4_metal_boot._quarantine", side_effect=AssertionError("quarantine")):
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(triage.main([str(path)]), 0)
+            next_blocker.diagnose(path)
         self.assertEqual(_files(path), before)
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(triage.main([str(path / "init.json")]), 1)
-            self.assertEqual(triage.main(["/no/such/metal-init-dir"]), 1)
 
 
 class D1StateTests(unittest.TestCase):
@@ -350,30 +330,30 @@ class D1StateTests(unittest.TestCase):
 
     def test_draw_reached_requires_game_provenance(self) -> None:
         files = self._base()
-        diag = triage.diagnose(self._dir(files))
+        diag = next_blocker.diagnose(self._dir(files))
         self.assertEqual(diag["d1"], "draw_reached")
         self.assertEqual(diag["kind"], "draw_reached")
         files["draw_invocation.json"] = files["draw_invocation.json"].replace(
             '"provenance":"game"', '"provenance":"rejected"'
         )
-        rejected = triage.diagnose(self._dir(files))
+        rejected = next_blocker.diagnose(self._dir(files))
         self.assertEqual(rejected["d1"], "error")
         self.assertNotEqual(rejected["kind"], "draw_reached")
 
     def test_draw_stop_without_a_receipt_is_not_reached(self) -> None:
         files = self._base()
         del files["draw_invocation.json"]
-        diag = triage.diagnose(self._dir(files))
+        diag = next_blocker.diagnose(self._dir(files))
         self.assertEqual(diag["d1"], "error")
         self.assertNotEqual(diag["kind"], "draw_reached")
 
     def test_receipt_without_a_draw_stop_is_not_reached(self) -> None:
         files = self._base()
         del files["stop.json"]
-        self.assertEqual(triage.diagnose(self._dir(files))["d1"], "error")
+        self.assertEqual(next_blocker.diagnose(self._dir(files))["d1"], "error")
         files = self._base()
         files["stop.json"] = files["stop.json"].replace('"reason":"draw"', '"reason":"blocked_at"')
-        diag = triage.diagnose(self._dir(files))
+        diag = next_blocker.diagnose(self._dir(files))
         self.assertNotEqual(diag["d1"], "draw_reached")
         self.assertNotEqual(diag["kind"], "draw_reached")
 
@@ -382,40 +362,40 @@ class D1StateTests(unittest.TestCase):
         meta = json.loads(files["metadata.json"])
         del meta["gog"]["executable_sha256"]
         files["metadata.json"] = json.dumps(meta) + "\n"
-        missing = triage.diagnose(self._dir(files))
+        missing = next_blocker.diagnose(self._dir(files))
         self.assertEqual(missing["d1"], "error")
         self.assertNotEqual(missing["kind"], "draw_reached")
         files = self._base()
         meta = json.loads(files["metadata.json"])
         del meta["gog"]
         files["metadata.json"] = json.dumps(meta) + "\n"
-        absent = triage.diagnose(self._dir(files))
+        absent = next_blocker.diagnose(self._dir(files))
         self.assertEqual(absent["d1"], "error")
         self.assertNotEqual(absent["kind"], "draw_reached")
 
     def test_draw_requires_a_terminal_launcher_stop(self) -> None:
         files = self._base()
         files["metadata.json"] = files["metadata.json"].replace('"exit_code":2', '"exit_code":0')
-        diag = triage.diagnose(self._dir(files))
+        diag = next_blocker.diagnose(self._dir(files))
         self.assertEqual(diag["d1"], "error")
         self.assertNotEqual(diag["kind"], "draw_reached")
 
     def test_cross_pid_and_incomplete_context_are_errors(self) -> None:
         files = self._base()
         files["draw_invocation.json"] = files["draw_invocation.json"].replace('"pid":7', '"pid":8')
-        self.assertEqual(triage.diagnose(self._dir(files))["d1"], "error")
+        self.assertEqual(next_blocker.diagnose(self._dir(files))["d1"], "error")
         files = self._base()
         files["draw_invocation.json"] = files["draw_invocation.json"].replace(
             '"context_want":0,"context_got":0,"context_complete":true',
             '"context_want":10,"context_got":4,"context_complete":true',
         )
-        self.assertEqual(triage.diagnose(self._dir(files))["d1"], "error")
+        self.assertEqual(next_blocker.diagnose(self._dir(files))["d1"], "error")
         files = self._base()
         files["draw_invocation.json"] = files["draw_invocation.json"].replace(
             '"context_want":0,"context_got":0,"context_complete":true',
             '"context_want":10,"context_got":4,"context_complete":false',
         )
-        reached = triage.diagnose(self._dir(files))
+        reached = next_blocker.diagnose(self._dir(files))
         self.assertEqual(reached["d1"], "draw_reached")
         self.assertEqual(reached["kind"], "draw_reached")
 
@@ -432,7 +412,7 @@ class D1StateTests(unittest.TestCase):
         return files
 
     def test_blocked_at_is_not_init_success(self) -> None:
-        diag = triage.diagnose(self._dir(self._blocker()))
+        diag = next_blocker.diagnose(self._dir(self._blocker()))
         self.assertEqual(diag["d1"], "blocked_at")
         self.assertEqual(diag["kind"], "blocked_at")
         self.assertNotEqual(diag["kind"], "gl_diagnostic")
@@ -440,36 +420,36 @@ class D1StateTests(unittest.TestCase):
     def test_blocked_at_requires_the_receipt(self) -> None:
         files = self._blocker()
         del files["blocked_at.json"]
-        missing = triage.diagnose(self._dir(files))
+        missing = next_blocker.diagnose(self._dir(files))
         self.assertEqual(missing["d1"], "error")
         self.assertNotEqual(missing["kind"], "blocked_at")
         files = self._blocker()
         del files["metadata.json"]
-        self.assertEqual(triage.diagnose(self._dir(files))["d1"], "error")
+        self.assertEqual(next_blocker.diagnose(self._dir(files))["d1"], "error")
         files = self._blocker()
         files["blocked_at.json"] = files["blocked_at.json"].replace(
             '"symbol":"_GfxInitializeTexture"', '"symbol":"_GfxDraw"'
         )
-        mismatched = triage.diagnose(self._dir(files))
+        mismatched = next_blocker.diagnose(self._dir(files))
         self.assertEqual(mismatched["d1"], "error")
         self.assertNotEqual(mismatched["kind"], "blocked_at")
         files = self._blocker()
         files["blocked_at.json"] = files["blocked_at.json"].replace('"caller_rva":"0x1000"', '"caller_rva":"0x1001"')
-        self.assertEqual(triage.diagnose(self._dir(files))["d1"], "error")
+        self.assertEqual(next_blocker.diagnose(self._dir(files))["d1"], "error")
 
     def test_blocked_at_requires_the_pinned_sha(self) -> None:
         files = self._blocker()
         meta = json.loads(files["metadata.json"])
         del meta["gog"]["executable_sha256"]
         files["metadata.json"] = json.dumps(meta) + "\n"
-        missing = triage.diagnose(self._dir(files))
+        missing = next_blocker.diagnose(self._dir(files))
         self.assertEqual(missing["d1"], "error")
         self.assertNotEqual(missing["kind"], "blocked_at")
         files = self._blocker()
         meta = json.loads(files["metadata.json"])
         meta["gog"]["executable_sha256"] = "0" * 64
         files["metadata.json"] = json.dumps(meta) + "\n"
-        mismatched = triage.diagnose(self._dir(files))
+        mismatched = next_blocker.diagnose(self._dir(files))
         self.assertEqual(mismatched["d1"], "error")
         self.assertNotEqual(mismatched["kind"], "blocked_at")
 
@@ -477,17 +457,17 @@ class D1StateTests(unittest.TestCase):
         receipt = '{"pid":999,"success":1,"symbol":"_GfxCreateVertexBuffer"}\n'
         files = self._base()
         files["create.json"] = receipt
-        draw = triage.diagnose(self._dir(files))
+        draw = next_blocker.diagnose(self._dir(files))
         self.assertEqual(draw["d1"], "error")
         self.assertNotEqual(draw["kind"], "draw_reached")
         files = self._blocker()
         files["create.json"] = receipt
-        blocked = triage.diagnose(self._dir(files))
+        blocked = next_blocker.diagnose(self._dir(files))
         self.assertEqual(blocked["d1"], "error")
         self.assertNotEqual(blocked["kind"], "blocked_at")
         files = self._base()
         files["create.json"] = "{\n"
-        malformed = triage.diagnose(self._dir(files))
+        malformed = next_blocker.diagnose(self._dir(files))
         self.assertEqual(malformed["d1"], "error")
         self.assertNotEqual(malformed["kind"], "draw_reached")
 

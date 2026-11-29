@@ -8,7 +8,6 @@ reconstruction, a bounded original capture, a later milestone, or nothing.
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import sys
@@ -383,9 +382,6 @@ _PROBE_RANGES = {
     "9d88806aa662cecf63cebeb7e909f6111bec7b7a27babb1e4aae6c9a110eb507": _PR8_RANGES,
 }
 _BACKEND = {"unsupported", "reentry", "unresolved_forward"}
-_DISCLAIMER = (
-    "A diagnostic stop does not show that a replacement ran or that a frame was drawn."
-)
 
 
 def _load_events(path: Path) -> tuple[dict[str, bool], dict[str, dict | None]]:
@@ -686,38 +682,6 @@ def diagnose(path: Path) -> dict:
     }
 
 
-def format_diagnosis(diag: dict) -> str:
-    lines = ["Metal migration diagnostic", f"kind: {diag['kind']}", f"d1: {diag['d1']}"]
-    if diag["process"] is not None:
-        lines.append(f"process: {diag['process']}")
-    if diag["init_success"] is not None:
-        lines.append("metal_init: " + ("success" if diag["init_success"] else "failed"))
-    receipt = diag["vertex_buffer_receipt"]
-    if receipt == "validated":
-        lines.append("Validated _GfxCreateVertexBuffer success receipt, recorded from this process.")
-        lines.append("The receipt shows the replacement reached its success-reporting point.")
-    elif receipt == "absent":
-        lines.append("No vertex-buffer receipt was recorded.")
-    else:
-        lines.append("vertex_buffer_receipt: unvalidated")
-    for key in ("stop_symbol", "stop_reason"):
-        if diag[key]:
-            lines.append(f"{key}: {diag[key]}")
-    for key in ("return_rva", "preceding_byte_rva"):
-        if diag[key] is not None:
-            lines.append(f"{key}: {diag[key]:#x}")
-    flags = (
-        "inside_replaced_body", "threads_agree", "pinned_image", "pinned_sha256", "launcher_signaled",
-    )
-    for key in flags:
-        if diag[key] is not None:
-            lines.append(f"{key}: {'yes' if diag[key] else 'no'}")
-    if diag["exit_code"] is not None:
-        lines.append(f"exit_code: {diag['exit_code']}")
-    lines.append(_DISCLAIMER)
-    return "\n".join(lines)
-
-
 _INDEX_SYMBOLS = {
     "_GfxCreateIndexBuffer",
     "_GfxDestroyIndexBuffer",
@@ -771,17 +735,6 @@ def index_buffer_receipt(index_create: dict | None, stop: dict | None, init: dic
     if stop.get("reason") == "gl" and stop.get("symbol") not in _INDEX_SYMBOLS:
         return "unrelated_gl"
     return "returned"
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Read-only Metal migration diagnostic.")
-    parser.add_argument("run_dir", type=Path)
-    args = parser.parse_args(argv)
-    if not args.run_dir.is_dir():
-        print("not a directory", file=sys.stderr)
-        return 1
-    print(format_diagnosis(diagnose(args.run_dir)))
-    return 0
 
 
 def classify(run_dir: Path | str) -> dict:

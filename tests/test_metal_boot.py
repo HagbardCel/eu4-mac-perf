@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmark"))
 import eu4_metal_boot as probe  # noqa: E402
-from automation import next_blocker as triage  # noqa: E402
+from automation import next_blocker  # noqa: E402
 
 
 @unittest.skipUnless(sys.platform == "darwin", "Metal boot patch runs on macOS")
@@ -185,21 +185,21 @@ class IndexReceiptTests(unittest.TestCase):
 
     def test_create_log_alone_is_not_a_return(self) -> None:
         self.assertEqual(
-            triage.index_buffer_receipt(
+            next_blocker.index_buffer_receipt(
                 self._create(), None, {"pid": 10, "thread": 20}, image_ok=True),
             "unvalidated",
         )
 
     def test_matching_pid_without_a_later_stop_is_unvalidated(self) -> None:
         self.assertEqual(
-            triage.index_buffer_receipt(
+            next_blocker.index_buffer_receipt(
                 self._create(), None, {"pid": 10, "thread": 20}, image_ok=True),
             "unvalidated",
         )
 
     def test_mismatched_init_pid_is_unvalidated(self) -> None:
         self.assertEqual(
-            triage.index_buffer_receipt(
+            next_blocker.index_buffer_receipt(
                 self._create(),
                 {"pid": 10, "reason": "missing"},
                 {"pid": 11, "thread": 20},
@@ -210,7 +210,7 @@ class IndexReceiptTests(unittest.TestCase):
 
     def test_later_stop_from_the_same_process_is_a_return(self) -> None:
         self.assertEqual(
-            triage.index_buffer_receipt(
+            next_blocker.index_buffer_receipt(
                 self._create(),
                 {"pid": 10, "reason": "missing"},
                 {"pid": 10, "thread": 20},
@@ -221,7 +221,7 @@ class IndexReceiptTests(unittest.TestCase):
 
     def test_later_original_gl_call_is_distinct(self) -> None:
         self.assertEqual(
-            triage.index_buffer_receipt(
+            next_blocker.index_buffer_receipt(
                 self._create(),
                 {"pid": 10, "reason": "gl", "symbol": "_GfxCreateVertexBuffer"},
                 {"pid": 10, "thread": 20},
@@ -231,7 +231,7 @@ class IndexReceiptTests(unittest.TestCase):
         )
 
     def test_absent_receipt(self) -> None:
-        self.assertEqual(triage.index_buffer_receipt(None, None, None, image_ok=True), "absent")
+        self.assertEqual(next_blocker.index_buffer_receipt(None, None, None, image_ok=True), "absent")
 
 
 if __name__ == "__main__":
