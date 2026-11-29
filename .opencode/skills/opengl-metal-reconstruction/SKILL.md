@@ -21,7 +21,7 @@ A missing `.local/metal-docs` directory does not block this skill.
    and the next discriminating question in the relevant function or component.
 4. In a native session, summarize the result at the end of the round so DSH can
    checkpoint it and continue to the next useful task. Request independent
-   qualification with `eu4_replay qualify` for a meaningful completed
+   qualification with `eu4_qualify` for a meaningful completed
    checkpoint in a later round. Goal text chooses the workstream. The trusted
    policy supplies the reference, observed scope and keyless publication.
    End at the deadline, operator cancellation, a genuine external blocker,

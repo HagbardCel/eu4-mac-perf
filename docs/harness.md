@@ -81,8 +81,8 @@ hashes, not proprietary payloads.
 
 ## Host coordination
 
-The host-wide lease serializes EU4 launches. Active campaigns add a mode,
-a stop state and a deadline. The offline test profile refuses live launches.
+The host-wide lease serializes EU4 launches. An active offline window closes
+maintained live launch entry points.
 
 ## Event-1 UV2 diagnostic probe
 
