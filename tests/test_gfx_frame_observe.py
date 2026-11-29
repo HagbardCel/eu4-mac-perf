@@ -18,8 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 class FrameObserveHostTests(unittest.TestCase):
     @classmethod
     def build(cls) -> Path:
-        cls._temporary = tempfile.TemporaryDirectory()
-        binary = Path(cls._temporary.name) / "observe_host"
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        binary = Path(temporary.name) / "observe_host"
         built = subprocess.run(
             [
                 "clang", "-O1", "-Wall", "-Wextra", "-I", str(ROOT / "benchmark"),
@@ -35,13 +36,13 @@ class FrameObserveHostTests(unittest.TestCase):
         return binary
 
     @classmethod
-    def tearDownClass(cls):
-        cls._temporary.cleanup()
+    def setUpClass(cls):
+        cls.harness = cls.build()
 
     def run_host(self, mode: str, env: dict | None = None
                  ) -> tuple[Path, subprocess.CompletedProcess]:
-        binary = self.build()
-        directory = Path(tempfile.mkdtemp(dir=self._temporary.name))
+        binary = self.harness
+        directory = Path(tempfile.mkdtemp(dir=self.harness.parent))
         environment = dict(os.environ)
         environment.update(env or {})
         ran = subprocess.run([str(binary), str(directory), mode],

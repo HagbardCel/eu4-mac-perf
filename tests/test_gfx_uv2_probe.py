@@ -995,6 +995,35 @@ class NativeHostTests(unittest.TestCase):
             self.assertNotIn("depth_attachment", absent)
 
 
+_CLI = None
+
+
+def setUpModule() -> None:
+    global _CLI
+    _CLI = None
+
+
+def _replay_cli() -> Path:
+    """Compile the shared frame replay CLI once per module execution."""
+    global _CLI
+    if _CLI is None:
+        directory = tempfile.TemporaryDirectory(prefix="eu4-uv2-probe-")
+        unittest.addModuleCleanup(directory.cleanup)
+        binary = Path(directory.name) / "gfx_frame_replay"
+        sources = [ROOT / "renderer/metal" / "eu4_gfx_frame_replay.mm",
+                   ROOT / "renderer/metal" / "eu4_gfx_frame_replay_cli.mm"]
+        native_build.require_prerequisites(
+            sources=sources, frameworks=("Foundation", "Metal"),
+            require_arm64=True)
+        native_build.build(
+            ["clang", "-arch", "arm64", "-O2", "-fobjc-arc", "-lc++",
+             "-framework", "Foundation", "-framework", "Metal",
+             "-I", str(BENCH), "-o", str(binary), *map(str, sources)],
+            label="uv2-probe-replay", timeout=300)
+        _CLI = binary
+    return _CLI
+
+
 @unittest.skipUnless(sys.platform == "darwin", "the Metal replay is macOS")
 class MetalProbeTests(unittest.TestCase):
     FIXTURE = ROOT / ".local" / "m6" / "frames" / "menu-occ300"
@@ -1005,21 +1034,8 @@ class MetalProbeTests(unittest.TestCase):
         if not (cls.FIXTURE / "frame" / "frame-trace.json").is_file():
             raise unittest.SkipTest("menu-occ300 fixture is unavailable")
         cls.temporary = tempfile.TemporaryDirectory()
-        cls.cli = Path(cls.temporary.name) / "gfx_frame_replay"
-        sources = [ROOT / "renderer/metal" / "eu4_gfx_frame_replay.mm",
-                   ROOT / "renderer/metal" / "eu4_gfx_frame_replay_cli.mm"]
-        native_build.require_prerequisites(
-            sources=sources, frameworks=("Foundation", "Metal"),
-            require_arm64=True)
-        native_build.build(
-            ["clang", "-arch", "arm64", "-O2", "-fobjc-arc", "-lc++",
-             "-framework", "Foundation", "-framework", "Metal",
-             "-I", str(BENCH), "-o", str(cls.cli), *map(str, sources)],
-            label="uv2-probe-metal", timeout=300)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temporary.cleanup()
+        cls.addClassCleanup(cls.temporary.cleanup)
+        cls.cli = _replay_cli()
 
     def _replay(self, output: Path, env_extra: dict | None = None,
                 checkpoint: Path | None = None):
@@ -1137,21 +1153,8 @@ class SealComparisonTests(unittest.TestCase):
                 cls.SHADERS / "shaders.json").is_file():
             raise unittest.SkipTest("the sealed event-1 frame is unavailable")
         cls.temporary = tempfile.TemporaryDirectory()
-        cls.cli = Path(cls.temporary.name) / "gfx_frame_replay"
-        sources = [ROOT / "renderer/metal" / "eu4_gfx_frame_replay.mm",
-                   ROOT / "renderer/metal" / "eu4_gfx_frame_replay_cli.mm"]
-        native_build.require_prerequisites(
-            sources=sources, frameworks=("Foundation", "Metal"),
-            require_arm64=True)
-        native_build.build(
-            ["clang", "-arch", "arm64", "-O2", "-fobjc-arc", "-lc++",
-             "-framework", "Foundation", "-framework", "Metal",
-             "-I", str(BENCH), "-o", str(cls.cli), *map(str, sources)],
-            label="uv2-probe-seal", timeout=300)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temporary.cleanup()
+        cls.addClassCleanup(cls.temporary.cleanup)
+        cls.cli = _replay_cli()
 
     def testConditionalComparisonOnASyntheticGlsSidecar(self):
         """The GL sidecar is fabricated; the frame is authentic."""

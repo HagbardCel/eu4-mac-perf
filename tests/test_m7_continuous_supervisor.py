@@ -127,7 +127,9 @@ class EngineIdentityTests(unittest.TestCase):
         self.assertEqual(raised.exception.kind, "engine_identity_partial")
 
 
-class SupervisorTests(unittest.TestCase):
+class SupervisorFixture:
+    """Shared campaign setup and helpers; a mixin, not a collected ``TestCase``."""
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
@@ -203,6 +205,26 @@ class SupervisorTests(unittest.TestCase):
                 cancel=cancel, max_frames=max_frames, fault=fault)
         return report, diagnose
 
+    @staticmethod
+    def qualified_diagnosis(**overrides):
+        value = {
+            "schema": gfx_independent_replay.DIAGNOSIS_SCHEMA,
+            "classification": "qualified_match",
+            "qualification": {
+                "axes": {"gpu_execution": "ok",
+                          "pixel_comparison": "match"}},
+            "pixels": {
+                "status": "match",
+                "statistics": {"pixels": 4, "mismatched_pixels": 0},
+            },
+            "checkpoint_validation": {"status": "ok", "divergent": 0},
+            "first_divergence": {"kind": "none"},
+        }
+        value.update(overrides)
+        return value
+
+
+class SupervisorTests(SupervisorFixture, unittest.TestCase):
     def test_sequence_checkpoints_are_published_and_passed_to_the_core(self):
         import io
 
@@ -390,24 +412,6 @@ class SupervisorTests(unittest.TestCase):
             cancel=cancel)
         self.assertEqual(report["status"], "cancelled")
         self.assertEqual(report["stop_reason"], "cancelled")
-
-    @staticmethod
-    def qualified_diagnosis(**overrides):
-        value = {
-            "schema": gfx_independent_replay.DIAGNOSIS_SCHEMA,
-            "classification": "qualified_match",
-            "qualification": {
-                "axes": {"gpu_execution": "ok",
-                          "pixel_comparison": "match"}},
-            "pixels": {
-                "status": "match",
-                "statistics": {"pixels": 4, "mismatched_pixels": 0},
-            },
-            "checkpoint_validation": {"status": "ok", "divergent": 0},
-            "first_divergence": {"kind": "none"},
-        }
-        value.update(overrides)
-        return value
 
     def test_duplicate_result_sequence_is_rejected_before_diagnosis(self):
         rows = self.rows()
@@ -1052,11 +1056,12 @@ class BoundedWorkerTests(unittest.TestCase):
             "time.sleep(60)\n")
         host = self.host(body)
         started = time.monotonic()
-        # Allow cold worker startup on a loaded host before timing the stall.
+        # A generous timeout keeps cold startup out of the stall this test measures.
         report = self.run_campaign(host, frame_timeout=2.0)
         self.assert_bounded(started)
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["stop_reason"], "frame_timeout")
+        # Frame 1 observed here distinguishes this from a pre-startup timeout.
         self.assertEqual([row["sequence"] for row in report["frames"]], [1])
         self.assertEqual([row["sequence"] for row in
                           report["unexecuted_frames"]], [2, 3])
@@ -1098,23 +1103,37 @@ class BoundedWorkerTests(unittest.TestCase):
     def test_cancellation_interrupts_a_silent_worker(self):
         host = self.host("time.sleep(60)\n")
         cancel = threading.Event()
-        thread = threading.Timer(0.3, cancel.set)
-        thread.start()
+        stop = threading.Event()
+        published = []
+
+        def cancel_after_start():
+            while not stop.wait(0.01):
+                try:
+                    published.append(int(self.pid_file.read_text()))
+                except (OSError, ValueError):
+                    continue
+                cancel.set()
+                return
+
+        watcher = threading.Thread(target=cancel_after_start, daemon=True)
+        watcher.start()
         started = time.monotonic()
-        report = m7_continuous.run_campaign(
-            self.frames, self.root / "out", shaders=self.root,
-            host=host, cancel=cancel, timeout=10.0, frame_timeout=5.0)
-        thread.cancel()
+        try:
+            report = m7_continuous.run_campaign(
+                self.frames, self.root / "out", shaders=self.root,
+                host=host, cancel=cancel, timeout=10.0, frame_timeout=5.0)
+        finally:
+            stop.set()
+            watcher.join(timeout=1.0)
+        self.assertFalse(watcher.is_alive())
         self.assert_bounded(started, 6.0)
         self.assertEqual(report["status"], "cancelled")
         pid = int(self.pid_file.read_text())
+        self.assertEqual(published, [pid], "cancellation preceded worker startup")
         self.assert_child_gone(pid)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-class FaultCampaignTests(SupervisorTests):
+class FaultCampaignTests(SupervisorFixture, unittest.TestCase):
     """A selected fault experiment is never a qualified campaign."""
 
     def diagnoses(self, *, fired, divergent=False, fault_evidence=None):
@@ -1276,3 +1295,7 @@ class FaultCampaignOutcomeTests(unittest.TestCase):
             self.outcome(report))
         self.assertTrue(qualified)
         self.assertEqual(verdict, "equal")
+
+
+if __name__ == "__main__":
+    unittest.main()
