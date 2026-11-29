@@ -16,6 +16,19 @@ original evidence paths described in each runbook.
 | OpenCode campaign runner | Recover `python3 -m automation.cli`, pinned campaign configs and the original OpenCode version at the pin. [Pinned operator manual](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/automation/README.md) |
 | Oracle P3 and function agent | [Published receipts, verification pins and limits](oracle/README.md#historical-agent-experiments) |
 
+The pinned M7 and reviewer tests can be exercised offline:
+
+```sh
+python3.14 -m automation.test_runner run --profile offline \
+  --module tests.test_m7_event20_prefix --module tests.test_m7_event3_launcher \
+  --module tests.test_offline_campaign --module tests.test_dsh_review
+```
+
+The published L3.2b round-two record binds candidate `8f154e4a…` to oracle
+manifest `f3c87a4a…`. The historical `campaigns/eu4-l32b-reviewer/accept.py`
+checks the recorded identities and review schema. [Retained review](../analysis/gfx-draw/v0/l32b/effective-state/review.json)
+· [Original recovery sequence](../campaigns/eu4-l32b-effective-state/REVIEW.md)
+
 Record review findings against the tested commit. Review, scientific
 qualification and DSH goal completion are independent operations. Use
 [retained evidence records](evidence-retention.md) for missing captures and

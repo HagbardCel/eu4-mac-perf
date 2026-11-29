@@ -463,7 +463,7 @@ and the independent nine-case qualifier. Verify the actual native profile,
 model-backed multi-round use and isolated qualification. Preserve operator
 live acquisition and host coordination.
 
-The R0 physical-line recipe reproduced 381,295 authored lines at the baseline,
+The R0 physical-line recipe counted 381,299 authored lines at the baseline,
 including 122,278 tests and 46,695 documentation lines. Aim for 3,000–4,000
 lines for the complete agent and public interfaces, 1,000–2,000 agent test
 lines, and net reductions near 15,000 production and 35,000 authored lines.
