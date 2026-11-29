@@ -88,6 +88,9 @@ compare-and-update of the ref.
 Compact responses retain the verdict, tested revision, mode and protected receipt.
 The receipt holds complete case results and evidence. Reuse of a prior
 execution checks source closure, recipe, environment and reference identity.
+Compatible protected Metal cases within one qualification invocation reuse the
+same independently built replay executable. Each case still executes its own
+workload and produces its own observations, comparison and receipt.
 Verify historical signed v1 receipts at `62987738` with the recorded public
 key and artifacts. [Evidence retention](evidence-retention.md)
 

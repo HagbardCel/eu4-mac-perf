@@ -140,7 +140,7 @@ qualification integration to permit parallel development.
 | R5b Historical and legacy implementation retirement | #309 | Completed | No active implementation. Recovery remains at pinned revisions. |
 | R5c1 Internal scientific/replay consolidation | #307, #308 partial | Partial | Canonical workload/case representation, shared replay execution and comparison consolidation remain. Proposed transfer to C1–C3. |
 | R5c2 Public replay/qualification integration | #307 partial | Partial | #307 completed keyless qualification simplification and legacy signing removal. Public replay interface consolidation, qualification orchestration, case lifecycle, compatibility removal and post-R5a integration remain. Proposed transfer to C1–C4. |
-| R5d Surviving scientific test simplification | #310 | Completed for test-module reuse | Protected replay build improvements were explicitly deferred. Outstanding; proposed transfer to F2b/C2. |
+| R5d Surviving scientific test simplification | #310 | Completed for test-module reuse | Protected replay build improvements were explicitly deferred; invocation-local Metal build reuse is completed separately, and broader build improvements remain outstanding; proposed transfer to F2b/C2. |
 | R5e Knowledge base and repository infrastructure simplification | #307, #308, #309, #311 partial | Partial | Knowledge consolidation is partly this PR. Obsolete repository-management mechanisms and compatibility-layer removal remain. Proposed transfer to F2c/C1/E3 and documentation. |
 
 **Do not re-propose completed work.** The keyless independent qualifier and the
@@ -165,11 +165,16 @@ implemented and are not counted again.
 | Canonical workload and case representation | Partial | Multiple case/manifest/graph paths remain; C1 |
 | Shared replay execution infrastructure | Partial | `gfx_frame`, `gfx_independent_replay` and `m7_continuous` remain; C2 |
 | Comparison consolidation | Partial | Frame, pixel, prefix and legacy comparison layers remain; C3 |
-| Protected replay build improvements deferred from R5d | Outstanding | F2b/C2; no current build-cache change |
+| Protected replay build improvements deferred from R5d | Partial | Invocation-local Metal build reuse completed in this PR (F2b/C2). Other protected replay build improvements remain outstanding. |
 | Historical lifecycle and acceptance retirement | Partial | Campaigns/acceptance wrappers remain; E3/C4c |
 | Knowledge consolidation | Partial | This PR and #307/#309 consolidate canonical documents; ongoing |
 | Obsolete repository-management mechanisms | Partial | Repository audit remains useful; campaign wrappers and compatibility readers remain; F2c |
 | Compatibility-layer removal | Outstanding | Milestone schemas and legacy readers remain; C1/C2 |
+
+The invocation-local protected Metal build reuse change adds 27 net production
+lines (33 added, 6 removed) and 200 test lines. The 260,372 census above is the
+pinned R0 measurement and is not restated; this delta is recorded separately
+until the next census refresh.
 
 ### 2.3 Proposed scope transfer requiring operator review
 
@@ -183,7 +188,7 @@ packages, with the canonical owners in this budget (F2b/C2 for the build
 improvements). Partial and
 outstanding requirements would be superseded as separate R5 gate items. This is
 a scope transfer requiring operator review. It is not an assertion that R5 is
-complete. If the transfer is not approved, R5c1/R5c2 and R5e remain open, the deferred
+complete. If the transfer is not approved, R5c1/R5c2 and R5e remain open, the remaining deferred
 R5d build work remains outstanding, and the post-R5 estimate below remains a
 planning estimate, not a completed milestone.
 

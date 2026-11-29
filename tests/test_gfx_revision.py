@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from automation import (candidate_snapshot, case_locator, dsh_receipts,
+                        gfx_frame, gfx_frame_graph, gfx_frame_pixels,
                         gfx_gl_control_qualification, gfx_prefix_check, gfx_revision,
                         qualification_sandbox, state)
 from automation.gfx_artifacts import sha256_bytes, sha256_file
@@ -292,6 +293,205 @@ class ProtectedDiagnosticTests(unittest.TestCase):
             dsh_receipts.write_receipt(root, original)
             output.write_text("[]")
             self.assertIsNone(dsh_receipts.applicable_execution(receipt, binding))
+
+    def test_metal_cases_reuse_one_protected_build_per_invocation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            workspace, run_root, frame = root / "candidate", root / "runs", root / "frame"
+            workspace.mkdir()
+            frame.mkdir()
+            (frame / "frame-trace.json").write_text("{}\n")
+            (frame / "frame-events.jsonl").write_text('{"event": 0}\n')
+            event_count, image_sha = 4, "a" * 64
+            reference = {
+                "manifest_sha256": sha256_file(frame / "frame-trace.json"),
+                "event_stream_sha256": sha256_file(frame / "frame-events.jsonl"),
+                "image_sha256": image_sha, "event_count": event_count,
+            }
+            document = {
+                "schema": gfx_revision.POLICY_SCHEMA, "authentic_case": "test-gl",
+                "cases": {
+                    "test-gl": {"kind": "gl", "category": "exact",
+                                "evidence_tier": "original-eu4",
+                                "reference": {"key": "gl"}},
+                    "test-prefix": {"kind": "metal-prefix", "category": "diagnostic",
+                                    "require_end": 1, "minimum_coverage": [0, 1],
+                                    "evidence_tier": "original-eu4",
+                                    "reference": {"key": "prefix"}},
+                    "test-frame": {"kind": "metal-final-frame", "category": "exact",
+                                   "evidence_tier": "original-eu4",
+                                   "reference": reference,
+                                   "configuration": {"comparison_policy": {}}},
+                },
+            }
+            contract = root / "contract.json"
+            contract.write_text(json.dumps(document))
+            policy = {"trusted_revision": "trusted", "run_root": str(run_root)}
+            builds, hosts, executions = [], [], []
+            available, fail_build = [True], [False]
+
+            def build(_repo, _trusted, _commit, directory):
+                if fail_build[0]:
+                    fail_build[0] = False
+                    builds.append((Path(directory), None, None))
+                    raise gfx_prefix_check.PrefixCheckError("Metal compiler exit 1")
+                executable = Path(directory) / "metal-replay"
+                executable.write_bytes(b"protected replay\n")
+                producer = {"revision": "revision",
+                            "build": {"host_sha256": sha256_file(executable)}}
+                builds.append((Path(directory), executable, producer))
+                return executable, producer
+
+            def evaluate(_frame, *, trusted_root, trusted_execution, require_end,
+                         trusted_run_dir, fenced_host):
+                hosts.append(fenced_host)
+                execution = Path(trusted_run_dir) / "prefix-exec"
+                metal = execution / "metal"
+                metal.mkdir(parents=True)
+                (metal / "prefix-frame.bgra").write_bytes(b"prefix")
+                (metal / "trusted-execution.json").write_text(json.dumps(
+                    {"outputs": [{"file": "prefix-frame.bgra"}]}))
+                for name in ("replay.json", "shader-receipt.json",
+                             "checkpoint-request.json"):
+                    (metal / name).write_text("{}")
+                return {"events": [
+                            {"event": 0, "status": "match", "independently_verified": True},
+                            {"event": 1, "status": "divergent", "independently_verified": True}],
+                        "problems": [], "independent_equality": True, "qualified": False,
+                        "verdict": "FIRST_DIVERGENCE", "first_divergence": 1,
+                        "execution_dir": str(execution)}
+
+            def replay(_frame, _request, run_dir=None, *, trace=None, graph=None,
+                       fenced_host=None):
+                executions.append(fenced_host)
+                metal = Path(run_dir) / "frame-metal"
+                metal.mkdir()
+                pixels = metal / "metal-frame.bgra"
+                pixels.write_bytes(b"pixels")
+                return {"metal_dir": metal,
+                        "result": {"events": event_count, "encoded": event_count,
+                                   "frame": {"raw_file": "metal-frame.bgra"}},
+                        "execution": {"outputs": [{
+                            "file": "metal-frame.bgra", "bytes": pixels.stat().st_size,
+                            "sha256": sha256_file(pixels)}]}}
+
+            def sealed(_roots, _reference, _workspace):
+                return (((frame, None, None, {"_root": str(frame)}), None)
+                        if available[0] else (None, {"verdict": "missing_original_observation",
+                                                     "problems": ["evidence unavailable"]}))
+
+            def legacy(_roots, _reference, _workspace):
+                if not available[0]:
+                    raise case_locator.CaseLocatorError(
+                        "missing_original_payload", "evidence unavailable")
+                return frame
+
+            def load_trace(_frame, verify_blobs=True):
+                return {"frame": {"reference_sha256": image_sha},
+                        "_events": [None] * event_count}
+
+            exact_gl = {"verdict": "exact", "execution": "completed",
+                        "evidence_tier": "original-eu4", "independently_verified": True,
+                        "reference": {"key": "gl"}}
+            with (mock.patch.object(gfx_revision, "_policy", return_value=(policy, "digest")),
+                  mock.patch.object(gfx_revision, "POLICY_CONTRACT", contract),
+                  mock.patch.object(gfx_revision, "ROOT", workspace),
+                  mock.patch.object(state, "trusted_git", return_value="tree"),
+                  mock.patch.object(case_locator, "resolve_sealed_reference", side_effect=sealed),
+                  mock.patch.object(case_locator, "resolve_legacy_reference", side_effect=legacy),
+                  mock.patch.object(gfx_gl_control_qualification, "qualify_published_candidate",
+                                    side_effect=lambda *_: dict(exact_gl)),
+                  mock.patch.object(gfx_prefix_check, "_build_fenced_candidate", side_effect=build),
+                  mock.patch.object(gfx_prefix_check, "evaluate", side_effect=evaluate),
+                  mock.patch.object(gfx_prefix_check, "_run_trusted_replay", side_effect=replay),
+                  mock.patch.object(gfx_frame, "load_trace", side_effect=load_trace),
+                  mock.patch.object(gfx_frame_graph, "build", return_value={}),
+                  mock.patch.object(gfx_frame_pixels, "compare",
+                                    return_value={"status": "pass",
+                                                  "statistics": {"mismatched_pixels": 0}})):
+                report = gfx_revision.qualify(workspace, "revision")
+                self.assertTrue(report["qualified"])
+                self.assertEqual([row["case_id"] for row in report["cases"]],
+                                 ["test-gl", "test-prefix", "test-frame"])
+                self.assertEqual(len(builds), 1)
+                self.assertEqual((len(hosts), len(executions)), (1, 1))
+                self.assertEqual(hosts[0][0], builds[0][1])
+                self.assertEqual(hosts[0], executions[0])
+                for row in report["cases"]:
+                    self.assertFalse(row.get("execution_reused"))
+                    self.assertFalse(builds[0][0].is_relative_to(Path(row["receipt"]).parent))
+                    self.assertTrue(Path(row["receipt"]).is_file())
+                self.assertEqual(len({row["receipt"] for row in report["cases"]}), 3)
+                verified = dsh_receipts.verify_revision(
+                    Path(report["receipt"]), revision="revision", policy_sha256="digest",
+                    contract_path=contract, run_root=run_root)
+                self.assertTrue(verified["qualified"])
+
+                report = gfx_revision.qualify(workspace, "revision")
+                self.assertEqual(len(builds), 2)
+                self.assertNotEqual(builds[0][0], builds[1][0])
+
+                focused = gfx_revision.qualify(workspace, "revision", "test-gl")
+                self.assertEqual((focused["mode"], len(builds)), ("focused", 2))
+                self.assertFalse(focused["qualified"])
+                focused = gfx_revision.qualify(workspace, "revision", "test-prefix")
+                self.assertEqual((focused["mode"], len(builds)), ("focused", 3))
+                self.assertEqual(focused["executed_cases"], ["test-prefix"])
+                self.assertFalse(focused["qualified"])
+
+                available[0] = False
+                report = gfx_revision.qualify(workspace, "revision")
+                self.assertEqual(len(builds), 3)
+                self.assertFalse(report["qualified"])
+                self.assertEqual([row["verdict"] for row in report["cases"]],
+                                 ["missing_original_observation"] * 2
+                                 + ["missing_original_payload"])
+                available[0] = True
+
+                fail_build[0] = True
+                report = gfx_revision.qualify(workspace, "revision")
+                self.assertEqual(len(builds), 5)
+                self.assertIsNone(builds[3][1])
+                self.assertNotEqual(builds[3][0], builds[4][0])
+                self.assertEqual((len(hosts), len(executions)), (3, 3))
+                self.assertEqual(executions[-1][0], builds[4][1])
+                self.assertFalse(report["qualified"])
+                self.assertEqual(report["cases"][1]["verdict"], "execution_failure")
+                self.assertEqual(report["cases"][2]["verdict"], "exact")
+                self.assertFalse(report["cases"][1]["requirement_satisfied"])
+
+                standalone = workspace / "standalone"
+                prefix, full = standalone / "prefix", standalone / "full"
+                prefix.mkdir(parents=True)
+                full.mkdir()
+                gfx_prefix_check.qualify_candidate(
+                    gfx_revision.ROOT, "trusted", "revision", prefix, frame,
+                    {"_root": str(frame)}, {"require_end": 1, "reference": {}})
+                self.assertEqual(len(builds), 6)
+                gfx_prefix_check.qualify_full_frame(
+                    gfx_revision.ROOT, "trusted", "revision", full, frame, reference, {})
+                self.assertEqual(len(builds), 7)
+
+    def test_modified_protected_host_is_rejected_before_execution(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            frame, host = root / "frame", root / "metal-replay"
+            frame.mkdir()
+            host.write_bytes(b"original")
+            producer = {"revision": "revision",
+                        "build": {"host_sha256": sha256_file(host)}}
+            host.write_bytes(b"modified")
+            with (mock.patch.object(gfx_frame, "load_trace", return_value={"frame": {}}),
+                  mock.patch.object(gfx_frame, "materialize_replay_input",
+                                    return_value={"shared_input_outputs": []}),
+                  mock.patch.object(gfx_frame, "translate_for_replay",
+                                    return_value=mock.Mock(returncode=0)),
+                  mock.patch.object(gfx_frame, "execute_frame") as execute):
+                with self.assertRaisesRegex(gfx_prefix_check.PrefixCheckError,
+                                            "changed before execution"):
+                    gfx_prefix_check._run_trusted_replay(
+                        frame, None, root / "run", fenced_host=(host, producer))
+                execute.assert_not_called()
 
 
 @unittest.skipUnless(sys.platform == "darwin" and os.getenv("EU4_QUALIFICATION_NATIVE") == "1",

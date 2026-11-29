@@ -505,6 +505,10 @@ def _run_trusted_replay(frame_dir: Path, request: dict | None,
     candidate = None
     if fenced_host is not None:
         host, candidate = fenced_host
+        if _sha256(host) != candidate["build"]["host_sha256"]:
+            raise PrefixCheckError(
+                "candidate replay host changed before execution"
+            )
     else:
         try:
             host = gfx_frame.build_replay_host()
@@ -1072,11 +1076,16 @@ def _build_fenced_candidate(repo: Path, trusted_revision: str, commit: str,
 
 
 def qualify_candidate(repo: Path, trusted_revision: str, commit: str, directory: Path,
-                      frame: Path, trusted: dict, case: dict) -> dict:
+                      frame: Path, trusted: dict, case: dict,
+                      *, get_host=None) -> dict:
     from automation import dsh_receipts
 
     directory = directory.resolve()
-    executable, producer = _build_fenced_candidate(repo, trusted_revision, commit, directory)
+    executable, producer = (
+        get_host()
+        if get_host is not None
+        else _build_fenced_candidate(repo, trusted_revision, commit, directory)
+    )
     result = evaluate(
         frame, trusted_root=trusted["_root"], trusted_execution=True,
         require_end=case["require_end"], trusted_run_dir=directory,
@@ -1126,7 +1135,8 @@ def qualify_candidate(repo: Path, trusted_revision: str, commit: str, directory:
 
 
 def qualify_full_frame(repo: Path, trusted_revision: str, commit: str, directory: Path,
-                       frame: Path, reference: dict, comparison_policy: dict) -> dict:
+                       frame: Path, reference: dict, comparison_policy: dict,
+                       *, get_host=None) -> dict:
     """Preserve the pre-seal M6 frame using its separately pinned file identities."""
     from automation import gfx_frame_pixels
 
@@ -1138,7 +1148,11 @@ def qualify_full_frame(repo: Path, trusted_revision: str, commit: str, directory
         return {"verdict": "invalid_provenance", "problems": ["final-frame reference identity differs"]}
     if len(trace["_events"]) != reference["event_count"]:
         return {"verdict": "invalid_provenance", "problems": ["original final-frame event coverage differs"]}
-    executable, producer = _build_fenced_candidate(repo, trusted_revision, commit, directory)
+    executable, producer = (
+        get_host()
+        if get_host is not None
+        else _build_fenced_candidate(repo, trusted_revision, commit, directory)
+    )
     graph = gfx_frame_graph.build(frame, trace=trace)
     executed = _run_trusted_replay(frame, None, directory, trace=trace, graph=graph,
                                    fenced_host=(executable, producer))
