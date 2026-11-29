@@ -1809,7 +1809,7 @@ class CheckpointBisectionTests(unittest.TestCase):
         upper = self.checkpoint_with_capture(142, "divergent", capture, mismatched=4)
         lower.update(target="442", resource="tex:442")
         upper.update(target="442", resource="tex:442")
-        for changes, expected in (([], 71), ([72], None)):
+        for changes, expected in (([], 71), ([71], 71), ([72], None), ([142], None)):
             with self.subTest(changes=changes):
                 graph = self.graph() | {"history": {"status": "verified",
                                                      "delete_events": {"442": changes}}}

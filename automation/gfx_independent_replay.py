@@ -1233,8 +1233,9 @@ def _same_checkpoint_lifetime(graph: dict, lower: dict, upper: dict) -> bool:
     name = resource.split(":", 1)[1]
     # The replay generation counts ordinary writes. Only verified history can
     # identify a deletion or CPU texture mutation that may replace storage.
+    # Replay applies lifecycle changes before readbacks at the same event.
     start, end = int(lower["event"]), int(upper["event"])
-    return not any(start <= event <= end
+    return not any(start < event <= end
                    for kind in ("delete_events", "mutation_events")
                    for event in (history.get(kind) or {}).get(name, []))
 
