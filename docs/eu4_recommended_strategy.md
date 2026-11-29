@@ -1,77 +1,76 @@
-# EU IV macOS rendering strategy
+# Current technical strategy
 
-The project aims to improve the performance of native EU IV on macOS while
-preserving rendering behavior. [Current status](status.md) records what has
-actually been demonstrated, with links to the underlying runs and findings.
+This document records the near-term scientific and engineering order of work.
+It is not the permanent architecture. The binding capability contract and
+execution architecture are in [architecture.md](architecture.md); measurable
+functional ownership and the 30,000 LOC contraction target are in
+[architecture-budget.md](architecture-budget.md); current demonstrated state is
+in [status.md](status.md). Where this document and the architecture differ, the
+architecture governs.
 
 ## Scientific authority
 
-Original EU IV is the ultimate authority. Pin the executable and environment,
-retain the original observations and record how they were captured. Treat the
-same executable observed on a different architecture, GL implementation,
-context or macOS build as a distinct applicability question. Reuse sealed
-evidence for offline investigations and retain negative outcomes alongside
-successful comparisons. [Evidence retention](evidence-retention.md)
+Original EU4 is the ultimate authority. Pin the executable and environment,
+retain original observations and record how they were captured. Reconstructed
+OpenGL is a reference only within an independently qualified scope. Faithful
+Metal is judged against original evidence or qualified OpenGL behavior within
+that scope, never against an unqualified assumption. Static, emulated-original,
+actual-original, synthetic and candidate executions remain distinct evidence
+tiers. [Scientific charter](renderer-reconstruction-and-differential-validation.md)
 
-Reconstruct the applicable OpenGL semantics faithfully before migrating that
-behavior to Metal. Independent qualification must establish the state,
-resource, command, output and environment scope. Reconstructed GL becomes a
-reference only inside that qualified scope. Preserve the distinction between
-the original native program, an emulated original function, reconstructed
-behavior and synthetic controls. [Scientific charter](renderer-reconstruction-and-differential-validation.md)
+## Current order of work
 
-## Production architecture
+1. **Complete the contraction.** R5a, R5b and R5d are merged. The remaining
+   refactoring phases are the R6 operating-model proof and the R7 final removal
+   and integration. The functional work packages and targets are in the
+   [architecture budget](architecture-budget.md).
+2. **Establish the autonomous operating model.** Prove bounded native DSH
+   sessions, Git recovery, retained-evidence reuse and independent qualification
+   on real reconstruction work. Do not build a second scheduler or workflow
+   engine. [Native runtime](../dsh/README.md)
+3. **Faithful OpenGL.** Extend independently qualified scopes and converge
+   offline and future live OpenGL execution on one backend. OpenGL live
+   replacement is a permanent target, but it is not implemented today.
+4. **Faithful Metal.** Preserve the independently qualified case-bound scopes,
+   consolidate duplicated replay and state paths, and reproduce qualified
+   behavior through the shared Metal backend.
+5. **Metal optimization.** Measure against a qualified faithful implementation
+   and a reproducible workload. Do not claim an optimization from a successful
+   build, a matching image or an uncontrolled timing comparison.
+6. **Functional consolidation.** Retire historical campaign, capture, replay
+   and qualification layers as their capabilities move to canonical owners.
+   Preserve evidence, negative findings and unique regression coverage.
 
-Use the engine's Gfx abstraction as the migration seam. Keep ABI integration,
-engine semantics and backend execution under separate functional ownership.
-Metal is the native production target. Production rendering has no dependency
-on GL/Metal interoperability. OpenGL remains available for faithful
-reconstruction and independent comparison. [Renderer knowledge](renderer/README.md)
+## Production and ownership
 
-Start with a correct measurable implementation. Evaluate changes against the
-same workload and relevant baseline, recording the hardware, settings, phase
-of execution and measured quantities. Report CPU and GPU work separately where
-the instrumentation supports it. Maintain unique temporal, structural and
-regional diagnostics alongside exact attachment comparisons.
+The production target is native Metal behind the Clausewitz/Gfx seam, with no
+OpenGL/Metal interoperation in the production rendering path. The engine's Gfx
+abstraction is the migration seam. ABI integration, engine semantics, backend
+execution, capture, replay, comparison and qualification have separate
+functional owners. [Architecture](architecture.md#6-unified-execution-architecture)
 
-## Independent execution and review
+Maintain one canonical implementation of each capability. Historical
+identifiers belong in evidence, case identities and reproduction instructions,
+not in maintained execution boundaries. New enabling infrastructure should not
+increase net LOC without explicit justification. [Agent principles](../AGENTS.md)
 
-Use protected policy to select evidence, define required observations and
-judge exactness. Stage restricted candidate inputs apart from the original
-reference and independently measure observed output and negative controls.
-Verify protected case results and their artifacts. For result reuse, check
-whether the current candidate shares the relevant source closure, recipe,
-environment and reference. Verify current aggregates against the published case
-results and protected policy. Use pinned public-key verification for historical
-signed receipts. A verified incomplete decision
-remains incomplete. [Qualification operations](agent-tools.md)
+## Qualification and evidence
 
-Maintain canonical knowledge entries for functions and components. Link each
-entry to implementation, evidence and the independently qualified scope. Record
-uncertainties, negative outcomes and the conditions needed to resolve them.
+Independent qualification selects mandatory cases from protected policy,
+executes an immutable candidate revision, verifies the applicable reference
+evidence and publishes a scoped decision. Candidate success, evidence
+verification and qualification are distinct. Missing, lossy or unsupported
+observations remain explicit. [Qualification operations](agent-tools.md#eu4_qualify)
 
-Keep synthetic passes, execution health, tolerated comparisons and exact
-qualification distinct. Independent review of the retained revision and its
-evidence is required before promotion.
+Prefer retained sealed evidence for routine work. Live EU4 capture requires
+explicit operator authorization and a concrete evidence gap. Preserve original
+and derived evidence identities and keep unique negative results.
+[Evidence retention](evidence-retention.md)
 
-## Repository ownership and runtime
-
-Reusable implementation is milestone-independent. Maintain functional owners
-for capture, input staging, qualification, comparison and reporting. Keep
-historical IDs in evidence, protected cases, reports and justified reproduction
-entry points. Use the shared mechanisms instead of building per-experiment
-orchestration. Each nontrivial infrastructure addition names the capability it
-extends or replaces. Retire superseded implementations after verified consumer
-migration. Measure enabling refactoring separately from scientific
-functionality. Aim for a nonpositive enabling change and review any exception
-explicitly. Pure moves carry no reduction credit. [Refactoring plan](../plans/repository-refactor/approved-plan.md)
-
-The repository owns scientific methodology, protected qualification and
-minimal safety enforcement. Native DSH owns autonomous goals and continuation.
-Use a two-hour offline window by default and checkpoint the linked Git worktree
-after each changed round. Operator live capture uses the same scientific
-owners under the applicable operational safeguards. [Native runtime](../dsh/README.md)
+## Historical record
 
 The earlier domain-by-domain roadmap, its performance hypotheses and the
-exploratory GL/Metal interoperation rationale are preserved in the
-[previous strategy revision](https://github.com/HagbardCel/eu4-mac-perf/blob/5ecde67cefb36aeb517bc7ddba92987ee95b9cf0/docs/eu4_recommended_strategy.md).
+exploratory GL/Metal interoperation rationale remain in the
+[previous strategy revision](https://github.com/HagbardCel/eu4-mac-perf/blob/5ecde67cefb36aeb517bc7ddba92987ee95b9cf0/docs/eu4_recommended_strategy.md)
+and the [refactoring plan](../plans/repository-refactor/approved-plan.md). They
+are historical planning records, not current architecture.

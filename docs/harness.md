@@ -8,7 +8,8 @@ in [status](status.md); the review remediation matrix is
 ## Ownership
 
 DSH owns native autonomous sessions and Git checkpoint continuation. The
-independent qualifier owns empirical decisions for immutable revisions.
+independent qualifier owns empirical decisions for immutable revisions. The
+permanent boundary is in [the architecture](architecture.md#41-harness-ownership).
 [Native runtime](../dsh/README.md) · [Qualification](agent-tools.md#eu4_qualify)
 
 ## First steps

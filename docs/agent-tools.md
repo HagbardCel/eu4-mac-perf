@@ -1,5 +1,7 @@
 # Scientific tool interfaces
 
+Permanent tool families and failure semantics are defined in the
+[architecture](architecture.md#5-permanent-scientific-tool-inventory).
 Use the [native DSH launcher](../dsh/README.md) for autonomous work. Its tool
 catalog comes from Python's argument definitions. The same operations are
 available as Python functions and commands.

@@ -1,97 +1,245 @@
-# Agent defaults
+# Agent instructions
 
-Read [current status](docs/status.md) before planning renderer work or claiming
-a capability. Use the [renderer index](docs/renderer/README.md) for contracts and
-evidence. The [permanent strategy](docs/eu4_recommended_strategy.md) defines
-ownership and the order of reconstruction, qualification and migration.
+Binding development and operating principles for this repository. The
+permanent functionality contract is [docs/architecture.md](docs/architecture.md);
+measurable ownership and the contraction target are
+[docs/architecture-budget.md](docs/architecture-budget.md). Current measured
+state remains [docs/status.md](docs/status.md). Established renderer findings
+are indexed in [docs/renderer/README.md](docs/renderer/README.md).
 
-## Architecture and evidence
+## Project objective
 
-- Original EU4 is the ultimate scientific authority. Reconstruct the relevant
-  OpenGL behavior faithfully before migrating it to Metal.
-- Use reconstructed GL as a reference only for independently qualified scopes.
-  Distinguish native original observations, emulated-original results and
-  synthetic fixtures. Preserve their executable, environment and seal identity.
-- Metal is the production target. Measure optimizations after correctness is
-  established. Production rendering does not depend on GL/Metal interoperation.
-- Name reusable modules, tests and CLI operations by function. Milestone IDs
-  belong in evidence, protected cases, historical reports and reproduction
-  commands. Maintained execution must not depend on planning documents or
-  historical campaign wrappers.
-- Identify the existing capability each nontrivial infrastructure change extends
-  or replaces. Retire superseded paths after verified consumer migration.
-  Reuse capture, replay, comparison, receipt and candidate-build owners. Consolidate before
-  renaming. Count pure moves as zero and measure enabling changes separately
-  from scientific functionality. Aim for nonpositive net enabling LOC and
-  obtain explicit review for exceptions.
+Faithfully reconstruct the relevant original EU4 behavior, establish
+independently qualified OpenGL behavior, migrate the qualified behavior to a
+native Metal backend, and optimize measured rendering costs without weakening
+correctness.
 
-- Maintain canonical function and component knowledge linked to the implementation,
-  evidence, qualified scope, uncertainties and negative outcomes.
+Original EU4 is the ultimate scientific authority. A reconstructed OpenGL
+implementation is authoritative only within an independently qualified scope.
+Metal inherits no authority from OpenGL except through explicit qualified
+behavior. Production Metal rendering must not depend on GL/Metal
+interoperation.
 
-## Qualification
+## Functional architecture
 
-- Use protected automatic reference selection and independent qualification.
-  Candidate inputs cannot narrow mandatory coverage.
-- Verify the immutable original seal, candidate revision, effective command,
-  execution environment, observations and output bytes independently.
-- Keep original evidence, derived portable evidence and restricted candidate
-  inputs distinct. Keep qualification policy and result publication on the
-  verifier side. Document shared-address-space limits and unsupported scopes.
-- Require exact observations for exact claims. Keep tolerated policy outcomes,
-  execution success and evidence verification distinct from qualification.
-- Verify historical receipt authenticity and artifacts without rebuilding.
-  Current-candidate applicability requires a trusted check of the relevant
-  source closure, recipe, environment and reference. Aggregate verification
-  checks the protected policy, published case results and their artifacts.
-- Discover retained evidence with `python3 -m automation.agent_tools
-  eu4_session discover`. Set `EU4_EVIDENCE_ROOT` to the intended worktrees.
-  Discovery is read-only. Select a session with `eu4_diff_inspect --run`.
-  Keep original shader and texture payloads under `.local`. Track hashes,
-  lengths, and provenance.
+- Maintain one canonical owner per permanent capability. Reuse, extend,
+  generalize or consolidate that owner before adding a layer.
+- Maintain one faithful OpenGL backend and one Metal backend. Offline replay
+  and live execution share their state, resource, shader and draw semantics;
+  only acquisition, context ownership, synchronization and presentation may be
+  adapter-specific.
+- Organize maintained code and tests by permanent function, never by milestone,
+  refactoring phase, investigation or campaign.
+- Keep function-level and rendering-level replay as distinct typed execution
+  contracts where semantics require it, but share evidence, comparison and
+  qualification primitives.
+- DSH owns agent continuation, model interaction, session management and tool
+  invocation. The repository supplies scientific tools and minimal
+  project-specific integration, not an agent runtime, scheduler, goal
+  controller or workflow engine.
+- Use existing libraries, platform APIs, compilers, test frameworks and Git.
+  Do not build project-specific substitutes without a demonstrated functional
+  necessity.
 
-## Supported runtime
+## Historical code policy
 
-Use a [bounded native DSH session](dsh/README.md#bounded-native-reconstruction)
-for general-purpose autonomous renderer reconstruction. Run native `/goal`
-in the assigned linked worktree and load `opengl-metal-reconstruction`.
-The default window is two hours. DSH continues after Git checkpoints changed
-rounds. Independently qualify completed candidate revisions when the evidence
-and scope warrant it.
+Do not introduce milestone-driven module names, class or function names, public
+tool names, CLI operations, execution modes, runtime configuration keys, test
+frameworks, validation pipelines, build mechanisms, resource abstractions or
+generic diagnostic interfaces.
 
-Use the [operator-controlled capture commands](automation/README.md) for
-separately authorized live observations. [Historical recovery](docs/dsh-native-goal.md)
+Historical identifiers belong in evidence, provenance, protected case
+identities, archived reproduction instructions, Git references and planning or
+refactoring records. A historical case identity is data; it must not become an
+architectural boundary. The generic replay, capture, comparison or qualification
+path must not branch on a milestone identity.
 
-## Verification workflow
+When touching a milestone-shaped implementation, identify its permanent
+capability, all implementations of that capability and the canonical owner.
+Consolidate, migrate consumers, retire superseded paths and then apply
+functional naming. Do not perform a cosmetic rename that hides duplication.
+Transitional compatibility adapters require a concrete consumer and a
+retirement condition.
 
-Use [test_runner](automation/test_runner.py). It records complete logs under
-`.local/test-runs/` and avoids starting duplicate running suites.
+## Simplicity and code reuse
 
-1. Run the focused modules after a change with `python3.14 -m
-   automation.test_runner run --profile offline --module <module>`.
-2. Run the dependent modules after the focused checks pass.
-3. For a retained implementation PR, run one full offline gate with
+Before adding functionality, check whether it can be satisfied by reusing an
+existing function, extending it, generalizing it, consolidating implementations,
+expressing it as data/configuration, or using an established external tool.
+Only then implement a genuinely new primitive.
+
+Do not add speculative abstraction, generalized frameworks for hypothetical
+requirements, parallel implementations, new orchestration, event-processing
+platforms, custom experiment languages or duplicate intermediate
+representations. A small amount of straightforward duplication is preferable to
+an unjustified abstraction.
+
+Every nontrivial addition must name the existing capability it reuses, extends
+or replaces. Remove superseded implementations and their redundant tests after
+verified consumer migration.
+
+## LOC discipline
+
+Target fewer than 30,000 maintained source LOC, including tests, at the current
+scientific capability level. This is not an immutable lifetime ceiling;
+genuinely useful future scientific work may justify growth after review.
+
+Account separately for:
+
+- Scientific production: reconstructed engine and renderer semantics.
+- Enabling infrastructure: tools, capture, replay, comparison, qualification,
+  agent integration, profiling and adapters.
+- Tests.
+
+Enabling infrastructure should normally have nonpositive net LOC growth.
+Significant enabling growth, an increase to an approved target budget, or a
+substantial new maintained subsystem requires explicit justification and
+operator approval where the budget requires it. Multiple small changes must not
+be used to circumvent cumulative growth review. Temporary parallel
+implementations require a retirement condition and must not become permanent.
+
+For a substantial enhancement, document concretely:
+
+1. The permanent capability and why it is needed now.
+2. The existing functions, modules and mechanisms that could be reused,
+   generalized or consolidated.
+3. The external libraries and tools considered and why they are insufficient.
+4. The simplest credible alternative: fewer layers, existing data structures
+   or execution paths, declarative cases, omitted speculative requirements,
+   and what would be lost.
+5. Added and removed lines, net change, affected budget nodes, the split
+   between scientific, enabling and test code, redundant implementations, and
+   why the result could not reasonably be more compact.
+6. Whether a new subsystem, execution path, representation or compatibility
+   obligation is introduced, and how existing functionality becomes redundant.
+
+Generic statements such as "improves maintainability" are not justification.
+Use the review thresholds and accounting rules in
+[docs/architecture-budget.md](docs/architecture-budget.md).
+
+## Scientific correctness
+
+Never weaken correctness for LOC savings. Preserve:
+
+- Original evidence and executable identity.
+- Independent qualification and comparison authority.
+- Explicit qualification scope.
+- Distinct evidence tiers: static, emulated original, actual original,
+  synthetic fixture and candidate execution.
+- Exact observations for exact claims.
+- Explicit, scoped numerical tolerance only where scientifically justified.
+- Honest treatment of missing, lossy, unsupported and incomplete observations.
+- Independent promotion of immutable candidate revisions.
+
+A successful execution is not a successful differential test. A successful
+differential test is not independent qualification. A matching final image
+alone is not complete semantic qualification. Candidate code must not choose
+its own mandatory coverage or promote itself.
+
+## Autonomous operation
+
+Routine work is offline reconstruction using retained evidence. Preserve the
+architecture's support for future autonomous live capture and live differential
+execution. Do not introduce speculative authorization, signing, security or
+campaign governance.
+
+Use the bounded native DSH workflow in [dsh/README.md](dsh/README.md). The
+default session is two hours. DSH continues after Git checkpoints changed
+rounds. Preserve the original deadline on reconnect and stop observable workers
+on expiry. Do not claim lifecycle guarantees that have not been demonstrated.
+
+Live EU4 capture requires explicit operator authorization and a concrete
+evidence gap. Prefer existing verified evidence. Stop on capture-health failure
+or incomplete required observations. Keep launch safety and host/GPU leases.
+
+## Knowledge maintenance
+
+Record relevant established findings, rejected hypotheses, negative results,
+implementation ownership, evidence links, qualification scope and remaining
+uncertainty in the canonical component or function knowledge. Organize
+knowledge by engine function, renderer component and scientific concept, not by
+milestone.
+
+Do not rewrite historical evidence or planning records to remove milestone
+terminology. Do not duplicate a conclusion across documents; keep one
+authoritative source and link it.
+
+## Operating rules
+
+- Read the architecture, current status and renderer knowledge before planning
+  substantial work.
+- Use `automation.agent_tools` and the registered DSH scientific tools. Extend
+  an existing mechanism instead of writing one-off capture, replay or
+  acceptance scripts. Set `EU4_EVIDENCE_ROOT` for retained discovery; discovery
+  is read-only.
+- Use the independent qualifier for retained renderer corrections. Use ordinary
+  Git review for documentation changes.
+- Preserve evidence, negative outcomes and unique regression coverage when
+  retiring code. A pinned Git revision is the recovery mechanism for removed
+  historical implementations.
+- Do not introduce new runtime infrastructure, CI governance, schemas,
+  compatibility layers or architecture-management systems for a documentation
+  or refactoring change.
+
+### Verification workflow
+
+Use [test_runner](automation/test_runner.py). It records logs under
+`.local/test-runs/` and avoids duplicate running suites.
+
+1. Run focused modules after a change:
+   `python3.14 -m automation.test_runner run --profile offline --module <module>`.
+2. Run dependent modules after focused checks pass.
+3. For a retained implementation, run one full offline gate:
    `python3.14 -m automation.test_runner run --profile offline --label full`.
-   Temporary probes, exact rollbacks and individual autonomous rounds use
-   focused checks instead. Use the independent checker for retained
-   renderer corrections.
-4. Compare unexpected failures against the same focused selection in a base
-   worktree using `--cwd` and `test_runner compare --base <id|record>
-   --candidate <id|record>`.
+   Temporary probes and exact rollbacks use focused checks instead.
+4. Compare unexpected failures against the same selection in a base worktree
+   with `test_runner compare --base <id|record> --candidate <id|record>`.
 5. Use `test_runner status --id <id>` for progress and results.
 
-Keep `test_runner.py` fixed during scientific candidate work and avoid test
-caching. A valid build may be reused after a byte-identical rollback. Resolve
-the diagnostic interpreter with `python3.14 -m automation.python_runtime resolve`. Fix
-`EU4_DSH_PYTHON` if a native tool reports an interpreter or NumPy mismatch.
+Keep `test_runner.py` fixed during scientific candidate work. Reuse a valid
+build after a byte-identical rollback; do not cache test results. Resolve the
+diagnostic interpreter with `python3.14 -m automation.python_runtime resolve`
+and fix `EU4_DSH_PYTHON` if a native tool reports a mismatch.
 
-## Capture and debugging
+## Normative summary
 
-Query existing engine knowledge and run focused checks first. Replay retained
-cases, inspect capture health and the first divergent event, then narrow the
-question before any live diagnostic. Use the maintained
-`automation.agent_tools` commands or native DSH tools.
+> Develop by permanent functionality, never by historical milestone. Milestone,
+> refactoring-phase and campaign identifiers belong in evidence, provenance,
+> protected case identities, planning documents and historical reproduction. Do
+> not introduce them as maintained implementation boundaries, runtime modes,
+> tools or generic tests. Identify the existing functional owner, consolidate
+> implementations and retire superseded paths before introducing additional
+> layers.
+>
+> Target fewer than 30,000 maintained source LOC, including tests, at the
+> current scientific capability level. Subsequent scientific growth is
+> permitted only where genuinely useful functionality warrants it. Significant
+> growth requires concrete justification of why existing functions could not be
+> reused or generalized, why established libraries or tools were insufficient,
+> and why simpler alternatives could not meet the requirements.
+>
+> Enabling infrastructure should normally have nonpositive net LOC growth.
+> Prefer deleting, consolidating or simplifying existing code over adding new
+> mechanisms. Do not create generalized frameworks for hypothetical
+> requirements. Preserve scientific correctness, qualification independence and
+> useful capabilities; do not manipulate formatting, classification or
+> repository boundaries to achieve numerical LOC targets.
+>
+> Maintain one canonical implementation of each permanent capability. Offline
+> replay and live execution must share OpenGL and Metal backend semantics.
+> Original EU4 remains the ultimate scientific authority, and reconstructed
+> OpenGL is authoritative only within independently qualified scopes. DSH owns
+> autonomous agent continuation; the repository supplies the necessary
+> scientific tools and minimal project-specific integration.
 
-Offline qualification cannot launch EU4. For live development captures, use a
-specific diagnostic objective, a fresh output path and a bounded timeout.
-Stop on capture-health failure or incomplete evidence. Use normal execution permissions and keep temporary outputs within
-the authorized worktree where practical. Recover historical draw-packet campaigns from their [pinned evidence](docs/evidence-retention.md#protected-collections-and-recovery-status).
+## Navigation
+
+- Permanent architecture: [docs/architecture.md](docs/architecture.md)
+- Functional ownership and LOC budget: [docs/architecture-budget.md](docs/architecture-budget.md)
+- Current state and qualification: [docs/status.md](docs/status.md)
+- Near-term strategy and ordering: [docs/eu4_recommended_strategy.md](docs/eu4_recommended_strategy.md)
+- Scientific knowledge: [docs/renderer/README.md](docs/renderer/README.md)
+- Scientific tools: [docs/agent-tools.md](docs/agent-tools.md)
+- Runtime and bounded sessions: [dsh/README.md](dsh/README.md)
+- Evidence retention and recovery: [docs/evidence-retention.md](docs/evidence-retention.md)
+- Historical recovery: [docs/dsh-native-goal.md](docs/dsh-native-goal.md)

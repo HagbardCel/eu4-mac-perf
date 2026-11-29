@@ -2,7 +2,8 @@
 
 DSH owns model interaction, `/goal` and continuation. The EU4 integration
 binds one linked worktree, establishes a fixed deadline and checkpoints changed
-rounds. Python owns scientific tools and independent qualification.
+rounds. Python owns scientific tools and independent qualification. The
+permanent ownership boundary is in [the architecture](../docs/architecture.md#41-harness-ownership).
 
 ## Bounded native reconstruction
 
