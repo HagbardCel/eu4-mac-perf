@@ -421,9 +421,11 @@ callsite is image `0xe11647` (return `0x100e1164c`,
 
 **State cache and sampler uniforms (workload-scoped negatives).** Two
 paused-Venice state-cache captures tested texture, vertex and uniform
-deduplication. The first suppressed zero calls because the fail-open
-context/thread guard kept the cache off. The second engaged texture and vertex
-suppression (8,611,570 and 18,981,146 skipped calls in the texture+vertex phase)
+deduplication. The [first validation](../results/20260927T135005Z-state-cache/validation.md)
+suppressed zero calls because the fail-open context/thread guard kept the cache
+off. The [second validation](../results/20260927T141040Z-state-cache/validation.md)
+engaged texture and vertex suppression (8,611,570 and 18,981,146 skipped
+calls in the texture+vertex phase)
 but the paired changes stayed inconclusive: the texture phase reported EU IV CPU
 -4.92% and combined power -6.94% while A-phase drift exceeded 5%, and the
 texture+vertex phase reported -0.65% CPU and -2.47% power. Its uniform phase was
@@ -431,8 +433,9 @@ invalid because a broad invalidation scan cut swaps to 24.87/s; the targeted
 replacement was never measured live. The sampler-uniform A-U-A-U-A run
 suppressed about 68% of the targeted `SShaderOpenGL::SetAll()` assignments
 (4,871,506/7,098,040 in `u1`; 4,620,669/6,756,102 in `u2`) with the same paused
-scene in all five screenshots, but the paired result was inconsistent (`u1`:
-CPU +11.13%, power +9.37%, swaps +10.90%; `u2`: CPU -0.51%, power +2.32%, swaps
+scene in all five screenshots, but the [sampler-uniform
+validation](../results/20260928T081714Z-sampler-uniform/validation.md) paired
+result was inconsistent (`u1`: CPU +11.13%, power +9.37%, swaps +10.90%; `u2`: CPU -0.51%, power +2.32%, swaps
 -0.30%) and was recorded as `no_major_benefit`. Limits: one paused Venice
 fixture at roughly 50-60 swaps/s, 20-30 s phases, system-wide powermetrics
 estimates, frequent GL context switches that discard the shim cache, and a small
@@ -453,4 +456,8 @@ pinned revision `10afc9ab`. It is an intrusive diagnostic, not a qualified
 performance baseline: about 86k GL state calls and 5.9k draws per instrumented
 frame, about 98% of update-wall time outside measured update-thread execution
 with causes unattributed, and a counters path that reduced throughput about 33%
-(a different regime). Phase C is closed; do not repeat its live capture.
+(a different regime). WP11 (`33339073`, policy
+`tier1_causal_steady_state_hybrid_v4`) was the terminal failed v4 admission
+([evidence](../analysis/evidence/frame-model-offline-7b7fc77-20261003T173210.094480Z-33339073.json));
+component-level observer-bias subtraction was never validated for that archive.
+Phase C is closed; do not repeat its live capture.
