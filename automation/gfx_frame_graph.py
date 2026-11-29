@@ -348,7 +348,8 @@ def _optional_document(path: Path) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def load_frame_history(frame_dir: Path | str, trace: dict) -> dict:
+def load_frame_history(frame_dir: Path | str, trace: dict, *,
+                       trusted_evidence: dict | None = None) -> dict:
     """Load and verify one continuous frame's ``frame-sequence.json`` record.
 
     A declared carried set is not evidence by itself.  The record must belong
@@ -375,8 +376,12 @@ def load_frame_history(frame_dir: Path | str, trace: dict) -> dict:
             "pid": None,
             "capture_frame_id": None,
         }
-    document = _optional_document(path)
-    if document is None:
+    try:
+        raw = path.read_bytes()
+        document = json.loads(raw)
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        document = None
+    if not isinstance(document, dict):
         return {
             "schema": HISTORY_SCHEMA,
             "status": "invalid",
@@ -445,7 +450,10 @@ def load_frame_history(frame_dir: Path | str, trace: dict) -> dict:
     mutation_events: dict[str, list[int]] = {}
     replacement_events: dict[str, list[int]] = {}
     lifecycle = document.get("lifecycle")
-    lifecycle_recorded = isinstance(lifecycle, list)
+    lifecycle_bound = isinstance(lifecycle, list) and any(
+        member["path"] == path.name
+        and member["sha256"] == hashlib.sha256(raw).hexdigest()
+        for member in (trusted_evidence or {}).get("files", []))
     if lifecycle is not None and not isinstance(lifecycle, list):
         problems.append("frame sequence lifecycle is not an array")
         lifecycle = []
@@ -557,7 +565,7 @@ def load_frame_history(frame_dir: Path | str, trace: dict) -> dict:
         "delete_events": delete_events,
         "mutation_events": mutation_events,
         "replacement_events": replacement_events,
-        "lifecycle_recorded": lifecycle_recorded,
+        "lifecycle_bound": lifecycle_bound,
         "session_id": document.get("session_id"),
         "pid": document.get("pid"),
         "capture_frame_id": document.get("capture_frame_id"),
@@ -720,7 +728,7 @@ def build(frame_dir: Path | str, trace: dict | None = None, *,
         }
     events = trace.get("_events") or []
     manifest = trace
-    history = load_frame_history(frame_dir, trace)
+    history = load_frame_history(frame_dir, trace, trusted_evidence=trusted_evidence)
     logical = [
         int((manifest.get("frame") or {}).get("width") or 0),
         int((manifest.get("frame") or {}).get("height") or 0),
@@ -1233,7 +1241,7 @@ def build(frame_dir: Path | str, trace: dict | None = None, *,
             "delete_events": history.get("delete_events") or {},
             "mutation_events": history.get("mutation_events") or {},
             "replacement_events": history.get("replacement_events") or {},
-            "lifecycle_recorded": history.get("lifecycle_recorded", False),
+            "lifecycle_bound": history.get("lifecycle_bound", False),
         },
         "carried_resources": sorted(
             key for key, value in resources.items()

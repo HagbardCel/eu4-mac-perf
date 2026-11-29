@@ -177,18 +177,23 @@ class GraphTests(unittest.TestCase):
             "reference_sha256": sha(self.fixture.reference),
         }
         path.write_text(json.dumps(sequence))
-        self.assertFalse(gfx_frame_graph.build(self.fixture.frame)["history"]["lifecycle_recorded"])
+        self.assertFalse(gfx_frame_graph.build(self.fixture.frame)["history"]["lifecycle_bound"])
         sequence["lifecycle"] = [
             {"kind": kind, "event": event, "names": ["10"]}
             for event, kind in enumerate(("create", "reset", "delete", "mutation"))
         ]
         path.write_text(json.dumps(sequence))
-        history = gfx_frame_graph.build(self.fixture.frame)["history"]
+        evidence = {"files": [{"path": path.name, "sha256": sha(path.read_bytes())}]}
+        history = gfx_frame_graph.build(self.fixture.frame, trusted_evidence=evidence)["history"]
         self.assertEqual(history["status"], "verified", history)
-        self.assertTrue(history["lifecycle_recorded"])
+        self.assertTrue(history["lifecycle_bound"])
         self.assertEqual(history["replacement_events"], {"10": [0, 1]})
         self.assertEqual(history["delete_events"], {"10": [2]})
         self.assertEqual(history["mutation_events"], {"10": [3]})
+        sequence["lifecycle"] = []
+        path.write_text(json.dumps(sequence))
+        self.assertFalse(gfx_frame_graph.build(
+            self.fixture.frame, trusted_evidence=evidence)["history"]["lifecycle_bound"])
 
     def test_graph_separates_external_and_renderer_generated(self):
         graph = gfx_frame_graph.build(self.fixture.frame)

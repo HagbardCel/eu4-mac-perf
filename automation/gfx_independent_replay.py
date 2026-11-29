@@ -1219,6 +1219,15 @@ def _checkpoint_matches_resource(item: dict, resource, target) -> bool:
     return str(item.get("target") or "") == str(target or "")
 
 
+def _texture_lifetime_changes(graph: dict, resource: str) -> list[int] | None:
+    history = graph.get("history") or {}
+    if history.get("status") != "verified" or history.get("lifecycle_bound") is not True:
+        return None
+    name = resource.split(":", 1)[1]
+    return [event for kind in ("delete_events", "mutation_events", "replacement_events")
+            for event in (history.get(kind) or {}).get(name, [])]
+
+
 def _same_checkpoint_lifetime(graph: dict, lower: dict, upper: dict) -> bool:
     """Require a shared observed lifetime while allowing ordinary draws."""
     resource = upper.get("resource")
@@ -1229,18 +1238,14 @@ def _same_checkpoint_lifetime(graph: dict, lower: dict, upper: dict) -> bool:
         return False
     if resource == "fb:0" or (resource is None and str(target) == "0"):
         return True
-    history = graph.get("history") or {}
-    if (not str(resource).startswith("tex:") or history.get("status") != "verified"
-            or history.get("lifecycle_recorded") is not True):
+    if not str(resource).startswith("tex:"):
         return False
-    name = resource.split(":", 1)[1]
     # The replay generation counts ordinary writes. Only verified history can
     # identify a deletion or CPU texture mutation that may replace storage.
     # Replay applies lifecycle changes before readbacks at the same event.
+    changes = _texture_lifetime_changes(graph, resource)
     start, end = int(lower["event"]), int(upper["event"])
-    return not any(start < event <= end
-                   for kind in ("delete_events", "mutation_events", "replacement_events")
-                   for event in (history.get(kind) or {}).get(name, []))
+    return changes is not None and not any(start < event <= end for event in changes)
 
 
 def first_divergence(graph: dict, checkpoints: list[dict],
@@ -1599,14 +1604,19 @@ def first_divergence(graph: dict, checkpoints: list[dict],
                 }
         interval_start = (source_previous
                           if copy_case and event_is_transfer else previous)
-        if (interval_start is None and next_checkpoint is None and recommended_action is None
-                and str(divergent_resource).startswith("tex:") and int(event) > 0):
-            next_checkpoint = {
-                "event": int(event) // 2,
-                "target": first.get("target"),
-                "resource": divergent_resource,
-                "requires_capture": True,
-                "interval": [0, int(event)],
+        if (interval_start is None and recommended_action is None
+                and str(divergent_resource).startswith("tex:")
+                and (next_checkpoint is None or next_checkpoint.get("interval"))):
+            changes = _texture_lifetime_changes(graph, divergent_resource) or []
+            start = max((change for change in changes if 0 <= change < int(event)), default=0)
+            observed = {int(item["event"]) for item in checkpoints
+                        if item.get("event") is not None and item.get("resource") == divergent_resource
+                        and _checkpoint_capture_matches(item.get("capture"), divergent_capture)}
+            suggested = min((index for index in range(start, int(event)) if index not in observed),
+                            key=lambda index: abs(index - (start + int(event)) // 2), default=None)
+            next_checkpoint = None if suggested is None else {
+                "event": suggested, "target": first.get("target"), "resource": divergent_resource,
+                "requires_capture": True, "interval": [start, int(event)],
                 "lower_bound": "unbounded",
                 "reason": "Inspect an earlier observation of the same texture.",
             }
@@ -2928,13 +2938,32 @@ def analyse_frame(frame_dir: Path | str, metal_result_dir: Path | str,
             "the replay did not publish the checkpoint request that produced "
             "its results; qualification fails closed")
     audit = binding_audit(replay)
-    fault_record = fault_evidence(
-        replay.get("_provenance_samples") or [], faults)
+    receipt = _optional_json(metal_dir / "producer-receipt.json") or {}
+    recipe = receipt.get("recipe") or {}
+    if isinstance(recipe, dict):
+        recorded_faults = recipe.get("faults") or {}
+        consumed_env = recipe.get("consumed_env") or {}
+        if isinstance(recorded_faults, dict) and isinstance(consumed_env, dict):
+            faults = recorded_faults | (faults or {})
+            if _replay_enabled(consumed_env.get("EU4_FRAME_REPLAY_DISABLE_RT_FLIP")):
+                faults["disable_render_target_vflip"] = True
+        else:
+            receipt_error = receipt_error or "invalid producer fault metadata"
+    else:
+        receipt_error = receipt_error or "invalid producer recipe"
+    fault_record = fault_evidence(replay.get("_provenance_samples") or [], faults)
     states = state_coverage(frame_dir, trace=trace, evidence=state_evidence)
     final = final_comparison_report(frame_dir, metal_dir, policy)
     # A final comparison can supply a causal endpoint only when the replay
     # identity was verified against the capture used for reconciliation.
-    final["capture"] = capture if identity.get("status") == "verified" else {}
+    shadow_metal = (shadow or {}).get("metal")
+    bound_readback = shadow_metal.get("metal_frame_sha256") if isinstance(shadow_metal, dict) else None
+    digest_matches = bool(bound_readback) and bound_readback == final.get("candidate_sha256")
+    final["capture"] = capture if identity.get("status") == "verified" and digest_matches else {}
+    readback_mismatch = bound_readback and final.get("candidate_sha256") and not digest_matches
+    if readback_mismatch:
+        identity = {**identity, "status": "mismatch",
+                    "problems": [*identity.get("problems", []), "shadow report readback digest differs"]}
     frame_info = trace.get("frame") or {}
     frame_id = (seal or {}).get("capture_frame_id")
     present_index = (seal or {}).get("present_index",
@@ -2965,7 +2994,7 @@ def analyse_frame(frame_dir: Path | str, metal_result_dir: Path | str,
     }
     operation_coverage = ("invalid" if execution_problems else
                           "partial" if partial else "complete")
-    if execution_problems or partial or fault_record:
+    if execution_problems or partial or fault_record or readback_mismatch or receipt_error:
         divergence = {
             "schema": "gfx-first-divergence/v1",
             "frame_id": frame_id,

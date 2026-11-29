@@ -314,6 +314,7 @@ class DiagnosisFixture:
                 "gl_reference_sha256": seal["reference_sha256"],
                 "trace_manifest_sha256": seal["manifest_sha256"],
                 "operation_count": seal["operation_count"],
+                "metal": {"metal_frame_sha256": sha(candidate)},
             }
             if not sealed:
                 identity["capture_frame_id"] = 8
@@ -757,6 +758,22 @@ class DiagnosisContractTests(unittest.TestCase):
                 self.assertFalse(report["qualification"]["diagnostic_qualified"])
                 if problem:
                     self.assertIn(problem, " ".join(report["execution"]["problems"]))
+
+    def test_saved_flip_experiment_remains_diagnostic(self):
+        (self.fixture.metal / "producer-receipt.json").write_text(json.dumps({
+            "recipe": {"consumed_env": {"EU4_FRAME_REPLAY_DISABLE_RT_FLIP": "1"}},
+        }))
+        report = self.fixture.diagnose()
+        self.assertEqual(report["classification"], "fault_experiment")
+        self.assertEqual(report["first_divergence"]["kind"], "diagnostic_execution")
+
+    def test_changed_readback_does_not_inherit_capture_identity(self):
+        path = self.fixture.metal / "metal-frame.bgra"
+        path.write_bytes(bytes([9]) + self.fixture.reference[1:])
+        report = self.fixture.diagnose()
+        self.assertEqual(report["identity"]["status"], "mismatch")
+        self.assertEqual(report["classification"], "invalid_provenance")
+        self.assertFalse(report["pixels"]["final"]["capture"])
 
     def test_single_pixel_intermediate_difference_is_localized(self):
         payload = bytearray(self.fixture.rt_payload)
@@ -1829,7 +1846,7 @@ class CheckpointBisectionTests(unittest.TestCase):
         upper = self.checkpoint_with_capture(142, "divergent", capture, mismatched=4)
         lower.update(target="442", resource="tex:442")
         upper.update(target="442", resource="tex:442")
-        verified = {"status": "verified", "lifecycle_recorded": True}
+        verified = {"status": "verified", "lifecycle_bound": True}
         for history, expected in (
                 ({}, None), ({"status": "verified"}, None),
                 (verified | {"status": "invalid"}, None), (verified, 71),
@@ -1845,6 +1862,7 @@ class CheckpointBisectionTests(unittest.TestCase):
                 self.assertEqual(value["unresolved_interval"]["start_event"], expected)
                 if expected is None:
                     self.assertIsNotNone(value["recommended_checkpoint"])
+                    self.assertNotEqual(value["recommended_checkpoint"]["event"], 71)
 
     def test_final_frame_bound_requires_its_capture_identity(self):
         capture = self.capture()
