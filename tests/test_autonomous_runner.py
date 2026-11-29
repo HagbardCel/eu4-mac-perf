@@ -167,6 +167,35 @@ class AutonomousRunnerTests(unittest.TestCase):
             self.assertEqual(manifest["status"], "incomplete")
             self.assertFalse((root / "output/.autonomous-recovery.json").exists())
 
+    def test_start_power_terminates_owned_process_when_startup_is_interrupted(self):
+        class FakeProcess:
+            def __init__(self):
+                self.pid = 41
+                self.returncode = None
+                self.terminated = False
+                self.waited = False
+
+            def poll(self):
+                return self.returncode
+
+            def terminate(self):
+                self.terminated = True
+                self.returncode = -15
+
+            def wait(self, timeout=None):
+                self.waited = True
+                return self.returncode
+
+        process = FakeProcess()
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "powermetrics.pliststream"
+            with patch.object(runner.subprocess, "Popen", return_value=process), \
+                 patch.object(runner.time, "sleep", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    runner.start_power(path)
+        self.assertTrue(process.terminated)
+        self.assertTrue(process.waited)
+
     def test_scene_guard_tolerates_animation_but_rejects_wrong_map(self):
         try:
             from PIL import Image
