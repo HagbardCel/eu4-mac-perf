@@ -1,8 +1,6 @@
 """Host-wide advisory process lease for launches of the installed EU4 binary.
 
-The lease coordinates live launches. ``automation.launch_ledger``
-remains the only authority for how many launches a workflow may make; this
-module only answers "is an EU4 already running for this installation?".
+One lease coordinates cooperating processes using the same installed executable.
 
 Properties
 ----------

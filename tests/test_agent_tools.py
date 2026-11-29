@@ -51,257 +51,6 @@ class ToolTests(unittest.TestCase):
                 code = agent_tools.main(["--out", str(output), *argv])
         return code, json.loads(output.read_text())
 
-    def test_every_tool_has_an_envelope(self):
-        code, value = self.call([
-            "eu4_re_query", "resolve", "SShaderOpenGL",
-            "--index", str(self.index),
-        ])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["schema"], agent_tools.SCHEMA)
-        self.assertEqual(value["tool"], "eu4_re_query")
-        self.assertTrue(value["ok"])
-        self.assertEqual(value["status"], "ok")
-
-    def test_mandatory_qualification_summary_fits_governed_dsh_output(self):
-        from automation import gfx_revision
-
-        case_ids = list(json.loads(gfx_revision.POLICY_CONTRACT.read_text())["cases"])
-        artifact = "candidate-output/" + "a" * 130
-        rows = [{
-            "case_id": case, "category": "diagnostic", "verdict": "different",
-            "requirement_satisfied": False, "receipt": artifact,
-            "candidate": {"source_digests": {str(i): "a" * 64 for i in range(90)}},
-            "scope": {"through": 1, "unbounded_scope": list(range(360))},
-            "problems": ["state differs", "required checkpoint missing"],
-            "evidence_tier": "original-eu4", "execution": "completed",
-            "reference": {"key": "sealed-reference", "manifest_sha256": "b" * 64},
-            "earliest_observed_divergence": {
-                "event": 1, "phase": "post", "field": "attachment",
-                "statistics": {"mismatched_pixels": 23, "max_channel_error": 1},
-            },
-        } for case in case_ids]
-        report = {
-            "schema": gfx_revision.SCHEMA, "mode": "mandatory", "revision": "a" * 40,
-            "qualified": False, "required_cases": case_ids, "executed_cases": case_ids,
-            "cases": rows, "receipt": artifact,
-        }
-        argv = ["eu4_replay", "qualify", "--workspace", str(self.root), "--commit", "a" * 40]
-        with mock.patch.object(gfx_revision, "qualify", side_effect=lambda *args: dict(report)):
-            _, compact = self.call(argv)
-            _, full = self.call([*argv, "--full"])
-        result = compact["result"]
-        self.assertLess(len(agent_tools._json_text(compact).encode()), 8192)
-        self.assertEqual([row["case_id"] for row in result["cases"]], case_ids)
-        self.assertFalse(result["qualified"])
-        self.assertEqual(result["receipt"], artifact)
-        self.assertEqual(result["cases"][-1]["earliest_observed_divergence"], {
-            "event": 1, "phase": "post", "field": "attachment",
-            "mismatched_pixels": 23, "max_channel_error": 1,
-        })
-        self.assertEqual(result["cases"][-1]["problems"], rows[-1]["problems"])
-        self.assertEqual(full["result"]["cases"], rows)
-
-    def test_qualification_compact_preserves_small_state_values_and_refuses_oversize(self):
-        from automation import gfx_revision
-
-        locator = "runs/case/receipt.json"
-        divergence = {"phase": "restore", "field": "uniforms",
-                      "expected": [0, 1], "actual": ["é" * 200]}
-        report = {
-            "schema": gfx_revision.SCHEMA, "mode": "focused", "qualified": False,
-            "receipt": locator, "cases": [{
-                "case_id": "selected-draw", "verdict": "different", "receipt": locator,
-                "earliest_observed_divergence": divergence,
-            }],
-        }
-        argv = ["eu4_replay", "qualify", "--workspace", str(self.root), "--commit", "a" * 40]
-        with mock.patch.object(gfx_revision, "qualify", side_effect=lambda *args: dict(report)):
-            _, compact = self.call(argv)
-            report["receipt"] = "runs/" + "é" * 9000
-            _, oversized = self.call(argv)
-        row = compact["result"]["cases"][0]
-        self.assertEqual(row["receipt"], locator)
-        self.assertEqual(row["earliest_observed_divergence"], {
-            "phase": "restore", "field": "uniforms", "expected": [0, 1],
-            "actual_in_receipt": True,
-        })
-        self.assertFalse(oversized["ok"])
-        self.assertEqual(oversized["result"]["error"], "essential_fields_exceed_cap")
-        self.assertNotIn("receipt", oversized["result"])
-        self.assertLessEqual(agent_tools._utf8_len(oversized), agent_tools.COMPACT_OUTPUT_CAP)
-
-    def test_re_query_decompile_is_dispatched(self):
-        code, value = self.call(["eu4_re_query", "decompile", "0x2000",
-                                 "--index", str(self.index), "--max-bytes", "32"])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["status"], "ok")
-        self.assertIn("indirect_call", value["result"]["pseudocode"])
-        self.assertTrue(value["result"].get("truncated"))
-
-    def test_re_query_function_and_abi(self):
-        code, value = self.call(["eu4_re_query", "function", "0x2000",
-                                 "--index", str(self.index)])
-        self.assertEqual(code, 0)
-        self.assertIn("Flush", value["result"]["name_demangled"])
-        code, value = self.call(["eu4_re_query", "abi", "0x2000",
-                                 "--index", str(self.index)])
-        self.assertEqual(value["status"], "unavailable")
-
-    def test_session_list_and_inspect(self):
-        with tempfile.TemporaryDirectory() as registry:
-            env = {"EU4_GFX_SESSION_ROOT": registry}
-            with mock.patch.dict(os.environ, env):
-                session = gfx_session.Session.create(
-                    ROOT / ".local" / "agent-tools-test",
-                    workflow_id="tool-test", profile="early",
-                    session_root_path=Path(registry),
-                )
-                try:
-                    code, value = self.call(["eu4_session", "list"])
-                    self.assertTrue(any(row["session_id"] == session.session_id
-                                        for row in value["result"]["sessions"]))
-                    code, value = self.call(["eu4_session", "inspect",
-                                             "--run", str(session.run_dir)])
-                    self.assertEqual(value["result"]["session_id"], session.session_id)
-                finally:
-                    session.close()
-
-    def test_session_terminate_refuses_a_foreign_worktree(self):
-        with tempfile.TemporaryDirectory() as registry:
-            with mock.patch.dict(os.environ, {"EU4_GFX_SESSION_ROOT": registry}):
-                session = gfx_session.Session.create(
-                    Path(registry) / "runs", workflow_id="foreign",
-                    profile="early", session_root_path=Path(registry),
-                )
-                try:
-                    state = json.loads((session.run_dir / "session.json").read_text())
-                    state["worktree"] = "/some/other/worktree"
-                    (session.run_dir / "session.json").write_text(json.dumps(state))
-                    code, value = self.call(["eu4_session", "terminate",
-                                             "--run", str(session.run_dir)])
-                    self.assertEqual(code, 2)
-                    self.assertEqual(value["status"], "refused")
-                    self.assertIn("another worktree", value["reason"])
-                finally:
-                    session.close()
-
-    def test_capture_health_on_a_run(self):
-        run = self.root / "run"
-        (run / "reference" / "observe").mkdir(parents=True)
-        (run / "reference" / "observe" / "frame-observe.jsonl").write_text(
-            json.dumps({"frame_index": 1, "sha256": "a" * 64, "width": 8, "height": 6,
-                        "capture_valid": True, "gpu_completed": True}) + "\n"
-        )
-        code, value = self.call(["eu4_capture", "health", "--run", str(run),
-                                 "--require-pixels"])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["result"]["health"]["verdict"], "unknown")
-        self.assertFalse(value["result"]["gate"]["allow"])
-
-    def test_capture_request_uses_the_native_request_protocol(self):
-        run = self.root / "request-run"
-        (run / "candidate" / "observe").mkdir(parents=True)
-        code, value = self.call([
-            "eu4_capture", "request", "--run", str(run),
-            "--role", "candidate", "--frame", "7", "--frame", "9",
-        ])
-        self.assertEqual(code, 0, value)
-        request = json.loads(
-            (run / "candidate" / "observe" / "capture-request.json").read_text())
-        self.assertEqual(request["schema"], "gfx-frame-request/v1")
-        self.assertIsInstance(request["request_id"], int)
-        self.assertEqual(request["request_id"], value["result"]["request_id"])
-        self.assertEqual(request["frames"], [7, 9])
-        self.assertEqual(request["capacity"], 256)
-        code, value = self.call([
-            "eu4_capture", "request", "--run", str(run),
-            "--role", "candidate",
-            *[token for index in range(257) for token in ("--frame", str(index))],
-        ])
-        self.assertEqual(code, 2)
-        self.assertEqual(value["status"], "refused")
-
-    def test_diff_inspect_and_case_inspect(self):
-        run = self.run_fixture()
-        code, value = self.call(["eu4_diff_inspect", "--run", str(run),
-                                 "--build-case"])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["result"]["comparison"]["status"], "fail")
-        case_dir = value["result"]["case"]["case_dir"]
-        code, value = self.call(["eu4_case_inspect", "--case", case_dir])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["status"], "ok")
-        self.assertEqual(value["result"]["classification"], "rendering_difference")
-        code, value = self.call(["eu4_replay", "case", "--case", case_dir])
-        self.assertEqual(code, 0)
-        self.assertEqual(value["status"], "ok")
-        self.assertIn(value["result"]["replay_status"],
-                      ("pass", "fail", "unverified"),
-                      msg=json.dumps(value)[:2000])
-
-    def test_diff_run_tool_success_is_separate_from_qualification(self):
-        from unittest import mock
-        from automation import gfx_dual_run
-        scenario = self.root / "scenario.json"
-        scenario.write_text(json.dumps({
-            "schema": "gfx-dual-scenario/v1",
-            "executable_sha256": json.loads(
-                (ROOT / "reverse_engineering" / "target.json").read_text())["sha256"],
-            "logical_extent": [64, 64],
-        }))
-        result = {
-            "schema": "gfx-dual-run/v1", "result": "completed",
-            "run_dir": str(self.run_fixture()),
-            "frames": {"paired": 100, "comparison": {"compared": 0}},
-            "stop": {"reason": "frame_limit"},
-            "qualification": {"status": "incomplete", "qualified": False},
-        }
-        scenario_value = {
-            "observation": {"max_frames": 100},
-            "comparison": {"policy": "tolerant"},
-        }
-        with mock.patch.object(gfx_dual_run, "run_campaign", return_value=result), \
-             mock.patch.object(gfx_dual_run.gfx_scenario, "load",
-                               return_value=scenario_value):
-            code, value = self.call([
-                "eu4_diff_run", "--scenario", str(scenario),
-                "--run-root", str(self.root)])
-        self.assertEqual(code, 0)
-        self.assertTrue(value["ok"])
-        self.assertEqual(value["result"]["classification"], "incomplete")
-        self.assertFalse(value["result"]["qualification"]["qualified"])
-
-    def test_independent_replay_invalid_checkpoint_is_not_ok(self):
-        from types import SimpleNamespace
-        from automation import gfx_independent_replay
-
-        report = {
-            "status": "invalid",
-            "outcome": {"execution": "ok", "coverage": "complete",
-                        "pixels": "match", "semantic": "match",
-                        "checkpoints": "invalid", "qualified": False},
-            "checkpoint_validation": {
-                "status": "invalid",
-                "problems": [{"kind": "missing_result"}],
-            },
-            "checkpoints": [], "graph": {"status": "complete"},
-            "evaluation": {"status": "complete", "reasons": []},
-            "binding_audit": {"ok": True}, "final": {"status": "match"},
-            "first_divergence": {"kind": "invalid_checkpoint"},
-        }
-        args = SimpleNamespace(
-            replay_op="independent", frame="frame", replay_out=str(self.root / "out"),
-            shaders=None, disable_render_target_vflip=False,
-            sampler_shift=None, sampler_shift_min=7, policy="policy.json",
-        )
-        with mock.patch.object(gfx_independent_replay, "replay",
-                               return_value=report) as replay:
-            value = agent_tools.eu4_replay(args)
-        self.assertEqual(replay.call_args.kwargs["policy"], "policy.json")
-        self.assertFalse(value["ok"])
-        self.assertEqual(value["status"], "invalid")
-        self.assertEqual(value["result"]["checkpoint_validation"]["status"],
-                         "invalid")
 
     def independent_replay_report(self, classification, **overrides):
         frame = {
@@ -383,210 +132,6 @@ class ToolTests(unittest.TestCase):
         }
         report.update(overrides)
         return report
-
-    def test_completed_divergent_replay_is_not_a_tool_failure(self):
-        from types import SimpleNamespace
-        from automation import gfx_independent_replay
-
-        args = SimpleNamespace(
-            replay_op="independent", frame="frame",
-            replay_out=str(self.root / "out"), shaders=None,
-            disable_render_target_vflip=False, sampler_shift=None,
-            sampler_shift_min=7,
-        )
-        with mock.patch.object(
-                gfx_independent_replay, "replay",
-                return_value=self.independent_replay_report(
-                    "qualified_difference")):
-            value = agent_tools.eu4_replay(args)
-        self.assertTrue(value["ok"])
-        self.assertEqual(value["status"], "ok")
-        self.assertEqual(value["outcome"]["diagnostic"], "complete")
-        self.assertTrue(value["outcome"]["diagnostic_complete"])
-        self.assertEqual(value["outcome"]["verdict"], "different")
-        self.assertEqual(value["outcome"]["evidence"], "valid")
-        self.assertIsNone(value["failure"]["kind"])
-        self.assertEqual(value["failure"]["class"], "comparison")
-        self.assertEqual(value["result"]["first_divergence"]["event"], 15)
-        self.assertLessEqual(value["result"]["output_bytes"], 8192)
-        self.assertEqual(value["result"]["report"],
-                         str(self.root / "out" / "replay-report.json"))
-
-    def test_unverified_identity_replay_is_incomplete_not_qualified(self):
-        from types import SimpleNamespace
-        from automation import gfx_independent_replay
-
-        report = self.independent_replay_report("qualified_match")
-        report["qualification"] = dict(
-            report["qualification"],
-            axes=dict(report["qualification"]["axes"],
-                      frame_shader_identity="unverified_session"),
-            qualified=False, renderer_equivalence=False)
-        report["classification"] = "incomplete_diagnostics"
-        report["qualification"]["classification"] = "incomplete_diagnostics"
-        args = SimpleNamespace(
-            replay_op="independent", frame="frame",
-            replay_out=str(self.root / "out"), shaders=None,
-            disable_render_target_vflip=False, sampler_shift=None,
-            sampler_shift_min=7,
-        )
-        with mock.patch.object(gfx_independent_replay, "replay",
-                               return_value=report):
-            value = agent_tools.eu4_replay(args)
-        self.assertFalse(value["ok"])
-        self.assertEqual(value["status"], "incomplete")
-        self.assertEqual(value["outcome"]["diagnostic"], "incomplete")
-        self.assertEqual(value["outcome"]["evidence"], "unverified")
-        self.assertFalse(value["outcome"]["qualified"])
-
-    def test_adversarial_replay_envelope_stays_within_the_cap(self):
-        """Hundreds of Unicode reasons and metadata cannot exceed the cap."""
-        from types import SimpleNamespace
-        from automation import gfx_independent_replay
-
-        reasons = [
-            f"evaluación {index}: motivo repetido Δειγμα-😀 "
-            + "x" * 60
-            for index in range(400)
-        ]
-        report = self.independent_replay_report("qualified_difference")
-        report["evaluation"] = {"status": "complete", "reasons": reasons}
-        report["first_divergence"]["limitations"] = list(reasons)
-        report["first_divergence"]["reason"] = "y" * 5000
-        report["first_divergence"]["root_cause"] = "z" * 20000
-        report["first_divergence"]["next_checkpoint"] = {
-            "event": 1, "reason": "z" * 30000}
-        args = SimpleNamespace(
-            replay_op="independent", frame="frame",
-            replay_out=str(self.root / "out"), shaders=None,
-            disable_render_target_vflip=False, sampler_shift=None,
-            sampler_shift_min=7,
-        )
-        for count in (0, 10, 37, 60, 200):
-            report["artifacts"] = {
-                f"artifact-{index}": f"path/{index}/" + "z" * 80
-                for index in range(count)
-            }
-            with mock.patch.object(gfx_independent_replay, "replay",
-                                   return_value=report):
-                value = agent_tools.eu4_replay(args)
-            size = agent_tools._utf8_len(value)
-            self.assertLessEqual(size, agent_tools.COMPACT_OUTPUT_CAP, count)
-            self.assertEqual(value["result"]["output_bytes"], size, count)
-            self.assertEqual(value["result"]["report"],
-                             str(self.root / "out" / "replay-report.json"))
-            self.assertEqual(value["result"]["first_divergence"]["event"], 15)
-            self.assertEqual(value["result"]["classification"],
-                             "qualified_difference")
-            self.assertTrue(value["truncated"])
-            self.assertLessEqual(len(value["reason"].encode("utf-8")), 8192)
-            if isinstance(value.get("failure"), dict):
-                self.assertLessEqual(
-                    len(str(value["failure"].get("detail") or "").encode(
-                        "utf-8")), 8192)
-
-    def test_invalid_envelope_with_huge_failure_detail_stays_bounded(self):
-        from types import SimpleNamespace
-        from automation import gfx_independent_replay
-
-        reasons = ["Δειγμα 😀 " * 200
-                   for _ in range(300)]
-        report = self.independent_replay_report("invalid_provenance")
-        report["evaluation"] = {"status": "invalid", "reasons": reasons}
-        args = SimpleNamespace(
-            replay_op="independent", frame="frame",
-            replay_out=str(self.root / "out"), shaders=None,
-            disable_render_target_vflip=False, sampler_shift=None,
-            sampler_shift_min=7,
-        )
-        with mock.patch.object(gfx_independent_replay, "replay",
-                               return_value=report):
-            value = agent_tools.eu4_replay(args)
-        size = agent_tools._utf8_len(value)
-        self.assertLessEqual(size, agent_tools.COMPACT_OUTPUT_CAP)
-        self.assertEqual(value["result"]["output_bytes"], size)
-        self.assertEqual(value["result"]["report"],
-                         str(self.root / "out" / "replay-report.json"))
-        self.assertLessEqual(
-            len(str(value["failure"].get("detail") or "").encode("utf-8")),
-            agent_tools.COMPACT_OUTPUT_CAP)
-
-    def test_pathological_report_locator_cannot_break_the_cap(self):
-        # The report locator, frame record and arbitrary outcome metadata are
-        # part of the envelope.  A caller-supplied multi-kilobyte locator must
-        # be reduced instead of bypassing the hard cap.
-        from automation import agent_tools as tools
-        huge = "report/" + "z" * 20_000
-        envelope = tools._envelope(
-            "eu4_replay", "ok", {
-                "classification": "qualified_difference",
-                "qualified": False,
-                "report": huge,
-                "frame": {"path": huge},
-                "first_divergence": {
-                    "kind": "pixel", "event": 15, "target": "0",
-                    "resource": "fb:0", "operation": "draw",
-                    "next_checkpoint": huge,
-                },
-                "checkpoint_validation": {"status": "ok",
-                                          "requested": huge},
-            },
-            diagnostic="complete", verdict="different", evidence="valid",
-            qualified=False)
-        envelope["outcome"]["note"] = huge
-        envelope["failure"]["detail"] = huge
-        bounded = tools._bounded_envelope(envelope)
-        size = tools._utf8_len(bounded)
-        self.assertLessEqual(size, tools.COMPACT_OUTPUT_CAP)
-        self.assertEqual(bounded["result"]["output_bytes"], size)
-        self.assertEqual(bounded["result"]["error"], "essential_fields_exceed_cap")
-        self.assertNotIn("report", bounded["result"])
-
-    def test_nested_metadata_still_preserves_core_evidence(self):
-        # A legal nested outcome value must not force the evidence-free stub.
-        from automation import agent_tools as tools
-        locator = "report/" + "ä" * 1_000
-        nested = {
-            f"a{index}": {f"b{item}": "value-0123456789" for item in range(64)}
-            for index in range(64)
-        }
-        envelope = tools._envelope(
-            "eu4_replay", "ok", {
-                "schema": "gfx-independent-replay/v1",
-                "classification": "qualified_difference",
-                "qualified": False,
-                "report": locator,
-                "first_divergence": {
-                    "kind": "pixel", "event": 15, "target": "0",
-                    "resource": "fb:0", "operation": "draw",
-                    "next_checkpoint": {"event": 99},
-                },
-            },
-            diagnostic="complete", verdict="different", evidence="valid",
-            qualified=False)
-        envelope["outcome"]["evidence"] = nested
-        bounded = tools._bounded_envelope(envelope)
-        size = tools._utf8_len(bounded)
-        self.assertLessEqual(size, tools.COMPACT_OUTPUT_CAP)
-        self.assertIn("result", bounded)
-        self.assertEqual(bounded["result"]["output_bytes"], size)
-        self.assertEqual(bounded["result"]["report"], locator)
-        first = bounded["result"]["first_divergence"]
-        self.assertEqual(first["event"], 15)
-        self.assertIsInstance(first["event"], int)
-        self.assertEqual(first["kind"], "pixel")
-        self.assertIn("next_checkpoint", first)
-
-    def test_compact_replay_view_is_bounded(self):
-        from automation import agent_tools as tools
-        report = self.independent_replay_report("qualified_difference")
-        view = tools._replay_compact_view(
-            report, str(self.root / "out" / "replay-report.json"))
-        envelope = tools._envelope(
-            "eu4_replay", "ok", view, diagnostic="complete",
-            verdict="different", evidence="valid", qualified=False)
-        bounded = tools._bounded_envelope(envelope)
-        self.assertLessEqual(tools._utf8_len(bounded), tools.COMPACT_OUTPUT_CAP)
 
 
     def run_fixture(self) -> Path:
@@ -670,6 +215,482 @@ class ToolTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolContractTests(ToolTests):
+    def test_every_tool_has_an_envelope(self):
+        code, value = self.call([
+            "eu4_re_query", "resolve", "SShaderOpenGL",
+            "--index", str(self.index),
+        ])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["schema"], agent_tools.SCHEMA)
+        self.assertEqual(value["tool"], "eu4_re_query")
+        self.assertTrue(value["ok"])
+        self.assertEqual(value["status"], "ok")
+
+
+    def test_mandatory_qualification_summary_is_bounded(self):
+        from automation import gfx_revision
+
+        case_ids = list(json.loads(gfx_revision.POLICY_CONTRACT.read_text())["cases"])
+        artifact = "candidate-output/" + "a" * 130
+        rows = [{
+            "case_id": case, "category": "diagnostic", "verdict": "different",
+            "requirement_satisfied": False, "receipt": artifact,
+            "candidate": {"source_digests": {str(i): "a" * 64 for i in range(90)}},
+            "scope": {"through": 1, "unbounded_scope": list(range(360))},
+            "problems": ["state differs", "required checkpoint missing"],
+            "evidence_tier": "original-eu4", "execution": "completed",
+            "reference": {"key": "sealed-reference", "manifest_sha256": "b" * 64},
+            "earliest_observed_divergence": {
+                "event": 1, "phase": "post", "field": "attachment",
+                "statistics": {"mismatched_pixels": 23, "max_channel_error": 1},
+            },
+        } for case in case_ids]
+        report = {
+            "schema": gfx_revision.SCHEMA, "mode": "mandatory", "revision": "a" * 40,
+            "qualified": False, "required_cases": case_ids, "executed_cases": case_ids,
+            "cases": rows, "receipt": artifact,
+        }
+        argv = ["eu4_qualify", "--workspace", str(self.root), "--commit", "a" * 40]
+        with mock.patch.object(gfx_revision, "qualify", side_effect=lambda *args: dict(report)):
+            _, compact = self.call(argv)
+            _, full = self.call([*argv, "--full"])
+        result = compact["result"]
+        self.assertLess(len(agent_tools._json_text(compact).encode()), 8192)
+        self.assertEqual([row["case_id"] for row in result["cases"]], case_ids)
+        self.assertFalse(result["qualified"])
+        self.assertEqual(result["receipt"], artifact)
+        self.assertEqual(result["cases"][-1]["earliest_observed_divergence"], {
+            "event": 1, "phase": "post", "field": "attachment",
+            "mismatched_pixels": 23, "max_channel_error": 1,
+        })
+        self.assertEqual(result["cases"][-1]["problems"], rows[-1]["problems"])
+        self.assertEqual(full["result"]["cases"], rows)
+
+
+    def test_qualification_compact_preserves_small_state_values_and_refuses_oversize(self):
+        from automation import gfx_revision
+
+        locator = "runs/case/receipt.json"
+        divergence = {"phase": "restore", "field": "uniforms",
+                      "expected": [0, 1], "actual": ["é" * 200]}
+        report = {
+            "schema": gfx_revision.SCHEMA, "mode": "focused", "qualified": False,
+            "receipt": locator, "cases": [{
+                "case_id": "selected-draw", "verdict": "different", "receipt": locator,
+                "earliest_observed_divergence": divergence,
+            }],
+        }
+        argv = ["eu4_qualify", "--workspace", str(self.root), "--commit", "a" * 40]
+        with mock.patch.object(gfx_revision, "qualify", side_effect=lambda *args: dict(report)):
+            _, compact = self.call(argv)
+            report["receipt"] = "runs/" + "é" * 9000
+            _, oversized = self.call(argv)
+        row = compact["result"]["cases"][0]
+        self.assertEqual(row["receipt"], locator)
+        self.assertEqual(row["earliest_observed_divergence"], {
+            "phase": "restore", "field": "uniforms", "expected": [0, 1],
+            "actual_in_receipt": True,
+        })
+        self.assertFalse(oversized["ok"])
+        self.assertEqual(oversized["result"]["error"], "essential_fields_exceed_cap")
+        self.assertNotIn("receipt", oversized["result"])
+        self.assertLessEqual(agent_tools._utf8_len(oversized), agent_tools.COMPACT_OUTPUT_CAP)
+
+
+    def test_re_query_decompile_is_dispatched(self):
+        code, value = self.call(["eu4_re_query", "decompile", "0x2000",
+                                 "--index", str(self.index), "--max-bytes", "32"])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["status"], "ok")
+        self.assertIn("indirect_call", value["result"]["pseudocode"])
+        self.assertTrue(value["result"].get("truncated"))
+
+
+    def test_re_query_function_and_abi(self):
+        code, value = self.call(["eu4_re_query", "function", "0x2000",
+                                 "--index", str(self.index)])
+        self.assertEqual(code, 0)
+        self.assertIn("Flush", value["result"]["name_demangled"])
+        code, value = self.call(["eu4_re_query", "abi", "0x2000",
+                                 "--index", str(self.index)])
+        self.assertEqual(value["status"], "unavailable")
+
+
+    def test_session_list_and_inspect(self):
+        with tempfile.TemporaryDirectory() as registry:
+            env = {"EU4_GFX_SESSION_ROOT": registry}
+            with mock.patch.dict(os.environ, env):
+                session = gfx_session.Session.create(
+                    ROOT / ".local" / "agent-tools-test",
+                    workflow_id="tool-test", profile="early",
+                    session_root_path=Path(registry),
+                )
+                try:
+                    code, value = self.call(["eu4_session", "list"])
+                    self.assertTrue(any(row["session_id"] == session.session_id
+                                        for row in value["result"]["sessions"]))
+                    code, value = self.call(["eu4_session", "inspect",
+                                             "--run", str(session.run_dir)])
+                    self.assertEqual(value["result"]["session_id"], session.session_id)
+                finally:
+                    session.close()
+
+
+    def test_session_terminate_refuses_a_foreign_worktree(self):
+        with tempfile.TemporaryDirectory() as registry:
+            with mock.patch.dict(os.environ, {"EU4_GFX_SESSION_ROOT": registry}):
+                session = gfx_session.Session.create(
+                    Path(registry) / "runs", workflow_id="foreign",
+                    profile="early", session_root_path=Path(registry),
+                )
+                try:
+                    state = json.loads((session.run_dir / "session.json").read_text())
+                    state["worktree"] = "/some/other/worktree"
+                    (session.run_dir / "session.json").write_text(json.dumps(state))
+                    code, value = self.call(["eu4_session", "terminate",
+                                             "--run", str(session.run_dir)])
+                    self.assertEqual(code, 2)
+                    self.assertEqual(value["status"], "refused")
+                    self.assertIn("another worktree", value["reason"])
+                finally:
+                    session.close()
+
+
+    def test_capture_health_on_a_run(self):
+        run = self.root / "run"
+        (run / "reference" / "observe").mkdir(parents=True)
+        (run / "reference" / "observe" / "frame-observe.jsonl").write_text(
+            json.dumps({"frame_index": 1, "sha256": "a" * 64, "width": 8, "height": 6,
+                        "capture_valid": True, "gpu_completed": True}) + "\n"
+        )
+        code, value = self.call(["eu4_capture", "health", "--run", str(run),
+                                 "--require-pixels"])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["result"]["health"]["verdict"], "unknown")
+        self.assertFalse(value["result"]["gate"]["allow"])
+
+
+    def test_capture_request_uses_the_native_request_protocol(self):
+        run = self.root / "request-run"
+        (run / "candidate" / "observe").mkdir(parents=True)
+        code, value = self.call([
+            "eu4_capture", "request", "--run", str(run),
+            "--role", "candidate", "--frame", "7", "--frame", "9",
+        ])
+        self.assertEqual(code, 0, value)
+        request = json.loads(
+            (run / "candidate" / "observe" / "capture-request.json").read_text())
+        self.assertEqual(request["schema"], "gfx-frame-request/v1")
+        self.assertIsInstance(request["request_id"], int)
+        self.assertEqual(request["request_id"], value["result"]["request_id"])
+        self.assertEqual(request["frames"], [7, 9])
+        self.assertEqual(request["capacity"], 256)
+        code, value = self.call([
+            "eu4_capture", "request", "--run", str(run),
+            "--role", "candidate",
+            *[token for index in range(257) for token in ("--frame", str(index))],
+        ])
+        self.assertEqual(code, 2)
+        self.assertEqual(value["status"], "refused")
+
+
+    def test_diff_inspect_and_case_inspect(self):
+        run = self.run_fixture()
+        code, value = self.call(["eu4_diff_inspect", "--run", str(run),
+                                 "--build-case"])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["result"]["comparison"]["status"], "fail")
+        case_dir = value["result"]["case"]["case_dir"]
+        code, value = self.call(["eu4_case_inspect", "--case", case_dir])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["status"], "ok")
+        self.assertEqual(value["result"]["classification"], "rendering_difference")
+        code, value = self.call(["eu4_replay", "case", "--case", case_dir])
+        self.assertEqual(code, 0)
+        self.assertEqual(value["status"], "ok")
+        self.assertIn(value["result"]["replay_status"],
+                      ("pass", "fail", "unverified"),
+                      msg=json.dumps(value)[:2000])
+
+
+    def test_diff_run_tool_success_is_separate_from_qualification(self):
+        from unittest import mock
+        from automation import gfx_dual_run
+        scenario = self.root / "scenario.json"
+        scenario.write_text(json.dumps({
+            "schema": "gfx-dual-scenario/v1",
+            "executable_sha256": json.loads(
+                (ROOT / "reverse_engineering" / "target.json").read_text())["sha256"],
+            "logical_extent": [64, 64],
+        }))
+        result = {
+            "schema": "gfx-dual-run/v1", "result": "completed",
+            "run_dir": str(self.run_fixture()),
+            "frames": {"paired": 100, "comparison": {"compared": 0}},
+            "stop": {"reason": "frame_limit"},
+            "qualification": {"status": "incomplete", "qualified": False},
+        }
+        scenario_value = {
+            "observation": {"max_frames": 100},
+            "comparison": {"policy": "tolerant"},
+        }
+        with mock.patch.object(gfx_dual_run, "run_campaign", return_value=result), \
+             mock.patch.object(gfx_dual_run.gfx_scenario, "load",
+                               return_value=scenario_value):
+            code, value = self.call([
+                "eu4_diff_run", "--scenario", str(scenario),
+                "--run-root", str(self.root)])
+        self.assertEqual(code, 0)
+        self.assertTrue(value["ok"])
+        self.assertEqual(value["result"]["classification"], "incomplete")
+        self.assertFalse(value["result"]["qualification"]["qualified"])
+
+
+    def test_independent_replay_invalid_checkpoint_is_not_ok(self):
+        from types import SimpleNamespace
+        from automation import gfx_independent_replay
+
+        report = {
+            "status": "invalid",
+            "outcome": {"execution": "ok", "coverage": "complete",
+                        "pixels": "match", "semantic": "match",
+                        "checkpoints": "invalid", "qualified": False},
+            "checkpoint_validation": {
+                "status": "invalid",
+                "problems": [{"kind": "missing_result"}],
+            },
+            "checkpoints": [], "graph": {"status": "complete"},
+            "evaluation": {"status": "complete", "reasons": []},
+            "binding_audit": {"ok": True}, "final": {"status": "match"},
+            "first_divergence": {"kind": "invalid_checkpoint"},
+        }
+        args = SimpleNamespace(
+            replay_op="independent", frame="frame", replay_out=str(self.root / "out"),
+            shaders=None, disable_render_target_vflip=False,
+            sampler_shift=None, sampler_shift_min=7, policy="policy.json",
+        )
+        with mock.patch.object(gfx_independent_replay, "replay",
+                               return_value=report) as replay:
+            value = agent_tools.eu4_replay(args)
+        self.assertEqual(replay.call_args.kwargs["policy"], "policy.json")
+        self.assertFalse(value["ok"])
+        self.assertEqual(value["status"], "invalid")
+        self.assertEqual(value["result"]["checkpoint_validation"]["status"],
+                         "invalid")
+
+
+    def test_completed_divergent_replay_is_not_a_tool_failure(self):
+        from types import SimpleNamespace
+        from automation import gfx_independent_replay
+
+        args = SimpleNamespace(
+            replay_op="independent", frame="frame",
+            replay_out=str(self.root / "out"), shaders=None,
+            disable_render_target_vflip=False, sampler_shift=None,
+            sampler_shift_min=7,
+        )
+        with mock.patch.object(
+                gfx_independent_replay, "replay",
+                return_value=self.independent_replay_report(
+                    "qualified_difference")):
+            value = agent_tools.eu4_replay(args)
+        self.assertTrue(value["ok"])
+        self.assertEqual(value["status"], "ok")
+        self.assertEqual(value["outcome"]["diagnostic"], "complete")
+        self.assertTrue(value["outcome"]["diagnostic_complete"])
+        self.assertEqual(value["outcome"]["verdict"], "different")
+        self.assertEqual(value["outcome"]["evidence"], "valid")
+        self.assertIsNone(value["failure"]["kind"])
+        self.assertEqual(value["failure"]["class"], "comparison")
+        self.assertEqual(value["result"]["first_divergence"]["event"], 15)
+        self.assertLessEqual(value["result"]["output_bytes"], 8192)
+        self.assertEqual(value["result"]["report"],
+                         str(self.root / "out" / "replay-report.json"))
+
+
+    def test_unverified_identity_replay_is_incomplete_not_qualified(self):
+        from types import SimpleNamespace
+        from automation import gfx_independent_replay
+
+        report = self.independent_replay_report("qualified_match")
+        report["qualification"] = dict(
+            report["qualification"],
+            axes=dict(report["qualification"]["axes"],
+                      frame_shader_identity="unverified_session"),
+            qualified=False, renderer_equivalence=False)
+        report["classification"] = "incomplete_diagnostics"
+        report["qualification"]["classification"] = "incomplete_diagnostics"
+        args = SimpleNamespace(
+            replay_op="independent", frame="frame",
+            replay_out=str(self.root / "out"), shaders=None,
+            disable_render_target_vflip=False, sampler_shift=None,
+            sampler_shift_min=7,
+        )
+        with mock.patch.object(gfx_independent_replay, "replay",
+                               return_value=report):
+            value = agent_tools.eu4_replay(args)
+        self.assertFalse(value["ok"])
+        self.assertEqual(value["status"], "incomplete")
+        self.assertEqual(value["outcome"]["diagnostic"], "incomplete")
+        self.assertEqual(value["outcome"]["evidence"], "unverified")
+        self.assertFalse(value["outcome"]["qualified"])
+
+
+    def test_adversarial_replay_envelope_stays_within_the_cap(self):
+        """Hundreds of Unicode reasons and metadata cannot exceed the cap."""
+        from types import SimpleNamespace
+        from automation import gfx_independent_replay
+
+        reasons = [
+            f"evaluación {index}: motivo repetido Δειγμα-😀 "
+            + "x" * 60
+            for index in range(400)
+        ]
+        report = self.independent_replay_report("qualified_difference")
+        report["evaluation"] = {"status": "complete", "reasons": reasons}
+        report["first_divergence"]["limitations"] = list(reasons)
+        report["first_divergence"]["reason"] = "y" * 5000
+        report["first_divergence"]["root_cause"] = "z" * 20000
+        report["first_divergence"]["next_checkpoint"] = {
+            "event": 1, "reason": "z" * 30000}
+        args = SimpleNamespace(
+            replay_op="independent", frame="frame",
+            replay_out=str(self.root / "out"), shaders=None,
+            disable_render_target_vflip=False, sampler_shift=None,
+            sampler_shift_min=7,
+        )
+        for count in (0, 10, 37, 60, 200):
+            report["artifacts"] = {
+                f"artifact-{index}": f"path/{index}/" + "z" * 80
+                for index in range(count)
+            }
+            with mock.patch.object(gfx_independent_replay, "replay",
+                                   return_value=report):
+                value = agent_tools.eu4_replay(args)
+            size = agent_tools._utf8_len(value)
+            self.assertLessEqual(size, agent_tools.COMPACT_OUTPUT_CAP, count)
+            self.assertEqual(value["result"]["output_bytes"], size, count)
+            self.assertEqual(value["result"]["report"],
+                             str(self.root / "out" / "replay-report.json"))
+            self.assertEqual(value["result"]["first_divergence"]["event"], 15)
+            self.assertEqual(value["result"]["classification"],
+                             "qualified_difference")
+            self.assertTrue(value["truncated"])
+            self.assertLessEqual(len(value["reason"].encode("utf-8")), 8192)
+            if isinstance(value.get("failure"), dict):
+                self.assertLessEqual(
+                    len(str(value["failure"].get("detail") or "").encode(
+                        "utf-8")), 8192)
+
+
+    def test_invalid_envelope_with_huge_failure_detail_stays_bounded(self):
+        from types import SimpleNamespace
+        from automation import gfx_independent_replay
+
+        reasons = ["Δειγμα 😀 " * 200
+                   for _ in range(300)]
+        report = self.independent_replay_report("invalid_provenance")
+        report["evaluation"] = {"status": "invalid", "reasons": reasons}
+        args = SimpleNamespace(
+            replay_op="independent", frame="frame",
+            replay_out=str(self.root / "out"), shaders=None,
+            disable_render_target_vflip=False, sampler_shift=None,
+            sampler_shift_min=7,
+        )
+        with mock.patch.object(gfx_independent_replay, "replay",
+                               return_value=report):
+            value = agent_tools.eu4_replay(args)
+        size = agent_tools._utf8_len(value)
+        self.assertLessEqual(size, agent_tools.COMPACT_OUTPUT_CAP)
+        self.assertEqual(value["result"]["output_bytes"], size)
+        self.assertEqual(value["result"]["report"],
+                         str(self.root / "out" / "replay-report.json"))
+        self.assertLessEqual(
+            len(str(value["failure"].get("detail") or "").encode("utf-8")),
+            agent_tools.COMPACT_OUTPUT_CAP)
+
+
+    def test_pathological_report_locator_cannot_break_the_cap(self):
+        # The report locator, frame record and arbitrary outcome metadata are
+        # part of the envelope.  A caller-supplied multi-kilobyte locator must
+        # be reduced instead of bypassing the hard cap.
+        from automation import agent_tools as tools
+        huge = "report/" + "z" * 20_000
+        envelope = tools._envelope(
+            "eu4_replay", "ok", {
+                "classification": "qualified_difference",
+                "qualified": False,
+                "report": huge,
+                "frame": {"path": huge},
+                "first_divergence": {
+                    "kind": "pixel", "event": 15, "target": "0",
+                    "resource": "fb:0", "operation": "draw",
+                    "next_checkpoint": huge,
+                },
+                "checkpoint_validation": {"status": "ok",
+                                          "requested": huge},
+            },
+            diagnostic="complete", verdict="different", evidence="valid",
+            qualified=False)
+        envelope["outcome"]["note"] = huge
+        envelope["failure"]["detail"] = huge
+        bounded = tools._bounded_envelope(envelope)
+        size = tools._utf8_len(bounded)
+        self.assertLessEqual(size, tools.COMPACT_OUTPUT_CAP)
+        self.assertEqual(bounded["result"]["output_bytes"], size)
+        self.assertEqual(bounded["result"]["error"], "essential_fields_exceed_cap")
+        self.assertNotIn("report", bounded["result"])
+
+
+    def test_nested_metadata_still_preserves_core_evidence(self):
+        # A legal nested outcome value must not force the evidence-free stub.
+        from automation import agent_tools as tools
+        locator = "report/" + "ä" * 1_000
+        nested = {
+            f"a{index}": {f"b{item}": "value-0123456789" for item in range(64)}
+            for index in range(64)
+        }
+        envelope = tools._envelope(
+            "eu4_replay", "ok", {
+                "schema": "gfx-independent-replay/v1",
+                "classification": "qualified_difference",
+                "qualified": False,
+                "report": locator,
+                "first_divergence": {
+                    "kind": "pixel", "event": 15, "target": "0",
+                    "resource": "fb:0", "operation": "draw",
+                    "next_checkpoint": {"event": 99},
+                },
+            },
+            diagnostic="complete", verdict="different", evidence="valid",
+            qualified=False)
+        envelope["outcome"]["evidence"] = nested
+        bounded = tools._bounded_envelope(envelope)
+        size = tools._utf8_len(bounded)
+        self.assertLessEqual(size, tools.COMPACT_OUTPUT_CAP)
+        self.assertIn("result", bounded)
+        self.assertEqual(bounded["result"]["output_bytes"], size)
+        self.assertEqual(bounded["result"]["report"], locator)
+        first = bounded["result"]["first_divergence"]
+        self.assertEqual(first["event"], 15)
+        self.assertIsInstance(first["event"], int)
+        self.assertEqual(first["kind"], "pixel")
+        self.assertIn("next_checkpoint", first)
+
+
+    def test_compact_replay_view_is_bounded(self):
+        from automation import agent_tools as tools
+        report = self.independent_replay_report("qualified_difference")
+        view = tools._replay_compact_view(
+            report, str(self.root / "out" / "replay-report.json"))
+        envelope = tools._envelope(
+            "eu4_replay", "ok", view, diagnostic="complete",
+            verdict="different", evidence="valid", qualified=False)
+        bounded = tools._bounded_envelope(envelope)
+        self.assertLessEqual(tools._utf8_len(bounded), tools.COMPACT_OUTPUT_CAP)
 
 
 class DiagnosticSurfaceTests(ToolTests):

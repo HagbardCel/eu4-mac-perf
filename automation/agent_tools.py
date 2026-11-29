@@ -1880,8 +1880,6 @@ def eu4_qualify(args: argparse.Namespace) -> dict:
 
 
 def eu4_replay(args: argparse.Namespace) -> dict:
-    if args.replay_op == "qualify":
-        return eu4_qualify(args)
     if args.replay_op == "independent":
         if not args.frame or not args.replay_out:
             return _envelope("eu4_replay", "error",
@@ -2427,12 +2425,9 @@ def _parser() -> argparse.ArgumentParser:
     replay = sub.add_parser("eu4_replay")
     replay.add_argument(
         "replay_op",
-        choices=("case", "frame", "independent", "sequence", "diagnose",
-                 "verify", "qualify"),
-        help="case/frame/independent replay, diagnosis, verification or qualification")
+        choices=("case", "frame", "independent", "sequence", "diagnose", "verify"),
+        help="case/frame/independent replay, diagnosis or verification")
     replay.add_argument("--case", type=Path, default=None)
-    replay.add_argument("--workspace", type=Path, default=None)
-    replay.add_argument("--commit", default=None)
     replay.add_argument("--frame", default=None)
     replay.add_argument("--frame-dir", action="append", default=[],
                         help="one ordered M7 frame directory (repeatable)")
@@ -2543,14 +2538,12 @@ NATIVE_TOOLS = {
 _NATIVE_HIDDEN = {
     "eu4_session": {"force", "grace", "executable"},
     "eu4_qualify": {"workspace"},
-    "eu4_replay": {"workspace", "commit"},
 }
 _NATIVE_CHOICES = {
     "eu4_session": {"list", "inspect", "discover"},
-    "eu4_replay": {"case", "frame", "independent", "sequence", "diagnose", "verify"},
 }
 _OP_NAMES = {"re_op", "research_op", "session_op", "replay_op"}
-_PARAMETER_NAMES = {"inspect_frame": "frame", "replay_out": "replay_out", "frame_dir": "frame_dirs"}
+_PARAMETER_NAMES = {"inspect_frame": "frame", "frame_dir": "frame_dirs"}
 _TYPE_NAMES = {None: "string", str: "string", Path: "string", int: "integer", float: "number"}
 
 
@@ -2561,11 +2554,7 @@ def _native_parameters(tool: str):
         if action.dest == "help" or action.dest in _NATIVE_HIDDEN.get(tool, ()):
             continue
         name = "op" if action.dest in _OP_NAMES else action.dest
-        if tool == "eu4_replay":
-            name = _PARAMETER_NAMES.get(action.dest, name)
-        elif tool == "eu4_case_inspect" and name == "inspect_frame":
-            name = "frame"
-        yield name, action
+        yield _PARAMETER_NAMES.get(action.dest, name), action
 
 
 def _parameter_schema(tool: str, name: str, action: argparse.Action) -> dict:
