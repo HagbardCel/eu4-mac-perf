@@ -56,7 +56,7 @@ def pillow_runtime_status() -> dict:
             "install_hint": PILLOW_INSTALL_HINT,
         }
     return {"status": "ready", "install_hint": PILLOW_INSTALL_HINT}
-HARNESS_SOURCE = ROOT / "tests/idle_pacer_harness.cpp"
+HARNESS_SOURCE = ROOT / "tests/auto_probe_readiness_harness.cpp"
 HARNESS = ROOT / "benchmark/.build/auto_probe_harness"
 SCENE = ROOT / "fixtures/venice_scene.png"
 SCENE_MANIFEST = ROOT / "fixtures/venice_scene.json"
@@ -186,10 +186,8 @@ def preflight(require_privilege: bool = False) -> dict:
     if display.get("verified"):
         with tempfile.TemporaryDirectory(prefix="eu4-auto-probe-") as temporary:
             root = Path(temporary)
-            (root / "control.bin").write_bytes(bytes(4096))
             env = {**os.environ, "DYLD_INSERT_LIBRARIES": str(PROBE),
-                   "EU4_AUTO_PROBE_LOG": str(root / "probe.csv"),
-                   "EU4_PACE_CONTROL": str(root / "control.bin")}
+                   "EU4_AUTO_PROBE_LOG": str(root / "probe.csv")}
             test = subprocess.run([str(HARNESS)], env=env, capture_output=True,
                                   text=True, check=False, timeout=20)
             observed = probe_rows(root / "probe.csv",

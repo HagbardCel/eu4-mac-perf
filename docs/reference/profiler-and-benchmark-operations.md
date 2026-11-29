@@ -333,39 +333,22 @@ Scope: shader setup is a small share of the frame, the shim drops its cache on
 frequent GL context switches, and one fixture does not establish a general
 result.
 
-## Paused-idle pacing validation
+## Retired paused-idle pacer experiment
 
-The optional [idle pacer](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/benchmark/eu4_idle_pacer.py) remains a fallback
-candidate. It keeps the screen at 120 Hz and preserves all drawing
-options. Its ON state limits OpenGL swaps to 60/s only when the exact GOG game
-binary reports paused and there has been no keyboard or mouse input for three
-seconds. Input, unpausing, an unknown game state, and OFF all disable the cap.
-This can change the smoothness of idle animation, so the validation is a
-measurement and visual check, not an automatic recommendation.
+The pacer is retired; recover its controller and native probe from the pinned
+pre-retirement revision
+[`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
 
-**The captured paused scene was already about 60 swaps/s with light counting,
-so this run is not currently recommended.** The controller has a ten-second
-OFF baseline gate and stops before the long ABAB capture if the same scene is
-below 70 swaps/s.
-
-Close EU IV, then start the single ABAB launch from Terminal:
-
-```sh
-python3 benchmark/eu4_idle_pacer.py run
-```
-
-Load the disposable Venice save and pause. After confirming the save and
-DLC/mods, press Enter and return to the game. Keep it foreground and paused
-through five sounds: OFF → ON → OFF → ON, each for 25 seconds, then completion.
-Do not touch the input during measurement; watch whether ON animation looks
-less smooth. The script writes `results/*-idle-pace/validation.md` and
-automatically leaves the pacer OFF. The Rosetta/OpenGL pause-gate harness runs
-before the game launches and the validation stops early if pacing does not
-engage.
-
-Defer a full idle run until game-attributable incremental power is needed; the earlier five-second
-idle capture only validated the parser. Restore your preferred system settings
-after the experiment.
+The experiment capped OpenGL swaps at 60/s only when the exact GOG binary
+reported paused and there had been no keyboard or mouse input for three
+seconds; input, unpausing, an unknown game state and OFF disabled the cap. The
+measured paused-Venice scene already ran at about 60 swaps/s, leaving no
+headroom for a 60/s cap, so the controller's ten-second OFF gate stopped before
+the full ABAB capture and no measurement justified promotion. The only retained
+idle capture was five seconds of parser validation. Rendering was never skipped;
+the mechanism was a swap cap, and the version-specific pause gate made the
+result non-portable. General frame timing and workload control remain maintained
+in `autonomous_runner.py`.
 
 ## Paused-frame causal profiler
 
