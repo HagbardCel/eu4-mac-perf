@@ -1,6 +1,6 @@
 # Border loop-head prefix classifier
 
-Implementation: [analysis/tools/border_loop_classifier.py](tools/border_loop_classifier.py); invariants: [canonical rendering findings](../docs/eu4_macos_rendering_findings.md).
+Implementation: [analysis/tools/border_loop_classifier.py](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/analysis/tools/border_loop_classifier.py); invariants: [canonical rendering findings](../docs/eu4_macos_rendering_findings.md).
 
 ## API
 

@@ -113,7 +113,7 @@ Savings are given for two scene types:
 
 ### S2 — Idle render-skip (dirty-driven frames)
 
-- **Mechanism:** when the game reports paused (reuse `pause_verified()` from [`benchmark/eu4_idle_pacer.c`](../benchmark/eu4_idle_pacer.c)), no input has arrived, and no dirty signal fired, skip `CInGameIdler::Render` entirely and sleep to hold cadence. The window keeps showing the last presented frame. Any input, tick, UI change, or dirty signal renders immediately. **Note:** the existing pacer only caps at 60 Hz, so it has no headroom at ~55 fps; true render-skipping has never been tested.
+- **Mechanism:** when the game reports paused (reuse `pause_verified()` from [`benchmark/eu4_idle_pacer.c`](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/benchmark/eu4_idle_pacer.c)), no input has arrived, and no dirty signal fired, skip `CInGameIdler::Render` entirely and sleep to hold cadence. The window keeps showing the last presented frame. Any input, tick, UI change, or dirty signal renders immediately. **Note:** the existing pacer only caps at 60 Hz, so it has no headroom at ~55 fps; true render-skipping has never been tested.
 - **Variant S2b (lossy, needs your approval):** if S1 shows the paused map is animated, render idle frames at a reduced rate (e.g. 15–30 Hz) instead of skipping them entirely.
 - **Evidence:** rendering is 74% of the main thread (§1.2); the GPU does nothing on skipped frames.
 - **Falsifies:** S1 frame-identity probe; ABABA with phase screenshots.

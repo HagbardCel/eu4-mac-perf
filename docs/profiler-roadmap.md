@@ -302,7 +302,7 @@ The held-out recipe (e.g. mixed paused frame, terrain-heavy, UI-light, postproce
 
 5. **Tier 2a and 2b** remain non-negotiable for live qualification; freeze **tier2a_policy_version** before first 2a run; do not claim “total profiler ≤3%” from 2b alone.
 
-### Code: split monolithic `overhead_gate` ([benchmark/eu4_frame_model.py](../benchmark/eu4_frame_model.py) `preflight()`)
+### Code: split monolithic `overhead_gate` ([benchmark/eu4_frame_model.py](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/benchmark/eu4_frame_model.py) `preflight()`)
 
 Implement explicitly:
 

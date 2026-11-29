@@ -14,7 +14,7 @@ Immutable run artifact [`validation.md`](../results/20261004T131931Z-submission-
 
 ## Root cause (v3.0)
 
-[`benchmark/eu4_submission_mesh_site.c`](../benchmark/eu4_submission_mesh_site.c) reset the pair chain when `%r12d` (layer) or `-0xac(%rbp)` (flush selector byte) changed **within** a single `RenderBuckets` invocation. Those mid-loop sources were used as invocation boundaries. A full `memset` of chain state also cleared `epoch_nonempty_recorded`, inflating `candidate_nonempty_invocations` (~1.31M vs ~2 real invocations per frame interval).
+[`benchmark/eu4_submission_mesh_site.c`](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/benchmark/eu4_submission_mesh_site.c) reset the pair chain when `%r12d` (layer) or `-0xac(%rbp)` (flush selector byte) changed **within** a single `RenderBuckets` invocation. Those mid-loop sources were used as invocation boundaries. A full `memset` of chain state also cleared `epoch_nonempty_recorded`, inflating `candidate_nonempty_invocations` (~1.31M vs ~2 real invocations per frame interval).
 
 Effects:
 

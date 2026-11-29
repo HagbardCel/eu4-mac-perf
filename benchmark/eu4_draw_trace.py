@@ -21,7 +21,6 @@ import autonomous_runner as auto
 import eu4_benchmark as base
 import eu4_diagnostic as diagnostic
 import eu4_draw_static as static
-import eu4_sampler_uniform as sampler
 from fixture_manager import FixtureManager
 
 
@@ -466,7 +465,7 @@ def run(output_root: Path) -> Path:
         try:
             metadata["working_save"] = str(fixture.install())
             installed = True
-            power = sampler.start_power(run_dir / "powermetrics-readiness.pliststream")
+            power = auto.start_power(run_dir / "powermetrics-readiness.pliststream")
             env = {**os.environ, "DYLD_INSERT_LIBRARIES": str(LIBRARY),
                    "EU4_DRAW_LOG": str(run_dir / "draw.csv"),
                    "EU4_DRAW_CONTROL": str(control_path),
@@ -502,7 +501,7 @@ def run(output_root: Path) -> Path:
                     metadata["display_with_game"]["refresh_hz"]-120)>1:
                 raise base.BenchmarkError("EU IV changed the display away from 120 Hz")
             auto.stop_process(power, 5)
-            power = sampler.start_power(run_dir / "powermetrics.pliststream")
+            power = auto.start_power(run_dir / "powermetrics.pliststream")
             power_tail = auto.PowerTail(run_dir / "powermetrics.pliststream")
             metadata["warmup"] = auto.warm_up(game, run_dir / "draw.csv", power_tail, anchor)
             auto.mark(events,"warmup_complete")

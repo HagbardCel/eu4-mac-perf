@@ -302,87 +302,40 @@ remain available. Those three results predate pointer parking; the updated
 pointer handling passed offline preflight but has not yet been measured in a
 new game run.
 
-## State-cache validation
+## Retired state-cache and sampler-uniform experiments
 
-The final fine-grained state hypothesis is tested separately by the
-[sampler-uniform controller](../../benchmark/eu4_sampler_uniform.py). It uses the
-same unattended Venice fixture and installed power helper, then runs a paused
-`A–U–A–U–A` comparison with 30-second phases after a 90-second warm-up. `A`
-forwards every sampler assignment; `U` suppresses duplicate assignments only
-from the 16 verified `SShaderOpenGL::SetAll()` loop calls. The seventeenth
-tail-called assignment always forwards. The shim discards its cache on GL
-context switches, which occur frequently in EU IV.
+Both experiments are retired. Their controllers and native probes were removed in
+R5b; recover them from the pinned pre-retirement revision
+[`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+The outcomes remain negative and workload-scoped; neither justified an executable
+patch.
 
-```sh
-python3 benchmark/eu4_sampler_uniform.py preflight
-python3 benchmark/eu4_sampler_uniform.py run
-```
+**State cache.** Two paused-Venice captures tested texture, vertex and uniform
+state deduplication with interleaved pass-through phases. The first
+[validation](../../results/20260927T135005Z-state-cache/validation.md) suppressed
+zero calls because the fail-open context/thread guard kept the cache off. In the
+second, texture and vertex suppression engaged (8,611,570 and 18,981,146 skipped
+calls in the vertex phase), but the paired comparisons remained inconclusive:
+the texture phase reported EU IV CPU -4.92% and combined power -6.94% while
+A-phase drift exceeded 5%, and the texture+vertex phase reported -0.65% CPU and
+-2.47% power. The uniform phase was invalid because a broad invalidation scan
+halved swaps; the targeted replacement was never measured live. Scope: one
+paused Venice fixture, roughly 50 swaps/s, six 20-second phases in one launch.
 
-The run saves a manifest, aligned power/swap/sampler counts, five phase
-screenshots and `validation.json`/`.md`. The completed
-[validation](../../results/20260928T081714Z-sampler-uniform/validation.md) suppressed
-about 68% of the targeted calls in both U phases, but found no repeatable CPU
-or power saving. The five captured screenshots show the same paused scene;
-the [interpretation](../../analysis/sampler-uniform-validation.md) explains why this
-does not justify a direct executable patch. The related
-[draw-bucket analysis](../../analysis/render-buckets.md) uses the pinned binary only;
-it does not require another game launch.
-
-## Earlier state-cache validation
-
-The state-cache experiment uses a single GOG launch with a lightweight, switchable
-[state-cache controller](../../benchmark/eu4_state_cache.py). The executable hash is
-pinned to the installed GOG v1.37.5 build. The shim starts in pass-through
-mode and leaves the game executable, graphics settings, and simulation intact.
-Its preflight rejects uncovered GOG GL state call sites. The shim clears its
-shadow state when the rendering context changes and forwards calls from other
-threads while invalidating the render thread's cache.
-
-The offline preflight builds the x86-64 dylib and harness, compares rendered
-pixels and GL state across all modes, tests mode transitions and shared-context
-correctness, and estimates pass-through cost. It does not launch EU IV:
-
-```sh
-python3 benchmark/eu4_state_cache.py preflight
-```
-
-For the one manual validation, close EU IV and run:
-
-```sh
-python3 benchmark/eu4_state_cache.py run
-```
-
-The script directly launches GOG EU IV. Load and pause the disposable Venice
-save, confirm the intended DLC/mods, then press Enter and return to fullscreen
-EU IV. Leave the game untouched for six 20-second phases, marked by sounds:
-pass-through → texture cache → pass-through → texture+vertex cache →
-pass-through → texture+vertex+uniform cache. A seventh sound marks completion.
-Return to Terminal to report whether you saw a rendering defect. If the texture
-shim sees no GL calls eight seconds into its first enabled phase, the controller
-stops early instead of spending the rest of the manual session. A change to
-the disposable save is recorded but does not discard completed capture phases.
-The script restores pass-through mode even if capture is interrupted. The
-report appears in `results/*-state-cache/validation.md`; the adjacent pass-through phases
-help distinguish cache effects from drift. Keep the display at 120 Hz and
-Normal power mode; no drawing option or FPS cap is changed.
-
-The first [validation capture](../../results/20260927T135005Z-state-cache/validation.md)
-completed all six phases but measured **zero suppressed calls**: the original
-global context/thread guard switched the cache off. Its power differences do
-not test state caching. The disposable save changed after capture and is
-accepted for that report. The shim now invalidates state on context switches
-and on GL writes from another thread, and the offline shared-context harness
-passes. The second [capture](../../results/20260927T141040Z-state-cache/validation.md)
-engaged the texture and vertex caches. The [interpretation](../../analysis/state-cache-validation.md)
-finds no convincing CPU benefit from either stage after accounting for baseline
-drift. Its uniform phase was invalid because a broad invalidation scan inside
-the shim cut swaps in half. That scan has since been replaced with a targeted
-lookup, and the offline harness verifies the fix. The corrected uniform cache
-has not been measured in EU IV; no further manual run is currently requested.
+**Sampler uniforms.** The A-U-A-U-A run suppressed about 68% of the targeted
+`SShaderOpenGL::SetAll()` sampler assignments (4,871,506/7,098,040 in `u1`,
+4,620,669/6,756,102 in `u2`) with the same paused scene in all five screenshots.
+Paired changes were inconsistent: `u1` reported CPU +11.13%, combined power
++9.37% and swaps +10.90%; `u2` reported CPU -0.51%, power +2.32% and swaps
+-0.30%. The recorded decision was `no_major_benefit`
+([validation](../../results/20260928T081714Z-sampler-uniform/validation.md)).
+Scope: shader setup is a small share of the frame, the shim drops its cache on
+frequent GL context switches, and one fixture does not establish a general
+result.
 
 ## Paused-idle pacing validation
 
-The optional [idle pacer](../../benchmark/eu4_idle_pacer.py) remains a fallback
+The optional [idle pacer](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/benchmark/eu4_idle_pacer.py) remains a fallback
 candidate. It keeps the screen at 120 Hz and preserves all drawing
 options. Its ON state limits OpenGL swaps to 60/s only when the exact GOG game
 binary reports paused and there has been no keyboard or mouse input for three

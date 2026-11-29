@@ -802,6 +802,19 @@ def summarize(
     return result
 
 
+def start_power(path: Path) -> subprocess.Popen:
+    """Start the reviewed powermetrics helper and confirm it stayed up."""
+    with path.open("wb") as raw, path.with_suffix(".stderr").open("wb") as errors:
+        process = subprocess.Popen(["sudo", "-n", str(HELPER_INSTALLED)],
+                                   stdout=raw, stderr=errors)
+    time.sleep(2)
+    if process.poll() is not None:
+        raise base.BenchmarkError(
+            f"Powermetrics helper exited: "
+            f"{path.with_suffix('.stderr').read_text(errors='replace')}")
+    return process
+
+
 def stop_process(process: subprocess.Popen | None, timeout: float = 10) -> None:
     if process is None or process.poll() is not None:
         return

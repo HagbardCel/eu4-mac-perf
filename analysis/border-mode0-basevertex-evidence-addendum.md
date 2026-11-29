@@ -26,7 +26,7 @@ Therefore record `+0x04` is **not** `basevertex[i]` for the realized GL draw on 
 | Source | What `base_vertex` actually means | Border mode-0 implication |
 |--------|-----------------------------------|-------------------------|
 | [eu4_draw_trace.c](../benchmark/eu4_draw_trace.c) `capture()` | GL interpose: `api=1` → `base=0`; `api=2` → `glDrawElementsBaseVertex` arg | Border draws that reach **`glDrawElements`** record **`base_vertex=0`** |
-| [eu4_frame_model.py](../benchmark/eu4_frame_model.py) `D` rows | Same signed GLint from observer wire format | Held-out border projection samples show **`base_vertex: 0`** |
+| [eu4_frame_model.py](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/benchmark/eu4_frame_model.py) `D` rows | Same signed GLint from observer wire format | Held-out border projection samples show **`base_vertex: 0`** |
 | [mesh-render-path.md](mesh-render-path.md) (pre-correction) | Conflated record `+0x04` with GL basevertex | **Superseded** by this addendum |
 
 The historical “2,285 **distinct** base vertices” line counted **per-record `+0x04` variation**, not 2,285 distinct GL `base_vertex` values from interposed draws. Draw counts (~2,285/frame) and same-state adjacency screening remain valid; **MDEBV solely because base vertices vary is rejected**.
