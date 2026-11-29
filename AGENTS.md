@@ -74,11 +74,13 @@ integration, profiling, adapters) and tests. Functional domain and growth-policy
 responsibility are separate dimensions; do not classify renderer machinery as
 scientific merely because of directory placement.
 
-Enabling infrastructure should normally have nonpositive net LOC growth.
-Significant growth, a budget increase or a new maintained subsystem requires
-explicit justification and operator approval where required. Multiple small
-changes must not circumvent cumulative review. Temporary parallel
-implementations need a retirement condition.
+Any net enabling-infrastructure growth requires explicit justification and
+review. Significant enabling growth, a substantial new maintained subsystem or
+an increase to an approved architectural budget requires prior operator
+approval. Overall repository savings do not excuse unjustified growth in an
+individual enabling subsystem. Multiple small changes must not circumvent
+cumulative review. Temporary parallel implementations need a retirement
+condition.
 
 For a significant enhancement, record before implementation begins:
 

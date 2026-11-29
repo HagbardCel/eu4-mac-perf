@@ -38,15 +38,15 @@ The census preserves the R0 physical-line methodology:
 
 The census uses `tooling.common.repo_snapshot` and `tooling.common.repo_audit`
 at the pinned commit. The complete source-selection recipe remains in
-[§10.1](#101-source-census-reproduction).
+[§10.1](#101-one-shot-verification-from-the-pr-checkout).
 
 ### 1.2 Exact current measurement
 
 | Category | Files | Authored physical LOC | Notes |
 | --- | ---: | ---: | --- |
 | Maintained source including tests | 672 | **260,372** | Primary target denominator |
-| — Scientific production (renderer semantics) | — | 16,651 | Region-adjusted view, [§5](#5-scientific-production-and-enabling-infrastructure) |
-| — Enabling infrastructure | — | 147,339 | Region-adjusted view |
+| — Scientific production (renderer semantics) | — | 15,336 | Region-adjusted view, [§5](#5-scientific-production-and-enabling-infrastructure) |
+| — Enabling infrastructure | — | 148,654 | Region-adjusted view |
 | — Tests | — | 96,382 | Maintained tests and native test hosts |
 | Documentation | 431 | 43,851 | Not in primary target |
 | Generated/evidence/captured data | 856 | 58,537,547 bytes | Not in primary target |
@@ -77,21 +77,24 @@ totals are unchanged.
 
 File-primary class totals from the CSV are:
 
-- Scientific: 12,851.
-- Enabling: 151,139.
+- Scientific: 11,536.
+- Enabling: 152,454.
 - Tests: 96,382.
 
 Region-adjusted class totals are:
 
-- Scientific: 16,651.
-- Enabling: 147,339.
+- Scientific: 15,336.
+- Enabling: 148,654.
 - Tests: 96,382.
 
 The 3,800-line difference is the scientific region of
 `renderer/metal/eu4_gfx_frame_replay.mm`, whose primary node is the enabling
 offline adapter A1e. `benchmark/eu4_gfx_shadow_worker.py` (130 lines) is the
-enabling compiler/process/communication wrapper A1e; the native
-`eu4_gfx_shadow_worker.mm` remains scientific Metal execution A1b. The region-adjusted view is authoritative for growth
+enabling compiler/process/communication wrapper A1e. The native
+`eu4_gfx_shadow_worker.mm` is predominantly operation dispatch, input
+validation, resource-identity tracking, observation and response construction;
+it delegates rendering to existing functions and is enabling C2a, not scientific
+pipeline/state semantics. The region-adjusted view is authoritative for growth
 policy; the file-primary view is authoritative for one-file-one-owner
 accounting and new-file assignment.
 
@@ -174,12 +177,15 @@ The residual R5c and R5e requirements overlap the contraction owners C1, C2,
 C3, C4, E3, F2 and G. Maintaining a separate R5 programme would create duplicate
 owners and a second completion gate.
 
-**Proposed:** transfer the residual R5c/R5e requirements listed above into the
-contraction packages, with the canonical owners in this budget. Partial and
+**Proposed:** transfer the residual R5c1/R5c2/R5e requirements and the deferred
+R5d protected replay build improvements listed above into the contraction
+packages, with the canonical owners in this budget (F2b/C2 for the build
+improvements). Partial and
 outstanding requirements would be superseded as separate R5 gate items. This is
 a scope transfer requiring operator review. It is not an assertion that R5 is
-complete. If the transfer is not approved, R5c and R5e remain open and the
-post-R5 estimate below remains a planning estimate, not a completed milestone.
+complete. If the transfer is not approved, R5c1/R5c2 and R5e remain open, the deferred
+R5d build work remains outstanding, and the post-R5 estimate below remains a
+planning estimate, not a completed milestone.
 
 Credit already achieved R5 reductions in the measured baseline. Do not count
 them again in the residual estimate.
@@ -187,21 +193,22 @@ them again in the residual estimate.
 ### 2.4 Post-R5 residual estimate
 
 This is an estimated value, not a measurement. It subtracts only the remaining
-agreed R5c/R5e scope; completed work is already in the 260,372 baseline.
+agreed R5c1/R5c2/R5e scope; completed work is already in the 260,372 baseline.
 
 | Domain | Measured current | Estimated residual R5 saving | Estimated post-R5 | Range | Main uncertainty |
 | --- | ---: | ---: | ---: | ---: | --- |
-| A Renderer | 29,128 | 0 | 29,128 | exact | No residual R5 work; A6 retirement blocked by test consumers |
+| A Renderer | 27,813 | 0 | 27,813 | exact | No residual R5 work; A6 retirement blocked by test consumers |
 | B Capture/observation | 38,085 | 0 | 38,085 | exact | No residual R5 work |
-| C Replay/validation | 41,252 | 4,800 | 36,452 | 34,600–38,100 | Case/replay/comparison consolidation estimates |
+| C Replay/validation | 42,567 | 4,800 | 37,767 | 34,600–38,100 | Case/replay/comparison consolidation estimates |
 | D Reverse engineering | 31,853 | 419 | 31,434 | 31,000–31,900 | Oracle orchestration removal only |
-| E Agent integration | 11,214 | 2,900 | 8,314 | 7,000–9,500 | Historical lifecycle and acceptance retirement |
-| F Profiling/infrastructure | 12,458 | 300 | 12,158 | 11,800–12,500 | Repository-management retirement |
+| E Agent integration | 11,214 | 3,200 | 8,014 | 6,700–9,200 | Historical lifecycle/acceptance retirement minus transferred orchestration |
+| F Profiling/infrastructure | 12,458 | 0 | 12,458 | 12,000–12,500 | Repo-management saving offset by transferred orchestration |
 | G Tests | 96,382 | 800 | 95,582 | 94,500–96,400 | Acceptance/campaign test retirement |
-| **Total** | **260,372** | **9,219** | **251,153** | **246,000–256,000** | Planning estimate |
+| **Total** | **260,372** | **9,219** | **251,153** | **248,400–253,400** | Planning estimate |
 
 The post-R5 estimate is **251,153** (central), with a plausible range of
-246,000–256,000. It is not a measured value and must not be reported as one.
+248,400–253,400, derived directly from the residual saving range of
+7,000–12,000. It is not a measured value and must not be reported as one.
 
 The residual is a planning scenario built from concrete implementation
 families, not a measured delta:
@@ -213,16 +220,20 @@ families, not a measured delta:
 | Comparison consolidation (C3) | 900 | 200 | 700 | 500–1,000 |
 | Legacy acceptance/qualification (C4c) | 1,300 | 300 | 1,000 | 700–1,500 |
 | Oracle orchestration (D4) | 419 | 0 | 419 | exact |
-| Historical lifecycle/acceptance (E3) | 3,400 | 500 | 2,900 | 2,000–4,000 |
+| Historical lifecycle/acceptance (E3) | 3,400 | 200 | 3,200 | 2,200–4,200 |
+| Transferred orchestration to F1/F2 | 0 | 300 | −300 | −300 to −500 |
 | Repository management (F2c) | 400 | 100 | 300 | 150–500 |
 | Acceptance/campaign tests (G) | 1,000 | 200 | 800 | 500–1,200 |
 | **Total** | **11,119** | **1,900** | **9,219** | **7,000–12,000** |
 
-Transfers are netted inside these rows. For example, measurement
-orchestration moved from historical campaign code into profiling is not an
-automatic repository saving: the deletion is counted in E3 and the replacement
-addition is counted in the relevant profiling owner. Reductions already
-delivered by #307–#310 are in the measured baseline and are not counted again.
+Transfers are shown explicitly rather than netted invisibly. Roughly 300 lines
+of measurement orchestration move from historical campaign code into F1/F2: the
+E3 row keeps only its in-domain 200 replacement lines and a 3,200 net saving,
+while the transfer row adds 300 lines and a −300 net against the F1/F2 forecast.
+F2c's 300-line repository-management saving is therefore offset, so F's
+post-R5 estimate stays at 12,458. The central repository total is unchanged;
+only its destination-domain attribution moves. Reductions already delivered by
+#307–#310 are in the measured baseline and are not counted again.
 
 ### 2.5 Reconciliation with the previous estimate
 
@@ -234,12 +245,12 @@ replay and test code.
 
 | Domain | Previous post-R5 estimate | Measured current | Estimated residual post-R5 | Reason |
 | --- | ---: | ---: | ---: | --- |
-| A Renderer | 27.5 | 29.128 | 29.128 | Metal replay retained |
+| A Renderer | 27.5 | 27.813 | 27.813 | Metal replay retained |
 | B Capture | 29.0 | 38.085 | 38.085 | Authentic capture retained |
-| C Replay/validation | 32.0 | 41.252 | 36.452 | Case/replay/comparison residual |
+| C Replay/validation | 32.0 | 42.567 | 37.767 | Case/replay/comparison residual |
 | D Reverse engineering | 31.5 | 31.853 | 31.434 | Oracle scope |
-| E Agent integration | 17.0 | 11.214 | 8.314 | Campaign reduction partly complete |
-| F Profiling/infrastructure | 36.0 | 12.458 | 12.158 | Phase C/profiler retired |
+| E Agent integration | 17.0 | 11.214 | 8.014 | Campaign reduction partly complete; 300 transferred to F |
+| F Profiling/infrastructure | 36.0 | 12.458 | 12.458 | Phase C/profiler retired; transferred orchestration offsets F2 saving |
 | G Tests | 93.0 | 96.382 | 95.582 | Retained coverage |
 | **Total** | **266.0** | **260.372** | **251.153** | Planning estimate |
 
@@ -251,8 +262,8 @@ Targets are thousands of authored physical source lines.
 
 | Functional node | Measured current | Estimated post-R5 | Target | Saving (current−target) | Post-R5 saving (post−target) | Confidence |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| **A Renderer** | 29.128 | 29.128 | 7.5 | 21.628 | 21.628 | Medium |
-| A1 Metal draw and replay | 13.156 | 13.156 | 3.4 | 9.756 | 9.756 | Medium |
+| **A Renderer** | 27.813 | 27.813 | 7.5 | 20.313 | 20.313 | Medium |
+| A1 Metal draw and replay | 11.841 | 11.841 | 3.4 | 8.441 | 8.441 | Medium |
 | A2 Resources and shaders | 4.772 | 4.772 | 1.2 | 3.572 | 3.572 | Medium–high |
 | A3 Faithful OpenGL | 1.646 | 1.646 | 0.9 | 0.746 | 0.746 | Medium |
 | A4 Engine semantics | 0.167 | 0.167 | 0.3 | −0.133 | −0.133 | Low–medium |
@@ -261,9 +272,9 @@ Targets are thousands of authored physical source lines.
 | **B Capture/observation** | 38.085 | 38.085 | 3.5 | 34.585 | 34.585 | Low–medium |
 | B1 Native capture/observation | 33.415 | 33.415 | 2.7 | 30.715 | 30.715 | Low–medium |
 | B2 Session/launch/termination | 4.670 | 4.670 | 0.8 | 3.870 | 3.870 | Medium |
-| **C Replay/validation** | 41.252 | 36.452 | 3.4 | 37.852 | 33.052 | Medium |
+| **C Replay/validation** | 42.567 | 37.767 | 3.4 | 39.167 | 34.367 | Medium |
 | C1 Evidence and cases | 12.944 | 11.644 | 0.9 | 12.044 | 10.744 | Medium |
-| C2 Replay execution | 10.143 | 8.343 | 1.0 | 9.143 | 7.343 | Medium |
+| C2 Replay execution | 11.458 | 9.658 | 1.0 | 10.458 | 8.658 | Medium |
 | C3 Differential diagnostics | 7.326 | 6.626 | 0.7 | 6.626 | 5.926 | Medium–high |
 | C4 Independent qualification | 10.839 | 9.839 | 0.8 | 10.039 | 9.039 | Medium |
 | **D Reverse engineering** | 31.853 | 31.434 | 3.5 | 28.353 | 27.934 | Medium |
@@ -271,13 +282,13 @@ Targets are thousands of authored physical source lines.
 | D2 Dynamic tracing/emulation | 8.251 | 8.251 | 0.8 | 7.451 | 7.451 | Medium |
 | D3 Function oracle | 10.221 | 10.221 | 1.4 | 8.821 | 8.821 | Medium |
 | D4 Oracle orchestration | 0.419 | 0 | 0 | 0.419 | 0 | High |
-| **E Agent integration** | 11.214 | 8.314 | 1.5 | 9.714 | 6.814 | Medium |
+| **E Agent integration** | 11.214 | 8.014 | 1.5 | 9.714 | 6.514 | Medium |
 | E1 Scientific tool interface | 2.738 | 2.738 | 0.6 | 2.138 | 2.138 | High |
 | E2 Native DSH integration | 1.376 | 1.376 | 0.9 | 0.476 | 0.476 | Medium–high |
-| E3 Historical campaign orchestration | 7.100 | 4.200 | 0 | 7.100 | 4.200 | Medium |
-| **F Profiling/infrastructure** | 12.458 | 12.158 | 2.5 | 9.958 | 9.658 | Medium |
+| E3 Historical campaign orchestration | 7.100 | 3.900 | 0 | 7.100 | 3.900 | Medium |
+| **F Profiling/infrastructure** | 12.458 | 12.458 | 2.5 | 9.958 | 9.958 | Medium |
 | F1 Profiling and attribution | 8.079 | 8.079 | 2.2 | 5.879 | 5.879 | Medium |
-| F2 General repository tooling | 4.136 | 3.836 | 0.3 | 3.836 | 3.536 | Medium |
+| F2 General repository tooling | 4.136 | 4.136 | 0.3 | 3.836 | 3.836 | Medium |
 | F3 Historical optimization | 0.243 | 0.243 | 0 | 0.243 | 0.243 | High |
 | **G Tests** | 96.382 | 95.582 | 7.6 | 88.782 | 87.982 | Low–medium |
 | G1 Renderer/capture/replay tests | 60.927 | 60.627 | 3.8 | 57.127 | 56.827 | Low |
@@ -296,8 +307,8 @@ current and post-R5 saving columns are distinct; the residual R5 saving is
 
 | Responsibility | Measured current | Estimated post-R5 | Target | Saving (current−target) | Post-R5 saving |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Scientific production | 16,651 | 16,651 | 5,150 | 11,501 | 11,501 |
-| Enabling infrastructure | 147,339 | 138,920 | 16,750 | 130,589 | 122,170 |
+| Scientific production | 15,336 | 15,336 | 5,150 | 10,186 | 10,186 |
+| Enabling infrastructure | 148,654 | 140,235 | 16,750 | 131,904 | 123,485 |
 | Tests | 96,382 | 95,582 | 7,600 | 88,782 | 87,982 |
 | **Total** | **260,372** | **251,153** | **29,500** | **230,872** | **221,653** |
 
@@ -322,9 +333,11 @@ These are proposed review defaults and do not weaken stricter approval rules.
 
 Additional binding principles:
 
-- Any net enabling-infrastructure growth requires justification and review;
-  significant enabling growth requires prior operator approval. Overall PR
-  savings do not excuse unexplained growth in an individual enabling subsystem.
+- Any net enabling-infrastructure growth requires explicit justification and
+  review. Significant enabling growth, a substantial new maintained subsystem
+  or an increase to an approved architectural budget requires prior operator
+  approval. Overall repository savings do not excuse unjustified growth in an
+  individual enabling subsystem.
 - Enabling infrastructure should normally have nonpositive net LOC growth.
 - An architectural change may require detailed justification regardless of LOC
   impact.
@@ -352,7 +365,7 @@ Children reconcile to parents in [§4.8](#48-parent-child-reconciliation).
 | Node | Responsibility | Current owner (representative) | Cur | Post | Target | Save | Main lever | Consequences / risks / preservation | Conf |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |
 | A1a Draw encoding | Encode captured draws into Metal | `renderer/metal/*draw_encode*`, `generic_draw`, `simple_draw`, `sprite_draw` | 3,881 | 3,881 | 1,200 | 2,681 | One draw encoder over typed operations | Preserve exact draw and attachment behavior | High |
-| A1b Pipeline/state | Pipeline, blend, depth/stencil, sampler, culling, viewport | `eu4_gfx_frame_replay.mm` pipeline regions; native `shadow_worker.mm` | 3,479 | 3,479 | 700 | 2,779 | One state translation layer; drop duplicate shadow path | State-only divergences must remain detectable | Medium |
+| A1b Pipeline/state | Pipeline, blend, depth/stencil, sampler, culling, viewport | `eu4_gfx_frame_replay.mm` pipeline regions | 2,164 | 2,164 | 700 | 1,464 | One state translation layer; drop duplicate shadow path | State-only divergences must remain detectable | Medium |
 | A1c Passes/attachments | Render passes, target allocation, clear/copy | `eu4_gfx_frame_replay.mm` pass regions | 1,000 | 1,000 | 600 | 400 | One pass/attachment model | Preserve clear/copy/readback and target identity | Medium |
 | A1d Sync/submission | Command buffers, completion waits, frame submission | `eu4_gfx_frame_replay.mm` sync regions | 800 | 800 | 400 | 400 | One submission/wait policy | Preserve ordering and completion semantics | Medium |
 | A1e Offline adapter | Replay entry, manifest validation, session lifecycle, shadow-worker wrapper | `eu4_gfx_frame_replay.mm`, `*_cli`, `metal_replay.h`, enabling `shadow_worker.py` | 3,996 | 3,996 | 500 | 3,496 | Shared backend adapter; remove duplicate host path | Preserve case execution and failure semantics | Medium |
@@ -392,7 +405,7 @@ Children reconcile to parents in [§4.8](#48-parent-child-reconciliation).
 | C1a Case representation | Case manifests, scenario, graph, artifacts | `gfx_case`, `gfx_scenario`, `gfx_frame_graph`, `gfx_replay_case`, `gfx_contracts` | 4,553 | 4,053 | 400 | 4,153 | One canonical case/workload representation | Preserve case identity, portability and provenance | Medium |
 | C1b Evidence discovery | Discovery, verification, policy, checkpoints, historical launch provenance | `case_locator`, `evidence_index`, `evidence_policy`, `gfx_checkpoint`, `launch_ledger` | 4,366 | 4,166 | 300 | 4,066 | Reuse existing index/manifest owners | Preserve verified identity, bounds and refusal semantics | Medium |
 | C1c Resource materialization | Materialize inputs, validate paths/budgets | `gfx_replay_case`, `gfx_frame_graph`, `gfx_gl_replay_input` | 4,025 | 3,425 | 200 | 3,825 | Materialize on demand from verified evidence | Preserve path safety, budgets and missing-resource reporting | Medium |
-| C2a Function/operation replay | Function/operation execution | `replay_primitive`, `gfx_sprite_replay`, shims | 1,511 | 1,211 | 400 | 1,111 | One typed operation/function replay contract | Preserve function evidence tiers | Medium |
+| C2a Function/operation replay | Function/operation execution and shadow-worker dispatch | `replay_primitive`, `gfx_sprite_replay`, `eu4_gfx_shadow_worker.mm`, shims | 2,826 | 2,526 | 400 | 2,426 | One typed operation/function replay contract | Preserve function evidence tiers | Medium |
 | C2b Frame/sequence replay | Frame, sequence, continuous execution | `gfx_frame`, `gfx_independent_replay`, `m7_continuous` | 7,531 | 6,031 | 400 | 7,131 | One replay interface; consolidate three owners | Preserve checkpoints, ordering and first divergence | Medium |
 | C2c Checkpoints | Initial state and sequence checkpoints | Inside C2b/C1c | 1,101 | 1,101 | 200 | 901 | One checkpoint contract | Preserve verified pre-state and sequence continuity | Medium |
 | C3a Observation comparison | Compare typed observations | `gfx_compare`, `gfx_frame_compare`, `gfx_frame_pixels` | 2,568 | 2,268 | 300 | 2,268 | One typed comparison engine | Preserve exactness and tolerance separation | Medium–high |
@@ -433,7 +446,7 @@ Children reconcile to parents in [§4.8](#48-parent-child-reconciliation).
 | E2d Git checkpoint/recovery | Candidate snapshot and receipts | `candidate_snapshot`, `dsh_receipts` | 670 | 670 | 200 | 470 | Reuse Git/DSH checkpoint | Preserve recovery and immutability | Medium |
 | E3a Campaign drivers | Historical autonomous runner | `autonomous_runner` | 1,029 | 729 | 0 | 1,029 | Move measurement orchestration to F1/F2; archive campaign paths | Preserve findings, measurement behavior and recovery | Medium |
 | E3b Historical acceptance | Campaign acceptance wrappers | `campaigns/*/accept.py`, manifests | 2,441 | 1,641 | 0 | 2,441 | Archive after case migration | Preserve case identities and negatives | Medium |
-| E3c Frozen duplicate hosts | Frozen campaign capture hosts | `campaigns/*/frozen/` | 3,630 | 1,830 | 0 | 3,630 | Archive; use canonical capture | Preserve reproduction and evidence | Medium |
+| E3c Frozen duplicate hosts | Frozen campaign capture hosts | `campaigns/*/frozen/` | 3,630 | 1,530 | 0 | 3,630 | Archive; use canonical capture | Preserve reproduction and evidence | Medium |
 
 ### 4.6 F Profiling and infrastructure
 
@@ -448,7 +461,7 @@ Children reconcile to parents in [§4.8](#48-parent-child-reconciliation).
 | F1g Statistics/reporting | Benchmark CLI and statistics | `eu4_benchmark` | 1,123 | 1,123 | 300 | 823 | Reuse NumPy/statistics; one report owner | Preserve measurement identity | Medium |
 | F2a Test runner/profiles | Offline gate, profiles, runner | `test_runner`, `test_profiles` | 1,337 | 1,337 | 150 | 1,187 | Reuse unittest; keep mandatory gate | Preserve coverage floor and logs | Medium |
 | F2b Native build support | Build/dependency closure | `native_build`, `replay_host_dependencies`, `python_runtime`, `state` | 970 | 970 | 100 | 870 | Reuse compiler/Git; one closure | Preserve build reuse and failure distinction | Medium |
-| F2c Repository audit/CI | Repo audit, link/path guards, CI | `tooling/common`, CI, hooks | 1,829 | 1,529 | 50 | 1,779 | Keep only project-specific guards | Preserve link/inventory/evidence checks | Medium |
+| F2c Repository audit/CI | Repo audit, link/path guards, CI | `tooling/common`, CI, hooks | 1,829 | 1,829 | 50 | 1,779 | Keep only project-specific guards | Preserve link/inventory/evidence checks | Medium |
 | F3 Historical optimization | Historical efficiency trials | `analysis/.../trials.py` | 243 | 243 | 0 | 243 | Archive findings | Preserve negative results | High |
 
 ### 4.7 G Tests
@@ -474,9 +487,9 @@ infrastructure. Test reduction follows functionality consolidation.
 
 | Parent | Children | Sum | Status |
 | --- | --- | ---: | --- |
-| A 29,128 | 13,156 + 4,772 + 1,646 + 167 + 8,161 + 1,226 | 29,128 | Reconciles |
+| A 27,813 | 11,841 + 4,772 + 1,646 + 167 + 8,161 + 1,226 | 27,813 | Reconciles |
 | B 38,085 | 33,415 + 4,670 | 38,085 | Reconciles |
-| C 41,252 | 12,944 + 10,143 + 7,326 + 10,839 | 41,252 | Reconciles |
+| C 42,567 | 12,944 + 11,458 + 7,326 + 10,839 | 42,567 | Reconciles |
 | D 31,853 | 12,962 + 8,251 + 10,221 + 419 | 31,853 | Reconciles |
 | E 11,214 | 2,738 + 1,376 + 7,100 | 11,214 | Reconciles |
 | F 12,458 | 8,079 + 4,136 + 243 | 12,458 | Reconciles |
@@ -560,8 +573,8 @@ policy.
 
 | Responsibility | Current | Post-R5 | Target |
 | --- | ---: | ---: | ---: |
-| Scientific production | 16,651 | 16,651 | 5,150 |
-| Enabling infrastructure | 147,339 | 138,920 | 16,750 |
+| Scientific production | 15,336 | 15,336 | 5,150 |
+| Enabling infrastructure | 148,654 | 140,235 | 16,750 |
 | Tests | 96,382 | 95,582 | 7,600 |
 | **Total** | **260,372** | **251,153** | **29,500** |
 
@@ -569,8 +582,11 @@ Ambiguous ownership assumptions:
 
 - `eu4_gfx_frame_replay.mm` is primarily the enabling offline adapter; its
   pipeline/pass/sync regions are scientific.
-- `benchmark/eu4_gfx_shadow_worker.mm` is live Metal execution semantics
-  (scientific A1b). `benchmark/eu4_gfx_shadow_worker.py` is a 130-line
+- `benchmark/eu4_gfx_shadow_worker.mm` is predominantly operation dispatch,
+  input validation, resource-identity tracking, observation/response
+  construction and adaptation to existing renderer functions. It delegates
+  actual rendering to `eu4_gfx_init`, buffer, offscreen and clear functions and
+  is enabling C2a. `benchmark/eu4_gfx_shadow_worker.py` is a 130-line
   compiler/process/communication wrapper and is enabling A1e.
 - A2c is scientific because it implements renderer-semantic shader evaluation
   and GLSL→MSL translation. `eu4_gfx_shader_translate.py` is that semantic
@@ -618,7 +634,8 @@ findings.
 | `automation/campaign_guard.py` | Consolidate | B2 | Active launch/campaign safety consumed by live entry points; merge into B2a after live safety unification |
 | `automation/gfx_display.py` | Retain/Simplify | B2c | Virtual-display/window isolation and restoration; reuse AppKit/OS APIs; preserve cleanup |
 | `automation/launch_ledger.py` | Retain compatibility reader | C1b | Historical launch provenance and packet-checker compatibility; retire after retained cases migrate. Do not reintroduce budget/authorization use |
-| `benchmark/eu4_gfx_shadow_worker.py` | Retain enabling wrapper | A1e | Compiler/process/communication wrapper; native `eu4_gfx_shadow_worker.mm` remains scientific A1b |
+| `benchmark/eu4_gfx_shadow_worker.py` | Retain enabling wrapper | A1e | Compiler/process/communication wrapper |
+| `benchmark/eu4_gfx_shadow_worker.mm` | Simplify | C2a | Operation dispatch, validation, resource tracking and observation; delegates rendering to existing renderer functions |
 | `automation/autonomous_runner.py` | Simplify/Archive | E3 → F1/F2 | Move measurement orchestration used by profiling to F1/F2; retire campaign-specific paths after migration |
 | `automation/gfx_draw_accept.py` | Remove after migration | C4 | Superseded by protected qualifier after case coverage transfers |
 | `automation/gfx_draw_accept_v2.py` | Simplify | C4 | Retain validated/provisional/missing semantics in one qualifier |
@@ -740,8 +757,8 @@ These are future work packages, not implementation PRs.
 | One evidence/case representation | C1 | 12,944 → 900 | 12,044 | Case portability and provenance |
 | Thin static-RE adapter | D1 | 12,962 → 1,300 | 11,662 | Unique historical exports |
 | One independent qualifier | C4 | 10,839 → 800 | 10,039 | Independence and mandatory coverage |
-| One Metal execution backend | A1 | 13,156 → 3,400 | 9,756 | Scoped M4/M5/M6 behavior |
-| One replay interface | C2 | 10,143 → 1,000 | 9,143 | Sequence and checkpoint semantics |
+| One Metal execution backend | A1 | 11,841 → 3,400 | 8,441 | Scoped M4/M5/M6 behavior |
+| One replay interface | C2 | 11,458 → 1,000 | 10,458 | Sequence and checkpoint semantics |
 | One function oracle | D3 | 10,221 → 1,400 | 8,821 | Byte-level corpus and tiers |
 | Profiling and general repository tooling consolidation | F1+F2 | 12,215 → 2,500 | 9,715 | Attribution, power and offline gate |
 | Retire campaign orchestration | E3 | 7,100 → 0 | 7,100 | Evidence reproduction; R6/R7 |
@@ -762,13 +779,18 @@ The profiling package is **F1+F2**, not F1 alone. F1 is 8,079 → 2,200
 
 ## 10. Reproduction and validation
 
-### 10.1 Source census reproduction
+### 10.1 One-shot verification from the PR checkout
 
-```sh
-git checkout --detach e5089a3e35fd8b41f5bc304b27e5216c7462255a
-python3.14 - <<'PY'
+Run this from the PR checkout. It reads the pinned baseline through
+`RepoSnapshot.from_ref()` without checking it out, reads the current
+`docs/architecture-census.csv`, enumerates the baseline source paths, loads all
+source blobs in one batch, checks every path and LOC, verifies every mixed
+allocation and reproduces the functional and responsibility totals.
+
+```python
 import csv, io
 from pathlib import Path
+from collections import defaultdict
 from tooling.common import repo_audit, repo_lifecycle
 from tooling.common.repo_snapshot import RepoSnapshot
 
@@ -776,7 +798,8 @@ root = Path.cwd()
 pin = "e5089a3e35fd8b41f5bc304b27e5216c7462255a"
 snap = RepoSnapshot.from_ref(root, pin)
 files, _ = repo_audit.generate(root, pin, False, repo_lifecycle.DEFAULT_POLICY_PATH)
-rows = list(csv.DictReader(io.StringIO(files["docs/repo-inventory.csv"])))
+inventory = list(csv.DictReader(io.StringIO(files["docs/repo-inventory.csv"])))
+
 source_ext = {".py", ".c", ".h", ".cc", ".cpp", ".hpp", ".m", ".mm", ".s",
               ".swift", ".sh", ".js", ".ts", ".metal", ".glsl", ".vert",
               ".frag", ".java", ".def", ".inc", ".yml", ".yaml", ".toml", ".ini"}
@@ -789,6 +812,7 @@ generated = {"docs/repo-audit-context.json", "docs/repo-inventory.csv",
              "benchmark/subrecord_equivalence_ranges.inc"}
 evidence = ("analysis/evidence/", "analysis/output/", "analysis/renderer-corpus/",
             "analysis/held-out/", "analysis/held-out-source/", "results/")
+
 def source(path):
     p = Path(path); ext = p.suffix.lower()
     if path in generated or set(p.parts[:-1]) & {"vendor", "third_party", "node_modules"}:
@@ -802,84 +826,71 @@ def source(path):
                 or path.startswith("dsh/campaigns/")))
     return (ext in source_ext or cfg or path in special or p.name in {
         "Makefile", ".gitignore", "requirements.txt", "requirements-test.txt", "CMakeLists.txt"})
-counted_rows = [r for r in rows if source(r["path"])]
-blobs = snap.read_many([r["path"] for r in counted_rows], max_bytes=None)
-total = sum(blobs[p].count(b"\n") + int(bool(blobs[p]) and not blobs[p].endswith(b"\n"))
-            for p in blobs)
-print(len(blobs), total)   # 672 260372
-PY
-```
 
-### 10.2 Ownership CSV aggregation
+counted = [row for row in inventory if source(row["path"])]
+blobs = snap.read_many([row["path"] for row in counted], max_bytes=None)
+assert len(counted) == len(blobs) == 672
 
-```python
-import csv
-from collections import defaultdict
+census = list(csv.DictReader(open("docs/architecture-census.csv")))
+assert len(census) == 672
+assert {row["path"] for row in census} == {row["path"] for row in counted}
 
-rows = list(csv.DictReader(open("docs/architecture-census.csv")))
-assert len(rows) == 672
-assert len({r["path"] for r in rows}) == 672
-assert sum(int(r["loc"]) for r in rows) == 260372
-
+scientific = {"A1a", "A1b", "A1c", "A1d", "A2a", "A2b", "A2c", "A2d",
+              "A3a", "A3b", "A3c", "A4", "A6"}
 primary = defaultdict(int)
 region = defaultdict(int)
 region_class = defaultdict(int)
-for row in rows:
-    loc = int(row["loc"])
-    primary[row["node"]] += loc
-    parts = dict(p.split(":") for p in row["regions"].split(";") if p)
-    for leaf, value in (parts.items() if parts else {row["node"]: loc}.items()):
-        region[leaf] += int(value)
-        region_class[row["class"] if not parts else
-                     ("test" if leaf.startswith("G") else
-                      "scientific" if leaf in {
-                          "A1a", "A1b", "A1c", "A1d", "A2a", "A2b", "A2c",
-                          "A2d", "A3a", "A3b", "A3c", "A4", "A6"} else
-                      "enabling")] += int(value)
 
-assert sum(primary.values()) == 260372
-assert sum(region.values()) == 260372
-print(dict(region_class))       # scientific 16651; enabling 147339; test 96382
-print(dict(sorted(region.items())))
-```
-
-Expected file-primary class totals: scientific 12,851; enabling 151,139; tests
-96,382. Expected region-adjusted totals: scientific 16,651; enabling 147,339;
-tests 96,382. The region-adjusted view is in [§5](#5-scientific-production-and-enabling-infrastructure).
-
-A compact full consistency check, using the `counted_rows` and `snap` from
-[§10.1](#101-source-census-reproduction):
-
-```python
-rows = list(csv.DictReader(open("docs/architecture-census.csv")))
-counted_paths = {r["path"] for r in counted_rows}
-assert {r["path"] for r in rows} == counted_paths
-for row in rows:
-    blob = snap.read_many([row["path"]])[row["path"]]
+for row in census:
+    blob = blobs[row["path"]]
     lines = blob.count(b"\n") + int(bool(blob) and not blob.endswith(b"\n"))
-    assert lines == int(row["loc"])
-    parts = dict(p.split(":") for p in row["regions"].split(";") if p)
+    assert lines == int(row["loc"]), (row["path"], lines, row["loc"])
+    primary[row["node"]] += lines
+    parts = dict(part.split(":") for part in row["regions"].split(";") if part)
     if parts:
-        assert sum(int(v) for v in parts.values()) == lines
-assert sum(int(r["loc"]) for r in rows) == 260372
+        assert sum(int(value) for value in parts.values()) == lines, row["path"]
+        allocations = parts.items()
+    else:
+        allocations = [(row["node"], lines)]
+    for leaf, value in allocations:
+        value = int(value)
+        region[leaf] += value
+        cls = "test" if leaf.startswith("G") else "scientific" if leaf in scientific else "enabling"
+        region_class[cls] += value
+
+expected = {"A": (27813, 27813, 7500), "B": (38085, 38085, 3500),
+            "C": (42567, 37767, 3400), "D": (31853, 31434, 3500),
+            "E": (11214, 8314, 1500), "F": (12458, 12158, 2500),
+            "G": (96382, 95582, 7600)}
+for parent, (current, post_r5, target) in expected.items():
+    assert sum(value for leaf, value in region.items() if leaf.startswith(parent)) == current
+assert sum(region.values()) == 260372
+assert sum(value[1] for value in expected.values()) == 251153
+assert sum(value[2] for value in expected.values()) == 29500
+assert dict(region_class) == {"scientific": 15336, "enabling": 148654, "test": 96382}
+assert sum(primary.values()) == 260372
+
+print("paths", len(census), "current", sum(region.values()))
+print("classes", dict(region_class))
+for parent in "ABCDEFG":
+    print(parent, sum(value for leaf, value in region.items() if leaf.startswith(parent)))
 ```
 
-Leaf totals are the `region` sums from the preceding snippet; they must equal
-the current columns in [§4](#4-deep-functional-tree). Target columns are
-checked by the parent-child reconciliation in [§4.8](#48-parent-child-reconciliation).
+The script prints 672 paths, 260,372 current source LOC, the three responsibility
+totals and the seven domain totals. It fails if any path, LOC, mixed allocation,
+parent total, responsibility total, post-R5 total or target total differs.
 
-### 10.3 Validation performed
+### 10.2 Validation performed
 
-- Source recipe reproduces 672 files and 260,372 authored physical lines.
-- CSV has 672 unique paths, one primary node each, and sums to 260,372.
-- CSV region-adjusted aggregation reproduces scientific 16,651, enabling
-  147,339 and tests 96,382.
-- Functional children reconcile to parents; target children reconcile to
-  29,500.
-- Scientific, enabling and test classifications reconcile under both views.
-- CSV paths equal the counted source path set; each CSV LOC equals its Git blob
-  line count; each mixed allocation sums to its file total.
-- R5c1/R5c2/R5e residual scope is reconciled against #307–#310 and this PR;
+- Source census reproduces 672 files and 260,372 authored physical lines.
+- CSV paths equal the counted source path set; every CSV LOC equals its Git
+  blob line count; every mixed-region allocation sums to its file total.
+- Current parent totals reproduce A 27,813; B 38,085; C 42,567; D 31,853;
+  E 11,214; F 12,458; G 96,382.
+- Responsibility totals reproduce scientific 15,336; enabling 148,654; tests
+  96,382.
+- Documented post-R5 totals sum to 251,153; documented targets sum to 29,500.
+- R5c1/R5c2/R5e residual scope is reconciled against #307-#310 and this PR;
   the post-R5 estimate is explicitly labelled an estimate.
 - Documentation and link tests pass; `git diff --check` passes.
 - No runtime code, tests, CI or qualification behavior changed.
@@ -895,9 +906,9 @@ desirable; exact target sizes are not demonstrated.
 
 | Node | Confidence | Why | Proof needed |
 | --- | --- | --- | --- |
-| A1 Metal draw/replay | Medium | 13.2k → 3.4k; frame replay mixes four responsibilities | Consolidated backend prototype with retained M4/M5/M6 behavior |
+| A1 Metal draw/replay | Medium | 11.8k → 3.4k; frame replay mixes four responsibilities | Consolidated backend prototype with retained M4/M5/M6 behavior |
 | B1 Capture/observation | Low–medium | 33.4k → 2.7k; largest single contraction | One observation prototype covering draw/frame/startup/continuous |
-| C2 Replay | Medium | 10.1k → 1.0k; three replay owners | Unified replay over retained cases with sequence/checkpoint parity |
+| C2 Replay | Medium | 11.5k → 1.0k; three replay owners | Unified replay over retained cases with sequence/checkpoint parity |
 | C3 Differential | Medium–high | One typed comparator is plausible | Comparator covering state/pixels/first-divergence |
 | D1 Static RE | Medium | 13.0k → 1.3k; Ghidra/index already does the work | Adapter-only queries without custom extraction |
 | C4 Qualification | Medium | 10.8k → 0.8k; legacy acceptance is large | One qualifier after case migration; authority preserved |
@@ -931,8 +942,8 @@ scientific invariants or increase the overall target.
 - Moved `campaign_guard` to B2, `gfx_revision` to C4c, DSH plugin tests to G3,
   reconstruction differential files to D3c and `draw_sites` to D1c.
 - Reassigned renderer test hosts to G1b, repository-tooling tests to G4b,
-  `gfx_display` to B2c, historical `launch_ledger` provenance to C1b and the
-  shadow-worker Python wrapper to enabling A1e.
+  `gfx_display` to B2c, historical `launch_ledger` provenance to C1b, the native
+  shadow-worker module to enabling C2a and its Python wrapper to enabling A1e.
 - Classified M7-named tests by tested function: sequence/supervisor and
   checkpoint tests to G1d, shader/target/shadow-receipt tests to G1b,
   drawable/frame-history tests to G1c, and the event-prefix test as mixed
@@ -978,5 +989,5 @@ scientific invariants or increase the overall target.
 - Live renderer replacement requires engine semantics not budgeted here.
 - Optimized-Metal qualification policy is not established.
 - Missing evidence (oracle raw transcripts, M7 present 615) remains external.
-- R5c/R5e residual scope may be larger than estimated if legacy readers and
+- R5c1/R5c2/R5e residual scope may be larger than estimated if legacy readers and
   acceptance cases require more compatibility work than expected.
