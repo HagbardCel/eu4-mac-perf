@@ -1,5 +1,12 @@
 # WP9 — Tier-1 v3 causal admission (design)
 
+> **Historical (closed Phase C).** The implementation described here was
+> retired in R5b. Run these commands in a detached checkout of the pinned
+> pre-retirement revision
+> [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+> The retained capsule and findings remain authoritative for their recorded
+> scope.
+
 Policy identity (proposed): **`tier1_causal_steady_state_hybrid_v3`**
 
 Evidence basis: WP8 steady-state capture **`3c1e0db7`** @ `f62aa28`. WP7 requalification **`ee9f5484`** remains the authoritative **v2** failure under the legacy four-frame protocol.

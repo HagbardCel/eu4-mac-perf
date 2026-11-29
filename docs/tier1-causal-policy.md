@@ -1,5 +1,12 @@
 # Tier-1 offline causal admission policy
 
+> **Historical (closed Phase C).** The implementation described here was
+> retired in R5b. Run these commands in a detached checkout of the pinned
+> pre-retirement revision
+> [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+> The retained capsule and findings remain authoritative for their recorded
+> scope.
+
 Policy identity (current production evaluator): **`tier1_causal_rel3pct_abs50us_v2`**
 
 Proposed steady-state successor: **`tier1_causal_steady_state_hybrid_v3`** — see

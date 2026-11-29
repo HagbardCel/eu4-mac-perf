@@ -1,5 +1,12 @@
 # Profiler overhead diagnosis (post–Stage 2)
 
+> **Historical (closed Phase C).** The implementation described here was
+> retired in R5b. Run these commands in a detached checkout of the pinned
+> pre-retirement revision
+> [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+> The retained capsule and findings remain authoritative for their recorded
+> scope.
+
 **Status:** in progress on `profiler-overhead-calibration`.  
 **Prerequisite:** [Stage 2 validation outcome](stage-2-validation-outcome.md) — Tier-1 v2 **failed**; Stage 3 **blocked**.
 

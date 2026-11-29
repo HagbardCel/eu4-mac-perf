@@ -350,123 +350,34 @@ the mechanism was a swap cap, and the version-specific pause gate made the
 result non-portable. General frame timing and workload control remain maintained
 in `autonomous_runner.py`.
 
-## Paused-frame causal profiler
+## Retired paused-frame (Phase C) profiler
 
-`benchmark/eu4_frame_model.py` builds the pinned x86-64 profiler and engine
-inventory. Protocol, telemetry, and reports are version 3. The shared production
-scope stack and GPU segment manager have native and x86-64/Rosetta harnesses.
-The analyzer verifies the production scope serializer. Legacy telemetry remains
-readable, but cannot satisfy the current coverage gates.
+The closed historical profiler was retired in R5b. Its implementation is
+recoverable from the pinned pre-retirement revision
+[`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+The sealed capsule and its verifier remain retained.
 
-After offline overhead acceptance, use the residual-discovery pilot:
+- Capsule: `results/20261003T210202Z-intrusive-diagnostic`.
+- Profile: `intrusive_complete_v1`.
+- Verification command at the pinned revision:
 
-```sh
-python3 benchmark/eu4_frame_model.py preflight --static-only
-python3 benchmark/eu4_frame_model.py preflight
-python3 benchmark/eu4_frame_model.py run --residual-discovery
-```
+  ```sh
+  PYTHONPATH=benchmark python3.14 benchmark/eu4_frame_model.py verify-evidence \
+    results/20261003T210202Z-intrusive-diagnostic --profile intrusive_complete_v1
+  ```
 
-The pilot keeps warm-up and calibration, then captures 20 seconds of unrestricted
-`ANATIVE` (ID 110) and 20 seconds of paced A0 with two windows of two consecutive
-sampled render frames. It omits interventions and power-mode transitions. Its
-report kind is `residual_discovery`, with ranked envelope residuals. A balanced
-timing tree does not establish semantic coverage or a definitive diagnosis.
+  Outcome: `status: passed`; all 14 declared files and 269 semantic power
+  samples (`raw_evidence.json` SHA-256
+  `c4aba2a347ebb0f32632cd77fef03e6d5212e51fa8bf8ac15c37fbe8c73896c0`).
+- Original workload and environment: paused Venice scene, verified 120 Hz
+  display, Normal power mode, AC power, reviewed root-owned powermetrics helper,
+  pinned GOG x86-64 binary under Rosetta.
 
-Live runs require the registered paused Venice scene, a verified 120 Hz display,
-Normal power mode, AC power, and the exact reviewed root-owned powermetrics
-helper with noninteractive authorization. The current helper collects up to 1,200
-one-second samples. Refresh an older installation from an interactive Terminal:
-
-```sh
-sudo sh benchmark/install_powermetrics_helper.sh
-```
-
-**Qualified/default `run`** (no `--diagnostic-only`): offline Tier-1 causal admission
-must pass preflight. Live P0/P1/P2 calibration enforces ~3% reference→counters
-observer-effect limits before causal phases; failed structural gates still stop
-the run. Forensic sampling runs in a separate tail after causal and power-mode
-phases. The `--calibration-only` option stops after bounded calibration and
-forensic capture.
-
-**Intrusive diagnostic contract** (`preflight --intrusive-diagnostic-contract`):
-records failed Tier-1 admission but does not block preflight. Live intrusive
-capture (`run --diagnostic-only`) runs the Phase C R–C–R–C–R schedule; live
-observer effect is measured and reported, not used as a hard 3% admission gate. Do not treat profiler absolute timings as uninstrumented EU IV
-measurements in either mode.
-
-Post-capture: `seal-evidence <run-dir>` writes `raw_evidence.json` and gzip
-companions; `intrusive-salvage <run-dir>` emits TAIL-only ordinal salvage.
-Gfx submission A/B validation (auto probe only): `python3 benchmark/submission_experiment.py`.
-
-Static preflight alone cannot measure overhead. See
-[the correction verification record](../../analysis/frame-model-verification.md)
-for checks actually performed and current blockers.
-
-Every A0–A5 control and B/C/D/E intervention holds the same calibrated update
-period. ANATIVE and natural Low Power comparisons retain unrestricted cadence.
-The controller rejects schedules whose worst-case budget exceeds 1,140 seconds;
-the helper reserves a further minute for restoration. The combined natural and
-fixed LPM schedule currently exceeds this bound and is rejected before launch.
-E30/E15 report achieved rate, skip fraction, lateness, missed deadlines, and
-render overruns, and require the achieved rate within 3% of target. They gate
-renderer execution at absolute 30/15 Hz deadlines while updates
-continue at the calibrated rate. The controller awaits measurement-enable
-acknowledgement before starting its window. Detail rearming changes command
-generation, while retaining the measurement epoch. Stop is acknowledged before
-any power-mode transition; restoration uses the exact journaled prior setting.
-There is no `sudo -v` credential-cache dependency.
-
-The [protocol reference](../../analysis/frame-model-protocol.md) documents timestamps,
-clock calibration, uncertainty, and the shared frame eligibility policy. Cost
-statistics and all scope/detail/GPU analyses exclude boundary-crossing and
-invalid frames. Rates count individual timestamped events inside the same
-window used for power analysis.
-
-Coverage counts only exclusive intervals in explicitly classified semantic
-scopes: bucket insertion, flush-record creation, presentation, and drawable
-flush. Pacing is reported separately and never improves acceptance. Update,
-Idle, Render, graphical-map Render, and the hooked loop are envelopes; their
-exclusive CPU and wall remain residual. The aggregate CPU and wall gates must
-reach 95% independently for UpdateOneFrame and executed Render in baseline
-controls. Per-frame distributions accompany the ratios. Wall minus thread CPU
-is non-CPU elapsed time, which can include waiting and descheduling.
-
-GPU timestamps are sampled context-lifetime/pass segments, with measurement epoch,
-render identity, and sequence. Active queries are never polled. Completed
-results are collected only while their owning context is current; collection
-never changes contexts or waits synchronously. Missing segments are explicit.
-Different context timelines are never summed, and segment intervals are never
-reported as whole-render GPU busy time. Partial GPU evidence is compatible with
-complete CPU accounting.
-
-The [static evidence](../../analysis/frame-model-static.json) records bounded recursive
-call/tail traversal, aliases, indirect edges, shader hashes/includes/features,
-and enabled-mod shader override status. It stores no shader payloads. The
-[Metal matrix](../../analysis/frame-model-backend.json) records concrete Gfx symbols
-and evidence addresses while marking unresolved pointer-call dependencies and
-unmeasured runtime frequencies. Metal go/no-go remains undetermined.
-
-After residual discovery, add 3–8 verified semantic hooks targeting the largest
-residuals per iteration, with ABI and overhead validation repeated. Keep these
-hook additions separately reviewable. Only after integrity, cadence, overhead,
-and semantic coverage pass should the long causal run be used:
-
-```sh
-python3 benchmark/eu4_frame_model.py run
-```
-
-The [Gfx-to-backend matrix](../../analysis/frame-model-backend.json) is a **feasibility
-seed**; Metal go/no-go remains undetermined. Further reconstruction needs concrete
-caller → Gfx implementation → GL evidence, resource lifecycle and state contracts,
-shader features, measured frequencies, prospective Metal mappings, and unresolved
-edges. The current seed does not establish a replacement boundary.
-
-Raw `powermetrics` plists, stderr, metadata, parsed samples, and EU IV process
-CPU samples are retained in a timestamped directory under `results/`.
-Interrupted or failed runs remain there with `status: incomplete` and are
-excluded from reports. Power figures are estimated **system-wide SoC** values,
-not watts attributable solely to EU IV. The thermal sampler reports pressure,
-not temperature.
+Phase C is closed. Do not repeat the live capture, and do not treat the
+intrusive diagnostic as a quantitative baseline. The recorded interpretation
+and diagnostic limitations are in the
+[canonical rendering findings](../eu4_macos_rendering_findings.md) and
+[evidence retention](../evidence-retention.md).
 
 ## Report
 
@@ -493,30 +404,22 @@ Run parser and report tests with:
 python3 -m unittest discover -s tests -v
 ```
 
-## Measurement qualification (qualified vs intrusive diagnostic)
+## Retired measurement qualification contract
 
-**Qualified (`qualified_v1`)**: the offline Tier-1 causal admission passed for
-the current build (training + held-out per policy). Only then may absolute
-per-frame timings and overhead gates be interpreted quantitatively. **Intrusive
-diagnostic (`intrusive_diagnostic_v1`)**: selected with
-`eu4_frame_model.py preflight --intrusive-diagnostic-contract` (build/scene
-integrity + registered WP11 terminal record; no held-out or archive update).
-Its output is structurally useful but quantitatively unqualified: no held-out
-claims, no absolute profiler microseconds as uninstrumented EU IV truth, and
-relative attribution only with explicit observer-effect estimates.
+The `qualified_v1` / `intrusive_diagnostic_v1` admission machinery belonged to
+the retired profiler. Its scientific result remains binding:
 
-WP11 (`33339073`, policy `tier1_causal_steady_state_hybrid_v4`) is the terminal
-failed v4 admission. The one-launch Phase C protocol is a 90 s paused warm-up
-then **R1 20 s → C1 20 s → R2 20 s → C2 20 s → R3 20 s** (R = lean reference,
-C = counters/profile path; the forensic tail is excluded from R/C brackets).
-C reduces throughput ~33%, so it is a different regime; component-level bias
-subtraction was never validated for that archive. Report R↔C perturbation plus
-category/path shares and rank stability, not bias-adjusted absolute
-microseconds. **Phase C structural workload (2026-10-03, intrusive):** ~86k GL state calls
-and ~5.9k draws per instrumented frame; ~98% of update-wall time was outside
-measured update-thread execution (causes not attributed). Structural only;
-C-phase absolute timings remain quantitatively unqualified.
+- The Phase C capsule is an **intrusive diagnostic**, not a qualified
+  performance baseline. Its absolute profiler microseconds are not
+  uninstrumented EU IV measurements.
+- Phase C structure (2026-10-03, intrusive): about 86k GL state calls and 5.9k
+  draws per instrumented frame; about 98% of update-wall time was outside
+  measured update-thread execution, with causes unattributed. The counters path
+  reduced throughput about 33%, a different regime; component-level bias
+  subtraction was never validated for that archive.
+- WP11 (`33339073`, policy `tier1_causal_steady_state_hybrid_v4`) is the
+  terminal failed v4 admission.
 
-Verify the capsule with
-`eu4_frame_model.py verify-evidence <dir>`; the canonical outcome remains
-`docs/status.md`.
+Maintained measurement capabilities remain in `autonomous_runner.py`,
+`eu4_benchmark.py`, `eu4_diagnostic.py` and the Gfx capture and frame-timing
+tools.

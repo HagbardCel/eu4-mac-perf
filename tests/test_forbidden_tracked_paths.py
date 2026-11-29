@@ -13,7 +13,7 @@ class ForbiddenTrackedPathsTests(unittest.TestCase):
         self.assertEqual(violations("results/20261003T210202Z-intrusive-diagnostic/control.bin"), [])
 
     def test_allows_benchmark_sources(self) -> None:
-        self.assertEqual(violations("benchmark/eu4_frame_model.c"), [])
+        self.assertEqual(violations("benchmark/eu4_benchmark.py"), [])
 
     def test_blocks_local_tree(self) -> None:
         self.assertTrue(violations(".local/eu4/deadbeef/index.sqlite"))

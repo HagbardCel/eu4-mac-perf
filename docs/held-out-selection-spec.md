@@ -1,5 +1,12 @@
 # Held-out selection spec (Stage 2 validation)
 
+> **Historical (closed Phase C).** The implementation described here was
+> retired in R5b. Run these commands in a detached checkout of the pinned
+> pre-retirement revision
+> [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+> The retained capsule and findings remain authoritative for their recorded
+> scope.
+
 **Rule ID:** `terrain_odd_ordinal_within_frame_v1`
 
 **Purpose:** Produce held-out recipe bytes that are **not** the exploratory

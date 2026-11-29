@@ -1,5 +1,12 @@
 # Eu4 Performance Optimizer — profiler roadmap (authoritative, frozen)
 
+> **Historical (closed Phase C).** The implementation described here was
+> retired in R5b. Run these commands in a detached checkout of the pinned
+> pre-retirement revision
+> [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+> The retained capsule and findings remain authoritative for their recorded
+> scope.
+
 **Scope:** Primary track = **paused-frame profiler** on [`profiler-overhead-calibration`](https://github.com/HagbardCel/eu4-mac-perf/tree/profiler-overhead-calibration) at **`bad232c7`** (CI red: argparse indent). **Parallel track 2** = exhaustive Metal static feasibility (independent gates). **Roadmap + implementation contracts frozen** — remaining work is execution (Stage 0 onward), not experimental design.
 
 **Contracts:** [analysis/frame-model-correction-plan.md](../analysis/frame-model-correction-plan.md), [analysis/frame-model-protocol.md](../analysis/frame-model-protocol.md).
