@@ -2,10 +2,8 @@
 
 ``automation.gfx_draw_accept.changed_paths`` returns names only: the porcelain
 status letter is discarded, so a deletion, a mode change and a rename all look
-like a modification, and ``automation.handoff.snapshot_candidate`` can only
-discover one filename under ``analysis/qualification``. A DSH reconstruction
-candidate may add, delete, rename, chmod or retype anything its policy allows,
-so the delta has to be enumerated, validated and reproduced faithfully.
+like a modification. A candidate may add, delete, rename, chmod or retype
+anything its policy allows. Preserve that delta when creating a checkpoint.
 
 Nothing here decides whether a candidate is *good*; it decides whether the
 snapshot the evidence refers to is exactly the change that was on disk.
@@ -40,8 +38,8 @@ NATIVE_PROTECTED_PATHS = (
     "automation/campaign_guard.py", "automation/candidate_snapshot.py",
     "automation/dsh_bridge.py", "automation/dsh_campaign.py",
     "automation/dsh_profile.py", "automation/dsh_receipts.py",
-    "automation/dsh_review.py", "automation/gfx_ed25519.py", "automation/gfx_revision.py",
-    "automation/gfx_gl_control_authorities.py", "automation/gfx_gl_control_qualification.py",
+    "automation/dsh_review.py", "automation/gfx_revision.py",
+    "automation/gfx_gl_control_qualification.py",
     "automation/launch_lease.py", "automation/launch_ledger.py", "automation/qualification-policy-v1.json",
     "automation/qualification_sandbox.py", "automation/state.py",
     "automation/test_profiles.py", "automation/test_runner.py",

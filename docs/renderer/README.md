@@ -42,8 +42,11 @@ The six dossier families describe 92 functions at the static semantic level.
   `ctx + 0x128`. With `R9D == -1`, it reads the first dword of the buffer,
   adds 3 with 32-bit wrap and shifts right logically by 2. Otherwise it adds
   3 to `R9D` with 32-bit wrap, interprets the sum as signed, and divides
-  by 4 toward zero. The observed post-call `RAX` holds `ctx`. Caller
-  liveness, the declared return type, and slot use beyond 0–5 remain open.
+  by 4 toward zero. The original leaves `ctx` in `RAX`. Across 62 direct sites in 39 callers,
+  the bounded fall-through audit found no consumption before overwrite or
+  an intervening call. Indirect callers, untaken paths and the declared return
+  type remain open. All 62 recovered direct calls pass slot 0–3.
+  [Static caller census](../../analysis/reconstruction/_GfxSetConstantBuffer/caller-census.md)
   The C++ reconstruction and the 414-case P-code differential cover slots 0–5.
   The separate recorded-original certificate reports 64/64 matches for
   `gfx-live-20261025T155406Z`, with scoped qualification. It observed slots

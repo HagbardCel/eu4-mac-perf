@@ -1,5 +1,7 @@
 # L3.2b independent review sequence
 
+For historical reproduction, check out [`b633b9ad`](https://github.com/HagbardCel/eu4-mac-perf/tree/b633b9ad) before using these commands.
+
 The first L3.2b campaign uses a documented manual handoff. Do not build a
 generic reviewer adapter before a successful campaign shows where automation is
 actually needed.

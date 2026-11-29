@@ -28,7 +28,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from automation.gfx_artifacts import sha256_file as _sha256
+from automation.gfx_artifacts import sha256_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -345,9 +345,9 @@ def compare(
     reference_path = reference_dir / str(frame.get("reference") or "")
     if not reference_path.is_file():
         raise CompareError("reference pixels are absent")
-    if _sha256(reference_path) != frame.get("reference_sha256"):
-        raise CompareError("reference pixels do not match their declared digest")
     reference = _load_bgra(reference_path, width, height)
+    if sha256_bytes(reference) != frame.get("reference_sha256"):
+        raise CompareError("reference pixels do not match their declared digest")
 
     replay = _read_json(candidate_dir / "replay.json")
     if replay.get("status") != "ok":
@@ -393,6 +393,7 @@ def compare(
             raise CompareError("candidate pixel size differs from its declaration")
     _reject_alias(reference_path, candidate_path)
     candidate = _load_bgra(candidate_path, width, height)
+    candidate_sha256 = sha256_bytes(candidate)
 
     origin = frame.get("origin")
     candidate_origin = candidate_frame.get("origin")
@@ -454,7 +455,7 @@ def compare(
         },
         "candidate": {
             "dir": str(candidate_dir),
-            "sha256": _sha256(candidate_path),
+            "sha256": candidate_sha256,
             "origin": candidate_origin,
             "events": replay.get("events"),
             "encoded": replay.get("encoded"),

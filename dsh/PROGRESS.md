@@ -29,7 +29,7 @@ contract, the trusted checker and the qualification record. OpenCode is untouche
 | Campaign fields: objective, checker, manifest, workspace, timeout | `automation/campaign_contract.py` |
 | Candidate delta and snapshot | `automation/candidate_snapshot.py` |
 | Manifest and evidence digests | `automation/verification_manifest.py` |
-| Review report schema, reviewer receipt | `automation/review_result.py`, `automation/handoff.py` |
+| Review report schema, reviewer receipt | `automation/review_result.py`, `automation/dsh_review.py` |
 | Goal lifecycle, rounds, sessions, sandbox | DSH |
 
 `automation/runner.py` calls the shared acceptance; `automation/state.load_campaign`

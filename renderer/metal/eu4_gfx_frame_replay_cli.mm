@@ -260,6 +260,10 @@ int main(int argc, const char *argv[]) {
                             @"checkpoint_request_file":
                                 request_path.lastPathComponent,
                             @"checkpoint_request_sha256": request_sha ?: @"",
+                            @"metal": @{
+                                @"metal_frame_sha256":
+                                    @(frame_result.metal_frame_sha256),
+                            },
                             @"sequence": @(index),
                         } mutableCopy];
                         NSData *report_json = [NSJSONSerialization

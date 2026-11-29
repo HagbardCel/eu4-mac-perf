@@ -20,6 +20,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from automation.state import atomic_write
+
 REVIEW_SCHEMA = "eu4-review/v1"
 SESSION_KEYS = ("sessionId", "session_id", "sessionID")
 
@@ -266,3 +268,95 @@ def reviewer_command(reviewer_cmd: str | None, task: str) -> list[str]:
             *reviewer_cmd.split(), task
         ]
     return ["dsh", "--profile", "headless", "--json", task]
+
+
+def reviewer_receipt_path_for(report_path: Path) -> Path:
+    return report_path.with_suffix(report_path.suffix + ".receipt.json")
+
+
+def reviewer_invocation_path_for(report_path: Path) -> Path:
+    return report_path.with_suffix(report_path.suffix + ".invocation.json")
+
+
+def write_reviewer_invocation(
+    path: Path,
+    *,
+    campaign_id: str,
+    candidate_commit: str,
+    oracle_digest: str,
+    report_path: Path,
+    worktree: Path,
+) -> dict:
+    """Launch record: the report path was absent when this reviewer session began."""
+    payload = {
+        "schema": "eu4-review-invocation/v1",
+        "campaign_id": campaign_id,
+        "candidate_commit": candidate_commit,
+        "oracle_digest": oracle_digest,
+        "report_path": str(report_path),
+        "worktree": str(worktree),
+    }
+    atomic_write(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return payload
+
+
+def write_reviewer_receipt(
+    path: Path,
+    *,
+    campaign_id: str,
+    candidate_commit: str,
+    oracle_digest: str,
+    reviewer_session_id: str,
+    runner_status: str,
+    report_sha256: str,
+    qualification_mode: str = "live",
+) -> dict:
+    if runner_status != "complete":
+        raise ValueError("reviewer receipt requires completed runner_status")
+    if not reviewer_session_id:
+        raise ValueError("reviewer receipt requires reviewer_session_id")
+    payload = {
+        "schema": "eu4-reviewer-receipt/v1",
+        "campaign_id": campaign_id,
+        "candidate_commit": candidate_commit,
+        "oracle_digest": oracle_digest,
+        "reviewer_session_id": reviewer_session_id,
+        "runner_status": runner_status,
+        "report_sha256": report_sha256,
+        "qualification_mode": qualification_mode,
+    }
+    atomic_write(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return payload
+
+
+def load_reviewer_receipt(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def verify_reviewer_receipt(
+    receipt: dict,
+    *,
+    campaign_id: str,
+    candidate_commit: str,
+    oracle_digest: str,
+    report_sha256: str,
+    require_live: bool = True,
+) -> list[str]:
+    errors: list[str] = []
+    if receipt.get("schema") != "eu4-reviewer-receipt/v1":
+        errors.append("bad receipt schema")
+    if receipt.get("campaign_id") != campaign_id:
+        errors.append("receipt campaign_id mismatch")
+    if receipt.get("candidate_commit") != candidate_commit:
+        errors.append("receipt candidate_commit mismatch")
+    if receipt.get("oracle_digest") != oracle_digest:
+        errors.append("receipt oracle_digest mismatch")
+    if receipt.get("report_sha256") != report_sha256:
+        errors.append("receipt report_sha256 mismatch")
+    if receipt.get("runner_status") != "complete":
+        errors.append("receipt runner_status not complete")
+    if not receipt.get("reviewer_session_id"):
+        errors.append("receipt missing reviewer_session_id")
+    if require_live and receipt.get("qualification_mode") == "scripted":
+        errors.append("scripted receipt not valid for live qualification")
+    return errors

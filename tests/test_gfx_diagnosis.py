@@ -281,7 +281,7 @@ class DiagnosisFixture:
             "\n".join(json.dumps(row) for row in samples) + "\n")
         (self.metal / "metal-frame.bgra").write_bytes(candidate)
         replay = {
-            "schema": "gfx-metal-frame-replay/v1", "status": "ok",
+            "schema": "gfx-metal-frame-replay/v1", "status": "ok", "stage": "complete",
             "events": len(self.events), "encoded": len(self.events),
             "failed": 0, "command_status": 4, "readback": True,
             "partial": False, "timed_out": False,
@@ -314,6 +314,7 @@ class DiagnosisFixture:
                 "gl_reference_sha256": seal["reference_sha256"],
                 "trace_manifest_sha256": seal["manifest_sha256"],
                 "operation_count": seal["operation_count"],
+                "metal": {"metal_frame_sha256": sha(candidate)},
             }
             if not sealed:
                 identity["capture_frame_id"] = 8
@@ -727,16 +728,61 @@ class DiagnosisContractTests(unittest.TestCase):
         self.assertEqual(report["classification"], "incomplete_diagnostics")
         self.assertEqual(report["first_divergence"]["kind"], "incomplete")
 
-    def test_wrong_texture_unit_is_semantic_not_pixel_root_cause(self):
+    def test_injected_binding_fault_remains_diagnostic(self):
         self.fixture.write_metal(semantic_fault=True)
         report = self.fixture.diagnose()
         divergence = report["first_divergence"]
-        self.assertEqual(divergence["kind"], "semantic")
-        self.assertEqual(divergence["event"], 1)
-        self.assertEqual(divergence["semantic"]["kind"],
+        self.assertEqual(divergence["kind"], "diagnostic_execution")
+        self.assertEqual(report["binding_audit"]["earliest_event"], 1)
+        self.assertEqual(report["binding_audit"]["mismatches"][0]["kind"],
                          "shader_unit_collision")
         self.assertEqual(report["pixels"]["status"], "match")
-        self.assertEqual(report["classification"], "qualified_difference")
+        self.assertEqual(report["classification"], "fault_experiment")
+        self.assertFalse(report["qualification"]["diagnostic_qualified"])
+
+    def test_execution_metadata_controls_causal_diagnosis(self):
+        path = self.fixture.metal / "replay.json"
+        replay = json.loads(path.read_text())
+        for changes, execution, coverage, problem in (
+                ({"failures": [{"event": 1}]}, "failed", "invalid", "failure records"),
+                ({"stage": "replay"}, "failed", "invalid", "stage"),
+                ({"partial": True, "encoded": 1}, "ok", "partial", None)):
+            with self.subTest(changes=changes):
+                path.write_text(json.dumps(replay | changes))
+                report = self.fixture.diagnose()
+                self.assertEqual(report["execution"]["status"], execution)
+                self.assertEqual(report["operation_coverage"]["status"], coverage)
+                self.assertEqual(report["first_divergence"]["kind"], "diagnostic_execution")
+                self.assertEqual(report["pixels"]["status"],
+                                 "unavailable" if coverage == "partial" else "match")
+                self.assertFalse(report["qualification"]["diagnostic_qualified"])
+                if problem:
+                    self.assertIn(problem, " ".join(report["execution"]["problems"]))
+
+    def test_saved_flip_experiment_remains_diagnostic(self):
+        (self.fixture.metal / "producer-receipt.json").write_text(json.dumps({
+            "recipe": {"consumed_env": {"EU4_FRAME_REPLAY_DISABLE_RT_FLIP": "1"}},
+        }))
+        report = self.fixture.diagnose()
+        self.assertEqual(report["classification"], "fault_experiment")
+        self.assertEqual(report["first_divergence"]["kind"], "diagnostic_execution")
+
+    def test_changed_readback_does_not_inherit_capture_identity(self):
+        path = self.fixture.metal / "metal-frame.bgra"
+        path.write_bytes(bytes([9]) + self.fixture.reference[1:])
+        report = self.fixture.diagnose()
+        self.assertEqual(report["identity"]["status"], "mismatch")
+        self.assertEqual(report["classification"], "invalid_provenance")
+        self.assertFalse(report["pixels"]["final"]["capture"])
+
+    def test_missing_readback_digest_cannot_qualify(self):
+        path = self.fixture.metal / "shadow-report.json"
+        shadow = json.loads(path.read_text())
+        shadow.pop("metal")
+        path.write_text(json.dumps(shadow))
+        report = self.fixture.diagnose()
+        self.assertEqual(report["classification"], "incomplete_diagnostics")
+        self.assertEqual(report["first_divergence"]["kind"], "diagnostic_execution")
 
     def test_single_pixel_intermediate_difference_is_localized(self):
         payload = bytearray(self.fixture.rt_payload)
@@ -1089,7 +1135,7 @@ class FaultExperimentClassificationTests(unittest.TestCase):
         self.assertEqual(classification, "fault_experiment")
         self.assertFalse(qualification["qualified"])
         self.assertFalse(qualification["renderer_equivalence"])
-        self.assertTrue(qualification["diagnostic_qualified"])
+        self.assertFalse(qualification["diagnostic_qualified"])
         self.assertEqual(qualification["axes"]["base_classification"],
                          "qualified_match")
         self.assertEqual(qualification["axes"]["fault_experiment"], "fired")
@@ -1687,6 +1733,22 @@ class CheckpointBisectionTests(unittest.TestCase):
         self.assertEqual(checkpoint["interval"], [142, 284])
         self.assertEqual(checkpoint["lower_bound"], "same_resource_match")
 
+    def test_copy_source_lower_bound_is_bound_to_authority_and_full_seal(self):
+        capture = self.capture() | {"manifest_sha256": "a" * 64}
+        lower = self.checkpoint_with_capture(142, "match", capture) | {"generation": 12}
+        upper = (self.checkpoint_with_capture(284, "divergent", capture, mismatched=4)
+                 | {"generation": 23})
+        for candidate, expected in (
+                (lower, 142),
+                (lower | {"authoritative": False}, None),
+                (lower | {"capture": capture | {"manifest_sha256": "b" * 64}}, None)):
+            with self.subTest(candidate=candidate):
+                value = gfx_independent_replay.first_divergence(
+                    self.graph(), [candidate, upper],
+                    {"status": "divergent", "statistics": {}},
+                    checkpoint_validation={"status": "ok"})
+                self.assertEqual(value["unresolved_interval"]["start_event"], expected)
+
     def test_divergent_142_is_unbounded_and_recommends_71(self):
         value = gfx_independent_replay.first_divergence(
             self.graph(),
@@ -1786,6 +1848,71 @@ class CheckpointBisectionTests(unittest.TestCase):
         self.assertEqual(
             value["cross_capture_excluded"]["capture_matches"], [71])
         self.assertEqual(value["next_checkpoint"]["event"], 71)
+
+    def test_texture_lifetime_break_cannot_bound(self):
+        capture = self.capture()
+        lower = self.checkpoint_with_capture(71, "match", capture)
+        upper = self.checkpoint_with_capture(142, "divergent", capture, mismatched=4)
+        lower.update(target="442", resource="tex:442")
+        upper.update(target="442", resource="tex:442")
+        verified = {"status": "verified", "lifecycle_bound": True}
+        for history, expected in (
+                ({}, None), ({"status": "verified"}, None),
+                (verified | {"status": "invalid"}, None), (verified, 71),
+                (verified | {"delete_events": {"442": [71]}}, 71),
+                (verified | {"delete_events": {"442": [142]}}, None),
+                (verified | {"replacement_events": {"442": [72]}}, None),
+                (verified | {"mutation_events": {"442": [72]}}, None)):
+            with self.subTest(history=history):
+                graph = self.graph() | {"history": history}
+                value = gfx_independent_replay.first_divergence(
+                    graph, [lower, upper], {"status": "divergent", "statistics": {}},
+                    checkpoint_validation={"status": "ok"})
+                self.assertEqual(value["unresolved_interval"]["start_event"], expected)
+                if expected is None:
+                    self.assertIsNotNone(value["recommended_checkpoint"])
+                    self.assertNotEqual(value["recommended_checkpoint"]["event"], 71)
+
+    def test_final_frame_bound_requires_its_capture_identity(self):
+        capture = self.capture()
+        match = self.checkpoint_with_capture(71, "match", capture)
+        for final_capture, expected in ((capture, 71), (self.capture(frame=8), None)):
+            with self.subTest(final_capture=final_capture):
+                result = gfx_independent_replay.first_divergence(
+                    self.graph(), [match],
+                    {"status": "divergent", "capture": final_capture})
+                self.assertEqual(result["unresolved_interval"]["start_event"], expected)
+
+    def test_observed_texture_checkpoint_is_not_recommended_again(self):
+        capture = self.capture()
+        lower, observed, upper = [
+            self.checkpoint_with_capture(event, status, capture)
+            | {"target": "442", "resource": "tex:442"}
+            for event, status in ((10, "match"), (76, "divergent_diagnostic"),
+                                  (142, "divergent"))
+        ]
+        graph = self.graph() | {
+            "history": {"status": "verified", "lifecycle_bound": True},
+            "events": [{"event": 142, "kind": "copy", "target": "tex:442"}],
+        }
+        final = {"status": "divergent", "capture": capture}
+        value = gfx_independent_replay.first_divergence(graph, [lower, observed, upper], final)
+        self.assertEqual(value["unresolved_interval"]["start_event"], 10)
+        self.assertNotEqual(value["recommended_checkpoint"]["event"], 76)
+        value = gfx_independent_replay.first_divergence(
+            graph, [upper | {"status": "match"}], final)
+        self.assertIsNone(value["recommended_checkpoint"])
+
+    def test_observed_framebuffer_midpoint_is_not_recommended_again(self):
+        checkpoints = [
+            self.checkpoint(event, status)
+            for event, status in ((4, "match"), (12, "divergent_diagnostic"),
+                                  (20, "divergent"))
+        ]
+        value = gfx_independent_replay.first_divergence(
+            self.graph(), checkpoints, {"status": "divergent"})
+        self.assertEqual(value["unresolved_interval"]["start_event"], 4)
+        self.assertNotEqual(value["recommended_checkpoint"]["event"], 12)
 
     def test_identity_without_an_event_stream_does_not_match(self):
         capture = self.capture()
@@ -2062,8 +2189,8 @@ class FirstDivergenceSourceEvidenceTests(unittest.TestCase):
         self.assertIsNone(value["copy_source_evidence"])
         self.assertFalse(any("copy-source" in str(item)
                              for item in value["limitations"]))
-        self.assertIsNone(value["next_checkpoint"])
-        self.assertIsNone(value["recommended_checkpoint"])
+        self.assertEqual(value["recommended_checkpoint"]["resource"], "tex:442")
+        self.assertEqual(value["next_checkpoint"]["lower_bound"], "unbounded")
 
     def test_invalid_source_recommends_repair(self):
         checkpoints = [

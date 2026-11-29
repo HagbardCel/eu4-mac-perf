@@ -1,24 +1,11 @@
-# Native DSH goal infrastructure for EU4 OpenGL -> Metal
+# Governed DSH campaign reference
 
-A second, independent agentic migration path built on DeepSeek Harness's own
-`/goal` mechanism. It reuses the existing EU4 reconstruction skill, checkers,
-manifests and evidence standards and never drives the OpenCode runner.
-
-Plan of record: rev. 3. Progress and per-milestone evidence:
-[dsh/PROGRESS.md](../dsh/PROGRESS.md).
-
-## Why a separate path
-
-The OpenCode runner (`automation/runner.py` + `automation/opencode.py`) owns its
-own continuation loop and its own state under `.local/automation/<campaign>/`.
-DSH already provides durable goals and same-session autonomous continuation, so
-this path owns orchestration natively and adds only what DSH does not have: a
-trusted qualification gate.
-
-Nothing in the OpenCode path is modified. `automation/state.load_campaign` still
-rejects any `runtime` other than `opencode`, so the historical campaign files
-keep their meaning; a DSH campaign is described by a sidecar that references the
-existing campaign instead of changing it.
+Use [bounded native DSH](../dsh/README.md#bounded-native-reconstruction) for
+ordinary offline reconstruction. DSH owns the goal and continuation, Git
+checkpoints recover candidate work, and the independent qualifier publishes
+keyless decisions for immutable revisions. This reference documents the
+remaining governed campaign adapter and its operator consumers.
+[Campaign history](../dsh/PROGRESS.md)
 
 ## Division of authority
 

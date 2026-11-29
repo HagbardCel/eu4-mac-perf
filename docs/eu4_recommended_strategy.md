@@ -39,11 +39,11 @@ regional diagnostics alongside exact attachment comparisons.
 Use protected policy to select evidence, define required observations and
 judge exactness. Stage restricted candidate inputs apart from the original
 reference and independently measure observed output and negative controls.
-Authenticate receipts and verify their artifacts. For receipt reuse, determine
+Verify protected case results and their artifacts. For result reuse, check
 whether the current candidate shares the relevant source closure, recipe,
-environment and reference. Verification of an already-issued historical
-execution receipt does not rebuild a candidate. Verify the aggregate against
-the signed case judgments and protected policy. A verified incomplete decision
+environment and reference. Verify current aggregates against the published case
+results and protected policy. Use pinned public-key verification for historical
+signed receipts. A verified incomplete decision
 remains incomplete. [Qualification operations](agent-tools.md)
 
 Maintain canonical knowledge entries for functions and components. Link each

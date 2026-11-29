@@ -1,32 +1,21 @@
-"""Preflight for the reviewed original-OpenGL selected-draw control.
-
-Each fixture builds a restricted replay-input package, computes the expected
-BGRA image independently in Python, runs the pinned driver plus native executor
-without exposing that expected image, and compares exactly.  Receipt identity is
-checked separately from pixel correctness.
-"""
+"""Native selected-draw tests with restricted inputs and independent expected BGRA."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from automation import gfx_ed25519
+from automation import gfx_gl_control_renderer as driver
 from automation import gfx_gl_replay_input as replay_input
 
 ROOT = Path(__file__).resolve().parents[1]
-DRIVER = ROOT / "automation" / "gfx_gl_control_renderer.py"
 EXECUTOR = ROOT / "renderer/gl/eu4_gfx_draw_control.c"
-SEED = bytes(range(32))
-PUBLIC_KEY = gfx_ed25519.derive_public_key(SEED).hex()
 
 B, G, R, A = 0, 1, 2, 3
 BLUE = bytes([255, 0, 0, 255])
@@ -272,40 +261,23 @@ class DrawControlTests(unittest.TestCase):
     def _run(self, manifest, *, out: Path | None = None) -> tuple[dict, Path | None, int]:
         out = out or (self.root / "out")
         out.mkdir(parents=True, exist_ok=True)
-        request = {
-            "schema": "gfx-gl-control-request/v2",
-            "nonce": "ab" * 16,
-            "input_package": str(self.root / "package"),
-            "input_package_sha256": manifest["package_sha256"],
-            "expected": {
-                "session_id": manifest["identity"]["session_id"],
-                "capture_frame_id": manifest["identity"]["capture_frame_id"],
-                "present_index": manifest["identity"]["present_index"],
-                "event_stream_sha256":
-                    manifest["identity"]["event_stream_sha256"],
-                "checkpoint_event": 15,
-                "checkpoint_resource": "fb:0",
-                "draw_event": 14,
-            },
-            "width": manifest["identity"]["width"],
-            "height": manifest["identity"]["height"],
-        }
-        (out / "request.json").write_text(json.dumps(request, indent=2) + "\n")
-        env = dict(os.environ)
-        env.update({
-            "PYTHONPATH": str(ROOT),
-            "GL_CONTROL_EXECUTABLE": str(self.binary),
-            "GL_CONTROL_SIGNING_KEY": SEED.hex(),
-        })
+        package = self.root / "package"
+        try:
+            verified = replay_input.verify_package(package)
+            self.assertEqual(verified["package_sha256"], manifest["package_sha256"])
+            control = out / "control.ctl"
+            control.write_text("\n".join(driver._ctl_lines(verified["manifest_document"], package)) + "\n")
+        except (driver.RendererError, replay_input.ReplayInputError):
+            return {}, None, 2
+        native_out = out / "native"
+        native_out.mkdir()
         completed = subprocess.run(
-            [sys.executable, str(DRIVER), "--request",
-             str(out / "request.json"), "--out", str(out)],
-            capture_output=True, text=True, check=False, env=env)
-        receipt_path = out / "receipt.json"
-        receipt = (json.loads(receipt_path.read_text())
-                   if receipt_path.is_file() else {})
-        artifact = out / "result.bgra"
-        return receipt, (artifact if artifact.is_file() else None), completed.returncode
+            [str(self.binary), "--control", str(control), "--out", str(native_out)],
+            capture_output=True, text=True, check=False)
+        record = native_out / "execution.json"
+        execution = json.loads(record.read_text()) if record.is_file() else {}
+        artifact = native_out / "result.bgra"
+        return execution, (artifact if artifact.is_file() else None), completed.returncode
 
     def _package(self) -> Package:
         return Package(self.root / "package")
@@ -532,7 +504,7 @@ class DrawControlTests(unittest.TestCase):
         receipt, artifact, code = self._run(manifest)
         self.assertEqual(code, 0, receipt)
         self.assertEqual(artifact.read_bytes(), bytes(expected))
-        # Replace the seed and re-sign the package; the untouched pixels now
+        # Replace the seed and recompute the package digest; the untouched pixels now
         # carry the wrong colour, which is a detectable mismatch.
         package_dir = self.root / "package"
         seed = package_dir / manifest["prestate"]["color"]["path"]
@@ -564,7 +536,7 @@ class DrawControlTests(unittest.TestCase):
         self.assertEqual(receipt["execution"], "unsupported_drawable")
         self.assertIsNone(artifact)
         self.assertTrue(any("sample" in item.lower()
-                            for item in receipt["unsupported"]))
+                            for item in receipt["missing"]))
 
     def _textured(self, *, internal_format, data, unit=0, sampler="tex0",
                   sample_xy="gl_FragCoord.xy / vec2(4.0, 4.0)"):
@@ -737,7 +709,7 @@ class DrawControlTests(unittest.TestCase):
         self.assertEqual(receipt["execution"], "unsupported_drawable")
         self.assertIsNone(artifact)
         self.assertTrue(any("extent" in item
-                            for item in receipt["unsupported"]))
+                            for item in receipt["missing"]))
 
     def test_a_captured_colour_precision_mismatch_is_refused(self):
         drawable = {"samples": 0, "sample_buffers": 0, "depth_bits": 32,
@@ -763,7 +735,7 @@ class DrawControlTests(unittest.TestCase):
         self.assertEqual(code, 0, receipt)
         self.assertEqual(receipt["execution"], "unsupported_drawable")
         self.assertTrue(any("blend" in item
-                            for item in receipt["unsupported"]))
+                            for item in receipt["missing"]))
 
     def test_additive_blending_is_reproduced(self):
         state = _state(blend={"enabled": True, "src_rgb": "0x1",
@@ -923,37 +895,6 @@ class DrawControlTests(unittest.TestCase):
         self.assertEqual(code, 0, receipt)
         self.assertEqual(receipt["execution"], "completed", receipt)
         self.assertEqual(artifact.read_bytes(), RED * 16)
-
-    def test_the_receipt_is_signed_and_bound_to_the_execution(self):
-        manifest = self._solid()
-        receipt, _artifact, code = self._run(manifest)
-        self.assertEqual(code, 0, receipt)
-        signature = receipt["signature"]
-        self.assertEqual(signature["algorithm"], "ed25519")
-        body = dict(receipt)
-        body.pop("signature")
-        self.assertTrue(gfx_ed25519.verify(
-            bytes.fromhex(PUBLIC_KEY), replay_input.canonical_json(body),
-            bytes.fromhex(signature["value"])))
-        self.assertEqual(
-            receipt["renderer"]["sha256"],
-            _sha(DRIVER.read_bytes()))
-        roles = {item["role"]: item["sha256"]
-                 for item in receipt["renderer"]["components"]}
-        self.assertEqual(roles["native-gl-executor"],
-                         _sha(self.binary.read_bytes()))
-        self.assertEqual(receipt["input"]["package_sha256"],
-                         manifest["package_sha256"])
-        for mutated in ("nonce", "input"):
-            forged = json.loads(json.dumps(body))
-            if mutated == "nonce":
-                forged["nonce"] = "0" * 32
-            else:
-                forged["input"]["package_sha256"] = "0" * 64
-            self.assertFalse(gfx_ed25519.verify(
-                bytes.fromhex(PUBLIC_KEY),
-                replay_input.canonical_json(forged),
-                bytes.fromhex(signature["value"])))
 
     def test_a_manifest_path_outside_the_declared_package_is_refused(self):
         manifest = self._solid()

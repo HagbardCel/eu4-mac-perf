@@ -276,6 +276,15 @@ class BaselineIdentityTests(unittest.TestCase):
         self.assertIn(caught.exception.kind,
                       ("replay_incomplete", "case_verification"))
 
+    def test_reported_failure_cannot_be_a_complete_baseline(self):
+        replay = self.case / "replay"
+        path = replay / "replay.json"
+        result = json.loads(path.read_text())
+        result["failures"] = [{"event": 2}]
+        path.write_text(json.dumps(result))
+        with self.assertRaisesRegex(case_baseline.BaselineError, "carries failure records"):
+            case_baseline._replay_evidence(replay)
+
     def test_changed_replay_status_invalidates_the_baseline(self):
         case_baseline.record(self.case, self.baseline)
         result = json.loads((self.case / "replay" / "replay.json").read_text())

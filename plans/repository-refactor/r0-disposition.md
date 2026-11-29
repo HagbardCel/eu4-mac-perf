@@ -127,7 +127,7 @@ The original R0 publication added **1,031 authored lines** against the pin. This
 
 ### R4 retirement and macOS boundary
 
-The first retirement slice is based on `62987738`. The retired headless M7
+This section records the state at R4 merge `804d7499`, from base `62987738`. See the follow-up disposition below for current consumers. The retired headless M7
 pilot launcher, DSH efficiency analyzer and A0 outer handoff controller are
 historical-only. Their source, fixtures and wrapper checks are reproducible at
 that tree. The published M7 observations and R0 measurements retain their
@@ -160,14 +160,10 @@ acceptance.
 
 The R3 revision signer retires with keyless protected publication. Historical
 v1 receipts, their public key and the verifier at `62987738` preserve prior
-qualification. The active R2b consumer is `eu4_capture gl-control-qualify` and
-its direct qualifier CLI. They write an operator-selected result directory
-and recheck the registered authority before granting causal attribution.
-Keep this signer and its tests until the default-drawable workflow migrates to
-protected publication or is retired to Git reproduction. The documented R2b
-key file was also readable under the pinned DSH write fence. No key bytes were
-read. Keep the key offline during autonomous runs and use it only for the
-separate operator procedure.
+qualification. At the R4 merge, R2b still used an operator-selected
+renderer and signed files through `eu4_capture gl-control-qualify`. Reproduce
+that historical workflow at `07453ebc`. Current use is described in the
+follow-up disposition below.
 
 The Git checkpoint owner verifies the intended tree against the worktree,
 uses an expected-old branch update, and can reconcile an interrupted index
@@ -192,6 +188,50 @@ the native child scrubbed that variable. An unconfined same-user child could
 inspect the synthetic parent environment. The fenced shell refused that
 inspection command. The demonstration uses ordinary DSH authentication and
 keeps the R2b signer separate.
+
+### Qualification and legacy cleanup after R4
+
+The base is `804d74996f60c64d0336e45252ee0b603ad8949d`.
+Use the original [R0 physical-line count](r0-audit.md#source-baseline):
+tracked UTF-8 authored blobs by responsibility, LF-delimited with a final
+unterminated line counted, and logical bytes for data, fixtures and evidence.
+The original audit recipe ran against this exact base before edits. Its
+unadjusted responsibility totals were 34,372 orchestration/CI lines,
+157,254 tooling/experiment lines, 20,260 reverse-engineering lines, 5,303
+renderer lines, 125,762 test lines and 48,202 documentation lines.
+The renderer count reflects the original recipe's pre-move path selectors.
+Attribution for cumulative comparisons follows responsibility across moves.
+The role-adjusted base has 217,189 production lines, including 161,734
+enabling and 55,455 scientific production lines, plus 125,762 test and
+48,202 documentation lines. The explicitly enumerated compatibility subset
+has 8,277 lines, included in those totals. Generated, data and evidence blobs
+total 58,588,472 bytes at this base.
+
+| Responsibility | Current disposition and condition |
+| --- | --- |
+| R2b signed default-drawable driver, signer, registry, deploy CLI and attribution | Historical-only. The old operator-selected renderer and caller-addressable result had no maintained scientific caller. Use `07453ebc` for signed reproduction. The restricted input translation, native OpenGL executor and trusted R3 selected-draw qualifier remain active. The BGRA comparison route reports diagnostics only. |
+| DSH pilot package, objective wrappers, conclusion and summary | Historical-only at `804d7499`. The CLI and mandatory test module had no active consumers. Use `gfx_replay_case.verify` for manifests, artifacts and producer binding, `case_baseline` for complete execution, and `gfx_independent_replay.first_divergence` for authoritative same-seal, same-target interval endpoints. Texture bounds require lifecycle bytes bound by the verified evidence manifest. A recorded break invalidates continuity. The Metal replay write counter can advance within one lifetime. `correction_accept` retains before/after artifacts, protected regressions and causal correction. The old serialized conclusion's format, claimed endpoint lookup and summary are historical. |
+| Legacy A0 snapshot, reviewer worktree and generic handoff helpers | Historical-only at `804d7499`. The remaining bridge reviewer invocation and receipt functions now live with `dsh_review`. The governed bridge already snapshots through `candidate_snapshot`; the native qualifier also materializes immutable source there. |
+| L3.2b coordinator and manual snapshot adapter | Historical-only at `b633b9ad`. The coordinator CLI could read state but had no Runner-backed hooks to start a new workflow. The manual adapter served the published v1 candidate and reviewer. Retained v1 and v2 verification is documented in [evidence retention](../../docs/evidence-retention.md#protected-collections-and-recovery-status). Keep the packet checker, checkpoint validator and field evidence policy. |
+| Launch accounting | Reconciliation had no operator or scientific caller. Live `eu4_diff_run --ledger`, `gfx_dual_run`, `live_gfx`, and v2 packet checking still accept budgeted launch or receipt input. Preserve those contracts and host/GPU leases. Reassess claim and pointer retirement at R6/R7 when the last budgeted dual-run and v2 packet lookup are off main or verified at their historical pins. |
+| Governed DSH and OpenCode | Event-20 prefix review, M7 autonomy/event-3, and remaining governed checker and review invocations use the bridge, protected review records and the explicit launchers. Retire with R6 recovery proof and R7 migration of each remaining runbook to native sessions or verified pinned reproduction. Keep the actual scientific checker at its maintained owner. |
+| Correction acceptance | Keep the standalone CLI and existing replay baseline, comparison, and completion helpers. It still owns independent before/after correction and protected regression evidence. Reassess orchestration only after R6 proves equivalent seeded defect repair and protected regressions. |
+
+Checkpoint eligibility still uses Git deltas plus explicit protected paths
+and exclusions for generated output, credentials and raw evidence. Broadening
+to every unignored file would admit locally authored raw streams or secrets
+with new names. The composed DSH profile check verifies the **effective** tool
+and verifier bindings after local overlays, which installed-package preflight
+alone cannot establish. Ordinary shutdown retains the documented manual
+marker release. A crash may leave the marker for operator inspection.
+The public tools remain thin routes through the maintained CLI and qualifier.
+
+The mandatory offline profile's separate per-ID executions verify that named
+methods really execute, including runtime skips. The ordinary gate currently
+records aggregate counts. Those counts cannot replace the per-ID check.
+Removed tests include the signature suite, repeated fake signed-control
+subprocesses, the pilot verifier and coordinator-only fixtures. Broader
+performance work remains with R5.
 
 ### R3 enabling-code removal candidates
 

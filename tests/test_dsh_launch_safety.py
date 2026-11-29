@@ -54,10 +54,9 @@ class LedgerSemanticsTests(unittest.TestCase):
         self.assertEqual(statuses[second], "reserved")
         self.assertEqual(value["used"], 2)
 
-    def test_a_reservation_survives_until_reconciled_and_stays_charged(self) -> None:
+    def test_a_started_launch_stays_charged(self) -> None:
         token = self.claim("a")
         launch_ledger.start(self.ledger, token, pid=4242)
-        launch_ledger.reconcile(self.ledger)
         value = launch_ledger.load_ledger(self.ledger)
         self.assertEqual(value["launches"][0]["status"], "started")
         self.assertEqual(value["used"], 1)

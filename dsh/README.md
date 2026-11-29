@@ -174,9 +174,9 @@ Use native DSH authentication. Sign in through the Web profile or supply
 `OPENCODE_GO_API_KEY` in the launch environment. A dedicated revocable key is
 recommended. Provider permissions and spending settings are operator choices.
 Provisioning leaves stored credentials alone, and DSH scrubs inherited provider
-variables from ordinary children. Keep the R2b signing key offline during
-autonomous work and make it available only for the separate R2b operator
-procedure.
+variables from ordinary children. Independent revision qualification publishes
+keyless results to protected storage. Historical receipt verification uses
+retained public keys and [pinned verifiers](../docs/evidence-retention.md#r2b-opengl-authority).
 
 Override the model without editing tracked config:
 

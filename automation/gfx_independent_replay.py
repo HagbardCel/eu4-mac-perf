@@ -395,14 +395,14 @@ def capture_identity(seal: dict | None, trace: dict,
     return identity
 
 
-def _capture_key(value) -> tuple[str, str, str] | None:
+def _capture_key(value) -> tuple | None:
     if not isinstance(value, dict):
         return None
     parts = (value.get("session_id"), value.get("capture_frame_id"),
              value.get("event_stream_sha256"))
     if any(part is None for part in parts):
         return None
-    return tuple(str(part) for part in parts)
+    return (*map(str, parts), value.get("manifest_sha256"), value.get("reference_sha256"))
 
 
 def _checkpoint_capture_matches(left, right) -> bool:
@@ -415,7 +415,7 @@ def _checkpoint_capture_matches(left, right) -> bool:
     """
     left_key = _capture_key(left)
     right_key = _capture_key(right)
-    if left_key is None and right_key is None:
+    if left is None and right is None:
         return True
     return left_key is not None and left_key == right_key
 
@@ -955,21 +955,21 @@ def fault_evidence(provenance: list[dict], request: dict | None) -> dict | None:
     at zero.  A fired fault can still be pixel-neutral when the affected draw
     is overdrawn.  Neither case may be reported as a qualified campaign.
     """
-    if not request:
-        return None
     shifted = [
         row for row in provenance
         if int(row.get("fault_sampler_shift") or 0) != 0
         or (row.get("fault_missing_engine_unit") is not None
             and int(row.get("fault_missing_engine_unit")) >= 0)
     ]
+    if not request and not shifted:
+        return None
     events = sorted({
         int(row.get("event")) for row in shifted
         if row.get("event") is not None
     })
     return {
         "schema": "gfx-fault-evidence/v1",
-        "requested": dict(request),
+        "requested": dict(request or {}),
         "fired": bool(shifted),
         "shifted_bindings": len(shifted),
         "events": events[:32],
@@ -1094,32 +1094,32 @@ def _dependent_consumers(graph: dict, resource_id: str,
     ]
 
 
-def _suggested_checkpoint(graph: dict, final: dict) -> dict | None:
+def _suggested_checkpoint(graph: dict, final: dict, checkpoints: list[dict],
+                          lower: int | None) -> dict | None:
     """Propose one additional checkpoint when the final image differs alone."""
-    events = list(graph.get("events") or [])
-    if not events:
-        return None
-    last = max(events, key=_event_index)
-    event = _event_index(last)
-    if event < 0:
-        return None
-    resource = str(last.get("target") or "fb:0")
-    return {
-        "event": event,
-        "target": "0" if resource == "fb:0" else resource.split(":", 1)[-1],
-        "resource": resource,
-        "requires_capture": True,
-        "reason": (
-            "checkpoint the last captured event's target; when it is not the "
-            "final framebuffer, a checkpoint at or after the last default-"
-            "framebuffer write is required to separate the final pass"),
-        "final_statistics": final.get("statistics"),
-    }
+    for row in sorted(graph.get("events") or [], key=_event_index, reverse=True):
+        event = _event_index(row)
+        if event <= (lower if lower is not None else -1):
+            break
+        resource = str(row.get("target") or "fb:0")
+        target = resource.split(":", 1)[-1]
+        if any(item.get("event") == event
+               and _checkpoint_matches_resource(item, resource, target)
+               and _checkpoint_capture_matches(item.get("capture"), final.get("capture"))
+               for item in checkpoints):
+            continue
+        return {
+            "event": event, "target": target, "resource": resource,
+            "requires_capture": True,
+            "reason": "Inspect the latest available target observation near the final pass.",
+            "final_statistics": final.get("statistics"),
+        }
+    return None
 
 
 def _copy_source_evidence(checkpoints: list[dict],
                           producer_event: int | None,
-                          source_target: str = "0") -> dict:
+                          source_target: str = "0", capture=None) -> dict:
     """Return independent evidence for a copy source checkpoint.
 
     Destination ``captured_versions`` are not source evidence.  The only
@@ -1134,6 +1134,7 @@ def _copy_source_evidence(checkpoints: list[dict],
         item for item in checkpoints
         if item.get("event") == producer_event
         and str(item.get("target")) == str(source_target)
+        and _checkpoint_capture_matches(item.get("capture"), capture)
     ]
     if not matching:
         return {
@@ -1173,7 +1174,8 @@ def _copy_source_evidence(checkpoints: list[dict],
                 "diagnostic observation"),
             "checkpoint": diagnostic[0],
         }
-    if all(item.get("status") == "match" for item in matching):
+    if all(item.get("status") == "match" and item.get("authoritative") is True
+           for item in matching):
         return {
             "status": "match",
             "reason": "the copy-source checkpoint was independently observed "
@@ -1215,6 +1217,35 @@ def _checkpoint_matches_resource(item: dict, resource, target) -> bool:
     if item_resource is not None and resource is not None:
         return str(item_resource) == str(resource)
     return str(item.get("target") or "") == str(target or "")
+
+
+def _texture_lifetime_changes(graph: dict, resource: str) -> list[int] | None:
+    history = graph.get("history") or {}
+    if history.get("status") != "verified" or history.get("lifecycle_bound") is not True:
+        return None
+    name = resource.split(":", 1)[1]
+    return [event for kind in ("delete_events", "mutation_events", "replacement_events")
+            for event in (history.get(kind) or {}).get(name, [])]
+
+
+def _same_checkpoint_lifetime(graph: dict, lower: dict, upper: dict) -> bool:
+    """Require a shared observed lifetime while allowing ordinary draws."""
+    resource = upper.get("resource")
+    target = upper.get("target")
+    if (lower.get("authoritative") is not True or upper.get("authoritative") is not True
+            or lower.get("target") != target
+            or not _checkpoint_matches_resource(lower, resource, target)):
+        return False
+    if resource == "fb:0" or (resource is None and str(target) == "0"):
+        return True
+    if not str(resource).startswith("tex:"):
+        return False
+    # The replay generation counts ordinary writes. Only verified history can
+    # identify a deletion or CPU texture mutation that may replace storage.
+    # Replay applies lifecycle changes before readbacks at the same event.
+    changes = _texture_lifetime_changes(graph, resource)
+    start, end = int(lower["event"]), int(upper["event"])
+    return changes is not None and not any(start < event <= end for event in changes)
 
 
 def first_divergence(graph: dict, checkpoints: list[dict],
@@ -1319,7 +1350,6 @@ def first_divergence(graph: dict, checkpoints: list[dict],
         producer_context = _event_context(
             graph, producer.get("event") if producer else event)
         divergent_resource = first.get("resource")
-        divergent_target = first.get("target")
         divergent_capture = first.get("capture")
         matching: list[int] = []
         foreign_capture: list[int] = []
@@ -1327,8 +1357,7 @@ def first_divergence(graph: dict, checkpoints: list[dict],
             if (item.get("status") != "match"
                     or item.get("event") is None
                     or int(item["event"]) >= int(event or 0)
-                    or not _checkpoint_matches_resource(
-                        item, divergent_resource, divergent_target)):
+                    or not _same_checkpoint_lifetime(graph, item, first)):
                 continue
             if _checkpoint_capture_matches(item.get("capture"),
                                            divergent_capture):
@@ -1370,7 +1399,7 @@ def first_divergence(graph: dict, checkpoints: list[dict],
             event if event_is_transfer
             else producer_event if producer is not None else event)
         source_evidence = _copy_source_evidence(
-            checkpoints, source_lookup_event, source_target)
+            checkpoints, source_lookup_event, source_target, divergent_capture)
         if event_is_transfer and str(first.get("target")) == "0":
             # This checkpoint is itself the copy source.  It is independent
             # source evidence, not a destination-version proxy.
@@ -1388,14 +1417,14 @@ def first_divergence(graph: dict, checkpoints: list[dict],
         # destination divergence must not treat a post-transfer source match
         # as evidence about the destination version.
         source_bound = event if event_is_transfer else producer_event
+        source_observation = source_evidence.get("checkpoint") or {}
         source_matching = []
         source_foreign: list[int] = []
         for item in checkpoints:
             if (item.get("status") != "match"
                     or item.get("event") is None
                     or int(item["event"]) >= int(source_bound or event or 0)
-                    or not (str(item.get("resource")) == source_resource
-                            or str(item.get("target")) == source_target)):
+                    or not _same_checkpoint_lifetime(graph, item, source_observation)):
                 continue
             if _checkpoint_capture_matches(item.get("capture"),
                                            divergent_capture):
@@ -1575,6 +1604,28 @@ def first_divergence(graph: dict, checkpoints: list[dict],
                 }
         interval_start = (source_previous
                           if copy_case and event_is_transfer else previous)
+        if (interval_start is None and next_checkpoint is None and recommended_action is None
+                and str(divergent_resource).startswith("tex:")):
+            next_checkpoint = {
+                "target": first.get("target"), "resource": divergent_resource,
+                "requires_capture": True, "interval": [0, int(event)],
+                "lower_bound": "unbounded",
+                "reason": "Inspect an earlier observation of the same texture.",
+            }
+        if next_checkpoint and next_checkpoint.get("interval"):
+            resource = next_checkpoint["resource"]
+            start, stop = next_checkpoint["interval"]
+            if next_checkpoint["lower_bound"] == "unbounded" and resource.startswith("tex:"):
+                changes = _texture_lifetime_changes(graph, resource) or []
+                start = max((change for change in changes if start <= change < stop), default=start)
+            observed = {int(item["event"]) for item in checkpoints
+                        if item.get("event") is not None
+                        and _checkpoint_matches_resource(item, resource, next_checkpoint["target"])
+                        and _checkpoint_capture_matches(item.get("capture"), divergent_capture)}
+            suggested = min((index for index in range(start, stop) if index not in observed),
+                            key=lambda index: abs(index - (start + stop) // 2), default=None)
+            next_checkpoint = None if suggested is None else {
+                **next_checkpoint, "event": suggested, "interval": [start, stop]}
         if (copy_case and source_evidence is not None
                 and source_evidence.get("status") == "unobserved"
                 and not (event_is_transfer
@@ -1661,8 +1712,8 @@ def first_divergence(graph: dict, checkpoints: list[dict],
                                        if interval_start is not None else 0),
                 "note": (
                     "the first confirmed divergent checkpoint; the lower "
-                    "bound is the last matching checkpoint for the same "
-                    "resource when one exists, otherwise it is unbounded. "
+                    "bound requires a matching checkpoint for the same "
+                    "resource lifetime, otherwise it is unbounded. "
                     "Event 0 is only an operational search start, not "
                     "observed matching evidence"),
             },
@@ -1714,10 +1765,13 @@ def first_divergence(graph: dict, checkpoints: list[dict],
         final_matching = [
             int(item["event"]) for item in checkpoints
             if item.get("status") == "match"
+            and item.get("authoritative") is True
             and item.get("event") is not None
             and _checkpoint_matches_resource(item, "fb:0", "0")
+            and _checkpoint_capture_matches(item.get("capture"), final.get("capture"))
         ]
         final_previous = max(final_matching) if final_matching else None
+        suggested = _suggested_checkpoint(graph, final, checkpoints, final_previous)
         return {
             "schema": "gfx-first-divergence/v1",
             "frame_id": frame_id,
@@ -1731,9 +1785,9 @@ def first_divergence(graph: dict, checkpoints: list[dict],
                 (final.get("statistics") or {}).get("differing_bounds")),
             "semantic": first_semantic,
             "intermediate": None,
-            "suggested_checkpoint": _suggested_checkpoint(graph, final),
+            "suggested_checkpoint": suggested,
             "recommended_checkpoint": _normalise_checkpoint(
-                _suggested_checkpoint(graph, final), "suggested_checkpoint"),
+                suggested, "suggested_checkpoint"),
             "unresolved_interval": {
                 "start_event": final_previous,
                 "end_event": last_event if last_event >= 0 else event_count,
@@ -2625,10 +2679,7 @@ def classify_diagnosis(*, capture_validity: str, identity: str,
         "classification": classification,
         "qualified": qualified_match,
         "diagnostic_qualified": classification in (
-            "qualified_match", "qualified_difference")
-        or (classification == "fault_experiment"
-            and base_classification in ("qualified_match",
-                                        "qualified_difference")),
+            "qualified_match", "qualified_difference"),
         "renderer_equivalence": qualified_match,
         "claim": {
             "qualified_match": "complete evidence, no observed difference",
@@ -2894,60 +2945,83 @@ def analyse_frame(frame_dir: Path | str, metal_result_dir: Path | str,
             "the replay did not publish the checkpoint request that produced "
             "its results; qualification fails closed")
     audit = binding_audit(replay)
-    fault_record = fault_evidence(
-        replay.get("_provenance_samples") or [], faults)
+    receipt = _optional_json(metal_dir / "producer-receipt.json") or {}
+    recipe = receipt.get("recipe") or {}
+    if isinstance(recipe, dict):
+        recorded_faults = recipe.get("faults") or {}
+        consumed_env = recipe.get("consumed_env") or {}
+        if isinstance(recorded_faults, dict) and isinstance(consumed_env, dict):
+            faults = recorded_faults | (faults or {})
+            if _replay_enabled(consumed_env.get("EU4_FRAME_REPLAY_DISABLE_RT_FLIP")):
+                faults["disable_render_target_vflip"] = True
+        else:
+            receipt_error = receipt_error or "invalid producer fault metadata"
+    else:
+        receipt_error = receipt_error or "invalid producer recipe"
+    fault_record = fault_evidence(replay.get("_provenance_samples") or [], faults)
     states = state_coverage(frame_dir, trace=trace, evidence=state_evidence)
     final = final_comparison_report(frame_dir, metal_dir, policy)
+    # A final comparison can supply a causal endpoint only when the replay
+    # identity was verified against the capture used for reconciliation.
+    shadow_metal = (shadow or {}).get("metal")
+    bound_readback = shadow_metal.get("metal_frame_sha256") if isinstance(shadow_metal, dict) else None
+    digest_matches = bool(bound_readback) and bound_readback == final.get("candidate_sha256")
+    final["capture"] = capture if identity.get("status") == "verified" and digest_matches else {}
+    readback_mismatch = bound_readback and final.get("candidate_sha256") and not digest_matches
+    readback_unbound = identity.get("status") == "verified" and not bound_readback
+    if readback_mismatch:
+        identity = {**identity, "status": "mismatch",
+                    "problems": [*identity.get("problems", []), "shadow report readback digest differs"]}
+    elif readback_unbound:
+        identity = {**identity, "status": "incomplete",
+                    "problems": [*identity.get("problems", []), "shadow report lacks a readback digest"]}
     frame_info = trace.get("frame") or {}
     frame_id = (seal or {}).get("capture_frame_id")
     present_index = (seal or {}).get("present_index",
                                      trace.get("present_index"))
     scene_index = (seal or {}).get("scene_index", trace.get("scene_index"))
-    divergence = first_divergence(
-        graph, checkpoints, final, binding_audit=audit,
-        fault=faults or None, checkpoint_validation=validation,
-        frame_id=frame_id, state_coverage_report=states,
-        event_count=trace_events)
-    divergence["present_index"] = present_index
-    divergence["scene_index"] = scene_index
     encoded = replay.get("encoded")
     failed = replay.get("failed")
     command_status = replay.get("command_status")
     readback = bool(replay.get("readback"))
-    execution_ok = (
-        host_returncode in (None, 0)
-        and replay.get("status") == "ok"
-        and isinstance(encoded, int) and isinstance(replay.get("events"), int)
-        and encoded == replay.get("events")
-        and failed == 0
-        and command_status == 4
-        and readback
-        and not replay.get("timed_out")
-    )
+    partial = replay.get("partial") is True
+    execution_problems = _completion_problems(replay, allow_partial=True)
+    if host_returncode not in (None, 0):
+        execution_problems.append(f"replay host exited {host_returncode}")
     execution = {
-        "status": "ok" if execution_ok else "failed",
+        "status": "failed" if execution_problems else "ok",
+        "problems": execution_problems,
         "events": replay.get("events"),
         "encoded": encoded,
         "failed": failed,
         "command_status": command_status,
         "readback_ok": readback,
-        "partial": bool(replay.get("partial")),
+        "partial": partial,
         "timed_out": bool(replay.get("timed_out")),
         "stage": replay.get("stage"),
         "error": replay.get("error"),
         "failure": replay.get("failure"),
         "failures": replay.get("failures"),
     }
-    if replay.get("partial"):
-        operation_coverage = "partial"
-    elif not execution_ok:
-        operation_coverage = "invalid"
-    elif (isinstance(replay.get("events"), int)
-          and encoded == replay.get("events")
-          and failed == 0):
-        operation_coverage = "complete"
+    operation_coverage = ("invalid" if execution_problems else
+                          "partial" if partial else "complete")
+    if execution_problems or partial or fault_record or readback_mismatch or readback_unbound or receipt_error:
+        divergence = {
+            "schema": "gfx-first-divergence/v1",
+            "frame_id": frame_id,
+            "kind": "diagnostic_execution",
+            "event": None,
+            "confidence": "inconclusive",
+            "root_cause": "not_established",
+            "reason": "A clean full-frame replay is required for causal localization.",
+        }
     else:
-        operation_coverage = "partial"
+        divergence = first_divergence(
+            graph, checkpoints, final, binding_audit=audit,
+            checkpoint_validation=validation, frame_id=frame_id,
+            state_coverage_report=states, event_count=trace_events)
+    divergence["present_index"] = present_index
+    divergence["scene_index"] = scene_index
 
     graph_status = graph.get("status")
     if graph_status == "invalid":
@@ -2975,7 +3049,7 @@ def analyse_frame(frame_dir: Path | str, metal_result_dir: Path | str,
         pixels=pixels,
         divergence=str(divergence.get("kind")),
         checkpoint_validation=validation,
-        fault_experiment=bool(faults),
+        fault_experiment=bool(fault_record),
         fault_status=(
             "fired" if fault_record and fault_record.get("fired")
             else "not_fired" if fault_record else None),
@@ -3420,6 +3494,11 @@ def full_frame_completion_problems(replay: dict) -> list[str]:
     no failures, a completed Metal command buffer, a real readback and no
     partial/timeout mode.  Missing metadata is a problem, not an implicit pass.
     """
+    return _completion_problems(replay)
+
+
+def _completion_problems(replay: dict, *, allow_partial: bool = False) -> list[str]:
+    partial = allow_partial and replay.get("partial") is True
     problems: list[str] = []
     if replay.get("status") != "ok":
         problems.append(f"status is {replay.get('status')!r}")
@@ -3427,17 +3506,19 @@ def full_frame_completion_problems(replay: dict) -> list[str]:
         problems.append(f"stage is {replay.get('stage')!r}")
     if replay.get("readback") is not True:
         problems.append("readback is not true")
-    if replay.get("partial") is not False:
+    if not partial and replay.get("partial") is not False:
         problems.append("partial is not false")
     if replay.get("timed_out") is not False:
         problems.append("timed_out is not false")
     if replay.get("failed") != 0:
         problems.append(f"failed is {replay.get('failed')!r}")
+    if replay.get("failure") or replay.get("failures") or replay.get("error"):
+        problems.append("replay carries failure records")
     events = replay.get("events")
     encoded = replay.get("encoded")
     if type(events) is not int or type(encoded) is not int:
         problems.append("encoded/events are not integers")
-    elif encoded != events:
+    elif not 0 <= encoded <= events or (not partial and encoded != events):
         problems.append(f"encoded {encoded} != events {events}")
     if replay.get("command_status") != 4:
         problems.append(f"command_status is {replay.get('command_status')!r}")

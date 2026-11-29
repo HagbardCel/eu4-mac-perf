@@ -263,7 +263,7 @@ regressions in `tests.test_dsh_pilot`.
 - [machine-readable evidence](p2-evidence.json)
 - [P0 checkpoint and bisection](p0-checkpoint-bisection.md)
 - [P1 autonomous pilot](p1-autonomous-pilot.md)
-- [P2 bounded objective](../../dsh/pilots/m7-p2/objective.md)
+- [P2 bounded objective](https://github.com/HagbardCel/eu4-mac-perf/blob/804d74996f60c64d0336e45252ee0b603ad8949d/dsh/pilots/m7-p2/objective.md)
 - Preserved P1 session export:
   `~/.local/share/eu4-dsh/sessions/--Users-fabian-Projects-MiniProjects-eu4-mac-perf-wt_p1--/session-fd42d127-1706-47d6-acb1-d40bfaa3e91b`
   (gitignored).

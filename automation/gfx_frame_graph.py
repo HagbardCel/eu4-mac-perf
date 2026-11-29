@@ -348,7 +348,8 @@ def _optional_document(path: Path) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def load_frame_history(frame_dir: Path | str, trace: dict) -> dict:
+def load_frame_history(frame_dir: Path | str, trace: dict, *,
+                       trusted_evidence: dict | None = None) -> dict:
     """Load and verify one continuous frame's ``frame-sequence.json`` record.
 
     A declared carried set is not evidence by itself.  The record must belong
@@ -375,8 +376,12 @@ def load_frame_history(frame_dir: Path | str, trace: dict) -> dict:
             "pid": None,
             "capture_frame_id": None,
         }
-    document = _optional_document(path)
-    if document is None:
+    try:
+        raw = path.read_bytes()
+        document = json.loads(raw)
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        document = None
+    if not isinstance(document, dict):
         return {
             "schema": HISTORY_SCHEMA,
             "status": "invalid",
@@ -443,7 +448,12 @@ def load_frame_history(frame_dir: Path | str, trace: dict) -> dict:
                     "carried_renderer_outputs")
     delete_events: dict[str, list[int]] = {}
     mutation_events: dict[str, list[int]] = {}
+    replacement_events: dict[str, list[int]] = {}
     lifecycle = document.get("lifecycle")
+    lifecycle_bound = isinstance(lifecycle, list) and any(
+        member["path"] == path.name
+        and member["sha256"] == hashlib.sha256(raw).hexdigest()
+        for member in (trusted_evidence or {}).get("files", []))
     if lifecycle is not None and not isinstance(lifecycle, list):
         problems.append("frame sequence lifecycle is not an array")
         lifecycle = []
@@ -461,17 +471,14 @@ def load_frame_history(frame_dir: Path | str, trace: dict) -> dict:
             problems.append("lifecycle entry has no integer event index")
             continue
         entry_names = item.get("names")
-        if not isinstance(entry_names, list):
+        if (not isinstance(entry_names, list)
+                or not all(isinstance(name, str) and name for name in entry_names)):
             problems.append("lifecycle entry names are invalid")
             continue
-        if kind == "delete":
-            for name in entry_names:
-                if isinstance(name, str) and name:
-                    delete_events.setdefault(name, []).append(event)
-        elif kind == "mutation":
-            for name in entry_names:
-                if isinstance(name, str) and name:
-                    mutation_events.setdefault(name, []).append(event)
+        changes = {"delete": delete_events, "mutation": mutation_events}.get(
+            kind, replacement_events)
+        for name in entry_names:
+            changes.setdefault(name, []).append(event)
 
     previous = document.get("previous")
     previous_info = None
@@ -557,6 +564,8 @@ def load_frame_history(frame_dir: Path | str, trace: dict) -> dict:
         "carried_renderer_outputs": carried,
         "delete_events": delete_events,
         "mutation_events": mutation_events,
+        "replacement_events": replacement_events,
+        "lifecycle_bound": lifecycle_bound,
         "session_id": document.get("session_id"),
         "pid": document.get("pid"),
         "capture_frame_id": document.get("capture_frame_id"),
@@ -719,7 +728,7 @@ def build(frame_dir: Path | str, trace: dict | None = None, *,
         }
     events = trace.get("_events") or []
     manifest = trace
-    history = load_frame_history(frame_dir, trace)
+    history = load_frame_history(frame_dir, trace, trusted_evidence=trusted_evidence)
     logical = [
         int((manifest.get("frame") or {}).get("width") or 0),
         int((manifest.get("frame") or {}).get("height") or 0),
@@ -1229,7 +1238,10 @@ def build(frame_dir: Path | str, trace: dict | None = None, *,
             "carried_renderer_outputs": history.get(
                 "carried_renderer_outputs") or [],
             "reasons": history.get("reasons") or [],
+            "delete_events": history.get("delete_events") or {},
             "mutation_events": history.get("mutation_events") or {},
+            "replacement_events": history.get("replacement_events") or {},
+            "lifecycle_bound": history.get("lifecycle_bound", False),
         },
         "carried_resources": sorted(
             key for key, value in resources.items()

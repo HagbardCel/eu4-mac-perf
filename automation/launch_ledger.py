@@ -3,8 +3,7 @@
 The ledger is an authorization and accounting control, not a sandbox: an
 unrestricted local shell can still launch the game outside it. Every receipt
 counts from ``reserved`` onward. There is no automatic refund; a reservation
-whose process may have started is reconciled to ``abandoned``/``failed`` and
-remains charged. The per-campaign ``live-launch.json`` is a compatibility
+remains charged if its operator run stops before recording an outcome. The per-campaign ``live-launch.json`` is a compatibility
 mirror, never a second authority.
 """
 
@@ -449,28 +448,6 @@ def finish(path: Path, token: str, *, pid: int | None, status: str) -> bool:
     if status not in STATUSES:
         raise LedgerError("malformed", f"invalid terminal status: {status!r}")
     return _update(path, token, status=status, pid=pid)
-
-
-def reconcile(path: Path) -> int:
-    """Mark stale reservations abandoned; they remain charged."""
-    path = Path(path)
-    if not path.is_file():
-        return 0
-    handle = _locked(path)
-    try:
-        value = load_ledger(path)
-        changed = 0
-        for receipt in value["launches"]:
-            if receipt.get("status") == "reserved" and receipt.get("pid") is None:
-                receipt["status"] = "abandoned"
-                receipt["updated_at"] = _now()
-                changed += 1
-        if changed:
-            _atomic(path, value)
-        return changed
-    finally:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        handle.close()
 
 
 def campaign_receipts(

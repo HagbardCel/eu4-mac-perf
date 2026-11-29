@@ -56,7 +56,6 @@ MANDATORY_OFFLINE_TEST_IDS = (
 MANDATORY_OFFLINE_MODULES = (
     "tests.test_agent_tools",
     "tests.test_case_baseline",
-    "tests.test_dsh_pilot",
     "tests.test_failure_taxonomy",
     "tests.test_gfx_frame_graph",
     "tests.test_gfx_replay_case",

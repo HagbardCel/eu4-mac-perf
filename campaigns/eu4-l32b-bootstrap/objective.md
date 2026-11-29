@@ -1,5 +1,7 @@
 # L3.2b infrastructure bootstrap
 
+Historical campaign. Reproduce its original workflow from [`b633b9ad`](https://github.com/HagbardCel/eu4-mac-perf/tree/b633b9ad).
+
 You are building the thin trusted infrastructure that lets the completion loop
 advance from a provisional evidence checkpoint without treating it as a
 successful reconstruction.
