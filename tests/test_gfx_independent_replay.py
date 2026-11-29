@@ -458,7 +458,8 @@ class TrustedReferenceTests(unittest.TestCase):
         for outcome in (core, cli_result["diagnostic_outcome"]):
             self.assertEqual({key: outcome[key] for key in expected}, expected)
         result = json.loads(tool.getvalue())
-        self.assertEqual(result["outcome"], {"verdict": "different", "evidence": "valid"})
+        self.assertEqual(result["outcome"], {"verdict": "different", "diagnostic": "complete",
+                                             "evidence": "valid"})
         self.assertTrue(Path(result["result"]["report"]).is_file())
 
 class R32FComparisonTests(unittest.TestCase):

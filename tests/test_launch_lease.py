@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "benchmark"))
 
-from automation import launch_ledger, launch_lease  # noqa: E402
+from automation import campaign_guard, launch_ledger, launch_lease, state  # noqa: E402
 import eu4_benchmark  # noqa: E402
 import eu4_metal_boot  # noqa: E402
 
@@ -115,6 +115,30 @@ class ProcessLeaseTests(unittest.TestCase):
         time.sleep(0.2)
         second = env.acquire()
         second.release()
+
+    def test_native_and_live_exclude_each_other_across_child_handoff(self) -> None:
+        env = LeaseEnvironment(self)
+        marker = env.root / "native-window.json"
+        lock = marker.with_suffix(".lock")
+        with patch.object(campaign_guard, "marker_path", return_value=marker):
+            # Native startup holds the lock before publishing a marker.
+            with state.campaign_lock(lock):
+                with self.assertRaisesRegex(campaign_guard.CampaignRefusal, "offline window"):
+                    env.acquire()
+            with env.acquire() as lease:
+                child = subprocess.Popen(
+                    [sys.executable, "-c", "import time; time.sleep(30)"],
+                    pass_fds=lease.child_fds(),
+                )
+            try:
+                with self.assertRaisesRegex(RuntimeError, "campaign lock held"):
+                    with state.campaign_lock(lock):
+                        self.fail("native window admitted while live child held its lease")
+            finally:
+                child.terminate()
+                child.wait(timeout=10)
+            with state.campaign_lock(lock):
+                pass
 
     def test_release_after_timeout_and_error(self) -> None:
         env = LeaseEnvironment(self)

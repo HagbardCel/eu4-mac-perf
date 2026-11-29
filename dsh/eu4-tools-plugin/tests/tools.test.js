@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -86,4 +86,34 @@ test('qualifier binds the workspace at invocation and rejects other sessions', a
   assert.equal(result.status, 'refused')
   assert.match(result.reason, /full candidate commit/)
   assert.equal(spawned[0].argv.at(-1), infra)
+})
+
+
+test('native diagnostics preserve the compact scientific outcome from Python', async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'eu4-native-diagnosis-')))
+  try {
+    const { mounted, exec } = mount(workspace)
+    const tool = mounted.get('eu4_diff_inspect')
+    const locator = join(workspace, 'diagnostic-report.json')
+    const first = { event: 17, resource: 'tex:433', kind: 'intermediate', confidence: 'high' }
+    for (const [classification, diagnostic] of [
+      ['qualified_difference', 'complete'],
+      ['difference_with_partial_state_coverage', 'partial'],
+    ]) {
+      writeFileSync(locator, JSON.stringify({
+        classification, first_divergence: { ...first, detail: 'é'.repeat(9000) },
+      }))
+      const native = await tool.execute({ run: workspace }, exec)
+      const direct = JSON.parse(execFileSync(python, ['-m', 'automation.agent_tools',
+        'eu4_diff_inspect', '--run', workspace], { cwd: infra, encoding: 'utf8' }))
+      assert.deepEqual(native, direct)
+      assert.deepEqual(native.outcome, { verdict: 'different', diagnostic, evidence: 'valid' })
+      assert.deepEqual(native.result.first_divergence, first)
+      assert.equal(native.result.report, locator)
+      assert.equal(native.result.details_omitted, true)
+      assert(Buffer.byteLength(JSON.stringify(native)) < 8192)
+    }
+  } finally {
+    rmSync(workspace, { recursive: true, force: true })
+  }
 })

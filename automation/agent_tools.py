@@ -26,7 +26,7 @@ COMPACT_OUTPUT_CAP = 8192
 
 
 def _envelope(tool: str, status: str, result=None, *, reason: str = "",
-              verdict: str | None = None,
+              verdict: str | None = None, diagnostic: str | None = None,
               evidence: str | None = None, qualified: bool | None = None) -> dict:
     value = {"schema": SCHEMA, "tool": tool, "status": status,
              "ok": status in ("ok", "pass", "complete", "completed", "partial", "match", "stopped"),
@@ -34,7 +34,8 @@ def _envelope(tool: str, status: str, result=None, *, reason: str = "",
     if reason:
         value["reason"] = str(reason)[:768]
     outcome = {key: item for key, item in (
-        ("verdict", verdict), ("evidence", evidence), ("qualified", qualified),
+        ("verdict", verdict), ("diagnostic", diagnostic),
+        ("evidence", evidence), ("qualified", qualified),
     ) if item is not None}
     if outcome:
         value["outcome"] = outcome
@@ -55,14 +56,53 @@ def _save_report(value: dict, name: str, *, encoded: str | None = None) -> Path:
     return path
 
 
+def _scalars(row, keys) -> dict:
+    if not isinstance(row, dict):
+        return {}
+    return {key: item[:160] if isinstance(item, str) else item
+            for key in keys if type(item := row.get(key)) in (str, int, float)}
+
+
 def _summary(value: dict, essentials: dict, *, save: bool = False) -> dict:
     """Omit display details without changing the scientific result."""
     encoded = _emit_text(value)
     if len(encoded.encode()) <= COMPACT_OUTPUT_CAP:
         return value
+    result = value["result"]
+    findings = _scalars(result, ("classification", "health", "stop_reason",
+                                 "first_pixel_divergent_frame", "first_checkpoint_divergent_frame"))
+    for key, fields in (
+        ("first_divergence", ("event", "frame", "resource", "target", "kind", "confidence")),
+        ("first_difference", ("event", "frame", "resource", "target", "kind", "confidence", "classification")),
+        ("first_discrepancy", ("reference_frame", "candidate_frame")),
+        ("divergence", ("event", "frame", "resource", "target", "kind", "confidence", "status")),
+        ("terminal_failure", ("frame", "event", "kind", "detail")),
+    ):
+        if finding := _scalars(result.get(key), fields):
+            findings[key] = finding
+    missing = result.get("missing_evidence")
+    if isinstance(missing, list) and missing:
+        first = missing[0]
+        if isinstance(first, dict):
+            first = first.get("reason")
+        if isinstance(first, str):
+            findings["limitation"] = first[:160]
     if save:
-        essentials = {**essentials, "report": str(_save_report(value, "public-result.json", encoded=encoded))}
-    return {**value, "result": {**essentials, "details_omitted": True}}
+        report = value
+        saved_text = encoded
+        if result.get("temporal_report"):
+            report = {**value, "result": {key: item for key, item in result.items()
+                                         if key != "temporal"}}
+            saved_text = None
+        essentials = {**essentials, "report": str(_save_report(
+            report, "public-result.json", encoded=saved_text))}
+    compact = {**value, "result": {**essentials, **findings, "details_omitted": True}}
+    if len(_emit_text(compact).encode()) > COMPACT_OUTPUT_CAP:
+        # Keep the authoritative report path even when optional locators are verbose.
+        report = {key: essentials[key] for key in ("report", "receipt", "revision", "mode", "qualified")
+                  if key in essentials}
+        compact["result"] = {**report, **findings, "details_omitted": True}
+    return compact
 
 
 def _read_json(path: Path) -> dict:
@@ -894,7 +934,8 @@ def _diagnosis_result(report: dict, path: Path, *, full: bool,
     outcome = gfx_independent_replay.classification_outcome(report)
     reproduction = report.get("reproduction") or {}
     if reproduction.get("status") == "incomplete":
-        outcome = {"status": "incomplete", "verdict": None, "evidence": "unverified"}
+        outcome = {"status": "incomplete", "diagnostic": "incomplete",
+                   "verdict": None, "evidence": "unverified"}
     result = {"report": str(path), "classification": diagnosis.get("classification")}
     if case is not None:
         result.update(case=str(case), case_id=(report.get("case_verification") or {}).get("case_id"))
@@ -906,12 +947,10 @@ def _diagnosis_result(report: dict, path: Path, *, full: bool,
               or "; ".join((diagnosis.get("evaluation") or {}).get("reasons") or []))
     value = _envelope(tool, outcome["status"],
                       {**report, **result} if full else summary,
-                      reason=reason, verdict=outcome["verdict"], evidence=outcome["evidence"])
+                      reason=reason, verdict=outcome["verdict"], evidence=outcome["evidence"],
+                      diagnostic=outcome["diagnostic"])
     if full:
         return value
-    first = diagnosis.get("first_divergence") or {}
-    if first:
-        result["first_divergence"] = {key: first[key] for key in ("kind", "event", "resource") if key in first}
     return _summary(value, result)
 
 
@@ -1093,7 +1132,7 @@ def eu4_replay(args: argparse.Namespace) -> dict:
                 {"frames": [str(item) for item in frame_dirs]},
                  evidence="invalid",
                 reason=f"M7 sequence execution did not complete: {exc}")
-        status, _, verdict, evidence, _, details = m7_continuous.sequence_outcome(report)
+        status, diagnostic, verdict, evidence, _, details = m7_continuous.sequence_outcome(report)
         result = {
             "report": str(Path(args.replay_out) / "campaign-report.json"),
             "stop_reason": report.get("stop_reason"),
@@ -1106,7 +1145,7 @@ def eu4_replay(args: argparse.Namespace) -> dict:
         if args.full:
             result.update(report)
         value = _envelope("eu4_replay", status, result, verdict=verdict, evidence=evidence,
-                          reason=report.get("error") or report.get("stop_reason") or "")
+                          diagnostic=diagnostic, reason=report.get("error") or report.get("stop_reason") or "")
         return value if args.full else _summary(value, {"report": result["report"]})
     if args.replay_op == "case":
         if not args.case:
@@ -1243,7 +1282,8 @@ def _event_case_inspect(args: argparse.Namespace, path: Path) -> dict:
         qualified=False)
     if args.full:
         return envelope
-    essentials = {"case": str(path), "event": args.event, "artifacts": value.get("artifacts")}
+    essentials = {"case": str(path), "event": args.event,
+                  **_scalars(value.get("event"), ("target", "kind"))}
     return _summary(envelope, essentials, save=True)
 
 
@@ -1631,8 +1671,10 @@ def invoke(tool: str, arguments: dict, *, workspace: str | None = None) -> dict:
     if tool in {"eu4_capture", "eu4_diff_inspect", "eu4_replay", "eu4_case_inspect", "eu4_session"}:
         result = value["result"]
         locators = {key: result[key] for key in ("case", "case_id", "run_dir", "report",
-                                                 "temporal_report", "next_offset") if key in result}
-        return _summary(value, locators, save="report" not in locators)
+                                                 "temporal_report", "next_offset") if isinstance(result.get(key), (str, int))}
+        # Session inspection recomputes findings from the recorded result.
+        save = "report" not in locators or (tool == "eu4_diff_inspect" and "health" in result)
+        return _summary(value, locators, save=save)
     return value
 
 

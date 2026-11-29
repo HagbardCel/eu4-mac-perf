@@ -473,8 +473,8 @@ class DiagnosisContractTests(unittest.TestCase):
             "this is a reconciled request/response checkpoint whose captured "
             "reference digest and Metal output were verified; it is the "
             "earliest such checkpoint before the final framebuffer")
-        self.assertIsNotNone(divergence["gl_sha256"])
-        self.assertIsNotNone(divergence["metal_sha256"])
+        self.assertEqual(divergence["gl_sha256"], sha(self.fixture.rt_payload))
+        self.assertEqual(divergence["metal_sha256"], sha(bytes([9]) * (WIDTH * HEIGHT * 4)))
         self.assertEqual(divergence["root_cause"], "not_established")
         interval = divergence["unresolved_interval"]
         self.assertEqual(interval["end_event"], 4)
@@ -1647,6 +1647,7 @@ class FirstDivergenceSourceEvidenceTests(unittest.TestCase):
         checkpoints = [{
             "event": 284, "target": "0", "resource": "fb:0",
             "status": "divergent", "authoritative": True,
+            "reference_sha256": "a" * 64, "metal_sha256": "b" * 64,
             "statistics": {"mismatched_pixels": 10},
         }]
         value = gfx_independent_replay.first_divergence(
@@ -1655,6 +1656,9 @@ class FirstDivergenceSourceEvidenceTests(unittest.TestCase):
             checkpoint_validation={"status": "ok"})
         self.assertEqual(value["event"], 284)
         self.assertEqual(value["copy_source_evidence"]["status"], "divergent")
+        source = value["copy_source_evidence"]["checkpoint"]
+        self.assertEqual((source["resource"], source["reference_sha256"], source["metal_sha256"]),
+                         ("fb:0", "a" * 64, "b" * 64))
         self.assertTrue(value["recommended_checkpoint"]["requires_capture"])
         self.assertEqual(value["recommended_checkpoint"]["event"], 142)
         self.assertIn("copy source already differs",
@@ -1828,6 +1832,7 @@ class FirstDivergenceSourceEvidenceTests(unittest.TestCase):
             {"status": "divergent", "statistics": {}},
             checkpoint_validation={"status": "ok"})
         self.assertEqual(value["copy_source_evidence"]["status"], "unobserved")
+        self.assertIsNone(value["copy_source_evidence"].get("checkpoint"))
         self.assertEqual(value["next_checkpoint"]["event"], 284)
         self.assertEqual(value["next_checkpoint"]["target"], "0")
         self.assertTrue(value["next_checkpoint"]["requires_capture"])

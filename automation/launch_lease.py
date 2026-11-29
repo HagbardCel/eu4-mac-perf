@@ -254,11 +254,12 @@ def manual_game_pids(
 class ProcessLease:
     """One acquired advisory lease. Use :func:`acquire` rather than this class."""
 
-    def __init__(self, executable: Path | str, fd: int, path: Path, identity: dict):
+    def __init__(self, executable: Path | str, fd: int, path: Path, identity: dict, live_fd: int):
         self.executable = _resolved(executable)
         self.identity = identity
         self.path = path
         self._fd: int | None = fd
+        self._live_fd = live_fd
         self._closed = False
         self._release_error: OSError | None = None
 
@@ -270,7 +271,7 @@ class ProcessLease:
 
     def child_fds(self) -> tuple[int, ...]:
         """Descriptor list for ``subprocess.Popen(pass_fds=...)``."""
-        return (self.fd,)
+        return self.fd, self._live_fd
 
     def holder(self) -> dict | None:
         return _read_holder(self.path)
@@ -304,10 +305,11 @@ class ProcessLease:
         # description; an explicit unlock would release the lock for the game
         # as well. Closing this duplicate is what keeps the lease alive until
         # the last (game) descriptor is closed by process exit.
-        try:
-            os.close(fd)
-        except OSError as exc:
-            self._release_error = exc
+        for descriptor in (fd, self._live_fd):
+            try:
+                os.close(descriptor)
+            except OSError as exc:
+                self._release_error = exc
 
     def __enter__(self) -> "ProcessLease":
         return self
@@ -390,7 +392,27 @@ def acquire(
                 os.close(fd)
                 raise LeaseError("busy", _describe_holder(holder), holder)
             time.sleep(0.1)
-    identity = lease_identity(executable)
+    # The native launcher takes this same lock exclusively across exec.
+    # A live child's inherited shared descriptor protects the window even
+    # after the live launcher releases its own duplicate.
+    live_fd = None
+    try:
+        host_lock = campaign_guard.marker_path().with_suffix(".lock")
+        host_lock.parent.mkdir(parents=True, exist_ok=True)
+        live_fd = os.open(host_lock, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(live_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise campaign_guard.CampaignRefusal(
+                "live_capture_disabled", "an offline window owns the host") from exc
+        campaign_guard.require_live_campaign()
+        identity = lease_identity(executable)
+        lease = ProcessLease(executable, fd, path, identity, live_fd)
+    except BaseException:
+        if live_fd is not None:
+            os.close(live_fd)
+        os.close(fd)
+        raise
     body = {
         "schema": LEASE_SCHEMA,
         "pid": os.getpid(),
@@ -410,9 +432,7 @@ def acquire(
     except OSError:
         # Diagnostics are best effort; the kernel lock is the authority.
         pass
-    lease = ProcessLease(executable, fd, path, identity)
     try:
-        campaign_guard.require_live_campaign()
         if check_manual:
             lease.check_manual_game()
     except Exception:

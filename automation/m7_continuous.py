@@ -1126,12 +1126,14 @@ def sequence_outcome(report: dict) -> tuple[str, str, str | None, str | None,
     first_difference = None
     if differences:
         row = differences[0]
+        divergence = row.get("first_divergence") or {}
         first_difference = {
+            **{key: divergence[key] for key in ("kind", "event", "operation",
+                                                "resource", "target", "confidence")
+               if key in divergence},
             "frame": row.get("sequence"),
             "sequence": row.get("sequence"),
             "classification": row.get("classification"),
-            "event": (row.get("first_divergence") or {}).get("event"),
-            "operation": (row.get("first_divergence") or {}).get("operation"),
             "pixels": row.get("pixels"),
             "pixel_divergent": _campaign_pixel_divergence(row),
             "checkpoint_divergent": _campaign_checkpoint_divergence(row),

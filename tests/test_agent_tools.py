@@ -1409,6 +1409,7 @@ class StrategyBCaseToolTests(ToolTests):
         self.assertEqual(code, 0, value)
         self.assertEqual(value["status"], "ok")
         self.assertEqual(value["outcome"]["verdict"], "different")
+        self.assertEqual(value["outcome"]["diagnostic"], "partial")
 
     def test_v2_incomplete_or_invalid_evidence_cannot_qualify(self):
         case = self.make_v2_case()
@@ -1493,15 +1494,9 @@ class StrategyBCaseToolTests(ToolTests):
         code, value, _ = self.run_sequence(
             report, extra=("--continue-on-difference",), frame_count=2)
         self.assertEqual(code, 2, value)
-        result = report
         self.assertEqual(value["result"]["terminal_failure"]["kind"], "gpu_execution_failure")
-        # The earlier completed diagnosis is preserved even though the later
-        # frame failed.
-        self.assertTrue(result["frames"][0]["diagnostic_completed"])
-        self.assertEqual(result["frames"][0]["diagnostic_report"], "f1.json")
-        self.assertFalse(result["frames"][1]["diagnostic_completed"])
-        self.assertIsNone(result["frames"][1]["diagnostic_report"])
         self.assertEqual(value["status"], "failed")
+        self.assertEqual(value["outcome"], {"diagnostic": "failed", "evidence": "invalid"})
 
     def test_successful_sequence_reports_evidence_based_completion(self):
         report = {
@@ -1607,6 +1602,7 @@ class StrategyBCaseToolTests(ToolTests):
         }
         code, value, _ = self.run_sequence(report)
         self.assertEqual(code, 0, value)
+        self.assertEqual(value["outcome"]["diagnostic"], "complete")
         self.assertEqual(value["outcome"]["verdict"], "different")
         self.assertEqual(value.get("outcome", {}).get("evidence"), "valid")
         result = m7_continuous.sequence_outcome(report)[-1]
@@ -1749,10 +1745,8 @@ class StrategyBCaseToolTests(ToolTests):
         self.assertEqual(value["result"]["terminal_failure"]["kind"],
                          "gpu_execution_failure")
         self.assertEqual(value["result"]["first_difference"]["frame"], 2)
-        self.assertEqual(
-            report["frames"][1]["classification"],
-            "qualified_difference")
-        self.assertFalse(report["qualified"])
+        self.assertEqual(value["result"]["first_difference"]["classification"],
+                         "qualified_difference")
 
     def test_sequence_forwards_the_selected_policy(self):
         policy = self.root / "custom-policy.json"
@@ -2457,24 +2451,54 @@ class CompactResultTests(unittest.TestCase):
     def test_large_replay_retains_the_verdict_and_report(self):
         from automation import gfx_independent_replay
 
-        for status, verdict, evidence in (("ok", "different", "valid"),
-                                          ("invalid", None, "invalid")):
-            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+        for classification, diagnostic in (
+                ("qualified_difference", "complete"),
+                ("difference_with_partial_state_coverage", "partial"),
+                ("invalid_provenance", "invalid")):
+            with self.subTest(classification=classification), tempfile.TemporaryDirectory() as directory:
                 destination = Path(directory) / "replay-report.json"
-                report = {"first_divergence": {"event": 17, "detail": "é" * 9000}}
+                first = {"event": 17, "resource": "tex:433", "kind": "intermediate",
+                         "confidence": "high"}
+                report = {"classification": classification,
+                          "first_divergence": {**first, "detail": "é" * 9000}}
                 destination.write_text(json.dumps(report))
-                with mock.patch.object(gfx_independent_replay, "replay", return_value=report), \
-                        mock.patch.object(gfx_independent_replay, "classification_outcome",
-                                          return_value={"status": status, "verdict": verdict,
-                                                        "evidence": evidence}):
+                with mock.patch.object(gfx_independent_replay, "replay", return_value=report):
                     value = agent_tools.invoke("eu4_replay", {
                         "op": "independent", "frame": directory, "replay_out": directory})
-                self.assertEqual(value["status"], status)
-                self.assertEqual(value["outcome"].get("verdict"), verdict)
-                self.assertEqual(value["outcome"]["evidence"], evidence)
+                invalid = diagnostic == "invalid"
+                self.assertEqual(value["status"], "invalid" if invalid else "ok")
+                self.assertEqual(value["outcome"].get("verdict"), None if invalid else "different")
+                self.assertEqual(value["outcome"]["diagnostic"], diagnostic)
+                self.assertEqual(value["outcome"]["evidence"], "invalid" if invalid else "valid")
+                self.assertEqual(value["result"]["classification"], classification)
+                self.assertEqual(value["result"]["first_divergence"], first)
                 self.assertEqual(value["result"]["report"], str(destination))
                 self.assertTrue(value["result"]["details_omitted"])
                 self.assertLessEqual(len(agent_tools._emit_text(value).encode()), 8192)
+
+    def test_large_session_inspection_saves_new_findings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            source = run / "result.json"
+            source.write_text(json.dumps({"classification": "recorded", "frames": {
+                "comparison": {"status": "fail", "first_failure": {"frame_index": 5,
+                                                                 "candidate_frame_index": 6}}
+            }}))
+            reasons = ["evidence limitation"] + ["é" * 9000]
+            with contextlib.chdir(run), \
+                    mock.patch.object(agent_tools, "_recompute_classification",
+                                      return_value=({"status": "recomputed"}, "")), \
+                    mock.patch.object(agent_tools, "_missing_evidence", return_value=reasons):
+                value = agent_tools.invoke("eu4_diff_inspect", {"run": str(run)})
+            result = value["result"]
+            self.assertEqual(result["classification"], "recomputed")
+            self.assertEqual(result["first_discrepancy"], {"reference_frame": 5, "candidate_frame": 6})
+            self.assertEqual(result["limitation"], reasons[0])
+            self.assertEqual(value["outcome"]["verdict"], "different")
+            saved = json.loads(Path(result["report"]).read_text())["result"]
+            self.assertEqual(saved["missing_evidence"], reasons)
+            self.assertEqual(saved["health"], result["health"])
+            self.assertEqual(saved["report"], str(source.resolve()))
 
     def test_offline_capture_catalog_and_admission(self):
         tool = next(tool for tool in agent_tools.describe() if tool["name"] == "eu4_capture")

@@ -52,5 +52,7 @@ command to start a fresh window from the retained branch.
 
 Native autonomous sessions currently use retained evidence. The maintained
 operator live entry points refuse launches while the offline window owns the
-host. Future live tooling can use the same Python definitions, native
+host. Native startup also refuses while a live executable lease is held. Close
+manually started EU4 and stop any unleased live workload before starting DSH.
+Future live tooling can use the same Python definitions, native
 registration, cancellation and Git lifecycle. [Operator capture](../automation/README.md)
