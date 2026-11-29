@@ -5,7 +5,7 @@ forbids an unbounded in-memory capture of child stdout: this module streams the
 pipes, retains at most the cap, and kills the harness session at the cap or the
 deadline.
 :func:`run_harness_bounded` streams the harness through a pipe, retains at most
-``output_limit_bytes``, and :func:`oracle.slice.harness.terminate_process_group`
+``output_limit_bytes``, and :func:`_terminate_pgid`
 kills the harness session when the cap or the deadline is hit. The worker
 installs this runner before calling
 :func:`oracle.function.replay.replay_capture`, so the frozen comparator still
@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import Any, Mapping, MutableMapping, Sequence
 
 from oracle.function.replay import replay_capture
-from oracle.slice.harness import close_pipes, terminate_process_group
 from oracle.shadow.contract import (
     REPORT_SCHEMA,
     SNAPSHOT_SCHEMA,
@@ -112,39 +111,35 @@ def _assert_inside(root: Path, path: Path) -> Path:
     return resolved
 
 
-def _terminate_pgid(pgid: int, grace: float = _KILL_GRACE_SECONDS) -> None:
-    """TERM-then-KILL a process group the supervisor does not directly reap.
-
-    The escalation matches :func:`oracle.slice.harness.terminate_process_group`.
-    The harness leader is the worker's child, so after the worker exits only
-    the group signal can reach descendants such as the flood grandchild.
-    """
-    try:
-        os.killpg(pgid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError, OSError):
-        return
-    deadline = time.monotonic() + grace
-    while time.monotonic() < deadline:
+def _terminate_pgid(pgid: int, proc: subprocess.Popen | None = None) -> None:
+    """Bound group shutdown and reap the leader when the caller owns it."""
+    for signum in (signal.SIGTERM, signal.SIGKILL):
         try:
-            os.killpg(pgid, 0)
-        except ProcessLookupError:
-            return
-        except PermissionError:
+            os.killpg(pgid, signum)
+        except (ProcessLookupError, PermissionError):
             break
-        time.sleep(_POLL_SECONDS)
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError, OSError):
-        return
-    deadline = time.monotonic() + grace
-    while time.monotonic() < deadline:
-        try:
-            os.killpg(pgid, 0)
-        except ProcessLookupError:
-            return
-        except PermissionError:
-            return
-        time.sleep(_POLL_SECONDS)
+        deadline = time.monotonic() + _KILL_GRACE_SECONDS
+        while time.monotonic() < deadline:
+            if proc is not None:
+                proc.poll()
+            try:
+                os.killpg(pgid, 0)
+            except ProcessLookupError:
+                return
+            except PermissionError:
+                break
+            time.sleep(_POLL_SECONDS)
+    if proc is not None:
+        proc.poll()
+
+
+def _close_pipes(proc: subprocess.Popen) -> None:
+    for stream in (proc.stdin, proc.stdout, proc.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
 
 
 def _read_pgid(path: Path) -> int | None:
@@ -216,22 +211,22 @@ def run_harness_bounded(harness: Path, slot: int, selector: int,
             proc, deadline=deadline, output_limit_bytes=output_limit_bytes)
         retained = stdout + stderr
         if kind is not None:
-            terminate_process_group(proc, pgid=proc.pid)
+            _terminate_pgid(proc.pid, proc)
             _fsync_write(capture_path, retained)
             raise Containment(kind, len(retained))
         _fsync_write(capture_path, retained)
         returncode = proc.wait(timeout=max(0.0, deadline - time.monotonic()))
         # Reap the session after every exit, including success, so a descendant
         # cannot outlive the leader. Same rule as the P3 harness.
-        terminate_process_group(proc, pgid=proc.pid)
+        _terminate_pgid(proc.pid, proc)
     except subprocess.TimeoutExpired:
-        terminate_process_group(proc, pgid=proc.pid)
+        _terminate_pgid(proc.pid, proc)
         produced = capture_path.stat().st_size if capture_path.is_file() else 0
         raise Containment("timeout", produced) from None
     finally:
         if proc.poll() is None:
-            terminate_process_group(proc, pgid=proc.pid)
-        close_pipes(proc)
+            _terminate_pgid(proc.pid, proc)
+        _close_pipes(proc)
     stdout_text = _decode(stdout, "stdout")
     stderr_text = _decode(stderr, "stderr")
     fields: dict[str, str] = {}
@@ -362,8 +357,8 @@ def _supervise(job_dir: Path, deadline_seconds: float) -> dict[str, Any]:
     except subprocess.TimeoutExpired:
         timed_out = True
     _terminate_recorded_harness(pgid_path)
-    terminate_process_group(proc, pgid=proc.pid)
-    close_pipes(proc)
+    _terminate_pgid(proc.pid, proc)
+    _close_pipes(proc)
     report = _read_report(job_dir)
     if timed_out:
         return _containment_report("timeout")
