@@ -1,49 +1,4 @@
-"""Stable JSON tool core for agents (CLI, DSH plugin, MCP, OpenCode).
-
-Eight logical tools share one implementation:
-
-``eu4_re_query``       fast indexed reverse-engineering knowledge
-``eu4_research``       sealed renderer-snapshot instructions, decompilation and
-                       paginated static cross-references
-``eu4_session``        owned session inspection and safe termination
-``eu4_capture``        frame/health inspection and targeted capture requests
-``eu4_diff_run``       run a dual-process differential campaign
-``eu4_diff_inspect``   inspect the first discrepancy of a campaign
-``eu4_replay``         replay a stored case/frame, verify a Strategy B case,
-                       diagnose already-produced Metal output, or execute a
-                       bounded M7 ordered sequence in one replay session
-``eu4_case_inspect``   summarize a v1 or v2 Strategy B case package
-
-``eu4_diff_run`` remains the older two-process differential workflow.  M7
-sequence execution is deliberately exposed through ``eu4_replay sequence``
-instead, so an agent cannot confuse the two contracts.
-
-Every invocation prints exactly one JSON object with a stable envelope.  Thin
-agent adapters must call this module rather than reimplementing any backend
-logic.
-
-Envelope schema ``eu4-agent-tool/v2`` separates five questions that the canary
-proved are not the same:
-
-* ``outcome.execution`` -- did the tool adapter and core run at all?
-* ``outcome.diagnostic`` -- did the requested diagnostic operation complete
-  (``complete``), get truncated (``partial``), or not run
-  (``incomplete``/``unavailable``/``refused``/``failed``)?
-* ``outcome.verdict`` -- the rendering/comparison conclusion, if any.  A
-  successful comparison that finds different pixels is a completed diagnostic
-  with verdict ``different``, not a tool failure.
-* ``outcome.evidence`` -- ``valid``/``invalid``/``unverified`` for the
-  evidence the operation used, or ``null`` when it does not apply.
-* ``outcome.qualified`` -- the separate qualification outcome, or ``null``.
-
-``ok`` is true only when the operation ran and its diagnostic is complete or
-explicitly bounded (``partial``); module import, interpreter and credential
-policy are unchanged.  Every envelope also carries ``runtime`` with the actual
-interpreter and NumPy availability, so a native/CLI interpreter mismatch is
-visible in the response that failed.  v1 consumers can keep reading ``ok``,
-``status`` and ``result``; ``ok`` is now false for an incomplete diagnostic that
-v1 reported as a success.
-"""
+"""Public Python and command-line access to EU4 scientific operations."""
 
 from __future__ import annotations
 
@@ -70,16 +25,6 @@ from automation import (evidence_index, gfx_frame_compare, gfx_session, launch_l
 
 SCHEMA = "eu4-agent-tool/v2"
 RUNTIME_SCHEMA = "eu4-tool-runtime/v1"
-TOOLS = (
-    "eu4_re_query",
-    "eu4_research",
-    "eu4_session",
-    "eu4_capture",
-    "eu4_diff_run",
-    "eu4_diff_inspect",
-    "eu4_replay",
-    "eu4_case_inspect",
-)
 
 # Status -> diagnostic state. A status not listed is treated as incomplete: a
 # new tool must declare its completion explicitly rather than inherit success.
@@ -393,101 +338,6 @@ def _optional_json(path: Path) -> dict:
     except (OSError, UnicodeError, json.JSONDecodeError):
         return {}
     return value if isinstance(value, dict) else {}
-
-
-def _scan_health(run: Path) -> dict:
-    """Freshly scan a session, including both role directories."""
-    health = gfx_diagnostics.GpuHealth()
-    for directory in (run, run / "reference", run / "candidate"):
-        if directory.is_dir():
-            gfx_diagnostics.scan_run(directory, health=health)
-    return health.summary()
-
-
-def _compact_health(summary: dict | None) -> dict:
-    summary = summary or {}
-    first = summary.get("first_failure") or {}
-    return {
-        "verdict": summary.get("verdict"),
-        "distinct_diagnostics": summary.get("distinct_diagnostics"),
-        "total_diagnostics": summary.get("total_diagnostics"),
-        "first_failure": (
-            {"kind": first.get("kind"), "message": first.get("message")}
-            if first else None
-        ),
-        "instrumentation_failures": len(summary.get("instrumentation_failures") or []),
-        "pixel_correctness": summary.get("pixel_correctness"),
-    }
-
-
-_HEALTH_RANK = {"unknown": 0, "healthy": 1, "degraded": 2, "failed": 3}
-
-
-def _health_view(run: Path, result: dict) -> dict:
-    """Reconcile persisted session health with a fresh scan, with provenance.
-
-    Neither source silently wins: each is reported with its path and verdict,
-    the agreement is explicit, and an ``unknown`` verdict is never presented as
-    established healthy execution.
-    """
-    persisted = result.get("health") if isinstance(result.get("health"), dict) else None
-    scanned = _scan_health(run)
-    persisted_verdict = (persisted or {}).get("verdict")
-    scanned_verdict = scanned.get("verdict") or "unknown"
-    if persisted is None:
-        agreement = "scan_only"
-        chosen, source = scanned, "scan"
-    elif persisted_verdict == scanned_verdict:
-        agreement = "agree"
-        chosen, source = persisted, "persisted"
-    elif persisted_verdict in (None, "unknown"):
-        agreement = "scan_only"
-        chosen, source = scanned, "scan"
-    elif scanned_verdict in (None, "unknown"):
-        agreement = "persisted_only"
-        chosen, source = persisted, "persisted"
-    else:
-        agreement = "disagree"
-        if _HEALTH_RANK.get(scanned_verdict, 0) >= _HEALTH_RANK.get(
-                persisted_verdict, 0):
-            chosen, source = scanned, "scan"
-        else:
-            chosen, source = persisted, "persisted"
-    note = ""
-    if agreement == "disagree":
-        note = (f"persisted health is {persisted_verdict} but a fresh scan is "
-                f"{scanned_verdict}; the more severe verdict is reported and "
-                "the disagreement is preserved")
-    elif agreement == "persisted_only":
-        note = ("a fresh scan found no diagnostics; the persisted record is the "
-                "only evidence and is reported with that provenance")
-    elif agreement == "scan_only":
-        note = ("no persisted record was usable; the fresh scan is reported with "
-                "that provenance")
-    if chosen.get("verdict") == "unknown":
-        note = ("health is unknown, not healthy: no diagnostic event establishes "
-                "successful execution")
-    merged = dict(chosen)
-    merged.update({
-        "schema": "gfx-health-view/v1",
-        "verdict": chosen.get("verdict") or "unknown",
-        "agreement": agreement,
-        "source": source,
-        "sources": {
-            "persisted": {
-                "available": persisted is not None,
-                "path": str(run / "result.json"),
-                "summary": _compact_health(persisted),
-            },
-            "scanned": {
-                "available": True,
-                "path": str(run),
-                "summary": _compact_health(scanned),
-            },
-        },
-        "note": note,
-    })
-    return merged
 
 
 def _max_frames(result: dict) -> int:
@@ -1123,7 +973,7 @@ def eu4_capture(args: argparse.Namespace) -> dict:
             rows = []
             for directory in page:
                 result = _optional_json(directory / "result.json")
-                view = _health_view(directory, result)
+                view = gfx_diagnostics.session_health(directory, result)
                 rows.append({
                     "session_id": result.get("session_id") or directory.name,
                     "path": str(directory),
@@ -1144,7 +994,7 @@ def eu4_capture(args: argparse.Namespace) -> dict:
             }, diagnostic="complete")
         directory = sessions[0] if sessions else run
         result = _optional_json(directory / "result.json")
-        view = _health_view(directory, result)
+        view = gfx_diagnostics.session_health(directory, result)
         gate = gfx_diagnostics.health_gate(
             view, result_requires_pixels=bool(args.require_pixels))
         evidence = {
@@ -1309,442 +1159,6 @@ def eu4_diff_run(args: argparse.Namespace) -> dict:
         qualified=bool(qualification["qualified"]))
 
 
-def _frame_meta_entries(run: Path, role: str) -> tuple[dict[int, dict], list[str]]:
-    """Collect preserved full-resolution frame metadata from a session/case."""
-    metas: dict[int, dict] = {}
-    notes: list[str] = []
-
-    def add(value: dict | None) -> None:
-        if not isinstance(value, dict):
-            return
-        meta = value.get("meta") if isinstance(value.get("meta"), dict) else value
-        if not isinstance(meta, dict):
-            return
-        index = meta.get("frame_index", value.get("frame_index"))
-        if type(index) is not int:
-            return
-        merged = dict(meta)
-        if value.get("sha256") and not merged.get("sha256"):
-            merged["sha256"] = value["sha256"]
-        if value.get("raw_file") and not merged.get("raw_file"):
-            merged["raw_file"] = value["raw_file"]
-        if value.get("preserved") is False:
-            notes.append(f"{role} frame {index} was not preserved")
-            return
-        metas.setdefault(index, merged)
-
-    result = _optional_json(run / "result.json")
-    for container in (result.get("dumps"), (result.get("pair") or {}).get("dumps")):
-        payload = ((container or {}).get(role) or {})
-        for item in payload.get("captured") or []:
-            add(item)
-        for item in (payload.get("found") or {}).values():
-            add(item)
-    repro = _optional_json(run / "repro" / "repro.json")
-    for key, value in (repro.get("frames") or {}).items():
-        if key == role and isinstance(value, dict):
-            add(value)
-    for directory in (run / role / "observe" / "captured", run / role, run / "frames"):
-        if not directory.is_dir():
-            continue
-        for path in sorted(directory.glob("*.json")):
-            value = _optional_json(path)
-            if value.get("raw_file") or value.get("schema") == "gfx-frame-dump/v1":
-                add(value)
-            elif value.get("sha256") and value.get("width"):
-                add(value)
-    for path in sorted((run / "frames").glob(f"{role}-frame-*.bgra")):
-        try:
-            index = int(path.stem.rsplit("-", 1)[-1])
-        except ValueError:
-            continue
-        # Do not read or hash every payload while merely enumerating
-        # candidates; the selected window is verified during decoding.
-        metas.setdefault(index, {
-            "frame_index": index,
-            "raw_file": str(path),
-        })
-    return metas, notes
-
-
-def _frame_candidates(run: Path, role: str, meta: dict) -> list[Path]:
-    paths: list[Path] = []
-    raw = meta.get("raw_file")
-    if isinstance(raw, str) and raw:
-        paths.append(Path(raw))
-    index = meta.get("frame_index")
-    for directory in (run / role / "observe" / "captured", run / role):
-        if type(index) is int:
-            paths.append(directory / f"frame-{index}.bgra")
-    if type(index) is int:
-        paths.append(run / "frames" / f"{role}-frame-{index}.bgra")
-    return paths
-
-
-TEMPORAL_MAX_WINDOW = 4
-TEMPORAL_MAX_COMPARISONS = 12
-TEMPORAL_MAX_SELECTION_PROBES = 16
-TEMPORAL_MAX_METADATA_CANDIDATES = 4096
-
-
-def _decode_frame_meta(run: Path, role: str, index: int,
-                       meta: dict) -> tuple[dict | None, str]:
-    path = next((item for item in _frame_candidates(run, role, meta)
-                 if item.is_file()), None)
-    if path is None:
-        return None, "payload file is absent"
-    try:
-        payload = path.read_bytes()
-    except OSError as exc:
-        return None, f"payload is unreadable: {exc}"
-    declared = meta.get("sha256")
-    if declared is not None:
-        if not isinstance(declared, str) or len(declared) != 64:
-            return None, "declared payload digest is malformed"
-        if hashlib.sha256(payload).hexdigest() != declared.lower():
-            return None, "payload digest does not match its declaration"
-    try:
-        width = int(meta.get("width") or 0)
-        height = int(meta.get("height") or 0)
-        if width <= 0 or height <= 0:
-            return None, "frame extent is absent or invalid"
-        image = gfx_frame_compare.decode_frame(
-            payload, width, height,
-            origin=str(meta.get("origin") or "top_left"),
-            pixel_format=str(meta.get("pixel_format") or "BGRA8"),
-        )
-    except (OSError, ValueError, TypeError, gfx_frame_compare.CompareError) as exc:
-        return None, f"payload cannot be decoded: {exc}"
-    return {
-        "frame_index": index,
-        "image": image,
-        "sha256": declared,
-        "identity": {
-            key: meta.get(key) for key in (
-                "backend", "game_day", "update_identity", "caller_signature",
-                "draws", "width", "height", "origin", "pixel_format")
-            if meta.get(key) is not None
-        },
-        "path": str(path),
-    }, ""
-
-
-def _load_preserved_frames(
-    run: Path, role: str, indices: list[int] | None = None,
-) -> tuple[list[dict], list[int], list[dict]]:
-    """Index metadata cheaply and decode only the requested frame indices."""
-    metas, _notes = _frame_meta_entries(run, role)
-    if indices is None:
-        selected = sorted(metas)
-    else:
-        selected = sorted({int(index) for index in indices})
-    frames: list[dict] = []
-    missing: list[int] = []
-    problems: list[dict] = []
-    for index in selected:
-        meta = metas.get(index)
-        if meta is None:
-            missing.append(index)
-            problems.append({"role": role, "frame_index": index,
-                             "reason": "no preserved metadata"})
-            continue
-        frame, problem = _decode_frame_meta(run, role, index, meta)
-        if frame is None:
-            missing.append(index)
-            problems.append({"role": role, "frame_index": index,
-                             "reason": problem})
-            continue
-        frames.append(frame)
-    return frames, sorted(set(missing)), problems
-
-
-def _payload_available(run: Path, role: str, index: int, meta: dict) -> bool:
-    """Cheap availability probe: the selected payload exists and fits metadata.
-
-    This deliberately does not decode or hash the payload; decoding the chosen
-    window is the authoritative check.  It prevents an automatic selection from
-    preferring a metadata record whose payload is absent.
-    """
-    path = next((item for item in _frame_candidates(run, role, meta)
-                 if item.is_file()), None)
-    if path is None:
-        return False
-    try:
-        size = path.stat().st_size
-    except OSError:
-        return False
-    if size <= 0:
-        return False
-    raw_bytes = meta.get("raw_bytes")
-    if type(raw_bytes) is int and raw_bytes > 0:
-        return size == raw_bytes
-    width = meta.get("width")
-    height = meta.get("height")
-    if type(width) is int and width > 0 and type(height) is int and height > 0:
-        return size == width * height * 4
-    return True
-
-
-def _temporal_report(run: Path, pair: dict | None,
-                     args: argparse.Namespace) -> dict:
-    scenario = _optional_json(run / "result.json").get("scenario") or {}
-    policy = dict(scenario.get("comparison") or {})
-    policy.setdefault("policy", "diagnostic")
-    regions = policy.get("regions") or {}
-    ref_metas, _ = _frame_meta_entries(run, "reference")
-    cand_metas, _ = _frame_meta_entries(run, "candidate")
-    reference_available = sorted(ref_metas)
-    candidate_available = sorted(cand_metas)
-    window = int(getattr(args, "temporal_window", 1) or 1)
-    window = max(1, window)
-    if window > TEMPORAL_MAX_WINDOW:
-        return {
-            "schema": gfx_frame_compare.TEMPORAL_SCHEMA,
-            "status": "error",
-            "reason": (
-                f"temporal window {window} exceeds the documented bound "
-                f"({TEMPORAL_MAX_WINDOW} consecutive frames per role)"),
-            "bounds": {
-                "max_window": TEMPORAL_MAX_WINDOW,
-                "max_comparisons": TEMPORAL_MAX_COMPARISONS,
-                "requested_window": window,
-            },
-        }
-    explicit_reference = getattr(args, "reference_frame", None) is not None
-    explicit_candidate = getattr(args, "candidate_frame", None) is not None
-    requested_reference = getattr(args, "reference_frame", None)
-    requested_candidate = getattr(args, "candidate_frame", None)
-    if requested_reference is None:
-        requested_reference = (pair or {}).get("frame_index")
-    if requested_candidate is None:
-        requested_candidate = (pair or {}).get("candidate_frame_index")
-
-    def window_indices(start) -> list[int]:
-        return ([start + offset for offset in range(window + 1)]
-                if type(start) is int else [])
-
-    def select(role: str, metas: dict[int, dict], preferred,
-               explicit: bool) -> dict:
-        available = sorted(metas)
-        if explicit:
-            indices = window_indices(preferred)
-            frames, missing, problems = _load_preserved_frames(
-                run, role, indices)
-            return {
-                "start": preferred,
-                "indices": indices,
-                "frames": frames,
-                "missing": missing,
-                "problems": problems,
-                "source": "explicit",
-                "fallback": False,
-                "probes": 0,
-                "candidates_considered": 0,
-                "search_exhausted": False,
-                "search_reason": "",
-                "probe_problems": [],
-            }
-        starts: list[int] = []
-        if type(preferred) is int and preferred in metas:
-            starts.append(preferred)
-        starts.extend(index for index in available if index not in starts)
-        probes = 0
-        considered = 0
-        search_exhausted = False
-        search_reason = ""
-        probe_problems: list[dict] = []
-        # Metadata presence and cheap payload availability are checked for
-        # every candidate; only a candidate worth decoding consumes a probe.
-        # The two bounds are separate so many metadata-only or missing-payload
-        # frames cannot exhaust the decode allowance.
-        for start in starts:
-            if considered >= TEMPORAL_MAX_METADATA_CANDIDATES:
-                search_exhausted = True
-                search_reason = "metadata candidate scan bound reached"
-                break
-            considered += 1
-            indices = window_indices(start)
-            if not all(index in metas for index in indices):
-                continue
-            if not all(_payload_available(run, role, index, metas[index])
-                       for index in indices):
-                continue
-            if probes >= TEMPORAL_MAX_SELECTION_PROBES:
-                search_exhausted = True
-                search_reason = "decode-attempt bound reached"
-                break
-            probes += 1
-            frames, missing, problems = _load_preserved_frames(
-                run, role, indices)
-            probe_problems.extend(problems)
-            if not missing and not problems:
-                fallback = type(preferred) is int and start != preferred
-                return {
-                    "start": start,
-                    "indices": indices,
-                    "frames": frames,
-                    "missing": missing,
-                    "problems": problems,
-                    "source": ("recorded_pair" if start == preferred
-                               else "fallback_window" if type(preferred) is int
-                               else "first_usable"),
-                    "fallback": fallback,
-                    "probes": probes,
-                    "candidates_considered": considered,
-                    "search_exhausted": False,
-                    "search_reason": "",
-                    "probe_problems": probe_problems,
-                }
-        # No complete usable window.  Keep the recorded pair (or the first
-        # available index) and report exactly why it is incomplete.
-        start = (preferred if type(preferred) is int and preferred in metas
-                 else available[0] if available else None)
-        indices = window_indices(start)
-        frames, missing, problems = _load_preserved_frames(run, role, indices)
-        return {
-            "start": start,
-            "indices": indices,
-            "frames": frames,
-            "missing": missing,
-            "problems": problems,
-            "source": "first_available",
-            "fallback": type(preferred) is int and start != preferred,
-            "probes": probes,
-            "candidates_considered": considered,
-            "search_exhausted": search_exhausted,
-            "search_reason": search_reason,
-            "probe_problems": probe_problems,
-        }
-
-    reference_selection = select("reference", ref_metas, requested_reference,
-                                explicit_reference)
-    candidate_selection = select("candidate", cand_metas, requested_candidate,
-                                 explicit_candidate)
-    selected_reference = reference_selection["start"]
-    selected_candidate = candidate_selection["start"]
-    reference_indices = reference_selection["indices"]
-    candidate_indices = candidate_selection["indices"]
-    reference_frames = reference_selection["frames"]
-    candidate_frames = candidate_selection["frames"]
-    reference_missing = reference_selection["missing"]
-    candidate_missing = candidate_selection["missing"]
-    reference_problems = reference_selection["problems"]
-    candidate_problems = candidate_selection["problems"]
-    reference_pairs = ([(index, index + 1)
-                        for index in range(selected_reference,
-                                           selected_reference + window)]
-                       if type(selected_reference) is int else [])
-    candidate_pairs = ([(index, index + 1)
-                        for index in range(selected_candidate,
-                                           selected_candidate + window)]
-                       if type(selected_candidate) is int else [])
-    cross_pairs = ([(int(selected_reference), int(selected_candidate))]
-                   if type(selected_reference) is int
-                   and type(selected_candidate) is int else [])
-    requested_comparisons = (len(reference_pairs) + len(candidate_pairs)
-                             + len(cross_pairs))
-    if requested_comparisons > TEMPORAL_MAX_COMPARISONS:
-        return {
-            "schema": gfx_frame_compare.TEMPORAL_SCHEMA,
-            "status": "error",
-            "reason": (
-                f"{requested_comparisons} requested temporal comparisons "
-                f"exceed the documented bound ({TEMPORAL_MAX_COMPARISONS})"),
-            "bounds": {
-                "max_window": TEMPORAL_MAX_WINDOW,
-                "max_comparisons": TEMPORAL_MAX_COMPARISONS,
-                "requested_comparisons": requested_comparisons,
-            },
-        }
-
-    artifacts = None
-    if getattr(args, "temporal_artifacts", False):
-        directory = getattr(args, "temporal_artifact_dir", None)
-        artifacts = {
-            "dir": Path(directory) if directory else run / "temporal",
-            "amplification": 4,
-        }
-    report = gfx_frame_compare.compare_temporal(
-        reference_frames, candidate_frames,
-        policy=policy, regions=regions,
-        cross_pairs=cross_pairs,
-        reference_consecutive=reference_pairs,
-        candidate_consecutive=candidate_pairs,
-        max_pairs=min(TEMPORAL_MAX_COMPARISONS,
-                      max(1, requested_comparisons)),
-        artifacts=artifacts,
-    )
-    report["selected"] = {
-        "reference": selected_reference,
-        "candidate": selected_candidate,
-        "window": window,
-        "explicit": {
-            "reference": explicit_reference,
-            "candidate": explicit_candidate,
-        },
-        "requested_pair": {
-            "reference": requested_reference,
-            "candidate": requested_candidate,
-        },
-        "source": {
-            "reference": reference_selection["source"],
-            "candidate": candidate_selection["source"],
-        },
-        "fallback": {
-            "reference": reference_selection["fallback"],
-            "candidate": candidate_selection["fallback"],
-        },
-        "probes": {
-            "reference": reference_selection["probes"],
-            "candidate": candidate_selection["probes"],
-        },
-        "candidates_considered": {
-            "reference": reference_selection["candidates_considered"],
-            "candidate": candidate_selection["candidates_considered"],
-        },
-        "search_exhausted": {
-            "reference": reference_selection["search_exhausted"],
-            "candidate": candidate_selection["search_exhausted"],
-        },
-        "search_reason": {
-            "reference": reference_selection["search_reason"],
-            "candidate": candidate_selection["search_reason"],
-        },
-        "indices": {
-            "reference": reference_indices,
-            "candidate": candidate_indices,
-        },
-    }
-    report["fallback_used"] = bool(
-        reference_selection["fallback"] or candidate_selection["fallback"])
-    report["selection_search_exhausted"] = bool(
-        reference_selection["search_exhausted"]
-        or candidate_selection["search_exhausted"])
-    report["preserved"] = {
-        "reference": reference_available,
-        "candidate": candidate_available,
-    }
-    report["missing"] = {
-        "reference": reference_missing,
-        "candidate": candidate_missing,
-        "requested_reference": [index for index in reference_indices
-                                if index not in ref_metas],
-        "requested_candidate": [index for index in candidate_indices
-                                if index not in cand_metas],
-    }
-    report["invalid"] = (
-        reference_problems + candidate_problems
-        + reference_selection.get("probe_problems", [])
-        + candidate_selection.get("probe_problems", []))
-    report["bounds"] = {
-        "max_window": TEMPORAL_MAX_WINDOW,
-        "max_comparisons": TEMPORAL_MAX_COMPARISONS,
-        "requested_window": window,
-        "requested_comparisons": requested_comparisons,
-    }
-    return report
-
-
 def _verdict_from_status(status: str | None) -> str | None:
     return {
         gfx_frame_compare.PASS: "equal",
@@ -1798,11 +1212,14 @@ def eu4_diff_inspect(args: argparse.Namespace) -> dict:
     recorded = result.get("classification")
     current = (recomputed or {}).get("status") if recomputed else recorded
     classification = current or recorded or "incomplete"
-    health = _health_view(directory, result)
+    health = gfx_diagnostics.session_health(directory, result)
     staticity = _staticity(directory, result)
     temporal = None
     if getattr(args, "temporal", False):
-        temporal = _temporal_report(directory, pair, args)
+        temporal = gfx_frame_compare.inspect_temporal(
+            directory, pair, window=args.temporal_window,
+            reference_frame=args.reference_frame, candidate_frame=args.candidate_frame,
+            write_artifacts=args.temporal_artifacts, artifact_dir=args.temporal_artifact_dir)
     missing = _missing_evidence(result, pair, staticity, health)
     steps = _next_steps(classification, health, staticity, pair)
     package = None
@@ -2335,298 +1752,6 @@ def _diagnosis_outcome(report: dict, *, verification_ok: bool = True,
             canonical["evidence"], canonical["qualified"])
 
 
-_CAMPAIGN_TERMINAL_CLASSIFICATIONS = {
-    "gpu_execution_failure", "invalid_provenance", "incomplete_capture",
-    "incomplete_diagnostics",
-}
-_CAMPAIGN_TERMINAL_REASONS = {
-    "gpu_execution_failure", "history_invalid", "host_failure",
-    "frame_timeout", "overall_timeout", "frame_identity", "sequence_order",
-    "tool_failure",
-}
-_CAMPAIGN_PIXEL_CLASSIFICATIONS = {
-    "qualified_difference", "difference_with_partial_state_coverage",
-    "unsupported_state",
-}
-_CAMPAIGN_PIXEL_AXIS = "divergent"
-
-
-def _campaign_terminal_failure(report: dict) -> dict | None:
-    """Return the first terminal execution/history/infrastructure failure.
-
-    A terminal failure outranks every pixel result, including an earlier
-    qualified difference.  A completed prefix that matched must never make a
-    failed campaign look successful.
-    """
-    for row in report.get("frames") or []:
-        if not isinstance(row, dict):
-            continue
-        sequence = row.get("sequence")
-        if row.get("ok") is False:
-            return {
-                "kind": "gpu_execution_failure",
-                "frame": sequence,
-                "sequence": sequence,
-                "detail": str(row.get("error") or row.get("stage")
-                              or "Metal execution failed"),
-            }
-        if row.get("history_status") not in (1, None):
-            return {
-                "kind": "resource_history_failure",
-                "frame": sequence,
-                "sequence": sequence,
-                "detail": f"history_status={row.get('history_status')}"
-                          + (f": {row.get('error')}" if row.get("error") else ""),
-            }
-        classification = row.get("classification")
-        if classification in _CAMPAIGN_TERMINAL_CLASSIFICATIONS:
-            return {
-                "kind": str(classification),
-                "frame": sequence,
-                "sequence": sequence,
-                "detail": str((row.get("first_divergence") or {}).get("reason")
-                              or row.get("error") or classification),
-            }
-    status = report.get("status")
-    stop_reason = report.get("stop_reason")
-    if status == "failed":
-        return {
-            "kind": str(stop_reason or "campaign_failure"),
-            "frame": report.get("stopped_at"),
-            "sequence": report.get("stopped_at"),
-            "detail": str(report.get("error") or stop_reason
-                          or "campaign failed"),
-        }
-    if stop_reason in _CAMPAIGN_TERMINAL_REASONS:
-        return {
-            "kind": str(stop_reason),
-            "frame": report.get("stopped_at"),
-            "sequence": report.get("stopped_at"),
-            "detail": str(report.get("error") or stop_reason),
-        }
-    return None
-
-
-def _campaign_row_trusted(row: dict) -> bool:
-    """True when a row's pixel/checkpoint evidence is trustworthy.
-
-    Only a frame whose diagnostic actually completed can supply pixel,
-    checkpoint or classification evidence.  A terminal row (GPU failure,
-    invalid provenance, incomplete capture or diagnostics), a failed history,
-    or an explicitly invalid capture/provenance axis must never be promoted
-    into a verified first-divergence claim.  Missing axes remain compatible
-    with older synthetic reports; a missing diagnostic-completion marker does
-    not.
-    """
-    if row.get("diagnostic_completed") is not True:
-        return False
-    if row.get("ok") is False:
-        return False
-    if row.get("history_status") not in (1, None):
-        return False
-    if row.get("classification") in _CAMPAIGN_TERMINAL_CLASSIFICATIONS:
-        return False
-    axes = row.get("axes") if isinstance(row.get("axes"), dict) else {}
-    if axes.get("capture_validity") not in (None, "valid"):
-        return False
-    if axes.get("resource_provenance") not in (None, "verified"):
-        return False
-    if axes.get("gpu_execution") not in (None, "ok"):
-        return False
-    return True
-
-
-def _campaign_pixel_divergence(row: dict) -> bool:
-    """True only for a verified divergent final-pixel comparison.
-
-    The classification alone is not enough: ``unsupported_state`` and some
-    ``qualified_difference`` rows can be caused by intermediate or semantic
-    mismatches while the final image matches.  Pixel divergence requires the
-    authoritative ``pixel_comparison`` qualification axis to be ``divergent``
-    and at least one mismatched final pixel, on a trustworthy frame.
-    """
-    if not _campaign_row_trusted(row):
-        return False
-    axes = row.get("axes") if isinstance(row.get("axes"), dict) else {}
-    statistics = row.get("pixels") if isinstance(row.get("pixels"), dict) else {}
-    try:
-        mismatched = int(statistics.get("mismatched_pixels") or 0)
-    except (TypeError, ValueError):
-        mismatched = 0
-    return (axes.get("pixel_comparison") == _CAMPAIGN_PIXEL_AXIS
-            and mismatched > 0)
-
-
-def _campaign_checkpoint_divergence(row: dict) -> bool:
-    """True only for a confirmed authoritative intermediate checkpoint diff."""
-    if not _campaign_row_trusted(row):
-        return False
-    validation = row.get("checkpoint_validation")
-    if not isinstance(validation, dict) or validation.get("status") != "ok":
-        return False
-    try:
-        return int(validation.get("divergent") or 0) > 0
-    except (TypeError, ValueError):
-        return False
-
-
-def _campaign_outcome(report: dict) -> tuple[str, str, str | None, str | None,
-                                              bool, dict]:
-    """Apply terminal-first campaign precedence.
-
-    Returns ``(status, diagnostic, verdict, evidence, qualified, details)``.
-    Rendering differences remain visible in ``details`` even when a later
-    terminal failure supplies the overall verdict.
-
-    ``first_difference`` is retained for v1 consumers as the earliest frame
-    whose classification is any non-equivalence (including ``unsupported_state``
-    and semantic/intermediate mismatches).  It is *not* necessarily a pixel
-    difference.  The aggregate verdict, however, is derived from confirmed
-    evidence across all trusted, diagnosed frames: any verified final-pixel or
-    authoritative checkpoint difference makes the verdict ``different`` even
-    when an earlier frame only observed unsupported state.  Terminal failures
-    still outrank every rendering verdict.  Consumers that need the individual
-    evidence should use:
-
-    * ``first_pixel_divergent_frame`` -- first frame whose final pixel axis is
-      ``divergent`` with mismatched-pixel statistics.
-    * ``first_checkpoint_divergent_frame`` -- first frame with an authoritative
-      intermediate checkpoint difference.
-    * ``first_unqualified_frame`` -- first frame not classified
-      ``qualified_match``.
-    * ``terminal_failure`` -- first terminal execution/history/provenance
-      failure, which outranks every pixel result.
-    """
-    rows = [row for row in report.get("frames") or []
-            if isinstance(row, dict)]
-    differences = [row for row in rows
-                   if row.get("classification")
-                   in _CAMPAIGN_PIXEL_CLASSIFICATIONS]
-    first_difference = None
-    if differences:
-        row = differences[0]
-        first_difference = {
-            "frame": row.get("sequence"),
-            "sequence": row.get("sequence"),
-            "classification": row.get("classification"),
-            "event": (row.get("first_divergence") or {}).get("event"),
-            "operation": (row.get("first_divergence") or {}).get("operation"),
-            "pixels": row.get("pixels"),
-            "pixel_divergent": _campaign_pixel_divergence(row),
-            "checkpoint_divergent": _campaign_checkpoint_divergence(row),
-            "meaning": (
-                "earliest classified non-equivalence; not necessarily a "
-                "divergent final image"),
-        }
-    first_pixel = next(
-        (row.get("sequence") for row in rows
-         if _campaign_pixel_divergence(row)), None)
-    first_checkpoint = next(
-        (row.get("sequence") for row in rows
-         if _campaign_checkpoint_divergence(row)), None)
-    first_unqualified = next(
-        (row.get("sequence") for row in rows
-         if row.get("classification") != "qualified_match"), None)
-    terminal = _campaign_terminal_failure(report)
-    identities = {
-        int(row.get("sequence")): {
-            "present_index": row.get("present_index"),
-            "scene_index": row.get("scene_index"),
-        }
-        for row in rows
-        if isinstance(row.get("sequence"), int)
-    }
-
-    def identity_for(sequence):
-        return identities.get(sequence) if sequence is not None else None
-
-    details = {
-        "campaign_status": report.get("status"),
-        "campaign_execution": "ok",
-        "stop_reason": report.get("stop_reason"),
-        "stopped_at": report.get("stopped_at"),
-        "first_difference": first_difference,
-        "first_pixel_divergent_frame": first_pixel,
-        "first_pixel_divergent_frame_identity": identity_for(first_pixel),
-        "first_checkpoint_divergent_frame": first_checkpoint,
-        "first_checkpoint_divergent_frame_identity": identity_for(
-            first_checkpoint),
-        "first_unqualified_frame": first_unqualified,
-        "first_unqualified_frame_identity": identity_for(first_unqualified),
-        "frame_identities": identities,
-        "engine_identity": report.get("engine_identity"),
-        "terminal_failure": terminal,
-        "sequence_order": report.get("sequence_order"),
-        "qualified": False,
-    }
-    if terminal is not None:
-        status = ("failed" if terminal["kind"] in (
-            "gpu_execution_failure", "host_failure", "frame_timeout",
-            "overall_timeout", "tool_failure", "frame_identity",
-            "sequence_order")
-            else "invalid")
-        details["campaign_execution"] = "failed"
-        details["qualified"] = False
-        return status, ("failed" if status == "failed" else "invalid"), None, \
-            "invalid", False, details
-    if report.get("status") == "cancelled":
-        details["campaign_execution"] = "cancelled"
-        return "refused", "refused", None, "unverified", False, details
-    if report.get("status") == "incomplete":
-        details["campaign_execution"] = "incomplete"
-        return "incomplete", "incomplete", None, "unverified", False, details
-    trusted = [row for row in rows if _campaign_row_trusted(row)]
-    trusted_classifications = {
-        row.get("classification") for row in trusted
-        if row.get("classification") in (
-            "qualified_difference", "difference_with_partial_state_coverage")
-    }
-    fault_experiment = report.get("fault_injection")
-    if fault_experiment:
-        evidence = report.get("fault_evidence") or {}
-        fired = evidence.get("fired") is True
-        details["fault_experiment"] = {
-            "request": fault_experiment,
-            "fired": fired,
-            "evidence": evidence,
-            "qualified": False,
-            "note": (
-                "a selected fault experiment is never a qualified campaign, "
-                "even when the fault is pixel-neutral or did not fire"),
-        }
-        details["qualified"] = False
-        if first_pixel is not None or first_checkpoint is not None                 or trusted_classifications:
-            diagnostic = ("complete"
-                          if "qualified_difference" in trusted_classifications
-                          else "partial")
-            return "ok", diagnostic, "different", "valid", False, details
-        if fired:
-            return "ok", "complete", "unverified", "valid", False, details
-        return "incomplete", "incomplete", None, "valid", False, details
-    # Aggregate from confirmed evidence across every diagnosed frame, not from
-    # the earliest classified non-equivalence.  A later verified pixel or
-    # checkpoint difference therefore outranks an earlier unsupported state.
-    if first_pixel is not None or first_checkpoint is not None \
-            or trusted_classifications:
-        diagnostic = ("complete"
-                      if "qualified_difference" in trusted_classifications
-                      else "partial")
-        return "ok", diagnostic, "different", "valid", False, details
-    if any(row.get("classification") == "unsupported_state"
-           for row in trusted):
-        # Unsupported state prevents an equivalence claim, but with no
-        # verified pixel or checkpoint difference the verdict is unverified.
-        return "ok", "partial", "unverified", "valid", False, details
-    if (report.get("qualified")
-            and first_unqualified is None
-            and all(row.get("classification") == "qualified_match"
-                    and row.get("diagnostic_completed") is True
-                    for row in rows)):
-        details["qualified"] = True
-        return "ok", "complete", "equal", "valid", True, details
-    return "incomplete", "incomplete", None, "unverified", False, details
-
-
 def _replay_compact_view(report: dict, report_path: str | None = None) -> dict:
     """Compact replay projection for the default agent-facing path.
 
@@ -2786,20 +1911,6 @@ def _strategy_b_verify_result(case_path: Path, schema: str,
     return _bounded_envelope(envelope) if compact else envelope
 
 
-def _replay_rationale(args: argparse.Namespace):
-    """Validate the agent-supplied experiment rationale before any GPU work."""
-    from automation import experiment_rationale
-
-    try:
-        return experiment_rationale.require(
-            getattr(args, "rationale", None), run_root=Path.cwd()), None
-    except experiment_rationale.RationaleError as exc:
-        return None, _envelope(
-            "eu4_replay", "refused", {"kind": "rationale_required"},
-            diagnostic="refused", evidence="invalid",
-            reason=str(exc))
-
-
 def _replay_reason(report: dict) -> str:
     diagnosis = report.get("diagnosis") or report
     capture = diagnosis.get("capture") or {}
@@ -2854,40 +1965,41 @@ def _replay_diagnosis_envelope(report: dict, destination: Path, *, full: bool) -
     return value if full else _bound_replay_compact(value)
 
 
+def eu4_qualify(args: argparse.Namespace) -> dict:
+    from automation import gfx_revision
+
+    if args.workspace is None or args.commit is None:
+        return _envelope("eu4_qualify", "refused", reason="qualification requires --workspace and --commit")
+    try:
+        report = gfx_revision.qualify(
+            args.workspace, args.commit, str(args.case) if args.case is not None else None)
+    except (gfx_revision.QualificationError, OSError, RuntimeError, ValueError,
+            subprocess.SubprocessError) as exc:
+        return _envelope("eu4_qualify", "refused", reason=str(exc), qualified=False)
+    if not args.full:
+        report["cases"] = [_compact_qualification_case(row) for row in report["cases"]]
+    complete = report["qualified"] or (
+        report["mode"] == "focused"
+        and report["cases"][0]["verdict"] in ("exact", "different"))
+    envelope = _envelope(
+        "eu4_qualify", "ok" if complete else "incomplete", report,
+        qualified=report["qualified"],
+        diagnostic="complete" if complete else "incomplete")
+    if args.full:
+        return envelope
+    measured = _measured_envelope(envelope)
+    size = _utf8_len(measured)
+    return (measured if size <= COMPACT_OUTPUT_CAP
+            else _essential_cap_error(measured, COMPACT_OUTPUT_CAP, size))
+
+
 def eu4_replay(args: argparse.Namespace) -> dict:
     if args.replay_op == "qualify":
-        from automation import gfx_revision
-
-        if args.workspace is None or args.commit is None:
-            return _envelope("eu4_replay", "refused", reason="qualification requires --workspace and --commit")
-        try:
-            report = gfx_revision.qualify(
-                args.workspace, args.commit, str(args.case) if args.case is not None else None)
-        except (gfx_revision.QualificationError, OSError, RuntimeError, ValueError,
-                subprocess.SubprocessError) as exc:
-            return _envelope("eu4_replay", "refused", reason=str(exc), qualified=False)
-        if not args.full:
-            report["cases"] = [_compact_qualification_case(row) for row in report["cases"]]
-        complete = report["qualified"] or (
-            report["mode"] == "focused"
-            and report["cases"][0]["verdict"] in ("exact", "different"))
-        envelope = _envelope(
-            "eu4_replay", "ok" if complete else "incomplete", report,
-            qualified=report["qualified"],
-            diagnostic="complete" if complete else "incomplete")
-        if args.full:
-            return envelope
-        measured = _measured_envelope(envelope)
-        size = _utf8_len(measured)
-        return (measured if size <= COMPACT_OUTPUT_CAP
-                else _essential_cap_error(measured, COMPACT_OUTPUT_CAP, size))
+        return eu4_qualify(args)
     if args.replay_op == "independent":
         if not args.frame or not args.replay_out:
             return _envelope("eu4_replay", "error",
                              reason="independent replay requires --frame and --replay-out")
-        rationale, refusal = _replay_rationale(args)
-        if refusal is not None:
-            return refusal
         faults: dict = {}
         if getattr(args, "disable_render_target_vflip", False):
             faults["disable_render_target_vflip"] = True
@@ -2896,8 +2008,7 @@ def eu4_replay(args: argparse.Namespace) -> dict:
             faults["sampler_shift_min"] = args.sampler_shift_min
         report = gfx_independent_replay.replay(
             Path(args.frame), Path(args.replay_out), shaders=args.shaders,
-            faults=faults, policy=getattr(args, "policy", None),
-            rationale=rationale)
+            faults=faults, policy=getattr(args, "policy", None))
         return _replay_diagnosis_envelope(report, Path(args.replay_out) / "replay-report.json",
                                           full=bool(getattr(args, "full", False)))
     if args.replay_op == "verify":
@@ -2955,9 +2066,6 @@ def eu4_replay(args: argparse.Namespace) -> dict:
         if not args.replay_out:
             return _envelope("eu4_replay", "error",
                              reason="sequence replay requires --replay-out/--out")
-        rationale, refusal = _replay_rationale(args)
-        if refusal is not None:
-            return refusal
         shaders = getattr(args, "shaders", None)
         if shaders is None:
             try:
@@ -3034,7 +2142,7 @@ def eu4_replay(args: argparse.Namespace) -> dict:
         rows = report.get("frames") or []
         last = rows[-1] if rows else {}
         status, diagnostic, verdict, evidence, qualified, details = (
-            _campaign_outcome(report))
+            m7_continuous.sequence_outcome(report))
         value = {
             "status": report.get("status"),
             "campaign_execution": details["campaign_execution"],
@@ -3098,12 +2206,9 @@ def eu4_replay(args: argparse.Namespace) -> dict:
             if not args.replay_out:
                 return _strategy_b_verify_result(
                     case_path, schema, manifest, _strategy_b_verify(case_path))
-            rationale, refusal = _replay_rationale(args)
-            if refusal is not None:
-                return refusal
             try:
                 report = gfx_replay_case.replay_case(
-                    case_path, Path(args.replay_out), rationale=rationale)
+                    case_path, Path(args.replay_out))
             except (RuntimeError, OSError, ValueError) as exc:
                 verification = getattr(exc, "verification", None)
                 if verification is None:
@@ -3158,12 +2263,8 @@ def eu4_replay(args: argparse.Namespace) -> dict:
             return _envelope(
                 "eu4_replay", "error",
                 reason="frame replay requires --frame and --replay-out/--out")
-        rationale, refusal = _replay_rationale(args)
-        if refusal is not None:
-            return refusal
         argv = ["automation.gfx_frame", "replay", "--frame", args.frame,
-                "--out", str(args.replay_out),
-                "--rationale", str(args.rationale)]
+                "--out", str(args.replay_out)]
         # ``gfx_frame`` resolves ``<frame>/shaders`` when no explicit
         # translation is supplied.  Passing an empty ``--shaders`` value here
         # would crash argv construction before that fallback can run.
@@ -3453,9 +2554,6 @@ def _parser() -> argparse.ArgumentParser:
     replay.add_argument("--metal", default=None,
                         help="already-produced Metal result directory for diagnose")
     replay.add_argument("--shaders", default=None)
-    replay.add_argument("--rationale", default=None,
-                        help="JSON file or inline JSON justifying an "
-                             "expensive replay experiment")
     replay.add_argument("--replay-out", "--out", dest="replay_out",
                         type=Path, default=None)
     replay.add_argument("--policy", default=None,
@@ -3515,11 +2613,164 @@ def _parser() -> argparse.ArgumentParser:
     case.add_argument("--full", action="store_true",
                       help="return the complete selected-event view instead "
                            "of the bounded agent projection")
+    qualify = sub.add_parser("eu4_qualify")
+    qualify.add_argument("--workspace", required=True, type=Path,
+                         help="candidate linked worktree with a clean index and no pending edits")
+    qualify.add_argument("--commit", required=True, help="full immutable candidate Git commit")
+    qualify.add_argument("--case", help="optional protected case ID for a focused diagnostic")
+    qualify.add_argument("--full", action="store_true", help="include the complete qualification record")
     return parser
+
+
+def _execute(args: argparse.Namespace) -> tuple[dict, int]:
+    implementations = {
+        "eu4_re_query": eu4_re_query,
+        "eu4_research": eu4_research,
+        "eu4_session": eu4_session,
+        "eu4_capture": eu4_capture,
+        "eu4_diff_run": eu4_diff_run,
+        "eu4_diff_inspect": eu4_diff_inspect,
+        "eu4_replay": eu4_replay,
+        "eu4_qualify": eu4_qualify,
+        "eu4_case_inspect": eu4_case_inspect,
+    }
+    try:
+        value = implementations[args.tool](args)
+        code = 0 if value.get("ok") else 2
+    except Exception as exc:  # noqa: BLE001 - one JSON envelope, always
+        value = _envelope(args.tool, "error", reason=f"{type(exc).__name__}: {exc}")
+        code = 3
+    return value, code
+
+
+# These entries explain when to use each operation. The CLI parser owns
+# argument names, types, required fields and defaults.
+NATIVE_TOOLS = {
+    "eu4_re_query": "Look up known original-engine functions, callers, ABI, layouts and provenance. Use before repeating reverse engineering.",
+    "eu4_research": "Investigate unresolved original behavior with sealed instructions, decompilation and static cross-references.",
+    "eu4_session": "Discover retained evidence or inspect a known session. Use to locate previous observations and replay artifacts before collecting more.",
+    "eu4_case_inspect": "Inspect a sealed frame or retained replay case. Choose an event to see original GL state, resources, uniforms and missing observations.",
+    "eu4_diff_inspect": "Localize a recorded rendering discrepancy before attempting a correction. Returns the first pair, state or health gaps, and evidence paths.",
+    "eu4_replay": "Execute supported retained frame, case or sequence replay, verify a case, or diagnose existing Metal artifacts. A completed replay is diagnostic.",
+    "eu4_qualify": "Independently evaluate a clean immutable worktree checkpoint with protected reference selection. Omit case to run all mandatory requirements. A focused check does not advance the qualified ref.",
+}
+
+_NATIVE_HIDDEN = {
+    "eu4_session": {"force", "grace", "executable"},
+    "eu4_qualify": {"workspace"},
+    "eu4_replay": {"workspace", "commit"},
+}
+_NATIVE_CHOICES = {
+    "eu4_session": {"list", "inspect", "discover"},
+    "eu4_replay": {"case", "frame", "independent", "sequence", "diagnose", "verify"},
+}
+_OP_NAMES = {"re_op", "research_op", "session_op", "replay_op"}
+_PARAMETER_NAMES = {"inspect_frame": "frame", "replay_out": "replay_out", "frame_dir": "frame_dirs"}
+_TYPE_NAMES = {None: "string", str: "string", Path: "string", int: "integer", float: "number"}
+
+
+def _native_parameters(tool: str):
+    parser = next(action.choices[tool] for action in _parser()._actions
+                  if isinstance(action, argparse._SubParsersAction))
+    for action in parser._actions:
+        if action.dest == "help" or action.dest in _NATIVE_HIDDEN.get(tool, ()):
+            continue
+        name = "op" if action.dest in _OP_NAMES else action.dest
+        if tool == "eu4_replay":
+            name = _PARAMETER_NAMES.get(action.dest, name)
+        elif tool == "eu4_case_inspect" and name == "inspect_frame":
+            name = "frame"
+        yield name, action
+
+
+def _parameter_schema(tool: str, name: str, action: argparse.Action) -> dict:
+    if isinstance(action, argparse._StoreTrueAction):
+        spec = {"type": "boolean"}
+    elif isinstance(action, argparse._AppendAction):
+        spec = {"type": "array", "items": {"type": _TYPE_NAMES[action.type]}}
+    else:
+        spec = {"type": _TYPE_NAMES[action.type]}
+    if action.choices:
+        choices = _NATIVE_CHOICES.get(tool, action.choices) if name == "op" else action.choices
+        spec["enum"] = [choice for choice in action.choices if choice in choices]
+    spec["description"] = action.help or name.replace("_", " ")
+    if action.default is not None:
+        spec["default"] = action.default
+    return spec
+
+
+def describe() -> list[dict]:
+    catalog = []
+    for tool, description in NATIVE_TOOLS.items():
+        actions = dict(_native_parameters(tool))
+        catalog.append({
+            "name": tool,
+            "description": description,
+            "parameters": {
+                "type": "object", "additionalProperties": False,
+                "properties": {name: _parameter_schema(tool, name, action)
+                               for name, action in actions.items()},
+                "required": [name for name, action in actions.items() if action.required],
+            },
+        })
+    return catalog
+
+
+def invoke(tool: str, arguments: dict, *, workspace: str | None = None) -> dict:
+    """Parse structured arguments using the same types and defaults as the CLI."""
+    if tool not in NATIVE_TOOLS or not isinstance(arguments, dict):
+        raise ValueError("expected a scientific tool name and a JSON argument object")
+    actions = dict(_native_parameters(tool))
+    if unknown := arguments.keys() - actions.keys():
+        raise ValueError(f"unexpected arguments for {tool}: {sorted(unknown)}")
+    options = []
+    positional = []
+    for name, action in actions.items():
+        if name not in arguments:
+            if action.required:
+                raise ValueError(f"{tool} requires {name}")
+            continue
+        value = arguments[name]
+        spec = _parameter_schema(tool, name, action)
+        kind = spec["type"]
+        types = {"string": (str,), "integer": (int,), "number": (float, int),
+                 "boolean": (bool,), "array": (list,)}
+        if type(value) not in types[kind] or ("enum" in spec and value not in spec["enum"]):
+            raise ValueError(f"invalid {name} for {tool}: {spec.get('enum', kind)}")
+        if kind == "array" and any(type(item) not in types[spec["items"]["type"]] for item in value):
+            raise ValueError(f"invalid item type in {name}")
+        if not action.option_strings:
+            positional.append(value)
+        elif kind == "boolean":
+            if value:
+                options.append(action.option_strings[0])
+        else:
+            values = value if kind == "array" else [value]
+            options.extend(f"{action.option_strings[0]}={item}" for item in values)
+    if tool == "eu4_qualify":
+        if not workspace:
+            raise ValueError("qualification requires a bound candidate worktree")
+        options.append(f"--workspace={workspace}")
+    args = _parser().parse_args([tool, *options, *(["--", *positional] if positional else [])])
+    value, _ = _execute(args)
+    return value
 
 
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
+    if raw == ["describe"]:
+        print(json.dumps(describe()))
+        return 0
+    if raw and raw[0] == "invoke":
+        try:
+            if len(raw) not in (3, 4):
+                raise ValueError("invoke requires TOOL JSON [WORKSPACE]")
+            value = invoke(raw[1], json.loads(raw[2]),
+                           workspace=raw[3] if len(raw) == 4 else None)
+        except (ValueError, SystemExit) as exc:
+            value = _envelope(raw[1] if len(raw) > 1 else "invoke", "error", reason=str(exc))
+        print(_emit_text(value), end="")
+        return 0 if value["ok"] else 2
     # ``--envelope-out`` is unambiguous in any position and must not be
     # confused with a subcommand's own ``--out`` (the replay output directory).
     envelope_out = None
@@ -3543,22 +2794,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(cleaned)
     if envelope_out is not None:
         args.out = envelope_out
-    implementations = {
-        "eu4_re_query": eu4_re_query,
-        "eu4_research": eu4_research,
-        "eu4_session": eu4_session,
-        "eu4_capture": eu4_capture,
-        "eu4_diff_run": eu4_diff_run,
-        "eu4_diff_inspect": eu4_diff_inspect,
-        "eu4_replay": eu4_replay,
-        "eu4_case_inspect": eu4_case_inspect,
-    }
-    try:
-        value = implementations[args.tool](args)
-        code = 0 if value.get("ok") else 2
-    except Exception as exc:  # noqa: BLE001 - one JSON envelope, always
-        value = _envelope(args.tool, "error", reason=f"{type(exc).__name__}: {exc}")
-        code = 3
+    value, code = _execute(args)
     text = _emit_text(value)
     if args.out is not None:
         envelope_path = Path(args.out)

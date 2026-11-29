@@ -213,7 +213,6 @@ class CliExitContractTests(unittest.TestCase):
                 code = gfx_independent_replay.main([
                     "--frame", str(Path(temporary) / "frame"),
                     "--out", str(out),
-                    "--rationale", str(rationale),
                 ])
         self.assertEqual(code, 1)
 

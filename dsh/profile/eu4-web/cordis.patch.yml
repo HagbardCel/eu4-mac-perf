@@ -1,23 +1,3 @@
-# EU4 DSH profile overlay -- tracked authoritative copy.
-# Synced into $DSH_HOME/profiles/eu4-web/cordis.patch.yml by dsh/scripts/provision.sh.
-#
-# Two deliberate deviations from the shipped web profile:
-#
-# 1. skill-filesystem: the web-app bundle disables the host-plane row because its
-#    presets own local discovery. This profile needs a host-plane skill root that
-#    points at the repository's existing .opencode/skills tree, so the row is
-#    re-enabled with customSkillDirs instead of duplicating skill content.
-# 2. eu4-goal: the out-of-tree plugin that owns campaign binding, trusted
-#    validation and the completion guard. Patch entries address an EXISTING id,
-#    so a new row requires the top-level `insert` form.
-#
-# Absolute machine paths are never committed; both values arrive from the
-# environment that dsh/scripts/run.sh and preflight.sh export.
-
-# A dedicated migration profile: keep this repository's reconstruction skill and
-# exclude the operator's personal skill roots. Without this, the EU4 agent sees
-# every unrelated skill under ~/.agents/skills -- 22 of them on this machine,
-# which bloats context and invites the wrong skill for the task.
 - id: skill-filesystem
   disabled: false
   config:
@@ -47,15 +27,31 @@
     - id: eu4-goal
       name: '@eu4/dsh-goal'
       config:
-        sidecar: !!js process.env.EU4_DSH_SIDECAR ?? ""
-        python: !!js process.env.EU4_DSH_PYTHON ?? ""
-        requireReview: !!js process.env.EU4_DSH_REQUIRE_REVIEW === 'true'
+        python: !!js process.env.EU4_DSH_PYTHON
+        infra: !!js process.env.EU4_DSH_INFRA_ROOT
+        native: !!js >-
+          ({
+            workspace: process.env.EU4_NATIVE_WORKSPACE,
+            branch: process.env.EU4_NATIVE_BRANCH,
+            deadline: process.env.EU4_NATIVE_DEADLINE,
+            stopPath: process.env.EU4_NATIVE_SESSION
+          })
     - id: eu4-tools
       name: '@eu4/dsh-tools'
       config:
-        # Absolute path resolved and verified by run.sh/preflight. No bare
-        # interpreter default: a launcher that forgets it must fail closed in
-        # the adapter rather than spawn a different installation.
-        python: !!js process.env.EU4_DSH_PYTHON ?? ''
-        infra: !!js process.env.EU4_DSH_INFRA_ROOT ?? process.cwd()
-        nativeWorkspace: !!js process.env.EU4_NATIVE_WORKSPACE ?? ''
+        python: !!js process.env.EU4_DSH_PYTHON
+        infra: !!js process.env.EU4_DSH_INFRA_ROOT
+        nativeWorkspace: !!js process.env.EU4_NATIVE_WORKSPACE
+- id: terminal-controller
+  disabled: true
+- id: workspace-files
+  disabled: true
+- id: schedule
+  disabled: true
+- id: ui-deliverables
+  disabled: true
+- id: ui-sidebar-terminal
+  disabled: true
+- id: bash-sandbox
+  config:
+    graceMs: 12000

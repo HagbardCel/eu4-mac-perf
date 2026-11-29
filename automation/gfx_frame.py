@@ -2571,37 +2571,13 @@ def _replay_mark(evidence: dict | None, **values) -> None:
 
 
 def replay_command(args: argparse.Namespace) -> int:
-    """Execute the direct frame-replay entry point.
-
-    Replay executions are not budgeted, but an agent-facing replay must state a
-    concise experiment rationale, and an explicit campaign stop still refuses.
-    Execution safety remains the replay host's timeout and process cleanup; a
-    failed replay is reported by its own result and is never promoted to
-    equivalence.
-    """
-    from automation import campaign_guard, experiment_rationale
-
+    """Execute the direct frame replay within the active execution window."""
     try:
-        # Removing quotas must not also bypass explicit campaign cancellation.
         campaign_guard.require_active_from_env()
     except campaign_guard.CampaignRefusal as exc:
-        print(f"replay refused: {exc.kind}: {exc.detail}", file=sys.stderr)
+        print(f"replay refused: {exc}", file=sys.stderr)
         return 3
-    try:
-        rationale = experiment_rationale.require(
-            getattr(args, "rationale", None), run_root=Path.cwd())
-    except experiment_rationale.RationaleError as exc:
-        print(f"replay refused: rationale: {exc}", file=sys.stderr)
-        return 3
-    out = Path(args.out).expanduser().resolve()
-    code = _replay_command_body(args, evidence=_replay_evidence(args))
-    if code == 0:
-        try:
-            result = json.loads((out / "replay.json").read_text())
-        except (OSError, json.JSONDecodeError):
-            result = {}
-        experiment_rationale.record(out, rationale, result=result)
-    return code
+    return _replay_command_body(args, evidence=_replay_evidence(args))
 
 
 def uv2_probe_replay_env(out: Path, args: argparse.Namespace) -> dict | None:
@@ -4278,11 +4254,6 @@ def _parser() -> argparse.ArgumentParser:
     rep.add_argument("--stop-after", type=int, default=None)
     rep.add_argument("--force", action="store_true")
     rep.add_argument("--force-build", action="store_true")
-    rep.add_argument(
-        "--rationale",
-        default=None,
-        help="JSON file or inline JSON justifying this replay experiment",
-    )
     rep.add_argument("--seed-marked", action="store_true")
     rep.add_argument("--capture-post", action="store_true")
     rep.add_argument(

@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "benchmark"))
 
 import eu4_gfx_op_capture as capture_reader  # noqa: E402
 import eu4_gfx_startup_trace as startup  # noqa: E402
-from automation import launch_ledger, state  # noqa: E402
+from automation import launch_ledger  # noqa: E402
 
 EXIT_COMPLETE = 0
 EXIT_INCOMPLETE = 2
@@ -396,13 +396,12 @@ def capture(args: argparse.Namespace) -> int:
         try:
             pointer = launch_ledger.read_pointer(root)
             if pointer is None:
-                token = state.claim_capture_budget(root, output, args.target, timeout=args.timeout)
-            else:
-                ledger_path = Path(pointer["ledger"])
-                token = launch_ledger.claim(
-                    ledger_path, campaign_id=root.name, run_root=root, output=output,
-                    targets=args.target, requested_timeout=args.timeout,
-                    executable_sha256=evidence.get("executable_sha256"))
+                raise ValueError("no launch provenance ledger at the supplied run root")
+            ledger_path = Path(pointer["ledger"])
+            token = launch_ledger.claim(
+                ledger_path, campaign_id=root.name, run_root=root, output=output,
+                targets=args.target, requested_timeout=args.timeout,
+                executable_sha256=evidence.get("executable_sha256"))
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"workflow launch refused: {exc}", file=sys.stderr)
             return EXIT_LIMIT
@@ -411,11 +410,8 @@ def capture(args: argparse.Namespace) -> int:
         if root is None:
             return
         try:
-            if ledger_path is not None:
-                launch_ledger.finish(ledger_path, token, pid=pid,
-                                     status="failed" if status.startswith("failed") else "completed")
-            else:
-                state.finish_capture_budget(root, token, pid=pid, status=status)
+            launch_ledger.finish(ledger_path, token, pid=pid,
+                                 status="failed" if status.startswith("failed") else "completed")
         except (OSError, RuntimeError, ValueError, StopIteration) as exc:
             print(f"workflow capture receipt could not be finalized: {exc}", file=sys.stderr)
 

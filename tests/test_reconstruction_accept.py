@@ -13,9 +13,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import automation.reconstruction_accept as accept
-from automation.runner import Runner
-from automation_fake import FakeAgent
-from test_automation_runner import write_campaign
 
 REPO = Path(__file__).resolve().parents[1]
 SHA = "b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d"
@@ -234,31 +231,6 @@ class ThinImportTests(unittest.TestCase):
         )
         self.assertNotIn("ModuleNotFoundError", ran.stderr)
         self.assertIn(json.loads(ran.stdout)["verdict"], {"fail", "unavailable"})
-
-
-class RunnerBlockerTests(unittest.TestCase):
-    def test_blocked_does_not_resume(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            checker = root / "accept.py"
-            checker.write_text(
-                "import json\nprint(json.dumps({'verdict':'blocked','diagnostics':'BLOCKER: encoder required'}))\n",
-                encoding="utf-8",
-            )
-            agent = FakeAgent()
-            runner = Runner(
-                __import__("automation.state", fromlist=["load_campaign"]).load_campaign(
-                    write_campaign(root, checker=checker, max_rounds=4)),
-                agent, root / "run",
-            )
-            state = runner.execute(resume_only=False)
-            self.assertEqual(state["pause_reason"], "semantic_blocker")
-            self.assertEqual(state["last_verdict"], "blocked")
-            self.assertIn("BLOCKER:", state["last_diagnostics"])
-            self.assertEqual(len(agent.submits), 1)
-            resumed = runner.execute(resume_only=True)
-            self.assertEqual(resumed["pause_reason"], "semantic_blocker")
-            self.assertEqual(len(agent.submits), 1)
 
 
 class IntegrationTests(unittest.TestCase):

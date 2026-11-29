@@ -388,7 +388,7 @@ class TrustedReferenceTests(unittest.TestCase):
                     self.fixture.write_metal()
                 out = self.root / scenario
                 args = ["--frame", str(self.frame), "--out", str(out),
-                        "--shaders", str(self.fixture.shaders), "--rationale", rationale]
+                        "--shaders", str(self.fixture.shaders)]
                 if scenario == "fault":
                     args.append("--disable-render-target-vflip")
                 stdout = io.StringIO()

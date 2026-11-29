@@ -221,7 +221,7 @@ def spawn(role: str, config: LaunchConfig, run_dir: Path, *, lease: launch_lease
     except test_profiles.LiveProfileError as exc:
         raise LaunchError("test_profile", str(exc)) from exc
     try:
-        guard = campaign_guard.require_live_campaign()
+        campaign_guard.require_live_campaign()
     except campaign_guard.CampaignRefusal as exc:
         raise LaunchError("campaign_refused", str(exc)) from exc
     if backend is None:
@@ -253,7 +253,7 @@ def spawn(role: str, config: LaunchConfig, run_dir: Path, *, lease: launch_lease
     argv = ["./eu4", *config.args]
     try:
         try:
-            campaign_guard.require_live_campaign(guard)
+            campaign_guard.require_live_campaign()
         except campaign_guard.CampaignRefusal as exc:
             raise LaunchError("campaign_refused", str(exc)) from exc
         process = subprocess.Popen(

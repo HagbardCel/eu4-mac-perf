@@ -3649,9 +3649,6 @@ def _parser():
     parser.add_argument("--disable-render-target-vflip", action="store_true")
     parser.add_argument("--sampler-shift", type=int, default=None)
     parser.add_argument("--sampler-shift-min", type=int, default=7)
-    parser.add_argument(
-        "--rationale", default=None,
-        help="JSON file or inline JSON justifying this expensive experiment")
     return parser
 
 
@@ -3722,18 +3719,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.sampler_shift is not None:
         faults["sampler_shift"] = args.sampler_shift
         faults["sampler_shift_min"] = args.sampler_shift_min
-    from automation import experiment_rationale
-
-    try:
-        rationale = experiment_rationale.require(
-            args.rationale, run_root=Path.cwd())
-    except experiment_rationale.RationaleError as exc:
-        print(json.dumps({"status": "refused", "reason": str(exc)}, indent=2))
-        return 2
     try:
         report = replay(args.frame, args.out, shaders=args.shaders,
-                        faults=faults, policy=args.policy,
-                        rationale=rationale)
+                        faults=faults, policy=args.policy)
     except ReplayError as exc:
         print(json.dumps({"status": "error", "reason": str(exc)}, indent=2))
         return 1
@@ -4179,20 +4167,9 @@ def replay(
     faults: dict | None = None,
     policy: Path | str | None = None,
     timeout: float = 1800.0,
-    rationale: dict | None = None,
 ) -> dict:
-    """Execute one independent replay.
-
-    Replays are not counted against a budget: an autonomous campaign may run as
-    many justified experiments as it can explain.  A safety stop is still
-    enforced.  A caller that supplies ``rationale`` states the question, the
-    existing evidence, the gap, the hypothesis, the expected information and the
-    cheaper alternatives already tried; the harness checks only that the record
-    is structurally complete and that its evidence resolves, then stores it
-    beside the result.  Scientific merit stays the agent's judgment, and no
-    result is cached or reused automatically.
-    """
-    from automation import campaign_guard, experiment_rationale
+    """Execute one independent replay within the active execution window."""
+    from automation import campaign_guard
 
     try:
         campaign_guard.require_active_from_env()
@@ -4201,18 +4178,8 @@ def replay(
                           f"{exc.kind}: {exc.detail}") from exc
     frame = Path(frame_dir).expanduser().resolve()
     out = Path(out_dir).expanduser().resolve()
-    if rationale is not None:
-        problems = (experiment_rationale.validate(rationale)
-                    or experiment_rationale.evidence_problems(
-                        rationale, run_root=out.parent))
-        if problems:
-            raise ReplayError("rationale_invalid", "; ".join(problems))
-    result = _replay_locked(
-        frame, out, shaders=shaders, faults=faults,
-        policy=policy, timeout=timeout)
-    if rationale is not None:
-        experiment_rationale.record(out, rationale, result=result)
-    return result
+    return _replay_locked(frame, out, shaders=shaders, faults=faults,
+                          policy=policy, timeout=timeout)
 
 
 def _replay_locked(
