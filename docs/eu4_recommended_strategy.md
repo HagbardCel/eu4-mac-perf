@@ -20,14 +20,14 @@ tiers. [Scientific charter](renderer-reconstruction-and-differential-validation.
 
 ## Current order of work
 
-1. **Complete the contraction.** R5a, R5b and R5d are merged. R5c and R5e are
+1. **Complete the contraction.** R5a, R5b and R5d are merged. R5c1, R5c2 and R5e are
    only partially complete: canonical case/workload representation, shared
    replay execution, comparison consolidation, protected replay build
    improvements, historical lifecycle/acceptance retirement and compatibility
    removal remain. The budget proposes transferring that residual scope into the
    contraction owners, subject to operator review; it is not a claim that R5 is
    complete. If that transfer is approved, the remaining refactoring phases are
-   the R6 operating-model proof and R7 final removal/integration; otherwise R5c
+   the R6 operating-model proof and R7 final removal/integration; otherwise R5c1, R5c2
    and R5e remain open. [R5 reconciliation and targets](architecture-budget.md#2-r5-programme-reconciliation)
 2. **Establish the autonomous operating model.** Prove bounded native DSH
    sessions, Git recovery, retained-evidence reuse and independent qualification

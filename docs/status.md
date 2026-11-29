@@ -78,7 +78,7 @@ for reproducible performance measurements.
 
 Proceed with the R6 operating-model proof and the contraction work packages in
 the [architecture budget](architecture-budget.md). R5a, R5b and R5d have merged.
-R5c and R5e are partially complete; their residual scope is proposed for transfer
+R5c1, R5c2 and R5e are partially complete; their residual scope is proposed for transfer
 to the contraction owners and requires operator review. The R5 programme is not
 claimed complete. The
 [agent recovery record](dsh-native-goal.md) links retired workflows to their

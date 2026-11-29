@@ -431,7 +431,8 @@ The following scientific validity constraints are permanent:
 - Verify aggregates against mandatory policy, individual case results and their
   artifacts.
 - Keep offline qualification distinct from live EU4 execution; offline
-  qualification cannot authorize or claim a live run.
+  qualification cannot launch original EU4, authorize a live run or claim live
+  evidence.
 - Preserve independently measured negative controls and require them in the
   applicable mandatory policy.
 - State comparison applicability across differing architectures, GL
@@ -609,6 +610,11 @@ Context, synchronization, resource lifetime, observation ordering and capture
 perturbation follow the actual scientific requirement. Production Metal must
 not depend on OpenGL/Metal interoperation.
 
+Live capture remains bounded and operator-authorized. It uses a fresh output
+destination, the host/GPU lease, an explicit deadline and cancellation, and
+terminates only processes it owns. Offline qualification cannot launch original
+EU4.
+
 ### 6.4 Common representation
 
 A small canonical representation covers:
@@ -640,9 +646,11 @@ duplicate intermediate representation, and explicit evidence provenance.
 - New functionality first reuses an existing function, extends it, generalizes
   it, consolidates implementations, or expresses the requirement as data or
   configuration. A new primitive requires a concrete justification.
-- Maintained modules, tests, tool operations, execution modes, configuration
-  keys and diagnostics are named by permanent responsibility, never by
-  historical milestone, refactoring phase, investigation or campaign.
+- Maintained modules, tests, tool operations, execution modes, runtime schemas,
+  receipt formats, output-directory conventions, environment variables,
+  internal dispatch identifiers, configuration keys and diagnostics are named
+  by permanent responsibility, never by historical milestone, refactoring
+  phase, investigation or campaign.
 - Historical identifiers belong in evidence, provenance, protected case
   identities, archived reproduction instructions, Git references and planning
   records.

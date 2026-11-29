@@ -36,8 +36,10 @@ not depend on OpenGL/Metal interoperation.
 ## Historical code policy
 
 Do not introduce milestone-driven module, class, function, tool, CLI, execution
-mode, configuration-key, test-framework, validation-pipeline, build-mechanism,
-resource-abstraction or diagnostic-interface names. Historical identifiers
+mode, runtime-schema, receipt-format, output-directory-convention, environment-
+variable, internal-dispatch, configuration-key, test-framework,
+validation-pipeline, build-mechanism, resource-abstraction or
+diagnostic-interface names. Historical identifiers
 belong in evidence, provenance, protected case identities, archived
 reproduction instructions, Git references and planning records. A historical
 case identity is data; it must not become an execution boundary. Generic
