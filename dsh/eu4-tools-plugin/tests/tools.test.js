@@ -13,6 +13,8 @@ const python = execFileSync(process.env.EU4_DSH_PYTHON || 'python3', [
   '-c', 'import sys; print(sys.executable)',
 ], { encoding: 'utf8' }).trim()
 
+process.env.EU4_DSH_PYTHON = python
+
 function mount(workspace) {
   const mounted = new Map()
   const spawned = []

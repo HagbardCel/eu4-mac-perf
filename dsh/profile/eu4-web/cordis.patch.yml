@@ -55,3 +55,5 @@
 - id: bash-sandbox
   config:
     graceMs: 12000
+- id: tool-goal
+  disabled: false

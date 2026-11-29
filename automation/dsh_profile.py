@@ -111,7 +111,7 @@ def exec_native(workspace: Path, minutes: float) -> None:
                               capture_output=True)
         rows = dict(re.findall(r"(?ms)^- id: ([^\n]+)\n(.*?)(?=^- id: |\Z)", dump.stdout))
         for plugin in ("eu4-goal", "eu4-tools", "goal", "goal-round-driver",
-                       "tool-goal", "command-goal", "skill-filesystem"):
+                       "tool-goal", "ui-goal", "skill-filesystem"):
             row = rows.get(plugin, "")
             if not row or re.search(r"(?m)^  disabled: (?!false\s*$)", row):
                 raise ValueError(f"{plugin} is unavailable in the composed profile")
