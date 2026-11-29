@@ -1094,27 +1094,27 @@ def _dependent_consumers(graph: dict, resource_id: str,
     ]
 
 
-def _suggested_checkpoint(graph: dict, final: dict) -> dict | None:
+def _suggested_checkpoint(graph: dict, final: dict, checkpoints: list[dict],
+                          lower: int | None) -> dict | None:
     """Propose one additional checkpoint when the final image differs alone."""
-    events = list(graph.get("events") or [])
-    if not events:
-        return None
-    last = max(events, key=_event_index)
-    event = _event_index(last)
-    if event < 0:
-        return None
-    resource = str(last.get("target") or "fb:0")
-    return {
-        "event": event,
-        "target": "0" if resource == "fb:0" else resource.split(":", 1)[-1],
-        "resource": resource,
-        "requires_capture": True,
-        "reason": (
-            "checkpoint the last captured event's target; when it is not the "
-            "final framebuffer, a checkpoint at or after the last default-"
-            "framebuffer write is required to separate the final pass"),
-        "final_statistics": final.get("statistics"),
-    }
+    for row in sorted(graph.get("events") or [], key=_event_index, reverse=True):
+        event = _event_index(row)
+        if event <= (lower if lower is not None else -1):
+            break
+        resource = str(row.get("target") or "fb:0")
+        target = resource.split(":", 1)[-1]
+        if any(item.get("event") == event
+               and _checkpoint_matches_resource(item, resource, target)
+               and _checkpoint_capture_matches(item.get("capture"), final.get("capture"))
+               for item in checkpoints):
+            continue
+        return {
+            "event": event, "target": target, "resource": resource,
+            "requires_capture": True,
+            "reason": "Inspect the latest available target observation near the final pass.",
+            "final_statistics": final.get("statistics"),
+        }
+    return None
 
 
 def _copy_source_evidence(checkpoints: list[dict],
@@ -1604,22 +1604,29 @@ def first_divergence(graph: dict, checkpoints: list[dict],
                 }
         interval_start = (source_previous
                           if copy_case and event_is_transfer else previous)
-        if (interval_start is None and recommended_action is None
-                and str(divergent_resource).startswith("tex:")
-                and (next_checkpoint is None or next_checkpoint.get("interval"))):
-            changes = _texture_lifetime_changes(graph, divergent_resource) or []
-            start = max((change for change in changes if 0 <= change < int(event)), default=0)
-            observed = {int(item["event"]) for item in checkpoints
-                        if item.get("event") is not None and item.get("resource") == divergent_resource
-                        and _checkpoint_capture_matches(item.get("capture"), divergent_capture)}
-            suggested = min((index for index in range(start, int(event)) if index not in observed),
-                            key=lambda index: abs(index - (start + int(event)) // 2), default=None)
-            next_checkpoint = None if suggested is None else {
-                "event": suggested, "target": first.get("target"), "resource": divergent_resource,
-                "requires_capture": True, "interval": [start, int(event)],
+        if (interval_start is None and next_checkpoint is None and recommended_action is None
+                and str(divergent_resource).startswith("tex:")):
+            next_checkpoint = {
+                "target": first.get("target"), "resource": divergent_resource,
+                "requires_capture": True, "interval": [0, int(event)],
                 "lower_bound": "unbounded",
                 "reason": "Inspect an earlier observation of the same texture.",
             }
+        if (next_checkpoint and next_checkpoint.get("interval")
+                and str(next_checkpoint["resource"]).startswith("tex:")):
+            resource = next_checkpoint["resource"]
+            start, stop = next_checkpoint["interval"]
+            if next_checkpoint["lower_bound"] == "unbounded":
+                changes = _texture_lifetime_changes(graph, resource) or []
+                start = max((change for change in changes if start <= change < stop), default=start)
+            observed = {int(item["event"]) for item in checkpoints
+                        if item.get("event") is not None
+                        and _checkpoint_matches_resource(item, resource, next_checkpoint["target"])
+                        and _checkpoint_capture_matches(item.get("capture"), divergent_capture)}
+            suggested = min((index for index in range(start, stop) if index not in observed),
+                            key=lambda index: abs(index - (start + stop) // 2), default=None)
+            next_checkpoint = None if suggested is None else {
+                **next_checkpoint, "event": suggested, "interval": [start, stop]}
         if (copy_case and source_evidence is not None
                 and source_evidence.get("status") == "unobserved"
                 and not (event_is_transfer
@@ -1765,6 +1772,7 @@ def first_divergence(graph: dict, checkpoints: list[dict],
             and _checkpoint_capture_matches(item.get("capture"), final.get("capture"))
         ]
         final_previous = max(final_matching) if final_matching else None
+        suggested = _suggested_checkpoint(graph, final, checkpoints, final_previous)
         return {
             "schema": "gfx-first-divergence/v1",
             "frame_id": frame_id,
@@ -1778,9 +1786,9 @@ def first_divergence(graph: dict, checkpoints: list[dict],
                 (final.get("statistics") or {}).get("differing_bounds")),
             "semantic": first_semantic,
             "intermediate": None,
-            "suggested_checkpoint": _suggested_checkpoint(graph, final),
+            "suggested_checkpoint": suggested,
             "recommended_checkpoint": _normalise_checkpoint(
-                _suggested_checkpoint(graph, final), "suggested_checkpoint"),
+                suggested, "suggested_checkpoint"),
             "unresolved_interval": {
                 "start_event": final_previous,
                 "end_event": last_event if last_event >= 0 else event_count,
@@ -2961,9 +2969,13 @@ def analyse_frame(frame_dir: Path | str, metal_result_dir: Path | str,
     digest_matches = bool(bound_readback) and bound_readback == final.get("candidate_sha256")
     final["capture"] = capture if identity.get("status") == "verified" and digest_matches else {}
     readback_mismatch = bound_readback and final.get("candidate_sha256") and not digest_matches
+    readback_unbound = identity.get("status") == "verified" and not bound_readback
     if readback_mismatch:
         identity = {**identity, "status": "mismatch",
                     "problems": [*identity.get("problems", []), "shadow report readback digest differs"]}
+    elif readback_unbound:
+        identity = {**identity, "status": "incomplete",
+                    "problems": [*identity.get("problems", []), "shadow report lacks a readback digest"]}
     frame_info = trace.get("frame") or {}
     frame_id = (seal or {}).get("capture_frame_id")
     present_index = (seal or {}).get("present_index",
@@ -2994,7 +3006,7 @@ def analyse_frame(frame_dir: Path | str, metal_result_dir: Path | str,
     }
     operation_coverage = ("invalid" if execution_problems else
                           "partial" if partial else "complete")
-    if execution_problems or partial or fault_record or readback_mismatch or receipt_error:
+    if execution_problems or partial or fault_record or readback_mismatch or readback_unbound or receipt_error:
         divergence = {
             "schema": "gfx-first-divergence/v1",
             "frame_id": frame_id,

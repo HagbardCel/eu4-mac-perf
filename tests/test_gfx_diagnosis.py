@@ -775,6 +775,15 @@ class DiagnosisContractTests(unittest.TestCase):
         self.assertEqual(report["classification"], "invalid_provenance")
         self.assertFalse(report["pixels"]["final"]["capture"])
 
+    def test_missing_readback_digest_cannot_qualify(self):
+        path = self.fixture.metal / "shadow-report.json"
+        shadow = json.loads(path.read_text())
+        shadow.pop("metal")
+        path.write_text(json.dumps(shadow))
+        report = self.fixture.diagnose()
+        self.assertEqual(report["classification"], "incomplete_diagnostics")
+        self.assertEqual(report["first_divergence"]["kind"], "diagnostic_execution")
+
     def test_single_pixel_intermediate_difference_is_localized(self):
         payload = bytearray(self.fixture.rt_payload)
         payload[0] = (payload[0] + 1) % 256
@@ -1873,6 +1882,26 @@ class CheckpointBisectionTests(unittest.TestCase):
                     self.graph(), [match],
                     {"status": "divergent", "capture": final_capture})
                 self.assertEqual(result["unresolved_interval"]["start_event"], expected)
+
+    def test_observed_texture_checkpoint_is_not_recommended_again(self):
+        capture = self.capture()
+        lower, observed, upper = [
+            self.checkpoint_with_capture(event, status, capture)
+            | {"target": "442", "resource": "tex:442"}
+            for event, status in ((10, "match"), (76, "divergent_diagnostic"),
+                                  (142, "divergent"))
+        ]
+        graph = self.graph() | {
+            "history": {"status": "verified", "lifecycle_bound": True},
+            "events": [{"event": 142, "kind": "copy", "target": "tex:442"}],
+        }
+        final = {"status": "divergent", "capture": capture}
+        value = gfx_independent_replay.first_divergence(graph, [lower, observed, upper], final)
+        self.assertEqual(value["unresolved_interval"]["start_event"], 10)
+        self.assertNotEqual(value["recommended_checkpoint"]["event"], 76)
+        value = gfx_independent_replay.first_divergence(
+            graph, [upper | {"status": "match"}], final)
+        self.assertIsNone(value["recommended_checkpoint"])
 
     def test_identity_without_an_event_stream_does_not_match(self):
         capture = self.capture()
