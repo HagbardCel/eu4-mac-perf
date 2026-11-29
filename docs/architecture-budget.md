@@ -221,7 +221,7 @@ families, not a measured delta:
 | Legacy acceptance/qualification (C4c) | 1,300 | 300 | 1,000 | 700–1,500 |
 | Oracle orchestration (D4) | 419 | 0 | 419 | exact |
 | Historical lifecycle/acceptance (E3) | 3,400 | 200 | 3,200 | 2,200–4,200 |
-| Transferred orchestration to F1/F2 | 0 | 300 | −300 | −300 to −500 |
+| Transferred orchestration to F1f attribution | 0 | 300 | −300 | −300 to −500 |
 | Repository management (F2c) | 400 | 100 | 300 | 150–500 |
 | Acceptance/campaign tests (G) | 1,000 | 200 | 800 | 500–1,200 |
 | **Total** | **11,119** | **1,900** | **9,219** | **7,000–12,000** |
@@ -229,8 +229,9 @@ families, not a measured delta:
 Transfers are shown explicitly rather than netted invisibly. Roughly 300 lines
 of measurement orchestration move from historical campaign code into F1/F2: the
 E3 row keeps only its in-domain 200 replacement lines and a 3,200 net saving,
-while the transfer row adds 300 lines and a −300 net against the F1/F2 forecast.
-F2c's 300-line repository-management saving is therefore offset, so F's
+while the transfer row adds 300 lines and a −300 net. The 300 lines are
+provisionally charged to **F1f attribution** (F1f post-R5 2,166). F2c's 300-line
+repository-management saving offsets them (F2c post-R5 1,529), so F's aggregate
 post-R5 estimate stays at 12,458. The central repository total is unchanged;
 only its destination-domain attribution moves. Reductions already delivered by
 #307–#310 are in the measured baseline and are not counted again.
@@ -287,8 +288,8 @@ Targets are thousands of authored physical source lines.
 | E2 Native DSH integration | 1.376 | 1.376 | 0.9 | 0.476 | 0.476 | Medium–high |
 | E3 Historical campaign orchestration | 7.100 | 3.900 | 0 | 7.100 | 3.900 | Medium |
 | **F Profiling/infrastructure** | 12.458 | 12.458 | 2.5 | 9.958 | 9.958 | Medium |
-| F1 Profiling and attribution | 8.079 | 8.079 | 2.2 | 5.879 | 5.879 | Medium |
-| F2 General repository tooling | 4.136 | 4.136 | 0.3 | 3.836 | 3.836 | Medium |
+| F1 Profiling and attribution | 8.079 | 8.379 | 2.2 | 5.879 | 6.179 | Medium |
+| F2 General repository tooling | 4.136 | 3.836 | 0.3 | 3.836 | 3.536 | Medium |
 | F3 Historical optimization | 0.243 | 0.243 | 0 | 0.243 | 0.243 | High |
 | **G Tests** | 96.382 | 95.582 | 7.6 | 88.782 | 87.982 | Low–medium |
 | G1 Renderer/capture/replay tests | 60.927 | 60.627 | 3.8 | 57.127 | 56.827 | Low |
@@ -457,11 +458,11 @@ Children reconcile to parents in [§4.8](#48-parent-child-reconciliation).
 | F1c CPU/thread | libproc/mach CPU and reconcile | `thread_cpu_*`, `cpu_reconcile`, `cpu_delta` | 1,253 | 1,253 | 400 | 853 | Reuse OS APIs and one reconciliation | Preserve CPU accounting and failure semantics | Medium |
 | F1d GPU | GPU execution timing | `eu4_gfx_perf` | 450 | 450 | 300 | 150 | Metal completion timing; Instruments | Preserve GPU timing limits | Medium |
 | F1e Power | powermetrics power | `r0_*`, powermetrics helpers | 2,827 | 2,827 | 200 | 2,627 | Reuse powermetrics; preserve protocol as data | Preserve power identity and startup ownership | Medium |
-| F1f Attribution | Engine/renderer attribution analysis | `analysis/tools`, cache profile | 1,866 | 1,866 | 500 | 1,366 | One attribution report | Preserve measured attribution and negative findings | Low–medium |
+| F1f Attribution | Engine/renderer attribution analysis | `analysis/tools`, cache profile | 1,866 | 2,166 | 500 | 1,366 | One attribution report | Preserve measured attribution and negative findings | Low–medium |
 | F1g Statistics/reporting | Benchmark CLI and statistics | `eu4_benchmark` | 1,123 | 1,123 | 300 | 823 | Reuse NumPy/statistics; one report owner | Preserve measurement identity | Medium |
 | F2a Test runner/profiles | Offline gate, profiles, runner | `test_runner`, `test_profiles` | 1,337 | 1,337 | 150 | 1,187 | Reuse unittest; keep mandatory gate | Preserve coverage floor and logs | Medium |
 | F2b Native build support | Build/dependency closure | `native_build`, `replay_host_dependencies`, `python_runtime`, `state` | 970 | 970 | 100 | 870 | Reuse compiler/Git; one closure | Preserve build reuse and failure distinction | Medium |
-| F2c Repository audit/CI | Repo audit, link/path guards, CI | `tooling/common`, CI, hooks | 1,829 | 1,829 | 50 | 1,779 | Keep only project-specific guards | Preserve link/inventory/evidence checks | Medium |
+| F2c Repository audit/CI | Repo audit, link/path guards, CI | `tooling/common`, CI, hooks | 1,829 | 1,529 | 50 | 1,779 | Keep only project-specific guards | Preserve link/inventory/evidence checks | Medium |
 | F3 Historical optimization | Historical efficiency trials | `analysis/.../trials.py` | 243 | 243 | 0 | 243 | Archive findings | Preserve negative results | High |
 
 ### 4.7 G Tests
@@ -860,7 +861,7 @@ for row in census:
 
 expected = {"A": (27813, 27813, 7500), "B": (38085, 38085, 3500),
             "C": (42567, 37767, 3400), "D": (31853, 31434, 3500),
-            "E": (11214, 8314, 1500), "F": (12458, 12158, 2500),
+            "E": (11214, 8014, 1500), "F": (12458, 12458, 2500),
             "G": (96382, 95582, 7600)}
 for parent, (current, post_r5, target) in expected.items():
     assert sum(value for leaf, value in region.items() if leaf.startswith(parent)) == current
@@ -876,9 +877,13 @@ for parent in "ABCDEFG":
     print(parent, sum(value for leaf, value in region.items() if leaf.startswith(parent)))
 ```
 
-The script prints 672 paths, 260,372 current source LOC, the three responsibility
-totals and the seven domain totals. It fails if any path, LOC, mixed allocation,
-parent total, responsibility total, post-R5 total or target total differs.
+The current parent and responsibility totals are reproduced from the pinned
+baseline. The post-R5 and target values in the expected table are documented
+planning allocations, not baseline measurements; the script checks only that
+they sum consistently. The script prints 672 paths, 260,372 current source LOC,
+the three responsibility totals and the seven domain totals. It fails if any
+path, LOC, mixed allocation, current parent/current responsibility total,
+post-R5 aggregate or target aggregate differs.
 
 ### 10.2 Validation performed
 
