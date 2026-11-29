@@ -395,14 +395,14 @@ def capture_identity(seal: dict | None, trace: dict,
     return identity
 
 
-def _capture_key(value) -> tuple[str, str, str] | None:
+def _capture_key(value) -> tuple | None:
     if not isinstance(value, dict):
         return None
     parts = (value.get("session_id"), value.get("capture_frame_id"),
              value.get("event_stream_sha256"))
     if any(part is None for part in parts):
         return None
-    return tuple(str(part) for part in parts)
+    return (*map(str, parts), value.get("manifest_sha256"), value.get("reference_sha256"))
 
 
 def _checkpoint_capture_matches(left, right) -> bool:
@@ -415,7 +415,7 @@ def _checkpoint_capture_matches(left, right) -> bool:
     """
     left_key = _capture_key(left)
     right_key = _capture_key(right)
-    if left_key is None and right_key is None:
+    if left is None and right is None:
         return True
     return left_key is not None and left_key == right_key
 
@@ -825,12 +825,6 @@ def reconcile_checkpoints(graph: dict, request: dict, replay: dict,
             "candidate_pixel_format": _normalize_format(item.get("pixel_format"))
             or None,
         }
-        if "generation" in item:
-            generation = item["generation"]
-            if type(generation) is not int or generation < 0:
-                fail("checkpoint has an invalid resource generation")
-                continue
-            entry["generation"] = generation
         for optional in ("max_ulp_error", "exact_bitwise", "format_scope"):
             if optional in statistics:
                 entry["statistics"][optional] = statistics[optional]
@@ -1225,6 +1219,26 @@ def _checkpoint_matches_resource(item: dict, resource, target) -> bool:
     return str(item.get("target") or "") == str(target or "")
 
 
+def _same_checkpoint_lifetime(graph: dict, lower: dict, upper: dict) -> bool:
+    """Reject known texture lifetime changes while allowing ordinary draws."""
+    resource = upper.get("resource")
+    target = upper.get("target")
+    if (lower.get("authoritative") is not True or upper.get("authoritative") is not True
+            or lower.get("target") != target
+            or not _checkpoint_matches_resource(lower, resource, target)):
+        return False
+    history = graph.get("history") or {}
+    if history.get("status") != "verified" or not str(resource).startswith("tex:"):
+        return True
+    name = resource.split(":", 1)[1]
+    # The replay generation counts ordinary writes. Only verified history can
+    # identify a deletion or CPU texture mutation that may replace storage.
+    start, end = int(lower["event"]), int(upper["event"])
+    return not any(start <= event <= end
+                   for kind in ("delete_events", "mutation_events")
+                   for event in (history.get(kind) or {}).get(name, []))
+
+
 def first_divergence(graph: dict, checkpoints: list[dict],
                      final: dict, *, binding_audit: dict | None = None,
                      fault: dict | None = None,
@@ -1327,19 +1341,14 @@ def first_divergence(graph: dict, checkpoints: list[dict],
         producer_context = _event_context(
             graph, producer.get("event") if producer else event)
         divergent_resource = first.get("resource")
-        divergent_target = first.get("target")
         divergent_capture = first.get("capture")
         matching: list[int] = []
         foreign_capture: list[int] = []
         for item in checkpoints:
             if (item.get("status") != "match"
-                    or item.get("authoritative") is not True
-                    or item.get("generation") != first.get("generation")
-                    or item.get("target") != divergent_target
                     or item.get("event") is None
                     or int(item["event"]) >= int(event or 0)
-                    or not _checkpoint_matches_resource(
-                        item, divergent_resource, divergent_target)):
+                    or not _same_checkpoint_lifetime(graph, item, first)):
                 continue
             if _checkpoint_capture_matches(item.get("capture"),
                                            divergent_capture):
@@ -1404,13 +1413,9 @@ def first_divergence(graph: dict, checkpoints: list[dict],
         source_foreign: list[int] = []
         for item in checkpoints:
             if (item.get("status") != "match"
-                    or item.get("authoritative") is not True
-                    or source_observation.get("authoritative") is not True
-                    or item.get("generation") != source_observation.get("generation")
                     or item.get("event") is None
                     or int(item["event"]) >= int(source_bound or event or 0)
-                    or str(item.get("target")) != source_target
-                    or not _checkpoint_matches_resource(item, source_resource, source_target)):
+                    or not _same_checkpoint_lifetime(graph, item, source_observation)):
                 continue
             if _checkpoint_capture_matches(item.get("capture"),
                                            divergent_capture):

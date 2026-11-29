@@ -459,12 +459,7 @@ class DiagnosisContractTests(unittest.TestCase):
         self.fixture.write_metal(
             candidate=(bytes([2]) + self.fixture.reference[1:]),
             checkpoint_payload=bytes([9]) * (WIDTH * HEIGHT * 4))
-        replay_path = self.fixture.metal / "replay.json"
-        replay = json.loads(replay_path.read_text())
-        replay["checkpoints"][0]["generation"] = 3
-        replay_path.write_text(json.dumps(replay))
         report = self.fixture.diagnose()
-        self.assertEqual(report["checkpoints"][0]["generation"], 3)
         divergence = report["first_divergence"]
         self.assertEqual(divergence["kind"], "intermediate")
         self.assertEqual(divergence["event"], 4)
@@ -1692,19 +1687,21 @@ class CheckpointBisectionTests(unittest.TestCase):
         self.assertEqual(checkpoint["interval"], [142, 284])
         self.assertEqual(checkpoint["lower_bound"], "same_resource_match")
 
-    def test_copy_source_lower_bound_requires_authority_and_generation(self):
-        capture = self.capture()
-        lower = self.checkpoint_with_capture(142, "match", capture)
-        upper = self.checkpoint_with_capture(284, "divergent", capture, mismatched=4)
-        upper["generation"] = 4
-        for metadata in ({"generation": 3}, {"generation": 4, "authoritative": False},
-                         {"generation": 4, "capture": self.capture(frame=8)}):
-            with self.subTest(metadata=metadata):
+    def test_copy_source_lower_bound_is_bound_to_authority_and_full_seal(self):
+        capture = self.capture() | {"manifest_sha256": "a" * 64}
+        lower = self.checkpoint_with_capture(142, "match", capture) | {"generation": 12}
+        upper = (self.checkpoint_with_capture(284, "divergent", capture, mismatched=4)
+                 | {"generation": 23})
+        for candidate, expected in (
+                (lower, 142),
+                (lower | {"authoritative": False}, None),
+                (lower | {"capture": capture | {"manifest_sha256": "b" * 64}}, None)):
+            with self.subTest(candidate=candidate):
                 value = gfx_independent_replay.first_divergence(
-                    self.graph(), [lower | metadata, upper],
+                    self.graph(), [candidate, upper],
                     {"status": "divergent", "statistics": {}},
                     checkpoint_validation={"status": "ok"})
-                self.assertIsNone(value["unresolved_interval"]["start_event"])
+                self.assertEqual(value["unresolved_interval"]["start_event"], expected)
 
     def test_divergent_142_is_unbounded_and_recommends_71(self):
         value = gfx_independent_replay.first_divergence(
@@ -1806,19 +1803,20 @@ class CheckpointBisectionTests(unittest.TestCase):
             value["cross_capture_excluded"]["capture_matches"], [71])
         self.assertEqual(value["next_checkpoint"]["event"], 71)
 
-    def test_only_authoritative_same_target_and_generation_match_can_bound(self):
+    def test_texture_lifetime_break_cannot_bound(self):
         capture = self.capture()
         lower = self.checkpoint_with_capture(71, "match", capture)
         upper = self.checkpoint_with_capture(142, "divergent", capture, mismatched=4)
-        upper["generation"] = 2
-        for metadata in ({"generation": 1}, {"generation": 2, "target": "3"},
-                         {"generation": 2, "authoritative": False}):
-            with self.subTest(metadata=metadata):
+        lower.update(target="442", resource="tex:442")
+        upper.update(target="442", resource="tex:442")
+        for changes, expected in (([], 71), ([72], None)):
+            with self.subTest(changes=changes):
+                graph = self.graph() | {"history": {"status": "verified",
+                                                     "delete_events": {"442": changes}}}
                 value = gfx_independent_replay.first_divergence(
-                    self.graph(), [lower | metadata, upper],
-                    {"status": "divergent", "statistics": {}},
+                    graph, [lower, upper], {"status": "divergent", "statistics": {}},
                     checkpoint_validation={"status": "ok"})
-                self.assertIsNone(value["unresolved_interval"]["start_event"])
+                self.assertEqual(value["unresolved_interval"]["start_event"], expected)
 
     def test_identity_without_an_event_stream_does_not_match(self):
         capture = self.capture()

@@ -1229,6 +1229,7 @@ def build(frame_dir: Path | str, trace: dict | None = None, *,
             "carried_renderer_outputs": history.get(
                 "carried_renderer_outputs") or [],
             "reasons": history.get("reasons") or [],
+            "delete_events": history.get("delete_events") or {},
             "mutation_events": history.get("mutation_events") or {},
         },
         "carried_resources": sorted(
