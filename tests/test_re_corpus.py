@@ -143,15 +143,5 @@ class BundleDigestTests(unittest.TestCase):
         self.assertEqual(len(d1), 64)
 
 
-class TargetPinTests(unittest.TestCase):
-    def test_target_sha_matches_benchmark_inventory(self) -> None:
-        target = json.loads(
-            (Path(__file__).resolve().parents[1] / "reverse_engineering" / "target.json").read_text()
-        )
-        engine = Path(__file__).resolve().parents[1] / "benchmark" / "eu4_engine_inventory.py"
-        text = engine.read_text()
-        self.assertIn(target["sha256"], text)
-
-
 if __name__ == "__main__":
     unittest.main()

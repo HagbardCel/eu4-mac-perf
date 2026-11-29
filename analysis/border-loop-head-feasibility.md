@@ -9,7 +9,7 @@ Close static Gates 2/3a/3b design for **prefix-batch** loop-head mutation before
 
 ## Evidence (mechanical)
 
-Verdict derived from [tools/border_loop_evidence.py](tools/border_loop_evidence.py):
+Verdict derived from [tools/border_loop_evidence.py](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/analysis/tools/border_loop_evidence.py):
 
 ```text
 any static_criteria == FAIL  → NO_GO

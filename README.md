@@ -49,13 +49,10 @@ PYTHONPATH=benchmark:. python3.14 -m unittest discover -s tests
 CI exercises Python **3.14 only**. That is the sole tested version; it does not
 establish compatibility with older Python releases.
 
-Phase C sealed evidence verification (CI gate; capsule is closed — see [docs/status.md](docs/status.md)):
-
-```sh
-PYTHONPATH=benchmark python3.14 benchmark/eu4_frame_model.py verify-evidence \
-  results/20261003T210202Z-intrusive-diagnostic --profile intrusive_complete_v1
-```
-
-Live profiler and Phase C capture commands are documented in the [operations manual](docs/reference/profiler-and-benchmark-operations.md) (do not repeat Phase C live capture for new diagnostic data).
+The Phase C capsule is closed and its historical verifier is no longer part of
+current main. Reproduce the recorded verification in a detached checkout of the
+pinned pre-retirement revision `10afc9ab`; the exact command and outcome are in
+the [operations manual](docs/reference/profiler-and-benchmark-operations.md)
+(do not repeat Phase C live capture for new diagnostic data).
 
 Conventions and document types: [docs/conventions.md](docs/conventions.md).

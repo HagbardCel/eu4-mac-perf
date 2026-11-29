@@ -1,5 +1,11 @@
 # Gfx subrecord submission experiment (runbook)
 
+> **Retired in R5b.** This experiment's executable implementation was removed.
+> Reproduce it from the pinned pre-retirement revision
+> [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+> The findings and evidence identities below remain authoritative for their
+> recorded scope.
+
 Profiler-off harness for mesh subrecord optimization candidates. Static RE and go/no-go live under `analysis/`.
 
 ## Build

@@ -1,5 +1,11 @@
 # Border multidraw ABABA (capability 2)
 
+> **Retired in R5b.** This experiment's executable implementation was removed.
+> Reproduce it from the pinned pre-retirement revision
+> [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+> The findings and evidence identities below remain authoritative for their
+> recorded scope.
+
 Profiler-off harness for border draw observation. Static gates: [border-multidraw-go-nogo.md](../analysis/border-multidraw-go-nogo.md) — **mutation NO-GO** for GL interpose; **no manual Venice ABABA** is authorized until loop-head mutation and a new PR B GO.
 
 ## Build

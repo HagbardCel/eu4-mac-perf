@@ -17,7 +17,7 @@ class GfxDrawIndexedTests(unittest.TestCase):
         sources = [
             ROOT / "tests/gfx_draw_indexed_host.c",
             ROOT / "benchmark/eu4_gfx_draw_indexed.c",
-            ROOT / "benchmark/eu4_metal_draw.m",
+            ROOT / "tests/gfx_draw_indexed_metal.m",
         ]
         command = [
             "clang", "-arch", "arm64", "-Wall", "-Wextra", "-fobjc-arc",

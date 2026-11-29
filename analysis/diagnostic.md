@@ -83,12 +83,12 @@ unchanged wakeup rate does not make a timer patch a credible power fix.
 
 **Revised decision:** use the next manual launch for a lightweight
 pass-through / texture / vertex / uniform state-cache comparison. The
-[version-pinned controller](../benchmark/eu4_state_cache.py) requires offline
+[version-pinned controller](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/benchmark/eu4_state_cache.py) requires offline
 GL and pixel-equivalence checks first. Static inspection also found
 that `CInGameIdler::Render()` clears the default framebuffer and then calls
 `CEU3GraphicalMap::Render()` before rendering the 2D UI. Skipping the map call
 would therefore require a new composition path and would not preserve the
-animated map. A narrower fallback is the [version-pinned paused-idle pacer](../benchmark/eu4_idle_pacer.py):
+animated map. A narrower fallback is the [version-pinned paused-idle pacer](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/benchmark/eu4_idle_pacer.py):
 it leaves the display at 120 Hz and rendering quality intact, but limits
 animation to 60 swaps/s after three seconds without input while the game
 itself reports paused. OFF is a direct pass-through. This can still affect

@@ -29,14 +29,6 @@ public:
 static CApplication app;
 CApplication *CApplication::AccessInstance() { return &app; }
 
-static bool set_mode(int mode) {
-    FILE *file=std::fopen(std::getenv("EU4_PACE_CONTROL"),"r+b");
-    if (!file) return false;
-    std::fputc(mode,file);
-    std::fclose(file);
-    return true;
-}
-
 int main() {
     CGameSpeed speed;
     CInGameIdler idler;
@@ -55,20 +47,9 @@ int main() {
     for (int i=0;i<660;i++) {
         CGLFlushDrawable(context);
         usleep(10000);
-        if (i==110 && !set_mode(1)) return 4;
-        if (i==220) {
-            paused_flag=false;
-            if (!set_mode(0)) return 4;
-        }
-        if (i==330 && !set_mode(1)) return 4;
-        if (i==440) {
-            paused_flag=true;
-            setenv("EU4_PACE_TEST_IDLE","0",1);
-        }
-        if (i==550) {
-            app.current=nullptr;
-            setenv("EU4_PACE_TEST_IDLE","1",1);
-        }
+        if (i==220) paused_flag=false;
+        if (i==440) paused_flag=true;
+        if (i==550) app.current=nullptr;
     }
     CGLSetCurrentContext(nullptr);
     CGLDestroyContext(context);

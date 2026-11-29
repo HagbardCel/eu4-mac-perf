@@ -1,6 +1,6 @@
 # Gfx subrecord multi-hypothesis matrix (PR A exit)
 
-Protocol v3 uses **one bit index per hypothesis** in both `supported_hypothesis_mask` and `safety_qualified_hypothesis_mask` ([`submission_counter_schema.json`](../benchmark/submission_counter_schema.json)).
+Protocol v3 uses **one bit index per hypothesis** in both `supported_hypothesis_mask` and `safety_qualified_hypothesis_mask` ([`submission_counter_schema.json`](https://github.com/HagbardCel/eu4-mac-perf/blob/10afc9ab3e1aebd3dddde37edac9526744de3c8f/benchmark/submission_counter_schema.json)).
 
 ## Hypothesis table
 

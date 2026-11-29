@@ -1,5 +1,11 @@
 # Profiler verification — 2026-10-02
 
+> **Historical (closed Phase C).** Phase C is closed and its executable
+> implementation was retired in R5b. This document is retained as a historical
+> record; the original implementation and contracts are recoverable at the
+> pinned pre-retirement revision
+> [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+
 **Offline acceptance still fails; residual discovery remains blocked before launch.**
 The measurements below are from reviewed commit `f2cf2fb`. The current worktree
 adds diagnostic feature controls, a provenance-aware draw manifest, capture-free

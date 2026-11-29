@@ -1,5 +1,11 @@
 # Paused-frame profiler correction plan
 
+> **Historical (closed Phase C).** Phase C is closed and its executable
+> implementation was retired in R5b. This document is retained as a historical
+> record; the original implementation and contracts are recoverable at the
+> pinned pre-retirement revision
+> [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+
 The design below remains the active acceptance contract. The measurements and
 reviewed implementation are from 2026-10-02 at `f2cf2fb` on
 `profiler-overhead-calibration`; `main` remains at `a36f942`. The shared worktree

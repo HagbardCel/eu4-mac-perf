@@ -13,7 +13,9 @@ Frozen before any Oracle migration so later changes are measured against a fixed
 
 ## Checks
 
-Commands run from the repository root.
+Commands run from the repository root. This is a historical baseline; the
+profiler command requires a detached checkout of the pre-retirement revision
+[`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
 
 | Check | Command | Result |
 | --- | --- | --- |

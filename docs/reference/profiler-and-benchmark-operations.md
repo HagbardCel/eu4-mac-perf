@@ -302,235 +302,47 @@ remain available. Those three results predate pointer parking; the updated
 pointer handling passed offline preflight but has not yet been measured in a
 new game run.
 
-## State-cache validation
+## Retired state-cache and sampler-uniform experiments
 
-The final fine-grained state hypothesis is tested separately by the
-[sampler-uniform controller](../../benchmark/eu4_sampler_uniform.py). It uses the
-same unattended Venice fixture and installed power helper, then runs a paused
-`A–U–A–U–A` comparison with 30-second phases after a 90-second warm-up. `A`
-forwards every sampler assignment; `U` suppresses duplicate assignments only
-from the 16 verified `SShaderOpenGL::SetAll()` loop calls. The seventeenth
-tail-called assignment always forwards. The shim discards its cache on GL
-context switches, which occur frequently in EU IV.
+Both experiments are retired; their controllers, native probes and tests were
+removed in R5b. Recover the implementation from the pinned pre-retirement
+revision [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f). The measured outcomes, negative results and
+workload limits are recorded in the
+[canonical rendering findings](../eu4_macos_rendering_findings.md#retired-investigation-summaries-kept-for-reconstructionmetal-work). Neither experiment justified an
+executable patch.
 
-```sh
-python3 benchmark/eu4_sampler_uniform.py preflight
-python3 benchmark/eu4_sampler_uniform.py run
-```
+## Retired paused-idle pacer experiment
 
-The run saves a manifest, aligned power/swap/sampler counts, five phase
-screenshots and `validation.json`/`.md`. The completed
-[validation](../../results/20260928T081714Z-sampler-uniform/validation.md) suppressed
-about 68% of the targeted calls in both U phases, but found no repeatable CPU
-or power saving. The five captured screenshots show the same paused scene;
-the [interpretation](../../analysis/sampler-uniform-validation.md) explains why this
-does not justify a direct executable patch. The related
-[draw-bucket analysis](../../analysis/render-buckets.md) uses the pinned binary only;
-it does not require another game launch.
+The pacer is retired; recover its controller and native probe from the pinned
+pre-retirement revision [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f). The measured outcome and its
+version-specific pause-gate limits are recorded in the
+[canonical rendering findings](../eu4_macos_rendering_findings.md#retired-investigation-summaries-kept-for-reconstructionmetal-work). General frame timing and workload
+control remain in `autonomous_runner.py`.
 
-## Earlier state-cache validation
+## Retired paused-frame (Phase C) profiler
 
-The state-cache experiment uses a single GOG launch with a lightweight, switchable
-[state-cache controller](../../benchmark/eu4_state_cache.py). The executable hash is
-pinned to the installed GOG v1.37.5 build. The shim starts in pass-through
-mode and leaves the game executable, graphics settings, and simulation intact.
-Its preflight rejects uncovered GOG GL state call sites. The shim clears its
-shadow state when the rendering context changes and forwards calls from other
-threads while invalidating the render thread's cache.
+The closed historical profiler was retired in R5b. Its implementation is
+recoverable from the pinned pre-retirement revision [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+Phase C is closed; do not repeat its live capture.
 
-The offline preflight builds the x86-64 dylib and harness, compares rendered
-pixels and GL state across all modes, tests mode transitions and shared-context
-correctness, and estimates pass-through cost. It does not launch EU IV:
+- Capsule: `results/20261003T210202Z-intrusive-diagnostic`
+- Profile: `intrusive_complete_v1`
+- Verification command at the pinned revision:
 
-```sh
-python3 benchmark/eu4_state_cache.py preflight
-```
+  ```sh
+  PYTHONPATH=benchmark python3.14 benchmark/eu4_frame_model.py verify-evidence \
+    results/20261003T210202Z-intrusive-diagnostic --profile intrusive_complete_v1
+  ```
 
-For the one manual validation, close EU IV and run:
+  Recorded outcome: `status: passed`, all 14 declared files and semantic power
+  evidence.
+- Original workload and environment: paused Venice scene, verified 120 Hz
+  display, Normal power mode, AC power, reviewed root-owned powermetrics helper,
+  pinned GOG x86-64 binary under Rosetta.
 
-```sh
-python3 benchmark/eu4_state_cache.py run
-```
-
-The script directly launches GOG EU IV. Load and pause the disposable Venice
-save, confirm the intended DLC/mods, then press Enter and return to fullscreen
-EU IV. Leave the game untouched for six 20-second phases, marked by sounds:
-pass-through → texture cache → pass-through → texture+vertex cache →
-pass-through → texture+vertex+uniform cache. A seventh sound marks completion.
-Return to Terminal to report whether you saw a rendering defect. If the texture
-shim sees no GL calls eight seconds into its first enabled phase, the controller
-stops early instead of spending the rest of the manual session. A change to
-the disposable save is recorded but does not discard completed capture phases.
-The script restores pass-through mode even if capture is interrupted. The
-report appears in `results/*-state-cache/validation.md`; the adjacent pass-through phases
-help distinguish cache effects from drift. Keep the display at 120 Hz and
-Normal power mode; no drawing option or FPS cap is changed.
-
-The first [validation capture](../../results/20260927T135005Z-state-cache/validation.md)
-completed all six phases but measured **zero suppressed calls**: the original
-global context/thread guard switched the cache off. Its power differences do
-not test state caching. The disposable save changed after capture and is
-accepted for that report. The shim now invalidates state on context switches
-and on GL writes from another thread, and the offline shared-context harness
-passes. The second [capture](../../results/20260927T141040Z-state-cache/validation.md)
-engaged the texture and vertex caches. The [interpretation](../../analysis/state-cache-validation.md)
-finds no convincing CPU benefit from either stage after accounting for baseline
-drift. Its uniform phase was invalid because a broad invalidation scan inside
-the shim cut swaps in half. That scan has since been replaced with a targeted
-lookup, and the offline harness verifies the fix. The corrected uniform cache
-has not been measured in EU IV; no further manual run is currently requested.
-
-## Paused-idle pacing validation
-
-The optional [idle pacer](../../benchmark/eu4_idle_pacer.py) remains a fallback
-candidate. It keeps the screen at 120 Hz and preserves all drawing
-options. Its ON state limits OpenGL swaps to 60/s only when the exact GOG game
-binary reports paused and there has been no keyboard or mouse input for three
-seconds. Input, unpausing, an unknown game state, and OFF all disable the cap.
-This can change the smoothness of idle animation, so the validation is a
-measurement and visual check, not an automatic recommendation.
-
-**The captured paused scene was already about 60 swaps/s with light counting,
-so this run is not currently recommended.** The controller has a ten-second
-OFF baseline gate and stops before the long ABAB capture if the same scene is
-below 70 swaps/s.
-
-Close EU IV, then start the single ABAB launch from Terminal:
-
-```sh
-python3 benchmark/eu4_idle_pacer.py run
-```
-
-Load the disposable Venice save and pause. After confirming the save and
-DLC/mods, press Enter and return to the game. Keep it foreground and paused
-through five sounds: OFF → ON → OFF → ON, each for 25 seconds, then completion.
-Do not touch the input during measurement; watch whether ON animation looks
-less smooth. The script writes `results/*-idle-pace/validation.md` and
-automatically leaves the pacer OFF. The Rosetta/OpenGL pause-gate harness runs
-before the game launches and the validation stops early if pacing does not
-engage.
-
-Defer a full idle run until game-attributable incremental power is needed; the earlier five-second
-idle capture only validated the parser. Restore your preferred system settings
-after the experiment.
-
-## Paused-frame causal profiler
-
-`benchmark/eu4_frame_model.py` builds the pinned x86-64 profiler and engine
-inventory. Protocol, telemetry, and reports are version 3. The shared production
-scope stack and GPU segment manager have native and x86-64/Rosetta harnesses.
-The analyzer verifies the production scope serializer. Legacy telemetry remains
-readable, but cannot satisfy the current coverage gates.
-
-After offline overhead acceptance, use the residual-discovery pilot:
-
-```sh
-python3 benchmark/eu4_frame_model.py preflight --static-only
-python3 benchmark/eu4_frame_model.py preflight
-python3 benchmark/eu4_frame_model.py run --residual-discovery
-```
-
-The pilot keeps warm-up and calibration, then captures 20 seconds of unrestricted
-`ANATIVE` (ID 110) and 20 seconds of paced A0 with two windows of two consecutive
-sampled render frames. It omits interventions and power-mode transitions. Its
-report kind is `residual_discovery`, with ranked envelope residuals. A balanced
-timing tree does not establish semantic coverage or a definitive diagnosis.
-
-Live runs require the registered paused Venice scene, a verified 120 Hz display,
-Normal power mode, AC power, and the exact reviewed root-owned powermetrics
-helper with noninteractive authorization. The current helper collects up to 1,200
-one-second samples. Refresh an older installation from an interactive Terminal:
-
-```sh
-sudo sh benchmark/install_powermetrics_helper.sh
-```
-
-**Qualified/default `run`** (no `--diagnostic-only`): offline Tier-1 causal admission
-must pass preflight. Live P0/P1/P2 calibration enforces ~3% reference→counters
-observer-effect limits before causal phases; failed structural gates still stop
-the run. Forensic sampling runs in a separate tail after causal and power-mode
-phases. The `--calibration-only` option stops after bounded calibration and
-forensic capture.
-
-**Intrusive diagnostic contract** (`preflight --intrusive-diagnostic-contract`):
-records failed Tier-1 admission but does not block preflight. Live intrusive
-capture (`run --diagnostic-only`) runs the Phase C R–C–R–C–R schedule; live
-observer effect is measured and reported, not used as a hard 3% admission gate. Do not treat profiler absolute timings as uninstrumented EU IV
-measurements in either mode.
-
-Post-capture: `seal-evidence <run-dir>` writes `raw_evidence.json` and gzip
-companions; `intrusive-salvage <run-dir>` emits TAIL-only ordinal salvage.
-Gfx submission A/B validation (auto probe only): `python3 benchmark/submission_experiment.py`.
-
-Static preflight alone cannot measure overhead. See
-[the correction verification record](../../analysis/frame-model-verification.md)
-for checks actually performed and current blockers.
-
-Every A0–A5 control and B/C/D/E intervention holds the same calibrated update
-period. ANATIVE and natural Low Power comparisons retain unrestricted cadence.
-The controller rejects schedules whose worst-case budget exceeds 1,140 seconds;
-the helper reserves a further minute for restoration. The combined natural and
-fixed LPM schedule currently exceeds this bound and is rejected before launch.
-E30/E15 report achieved rate, skip fraction, lateness, missed deadlines, and
-render overruns, and require the achieved rate within 3% of target. They gate
-renderer execution at absolute 30/15 Hz deadlines while updates
-continue at the calibrated rate. The controller awaits measurement-enable
-acknowledgement before starting its window. Detail rearming changes command
-generation, while retaining the measurement epoch. Stop is acknowledged before
-any power-mode transition; restoration uses the exact journaled prior setting.
-There is no `sudo -v` credential-cache dependency.
-
-The [protocol reference](../../analysis/frame-model-protocol.md) documents timestamps,
-clock calibration, uncertainty, and the shared frame eligibility policy. Cost
-statistics and all scope/detail/GPU analyses exclude boundary-crossing and
-invalid frames. Rates count individual timestamped events inside the same
-window used for power analysis.
-
-Coverage counts only exclusive intervals in explicitly classified semantic
-scopes: bucket insertion, flush-record creation, presentation, and drawable
-flush. Pacing is reported separately and never improves acceptance. Update,
-Idle, Render, graphical-map Render, and the hooked loop are envelopes; their
-exclusive CPU and wall remain residual. The aggregate CPU and wall gates must
-reach 95% independently for UpdateOneFrame and executed Render in baseline
-controls. Per-frame distributions accompany the ratios. Wall minus thread CPU
-is non-CPU elapsed time, which can include waiting and descheduling.
-
-GPU timestamps are sampled context-lifetime/pass segments, with measurement epoch,
-render identity, and sequence. Active queries are never polled. Completed
-results are collected only while their owning context is current; collection
-never changes contexts or waits synchronously. Missing segments are explicit.
-Different context timelines are never summed, and segment intervals are never
-reported as whole-render GPU busy time. Partial GPU evidence is compatible with
-complete CPU accounting.
-
-The [static evidence](../../analysis/frame-model-static.json) records bounded recursive
-call/tail traversal, aliases, indirect edges, shader hashes/includes/features,
-and enabled-mod shader override status. It stores no shader payloads. The
-[Metal matrix](../../analysis/frame-model-backend.json) records concrete Gfx symbols
-and evidence addresses while marking unresolved pointer-call dependencies and
-unmeasured runtime frequencies. Metal go/no-go remains undetermined.
-
-After residual discovery, add 3–8 verified semantic hooks targeting the largest
-residuals per iteration, with ABI and overhead validation repeated. Keep these
-hook additions separately reviewable. Only after integrity, cadence, overhead,
-and semantic coverage pass should the long causal run be used:
-
-```sh
-python3 benchmark/eu4_frame_model.py run
-```
-
-The [Gfx-to-backend matrix](../../analysis/frame-model-backend.json) is a **feasibility
-seed**; Metal go/no-go remains undetermined. Further reconstruction needs concrete
-caller → Gfx implementation → GL evidence, resource lifecycle and state contracts,
-shader features, measured frequencies, prospective Metal mappings, and unresolved
-edges. The current seed does not establish a replacement boundary.
-
-Raw `powermetrics` plists, stderr, metadata, parsed samples, and EU IV process
-CPU samples are retained in a timestamped directory under `results/`.
-Interrupted or failed runs remain there with `status: incomplete` and are
-excluded from reports. Power figures are estimated **system-wide SoC** values,
-not watts attributable solely to EU IV. The thermal sampler reports pressure,
-not temperature.
+The diagnostic interpretation, structural observations and limitations are in
+the [canonical rendering findings](../eu4_macos_rendering_findings.md#retired-investigation-summaries-kept-for-reconstructionmetal-work); the retained capsule identity and
+evidence commitments are in [evidence retention](../evidence-retention.md).
 
 ## Report
 
@@ -557,30 +369,14 @@ Run parser and report tests with:
 python3 -m unittest discover -s tests -v
 ```
 
-## Measurement qualification (qualified vs intrusive diagnostic)
+## Retired measurement qualification contract
 
-**Qualified (`qualified_v1`)**: the offline Tier-1 causal admission passed for
-the current build (training + held-out per policy). Only then may absolute
-per-frame timings and overhead gates be interpreted quantitatively. **Intrusive
-diagnostic (`intrusive_diagnostic_v1`)**: selected with
-`eu4_frame_model.py preflight --intrusive-diagnostic-contract` (build/scene
-integrity + registered WP11 terminal record; no held-out or archive update).
-Its output is structurally useful but quantitatively unqualified: no held-out
-claims, no absolute profiler microseconds as uninstrumented EU IV truth, and
-relative attribution only with explicit observer-effect estimates.
+The `qualified_v1` / `intrusive_diagnostic_v1` admission machinery belonged to
+the retired profiler. The sealed capsule remains an intrusive diagnostic, not a
+qualified performance baseline; its recorded interpretation and structural
+limitations are in the
+[canonical rendering findings](../eu4_macos_rendering_findings.md#retired-investigation-summaries-kept-for-reconstructionmetal-work).
 
-WP11 (`33339073`, policy `tier1_causal_steady_state_hybrid_v4`) is the terminal
-failed v4 admission. The one-launch Phase C protocol is a 90 s paused warm-up
-then **R1 20 s → C1 20 s → R2 20 s → C2 20 s → R3 20 s** (R = lean reference,
-C = counters/profile path; the forensic tail is excluded from R/C brackets).
-C reduces throughput ~33%, so it is a different regime; component-level bias
-subtraction was never validated for that archive. Report R↔C perturbation plus
-category/path shares and rank stability, not bias-adjusted absolute
-microseconds. **Phase C structural workload (2026-10-03, intrusive):** ~86k GL state calls
-and ~5.9k draws per instrumented frame; ~98% of update-wall time was outside
-measured update-thread execution (causes not attributed). Structural only;
-C-phase absolute timings remain quantitatively unqualified.
-
-Verify the capsule with
-`eu4_frame_model.py verify-evidence <dir>`; the canonical outcome remains
-`docs/status.md`.
+Maintained measurement capabilities remain in `autonomous_runner.py`,
+`eu4_benchmark.py`, `eu4_diagnostic.py` and the Gfx capture and frame-timing
+tools.

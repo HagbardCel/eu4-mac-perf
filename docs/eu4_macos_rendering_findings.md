@@ -418,3 +418,46 @@ subrecord. v3.1 recurrence: **0** hits for same-parent (54,945), cross-parent
 **Map text.** ~379 same-state country-name draws/frame; the `GfxDrawIndexed`
 callsite is image `0xe11647` (return `0x100e1164c`,
 `CCountryNameCollection::RenderNames`), below the border batching floor.
+
+**State cache and sampler uniforms (workload-scoped negatives).** Two
+paused-Venice state-cache captures tested texture, vertex and uniform
+deduplication. The [first validation](../results/20260927T135005Z-state-cache/validation.md)
+suppressed zero calls because the fail-open context/thread guard kept the cache
+off. The [second validation](../results/20260927T141040Z-state-cache/validation.md)
+engaged texture and vertex suppression (8,611,570 and 18,981,146 skipped
+calls in the texture+vertex phase)
+but the paired changes stayed inconclusive: the texture phase reported EU IV CPU
+-4.92% and combined power -6.94% while A-phase drift exceeded 5%, and the
+texture+vertex phase reported -0.65% CPU and -2.47% power. Its uniform phase was
+invalid because a broad invalidation scan cut swaps to 24.87/s; the targeted
+replacement was never measured live. The sampler-uniform A-U-A-U-A run
+suppressed about 68% of the targeted `SShaderOpenGL::SetAll()` assignments
+(4,871,506/7,098,040 in `u1`; 4,620,669/6,756,102 in `u2`) with the same paused
+scene in all five screenshots, but the [sampler-uniform
+validation](../results/20260928T081714Z-sampler-uniform/validation.md) paired
+result was inconsistent (`u1`: CPU +11.13%, power +9.37%, swaps +10.90%; `u2`: CPU -0.51%, power +2.32%, swaps
+-0.30%) and was recorded as `no_major_benefit`. Limits: one paused Venice
+fixture at roughly 50-60 swaps/s, 20-30 s phases, system-wide powermetrics
+estimates, frequent GL context switches that discard the shim cache, and a small
+shader/state share of the frame. No executable patch was justified.
+
+**Paused-idle pacer.** The experiment capped OpenGL swaps at 60/s only when the
+exact GOG binary reported paused and there had been no input for three seconds.
+The measured paused-Venice scene already ran at about 60 swaps/s, and the
+controller's ten-second OFF gate stops below 70 swaps/s, so the 60/s cap had no
+headroom; only a five-second parser capture was taken and no full ABAB run was
+justified. It never skipped rendering, and the pause gate was
+version-specific.
+
+**Phase C frame profiler.** The sealed capsule is
+`results/20261003T210202Z-intrusive-diagnostic` (`intrusive_complete_v1`; 14
+declared files and 269 semantic power samples), verified before retirement at
+pinned revision `10afc9ab`. It is an intrusive diagnostic, not a qualified
+performance baseline: about 86k GL state calls and 5.9k draws per instrumented
+frame, about 98% of update-wall time outside measured update-thread execution
+with causes unattributed, and a counters path that reduced throughput about 33%
+(a different regime). WP11 (`33339073`, policy
+`tier1_causal_steady_state_hybrid_v4`) was the terminal failed v4 admission
+([evidence](../analysis/evidence/frame-model-offline-7b7fc77-20261003T173210.094480Z-33339073.json));
+component-level observer-bias subtraction was never validated for that archive.
+Phase C is closed; do not repeat its live capture.

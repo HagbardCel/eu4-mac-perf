@@ -1,5 +1,12 @@
 # Held-out Tier-1 recipe fixture
 
+> **Historical (closed Phase C).** The implementation described here was
+> retired in R5b. Run these commands in a detached checkout of the pinned
+> pre-retirement revision
+> [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+> The retained capsule and findings remain authoritative for their recorded
+> scope.
+
 Stage 2 requires a **hash-frozen** held-out structural recipe (`terrain_surrogate`) that is
 chosen and committed **before** its first performance measurement.
 

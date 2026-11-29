@@ -1,5 +1,11 @@
 # Frame profiler protocol and accounting v3
 
+> **Historical (closed Phase C).** Phase C is closed and its executable
+> implementation was retired in R5b. This document is retained as a historical
+> record; the original implementation and contracts are recoverable at the
+> pinned pre-retirement revision
+> [`10afc9ab`](https://github.com/HagbardCel/eu4-mac-perf/tree/10afc9ab3e1aebd3dddde37edac9526744de3c8f).
+
 The v3 command is little-endian `<6I4Q>`: version, publication sequence, mode,
 phase, flags, detail frame budget, update period, render period, command
 generation, measurement epoch. Controller publication uses an odd sequence while

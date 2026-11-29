@@ -1,4 +1,4 @@
-"""Range tuples derived from layout JSON (same source as codegen_subrecord_ranges.py)."""
+"""Range tuples derived from the retained mesh/subrecord layout JSON."""
 
 from __future__ import annotations
 
