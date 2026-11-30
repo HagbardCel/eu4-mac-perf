@@ -1,68 +1,87 @@
 # Status
 
+## Qualified revision
+
+| Record | Value |
+| --- | --- |
+| Candidate commit | `82281d19a3ba7117abfa3214a86b7aa7990407d8` |
+| Validator commit | `82281d19a3ba7117abfa3214a86b7aa7990407d8`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/20261130T172724Z-independent/qualification.json` |
+| Verdict | `pass`, all four mandatory cases `exact` |
+
+The report retains the per-case build recipes, candidate source digests,
+executable digests, evidence identities and the native observations that were
+compared, so the result can be reviewed without re-running it. Later commits
+change documentation only and leave the qualified source closure
+(`validation/qualify.py` `ALLOWLIST`) byte-identical; any change to that closure
+requires a new qualification run and a new row here.
+
 ## Implemented capabilities
 
-| Capability | Implementation | Qualified scope |
+| Capability | Implementation | Qualification scope |
 | --- | --- | --- |
-| Typed rendering workload | `renderer/workload.h`, `renderer/workload.mm` | One draw operation against one colour attachment, with its attributes, indices, program sources, uniform values, captured constant block, textures, samplers and render state. Structural validation is behavioural and covered by tests. |
-| Faithful OpenGL execution | `renderer/gl/backend.c`, `renderer/gl/context.c` | Executes the selected draws exactly; see the qualified scopes below. |
-| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only. Other programs and pipeline features report `unsupported`. |
-| Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, instruction window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
-| Offline replay | `tools/replay.py`, `renderer/replay.mm` | Development tool; its result is not qualification. |
+| Typed rendering workload | `renderer/workload.h`, `renderer/workload.mm` | One non-indexed, single-instance draw against one colour attachment. Structural validation is behavioural and covered by tests; the format is documented in [docs/workload.md](workload.md). |
+| Context, submission, readback | `renderer/adapter_gl.mm`, `renderer/adapter_metal.mm` | One implementation shared by development replay and the trusted hosts; qualification compiles it from the validator revision. |
+| Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Refuses instancing, indexed draws, float or compressed texture layouts, and seed images whose origin it cannot represent. |
+| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only; colour-only, single-sample, non-indexed. |
+| Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
-| Independent qualification | `validation/qualify.py`, `validation/gl_host.mm`, `validation/gl_observer.c`, `validation/metal_host.mm`, `validation/worker.py`, `validation/function_compare.py` | The four mandatory cases below. |
+| Independent qualification | `validation/` | The four mandatory cases, confined compilation and execution, retained observations. |
 
-## Qualified scopes
-
-Independent qualification of commit `HEAD` (see `validation/qualify.py` for the
-pinned case definitions) produced:
+## Scientific results of the qualified revision
 
 | Case | Evidence tier | Result |
 | --- | --- | --- |
-| synthetic OpenGL draw | synthetic fixture | exact, 16 / 16 pixels, max channel error 0 |
-| authentic selected OpenGL draw | original-eu4 | exact, 0 / 482 112 pixels differ, alpha included; omission control preserves the seed image exactly and differs from the observation at 482 112 pixels |
-| authentic Sprite draw (Metal) | original-eu4 | exact, 0 / 1 930 176 pixels differ, alpha included; recomputed contribution 157 254 pixels; two independent executions produce identical bytes |
+| synthetic OpenGL draw | synthetic fixture | exact, 0 / 16 pixels differ |
+| authentic selected OpenGL draw | original-eu4 | exact, 0 / 482 112 pixels differ, alpha included |
+| OpenGL omission control | original-eu4 | seed restored exactly, omission preserves it, omission differs from the observation at exactly the draw's 482 112-pixel contribution, zero submitted draws |
+| authentic Sprite draw (Metal) | original-eu4 | exact, 0 / 1 930 176 pixels differ, alpha included; contribution 157 254 pixels; two independent executions byte-identical |
 | `_GfxSetConstantBuffer` | emulated-original | 414 / 414 rows |
 
-Applicable scope of each claim:
+Applicable scope:
 
-- The authentic OpenGL result is qualified **only** for the observed attachment
-  (texture 447 level 0, RGBA8, 864 × 558, no depth or stencil attachment), the
-  recorded legacy CGL profile on the recorded environment, and exactly one
-  submitted draw. It is not a statement about the complete captured frame.
-- The Metal result is qualified for the **seeded isolated Sprite draw** on the
-  captured pre-draw image. It is not live-frame equivalence, and it does not
-  cover the live composition limitation recorded in
-  [the renderer knowledge](../knowledge/renderer/README.md).
-- The engine-function result is an **emulated-original** qualification against
-  the frozen differential corpus. It is not 414 native original-EU4
+- The authentic OpenGL claim covers the observed attachment only (texture 447
+  level 0, RGBA8, 864 × 558, no depth or stencil attachment), the recorded legacy
+  CGL profile, the recorded macOS build and exactly one submitted draw.
+- The Metal claim covers the seeded isolated Sprite draw on the captured
+  pre-draw image; it is not live-frame equivalence.
+- The engine-function claim is emulated-original, not 414 native EU4
   executions; the historical capture-time reference validator was not
-  reimplemented (see the import record for that corpus).
-- Certification of the authentic default drawable's internal format and
-  lossless depth equivalence remains unresolved, as recorded in the retained
-  knowledge.
+  reimplemented.
+- The reconstructed initial colour keeps its recorded RGBA8 byte order; the
+  historical candidate compared against a red/blue-swapped copy of the
+  reference instead. Rendered colours are identical and the original
+  observation identity is preserved.
 
-## Known limitations and deviations
+## Supported and unsupported behaviour
+
+Refused with a precise unsupported result, never approximated:
+
+- indexed draws and instancing (their accessed vertex ranges are not validated)
+- compressed and floating-point texture levels
+- depth or stencil attachments without their captured clear values
+- culling in the Metal backend unless the workload records that the captured
+  mode was never observed and the qualified reference established the draw was
+  unaffected
+- sRGB targets, polygon offset, alpha test, logic operations, depth and stencil
+  testing in the Metal backend
+- seed images whose declared layout or origin a backend cannot represent
+- GL_CLAMP, sampled-texture settings the Metal backend ignores, constant blocks
+  shorter than the reconstructed program's 96-byte prefix
+
+## Known limitations
 
 - The trusted observer and the candidate backend share an address space. The
-  worker boundary establishes practical independence, not protection against
-  arbitrary malicious code.
-- The captured Sprite cull state is enabled but its mode was never recorded.
-  The reconstructed Metal pipeline applies no culling and reproduces the
-  qualified reference exactly, so culling is not observable within that scope;
-  a workload that makes it observable needs the backend extended.
-- The reconstructed initial colour image uses the original recorded RGBA8 byte
-  order. The historical candidate uploaded a red/blue-swapped copy and swapped
-  the reference for comparison; this implementation compares the original
-  observation directly instead. The rendered colours are identical.
-- Depth and stencil attachments are seeded with the clear history only.
-  Captured non-uniform depth or stencil seeds are `unsupported`.
-- Metal implements one colour-only, single-sample, non-indexed, non-instanced
-  pipeline. Indexed draws, instancing, culling, depth, stencil, alpha test,
-  logic operations and compressed textures are `unsupported`, not approximated.
+  worker fence and the distinct validator checkout establish practical
+  independence, not protection against arbitrary malicious code.
+- The captured Sprite cull mode was never observed; the workload records that
+  assumption explicitly and the qualification report repeats it.
+- The OpenGL backend's depth and stencil seeds are the captured clear values,
+  not arbitrary pre-draw contents; non-uniform observations remain unsupported.
+- Multi-operation workloads, resource-lifetime reuse and externally owned render
+  targets are not implemented.
 - The general shader translator, native capture, live engine adapters,
-  multi-operation workloads, the 326-event menu frame and profiling are not
-  implemented in this pilot.
+  multi-frame replay, profiling and native DSH integration are not implemented.
 
 ## Outstanding functionality
 
@@ -73,6 +92,6 @@ Applicable scope of each claim:
 | Multi-operation rendering and resource lifetimes | not implemented |
 | Complete menu-frame replay | not implemented |
 | Native observation and capture | not implemented (requires operator authorisation) |
-| Live engine adapters sharing this workload contract | not implemented |
+| Live engine adapters over this workload contract | not implemented |
 | Profiling and performance work | not implemented |
 | Native DSH integration and autonomous sessions | not implemented |

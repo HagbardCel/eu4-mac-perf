@@ -33,35 +33,41 @@ The budget is a design constraint, not a quota. Never compress formatting, drop 
 
 `git ls-files` over the extension set above, counting physical lines. No census framework is maintained.
 
-## Measured pilot
+## Measured pilot (corrected)
 
 | Responsibility | Budget | Actual | Difference |
 | --- | --- | --- | --- |
-| OpenGL backend and context | 1 250 | 794 | −456 |
-| Metal backend and shader | 900 | 838 | −62 |
-| Shared workload and replay | 750 | 1 271 | **+521** |
+| OpenGL backend and adapter | 1 250 | 649 | −601 |
+| Metal backend, adapter and shader | 900 | 754 | −146 |
+| Shared workload and native adapters | 750 | 1 634 | **+884** |
 | Engine reconstruction | 150 | 150 | ±0 |
 | Trusted GL observation | 350 | 323 | −27 |
-| Independent qualification | 1 150 | 1 345 | **+195** |
-| Function execution host | 180 | 322 | **+142** |
+| Independent qualification | 1 150 | 1 480 | **+330** |
+| Function execution host | 180 | 180 | ±0 |
 | Evidence and CLI | 450 | 223 | −227 |
 | Migration utilities | 300 | 0 | −300 |
-| Build and configuration | 120 | 38 | −82 |
-| Tests | 850 | 586 | −264 |
-| **Total** | **6 450** | **5 890** | **−560** |
+| Build and configuration | 120 | 39 | −81 |
+| Tests | 850 | 772 | −78 |
+| **Total** | **6 450** | **6 204** | **−246** |
 
-The pilot is below the review threshold, so no scope expansion was required.
-Three individual domains exceeded their allocation:
+The total is inside the approved allocation and below the 7 000 review
+threshold. It is 104 lines above the follow-up review's preferred 6 100.
 
-- **Shared workload and replay (+521).** The serialized-contract validator is
-  the largest single file. Its checks are behavioural and separately tested;
-  the growth buys explicit rejection rather than silent defaulting.
-- **Independent qualification (+195).** Recomputing the restored-state
-  contract from the verified input, and running a per-run environmental
-  applicability check, is code the historical qualifier also carried.
-- **Function execution host (+142).** The six-position ABI adapter, the guard
-  page for the explicit-selector path and the pointer-role checks cannot be
-  shortened without weakening the observation.
+Deviations, in order of size:
 
-Migration utilities were kept outside the maintained tree as intended, and the
-historical test suite was not carried over.
+- **Shared workload and adapters (+884).** The serialized-contract validator
+  and the typed invariants now live in one place, and the deep copy that lets a
+  workload execute without its loader backing store is part of the maintained
+  contract. The OpenGL and Metal adapters, previously duplicated between
+  development replay and the trusted hosts, are now single implementations
+  counted here.
+- **Independent qualification (+330).** Confined compilation and per-row
+  confined execution, validator identity enforcement, macOS applicability,
+  unified restoration/omission verification, and retained observations and
+  recipes.
+- **OpenGL (−601) and Metal (−146)** are smaller because the shared adapters
+  moved out of the backend domain and unsupported branches were deleted.
+
+No new framework or runtime dependency was introduced. Test source remains
+below its allocation.
+
