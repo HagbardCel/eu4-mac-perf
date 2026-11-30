@@ -4,8 +4,8 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `b20ba3c7` |
-| Validator commit | `b20ba3c7`, clean, distinct checkout |
+| Candidate commit | `b20ba3c76621292eb5134de24518a7bafb67a090` |
+| Validator commit | `b20ba3c76621292eb5134de24518a7bafb67a090`, clean, distinct checkout |
 | Report | `$EU4_EVIDENCE_ROOT/qualification/correction-b20ba3c7/qualification.json` |
 | Verdict | `pass`, all four mandatory cases `exact` |
 
