@@ -21,8 +21,14 @@
 #include "gl/backend.h"
 #include "workload.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 void eu4_observer_configure(const char *output_dir, unsigned target_width,
                             unsigned target_height, int omit);
+#ifdef __cplusplus
+}
+#endif
 
 static void write_status(NSString *directory, NSDictionary *report) {
     NSData *body = [NSJSONSerialization dataWithJSONObject:report

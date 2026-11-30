@@ -151,13 +151,15 @@ def materialise(candidate: Path, commit: str, destination: Path) -> dict:
     return digests
 
 
-def toolchain() -> tuple[str, str]:
+def toolchain() -> tuple[str, str, str]:
     clang = subprocess.check_output(["/usr/bin/xcrun", "--find", "clang"],
                                     text=True).strip()
+    clangxx = subprocess.check_output(["/usr/bin/xcrun", "--find", "clang++"],
+                                      text=True).strip()
     sdk = subprocess.check_output(
         ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"],
         text=True).strip()
-    return clang, sdk
+    return clang, clangxx, sdk
 
 
 def build(command: list[str], *, directory: Path) -> None:
@@ -168,7 +170,7 @@ def build(command: list[str], *, directory: Path) -> None:
 
 
 def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> Path:
-    clang, sdk = toolchain()
+    clang, clangxx, sdk = toolchain()
     base = [clang, "-arch", architecture, "-O2", "-Wno-deprecated-declarations",
             "-isysroot", sdk, "-I", str(REPO_ROOT / "renderer"),
             "-I", str(candidate_sources / "renderer")]
@@ -179,7 +181,7 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> P
            str(candidate_sources / "renderer/gl/backend.c"), "-o", str(object_path)],
           directory=build_dir)
     executable = build_dir / "gl-host"
-    build([*base, "-fobjc-arc", str(REPO_ROOT / "validation/gl_observer.c"),
+    build([clangxx, *base[1:], "-fobjc-arc", str(REPO_ROOT / "validation/gl_observer.c"),
            str(REPO_ROOT / "validation/gl_host.mm"),
            str(REPO_ROOT / "renderer/workload.mm"), str(object_path),
            "-framework", "OpenGL", "-framework", "Foundation", "-o", str(executable)],
@@ -188,9 +190,9 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> P
 
 
 def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str) -> Path:
-    clang, sdk = toolchain()
+    _clang, clangxx, sdk = toolchain()
     executable = build_dir / "metal-host"
-    build([clang, "-arch", architecture, "-O2", "-fobjc-arc", "-isysroot", sdk,
+    build([clangxx, "-arch", architecture, "-O2", "-fobjc-arc", "-isysroot", sdk,
            "-I", str(REPO_ROOT / "renderer"),
            "-I", str(candidate_sources / "renderer"),
            str(REPO_ROOT / "validation/metal_host.mm"),
@@ -202,9 +204,9 @@ def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str) -
 
 
 def compile_function(candidate_sources: Path, build_dir: Path) -> Path:
-    clang, _sdk = toolchain()
+    _clang, clangxx, _sdk = toolchain()
     executable = build_dir / "function-host"
-    build([clang.replace("clang", "clang++"), "-std=c++20", "-O0", "-Wall", "-Wextra",
+    build([clangxx, "-std=c++20", "-O0", "-Wall", "-Wextra",
            "-Werror", "-fsanitize=undefined", "-fno-sanitize-recover=all",
            str(REPO_ROOT / "validation/function_host.cpp"),
            str(candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"),
