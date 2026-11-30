@@ -35,8 +35,9 @@ def profile(readable: tuple[Path, ...], writable: Path, *, program: Path,
         "(allow syscall* process-info* sysctl-read file-read-metadata file-test-existence)",
         '(allow system-mac-syscall (mac-policy-name "AMFI"))',
         *RESOURCE_FENCES,
-        f"(allow process-exec* file-read* file-map-executable "
-        f"(literal {json.dumps(str(program))}))",
+        *(f"(allow process-exec* file-read* file-map-executable "
+          f"(literal {json.dumps(path)}))"
+          for path in dict.fromkeys((str(program), str(Path(program).resolve())))),
         f"(allow file-write* (subpath {json.dumps(str(writable))}))",
     ]
     for path in readable:
