@@ -50,13 +50,28 @@ The OpenGL host also writes the trusted observer's restoration and post-draw
 observations. Replay remains a development tool: its result is not independent
 qualification.
 
+## Acceptance workflow
+
+Two commands, in this order:
+
+1. Development behavioural regression suite:
+   `python3.14 -m unittest discover -s tests`
+2. One full independent scientific qualification (below). This is the only
+   authoritative acceptance run; the suite does not run a second qualification.
+
 ## Qualify
 
 Independent qualification runs from an approved, clean validator checkout that is
 not the candidate checkout. The candidate supplies only the sources listed in
 `validation/qualify.py`; the validator owns case selection, evidence identities,
-the workload loader, the native adapters, the observers, the comparison and the
-verdict. Candidate sources are compiled and executed inside the worker fence.
+the workload loader, the native adapters/observer, the compiler invocation, the
+comparison and the verdict. Candidate sources are compiled and executed inside
+the worker fence.
+
+The qualified source closure is the candidate `ALLOWLIST` plus the trusted
+validator implementation (`validation/`, `renderer/adapter_*`,
+`validation/gl_observer.c`): changes to trusted qualification behaviour require
+requalification just like changes to candidate rendering code.
 
 ```
 python3.14 -m validation.qualify \

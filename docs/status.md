@@ -4,18 +4,33 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `4914c622283c28ceff40726817debd632d654e22` |
-| Validator commit | `4914c622283c28ceff40726817debd632d654e22`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/final-acceptance-4914c622/qualification.json` |
+| Candidate commit | `9a4c921d2e11c5c38a08c0543ea6983f38f19a7c` |
+| Validator commit | `9a4c921d2e11c5c38a08c0543ea6983f38f19a7c`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/final-acceptance-9a4c921d/qualification.json` |
 | Verdict | `pass`, all four mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
 identities and the native observations that were compared, so the result can be
-reviewed without re-running it. Later commits
-change documentation only and leave the qualified source closure
-(`validation/qualify.py` `ALLOWLIST`) byte-identical; any change to that closure
-requires a new qualification run and a new row here.
+reviewed without re-running it.
+
+The qualified source closure is the candidate `ALLOWLIST` **plus** the trusted
+validator implementation: `validation/` (qualifier, case definitions, worker,
+function host and comparison), the shared native adapters `renderer/adapter_*`
+and the trusted observer `validation/gl_observer.c`. A change to trusted
+qualification behaviour therefore requires requalification exactly as a change
+to candidate rendering code does. Documentation-only commits leave the closure
+byte-identical; any change to it requires a new run and a new row here.
+
+## Acceptance workflow
+
+Two commands, in this order:
+
+1. `python3.14 -m unittest discover -s tests` — the development behavioural
+   regression suite. It does not run the four-case qualification.
+2. One full independent qualification from a clean candidate checkout and a
+   distinct, clean, explicitly approved validator checkout (see README). This is
+   the only authoritative scientific acceptance run.
 
 ## Implemented capabilities
 

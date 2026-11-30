@@ -36,80 +36,68 @@ The budget is a design constraint, not a quota. Never compress formatting, drop 
 
 `git ls-files` over the extension set above, counting physical lines. No census framework is maintained.
 
-## Measured pilot (test consolidation)
+## Allocation and measured size (final consolidation)
 
-| Responsibility | Budget | Actual | Difference |
+The allocation is the approved pilot budget and is unchanged. The narrower
+numbers beside it are this consolidation's optimisation target, not a
+replacement allocation.
+
+| Responsibility | Allocation | Consolidation target | Actual |
 | --- | --- | --- | --- |
-| OpenGL backend and adapter | 1 250 | 646 | −604 |
-| Metal backend, adapter and shader | 900 | 764 | −136 |
-| Shared workload and native adapters | 750 | 1 484 | **+734** |
-| Engine reconstruction | 150 | 150 | ±0 |
-| Trusted GL observation | 350 | 323 | −27 |
-| Independent qualification | 1 150 | 1 523 | **+373** |
-| Function execution host | 180 | 180 | ±0 |
-| Evidence and CLI | 450 | 219 | −231 |
-| Migration utilities | 300 | 0 | −300 |
-| Build and configuration | 120 | 59 | −61 |
-| Tests | 800 | 824 | **+24** |
-| **Total** | **6 450** | **6 172** | **−278** |
+| OpenGL backend | 1 250 | — | 631 |
+| Metal backend | 900 | — | 751 |
+| Workload and adapters | 750 | — | 1 460 |
+| Engine reconstruction | 150 | — | 150 |
+| Trusted GL observation | 350 | — | 326 |
+| Independent qualification | 1 150 | — | 1 509 |
+| Function execution host | 180 | — | 180 |
+| Evidence and CLI | 450 | — | 213 |
+| Migration utilities | 300 | — | 0 |
+| Build and configuration | 120 | — | 59 |
+| Tests | 850 | ~700 | 752 |
+| **Total** | **6 450** | **~6 000** | **6 031** |
 
-The total is inside the approved allocation and inside the final upper target of
-6 200, 22 lines above the preferred 6 000–6 150 band. Test source is 824 lines:
-24 above the stated upper target of 800 and 74 above the preferred 680–750 band.
-The excess is the regression controls this change was required to keep — the
-direct-native control host, and the qualification admission, provenance,
-confinement, trusted-interface and output guards. Reaching 800 would mean
-deleting one of those mandated controls, so the deviation is reported rather
-than resolved by removing coverage.
+The total is inside the allocation and 19 lines below the 6 050 consolidation
+upper target, 31 lines above the preferred 6 000. Test source is 752: two lines
+above the preferred upper target of 750 and 52 above the ~700 preferred figure.
+The remaining excess is mandated control code (direct-native host, admission,
+provenance, confinement, trusted-interface and output-policy tests) rather than
+duplicated coverage; reaching 700 would require deleting one of those controls.
 
-Change `e5277aa5..4914c622`: 14 files, +542 / −710 lines. Test source fell from
-1 048 to 824 (−224); evidence tooling fell 6; workload growth (+7) is the
-authoritative validator and ownership corrections; qualification grew 8 for the
-readback-vs-observer comparison and the pure verdict helper. A further
-`b5c875e3..4914c622` pass trimmed tests from 839 to 824 (−15) by inlining
-single-use helpers, sharing the workload-copy setup, and removing state the GL
-backend never applies for the direct fixture.
+### Duplicated implementations removed in this change
 
-### Test source by file
-
-| File | Lines | Purpose |
-| --- | --- | --- |
-| `tests/test_qualification.py` | 253 | one end-to-end independent run plus verdict, admission, provenance, confinement, trusted-interface and output controls |
-| `tests/direct_workload.mm` | 169 | direct native construction, ten validation-only refusal controls, unchanged rendering |
-| `tests/test_rendering.py` | 105 | direct-vs-serialized fixture equality, texture sensitivity, Metal refusals, comparator contract |
-| `tests/test_function.py` | 111 | one genuine observation per arithmetic path, field-alteration sensitivity, evidence admission, execution-error classification |
-| `tests/test_workload.py` | 97 | serialized malformed and unsupported input, path confinement, uniform declaration errors |
-| `tests/support.py` | 80 | scratch directories, fixture copies, mutation helpers, native execution |
-| `tests/fixtures/tiny-gl` shaders | 9 | authored GLSL for the public fixture |
+- Shared adapter result writing (`renderer/adapter_io.h`), previously identical
+  in both adapters; the readback buffer is written without a copy.
+- One diagnostic formatter per module: the typed workload uses one
+  status-aware `NSString` formatter, the OpenGL backend one variadic C
+  formatter.
+- One loader ownership container and one loader-owned release authority.
+- One authoritative draw validation (indexed, instanced, rebased, mode, count,
+  instance count) instead of duplicate loader and validator rules; the Metal
+  backend no longer repeats common refusals.
+- One evidence-root resolution, hashing implementation and output-admission
+  policy (`tools/evidence.py`) shared by replay and qualification, including
+  absolute path normalisation before native invocation.
+- One function-corpus identity authority and one scenario-protocol conversion.
+- Redundant comparator field checks already covered by the complete common-region
+  comparison.
+- The second full qualification execution in the unittest suite; the mandatory
+  run is the separate acceptance command.
+- The weaker development reference resolver (`tools.evidence.reference`).
 
 ### Deliberately removed recurring coverage
 
-- **Duplicate frozen rendering comparisons.** The three exact reference replays
-  of retained evidence were removed from the development suite. Mandatory
-  qualification performs them against protected references from a distinct
-  checkout, and the classifier still receives a corrupted-texture control and
-  the exact comparator contract.
-- **Duplicate function corpus executions.** The recurring 414/414 run and the
-  two source-transformation mutant executables were removed; the mandatory
-  function case still executes all rows, and the direct comparator control
-  establishes per-row sensitivity on genuine observations. The historical
-  mutation findings (48 rows for signed division on the buffer-length path,
-  168 rows for the missing wrapped addition on the selector path) remain
-  recorded in `docs/knowledge/functions/_GfxSetConstantBuffer/differential/`.
-- **Compiler-confinement duplication.** Two implementations of the control
-  became one, covering runtime and compiler denial with a successful
-  unrestricted positive control.
-- **Low-value permutations.** Redundant unsupported-state, parser and
-  workspace-sharing permutations were removed; the retained tables cover every
-  supported-contract rule that changed in this change.
-
-What the retained tests and mandatory qualification establish: the serialized
-contract's refusals, the typed contract's authoritative validation, the
-direct-native execution path, backend refusals, exact comparison semantics, and
-the complete independent qualification of the four mandatory cases with
-evidence identities, build recipes, observations and readback agreement.
-Incidental cross-architecture or unsupported-state behaviour that was removed
-is not claimed to remain covered.
+- Duplicate frozen rendering comparisons: retained qualification performs them
+  against protected references from a distinct checkout; the suite keeps the
+  corrupted-texture control and the exact comparator contract.
+- Duplicate function corpus executions and the source-transformation mutant
+  executables: the mandatory function case runs all 414 rows, and the direct
+  comparator control establishes per-row sensitivity. The historical mutation
+  findings (48 rows for signed division on the buffer-length path, 168 for the
+  missing wrapped addition on the selector path) remain recorded in
+  `docs/knowledge/functions/_GfxSetConstantBuffer/differential/`.
+- The duplicate compiler-confinement control and low-value parser/unsupported
+  permutations that were already covered by parameterized tables.
 
 ## Reconciliation
 
@@ -123,5 +111,6 @@ omitted authored shader sources and before the final correction:
 | Correction revision | 6 250 | counts shader sources; adds the direct-native control and the qualification requirements |
 | Correction revision | 6 387 | authoritative native validator, refusal controls, simplified qualification details |
 | Test consolidation | 6 172 | consolidated tests, readback agreement, defect corrections |
+| Final consolidation | 6 031 | shared responsibilities removed, tests consolidated; qualification is the separate acceptance run |
 
-The 6 172 figure is the authoritative maintained-source count for this revision.
+The 6 031 figure is the authoritative maintained-source count for this revision.
