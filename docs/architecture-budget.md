@@ -172,7 +172,7 @@ implemented and are not counted again.
 | Compatibility-layer removal | Outstanding | Milestone schemas and legacy readers remain; C1/C2 |
 
 The invocation-local protected Metal build reuse change adds 27 net production
-lines (33 added, 6 removed) and 164 test lines. The 260,372 census above is the
+lines (33 added, 6 removed) and 121 test lines. The 260,372 census above is the
 architecture baseline at `e5089a3e35fd8b41f5bc304b27e5216c7462255a`; it uses the
 R0 counting methodology but is not the original R0 baseline. The pinned
 historical census is unchanged; this delta is recorded separately until the

@@ -43,75 +43,6 @@ class ProtectedDiagnosticTests(unittest.TestCase):
         self.assertFalse(dsh_receipts.case_satisfies(
             dict(case, category="exact"), dict(result, original_evidence_verified=True)))
 
-    def test_mandatory_policy_rejects_lost_coverage_and_ignores_optional_cases(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            workspace = root / "candidate"
-            workspace.mkdir()
-            policy = {
-                "trusted_revision": "trusted",
-                "run_root": str(root / "runs"),
-            }
-            contract = root / "contract.json"
-            contract.write_text(json.dumps({
-                "schema": gfx_revision.POLICY_SCHEMA, "authentic_case": "original-draw",
-                "cases": {
-                    "original-draw": {"kind": "gl", "category": "exact"},
-                    "metal-prefix": {"kind": "metal-prefix", "category": "diagnostic",
-                                     "minimum_coverage": [0, 1]},
-                },
-            }))
-            authentic = {"verdict": "exact", "execution": "completed",
-                         "evidence_tier": "original-eu4", "independently_verified": True}
-            incomplete = {"verdict": "different", "execution": "completed", "coverage": [0]}
-
-            def execute(_root, _commit, job, _source, _case):
-                (job / "draw").mkdir()
-                (job / "draw" / "attachment").write_bytes(b"pixels")
-                return dict(authentic, outputs=dsh_receipts.artifact_records(job, ["draw/attachment"]))
-
-            with (mock.patch.object(gfx_revision, "_policy", return_value=(policy, "digest")),
-                  mock.patch.object(gfx_revision, "POLICY_CONTRACT", contract),
-                  mock.patch.object(state, "trusted_git", return_value="tree"),
-                  mock.patch.object(gfx_gl_control_qualification, "qualify_published_candidate", side_effect=execute) as gl,
-                  mock.patch.object(case_locator, "resolve_sealed_reference", return_value=((None, None, None, {}), None)),
-                  mock.patch.object(gfx_prefix_check, "qualify_candidate", return_value=incomplete)):
-                report = gfx_revision.qualify(workspace, "revision")
-                self.assertFalse(report["qualified"])
-                self.assertEqual(report["required_cases"], ["original-draw", "metal-prefix"])
-                self.assertEqual(report["executed_cases"], report["required_cases"])
-                gl.assert_called_once()
-                focused = gfx_revision.qualify(workspace, "revision", "original-draw")
-                self.assertFalse(focused["qualified"])
-                self.assertEqual(focused["executed_cases"], ["original-draw"])
-
-                path = Path(report["receipt"])
-                kwargs = {
-                    "revision": "revision", "policy_sha256": "digest",
-                    "contract_path": contract, "run_root": root / "runs",
-                }
-                verified = dsh_receipts.verify_revision(path, **kwargs)
-                self.assertFalse(verified["qualified"])
-                dsh_receipts.write_receipt(path.parent, dict(verified, qualified=True))
-                with self.assertRaisesRegex(ValueError, "aggregate verdict"):
-                    dsh_receipts.verify_revision(path, **kwargs)
-                dsh_receipts.write_receipt(path.parent, verified)
-                receipt = Path(report["cases"][0]["receipt"])
-                original = dsh_receipts.read_json(receipt)
-                output = receipt.parent / "draw" / "attachment"
-                output.write_bytes(b"spoofs")
-                with self.assertRaisesRegex(ValueError, "case output changed"):
-                    dsh_receipts.verify_revision(path, **kwargs)
-                output.write_bytes(b"pixels")
-                dsh_receipts.write_receipt(receipt.parent, dict(original, verdict="different"))
-                with self.assertRaisesRegex(ValueError, "substituted case receipt"):
-                    dsh_receipts.verify_revision(path, **kwargs)
-
-                policy["cases"] = {}
-                with self.assertRaisesRegex(gfx_revision.QualificationError, "cannot change"):
-                    gfx_revision.qualify(workspace, "revision")
-
-
     def test_only_completed_checkpoint_advances_qualified_ref(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -294,7 +225,7 @@ class ProtectedDiagnosticTests(unittest.TestCase):
             output.write_text("[]")
             self.assertIsNone(dsh_receipts.applicable_execution(receipt, binding))
 
-    def test_metal_cases_reuse_one_protected_build_per_invocation(self):
+    def test_independent_qualification_contract(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
             workspace, run_root, frame = root / "candidate", root / "runs", root / "frame"
@@ -337,10 +268,14 @@ class ProtectedDiagnosticTests(unittest.TestCase):
                                     "build": {"host_sha256": sha256_file(executable)}}
             def replay_frame(_frame, _request, run_dir=None, *, trace=None, graph=None,
                              fenced_host=None):
-                return {"metal_dir": Path(run_dir) / "frame-metal",
+                metal = Path(run_dir) / "frame-metal"
+                metal.mkdir()
+                (metal / "metal-frame.bgra").write_bytes(b"pixels")
+                return {"metal_dir": metal,
                         "result": {"events": event_count, "encoded": event_count,
                                    "frame": {"raw_file": "metal-frame.bgra"}},
-                        "execution": {"outputs": []}}
+                        "execution": {"outputs": dsh_receipts.artifact_records(
+                            metal, ["metal-frame.bgra"])}}
 
             def fail_once(*_args):
                 build.side_effect = build_host
@@ -381,8 +316,7 @@ class ProtectedDiagnosticTests(unittest.TestCase):
                     ("frame-only", (available, (None, refusal)), None, 0, 1,
                      ["exact", "missing_original_observation", "exact"]),
                     ("neither", (available, (None, refusal)), missing, 0, 0,
-                     ["exact", "missing_original_observation",
-                      "missing_original_payload"]),
+                     ["exact", "missing_original_observation", "missing_original_payload"]),
                 )
                 for label, sealed_results, legacy_error, executes, replays, verdicts in scenarios:
                     with self.subTest(availability=label):
@@ -396,7 +330,7 @@ class ProtectedDiagnosticTests(unittest.TestCase):
                         if label != "both":
                             self.assertFalse(report["qualified"])
                             continue
-                        self.assertTrue(report["qualified"])
+                        success = report
                         self.assertEqual(evaluate.call_args.kwargs["fenced_host"],
                                          replay.call_args.kwargs["fenced_host"])
                         for row in report["cases"]:
@@ -404,16 +338,39 @@ class ProtectedDiagnosticTests(unittest.TestCase):
                             self.assertFalse(build.call_args.args[3].is_relative_to(
                                 Path(row["receipt"]).parent))
                         self.assertEqual(len({row["receipt"] for row in report["cases"]}), 3)
-                        self.assertTrue(dsh_receipts.verify_revision(
-                            Path(report["receipt"]), revision="revision",
-                            policy_sha256="digest", contract_path=contract,
-                            run_root=run_root)["qualified"])
+                        evaluate.return_value = dict(prefix_result, events=prefix_result["events"][:1])
                         sealed.side_effect = [available, available]
-                        gfx_revision.qualify(workspace, "revision")
+                        report = gfx_revision.qualify(workspace, "revision")
+                        self.assertFalse(report["qualified"])
+                        self.assertFalse(report["cases"][1]["requirement_satisfied"])
                         self.assertEqual(build.call_count, 2)
                         self.assertNotEqual(build.call_args_list[0].args[3],
                                             build.call_args_list[1].args[3])
+                        evaluate.return_value = prefix_result
+                verify = {"revision": "revision", "policy_sha256": "digest", "contract_path": contract, "run_root": run_root}
+                aggregate = Path(success["receipt"])
+                verified = dsh_receipts.verify_revision(aggregate, **verify)
+                self.assertTrue(verified["qualified"])
+                dsh_receipts.write_receipt(aggregate.parent, dict(verified, qualified=False))
+                with self.assertRaisesRegex(ValueError, "aggregate verdict"): dsh_receipts.verify_revision(aggregate, **verify)
+                dsh_receipts.write_receipt(aggregate.parent, verified)
+                frame_receipt = Path(success["cases"][2]["receipt"])
+                output = frame_receipt.parent / success["cases"][2]["outputs"][0]["file"]
+                original_output = output.read_bytes()
+                output.write_bytes(b"spoofs")
+                with self.assertRaisesRegex(ValueError, "case output changed"): dsh_receipts.verify_revision(aggregate, **verify)
+                output.write_bytes(original_output)
+                original_receipt = dsh_receipts.read_json(frame_receipt)
+                dsh_receipts.write_receipt(frame_receipt.parent,
+                                           dict(original_receipt, verdict="different"))
+                with self.assertRaisesRegex(ValueError, "substituted case receipt"): dsh_receipts.verify_revision(aggregate, **verify)
+                dsh_receipts.write_receipt(frame_receipt.parent, original_receipt)
+                policy["cases"] = {}
+                with self.assertRaisesRegex(gfx_revision.QualificationError, "cannot change"):
+                    gfx_revision.qualify(workspace, "revision")
+                del policy["cases"]
                 for case_id, builds, executed in (("test-gl", 0, ["test-gl"]),
+                                                  ("test-prefix", 1, ["test-prefix"]),
                                                   ("test-frame", 1, ["test-frame"])):
                     with self.subTest(focused=case_id):
                         reset(sealed_results=(available,))
