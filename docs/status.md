@@ -4,9 +4,9 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `c0cbe9c66bfc35cb869f679a52140fee82bb37df` |
-| Validator commit | `c0cbe9c66bfc35cb869f679a52140fee82bb37df`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/acceptance-c0cbe9c6/qualification.json` |
+| Candidate commit | `b5c875e3ea1cca2991e953d74b4114dd3d5fe3d0` |
+| Validator commit | `b5c875e3ea1cca2991e953d74b4114dd3d5fe3d0`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/final-acceptance-b5c875e3/qualification.json` |
 | Verdict | `pass`, all four mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
@@ -38,6 +38,7 @@ requires a new qualification run and a new row here.
 | synthetic OpenGL draw | synthetic fixture | exact, 0 / 16 pixels differ |
 | authentic selected OpenGL draw | original-eu4 | exact, 0 / 482 112 pixels differ, alpha included |
 | OpenGL omission control | original-eu4 | seed restored exactly, omission preserves it, omission differs from the observation at exactly the draw's 482 112-pixel contribution, zero submitted draws |
+| GL readback agreement | original-eu4 | the candidate's own readback equals the trusted observer's post-draw attachment bytes for normal and omission execution |
 | authentic Sprite draw (Metal) | original-eu4 | exact, 0 / 1 930 176 pixels differ, alpha included; contribution 157 254 pixels; two independent executions byte-identical |
 | `_GfxSetConstantBuffer` | emulated-original | 414 / 414 rows |
 
