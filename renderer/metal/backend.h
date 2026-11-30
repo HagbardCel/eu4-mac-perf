@@ -22,7 +22,7 @@ extern "C" {
 
 #import <Metal/Metal.h>
 
-#include "../workload.h"
+#include "workload.h"
 
 typedef struct Eu4MetalResources Eu4MetalResources;
 

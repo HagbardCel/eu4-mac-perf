@@ -209,9 +209,10 @@ def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str) -
 
 def compile_function(candidate_sources: Path, build_dir: Path,
                      architecture: str) -> Path:
-    _clang, clangxx, _sdk = toolchain()
+    _clang, clangxx, sdk = toolchain()
     executable = build_dir / "function-host"
-    build([clangxx, "-arch", architecture, "-std=c++20", "-O0", "-Wall", "-Wextra",
+    build([clangxx, "-arch", architecture, "-isysroot", sdk, "-std=c++20", "-O0",
+           "-Wall", "-Wextra",
            "-Werror", "-fsanitize=undefined", "-fno-sanitize-recover=all",
            str(REPO_ROOT / "validation/function_host.cpp"),
            str(candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"),
