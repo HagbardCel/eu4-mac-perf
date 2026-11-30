@@ -14,7 +14,8 @@ import subprocess
 import tempfile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_EXECUTABLE = REPO_ROOT / ".build/arm64/eu4-replay"
+HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
+         "metal": REPO_ROOT / ".build/arm64/eu4-metal-host"}
 DIRECT_EXECUTABLE = REPO_ROOT / ".build/arm64/eu4-direct-workload"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -23,9 +24,9 @@ def evidence_root() -> Path:
     return Path(os.environ.get("EU4_EVIDENCE_ROOT", Path.home() / "eu4-science"))
 
 
-def executable() -> Path:
-    configured = os.environ.get("EU4_REPLAY_EXECUTABLE")
-    return Path(configured) if configured else DEFAULT_EXECUTABLE
+def executable(backend: str = "gl") -> Path:
+    configured = os.environ.get(f"EU4_{backend.upper()}_HOST")
+    return Path(configured) if configured else HOSTS[backend]
 
 
 def require_workload(test, name: str) -> Path:
@@ -35,11 +36,11 @@ def require_workload(test, name: str) -> Path:
     return path
 
 
-def require_executable(test) -> Path:
-    path = executable()
-    if not path.is_file():
-        test.skipTest(f"native replay executable is not built: {path}")
-    return path
+def require_hosts(test) -> dict:
+    missing = [str(path) for path in HOSTS.values() if not path.is_file()]
+    if missing:
+        test.skipTest(f"native hosts are not built: {', '.join(missing)}")
+    return dict(HOSTS)
 
 
 def scratch(test, prefix: str = "eu4-test-") -> Path:
@@ -54,10 +55,11 @@ def require_direct(test) -> Path:
     return DIRECT_EXECUTABLE
 
 
-def run_replay(binary: Path, backend: str, input_dir: Path, out_dir: Path) -> dict:
+def run_replay(hosts: dict, backend: str, input_dir: Path, out_dir: Path) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    command = [str(binary), "--backend", backend, "--input", str(input_dir),
-               "--out", str(out_dir)]
+    command = [str(hosts[backend]), "--input", str(input_dir), "--out", str(out_dir)]
+    if backend == "gl":
+        command += ["--mode", "draw"]
     completed = subprocess.run(command, capture_output=True, text=True)
     report = {}
     path = out_dir / "execution.json"

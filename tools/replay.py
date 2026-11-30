@@ -14,25 +14,26 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_EXECUTABLE = REPO_ROOT / ".build/arm64/eu4-replay"
+HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
+         "metal": REPO_ROOT / ".build/arm64/eu4-metal-host"}
 
 
-def executable() -> Path:
-    configured = os.environ.get("EU4_REPLAY_EXECUTABLE")
-    path = Path(configured) if configured else DEFAULT_EXECUTABLE
+def executable(backend: str) -> Path:
+    configured = os.environ.get(f"EU4_{backend.upper()}_HOST")
+    path = Path(configured) if configured else HOSTS[backend]
     if not path.is_file():
-        raise SystemExit(f"replay executable not found: {path}")
+        raise SystemExit(f"host executable not found: {path}")
     return path
 
 
 def replay(backend: str, input_dir: Path, out_dir: Path,
            binary: Path | None = None) -> dict:
-    binary = binary or executable()
+    binary = binary or executable(backend)
     out_dir.mkdir(parents=True, exist_ok=True)
-    completed = subprocess.run(
-        [str(binary), "--backend", backend, "--input", str(input_dir),
-         "--out", str(out_dir)],
-        capture_output=True, text=True)
+    command = [str(binary), "--input", str(input_dir), "--out", str(out_dir)]
+    if backend == "gl":
+        command += ["--mode", "draw"]
+    completed = subprocess.run(command, capture_output=True, text=True)
     report_path = out_dir / "execution.json"
     report = json.loads(report_path.read_text()) if report_path.is_file() else {}
     report["exit_code"] = completed.returncode

@@ -1,10 +1,10 @@
-/* Trusted OpenGL replay host.
+/* Trusted replay host, compiled once per backend.
  *
- * Replaces the historical control-file CLI. It loads one workload through the
- * validator's own loader, configures the trusted observer, then runs the
- * shared native adapter, which is compiled from this validator revision. The
- * draw submission is therefore observed by the trusted endpoint rather than
- * reported by the candidate.
+ * The qualifier builds this file with exactly one of EU4_HOST_GL or
+ * EU4_HOST_METAL defined, links the matching adapter and, for OpenGL, the
+ * trusted observer. It loads one workload through the validator's own loader,
+ * runs the shared native adapter and writes one execution report. Development
+ * replay builds the same file, so there is one execution path.
  */
 #import <Foundation/Foundation.h>
 
@@ -14,6 +14,11 @@
 #include "adapter.h"
 #include "workload.h"
 
+#if defined(EU4_HOST_GL) == defined(EU4_HOST_METAL)
+#error "define exactly one of EU4_HOST_GL or EU4_HOST_METAL"
+#endif
+
+#ifdef EU4_HOST_GL
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -22,12 +27,24 @@ void eu4_observer_configure(const char *output_dir, unsigned target_width,
 #ifdef __cplusplus
 }
 #endif
+#endif
+
+static NSString *status_name(Eu4Status status) {
+    return status == EU4_OK ? @"completed"
+         : status == EU4_UNSUPPORTED ? @"unsupported"
+         : status == EU4_INVALID_INPUT ? @"invalid_input" : @"failed";
+}
+
+static int status_code(Eu4Status status) {
+    return status == EU4_OK ? 0
+         : status == EU4_UNSUPPORTED ? 3
+         : status == EU4_INVALID_INPUT ? 2 : 4;
+}
 
 static int finish(NSString *directory, Eu4Status status, NSDictionary *detail,
-                  NSString *reason, int code) {
+                  NSString *reason) {
     NSMutableDictionary *report = [NSMutableDictionary dictionaryWithDictionary:detail ?: @{}];
-    report[@"execution"] = status == EU4_OK ? @"completed"
-                          : status == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
+    report[@"execution"] = status_name(status);
     report[@"reason"] = reason ?: @"";
     NSData *body = [NSJSONSerialization dataWithJSONObject:report
                                                    options:NSJSONWritingPrettyPrinted |
@@ -39,14 +56,14 @@ static int finish(NSString *directory, Eu4Status status, NSDictionary *detail,
         fprintf(stderr, "cannot write execution.json\n");
         return 4;
     }
-    return code;
+    return status_code(status);
 }
 
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
-        NSString *mode = nil;
+        NSString *mode = @"draw";
         for (int i = 1; i + 1 < argc; i += 2) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
             NSString *value = [NSString stringWithUTF8String:argv[i + 1]];
@@ -54,16 +71,22 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--out"]) output = value;
             else if ([flag isEqualToString:@"--mode"]) mode = value;
         }
-        if (input == nil || output == nil || mode == nil) {
+        if (input == nil || output == nil) {
+#ifdef EU4_HOST_GL
             fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit\n",
                     argv[0]);
+#else
+            fprintf(stderr, "usage: %s --input <dir> --out <dir>\n", argv[0]);
+#endif
             return 2;
         }
         int omit = [mode isEqualToString:@"omit"] ? 1 : 0;
+#ifdef EU4_HOST_GL
         if (omit == 0 && [mode isEqualToString:@"draw"] == NO) {
             fprintf(stderr, "unknown mode\n");
             return 2;
         }
+#endif
         [[NSFileManager defaultManager] createDirectoryAtPath:output
                                   withIntermediateDirectories:YES
                                                    attributes:nil
@@ -75,21 +98,27 @@ int main(int argc, char **argv) {
         if (status != EU4_OK) {
             eu4_workload_release(&workload);
             return finish(output, status, nil,
-                          [NSString stringWithUTF8String:reason], 2);
+                          [NSString stringWithUTF8String:reason]);
         }
+        NSDictionary *detail = nil;
+#ifdef EU4_HOST_GL
         eu4_observer_configure(output.UTF8String, workload.target.width,
                                workload.target.height, omit);
         Eu4GlIdentity identity = {};
         status = eu4_replay_gl(&workload, output.UTF8String, &identity, reason,
                                sizeof(reason));
+        detail = @{@"driver": @{@"vendor": @(identity.vendor),
+                                @"renderer": @(identity.renderer),
+                                @"version": @(identity.version)}};
+#else
+        Eu4MetalIdentity identity = {};
+        status = eu4_replay_metal(&workload, output.UTF8String, &identity, reason,
+                                  sizeof(reason));
+        detail = @{@"gpu": @{@"completed": @(status == EU4_OK),
+                             @"device": @(identity.device)}};
+#endif
         eu4_workload_release(&workload);
-        NSDictionary *detail = @{
-            @"driver": @{@"vendor": @(identity.vendor),
-                         @"renderer": @(identity.renderer),
-                         @"version": @(identity.version)},
-        };
-        int code = status == EU4_OK ? 0 : status == EU4_UNSUPPORTED ? 3 : 4;
         return finish(output, status, detail,
-                      [NSString stringWithUTF8String:reason], code);
+                      [NSString stringWithUTF8String:reason]);
     }
 }

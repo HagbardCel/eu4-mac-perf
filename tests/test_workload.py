@@ -13,14 +13,14 @@ from tests import support
 
 class WorkloadContractTest(unittest.TestCase):
     def setUp(self):
-        self.binary = support.require_executable(self)
+        self.hosts = support.require_hosts(self)
         self.workspace = support.scratch(self)
 
     def load(self, mutate):
         directory, document = support.copy_fixture(self.workspace)
         mutate(document)
         support.write_workload(directory, document)
-        return support.run_replay(self.binary, "gl", directory,
+        return support.run_replay(self.hosts, "gl", directory,
                                   self.workspace / "out")
 
     def assert_status(self, mutate, status):

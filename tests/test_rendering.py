@@ -19,12 +19,12 @@ from tools.compare import compare_pixels
 
 class RenderingTest(unittest.TestCase):
     def setUp(self):
-        self.binary = support.require_executable(self)
+        self.hosts = support.require_hosts(self)
 
     def replay(self, workload: str, backend: str):
         input_dir = support.require_workload(self, workload)
         out = support.scratch(self, prefix=f"{workload}-{backend}-")
-        report = support.run_replay(self.binary, backend, input_dir, out)
+        report = support.run_replay(self.hosts, backend, input_dir, out)
         self.assertEqual(report.get("execution"), "completed", report)
         return out / "result.bgra", report
 
@@ -83,7 +83,7 @@ class RenderingTest(unittest.TestCase):
         fixture = support.REPO_ROOT / "tests/fixtures/tiny-gl"
         serialized = support.scratch(self, prefix="serialized-")
         direct_out = support.scratch(self, prefix="direct-")
-        report = support.run_replay(self.binary, "gl", fixture, serialized)
+        report = support.run_replay(self.hosts, "gl", fixture, serialized)
         self.assertEqual(report.get("execution"), "completed", report)
         completed = subprocess.run(
             [str(direct), "--input", str(fixture), "--out", str(direct_out)],
@@ -105,7 +105,7 @@ class RenderingTest(unittest.TestCase):
         support.recompute_resource_hashes(directory, document)
         support.write_workload(directory, document)
         out = workspace / "corrupted"
-        report = support.run_replay(self.binary, "metal", directory, out)
+        report = support.run_replay(self.hosts, "metal", directory, out)
         self.assertEqual(report.get("execution"), "completed", report)
         reference = self.reference("sprite", "post.bgra")
         statistics = compare_pixels(
@@ -141,7 +141,7 @@ class RenderingTest(unittest.TestCase):
                 directory, document = support.copy_workload(workload, workspace)
                 mutate(document)
                 support.write_workload(directory, document)
-                report = support.run_replay(self.binary, backend, directory,
+                report = support.run_replay(self.hosts, backend, directory,
                                             workspace / "out")
                 self.assertEqual(report.get("execution"), "unsupported", report)
 
@@ -150,7 +150,7 @@ class RenderingTest(unittest.TestCase):
         directory, document = support.copy_workload("sprite", workspace)
         document["state"]["cull"].pop("effect_unobserved")
         support.write_workload(directory, document)
-        report = support.run_replay(self.binary, "metal", directory,
+        report = support.run_replay(self.hosts, "metal", directory,
                                     workspace / "out")
         self.assertEqual(report.get("execution"), "unsupported", report)
 

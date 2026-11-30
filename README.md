@@ -22,7 +22,7 @@ docs/           architecture, budget, status, evidence and scientific knowledge
 
 ```
 cmake -S . -B .build/arm64 -G Ninja -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release
-cmake --build .build/arm64
+cmake --build .build/arm64   # eu4-gl-host, eu4-metal-host, eu4-direct-workload, eu4-function-host
 
 # The authentic offscreen reference was recorded under x86-64 legacy GL.
 cmake -S . -B .build/x86_64 -G Ninja -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_BUILD_TYPE=Release
@@ -31,16 +31,24 @@ cmake --build .build/x86_64
 
 ## Replay and compare
 
+Development replay uses the same trusted hosts the qualifier compiles, so there
+is one execution path:
+
 ```
-.build/arm64/eu4-replay --backend gl    --input <workload-input-dir> --out <new-dir>
-.build/arm64/eu4-replay --backend metal --input <workload-input-dir> --out <new-dir>
+.build/arm64/eu4-gl-host    --input <workload-input-dir> --out <new-dir> --mode draw
+.build/arm64/eu4-metal-host --input <workload-input-dir> --out <new-dir>
+
+# or, dispatching by backend:
+python3.14 -m tools.replay --backend gl --input <workload-input-dir> --out <new-dir>
 
 python3.14 -m tools.compare --reference <reference> --actual <result.bgra> \
   --width 864 --height 558 --reference-layout RGBA8 --reference-origin lower_left \
   --actual-layout BGRA8 --actual-origin lower_left
 ```
 
-Replay is a development tool. Its result is not independent qualification.
+The OpenGL host also writes the trusted observer's restoration and post-draw
+observations. Replay remains a development tool: its result is not independent
+qualification.
 
 ## Qualify
 

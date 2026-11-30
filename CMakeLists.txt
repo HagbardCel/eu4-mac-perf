@@ -9,36 +9,44 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
-# Shared foundation of the maintained implementation.
-set(EU4_RENDERER_SOURCES
-  renderer/workload.mm
-  renderer/adapter_gl.mm
-  renderer/adapter_metal.mm
-  renderer/gl/backend.c
-  renderer/metal/backend.mm
-)
+# The OpenGL backend as qualification executes it: every draw entry point is
+# renamed so the trusted observer sees the submission.
+add_library(eu4-gl-observed OBJECT renderer/gl/backend.c)
+target_include_directories(eu4-gl-observed PUBLIC renderer)
+target_compile_definitions(eu4-gl-observed PRIVATE
+  glDrawArrays=eu4_observed_draw_arrays
+  glDrawElements=eu4_observed_draw_elements)
+target_compile_options(eu4-gl-observed PRIVATE -Wno-deprecated-declarations)
 
-add_executable(eu4-replay renderer/replay.mm ${EU4_RENDERER_SOURCES})
-target_include_directories(eu4-replay PRIVATE renderer)
-target_compile_options(eu4-replay PRIVATE
-  $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>
-  $<$<COMPILE_LANGUAGE:C,CXX,OBJCXX>:-Wno-deprecated-declarations>
-  $<$<COMPILE_LANGUAGE:C,CXX,OBJCXX>:-Wall>
-)
-target_link_libraries(eu4-replay PRIVATE
-  "-framework OpenGL" "-framework Metal" "-framework Foundation")
+add_library(eu4-gl-observer OBJECT validation/gl_observer.c)
+target_compile_options(eu4-gl-observer PRIVATE -Wno-deprecated-declarations)
+
+# One execution path: the development hosts are the trusted hosts, linked with
+# the same observer and adapters the independent qualifier compiles.
+add_executable(eu4-gl-host validation/host.mm renderer/workload.mm
+  renderer/adapter_gl.mm $<TARGET_OBJECTS:eu4-gl-observed>
+  $<TARGET_OBJECTS:eu4-gl-observer>)
+target_compile_definitions(eu4-gl-host PRIVATE EU4_HOST_GL)
+add_executable(eu4-metal-host validation/host.mm renderer/workload.mm
+  renderer/adapter_metal.mm renderer/metal/backend.mm)
+target_compile_definitions(eu4-metal-host PRIVATE EU4_HOST_METAL)
+foreach(target eu4-gl-host eu4-metal-host)
+  target_include_directories(${target} PRIVATE renderer)
+  target_compile_options(${target} PRIVATE
+    $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>
+    -Wno-deprecated-declarations -Wall)
+  target_link_libraries(${target} PRIVATE "-framework Foundation")
+endforeach()
+target_link_libraries(eu4-gl-host PRIVATE "-framework OpenGL")
+target_link_libraries(eu4-metal-host PRIVATE "-framework Metal")
 
 # Native control that builds the typed workload without the serialized loader.
-add_executable(eu4-direct-workload
-  tests/direct_workload.mm
-  renderer/workload.mm
-  renderer/adapter_gl.mm
-  renderer/gl/backend.c)
+add_executable(eu4-direct-workload tests/direct_workload.mm renderer/workload.mm
+  renderer/adapter_gl.mm renderer/gl/backend.c)
 target_include_directories(eu4-direct-workload PRIVATE renderer)
 target_compile_options(eu4-direct-workload PRIVATE
   -fobjc-arc -Wno-deprecated-declarations -Wall)
-target_link_libraries(eu4-direct-workload PRIVATE
-  "-framework OpenGL" "-framework Foundation")
+target_link_libraries(eu4-direct-workload PRIVATE "-framework OpenGL" "-framework Foundation")
 
 # Trusted host for one reconstructed engine function.
 add_executable(eu4-function-host
