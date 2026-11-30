@@ -325,7 +325,7 @@ def gl_expectations(workload: dict) -> dict:
         restored["attachments"] = {
             "color_type": 0x1702, "color_level": 0, "depth_type": 0,
             "stencil_type": 0,
-            "format": 0x8C43 if state["framebuffer_srgb"] else 0x8058,
+            "format": 0x8C43 if gl["framebuffer_srgb"] else 0x8058,
             "width": target["width"], "height": target["height"],
             "samples": 0 if target["samples"] <= 1 else target["samples"],
         }
