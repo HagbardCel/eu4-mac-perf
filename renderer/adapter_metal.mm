@@ -6,19 +6,9 @@
 #include <string.h>
 
 #include "adapter.h"
+#include "adapter_io.h"
 #include "metal/backend.h"
 
-static Eu4Status write_result(const char *out_dir, const void *bytes, size_t size,
-                              char *reason, size_t reason_size) {
-    NSString *directory = [NSString stringWithUTF8String:out_dir];
-    NSData *body = [NSData dataWithBytes:bytes length:size];
-    if (![body writeToFile:[directory stringByAppendingPathComponent:@"result.bgra"]
-               atomically:NO]) {
-        snprintf(reason, reason_size, "cannot write result.bgra");
-        return EU4_EXECUTION_ERROR;
-    }
-    return EU4_OK;
-}
 
 Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *out_dir,
                            Eu4MetalIdentity *identity, char *reason,

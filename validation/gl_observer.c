@@ -16,8 +16,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-int eu4_candidate_draw_main(int argc, char **argv);
-
 static const char *output;
 static unsigned width, height;
 static int omit_draw;
@@ -180,6 +178,11 @@ static void observe(const char *phase, GLenum mode, GLint first, GLsizei count,
     GLint read_target = 0, draw_target = 0, read_buffer = 0;
     GLboolean color_mask[4] = {0};
     const unsigned error = glGetError();
+    if (error != GL_NO_ERROR) {
+        /* A real error must not be consumed and then reported as success. */
+        fprintf(stderr, "observed GL error 0x%x at %s\n", error, phase);
+        exit(9);
+    }
     glGetIntegerv(GL_VIEWPORT, viewport);
     glGetIntegerv(GL_SCISSOR_BOX, scissor);
     glGetIntegerv(GL_CURRENT_PROGRAM, &program);

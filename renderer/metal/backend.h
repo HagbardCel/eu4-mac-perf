@@ -2,7 +2,8 @@
 #define EU4_METAL_BACKEND_H
 
 /* Metal backend: one draw operation from the same typed workload the OpenGL
- * backend consumes.
+ * backend consumes. Preparation assumes the workload passed
+ * eu4_workload_validate and only refuses the narrower Metal subset.
  *
  * Resource preparation and resource ownership are Metal's. The adapter owns
  * the device, the command queue and command submission; gl-style context and

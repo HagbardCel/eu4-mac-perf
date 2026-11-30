@@ -24,9 +24,9 @@ extern "C" {
 typedef struct Eu4GlResources Eu4GlResources;
 
 /* Prepare the colour attachment, seed image, textures, program and vertex
- * buffers. Returns EU4_UNSUPPORTED with a reason for state this backend does
- * not reproduce, and EU4_EXECUTION_ERROR when the driver refuses an
- * operation. */
+ * buffers from an already validated workload (see eu4_workload_validate).
+ * Returns EU4_UNSUPPORTED for backend-specific narrowings and
+ * EU4_EXECUTION_ERROR when the driver refuses an operation. */
 Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
                      char *reason, size_t reason_size);
 

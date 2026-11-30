@@ -45,8 +45,9 @@ struct Eu4GlResources {
     size_t texture_count;
 };
 
-static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
-                            const char *format, ...) {
+/* One diagnostic formatter for this backend; status is explicit. */
+static Eu4Status report(Eu4Status status, char *reason, size_t size,
+                        const char *format, ...) {
     if (reason != NULL && size > 0) {
         va_list args;
         va_start(args, format);
@@ -56,25 +57,9 @@ static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
     return status;
 }
 
-static Eu4Status fail(char *reason, size_t size, const char *format, ...) {
-    if (reason != NULL && size > 0) {
-        va_list args;
-        va_start(args, format);
-        vsnprintf(reason, size, format, args);
-        va_end(args);
-    }
-    return EU4_EXECUTION_ERROR;
-}
-
-static Eu4Status unsupported(char *reason, size_t size, const char *format, ...) {
-    if (reason != NULL && size > 0) {
-        va_list args;
-        va_start(args, format);
-        vsnprintf(reason, size, format, args);
-        va_end(args);
-    }
-    return EU4_UNSUPPORTED;
-}
+#define set_reason(reason, size, status, ...) report(status, reason, size, __VA_ARGS__)
+#define fail(reason, size, ...) report(EU4_EXECUTION_ERROR, reason, size, __VA_ARGS__)
+#define unsupported(reason, size, ...) report(EU4_UNSUPPORTED, reason, size, __VA_ARGS__)
 
 static GLuint compile_shader(GLenum type, Eu4Bytes source, char *reason,
                              size_t reason_size) {

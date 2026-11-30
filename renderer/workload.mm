@@ -15,25 +15,21 @@
 
 #define GL_TEXTURE_2D 0x0DE1u
 
-static Eu4Status fail(char *reason, size_t size, NSString *format, ...) {
+/* One diagnostic formatter: the format strings are NSStrings and may use %@. */
+static Eu4Status report(Eu4Status status, char *reason, size_t size,
+                        NSString *format, ...) {
     if (reason != NULL && size > 0) {
         va_list args;
         va_start(args, format);
-        vsnprintf(reason, size, format.UTF8String, args);
+        NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
         va_end(args);
+        snprintf(reason, size, "%s", message.UTF8String);
     }
-    return EU4_INVALID_INPUT;
+    return status;
 }
 
-static Eu4Status unsupported(char *reason, size_t size, NSString *format, ...) {
-    if (reason != NULL && size > 0) {
-        va_list args;
-        va_start(args, format);
-        vsnprintf(reason, size, format.UTF8String, args);
-        va_end(args);
-    }
-    return EU4_UNSUPPORTED;
-}
+#define fail(reason, size, ...) report(EU4_INVALID_INPUT, reason, size, __VA_ARGS__)
+#define unsupported(reason, size, ...) report(EU4_UNSUPPORTED, reason, size, __VA_ARGS__)
 
 static bool field_u32(NSDictionary *object, NSString *key, uint32_t *out) {
     id value = object[key];
@@ -147,13 +143,11 @@ static bool path_is_confined(NSString *blob) {
 
 typedef struct {
     NSString *directory;
-    NSMutableArray *files;      /* keeps every loaded NSData alive */
-    NSMutableDictionary *by_id; /* resource id -> NSData */
+    NSMutableDictionary *by_id; /* resource id -> NSData, retained by owner */
 } Eu4Loader;
 
 /* Load one declared resource, verifying confinement, size and digest. */
 static Eu4Status load_resource(Eu4Loader *loader, NSDictionary *record,
-                               NSString **id_out, NSData **data_out,
                                char *reason, size_t size) {
     NSString *identity = field_string(record, @"id");
     NSString *blob = field_string(record, @"blob");
@@ -198,9 +192,6 @@ static Eu4Status load_resource(Eu4Loader *loader, NSDictionary *record,
         return fail(reason, size, @"resource %@ does not match its declared sha256", identity);
     }
     loader->by_id[identity] = data;
-    [loader->files addObject:data];
-    *id_out = identity;
-    *data_out = data;
     return EU4_OK;
 }
 
@@ -285,9 +276,6 @@ static Eu4Status load_program(Eu4Loader *loader, NSDictionary *object,
             field_u32(constants, @"binding", &program->constants_binding) == false ||
             field_u32(constants, @"consumed_bytes", &program->constants_consumed) == false) {
             return fail(reason, size, @"program constants descriptor is incomplete");
-        }
-        if (program->constants_consumed > program->constants.size) {
-            return fail(reason, size, @"program consumes more constant bytes than it declares");
         }
     }
     return EU4_OK;
@@ -607,13 +595,11 @@ static Eu4Status load_state(NSDictionary *object, Eu4State *state,
     return EU4_OK;
 }
 
-static Eu4Status load_draw(Eu4Loader *loader, id object, Eu4Draw *draw,
-                           char *reason, size_t size) {
-    uint32_t mode = 0;
+static Eu4Status load_draw(id object, Eu4Draw *draw, char *reason, size_t size) {
     if (![object isKindOfClass:NSDictionary.class]) {
         return fail(reason, size, @"workload has no draw description");
     }
-    if (field_u32(object, @"mode", &mode) == false ||
+    if (field_u32(object, @"mode", &draw->mode) == false ||
         field_i32(object, @"first", &draw->first) == false ||
         field_u32(object, @"count", &draw->count) == false ||
         field_bool(object, @"indexed", &draw->indexed) == false ||
@@ -621,25 +607,6 @@ static Eu4Status load_draw(Eu4Loader *loader, id object, Eu4Draw *draw,
         field_u32(object, @"instance_count", &draw->instance_count) == false) {
         return fail(reason, size, @"draw is missing a required field");
     }
-    draw->mode = mode;
-    if (draw->count == 0 || draw->instance_count == 0) {
-        return fail(reason, size, @"draw has a zero count or instance count");
-    }
-    if (draw->mode > 6u) {
-        return unsupported(reason, size, @"draw mode %u is not supported", mode);
-    }
-    if (draw->first < 0 || draw->base_vertex != 0) {
-        return unsupported(reason, size, @"rebased vertex ranges are not supported");
-    }
-    /* Neither operation is implemented, and neither accessed vertex range is
-       validated, so admitting one would mean drawing something else. */
-    if (draw->indexed) {
-        return unsupported(reason, size, @"indexed draws are not implemented");
-    }
-    if (draw->instance_count != 1) {
-        return unsupported(reason, size, @"instanced draws are not implemented");
-    }
-    (void)loader;
     return EU4_OK;
 }
 
@@ -746,17 +713,28 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
     if (workload->attribute_count == 0) {
         return unsupported(reason, reason_size, @"the draw declares no vertex attributes");
     }
+    if (workload->draw.count == 0) {
+        return fail(reason, reason_size, @"draw has a zero vertex count");
+    }
+    if (workload->draw.instance_count == 0) {
+        return fail(reason, reason_size, @"draw has a zero instance count");
+    }
+    if (workload->draw.first < 0) {
+        return fail(reason, reason_size, @"draw has a negative first vertex");
+    }
     if (workload->draw.mode > 6u) {
         return unsupported(reason, reason_size, @"draw mode %u is not reconstructed",
                            workload->draw.mode);
     }
-    if (workload->draw.count == 0 || workload->draw.instance_count != 1 ||
-        workload->draw.indexed || workload->draw.base_vertex != 0) {
-        return unsupported(reason, reason_size,
-                           @"only one non-indexed, non-rebased instance is reconstructed");
+    if (workload->draw.indexed) {
+        return unsupported(reason, reason_size, @"indexed draws are not implemented");
     }
-    if (workload->draw.first < 0) {
-        return fail(reason, reason_size, @"draw has a negative first vertex");
+    if (workload->draw.instance_count != 1) {
+        return unsupported(reason, reason_size, @"instanced draws are not implemented");
+    }
+    if (workload->draw.base_vertex != 0) {
+        return unsupported(reason, reason_size,
+                           @"rebased vertex ranges are not supported");
     }
     if (workload->draw.count > INT32_MAX ||
         (uint64_t)workload->draw.first + workload->draw.count >
@@ -922,10 +900,9 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
 
         Eu4Loader loader = {
             .directory = directory,
-            .files = [NSMutableArray array],
             .by_id = [NSMutableDictionary dictionary],
         };
-        workload->owner = (void *)CFBridgingRetain(loader.files);
+        workload->owner = (void *)CFBridgingRetain(loader.by_id);
 
         for (NSString *collection in @[@"attributes", @"uniforms", @"textures",
                                        @"samplers"]) {
@@ -943,10 +920,8 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
             if (![resources[i] isKindOfClass:NSDictionary.class]) {
                 return fail(reason, reason_size, @"resource record is not an object");
             }
-            NSString *identity = nil;
-            NSData *data = nil;
-            Eu4Status status = load_resource(&loader, resources[i], &identity, &data,
-                                             reason, reason_size);
+            Eu4Status status = load_resource(&loader, resources[i], reason,
+                                             reason_size);
             if (status != EU4_OK) return status;
         }
 
@@ -988,7 +963,7 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
         status = load_state(state, &workload->state, reason, reason_size);
         if (status != EU4_OK) return status;
 
-        status = load_draw(&loader, root[@"draw"], &workload->draw, reason, reason_size);
+        status = load_draw(root[@"draw"], &workload->draw, reason, reason_size);
         if (status != EU4_OK) return status;
         status = eu4_workload_validate(workload, reason, reason_size);
         if (status != EU4_OK) return status;
@@ -1007,10 +982,8 @@ void eu4_workload_release(Eu4Workload *workload) {
     }
     free(workload->textures);
     free(workload->samplers);
-    if (workload->owner != NULL) {
-        CFBridgingRelease(workload->owner);
-        workload->owner = NULL;
-    }
+    CFBridgingRelease(workload->owner);
+    workload->owner = NULL;
     memset(workload, 0, sizeof(*workload));
 }
 

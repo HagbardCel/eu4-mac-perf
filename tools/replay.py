@@ -13,13 +13,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tools.evidence import EvidenceError, admit_output
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
          "metal": REPO_ROOT / ".build/arm64/eu4-metal-host"}
-
-
-class StaleOutput(RuntimeError):
-    """The requested output directory already holds another run's artifacts."""
 
 
 def executable(backend: str) -> Path:
@@ -34,8 +32,7 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
            binary: Path | None = None) -> dict:
     """Run one fresh execution and return its report with the process status."""
     binary = binary or executable(backend)
-    if out_dir.exists() and any(out_dir.iterdir()):
-        raise StaleOutput(f"replay output directory is not fresh: {out_dir}")
+    out_dir = admit_output(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     command = [str(binary), "--input", str(input_dir), "--out", str(out_dir)]
     if backend == "gl":
@@ -57,8 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         report = replay(arguments.backend, arguments.input, arguments.out)
-    except StaleOutput as stale:
-        print(stale, file=sys.stderr)
+    except EvidenceError as refused:
+        print(refused, file=sys.stderr)
         return 2
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["ok"] else 1

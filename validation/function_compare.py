@@ -14,12 +14,12 @@ corpus is refused rather than compared.
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 import subprocess
 import tempfile
 from pathlib import Path
+
+from tools.evidence import sha256_bytes
 
 PINNED_SCENARIOS_SHA256 = "c67f45ab6ec0116094673798175cc361833eed3b7f7131d838c8bbc95971dd88"
 PINNED_REFERENCE_SHA256 = "34b273977eddbbc658399d4515794887515dbf2d4957c148e9b29feb6d0df24e"
@@ -40,17 +40,8 @@ def hexint(value: str | int) -> int:
     return int(value, 16) if isinstance(value, str) else int(value)
 
 
-def sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def evidence_root() -> Path:
-    return Path(os.environ.get("EU4_EVIDENCE_ROOT", str(Path.home() / "eu4-science")))
-
-
-def default_paths() -> tuple[Path, Path]:
-    root = evidence_root() / "workloads" / "constant-buffer"
-    return root / "input" / "scenarios.json", root / "reference" / "reference.json"
+class ObservationError(RuntimeError):
+    """The host observation itself is malformed, so there is no result to compare."""
 
 
 def fill_pattern(corpus: dict) -> bytes:
@@ -66,6 +57,19 @@ def fill_pattern(corpus: dict) -> bytes:
 
 def path_label(selector: int) -> str:
     return "length_from_buffer" if selector == BUFFER_MARKER else "explicit_length"
+
+
+def scenario_protocol(scenario: dict, context: bytes) -> dict:
+    """The host input for one frozen scenario; shared with the tests."""
+    first_dword = scenario["buffer_first_dword"]
+    return {
+        "slot": scenario["slot"],
+        "selector": f"{hexint(scenario['r9d']):08x}",
+        "buffer_first_dword": (
+            None if first_dword is None else f"{hexint(first_dword):08x}"
+        ),
+        "context": context.hex(),
+    }
 
 
 def layout_failures(corpus: dict) -> list[str]:
@@ -86,11 +90,12 @@ def layout_failures(corpus: dict) -> list[str]:
     return failures
 
 
-def identity_failures(scenarios_path: Path, reference_path: Path, corpus: dict,
-                      reference: dict) -> list[str]:
+def identity_failures(scenarios_data: bytes, reference_data: bytes,
+                      reference: dict | None = None) -> list[str]:
+    """Pinned identities of the two corpus files, and their binding once known."""
     failures = []
-    scenarios_sha256 = sha256_file(scenarios_path)
-    reference_sha256 = sha256_file(reference_path)
+    scenarios_sha256 = sha256_bytes(scenarios_data)
+    reference_sha256 = sha256_bytes(reference_data)
     if scenarios_sha256 != PINNED_SCENARIOS_SHA256:
         failures.append(
             f"scenarios.json sha256 {scenarios_sha256} is not the pinned identity "
@@ -101,7 +106,8 @@ def identity_failures(scenarios_path: Path, reference_path: Path, corpus: dict,
             f"reference.json sha256 {reference_sha256} is not the pinned identity "
             f"{PINNED_REFERENCE_SHA256}"
         )
-    if reference.get("canonical", {}).get("scenarios_sha256") != scenarios_sha256:
+    if reference is not None and \
+            reference.get("canonical", {}).get("scenarios_sha256") != scenarios_sha256:
         failures.append("the reference is not bound to this scenarios.json digest")
     return failures
 
@@ -134,6 +140,22 @@ def run_host(host: Path, spec: dict, workdir: Path,
     if not isinstance(observation, dict):
         return None, "host observation is not a JSON object"
     return observation, None
+
+
+def _observed_context(observed: dict, field: str, tag: str) -> bytes:
+    """One observed context payload; malformed payloads are execution errors."""
+    payload = observed.get(field)
+    if not isinstance(payload, str):
+        raise ObservationError(f"{tag}: the host {field} payload is not a hex string")
+    try:
+        data = bytes.fromhex(payload)
+    except ValueError:
+        raise ObservationError(f"{tag}: the host {field} payload is not valid hex") from None
+    if len(data) != CONTEXT_SIZE:
+        raise ObservationError(
+            f"{tag}: the host reported a {field} context of {len(data)} bytes, "
+            f"expected {CONTEXT_SIZE}")
+    return data
 
 
 def compare_case(scenario: dict, expected: dict | None, corpus: dict, context: bytes,
@@ -177,13 +199,8 @@ def compare_case(scenario: dict, expected: dict | None, corpus: dict, context: b
               "the host treated a declared buffer as unreadable")
         check(observed.get("buffer_preserved") is True, "the input buffer was modified")
 
-    try:
-        pre = bytes.fromhex(observed.get("pre", ""))
-        post = bytes.fromhex(observed.get("post", ""))
-    except ValueError:
-        return failures + [f"{tag}: the host reported malformed context bytes"]
-    if len(pre) != CONTEXT_SIZE or len(post) != CONTEXT_SIZE:
-        return failures + [f"{tag}: the host reported a context of the wrong length"]
+    pre = _observed_context(observed, "pre", tag)
+    post = _observed_context(observed, "post", tag)
     check(pre == context, "the candidate did not start from the declared context pre-state")
 
     try:

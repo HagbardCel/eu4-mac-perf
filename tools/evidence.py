@@ -1,46 +1,54 @@
-"""Evidence locations and reference metadata.
+"""Evidence root, hashing and output admission.
 
-The evidence root is external to the repository and is selected by
-EU4_EVIDENCE_ROOT (default ~/eu4-science). Every workload directory holds
-`input/` (candidate-visible) and `reference/` (protected); the one-time import
-record names the reference members and the byte/row convention they were
-recorded in.
+The evidence root is external and is selected by EU4_EVIDENCE_ROOT (default
+~/eu4-science). This module is the one owner of that resolution, of the file
+hashing used for evidence identities, and of the output-directory policy shared
+by replay and qualification.
 """
 
 from __future__ import annotations
 
-import json
+import hashlib
 import os
 from pathlib import Path
 
 DEFAULT_ROOT = Path.home() / "eu4-science"
+PROTECTED_TREES = ("workloads", "import", "original")
 
 
 class EvidenceError(RuntimeError):
-    pass
+    """Requested evidence or output location is not admissible."""
 
 
 def root() -> Path:
     """The one canonical resolution of the external evidence root."""
-    return Path(os.environ.get("EU4_EVIDENCE_ROOT", DEFAULT_ROOT)).expanduser()
+    return Path(os.environ.get("EU4_EVIDENCE_ROOT", DEFAULT_ROOT)).expanduser().resolve()
 
 
-def reference(name: str, member: str) -> dict:
-    """Reference image metadata: path, bytes, layout, origin, extent."""
-    path = root() / "import" / f"{name}.json"
-    if not path.is_file():
-        raise EvidenceError(f"no import record for {name!r}")
-    record = json.loads(path.read_text())
-    for entry in record.get("reference_members", []):
-        if entry["file"] != member:
-            continue
-        path = root() / "workloads" / name / "reference" / member
-        target = json.loads(
-            (root() / "workloads" / name / "input" / "workload.json").read_text())["target"]
-        data = path.read_bytes()
-        if len(data) != entry["bytes"]:
-            raise EvidenceError(f"reference {member!r} is not the imported size")
-        return {"path": path, "data": data, "layout": entry["layout"],
-                "origin": entry["origin"], "width": target["width"],
-                "height": target["height"]}
-    raise EvidenceError(f"workload {name!r} has no reference member {member!r}")
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    return sha256_bytes(Path(path).read_bytes())
+
+
+def admit_output(path: Path | str) -> Path:
+    """Validate a fresh output destination and return its absolute path.
+
+    Rejects protected evidence trees (existing or future descendants), an
+    existing non-directory, and an existing nonempty directory. Unrelated fresh
+    directories and the qualification-results area are permitted.
+    """
+    resolved = Path(path).expanduser().resolve()
+    for name in PROTECTED_TREES:
+        protected = (root() / name).resolve()
+        if resolved == protected or protected in resolved.parents:
+            raise EvidenceError(
+                f"output {resolved} is inside protected evidence {protected}")
+    if resolved.exists():
+        if not resolved.is_dir():
+            raise EvidenceError(f"output {resolved} is not a directory")
+        if any(resolved.iterdir()):
+            raise EvidenceError(f"output {resolved} is not fresh")
+    return resolved

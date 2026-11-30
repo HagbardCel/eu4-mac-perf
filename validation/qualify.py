@@ -21,15 +21,14 @@ aggregate pass.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
 from tools.compare import canonical_pixels, compare_pixels
+from tools.evidence import EvidenceError, admit_output, root, sha256_bytes, sha256_file
 from validation import function_compare
 from validation import worker
 
@@ -104,8 +103,8 @@ CASES = {
     },
     "constant-buffer": {
         "kind": "function",
-        "scenarios_sha256": "c67f45ab6ec0116094673798175cc361833eed3b7f7131d838c8bbc95971dd88",
-        "reference_sha256": "34b273977eddbbc658399d4515794887515dbf2d4957c148e9b29feb6d0df24e",
+        "scenarios_sha256": function_compare.PINNED_SCENARIOS_SHA256,
+        "reference_sha256": function_compare.PINNED_REFERENCE_SHA256,
         "cases": 414,
     },
 }
@@ -117,20 +116,6 @@ class QualificationProblem(RuntimeError):
     def __init__(self, status: str, message: str):
         super().__init__(message)
         self.status = status
-
-
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def sha256_file(path: Path) -> str:
-    return sha256_bytes(path.read_bytes())
-
-
-def evidence_root() -> Path:
-    from tools.evidence import root
-
-    return root()
 
 
 def git(candidate: Path, *arguments: str) -> str:
@@ -298,30 +283,9 @@ def compile_function(candidate_sources: Path, build_dir: Path,
     return executable, [recipe]
 
 
-PROTECTED_ROOTS = ("workloads", "import", "original")
-
-
-def refuse_protected_output(output: Path) -> None:
-    """Refuse a result directory inside the evidence the qualifier protects.
-
-    The comparison is made on resolved paths and does not require the protected
-    directory to exist yet. The `qualification` results area and unrelated
-    temporary directories remain permitted.
-    """
-    resolved = output.resolve()
-    root = evidence_root()
-    for name in PROTECTED_ROOTS:
-        protected = (root / name).resolve()
-        if resolved == protected or protected in resolved.parents:
-            raise QualificationProblem(
-                "execution_error",
-                f"qualification output {resolved} is inside protected evidence "
-                f"{protected}")
-
-
 def import_binding(name: str, required: set[str]) -> dict:
     """Bind the reviewed import record to the identities the case pins."""
-    path = evidence_root() / "import" / f"{name}.json"
+    path = root() / "import" / f"{name}.json"
     if not path.is_file():
         raise QualificationProblem("missing_evidence", f"no import record for {name}")
     record = json.loads(path.read_text())
@@ -339,15 +303,8 @@ def import_binding(name: str, required: set[str]) -> dict:
             "evidence_tier": record.get("evidence_tier")}
 
 
-def load_workload(name: str) -> dict:
-    path = evidence_root() / "workloads" / name / "input/workload.json"
-    if not path.is_file():
-        raise QualificationProblem("missing_evidence", f"no workload input for {name}")
-    return json.loads(path.read_text())
-
-
 def input_dir(name: str) -> Path:
-    path = evidence_root() / "workloads" / name / "input"
+    path = root() / "workloads" / name / "input"
     if not path.is_dir():
         raise QualificationProblem("missing_evidence", f"no workload input for {name}")
     return path
@@ -368,7 +325,7 @@ def blob_bytes(workload: dict, identity: str) -> bytes:
 
 
 def reference_bytes(name: str, entry: dict) -> bytes:
-    path = evidence_root() / "workloads" / name / "reference" / entry["member"]
+    path = root() / "workloads" / name / "reference" / entry["member"]
     if not path.is_file():
         raise QualificationProblem(
             "missing_evidence", f"no reference {entry['member']} for {name}")
@@ -380,14 +337,21 @@ def reference_bytes(name: str, entry: dict) -> bytes:
     return data
 
 
-def verified_case_inputs(case: dict) -> tuple[dict, Path, bytes, bytes]:
-    """Pin the input, reference, seed and import record before execution."""
-    directory = input_dir(case["workload"])
-    if sha256_file(directory / "workload.json") != case["input_sha256"]:
+def verified_case_inputs(case: dict) -> tuple[dict, Path, bytes, bytes, str]:
+    """Pin the manifest, reference and seed; the manifest is read exactly once."""
+    name = case["workload"]
+    directory = input_dir(name)
+    try:
+        manifest = (directory / "workload.json").read_bytes()
+    except OSError as error:
+        raise QualificationProblem(
+            "missing_evidence", f"workload input for {name} is unreadable") from error
+    identity = sha256_bytes(manifest)
+    if identity != case["input_sha256"]:
         raise QualificationProblem("invalid_provenance",
                                    "workload input is not the pinned one")
-    reference = reference_bytes(case["workload"], case["reference"])
-    workload = dict(load_workload(case["workload"]), name=case["workload"])
+    workload = dict(json.loads(manifest), name=name)
+    reference = reference_bytes(name, case["reference"])
     seed = seed_from_workload(workload)
     declared = workload["target"]["initial_color"]
     if (sha256_bytes(seed) != case["seed"]["sha256"] or
@@ -396,7 +360,7 @@ def verified_case_inputs(case: dict) -> tuple[dict, Path, bytes, bytes]:
         raise QualificationProblem(
             "invalid_provenance",
             "the normalized seed is not the original pre-draw observation")
-    return workload, directory, reference, seed
+    return workload, directory, reference, seed, identity
 
 
 def compare_native(reference: bytes, actual: bytes, case: dict, width: int,
@@ -508,14 +472,19 @@ def read_status(directory: Path) -> dict:
 
 
 def check_native_status(status: dict, code: int, label: str) -> None:
-    """Distinguish unsupported behaviour from execution failure."""
+    """Require a consistent exit code and execution report pair."""
     reported = status.get("execution")
-    if reported == "unsupported":
-        raise QualificationProblem("unsupported", f"{label}: {status.get('reason', '')}")
-    if reported != "completed" or code != 0:
-        raise QualificationProblem(
-            "execution_error",
-            f"{label} exit {code}: {status.get('reason', '') or 'no reason reported'}")
+    reason = status.get("reason", "") or "no reason reported"
+    if (reported, code) == ("completed", 0):
+        return
+    if (reported, code) == ("unsupported", 3):
+        raise QualificationProblem("unsupported", f"{label}: {reason}")
+    if (reported, code) == ("invalid_input", 2):
+        # Valid evidence refused by the candidate is a behavioural divergence.
+        raise QualificationProblem("different", f"{label}: {reason}")
+    raise QualificationProblem(
+        "execution_error",
+        f"{label} reported {reported!r} with exit {code}: {reason}")
 
 
 def require_applicable(case: dict) -> None:
@@ -542,8 +511,9 @@ def seed_from_workload(workload: dict) -> bytes:
     return blob_bytes(workload, seed["blob"])
 
 
-def run_gl(case: dict, executable: Path, workdir: Path, constants: dict) -> dict:
-    workload, directory, reference, seed = verified_case_inputs(case)
+def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
+           prepared: tuple) -> dict:
+    workload, directory, reference, seed, _evidence = prepared
     expectations = gl_expectations(workload)
     shaders = gl_shader_identities(workload)
     for phase in expectations.values():
@@ -657,13 +627,14 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict) -> dict
                         f"{case['contribution']} in the protected reference")
     if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
         problems.append("the compared extent differs from the pinned case")
-    statistics["pixels"] = case["pixels"]
+    statistics["pixels"] = statistics["post_vs_reference"]["pixels"]
     return {"problems": problems, "statistics": statistics,
             "environment": draw["environment"]}
 
 
-def run_metal(case: dict, executable: Path, workdir: Path, constants: dict) -> dict:
-    workload, directory, reference, seed = verified_case_inputs(case)
+def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
+             prepared: tuple) -> dict:
+    workload, directory, reference, seed, _evidence = prepared
     width, height = workload["target"]["width"], workload["target"]["height"]
 
     results = []
@@ -700,20 +671,17 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict) -> d
     if statistics["contribution"] != case["contribution"]:
         problems.append(f"the draw changed {statistics['contribution']} pixels, "
                         f"expected {case['contribution']}")
-    statistics["pixels"] = case["pixels"]
+    if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
+        problems.append("the compared extent differs from the pinned case")
+    statistics["pixels"] = statistics["post_vs_reference"]["pixels"]
     return {"problems": problems, "statistics": statistics, "environment": environment}
 
 
-def run_function(case: dict, executable: Path, workdir: Path, constants: dict) -> dict:
-    scenarios = evidence_root() / "workloads/constant-buffer/input/scenarios.json"
-    reference = evidence_root() / "workloads/constant-buffer/reference/reference.json"
-    for path, expected in ((scenarios, case["scenarios_sha256"]),
-                           (reference, case["reference_sha256"])):
-        if not path.is_file():
-            raise QualificationProblem("missing_evidence", f"missing {path.name}")
-        if sha256_file(path) != expected:
-            raise QualificationProblem(
-                "invalid_provenance", f"{path.name} does not match its pinned identity")
+def run_function(case: dict, executable: Path, workdir: Path, constants: dict,
+                 prepared: tuple) -> dict:
+    corpus_root = root() / "workloads/constant-buffer"
+    scenarios = corpus_root / "input/scenarios.json"
+    reference = corpus_root / "reference/reference.json"
 
     # The sanitizer runtime is the only input a row needs besides its own
     # scenario file, which lives in the row's writable directory.
@@ -723,8 +691,12 @@ def run_function(case: dict, executable: Path, workdir: Path, constants: dict) -
         return worker.run(command, writable=cwd, readable=readable,
                           stdin_text=stdin_text)
 
-    result = function_compare.run_corpus(executable, scenarios, reference,
-                                         runner=runner)
+    try:
+        result = function_compare.run_corpus(executable, scenarios, reference,
+                                             runner=runner)
+    except OSError as error:
+        raise QualificationProblem(
+            "missing_evidence", f"function corpus is unreadable: {error}") from error
     if result.get("executed") is False:
         raise QualificationProblem("invalid_provenance",
                                    "; ".join(result["identity_failures"]))
@@ -758,13 +730,28 @@ COMPILERS = {"gl-draw": compile_gl, "metal-draw": compile_metal,
              "function": compile_function}
 
 
+def verdict_for(cases: list[dict], selected: str | None,
+                self_test: bool) -> str:
+    """The final verdict: a pure function of the observed case entries."""
+    failing = [entry for entry in cases if entry["status"] != "exact"]
+    if selected is not None:
+        if failing or len(cases) != 1 or cases[0]["id"] != selected:
+            return "focused-fail"
+        return "focused-exact"
+    present = [entry["id"] for entry in cases]
+    complete = (sorted(present) == sorted(MANDATORY))
+    return "pass" if not failing and complete and not self_test else "fail"
+
+
 def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
             *, validator_commit: str | None = None,
             self_test: bool = False) -> dict:
     candidate = candidate.resolve()
     validator_root = REPO_ROOT.resolve()
-    refuse_protected_output(output)
-    tools = toolchain()
+    try:
+        output = admit_output(output)
+    except EvidenceError as refused:
+        raise QualificationProblem("execution_error", str(refused)) from refused
     report = {
         "candidate_commit": commit,
         "validator_commit": git(REPO_ROOT, "rev-parse", "HEAD").strip(),
@@ -773,19 +760,25 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
         "validator_checkout": str(validator_root),
         "independent": not self_test,
         "macos_build": macos_build(),
-        "toolchain": {key: tools[key] for key in
-                      ("clang", "clangxx", "linker", "sdk", "clang_sha256",
-                       "clangxx_sha256", "linker_sha256", "sdk_version",
-                       "sdk_settings_sha256")},
         "architecture": "arm64",
-        "evidence_root": str(evidence_root()),
+        "evidence_root": str(root()),
         "execution": "completed",
         "verdict": "fail",
         "cases": [],
     }
-    if output.exists() and any(output.iterdir()):
-        raise QualificationProblem(
-            "execution_error", f"qualification output directory is not fresh: {output}")
+
+    def ensure_toolchain() -> dict:
+        """Discover and record the toolchain only once, after admission."""
+        if "toolchain" not in report:
+            tools = toolchain()
+            report["toolchain"] = {key: tools[key] for key in
+                                   ("clang", "clangxx", "linker", "sdk",
+                                    "clang_sha256", "clangxx_sha256",
+                                    "linker_sha256", "sdk_version",
+                                    "sdk_settings_sha256")}
+            report["_tools"] = tools
+        return report["_tools"]
+
     try:
         if not self_test:
             if validator_commit is None:
@@ -819,7 +812,6 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                                         "problems": [str(problem)], "statistics": {}})
                 return write_report(report, output)
             report["candidate_sources"] = digests
-            constants = {"toolchain": tools, "sanitizer": tools["sanitizer"]}
             for name in names:
                 case = CASES[name]
                 entry = {"id": name, "kind": case["kind"],
@@ -828,16 +820,21 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                          else "original-eu4"}
                 if "assumption" in case:
                     entry["assumption"] = case["assumption"]
+                workdir = output / name
                 try:
+                    # Evidence identities and applicability precede compiler work.
                     if case["kind"] == "function":
                         entry["import_record"] = import_binding(
                             "constant-buffer",
                             {case["scenarios_sha256"], case["reference_sha256"]})
+                        prepared = None
                     else:
                         entry["import_record"] = import_binding(
                             case["workload"],
                             {case["reference"]["sha256"], case["seed"]["sha256"]})
+                        prepared = verified_case_inputs(case)
                     require_applicable(case)
+                    tools = ensure_toolchain()
                     build_dir = Path(temporary) / f"build-{name}"
                     build_dir.mkdir()
                     executable, recipe = COMPILERS[case["kind"]](
@@ -845,29 +842,20 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                     entry["recipe"] = recipe
                     entry["executable_sha256"] = sha256_file(executable)
                     entry["architecture"] = case.get("architecture", "arm64")
-                    workdir = output / name
-                    workdir.mkdir(parents=True)
-                    if case["kind"] == "function":
-                        entry["evidence_sha256"] = case["scenarios_sha256"]
-                    else:
-                        entry["evidence_sha256"] = sha256_file(
-                            input_dir(case["workload"]) / "workload.json")
+                    entry["evidence_sha256"] = (prepared[-1]
+                                                if prepared else case["scenarios_sha256"])
                     entry["reference_sha256"] = (case["reference"]["sha256"]
                                                  if "reference" in case else
                                                  case["reference_sha256"])
-                    outcome = RUNNERS[case["kind"]](case, executable, workdir, constants)
+                    workdir.mkdir(parents=True, exist_ok=True)
+                    outcome = RUNNERS[case["kind"]](
+                        case, executable, workdir,
+                        {"toolchain": tools, "sanitizer": tools["sanitizer"]}, prepared)
                     entry.update(
                         status="exact" if not outcome["problems"] else "different",
                         statistics=outcome["statistics"],
                         environment=outcome["environment"],
                         problems=outcome["problems"])
-                    observed = {}
-                    for path in sorted(workdir.rglob("*")):
-                        if path.is_file():
-                            observed[path.relative_to(output).as_posix()] = {
-                                "bytes": path.stat().st_size,
-                                "sha256": sha256_file(path)}
-                    entry["observations"] = observed
                 except QualificationProblem as problem:
                     entry.update(status=problem.status, problems=[str(problem)],
                                  statistics={})
@@ -875,6 +863,14 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                     entry.update(status="execution_error",
                                  problems=[f"{type(error).__name__}: {error}"],
                                  statistics={})
+                # Observations are retained even when the case failed after
+                # producing them.
+                if workdir.is_dir():
+                    entry["observations"] = {
+                        path.relative_to(output).as_posix(): {
+                            "bytes": path.stat().st_size,
+                            "sha256": sha256_file(path)}
+                        for path in sorted(workdir.rglob("*")) if path.is_file()}
                 entry["execution"] = "completed" if entry["status"] in (
                     "exact", "different", "unsupported") else "failed"
                 report["cases"].append(entry)
@@ -885,21 +881,11 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                                 "problems": [str(problem)], "statistics": {}})
         return write_report(report, output)
 
+    report.pop("_tools", None)
     report["mandatory"] = list(MANDATORY)
     report["focused"] = selected is not None
     report["verdict"] = verdict_for(report["cases"], selected, self_test)
     return write_report(report, output)
-
-
-def verdict_for(cases: list[dict], selected: str | None,
-                self_test: bool) -> str:
-    """The final verdict: a pure function of the observed case entries."""
-    failing = [entry for entry in cases if entry["status"] != "exact"]
-    if selected is not None:
-        return "focused-exact" if not failing else "focused-fail"
-    present = {entry["id"] for entry in cases}
-    missing = [name for name in MANDATORY if name not in present]
-    return "pass" if not failing and not missing and not self_test else "fail"
 
 
 def write_report(report: dict, output: Path) -> dict:

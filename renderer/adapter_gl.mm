@@ -8,19 +8,9 @@
 #include <string.h>
 
 #include "adapter.h"
+#include "adapter_io.h"
 #include "gl/backend.h"
 
-static Eu4Status write_result(const char *out_dir, const void *bytes, size_t size,
-                              char *reason, size_t reason_size) {
-    NSString *directory = [NSString stringWithUTF8String:out_dir];
-    NSData *body = [NSData dataWithBytes:bytes length:size];
-    if (![body writeToFile:[directory stringByAppendingPathComponent:@"result.bgra"]
-               atomically:NO]) {
-        snprintf(reason, reason_size, "cannot write result.bgra");
-        return EU4_EXECUTION_ERROR;
-    }
-    return EU4_OK;
-}
 
 Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
                         Eu4GlIdentity *identity, char *reason,
@@ -68,8 +58,8 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
         status = EU4_EXECUTION_ERROR;
     }
     if (status == EU4_OK) {
-        /* Offline observation: the draw must be complete before readback. */
-        glFinish();
+        /* Synchronous glReadPixels establishes completion here; the trusted
+           observer synchronises its own post-draw observation. */
         status = gl_read_color(workload, resources, pixels, reason, reason_size);
     }
     if (status == EU4_OK) {
