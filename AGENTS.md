@@ -62,6 +62,36 @@ duplication is preferable to unjustified abstraction. Every nontrivial addition 
 replaces. Remove superseded implementations and redundant tests after verified
 consumer migration.
 
+## Test consolidation
+
+Tests protect permanent behavioral invariants, not historical implementations,
+PRs, milestones or individual code changes. Maintain the smallest test
+implementation that establishes the required scientific and operational
+contracts.
+
+Before adding or substantially extending tests, inspect the existing tests in
+the affected functional domain. Identify which tests already cover the
+behavior, which can be extended or parameterized, which duplicate fixtures or
+assertions, and which become redundant after the change. Prefer consolidating
+existing coverage over adding another test implementation.
+
+When functionality is consolidated, migrate unique regression requirements to
+the surviving functional test owner and remove superseded implementation-specific
+tests and fixtures in the same PR. Reuse existing reference data, canonical
+configuration, native builds, test utilities and standard framework capabilities.
+Do not create a separate fixture, harness or acceptance mechanism where an
+existing one suffices.
+
+Test contraction must be aggressive but behavior-preserving. Preserve distinct
+scientific observations, evidence tiers, negative controls, execution modes and
+failure conditions. Do not retain duplicate tests merely because they were
+historically important, and do not remove unique coverage merely to reduce LOC.
+The number of test methods is not a measure of coverage or maintainability.
+
+Any net test LOC growth requires concrete justification against existing
+coverage and identified consolidation opportunities. Overall repository
+savings do not excuse unnecessary growth of a functional test domain.
+
 ## LOC discipline
 
 Target fewer than 30,000 maintained source LOC, including tests, at the current
@@ -92,13 +122,19 @@ For a significant enhancement, record before implementation begins:
    what would be lost.
 4. Added/removed lines, net change, affected budget nodes, scientific/
    enabling/test split, redundant implementations removed, and why it could not
-   be more compact.
+   be more compact. For affected tests, identify the existing behavioral
+   coverage, the specific tests or fixtures to extend, consolidate or remove,
+   the unique invariants to preserve, and why any remaining new test LOC is
+   necessary.
 5. New subsystems, execution paths, representations or compatibility
    obligations, and how existing functionality becomes redundant.
 
 The final PR reports estimated and actual impact, alternatives considered, why
 the solution was selected, consolidated/removed functionality, and deviations
-from the estimate. Post-hoc generic justification is not design analysis.
+from the estimate. For test changes, report added and removed test LOC
+separately, the existing tests or fixtures consolidated or retired, the
+surviving owner of their unique behavioral invariants, and the justification
+for any net test growth. Post-hoc generic justification is not design analysis.
 Review thresholds in the budget are proposed defaults and do not weaken
 stricter approval rules.
 

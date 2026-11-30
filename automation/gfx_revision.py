@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -105,6 +106,16 @@ def qualify(workspace: Path | str, commit: str, case_id: str | None = None) -> d
     run_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     directory = Path(tempfile.mkdtemp(prefix="qualification-", dir=run_root))
     tree = state.trusted_git(ROOT, "rev-parse", f"{commit}^{{tree}}").strip()
+
+    @cache
+    def get_metal_host():
+        return gfx_prefix_check._build_fenced_candidate(
+            ROOT,
+            policy["trusted_revision"],
+            commit,
+            Path(tempfile.mkdtemp(prefix="metal-build-", dir=directory)),
+        )
+
     results = []
     for index, key in enumerate(selected):
         case = cases[key]
@@ -132,7 +143,8 @@ def qualify(workspace: Path | str, commit: str, case_id: str | None = None) -> d
                 elif source is not None:
                     frame, _, _, trusted = source
                     row = gfx_prefix_check.qualify_candidate(
-                        ROOT, policy["trusted_revision"], commit, job, frame, trusted, case)
+                        ROOT, policy["trusted_revision"], commit, job, frame, trusted, case,
+                        get_host=get_metal_host)
             elif case["kind"] in ("isolated-sprite", "metal-final-frame", "raw-pair"):
                 reference = case["reference"]
                 original = case_locator.resolve_legacy_reference(
@@ -142,7 +154,8 @@ def qualify(workspace: Path | str, commit: str, case_id: str | None = None) -> d
                 elif case["kind"] == "metal-final-frame":
                     row = gfx_prefix_check.qualify_full_frame(
                         ROOT, policy["trusted_revision"], commit, job, original, reference,
-                        case["configuration"]["comparison_policy"])
+                        case["configuration"]["comparison_policy"],
+                        get_host=get_metal_host)
                 else:
                     row = gfx_frame_compare.qualify_raw_pair(
                         original, job, reference, case["configuration"])
