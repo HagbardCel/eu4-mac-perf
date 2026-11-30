@@ -20,7 +20,9 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def evidence_root() -> Path:
-    return Path(os.environ.get("EU4_EVIDENCE_ROOT", Path.home() / "eu4-science"))
+    from tools.evidence import root
+
+    return root()
 
 
 def executable(backend: str = "gl") -> Path:

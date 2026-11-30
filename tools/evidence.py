@@ -21,6 +21,7 @@ class EvidenceError(RuntimeError):
 
 
 def root() -> Path:
+    """The one canonical resolution of the external evidence root."""
     return Path(os.environ.get("EU4_EVIDENCE_ROOT", DEFAULT_ROOT)).expanduser()
 
 

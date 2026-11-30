@@ -34,8 +34,6 @@ from validation import function_compare
 from validation import worker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_EVIDENCE_ROOT = Path.home() / "eu4-science"
-
 ALLOWLIST = (
     "renderer/engine/gfx_set_constant_buffer.cpp",
     "renderer/engine/gfx_set_constant_buffer.hpp",
@@ -130,7 +128,9 @@ def sha256_file(path: Path) -> str:
 
 
 def evidence_root() -> Path:
-    return Path(os.environ.get("EU4_EVIDENCE_ROOT", DEFAULT_EVIDENCE_ROOT)).expanduser()
+    from tools.evidence import root
+
+    return root()
 
 
 def git(candidate: Path, *arguments: str) -> str:

@@ -93,9 +93,7 @@ class WorkloadContractTest(unittest.TestCase):
                 "levels": [{"level": 0, "width": 2, "height": 2,
                             "internal_format": internal_format,
                             "layout": "RGBA8", "compressed": False,
-                            "row_stride": 8, "data": "vertex-buffer"}],
-            }]
-            document["samplers"] = [{"name": "MapTexture", "unit": 0}]
+                            "row_stride": 8, "data": "vertex-buffer"}]}]
 
         cases = {
             "missing captured gl state":
