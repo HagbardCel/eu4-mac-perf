@@ -26,8 +26,8 @@ RESOURCE_FENCES = [
 ]
 
 
-def profile(readable: tuple[Path, ...], writable: Path, *, graphics: str,
-            translated: bool, tools: bool = False) -> str:
+def profile(readable: tuple[Path, ...], writable: Path, *, program: Path,
+            graphics: str, translated: bool, tools: bool = False) -> str:
     entries = [
         "(version 3)",
         "(deny default)",
@@ -35,6 +35,8 @@ def profile(readable: tuple[Path, ...], writable: Path, *, graphics: str,
         "(allow syscall* process-info* sysctl-read file-read-metadata file-test-existence)",
         '(allow system-mac-syscall (mac-policy-name "AMFI"))',
         *RESOURCE_FENCES,
+        f"(allow process-exec* file-read* file-map-executable "
+        f"(literal {json.dumps(str(program))}))",
         f"(allow file-write* (subpath {json.dumps(str(writable))}))",
     ]
     for path in readable:
@@ -94,8 +96,8 @@ def run(command, *, writable: Path, readable=(), graphics: str | None = None,
         "TMPDIR": str(writable) + "/",
         "EU4_QUALIFICATION_WORKER": "1",
     }
-    policy = profile(readable, writable, graphics=graphics or "none",
-                     translated=translated)
+    policy = profile(readable, writable, program=Path(command[0]),
+                     graphics=graphics or "none", translated=translated)
     with subprocess.Popen(
             ["/usr/bin/sandbox-exec", "-p", policy, *command],
             cwd=writable, env=environment, stdin=subprocess.DEVNULL,
