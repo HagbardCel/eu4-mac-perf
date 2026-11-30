@@ -77,9 +77,9 @@ Historical source: `analysis/reconstruction/_GfxSetConstantBuffer/` at the pinne
 
 | Workload | Input | Protected reference |
 | --- | --- | --- |
-| `synthetic-gl` | restricted package blobs, re-serialized | `expected.bgra`, BGRA8, lower-left, 16 px |
+| `synthetic-gl` | restricted package blobs, re-serialized; the captured depth (`1.0`) and stencil (`0`) clear history is carried explicitly | `expected.bgra`, BGRA8, lower-left, 16 px |
 | `offscreen` | restricted package blobs, re-serialized; initial colour is the original pre-draw observation | `post.bgra` (original post-draw observation, RGBA8, lower-left) and `pre.bgra` |
-| `sprite` | captured vertex stream, 112-byte constant block, captured BGRA texture, shader sources | `post.bgra` and `pre.bgra`, both BGRA8, lower-left |
+| `sprite` | captured vertex stream, 112-byte constant block, captured BGRA texture, shader sources; the captured cull state is enabled with its mode unrecorded, so the workload records `effect_unobserved` | `post.bgra` and `pre.bgra`, both BGRA8, lower-left |
 | `constant-buffer` | frozen scenario corpus | frozen reference corpus |
 
 Verification performed during migration:
@@ -89,6 +89,13 @@ Verification performed during migration:
 - every blob identity re-derived from the migrated bytes;
 - the Sprite reference descriptor and payload hashes matched the historical
   evidence manifest.
+
+Attachments are only representable together with the pre-draw contents that
+were observed: a workload specifying depth or stencil attaches the captured
+clear values, and no backend invents them. The Sprite workload records that
+culling was enabled while its mode was never captured; the qualified reference
+establishes that culling did not affect that draw, and the Metal backend refuses
+an enabled cull state that does not carry that record.
 
 The mandatory case identities (workload digests, reference digests, expected
 pixel counts and environment) are defined in `validation/qualify.py`, which is

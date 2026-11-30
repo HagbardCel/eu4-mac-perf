@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import json
 import os
 import subprocess
@@ -113,24 +114,29 @@ def identity_failures(scenarios_path: Path, reference_path: Path, corpus: dict,
 def run_host(host: Path, spec: dict, workdir: Path,
              runner=None) -> tuple[dict | None, str | None]:
     """Execute one declared input and return the host's observation."""
-    spec_path = workdir / "scenario.json"
-    result_path = workdir / "result.json"
-    spec_path.write_text(json.dumps(spec))
-    result_path.unlink(missing_ok=True)
+    protocol = "\n".join((
+        str(spec["slot"]),
+        spec["selector"],
+        "absent" if spec["buffer_first_dword"] is None else spec["buffer_first_dword"],
+        spec["context"],
+    )) + "\n"
+    command = [str(host)]
     try:
-        process = subprocess.run(
-            [str(host), str(spec_path), str(result_path)],
-            capture_output=True,
-            text=True,
-            timeout=HOST_TIMEOUT,
-        )
+        if runner is None:
+            process = subprocess.run(
+                command, input=protocol, capture_output=True, text=True, timeout=HOST_TIMEOUT
+            )
+        elif "stdin_text" in inspect.signature(runner).parameters:
+            process = runner(command, workdir, stdin_text=protocol)
+        else:
+            process = runner(command, workdir)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, f"host invocation failed: {exc}"
     if process.returncode != 0:
         return None, f"host exited {process.returncode}: {process.stderr.strip()}"
     try:
-        return json.loads(result_path.read_text()), None
-    except (OSError, json.JSONDecodeError) as exc:
+        return json.loads(process.stdout), None
+    except json.JSONDecodeError as exc:
         return None, f"host result unreadable: {exc}"
 
 
@@ -160,7 +166,6 @@ def compare_case(scenario: dict, expected: dict | None, corpus: dict, context: b
     check(expected.get("uninitialized_reads") == [],
           "the frozen reference row read uninitialized constructed state")
 
-    check(observed.get("id") == tag, "the host observed a different scenario id")
     check(observed.get("context_size") == CONTEXT_SIZE,
           f"the host reported context size {observed.get('context_size')!r}")
     check(observed.get("returned_context") is True, "the function did not return the context")
@@ -281,7 +286,6 @@ def run_corpus(host: Path, scenarios_path: Path | None = None,
         workdir = Path(temporary)
         for scenario in corpus["scenarios"]:
             spec = {
-                "id": scenario["id"],
                 "slot": scenario["slot"],
                 "selector": f"{hexint(scenario['r9d']):08x}",
                 "buffer_first_dword": (

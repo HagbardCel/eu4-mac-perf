@@ -44,14 +44,26 @@ Replay is a development tool. Its result is not independent qualification.
 
 ## Qualify
 
-Qualification must run from a clean validator checkout against an immutable candidate commit. The candidate supplies only the sources listed in `validation/qualify.py`; the validator owns case selection, evidence identities, the workload loader, the observers, the comparison and the verdict.
+Independent qualification runs from an approved, clean validator checkout that is
+not the candidate checkout. The candidate supplies only the sources listed in
+`validation/qualify.py`; the validator owns case selection, evidence identities,
+the workload loader, the native adapters, the observers, the comparison and the
+verdict. Candidate sources are compiled and executed inside the worker fence.
 
 ```
 python3.14 -m validation.qualify \
-  --candidate <candidate-worktree> --commit <full-commit-sha> --out <fresh-dir>
+  --candidate <candidate-worktree> --commit <full-commit-sha> \
+  --validator-commit <approved-validator-sha> --out <fresh-dir>
 ```
 
-`--case <name>` gives a focused diagnostic result; a focused result never implies an aggregate pass.
+`--case <name>` gives a focused diagnostic result (`focused-exact` /
+`focused-fail`); a focused result never implies an aggregate pass.
+`--self-test` runs the same pipeline against the current checkout for
+development and always reports `fail`.
+
+The output directory must be fresh. It retains the report, per-case build
+recipes, source and executable identities, and the native observations that
+were compared.
 
 ## Test
 

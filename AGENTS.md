@@ -216,6 +216,8 @@ An unavailable observation remains unavailable. An unsupported operation remains
 
 Do not invent missing fields, replace missing original evidence with candidate output, or treat unobserved state as an established default.
 
+Do not expose nominal support for partially implemented functionality. A backend must implement every applicable part of an admitted operation's contract or return a precise unsupported result. Where an original observation is incomplete, an assumption needed for a scoped experiment must be explicit in the workload, scientifically justified and retained in its provenance. Exact output for one workload does not establish general equivalence of unobserved state.
+
 Do not normalize away real discrepancies.
 
 Any nonzero tolerance requires explicit scientific justification, a defined scope and operator approval. Do not introduce tolerance merely to make a failing exact comparison pass.
@@ -244,6 +246,12 @@ Focused qualification is diagnostic. Missing mandatory evidence prevents an aggr
 
 Do not implement cryptographic signing, elaborate promotion workflows or additional governance mechanisms merely because the historical repository used them.
 
+### Validator identity
+
+Independent qualification runs from an approved, clean validator revision in a checkout distinct from the candidate. Candidate compilation and execution preserve the protected reference boundary: neither may read protected evidence. Development self-tests remain available, but they must not be described as independent qualification and must not produce an aggregate pass.
+
+Do not maintain separate source implementations merely to separate trusted from candidate execution. Where possible, compile the same execution adapter from the trusted revision and link it against the candidate scientific implementation.
+
 ## 11. Test philosophy
 
 Tests protect permanent behavioral invariants, not historical implementations or individual PRs.
@@ -271,6 +279,10 @@ The number of test methods is not a measure of scientific coverage.
 Build failure, unsupported platform, skipped test and missing evidence must remain distinguishable from a successful execution.
 
 Never claim that mocked GPU execution establishes native renderer correctness.
+
+A negative control must demonstrate that the tested failure condition is reachable and that the test detects it. A determinism test compares independently retained outputs, never a file with itself. An access-denial test attempts to read an existing protected artifact. Missing files, stale outputs and comparisons of an artifact with itself establish nothing.
+
+Tests and candidate executions never write into protected evidence directories; their output belongs in a directory the test owns.
 
 ## 12. Agent integration and autonomy
 

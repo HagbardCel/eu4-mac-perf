@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "draw_semantics.h"
 #include "workload.h"
 
 #define GL_TEXTURE_2D 0x0DE1u
@@ -305,16 +306,7 @@ static Eu4Status load_program(Eu4Loader *loader, NSDictionary *object,
 }
 
 static uint32_t gl_type_width(uint32_t type) {
-    switch (type) {
-        case 0x1400: return 1;  /* GL_BYTE */
-        case 0x1401: return 1;  /* GL_UNSIGNED_BYTE */
-        case 0x1402: return 2;  /* GL_SHORT */
-        case 0x1403: return 2;  /* GL_UNSIGNED_SHORT */
-        case 0x1404: return 4;  /* GL_INT */
-        case 0x1405: return 4;  /* GL_UNSIGNED_INT */
-        case 0x1406: return 4;  /* GL_FLOAT */
-        default: return 0;
-    }
+    return (uint32_t)eu4_gfx_gl_type_size(type);
 }
 
 static Eu4Status load_attributes(Eu4Loader *loader, NSArray *records,

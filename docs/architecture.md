@@ -8,6 +8,7 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | ------------------------------------ | -------------------- |
 | Reconstructed EU4 function semantics | `renderer/engine/`   |
 | Rendering input representation       | `renderer/workload.*`|
+| Context, submission and readback     | `renderer/adapter_*.mm` |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
 | Evidence and offline execution       | `tools/`             |
@@ -25,10 +26,26 @@ The serialized layer never becomes the renderer's execution interface. A future 
 
 - The backend consumes typed rendering state. It does not read workload files, evidence layouts, expected outputs, comparison code or qualification policy.
 - Rendering behaviour follows verified engine state, shader semantics and resource state. It never branches on a case identity, caller RVA, scene name, historical milestone or expected image.
-- Context creation, presentation, synchronization and observation are adapter responsibilities, not `draw` responsibilities.
+- Context creation, presentation, synchronization and observation are adapter responsibilities, not `draw` responsibilities. `renderer/adapter_*.mm` is the single implementation of that orchestration; the trusted qualifier compiles the same files from its own revision and links them with the candidate backend.
 - `prepare` uploads resources; `draw` issues rendering with an already-prepared state. Live execution cannot re-upload every buffer per draw.
 - One OpenGL backend, one Metal backend. No generic backend class, factory or virtual dispatch layer.
 - Shared helpers live with their natural functional owner. There is no `common/`, `core/`, `utils/` or `framework/` layer.
+
+## Capability contract
+
+The permanent objectives are: static and dynamic reverse engineering of the
+original executable, faithful reconstruction of the renderer's state and
+submission semantics, independent OpenGL qualification, a native Metal
+migration of the qualified behaviour, multi-operation and multi-frame replay
+with localisation of the earliest divergence, capture that produces new
+authentic evidence, and measured performance optimization that preserves the
+qualified behaviour.
+
+The current implementation covers a strict subset of that contract, recorded in
+[docs/status.md](status.md). A capability is only claimed when it is implemented
+and independently qualified; everything else is listed as unimplemented rather
+than approximated. New functionality is introduced because a demonstrated
+requirement needs it, not because the contract lists it.
 
 ## Qualification
 

@@ -117,10 +117,9 @@ class FunctionDifferentialTests(unittest.TestCase):
 
         result = self.run_corpus(self.host, corrupted)
         self.assertTrue(result["identity_failures"], "the corrupted reference kept its identity")
-        self.assertEqual(result["failed"], 1, result["verdicts"])
-        failed = [verdict for verdict in result["verdicts"] if not verdict["ok"]]
-        self.assertEqual([verdict["id"] for verdict in failed], ["d030"])
-        self.assertTrue(any("word-count" in line for line in failed[0]["failures"]))
+        self.assertFalse(result["executed"], "the corrupted corpus was executed")
+        self.assertEqual(result["verdicts"], [])
+        self.assertEqual(result["total"], 0)
 
 
 if __name__ == "__main__":

@@ -296,12 +296,8 @@ static Eu4Status prepare_pipeline(const Eu4Workload *workload, id<MTLDevice> dev
     attachment.destinationAlphaBlendFactor = destination_alpha;
     attachment.rgbBlendOperation = operation_rgb;
     attachment.alphaBlendOperation = operation_alpha;
-    MTLColorWriteMask mask = 0;
-    if (state->color_mask[0]) mask |= MTLColorWriteMaskRed;
-    if (state->color_mask[1]) mask |= MTLColorWriteMaskGreen;
-    if (state->color_mask[2]) mask |= MTLColorWriteMaskBlue;
-    if (state->color_mask[3]) mask |= MTLColorWriteMaskAlpha;
-    attachment.writeMask = mask;
+    attachment.writeMask =
+        (MTLColorWriteMask)eu4_gfx_color_write_mask(state->color_mask);
 
     id<MTLRenderPipelineState> prepared =
         [device newRenderPipelineStateWithDescriptor:pipeline error:&error];

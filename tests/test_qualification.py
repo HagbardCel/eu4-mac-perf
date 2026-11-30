@@ -129,8 +129,8 @@ class QualificationTest(unittest.TestCase):
         self.assertIn("dirty", json.dumps(report))
 
     def test_mismatched_commit_is_invalid_provenance(self):
-        report = qualify.qualify(support.REPO_ROOT, "0" * 40, self.output(),
-                                 "synthetic-gl", self_test=True)
+        report = qualify.qualify(self.candidate_worktree(), "0" * 40,
+                                 self.output(), "synthetic-gl", self_test=True)
         self.assertEqual(report["verdict"], "fail")
         self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
 
@@ -141,10 +141,11 @@ class QualificationTest(unittest.TestCase):
             qualify.qualify(support.REPO_ROOT, head(), output, None, self_test=True)
 
     def test_missing_evidence_is_reported(self):
+        candidate = self.candidate_worktree()
         os.environ["EU4_EVIDENCE_ROOT"] = tempfile.mkdtemp(prefix="empty-evidence-")
-        report = qualify.qualify(support.REPO_ROOT, head(), self.output(),
+        report = qualify.qualify(candidate, head(), self.output(),
                                  "synthetic-gl", self_test=True)
-        self.assertEqual(report["verdict"], "fail")
+        self.assertEqual(report["verdict"], "focused-fail")
         self.assertEqual(report["cases"][0]["status"], "missing_evidence")
 
     def test_altered_reference_is_invalid_provenance(self):
@@ -161,9 +162,9 @@ class QualificationTest(unittest.TestCase):
         body[0] ^= 0xFF
         reference.write_bytes(bytes(body))
         os.environ["EU4_EVIDENCE_ROOT"] = str(root)
-        report = qualify.qualify(support.REPO_ROOT, head(), self.output(),
+        report = qualify.qualify(self.candidate_worktree(), head(), self.output(),
                                  "synthetic-gl", self_test=True)
-        self.assertEqual(report["verdict"], "fail")
+        self.assertEqual(report["verdict"], "focused-fail")
         self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
 
     def test_wrong_macos_build_is_inapplicable(self):
@@ -171,9 +172,9 @@ class QualificationTest(unittest.TestCase):
         saved = qualify.CASES["offscreen"]["macos_build"]
         qualify.CASES["offscreen"]["macos_build"] = "0"
         self.addCleanup(qualify.CASES["offscreen"].__setitem__, "macos_build", saved)
-        report = qualify.qualify(support.REPO_ROOT, head(), self.output(),
+        report = qualify.qualify(self.candidate_worktree(), head(), self.output(),
                                  "offscreen", self_test=True)
-        self.assertEqual(report["verdict"], "fail")
+        self.assertEqual(report["verdict"], "focused-fail")
         self.assertEqual(report["cases"][0]["status"], "inapplicable_environment")
 
     def test_worker_cannot_read_a_protected_file(self):
