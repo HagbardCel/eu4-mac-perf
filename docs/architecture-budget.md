@@ -197,21 +197,21 @@ campaign directories, the v2 draw-acceptance checker (replaced by
 `automation/gfx_packet_validation.py`), the versioned contract registry and
 runner, the provisional-checkpoint and launch-ledger machinery, Oracle
 promotion, historical acceptance helpers and the three command aliases. It
-adds the surviving packet validator (759 lines), presentation identity/extent
+adds the surviving packet validator (780 lines), presentation identity/extent
 checks in `live_gfx._presentation_block`, `gfx_compare.contribution_metrics`
 and replacement test cases. Measured three ways:
 
-1. **Complete Git diff, including documentation:** 1,548 lines added, 10,766
-   removed, 9,218 net removed.
+1. **Complete Git diff, including documentation:** 1,576 lines added, 10,766
+   removed, 9,190 net removed.
 2. **Maintained source tree relative to the actual PR base (`a9cac264`):**
-   1,464 lines added, 10,480 removed, 9,016 net removed (all non-Markdown
+   1,492 lines added, 10,480 removed, 8,988 net removed (all non-Markdown
    files, including campaign manifests).
-3. **Cumulative contraction against the pinned census:** 8,713 net
-   census-counted lines removed by this PR (3,315 production/enabling,
-   4,207 campaign source and 1,191 test source), plus #313's 3,085 lines
-   counted once, for **11,798 lines** since the pinned baseline.
+3. **Cumulative contraction against the pinned census:** 8,685 net
+   census-counted lines removed by this PR (3,317 production/enabling,
+   4,207 campaign source and 1,161 test source), plus #313's 3,085 lines
+   counted once, for **11,770 lines** since the pinned baseline.
 
-Replacement test source is 542 lines against 1,733 removed, a net 1,191-line
+Replacement test source is 572 lines against 1,733 removed, a net 1,161-line
 test reduction. The additional replacement lines restore the field-range,
 cross-resource, seven-validator and production-probe controls requested in
 review; they remain within the achieved contraction. The remaining

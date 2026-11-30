@@ -302,6 +302,17 @@ def _validate_vertex_contents(value: dict, ctx: dict, packet_dir: Path) -> str |
         return "vertex_buffer_contents has no buffers"
     master = ctx["master"]
     master_slots = {item["slot"]: item for item in master["vertex_buffers"]}
+    bound_evidence = {
+        entry.get("resource_id")
+        for entry in (ctx.get("field_evidence") or [])
+        if isinstance(entry, dict)
+        and entry.get("type") == "resource_observation"
+        and entry.get("symbol") in (
+            "_GfxCreateVertexBuffer", "_GfxUpdateVertexBuffer"
+        )
+        and type(entry.get("call_id")) is int
+        and entry["call_id"] < ctx["target"].call_id
+    }
     seen = set()
     for item in buffers:
         if not isinstance(item, dict):
@@ -321,13 +332,7 @@ def _validate_vertex_contents(value: dict, ctx: dict, packet_dir: Path) -> str |
             return f"slot {slot} header has no preceding create record"
         if resource_id != create.resource_id:
             return f"slot {slot} resource_id differs from the header's create record"
-        bound_evidence = {
-            entry.get("resource_id")
-            for entry in (ctx.get("field_evidence") or [])
-            if isinstance(entry, dict)
-            and entry.get("type") == "resource_observation"
-        }
-        if bound_evidence and resource_id not in bound_evidence:
+        if resource_id not in bound_evidence:
             return f"slot {slot} evidence is not bound to resource {resource_id}"
         resource_call_id = item.get("resource_call_id", item.get("first_call_id"))
         if resource_call_id is not None and resource_call_id != create.call_id:
@@ -617,7 +622,6 @@ def validate_packet(
             states[name] = "provisional"
             provisional.append(name)
             continue
-        ctx["field_name"] = name
         ctx["field_evidence"] = evidence
         try:
             error = validator(value, ctx)

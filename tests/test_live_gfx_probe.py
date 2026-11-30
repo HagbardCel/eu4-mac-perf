@@ -254,7 +254,7 @@ class ProbeLaunchTests(unittest.TestCase):
             ("session", {"session": "synthetic"}, False, (2, 2)),
             ("library", {"library_sha256": "wrong"}, False, (2, 2)),
             ("pid", {"caller": {"pid": 99}}, False, (2, 2)),
-            ("extent", {}, False, (4, 4)),
+            ("reference", {}, True, (4, 4)),
             ("missing", None, False, (2, 2)),
         ]
         for label, overrides, presented, extent in cases:
@@ -277,6 +277,9 @@ class ProbeLaunchTests(unittest.TestCase):
                 result = json.loads((output / "probe-result.json").read_text())
                 self.assertEqual(result["presentation"]["presented"], presented,
                                  result["presentation"].get("reason"))
+                self.assertEqual(result["status"]["presented"], presented)
+                if label == "reference":
+                    self.assertEqual(result["reference"]["status"], "incomparable")
                 if not presented:
                     self.assertNotEqual(result["overall"], "presented")
 

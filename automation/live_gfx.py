@@ -1602,12 +1602,6 @@ def probe(args: argparse.Namespace) -> int:
             except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError):
                 similarity_threshold = 18.0
 
-    expected_extent = None
-    if args.reference:
-        expected_extent = _png_size(
-            Path(args.reference).expanduser().resolve()
-        )
-
     def while_running(run_dir: Path, game) -> bool:
         if window_evidence:
             return True
@@ -1686,8 +1680,8 @@ def probe(args: argparse.Namespace) -> int:
                 "session": session,
                 "pid": (metadata or {}).get("pid"),
             },
-            expected_extent=expected_extent,
         )
+        status["presented"] = bool(presentation.get("presented"))
         window = window_evidence.get("window") or {
             "status": "missing",
             "reason": "the live window capture did not run",

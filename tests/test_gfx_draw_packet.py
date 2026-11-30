@@ -474,6 +474,12 @@ class DrawPacketTests(unittest.TestCase):
             ),
             draw,
             vb(7, "vb_2", VB_HEADER_2, "payloads/7-1.bin", 5),
+            _resource_row(
+                8, "_GfxUpdateVertexBuffer", "0x15ebd00",
+                kind="vertex_buffer_update", resource_id="vb_1",
+                completion_seq=6, contents_known=True, partial=0, offset=0,
+                payload={"size": len(VB_BYTES), "file": "payloads/8-1.bin"},
+            ),
         ]
         return _write_capture(
             directory,
@@ -484,6 +490,7 @@ class DrawPacketTests(unittest.TestCase):
                 "payloads/3-1.bin": VB_BYTES,
                 "payloads/4-1.bin": CB_BYTES,
                 "payloads/7-1.bin": VB_BYTES,
+                "payloads/8-1.bin": VB_BYTES,
             },
             targets=[
                 {"symbol": "_GfxDraw", "rva": DRAW_RVA, "length": 6,
@@ -494,6 +501,8 @@ class DrawPacketTests(unittest.TestCase):
                  "length": 6, "relocation": "safe"},
                 {"symbol": "_GfxSetConstantBuffer", "rva": "0x15ec36a",
                  "length": 9, "relocation": "safe"},
+                {"symbol": "_GfxUpdateVertexBuffer", "rva": "0x15ebd00",
+                 "length": 6, "relocation": "safe"},
             ],
             summary_overrides={
                 "target_draw_call_id": 6,
@@ -656,6 +665,20 @@ class DrawPacketTests(unittest.TestCase):
             evidence["sha256"] = hashlib.sha256(forged).hexdigest()
             evidence["size"] = len(forged)
 
+        def only_draw_record_contents(packet, _output):
+            packet["inputs"]["vertex_buffer_contents"]["evidence"] = [
+                {"type": "draw_record", "call_id": 6}]
+
+        def post_draw_contents(packet, _output):
+            evidence = next(
+                item
+                for item in packet["inputs"]["vertex_buffer_contents"]["evidence"]
+                if item["type"] == "resource_observation"
+            )
+            evidence.update({"call_id": 8, "symbol": "_GfxUpdateVertexBuffer",
+                             "resource_id": "vb_1",
+                             "payload": "payloads/8-1.bin"})
+
         def cross_resource_contents(packet, _output):
             evidence = next(
                 item
@@ -720,6 +743,10 @@ class DrawPacketTests(unittest.TestCase):
             ("foreign_contents", foreign_contents,
              "resource_id differs from the header's create record"),
             ("cross_resource_contents", cross_resource_contents,
+             "evidence is not bound to resource vb_1"),
+            ("only_draw_record_contents", only_draw_record_contents,
+             "evidence is not bound to resource vb_1"),
+            ("post_draw_contents", post_draw_contents,
              "evidence is not bound to resource vb_1"),
             ("unrelated_original_record", unrelated_original_record,
              "differs from the original operation"),
