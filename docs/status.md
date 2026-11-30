@@ -33,7 +33,7 @@ Applicable scope of each claim:
 - The Metal result is qualified for the **seeded isolated Sprite draw** on the
   captured pre-draw image. It is not live-frame equivalence, and it does not
   cover the live composition limitation recorded in
-  [docs/knowledge/renderer/](../docs/knowledge/renderer/README.md).
+  [the renderer knowledge](../knowledge/renderer/README.md).
 - The engine-function result is an **emulated-original** qualification against
   the frozen differential corpus. It is not 414 native original-EU4
   executions; the historical capture-time reference validator was not
