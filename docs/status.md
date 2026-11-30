@@ -4,9 +4,9 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `b20ba3c76621292eb5134de24518a7bafb67a090` |
-| Validator commit | `b20ba3c76621292eb5134de24518a7bafb67a090`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/correction-b20ba3c7/qualification.json` |
+| Candidate commit | `c0cbe9c66bfc35cb869f679a52140fee82bb37df` |
+| Validator commit | `c0cbe9c66bfc35cb869f679a52140fee82bb37df`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/acceptance-c0cbe9c6/qualification.json` |
 | Verdict | `pass`, all four mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
@@ -21,10 +21,10 @@ requires a new qualification run and a new row here.
 
 | Capability | Implementation | Qualification scope |
 | --- | --- | --- |
-| Typed rendering workload | `renderer/workload.h`, `renderer/workload.mm` | One non-indexed, single-instance draw against one colour attachment. Structural validation is behavioural and covered by tests; the format is documented in [docs/workload.md](workload.md). |
+| Typed rendering workload | `renderer/workload.h`, `renderer/workload.mm` | One non-indexed, single-instance draw against one colour attachment. `eu4_workload_validate()` is the authoritative contract for both serialized and directly constructed state; the format is documented in [docs/workload.md](workload.md). |
 | Context, submission, readback | `renderer/adapter_gl.mm`, `renderer/adapter_metal.mm` | One implementation shared by development replay, the trusted hosts and the direct-native control; qualification compiles it from the validator revision. |
 | Development replay | `validation/host.mm` (one source, one backend per build) | The development hosts are the trusted hosts, so there is one execution path; the OpenGL host always runs the trusted observer. |
-| Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader and must render the same bytes as the serialized execution of the same fixture. |
+| Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's refusal paths on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
 | Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Refuses instancing, indexed draws, float or compressed texture layouts, and seed images whose origin it cannot represent. |
 | Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only; colour-only, single-sample, non-indexed. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |

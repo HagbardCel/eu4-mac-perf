@@ -36,44 +36,35 @@ The budget is a design constraint, not a quota. Never compress formatting, drop 
 
 `git ls-files` over the extension set above, counting physical lines. No census framework is maintained.
 
-## Measured pilot
+## Measured pilot (final acceptance)
 
 | Responsibility | Budget | Actual | Difference |
 | --- | --- | --- | --- |
 | OpenGL backend and adapter | 1 250 | 646 | −604 |
-| Metal backend, adapter and shader | 900 | 762 | −138 |
-| Shared workload and native adapters | 750 | 1 404 | **+654** |
+| Metal backend, adapter and shader | 900 | 764 | −136 |
+| Shared workload and native adapters | 750 | 1 477 | **+727** |
 | Engine reconstruction | 150 | 150 | ±0 |
 | Trusted GL observation | 350 | 323 | −27 |
-| Independent qualification | 1 150 | 1 528 | **+378** |
+| Independent qualification | 1 150 | 1 515 | **+365** |
 | Function execution host | 180 | 180 | ±0 |
-| Evidence and CLI | 450 | 224 | −226 |
+| Evidence and CLI | 450 | 225 | −225 |
 | Migration utilities | 300 | 0 | −300 |
 | Build and configuration | 120 | 59 | −61 |
-| Tests | 850 | 974 | **+124** |
-| **Total** | **6 450** | **6 250** | **−200** |
+| Tests | 850 | 1 048 | **+198** |
+| **Total** | **6 450** | **6 387** | **−63** |
 
-The total stays 200 lines inside the approved allocation and below the 7 000
-review threshold. It is 50 lines above the most recent guideline of 6 100–6 200
-(0.8 %), which is reported rather than resolved by deleting scientific controls.
+The total is inside the approved allocation. It is 37 lines (0.6 %) above the
+final-acceptance guideline of 6 350; that difference is the regression controls
+this change was required to add, and it was not resolved by deleting them.
 
-Deviations:
+Change from the previous accepted revision (6 250 → 6 387, +137):
 
-- **Shared workload and adapters (+654).** The serialized-contract validator and
-  the typed invariants are one implementation, and the context/submission/
-  readback adapter is now shared by development replay, the trusted hosts and
-  the direct-native control instead of being duplicated per consumer.
-- **Independent qualification (+378).** Confined compilation and per-row
-  execution, validator identity, macOS applicability, unified restoration and
-  omission verification, import-record binding, compiler and SDK identities,
-  and retained observations, recipes and per-row results.
-- **Tests (+124).** The direct-native workload control, ABI-compatibility
-  controls, confinement controls with a successful positive compilation,
-  execution-failure classification, scissor and unsupported-state refusals.
-  Test growth is covered by unique behavioural coverage, not by duplicated
-  cases.
-
-No framework, registry or new runtime dependency was introduced.
+| Domain | Change | Cause |
+| --- | --- | --- |
+| Shared workload | +73 | authoritative native validation: extent arithmetic, byte-view predicates, collection and identity checks |
+| Tests | +74 | direct-native refusal controls, serialized mistyped-collection cases, restored qualification refusals |
+| Qualification | −13 | simplified protected-output guard, explicit runner interface, merged helpers |
+| Metal / evidence | +3 | scissor-domain refusal, evidence-root owner |
 
 ## Reconciliation
 
@@ -84,6 +75,7 @@ omitted authored shader sources and before the final correction:
 | --- | --- | --- |
 | Clean-baseline pilot | 5 890 | excluded `.vert`/`.frag`; no direct-native control |
 | After the first correction | 6 204 | still excluded shader sources |
-| This revision | 6 250 | counts shader sources; adds the direct-native control and the qualification requirements |
+| Correction revision | 6 250 | counts shader sources; adds the direct-native control and the qualification requirements |
+| Final acceptance | 6 387 | authoritative native validator, refusal controls, simplified qualification details |
 
-The 6 250 figure is the authoritative maintained-source count for this revision.
+The 6 387 figure is the authoritative maintained-source count for this revision.

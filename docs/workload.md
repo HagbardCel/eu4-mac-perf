@@ -15,19 +15,25 @@ Every byte payload is a blob, declared once in `resources` with its identity.
 Blob paths are relative to `<input-dir>`, may not be absolute, may not traverse
 out of the directory, and may not resolve outside it through symlinks.
 
+`attributes`, `uniforms`, `textures` and `samplers` are required JSON arrays; an
+empty collection is `[]`, never a missing or wrongly typed field. The same
+cross-field rules apply to a workload constructed directly in memory, where the
+producer must supply backing storage for every byte view it declares and keep it
+alive for the execution.
+
 `format_version` must be `1`.
 
 ## target
 
 | Field | Meaning |
 | --- | --- |
-| `width`, `height` | Colour attachment extent in pixels. |
+| `width`, `height` | Colour attachment extent in pixels: positive, and within the signed GL dimension domain. |
 | `internal_format` | GL internal format of the attachment; only `32856` (RGBA8) is accepted. |
 | `samples` | Normalized sample count: `1` means a single-sample target. |
 | `depth_bits`, `stencil_bits` | Attachment precision; `0` means absent. |
 | `color_bits` | `[r, g, b, a]` precision. |
 | `srgb` | Whether the attachment is sRGB. |
-| `initial_color` | `{blob, layout, origin}`: the authorised pre-draw image. `layout` is `RGBA8` or `BGRA8`, `origin` is `lower_left` or `top_left`. Required. |
+| `initial_color` | `{blob, layout, origin}`: the authorised pre-draw image, exactly `width × height × 4` bytes with backing storage. `layout` is `RGBA8` or `BGRA8`, `origin` is `lower_left` or `top_left`. Required. |
 | `initial_depth` | Depth clear value. Required whenever `depth_bits > 0`; never defaulted. |
 | `initial_stencil` | Stencil clear value, `0..255`. Required whenever `stencil_bits > 0`. |
 
@@ -56,9 +62,11 @@ verified when the file is read.
 
 `vertex.source` and `fragment.source` name resources holding the original GLSL
 source bytes. Their SHA-256 identities are derived from those bytes and are what
-a backend may use to select a reconstructed implementation. `constants` is
-optional and describes a captured engine constant block: `binding` is the
-backend binding index and `consumed_bytes` the prefix the program reads.
+a backend may use to select a reconstructed implementation; if a directly
+constructed workload supplies an identity it must match those bytes.
+`constants` is optional and describes a captured engine constant block:
+`binding` is the backend binding index, `consumed_bytes` the prefix the program
+reads, and it may not exceed the supplied block.
 
 ## attributes
 
@@ -94,6 +102,7 @@ Float vector arrays only. The payload length must equal
                 "compare_mode": 0, "compare_func": 515, "anisotropy": 1.0}}
 ```
 
+`target` must be `3553` (`GL_TEXTURE_2D`); no other target is reconstructed.
 `levels` is required. Only uncompressed, 8-bit RGBA levels are accepted, with
 `row_stride == width × 4`; float and compressed layouts are refused rather than
 guessed. `gl_sampler` carries the GL-only sampler extras and is optional: a
