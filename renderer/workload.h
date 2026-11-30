@@ -238,11 +238,6 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                 size_t reason_size);
 
-/* Deep copy backed by bytes owned by the clone, so the source and its loader
- * backing store can be released before execution. */
-Eu4Status eu4_workload_clone(const Eu4Workload *source, Eu4Workload *clone,
-                             char *reason, size_t reason_size);
-
 void eu4_workload_release(Eu4Workload *workload);
 
 /* Render a short status tag for reports; never used for control flow. */

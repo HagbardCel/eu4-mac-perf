@@ -41,23 +41,16 @@ int main(int argc, char **argv) {
         NSString *backend = nil;
         NSString *input = nil;
         NSString *output = nil;
-        bool typed = false;
-        for (int i = 1; i < argc; i++) {
+        for (int i = 1; i + 1 < argc; i += 2) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
-            if ([flag isEqualToString:@"--typed"]) {
-                typed = true;
-                continue;
-            }
-            if (i + 1 >= argc) break;
             NSString *value = [NSString stringWithUTF8String:argv[i + 1]];
             if ([flag isEqualToString:@"--backend"]) backend = value;
             else if ([flag isEqualToString:@"--input"]) input = value;
             else if ([flag isEqualToString:@"--out"]) output = value;
-            i++;
         }
         if (backend == nil || input == nil || output == nil) {
             fprintf(stderr,
-                    "usage: %s --backend gl|metal --input <dir> --out <dir> [--typed]\n",
+                    "usage: %s --backend gl|metal --input <dir> --out <dir>\n",
                     argv[0]);
             return 2;
         }
@@ -66,37 +59,22 @@ int main(int argc, char **argv) {
                                                    attributes:nil
                                                         error:NULL];
         char reason[512] = {0};
-        Eu4Workload loaded;
-        Eu4Status status = eu4_workload_load(input.UTF8String, &loaded, reason,
+        Eu4Workload workload;
+        Eu4Status status = eu4_workload_load(input.UTF8String, &workload, reason,
                                              sizeof(reason));
         if (status != EU4_OK) {
-            eu4_workload_release(&loaded);
+            eu4_workload_release(&workload);
             write_report(output, @{@"execution": status_name(status),
                                    @"reason": [NSString stringWithUTF8String:reason]});
             return exit_code(status);
         }
 
-        /* --typed releases the loader and executes a workload reconstructed
-           entirely in memory, so no draw can depend on input files. */
-        Eu4Workload memory;
-        Eu4Workload *workload = &loaded;
-        if (typed) {
-            status = eu4_workload_clone(&loaded, &memory, reason, sizeof(reason));
-            eu4_workload_release(&loaded);
-            if (status != EU4_OK) {
-                write_report(output, @{@"execution": status_name(status),
-                                       @"reason": [NSString stringWithUTF8String:reason]});
-                return exit_code(status);
-            }
-            workload = &memory;
-        }
-
         NSMutableDictionary *report = [NSMutableDictionary dictionaryWithDictionary:@{
-            @"backend": backend, @"typed": @(typed)}];
-        size_t bytes = (size_t)workload->target.width * workload->target.height * 4u;
+            @"backend": backend}];
+        size_t bytes = (size_t)workload.target.width * workload.target.height * 4u;
         if ([backend isEqualToString:@"gl"]) {
             Eu4GlIdentity identity = {};
-            status = eu4_replay_gl(workload, output.UTF8String, &identity, reason,
+            status = eu4_replay_gl(&workload, output.UTF8String, &identity, reason,
                                    sizeof(reason));
             report[@"driver"] = @{@"vendor": @(identity.vendor),
                                   @"renderer": @(identity.renderer),
@@ -105,7 +83,7 @@ int main(int argc, char **argv) {
                                     @"layout": @"BGRA8", @"origin": @"lower_left"};
         } else if ([backend isEqualToString:@"metal"]) {
             Eu4MetalIdentity identity = {};
-            status = eu4_replay_metal(workload, output.UTF8String, &identity, reason,
+            status = eu4_replay_metal(&workload, output.UTF8String, &identity, reason,
                                       sizeof(reason));
             report[@"driver"] = @{@"device": @(identity.device)};
             report[@"artifact"] = @{@"file": @"result.bgra", @"bytes": @(bytes),
@@ -121,7 +99,7 @@ int main(int argc, char **argv) {
             [report removeObjectForKey:@"driver"];
         }
         write_report(output, report);
-        eu4_workload_release(workload);
+        eu4_workload_release(&workload);
         return exit_code(status);
     }
 }

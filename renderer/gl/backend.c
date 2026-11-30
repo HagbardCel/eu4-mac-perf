@@ -193,7 +193,7 @@ static Eu4Status prepare_target(const Eu4Workload *workload,
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     glViewport(0, 0, (GLsizei)target->width, (GLsizei)target->height);
-    if (target->initial_color.size > 0) {
+    {
         if (target->initial_origin != EU4_ORIGIN_LOWER_LEFT) {
             return unsupported(reason, reason_size,
                                "the OpenGL backend uploads lower-left seed images only");
@@ -204,9 +204,6 @@ static Eu4Status prepare_target(const Eu4Workload *workload,
                         (GLsizei)target->height,
                         target->initial_layout == EU4_LAYOUT_BGRA8 ? GL_BGRA : GL_RGBA,
                         GL_UNSIGNED_BYTE, target->initial_color.data);
-    } else {
-        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
     }
     if (target->depth_bits > 0) {
         glClearDepth((GLdouble)target->initial_depth);

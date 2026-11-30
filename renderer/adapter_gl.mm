@@ -63,6 +63,10 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
     }
     size_t bytes = (size_t)workload->target.width * workload->target.height * 4u;
     uint8_t *pixels = status == EU4_OK ? (uint8_t *)calloc(bytes, 1) : NULL;
+    if (status == EU4_OK && pixels == NULL) {
+        snprintf(reason, reason_size, "out of memory for readback");
+        status = EU4_EXECUTION_ERROR;
+    }
     if (status == EU4_OK) {
         /* Offline observation: the draw must be complete before readback. */
         glFinish();

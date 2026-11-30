@@ -49,7 +49,11 @@ ALLOWLIST = (
 
 # The engine declaration is a trusted ABI: a candidate may implement it but may
 # not redefine it without review.
-TRUSTED_ABI = ("renderer/engine/gfx_set_constant_buffer.hpp",)
+TRUSTED_ABI = (
+    "renderer/engine/gfx_set_constant_buffer.hpp",
+    "renderer/gl/backend.h",
+    "renderer/metal/backend.h",
+)
 
 CASES = {
     "synthetic-gl": {
@@ -60,6 +64,8 @@ CASES = {
         "reference": {"member": "expected.bgra", "layout": "BGRA8",
                       "origin": "lower_left",
                       "sha256": "e5f58358cc2305886bae06af04a2c55098b36d97e2e9eb01dbd9e4cef885b0a7"},
+        "seed": {"sha256": "fec0f57de0b19bc7dacb5b0fc3de7b56fc68dfdbeeebc8f9f4c506bf6e821c77",
+                 "layout": "BGRA8", "origin": "lower_left"},
         "pixels": 16,
         "contribution": None,
         "environment": {"vendor": "Apple", "renderer": "Apple M5 Max",
@@ -73,6 +79,8 @@ CASES = {
         "reference": {"member": "post.bgra", "layout": "RGBA8",
                       "origin": "lower_left",
                       "sha256": "63c6d8c04571f84843ead7f8326b441ce85dcbc98ca9d6625003fdfdb593aad0"},
+        "seed": {"sha256": "e139eeac793146caccdfa4f6735bc1d16e81a96c57916084e501ffec5acd1c2a",
+                 "layout": "RGBA8", "origin": "lower_left"},
         "pixels": 482112,
         "contribution": 482112,
         "environment": {"vendor": "Apple", "renderer": "Apple M5 Max",
@@ -87,6 +95,8 @@ CASES = {
         "reference": {"member": "post.bgra", "layout": "BGRA8",
                       "origin": "lower_left",
                       "sha256": "9cff01cae22e91013b715bf59cb392ee0c9b33450d1497dc1e1c16482403784c"},
+        "seed": {"sha256": "c25baa6812776eeead3be5ef3c9a5fd265575f71fe10bb1419b464f307dee86a",
+                 "layout": "BGRA8", "origin": "lower_left"},
         "pixels": 1930176,
         "contribution": 157254,
     },
@@ -147,8 +157,17 @@ def toolchain() -> dict:
     sanitizer = subprocess.check_output(
         [clang, "-print-file-name=libclang_rt.ubsan_osx_dynamic.dylib"],
         text=True).strip()
+    sdk_version = subprocess.check_output(
+        ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"],
+        text=True).strip()
+    settings = Path(sdk) / "SDKSettings.json"
     return {"clang": clang, "clangxx": clangxx, "linker": linker, "sdk": sdk,
-            "resource": resource, "sanitizer": sanitizer}
+            "resource": resource, "sanitizer": sanitizer,
+            "clang_sha256": sha256_file(Path(clang)),
+            "clangxx_sha256": sha256_file(Path(clangxx)),
+            "linker_sha256": sha256_file(Path(linker)),
+            "sdk_version": sdk_version,
+            "sdk_settings_sha256": sha256_file(settings) if settings.is_file() else None}
 
 
 def materialise(candidate: Path, commit: str, destination: Path) -> dict:
@@ -268,6 +287,43 @@ def compile_function(candidate_sources: Path, build_dir: Path,
                    directory=build_dir, readable=readable,
                    linker=Path(tools["linker"]))
     return executable, [recipe]
+
+
+def protected_directories() -> tuple[Path, ...]:
+    root = evidence_root()
+    directories = [root / "import", root / "original"]
+    for workload in (root / "workloads").glob("*"):
+        directories.extend((workload / "input", workload / "reference"))
+    return tuple(path.resolve() for path in directories if path.is_dir())
+
+
+def refuse_protected_output(output: Path) -> None:
+    resolved = output.resolve()
+    for directory in protected_directories():
+        if resolved == directory or directory in resolved.parents:
+            raise QualificationProblem(
+                "execution_error",
+                f"qualification output {resolved} is inside protected evidence {directory}")
+
+
+def import_binding(name: str, required: set[str]) -> dict:
+    """Bind the reviewed import record to the identities the case pins."""
+    path = evidence_root() / "import" / f"{name}.json"
+    if not path.is_file():
+        raise QualificationProblem("missing_evidence", f"no import record for {name}")
+    record = json.loads(path.read_text())
+    if record.get("verified") is not True:
+        raise QualificationProblem("invalid_provenance",
+                                   f"import record for {name} is not verified")
+    declared = {entry["sha256"] for entry in record.get("reference_members", [])}
+    declared |= {entry["sha256"] for entry in record.get("source_members", [])}
+    if set(required) - declared:
+        raise QualificationProblem(
+            "invalid_provenance",
+            f"import record for {name} does not bind the pinned observation identities")
+    return {"path": path.name, "sha256": sha256_file(path),
+            "source_revision": record.get("source_revision"),
+            "evidence_tier": record.get("evidence_tier")}
 
 
 def load_workload(name: str) -> dict:
@@ -459,6 +515,11 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict) -> dict
         phase["shader_sha256"] = shaders
     width, height = workload["target"]["width"], workload["target"]["height"]
     seed = seed_from_workload(workload)
+    if (sha256_bytes(seed) != case["seed"]["sha256"] or
+            workload["target"]["initial_color"]["layout"] != case["seed"]["layout"] or
+            workload["target"]["initial_color"]["origin"] != case["seed"]["origin"]):
+        raise QualificationProblem(
+            "invalid_provenance", "the normalized seed is not the original pre-draw observation")
     translated = case["architecture"] == "x86_64"
 
     observations = {}
@@ -576,6 +637,11 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict) -> d
     workload = dict(load_workload(case["workload"]), name=case["workload"])
     width, height = workload["target"]["width"], workload["target"]["height"]
     seed = seed_from_workload(workload)
+    if (sha256_bytes(seed) != case["seed"]["sha256"] or
+            workload["target"]["initial_color"]["layout"] != case["seed"]["layout"] or
+            workload["target"]["initial_color"]["origin"] != case["seed"]["origin"]):
+        raise QualificationProblem(
+            "invalid_provenance", "the normalized seed is not the original pre-draw observation")
 
     results = []
     environment = {}
@@ -642,6 +708,11 @@ def run_function(case: dict, executable: Path, workdir: Path, constants: dict) -
     if result.get("executed") is False:
         raise QualificationProblem("invalid_provenance",
                                    "; ".join(result["identity_failures"]))
+    if result.get("execution_errors"):
+        raise QualificationProblem(
+            "execution_error",
+            f"{len(result['execution_errors'])} rows could not be executed: "
+            f"{result['execution_errors'][0]['failures'][0]}")
     problems = []
     if result["failed"]:
         failed = [verdict["id"] for verdict in result["verdicts"] if not verdict["ok"]]
@@ -649,12 +720,12 @@ def run_function(case: dict, executable: Path, workdir: Path, constants: dict) -
                         f"(first: {failed[0]})")
     if result["total"] != case["cases"]:
         problems.append(f"the corpus has {result['total']} rows, expected {case['cases']}")
-    (workdir / "comparison.json").write_text(
-        json.dumps({"total": result["total"], "passed": result["passed"],
-                    "failed": result["failed"],
-                    "failures": [verdict for verdict in result["verdicts"]
-                                 if not verdict["ok"]]},
-                   indent=2, sort_keys=True) + "\n")
+    with (workdir / "rows.jsonl").open("w") as rows:
+        for verdict in result["verdicts"]:
+            rows.write(json.dumps({"id": verdict["id"], "kind": verdict["kind"],
+                                   "failures": verdict["failures"],
+                                   "observation": verdict["observation"]},
+                                  sort_keys=True) + "\n")
     return {"problems": problems,
             "statistics": {"cases": result["total"], "passed": result["passed"],
                            "failed": result["failed"]},
@@ -670,6 +741,7 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
             *, validator_commit: str | None = None,
             self_test: bool = False) -> dict:
     candidate = candidate.resolve()
+    refuse_protected_output(output)
     tools = toolchain()
     report = {
         "candidate_commit": commit,
@@ -679,8 +751,10 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
         "validator_checkout": str(REPO_ROOT),
         "independent": not self_test,
         "macos_build": macos_build(),
-        "toolchain": {"clang": tools["clang"], "clangxx": tools["clangxx"],
-                      "linker": tools["linker"], "sdk": tools["sdk"]},
+        "toolchain": {key: tools[key] for key in
+                      ("clang", "clangxx", "linker", "sdk", "clang_sha256",
+                       "clangxx_sha256", "linker_sha256", "sdk_version",
+                       "sdk_settings_sha256")},
         "architecture": "arm64",
         "evidence_root": str(evidence_root()),
         "execution": "completed",
@@ -731,6 +805,14 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                          else "emulated-original" if name == "constant-buffer"
                          else "original-eu4"}
                 try:
+                    if case["kind"] == "function":
+                        entry["import_record"] = import_binding(
+                            "constant-buffer",
+                            {case["scenarios_sha256"], case["reference_sha256"]})
+                    else:
+                        entry["import_record"] = import_binding(
+                            case["workload"],
+                            {case["reference"]["sha256"], case["seed"]["sha256"]})
                     require_applicable(case)
                     build_dir = Path(temporary) / f"build-{name}"
                     build_dir.mkdir()

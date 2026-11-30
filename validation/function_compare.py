@@ -300,16 +300,26 @@ def run_corpus(host: Path, scenarios_path: Path | None = None,
                 else compare_case(scenario, recorded.get(scenario["id"]), corpus, context,
                                   observed)
             )
+            if observed is None:
+                kind = "execution_error"
+            elif case_failures:
+                kind = "mismatch"
+            else:
+                kind = "match"
             verdicts.append(
-                {"id": scenario["id"], "ok": not case_failures, "failures": case_failures}
+                {"id": scenario["id"], "ok": not case_failures, "kind": kind,
+                 "failures": case_failures, "observation": observed}
             )
 
     passed = sum(1 for verdict in verdicts if verdict["ok"])
+    execution_errors = [verdict for verdict in verdicts
+                        if verdict["kind"] == "execution_error"]
     return {
         "total": len(verdicts),
         "passed": passed,
         "failed": len(verdicts) - passed,
         "executed": True,
+        "execution_errors": execution_errors,
         "identity_failures": failures,
         "verdicts": verdicts,
     }

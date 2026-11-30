@@ -150,7 +150,7 @@ static MTLScissorRect metal_scissor(const int32_t box[4], uint32_t height) {
 /* The captured colour image is a lower-left GL image; Metal's render target
    rows start at the top, so the seed image is uploaded flipped. Sampled
    textures keep their captured row order. */
-static void upload_target_image(id<MTLTexture> target, const Eu4Target *definition) {
+static BOOL upload_target_image(id<MTLTexture> target, const Eu4Target *definition) {
     NSUInteger width = definition->width;
     NSUInteger rows = definition->height;
     NSUInteger row_bytes = width * 4;
@@ -158,9 +158,10 @@ static void upload_target_image(id<MTLTexture> target, const Eu4Target *definiti
     if (definition->initial_origin == EU4_ORIGIN_TOP_LEFT) {
         [target replaceRegion:MTLRegionMake2D(0, 0, width, rows) mipmapLevel:0
                   withBytes:source bytesPerRow:row_bytes];
-        return;
+        return YES;
     }
     NSMutableData *flipped = [NSMutableData dataWithLength:row_bytes * rows];
+    if (flipped == nil || flipped.length != row_bytes * rows) return NO;
     uint8_t *destination = (uint8_t *)flipped.mutableBytes;
     for (NSUInteger row = 0; row < rows; row++) {
         memcpy(destination + row * row_bytes,
@@ -168,6 +169,7 @@ static void upload_target_image(id<MTLTexture> target, const Eu4Target *definiti
     }
     [target replaceRegion:MTLRegionMake2D(0, 0, width, rows) mipmapLevel:0
               withBytes:destination bytesPerRow:row_bytes];
+    return YES;
 }
 
 static Eu4Status check_supported_state(const Eu4Workload *workload, char *reason,
@@ -344,7 +346,10 @@ static Eu4Status prepare_target(const Eu4Workload *workload, id<MTLDevice> devic
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "no shared-storage colour target is available");
     }
-    upload_target_image(target, definition);
+    if (upload_target_image(target, definition) == NO) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the seed image could not be uploaded");
+    }
     resources->target = retain_object(target);
     return EU4_OK;
 }
@@ -557,14 +562,17 @@ Eu4Status metal_draw(const Eu4Workload *workload, Eu4MetalResources *resources,
     [encoder setRenderPipelineState:object(resources->pipeline)];
     [encoder setViewport:metal_viewport(workload->state.viewport,
                                         workload->target.height)];
-    MTLScissorRect scissor = metal_scissor(
-        workload->state.scissor ? workload->state.scissor_box : workload->state.viewport,
-        workload->target.height);
-    if (workload->state.scissor == false) {
-        scissor.x = 0;
-        scissor.y = 0;
-        scissor.width = workload->target.width;
-        scissor.height = workload->target.height;
+    MTLScissorRect scissor = {0, 0, workload->target.width, workload->target.height};
+    if (workload->state.scissor) {
+        const int32_t *box = workload->state.scissor_box;
+        if (box[0] < 0 || box[1] < 0 || box[2] <= 0 || box[3] <= 0 ||
+            (uint64_t)box[0] + (uint64_t)box[2] > workload->target.width ||
+            (uint64_t)box[1] + (uint64_t)box[3] > workload->target.height) {
+            [encoder endEncoding];
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "the captured scissor rectangle is outside the target");
+        }
+        scissor = metal_scissor(box, workload->target.height);
     }
     [encoder setScissorRect:scissor];
     [encoder setCullMode:MTLCullModeNone];
