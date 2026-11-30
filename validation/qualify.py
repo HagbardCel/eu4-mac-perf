@@ -180,8 +180,12 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> P
     build([*base, *redirects, "-c",
            str(candidate_sources / "renderer/gl/backend.c"), "-o", str(object_path)],
           directory=build_dir)
+    observer_object = build_dir / "observer.o"
+    build([clang, "-arch", architecture, "-O2", "-Wno-deprecated-declarations",
+           "-isysroot", sdk, "-c", str(REPO_ROOT / "validation/gl_observer.c"),
+           "-o", str(observer_object)], directory=build_dir)
     executable = build_dir / "gl-host"
-    build([clangxx, *base[1:], "-fobjc-arc", str(REPO_ROOT / "validation/gl_observer.c"),
+    build([clangxx, *base[1:], "-fobjc-arc", str(observer_object),
            str(REPO_ROOT / "validation/gl_host.mm"),
            str(REPO_ROOT / "renderer/workload.mm"), str(object_path),
            "-framework", "OpenGL", "-framework", "Foundation", "-o", str(executable)],
