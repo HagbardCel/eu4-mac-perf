@@ -1,0 +1,363 @@
+# Agent instructions
+
+These instructions are binding. The project is a compact scientific workbench for reverse engineering, faithful reconstruction, Metal migration and performance optimization of Europa Universalis IV on macOS.
+
+The permanent architecture is defined in `docs/architecture.md`, the source budget in `docs/budget.md`, the demonstrated capabilities and limitations in `docs/status.md`, and the scientific knowledge in `docs/knowledge/`.
+
+## 1. Objective
+
+Understand the original EU4 executable, faithfully reconstruct its relevant behavior, establish independently qualified OpenGL semantics, migrate those semantics to Metal, and optimize measured performance without weakening correctness.
+
+Original EU4 is the ultimate scientific authority.
+
+Reconstructed OpenGL is authoritative only within its independently qualified scope. Metal inherits no authority from reconstructed OpenGL outside that scope. Optimized Metal must preserve the applicable qualified faithful behavior.
+
+Production Metal must not depend on OpenGL/Metal interoperability.
+
+The purpose of this repository is scientific progress and a maintainable renderer, not the development of infrastructure for its own sake.
+
+## 2. Simplicity is a functional requirement
+
+The preferred implementation is the smallest maintainable implementation that correctly satisfies a demonstrated requirement.
+
+Every new line of maintained code creates a continuing maintenance, review, testing and agent-context cost.
+
+Do not introduce functionality merely because it might become useful.
+
+Before implementing anything substantial, determine:
+
+1. Whether the functionality is needed now.
+2. Whether an existing implementation already satisfies it.
+3. Whether an existing implementation can be extended or generalized.
+4. Whether an established library, platform API or external tool solves it.
+5. Whether the requirement can be expressed as ordinary data.
+6. Whether a simpler solution would be sufficient.
+
+Only then introduce new implementation code.
+
+Prefer direct functions, concrete data structures and straightforward control flow. A small amount of obvious duplication is preferable to a general-purpose abstraction that introduces greater complexity. Conversely, substantive scientific semantics must have one canonical implementation.
+
+Do not optimize for architectural sophistication, extensibility, hypothetical future requirements or the appearance of engineering rigor.
+
+Do not build frameworks in anticipation of their consumers.
+
+## 3. Functionality-driven development
+
+Organize code and tests exclusively by permanent functionality.
+
+Historical milestones, campaigns, refactoring phases, experiments, PRs and investigation identifiers must not determine production module names, types, execution modes, schemas, environment variables, directory structures or test architecture.
+
+Historical identifiers are legitimate in documentation, evidence provenance and regression-case identities.
+
+A historical case identity is data, never an execution boundary.
+
+Do not select rendering behavior based on a case identifier, caller RVA, scene, experiment, expected image or historical milestone. Rendering behavior follows verified engine state, shader semantics, resource state and rendering commands.
+
+Do not maintain obsolete compatibility interfaces unless a concrete, approved consumer requires them. Any temporary compatibility mechanism must have an explicit retirement condition.
+
+Remove superseded implementations and their redundant tests when their replacement is established.
+
+## 4. Permanent architectural boundaries
+
+Maintain one canonical owner per responsibility.
+
+- Engine reconstruction owns recovered engine and ABI semantics.
+- The shared workload contract owns typed rendering inputs.
+- The OpenGL backend owns faithful OpenGL rendering.
+- The Metal backend owns Metal rendering.
+- Acquisition adapters observe or translate external state.
+- Replay adapters load retained input and invoke the backends.
+- Comparison code evaluates observations.
+- Independent qualification owns reference selection, trusted execution and qualification decisions.
+- Scientific knowledge records established findings and uncertainty.
+
+Maintain one OpenGL backend and one Metal backend.
+
+Offline replay and eventual live execution must share their rendering semantics and execution implementation. Context creation, presentation, resource acquisition, synchronization and observation may remain adapter-specific.
+
+The backend must not depend on the serialized workload format, historical evidence layout, comparison implementation or qualification policy.
+
+Do not introduce a separate live renderer and offline renderer.
+
+Do not make offline replay reconstruct a fake EU4 process solely to invoke rendering logic.
+
+Do not make live execution serialize engine state to disk merely to reuse offline rendering.
+
+CPU function experiments and GPU rendering experiments may use different typed inputs. They should share appropriate evidence, comparison and qualification primitives rather than being forced into an unnatural universal representation.
+
+## 5. Legacy repository policy
+
+The historical implementation is a research reference, not a runtime dependency.
+
+Its pinned revision, documentation, original evidence and useful scientific implementation may be consulted deliberately.
+
+Do not copy historical subsystems wholesale.
+
+When transferring code, preserve the relevant scientific semantics while removing obsolete interfaces, unnecessary dependencies, experiment-specific dispatch and historical orchestration.
+
+A transplanted component must justify its presence in the new architecture independently of its historical importance.
+
+Do not import a large dependency merely to reuse a small function.
+
+Do not add the historical repository to the normal Python import path, native include paths or maintained build.
+
+One-time historical evidence conversion may use the pinned historical tools in a separate environment. The resulting evidence must be usable without those tools.
+
+No maintained runtime or mandatory qualification may require the historical checkout.
+
+## 6. Libraries and existing tools
+
+Prefer established libraries, operating-system facilities, compilers and development tools.
+
+Use the existing Apple OpenGL and Metal APIs, Ghidra, LLDB, standard Python libraries, numerical libraries, native build systems, test frameworks and Git where appropriate.
+
+Do not implement project-specific substitutes for capabilities that these tools already provide.
+
+In particular, do not introduce:
+
+- A custom build system.
+- A custom test framework.
+- A workflow engine or campaign platform.
+- A generic artifact registry.
+- A custom database or knowledge-graph service.
+- A custom experiment programming language.
+- A generalized configuration framework.
+- A custom agent runtime or continuation engine.
+- Signing and authorization infrastructure without a separately approved demonstrated need.
+
+A thin wrapper around an existing tool is acceptable when it supplies necessary EU4-specific behavior.
+
+The wrapper must remain thin.
+
+## 7. Source budget
+
+The current-capability architectural target is 29,500 maintained source LOC, including tests.
+
+The initial redevelopment implementation targets approximately 6,500 LOC. Exceeding 7,000 LOC requires explicit operator review before scope expansion.
+
+These are complexity budgets, not immutable lifetime ceilings. Genuine scientific expansion may justify an approved increase.
+
+Account separately for:
+
+- Scientific production code.
+- Enabling infrastructure.
+- Tests.
+
+Count authored physical source lines, including comments, blank lines, native headers, executable configuration, scripts, build definitions and test hosts.
+
+Do not hide executable code in documentation, generated files, data files, vendored project-specific code or external maintained scripts to avoid counting it.
+
+Do not compress formatting, remove useful comments, weaken tests or sacrifice correctness to achieve numerical targets.
+
+Overall repository savings do not justify unnecessary growth in an individual domain.
+
+## 8. Growth approval
+
+Any nontrivial change must identify the existing implementation or capability that it extends, consolidates or replaces.
+
+Any net enabling-infrastructure growth requires explicit justification.
+
+Obtain prior operator approval for:
+
+- A new maintained enabling subsystem.
+- A substantial new runtime dependency.
+- A new execution model, representation or compatibility obligation.
+- More than 200 net enabling LOC in a change.
+- More than 500 net total LOC in a change.
+- An increase to an approved domain or repository budget.
+- Cumulative growth that would exceed these thresholds even if individual changes remain below them.
+
+Before such work begins, document the following:
+
+1. The concrete requirement and why it is necessary now.
+2. Existing functions or modules that could satisfy it.
+3. Generalization and consolidation opportunities.
+4. External libraries and tools considered.
+5. The simplest credible alternative and what it would omit.
+6. Estimated added, removed and net source LOC.
+7. Expected scientific, enabling and test LOC.
+8. Existing implementations that become unnecessary.
+9. The expected verification procedure.
+
+After implementation, report actual LOC impact and deviations from the estimate.
+
+Post-hoc generic explanations are insufficient.
+
+Do not split work into artificially small changes to circumvent cumulative approval.
+
+A request to implement an already approved, bounded design authorizes that design, not arbitrary adjacent functionality.
+
+## 9. Scientific correctness
+
+Never weaken scientific correctness for implementation convenience or LOC reduction.
+
+Keep the following evidence tiers distinct:
+
+- Static analysis.
+- Emulated original execution.
+- Authentic original EU4 execution.
+- Synthetic fixtures.
+- Candidate execution.
+- Diagnostic comparisons.
+
+Do not silently substitute one tier for another.
+
+A successful process execution does not establish correct rendering.
+
+A matching final image does not establish all relevant state or submission semantics.
+
+A successful differential test does not automatically establish independent qualification.
+
+Every conclusion must identify its applicable scope, original reference and limitations.
+
+Preserve original executable identity, evidence identity, relevant environment, resource provenance, ordering and applicable observations.
+
+An unavailable observation remains unavailable. An unsupported operation remains unsupported.
+
+Do not invent missing fields, replace missing original evidence with candidate output, or treat unobserved state as an established default.
+
+Do not normalize away real discrepancies.
+
+Any nonzero tolerance requires explicit scientific justification, a defined scope and operator approval. Do not introduce tolerance merely to make a failing exact comparison pass.
+
+## 10. Independent qualification
+
+The candidate implementation must not determine its own scientific correctness.
+
+The trusted qualifier owns mandatory case selection, input verification, reference identity, independent build, applicable observations, comparison rules and final verdict.
+
+Candidate execution receives only the required inputs and a bounded output destination.
+
+Protected expected outputs must not be supplied to the candidate.
+
+Use immutable candidate commits and a reviewed source closure. Record the relevant compiler, SDK, executable, source and environment identities.
+
+Trusted validation must not execute a candidate-provided validation module, case definition or arbitrary build recipe.
+
+Do not weaken the existing practical separation between candidate execution and protected evidence.
+
+Do not claim stronger isolation than has actually been established. In-process native observers do not establish protection against arbitrary malicious code sharing their address space.
+
+Preserve meaningful negative controls, including actual draw omission, incorrect input, incorrect reconstructed behavior and evidence-integrity failure.
+
+Focused qualification is diagnostic. Missing mandatory evidence prevents an aggregate success.
+
+Do not implement cryptographic signing, elaborate promotion workflows or additional governance mechanisms merely because the historical repository used them.
+
+## 11. Test philosophy
+
+Tests protect permanent behavioral invariants, not historical implementations or individual PRs.
+
+Maintain the smallest test implementation that establishes the required behavior.
+
+Use standard test frameworks and parameterized or data-driven cases.
+
+Before adding a test, determine whether an existing test or fixture can be extended.
+
+Do not introduce another native host, fixture framework, test profile, test runner or acceptance pipeline if an existing one can perform the required verification.
+
+Prefer one native rendering test interface with multiple workloads over separate custom hosts for each renderer feature.
+
+Retain distinct scientific observations, negative controls, evidence tiers and meaningful failure conditions.
+
+Do not preserve duplicate tests solely because they once detected a historical defect.
+
+Conversely, do not remove unique behavioral coverage merely to reduce LOC.
+
+Any net test LOC growth requires concrete justification.
+
+The number of test methods is not a measure of scientific coverage.
+
+Build failure, unsupported platform, skipped test and missing evidence must remain distinguishable from a successful execution.
+
+Never claim that mocked GPU execution establishes native renderer correctness.
+
+## 12. Agent integration and autonomy
+
+Routine scientific development is offline against retained evidence.
+
+When native DSH integration is introduced, DSH owns model interaction, continuation, sessions and tool invocation.
+
+The repository supplies scientific operations and minimal integration.
+
+Do not build a parallel agent framework, scheduler, supervisor, goal controller or general orchestration system.
+
+Expose the same Python operations through the CLI and native DSH tool definitions. Do not maintain separate implementations.
+
+Use Git for meaningful checkpoints and recovery.
+
+Preserve the established bounded-session requirement, with a default of two hours when autonomous development is restored.
+
+Preserve cancellation and practical worker cleanup. Do not claim lifecycle guarantees that have not been demonstrated.
+
+Future autonomous live capture must remain architecturally possible, but must not be implemented speculatively.
+
+Live EU4 launch or capture requires explicit operator authorization and an identified evidence gap.
+
+## 13. Knowledge and documentation
+
+Scientific knowledge is a permanent project asset.
+
+Record verified behavior, ABI findings, original addresses, state and resource semantics, successful and unsuccessful experiments, remaining uncertainties, implementation ownership and qualification scope.
+
+Organize findings by original function, renderer component and scientific concept.
+
+Use one authoritative location per conclusion. Link to it instead of creating parallel descriptions.
+
+Preserve negative findings to prevent repeated failed investigations.
+
+Use concise Markdown, ordinary data files and Git references. Introduce a database or knowledge service only if a concrete requirement establishes that the existing representation is insufficient.
+
+Historical documentation and immutable evidence are not subject to production milestone-naming rules.
+
+Do not modify historical evidence to make its naming or structure conform to the new architecture.
+
+Do not allow documentation growth to become a substitute for scientific progress.
+
+## 14. Execution discipline
+
+Implement the approved functional objective and nothing unrelated.
+
+Use the designated worktree. Do not modify the primary checkout, unrelated branches, original evidence or protected qualification state.
+
+Use the pinned historical revision when extracting existing code.
+
+Run focused tests after implementation, then the relevant dependent tests, then the required full gate.
+
+Do not replace a failed implementation with a weaker test.
+
+Do not modify expected outputs to match the candidate.
+
+Do not treat an unavailable prerequisite as authorization to change the scientific requirement.
+
+If blocked, report the exact missing prerequisite, the affected requirement and the work that remains incomplete. Continue unrelated approved work where possible.
+
+Keep native dependencies explicit and builds reproducible.
+
+Keep generated outputs, temporary files, downloaded dependencies, compiled binaries and private evidence out of the maintained source tree.
+
+## 15. Completion requirements
+
+A change is complete only when:
+
+- The intended functionality works.
+- Its scientific scope is accurately documented.
+- Relevant negative controls succeed.
+- Required regression coverage is preserved.
+- Unnecessary parallel implementations are absent.
+- The source budget is measured and reconciled.
+- All material limitations and deviations are reported.
+
+The final implementation report must state:
+
+1. What functionality was established.
+2. What source was reused, extracted, rewritten or removed.
+3. Which tests and qualification cases actually executed.
+4. What failed, was skipped or remains unsupported.
+5. Added and removed source LOC by responsibility.
+6. Any remaining duplicated implementation or temporary dependency.
+7. Any decision requiring operator approval.
+
+Do not claim completion based on a plan, successful compilation, documentation or unverified intent.
+
+The preferred outcome is the implementation that would have been written had all current scientific knowledge been available from the beginning, without the accidental complexity of the historical research process.
