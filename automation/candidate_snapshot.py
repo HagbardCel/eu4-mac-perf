@@ -1,6 +1,6 @@
 """Content-addressed candidate deltas, for both backends.
 
-``automation.gfx_draw_accept.changed_paths`` returns names only: the porcelain
+``automation.gfx_draw_accept_v2.changed_paths`` returns names only: the porcelain
 status letter is discarded, so a deletion, a mode change and a rename all look
 like a modification. A candidate may add, delete, rename, chmod or retype
 anything its policy allows. Preserve that delta when creating a checkpoint.

@@ -166,7 +166,7 @@ implemented and are not counted again.
 | Shared replay execution infrastructure | Partial | `gfx_frame`, `gfx_independent_replay` and `m7_continuous` remain; C2 |
 | Comparison consolidation | Partial | Frame, pixel, prefix and legacy comparison layers remain; C3 |
 | Protected replay build improvements deferred from R5d | Partial | Invocation-local Metal build reuse completed in this PR (F2b/C2). Other protected replay build improvements remain outstanding. |
-| Historical lifecycle and acceptance retirement | Partial | Campaigns/acceptance wrappers remain; E3/C4c |
+| Historical lifecycle and acceptance retirement | Partial | First-generation draw checker and effective-state campaign retired; remaining campaigns/acceptance wrappers remain; E3/C4c |
 | Knowledge consolidation | Partial | This PR and #307/#309 consolidate canonical documents; ongoing |
 | Obsolete repository-management mechanisms | Partial | Repository audit remains useful; campaign wrappers and compatibility readers remain; F2c |
 | Compatibility-layer removal | Outstanding | Milestone schemas and legacy readers remain; C1/C2 |
@@ -177,6 +177,20 @@ architecture baseline at `e5089a3e35fd8b41f5bc304b27e5216c7462255a`; it uses the
 R0 counting methodology but is not the original R0 baseline. The pinned
 historical census is unchanged; this delta is recorded separately until the
 next census refresh.
+
+The draw-acceptance retirement deletes 3,209 census-counted source lines:
+1,003 enabling lines for `automation/gfx_draw_accept.py`, 49 enabling lines for
+the effective-state campaign driver and configuration, 1,815 duplicated frozen
+native-host lines and 342 test lines for `tests/test_gfx_draw_accept.py` (G1d).
+The net-zero `automation/candidate_snapshot.py` docstring correction adds and
+removes one enabling line. Surviving-owner test changes are +130/−30 in
+`tests/test_gfx_draw_packet.py` (G1c) and +77/−53 in
+`tests/test_gfx_infra_frozen.py` (G3a), including the retired historical
+requalification class. Added maintained source: 208 lines. Removed maintained
+source: 3,293 lines. Net maintained source reduction: **3,085 lines**, with a
+net test reduction of 218 lines. The campaign's 462 documentation and manifest
+lines are retired separately and are not source census lines. The 29,500 target
+and the pinned totals are unchanged.
 
 ### 2.3 Proposed scope transfer requiring operator review
 
@@ -486,7 +500,7 @@ infrastructure. Test reduction follows functionality consolidation.
 | G1e Authentic regression cases | M4/M5 and authentic retained cases | `test_m4_accept`, `test_m5_accept`; event-prefix region | 894 | 894 | 1,000 | −106 | Keep case identities; consolidate per invariant | Preserve authentic evidence and case scope | Medium |
 | G2a Engine semantic contracts | Reconstructed function/renderer contracts | `test_reconstruction_faithful`, semantic dossiers | 856 | 856 | 400 | 456 | Consolidate semantic contracts | Preserve ABI and byte-level claims | Medium |
 | G2b Function oracle/ABI contracts | Oracle, recorder, ABI, RE tests | `test_oracle*`, `test_re*`, `test_ghidra*`, `test_trace*` | 19,048 | 19,048 | 1,400 | 17,648 | Parameterize corpus rows; share native harnesses | Preserve tiers, diversity and negative rows | Low–medium |
-| G3a Qualification invariants | Policy, independence, receipts, sandbox, trusted-prefix validation | `test_gfx_qualification`, `test_gfx_draw_accept`, `test_gfx_infra_frozen`, prefix region | 3,052 | 3,052 | 500 | 2,552 | One qualification contract | Preserve independence and fail-closed behavior | Medium |
+| G3a Qualification invariants | Policy, independence, receipts, sandbox, trusted-prefix validation | `test_correction_accept`, `test_gfx_infra_frozen`, prefix region | 3,052 | 3,052 | 500 | 2,552 | One qualification contract | Preserve independence and fail-closed behavior | Medium |
 | G3b Agent integration | DSH, tools, campaign/workflow tests | DSH plugin tests, `test_agent_tools`, campaign tests | 5,965 | 5,465 | 400 | 5,565 | Retire campaign tests; one tool contract | Preserve cancellation and trust boundaries | Medium |
 | G4a Profiling contracts | CPU/power/frame measurement tests | `test_r0*`, `test_cpu*`, `test_thread_cpu*` | 3,464 | 3,464 | 700 | 2,764 | Test measurement mechanics | Preserve unavailable-counter and reconcile failures | High |
 | G4b General tooling tests | Runner, profiles, repo guards, build | `test_test_runner`, `test_repo_inventory`, `test_test_profiles`, runtime and doc guards | 3,070 | 3,070 | 400 | 2,670 | Reuse standard runner; keep guards | Preserve mandatory gate and build failures | High |
@@ -645,7 +659,7 @@ findings.
 | `benchmark/eu4_gfx_shadow_worker.py` | Retain enabling wrapper | A1e | Compiler/process/communication wrapper |
 | `benchmark/eu4_gfx_shadow_worker.mm` | Simplify | C2a | Operation dispatch, validation, resource tracking and observation; delegates rendering to existing renderer functions |
 | `automation/autonomous_runner.py` | Simplify/Archive | E3 → F1/F2 | Move measurement orchestration used by profiling to F1/F2; retire campaign-specific paths after migration |
-| `automation/gfx_draw_accept.py` | Remove after migration | C4 | Superseded by protected qualifier after case coverage transfers |
+| `automation/gfx_draw_accept.py` | Retired | C4c | Retired from maintained main; `automation/gfx_draw_accept_v2.py` is the surviving checker. Recover the corrected original verification environment at `8f154e4a`. The effective-state campaign and its duplicated native fixture pair were retired with it. |
 | `automation/gfx_draw_accept_v2.py` | Simplify | C4 | Retain validated/provisional/missing semantics in one qualifier |
 | `automation/gfx_dual_run.py` | Consolidate | C2/C4 | Retain alignment/dump primitives; remove campaign coordinator role |
 | `automation/acceptance.py`, `gfx_contract_accept.py`, `gfx_contract_runner.py`, `gfx_infra_accept.py` | Consolidate/Remove | C4 | Fold reusable checks into one authority |
@@ -694,8 +708,8 @@ Categories:
 | `automation/gfx_revision.py` imports `campaign_guard` and `require_active_from_env` | 5 | Qualification C4 | Remove campaign dependency after live launch safety unification |
 | `automation/agent_tools.py` M7 help/reasons and sequence dispatch | 5 | Tool interface E1 | Rename to frame/sequence/diagnosis by function |
 | `automation/gfx_frame.py` vs `gfx_independent_replay.py` vs `m7_continuous.py` | 6 | Duplicated replay pipelines; C2 | Consolidate under one replay owner |
-| `automation/gfx_draw_accept.py` vs `gfx_draw_accept_v2.py` vs contract/infra acceptance | 6 | Duplicated acceptance pipelines; C4 | Consolidate into one qualifier after coverage transfer |
-| `campaigns/*/frozen/gfx_startup_trace_host.c` duplicates `benchmark` capture host | 6 | Duplicate historical host; B1/E3 | Archive after test/doc migration |
+| `automation/gfx_draw_accept_v2.py` vs contract/infra acceptance | 6 | Duplicated acceptance pipelines; C4 | v1 retired; consolidate the remaining qualifier and acceptance layers |
+| `campaigns/eu4-l32b-complete/frozen/gfx_startup_trace_host.c` duplicates `tests/gfx_startup_trace_host.c` | 6 | Duplicate historical host; B1/E3 | `tests/` is the maintained fixture; the completion campaign copy is the remaining historical duplicate |
 | `tests/test_m4_accept.py`, `test_m5_accept.py`, `test_m6_*`, `test_m7_*`, `test_r0_*` | 2/6 | Case identities legitimate; module names historical | Consolidate tests by functional contract; keep case IDs |
 
 Required compatibility readers may remain only with a documented consumer and
