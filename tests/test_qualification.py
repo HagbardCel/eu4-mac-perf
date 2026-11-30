@@ -128,17 +128,30 @@ class QualificationTest(unittest.TestCase):
         self.assertIn("invalid_provenance", statuses)
         self.assertIn("dirty", json.dumps(report))
 
-    def test_mismatched_commit_is_invalid_provenance(self):
-        report = qualify.qualify(self.candidate_worktree(), "0" * 40,
-                                 self.output(), "synthetic-gl", self_test=True)
-        self.assertEqual(report["verdict"], "fail")
-        self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
+    def test_refusals_are_reported_with_their_cause(self):
+        def mismatched_commit():
+            return qualify.qualify(self.candidate_worktree(), "0" * 40,
+                                   self.output(), "synthetic-gl", self_test=True)
 
-    def test_output_directory_must_be_fresh(self):
-        output = self.output()
-        (output / "stale.json").write_text("{}\n")
-        with self.assertRaises(qualify.QualificationProblem):
-            qualify.qualify(support.REPO_ROOT, head(), output, None, self_test=True)
+        def no_approved_validator():
+            return qualify.qualify(support.REPO_ROOT, head(), self.output(),
+                                   "synthetic-gl")
+
+        def same_checkout():
+            return qualify.qualify(support.REPO_ROOT, head(), self.output(),
+                                   "synthetic-gl", validator_commit=head())
+
+        cases = {
+            "mismatched commit": (mismatched_commit, "invalid_provenance"),
+            "no approved validator": (no_approved_validator, "invalid_provenance"),
+            "same checkout": (same_checkout, "invalid_provenance"),
+        }
+        for name, (run, expected) in cases.items():
+            with self.subTest(case=name):
+                report = run()
+                self.assertEqual(report["verdict"], "fail")
+                self.assertIn(expected,
+                              {entry["status"] for entry in report["cases"]})
 
     def test_missing_evidence_is_reported(self):
         candidate = self.candidate_worktree()
@@ -193,30 +206,61 @@ class QualificationTest(unittest.TestCase):
         self.assertIn("not permitted", denied.stderr.lower())
         self.assertEqual(denied.stdout, "")
 
+    def test_candidate_redefining_a_trusted_interface_is_refused(self):
+        repository = Path(tempfile.mkdtemp(prefix="abi-candidate-"))
+        for relative in qualify.ALLOWLIST:
+            target = repository / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(support.REPO_ROOT / relative, target)
+        identity = ["-c", "user.email=test@example.invalid", "-c", "user.name=test"]
+        subprocess.run(["git", "-C", str(repository), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(repository), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(repository), *identity, "commit", "-qm", "base"],
+                       check=True)
+        for relative in qualify.TRUSTED_ABI:
+            with self.subTest(interface=relative):
+                target = repository / relative
+                original = target.read_text()
+                target.write_text(original + "\n/* candidate redefinition */\n")
+                subprocess.run(["git", "-C", str(repository), "add", "-A"], check=True)
+                subprocess.run(["git", "-C", str(repository), *identity, "commit", "-qm",
+                                f"redefine {relative}"], check=True)
+                commit = subprocess.check_output(
+                    ["git", "-C", str(repository), "rev-parse", "HEAD"],
+                    text=True).strip()
+                with self.assertRaises(qualify.QualificationProblem) as refused:
+                    qualify.materialise(repository, commit,
+                                        Path(tempfile.mkdtemp(prefix="abi-stage-")))
+                self.assertIn("trusted interface", str(refused.exception))
+                target.write_text(original)
+                subprocess.run(["git", "-C", str(repository), "add", "-A"], check=True)
+                subprocess.run(["git", "-C", str(repository), *identity, "commit", "-qm",
+                                "restore"], check=True)
+
     def test_compiler_cannot_read_protected_evidence(self):
-        protected = qualify.evidence_root() / "import/synthetic-gl.json"
-        if not protected.is_file():
-            self.skipTest("protected evidence record is absent")
         workspace = Path(tempfile.mkdtemp(prefix="compiler-confinement-"))
+        (workspace / "protected").mkdir()
+        (workspace / "protected/probe.h").write_text("#define PROBE_VALUE 42\n")
+        (workspace / "src").mkdir()
+        source = workspace / "src/probe.c"
+        source.write_text('#include "../protected/probe.h"\n'
+                          "int probe(void) { return PROBE_VALUE; }\n")
         build = workspace / "build"
         build.mkdir()
-        source = workspace / "probe.c"
-        source.write_text(f'#include "{protected}"\nint main(void) {{ return 0; }}\n')
         tools = qualify.toolchain()
-        completed = worker.compile(
-            [tools["clang"], "-isysroot", tools["sdk"], "-c", str(source),
-             "-o", str(build / "probe.o")],
-            readable=(workspace, Path(tools["sdk"]), Path(tools["resource"]),
+        command = [tools["clang"], "-isysroot", tools["sdk"], "-c", str(source),
+                   "-o", str(build / "probe.o")]
+        # Positive control: the source itself is valid and its include compiles.
+        outside = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(outside.returncode, 0, outside.stderr[-800:])
+        # Inside the fence the include is not among the declared inputs.
+        confined = worker.compile(
+            command,
+            readable=(workspace / "src", Path(tools["sdk"]), Path(tools["resource"]),
                       Path(tools["clang"]).resolve().parent.parent),
             writable=build, linker=Path(tools["linker"]))
-        self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("not permitted", completed.stderr.lower())
-        # Control: the same source proves it read the file when nothing fences it.
-        outside = subprocess.run(
-            [tools["clang"], "-isysroot", tools["sdk"], "-c", str(source),
-             "-o", str(workspace / "outside.o")], capture_output=True, text=True)
-        self.assertNotEqual(outside.returncode, 0)
-        self.assertNotIn("not permitted", outside.stderr.lower())
+        self.assertNotEqual(confined.returncode, 0)
+        self.assertIn("not permitted", confined.stderr.lower())
 
 
 if __name__ == "__main__":

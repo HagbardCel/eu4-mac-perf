@@ -1,13 +1,7 @@
-/* Direct native workload control.
- *
- * Constructs the typed workload in memory - no serialized loader, no JSON - and
- * executes it through the ordinary validator and rendering adapter. The test
- * suite compares this result with the serialized execution of the same fixture,
- * which is the evidence that the typed interface is a real execution interface
- * rather than a by-product of the on-disk format.
- *
- * This is a test host, not a maintained execution mode.
- */
+/* Direct native workload control: builds the typed workload in memory (no
+ * loader, no JSON) and executes it through the ordinary validator and adapter.
+ * The test suite compares the result with the serialized execution of the same
+ * fixture. This is a test host, not a maintained execution mode. */
 #import <Foundation/Foundation.h>
 
 #include <stdio.h>

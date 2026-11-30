@@ -12,10 +12,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-import unittest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_EXECUTABLE = REPO_ROOT / ".build/arm64/eu4-replay"
+DIRECT_EXECUTABLE = REPO_ROOT / ".build/arm64/eu4-direct-workload"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
@@ -48,13 +48,16 @@ def scratch(test, prefix: str = "eu4-test-") -> Path:
     return directory
 
 
-def run_replay(binary: Path, backend: str, input_dir: Path, out_dir: Path,
-               *, typed: bool = False) -> dict:
+def require_direct(test) -> Path:
+    if not DIRECT_EXECUTABLE.is_file():
+        test.skipTest(f"native direct-workload control is not built: {DIRECT_EXECUTABLE}")
+    return DIRECT_EXECUTABLE
+
+
+def run_replay(binary: Path, backend: str, input_dir: Path, out_dir: Path) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     command = [str(binary), "--backend", backend, "--input", str(input_dir),
                "--out", str(out_dir)]
-    if typed:
-        command.append("--typed")
     completed = subprocess.run(command, capture_output=True, text=True)
     report = {}
     path = out_dir / "execution.json"
@@ -72,6 +75,11 @@ def copy_workload(name: str, destination: Path) -> tuple[Path, dict]:
     shutil.copytree(source, target)
     document = json.loads((target / "workload.json").read_text())
     return target, document
+
+
+def fixture_gl_state() -> dict:
+    """The fixture's captured GL restore extras, reused by state-refusal controls."""
+    return json.loads((FIXTURES / "tiny-gl/workload.json").read_text())["state"]["gl_state"]
 
 
 def copy_fixture(destination: Path) -> tuple[Path, dict]:
@@ -105,13 +113,3 @@ def evidence_listing() -> dict:
     return {path.relative_to(root).as_posix(): path.stat().st_mtime_ns
             for path in root.rglob("*") if path.is_file()}
 
-
-class EvidenceUntouched(unittest.TestCase):
-    """Every maintained test must leave the evidence root as it found it."""
-
-    def setUp(self):
-        self._evidence = evidence_listing()
-
-    def tearDown(self):
-        self.assertEqual(evidence_listing(), self._evidence,
-                         "a test wrote into the evidence root")

@@ -202,6 +202,13 @@ def materialise(candidate: Path, commit: str, destination: Path) -> dict:
     return digests
 
 
+def compiler_inputs(candidate_sources: Path, tools: dict) -> tuple[Path, ...]:
+    """Everything the trusted compiler may read besides its own build directory."""
+    return (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
+            Path(tools["sdk"]), Path(tools["resource"]),
+            Path(tools["clang"]).resolve().parent.parent)
+
+
 def build(command: list[str], *, directory: Path, readable=(), linker: Path) -> dict:
     completed = worker.compile(command, readable=readable, writable=directory,
                                linker=linker)
@@ -213,9 +220,7 @@ def build(command: list[str], *, directory: Path, readable=(), linker: Path) -> 
 
 def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> tuple:
     tools = toolchain()
-    readable = (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
-                Path(tools["sdk"]), Path(tools["resource"]),
-                Path(tools["clang"]).resolve().parent.parent)
+    readable = compiler_inputs(candidate_sources, tools)
     common = [tools["clang"], "-arch", architecture, "-O2",
               "-Wno-deprecated-declarations", "-isysroot", tools["sdk"],
               "-I", str(REPO_ROOT / "renderer"),
@@ -252,9 +257,7 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> t
 
 def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str) -> tuple:
     tools = toolchain()
-    readable = (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
-                Path(tools["sdk"]), Path(tools["resource"]),
-                Path(tools["clang"]).resolve().parent.parent)
+    readable = compiler_inputs(candidate_sources, tools)
     executable = build_dir / "metal-host"
     recipe = build([tools["clangxx"], "-arch", architecture, "-O2", "-fobjc-arc",
                     "-isysroot", tools["sdk"],
@@ -274,9 +277,7 @@ def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str) -
 def compile_function(candidate_sources: Path, build_dir: Path,
                      architecture: str) -> tuple:
     tools = toolchain()
-    readable = (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
-                Path(tools["sdk"]), Path(tools["resource"]),
-                Path(tools["clang"]).resolve().parent.parent)
+    readable = compiler_inputs(candidate_sources, tools)
     executable = build_dir / "function-host"
     recipe = build([tools["clangxx"], "-arch", architecture, "-isysroot", tools["sdk"],
                     "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
@@ -365,6 +366,25 @@ def reference_bytes(name: str, entry: dict) -> bytes:
             "invalid_provenance",
             f"reference {entry['member']} for {name} does not match its pinned identity")
     return data
+
+
+def verified_case_inputs(case: dict) -> tuple[dict, Path, bytes, bytes]:
+    """Pin the input, reference, seed and import record before execution."""
+    directory = input_dir(case["workload"])
+    if sha256_file(directory / "workload.json") != case["input_sha256"]:
+        raise QualificationProblem("invalid_provenance",
+                                   "workload input is not the pinned one")
+    reference = reference_bytes(case["workload"], case["reference"])
+    workload = dict(load_workload(case["workload"]), name=case["workload"])
+    seed = seed_from_workload(workload)
+    declared = workload["target"]["initial_color"]
+    if (sha256_bytes(seed) != case["seed"]["sha256"] or
+            declared["layout"] != case["seed"]["layout"] or
+            declared["origin"] != case["seed"]["origin"]):
+        raise QualificationProblem(
+            "invalid_provenance",
+            "the normalized seed is not the original pre-draw observation")
+    return workload, directory, reference, seed
 
 
 def gl_expectations(workload: dict) -> dict:
@@ -503,23 +523,12 @@ def seed_from_workload(workload: dict) -> bytes:
 
 
 def run_gl(case: dict, executable: Path, workdir: Path, constants: dict) -> dict:
-    directory = input_dir(case["workload"])
-    if sha256_file(directory / "workload.json") != case["input_sha256"]:
-        raise QualificationProblem(
-            "invalid_provenance", "workload input is not the pinned one")
-    reference = reference_bytes(case["workload"], case["reference"])
-    workload = dict(load_workload(case["workload"]), name=case["workload"])
+    workload, directory, reference, seed = verified_case_inputs(case)
     expectations = gl_expectations(workload)
     shaders = gl_shader_identities(workload)
     for phase in expectations.values():
         phase["shader_sha256"] = shaders
     width, height = workload["target"]["width"], workload["target"]["height"]
-    seed = seed_from_workload(workload)
-    if (sha256_bytes(seed) != case["seed"]["sha256"] or
-            workload["target"]["initial_color"]["layout"] != case["seed"]["layout"] or
-            workload["target"]["initial_color"]["origin"] != case["seed"]["origin"]):
-        raise QualificationProblem(
-            "invalid_provenance", "the normalized seed is not the original pre-draw observation")
     translated = case["architecture"] == "x86_64"
 
     observations = {}
@@ -629,19 +638,8 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict) -> dict
 
 
 def run_metal(case: dict, executable: Path, workdir: Path, constants: dict) -> dict:
-    directory = input_dir(case["workload"])
-    if sha256_file(directory / "workload.json") != case["input_sha256"]:
-        raise QualificationProblem(
-            "invalid_provenance", "workload input is not the pinned one")
-    reference = reference_bytes(case["workload"], case["reference"])
-    workload = dict(load_workload(case["workload"]), name=case["workload"])
+    workload, directory, reference, seed = verified_case_inputs(case)
     width, height = workload["target"]["width"], workload["target"]["height"]
-    seed = seed_from_workload(workload)
-    if (sha256_bytes(seed) != case["seed"]["sha256"] or
-            workload["target"]["initial_color"]["layout"] != case["seed"]["layout"] or
-            workload["target"]["initial_color"]["origin"] != case["seed"]["origin"]):
-        raise QualificationProblem(
-            "invalid_provenance", "the normalized seed is not the original pre-draw observation")
 
     results = []
     environment = {}

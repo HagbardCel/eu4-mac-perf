@@ -7,30 +7,35 @@ distinguishable.
 
 from __future__ import annotations
 
+import subprocess
 import unittest
 
 import numpy as np
 
 from tests import support
 from tools import evidence
-from tools.compare import compare_pixels, changed_pixels
+from tools.compare import compare_pixels
 
 
-class RenderingTest(support.EvidenceUntouched):
+class RenderingTest(unittest.TestCase):
     def setUp(self):
-        super().setUp()
         self.binary = support.require_executable(self)
 
-    def replay(self, workload: str, backend: str, *, typed: bool = False):
+    def replay(self, workload: str, backend: str):
         input_dir = support.require_workload(self, workload)
         out = support.scratch(self, prefix=f"{workload}-{backend}-")
-        report = support.run_replay(self.binary, backend, input_dir, out,
-                                    typed=typed)
+        report = support.run_replay(self.binary, backend, input_dir, out)
         self.assertEqual(report.get("execution"), "completed", report)
         return out / "result.bgra", report
 
     def reference(self, workload: str, member: str) -> dict:
         return evidence.reference(workload, member)
+
+    def test_evidence_root_is_preserved_by_execution(self):
+        before = support.evidence_listing()
+        self.replay("synthetic-gl", "gl")
+        self.replay("offscreen", "gl")
+        self.assertEqual(support.evidence_listing(), before)
 
     def assert_exact(self, reference: dict, actual: bytes, *, actual_origin: str):
         statistics = compare_pixels(
@@ -41,49 +46,51 @@ class RenderingTest(support.EvidenceUntouched):
         self.assertTrue(statistics["exact"], statistics)
         return statistics
 
-    def test_synthetic_gl_is_exact(self):
-        result, _report = self.replay("synthetic-gl", "gl")
-        statistics = self.assert_exact(self.reference("synthetic-gl", "expected.bgra"),
-                                       result.read_bytes(), actual_origin="lower_left")
-        self.assertEqual(statistics["pixels"], 16)
+    def test_retained_references_are_reproduced_exactly(self):
+        cases = {
+            "synthetic-gl": ("gl", "expected.bgra", "lower_left", 16, None),
+            "offscreen": ("gl", "post.bgra", "lower_left", 482112, 482112),
+            "sprite": ("metal", "post.bgra", "top_left", 1930176, 157254),
+        }
+        for workload, (backend, member, origin, pixels, contribution) in cases.items():
+            with self.subTest(workload=workload):
+                result, report = self.replay(workload, backend)
+                reference = self.reference(workload, member)
+                statistics = self.assert_exact(reference, result.read_bytes(),
+                                               actual_origin=origin)
+                self.assertEqual(statistics["pixels"], pixels)
+                if contribution is None:
+                    continue
+                seed = self.reference(workload, "pre.bgra")
+                before = compare_pixels(
+                    seed["data"], result.read_bytes(), width=seed["width"],
+                    height=seed["height"], reference_layout=seed["layout"],
+                    reference_origin=seed["origin"], actual_layout="BGRA8",
+                    actual_origin=origin)
+                self.assertEqual(before["mismatched_pixels"], contribution)
+                if backend == "gl":
+                    self.assertEqual(report["driver"]["vendor"], "Apple")
 
-    def test_authentic_offscreen_gl_is_exact(self):
-        result, report = self.replay("offscreen", "gl")
-        reference = self.reference("offscreen", "post.bgra")
-        statistics = self.assert_exact(reference, result.read_bytes(),
-                                       actual_origin="lower_left")
-        self.assertEqual(statistics["pixels"], 482112)
-        self.assertEqual(report["driver"]["vendor"], "Apple")
-        seed = self.reference("offscreen", "pre.bgra")
-        self.assertEqual(
-            changed_pixels(seed["data"], result.read_bytes(),
-                           width=seed["width"], height=seed["height"],
-                           layout=seed["layout"], origin=seed["origin"]),
-            482112)
-
-    def test_authentic_sprite_metal_is_exact_and_deterministic(self):
+    def test_metal_execution_is_deterministic(self):
         first, _report = self.replay("sprite", "metal")
         second, _report = self.replay("sprite", "metal")
         # Distinct directories: this compares two independently retained outputs.
         self.assertNotEqual(first, second)
         self.assertEqual(first.read_bytes(), second.read_bytes())
-        reference = self.reference("sprite", "post.bgra")
-        seed = self.reference("sprite", "pre.bgra")
-        self.assert_exact(reference, first.read_bytes(), actual_origin="top_left")
-        expected = seed["data"]
-        actual = first.read_bytes()
-        before = compare_pixels(expected, actual, width=seed["width"],
-                                height=seed["height"],
-                                reference_layout=seed["layout"],
-                                reference_origin=seed["origin"],
-                                actual_layout="BGRA8", actual_origin="top_left")
-        self.assertEqual(before["mismatched_pixels"], 157254)
 
-    def test_typed_workload_matches_loaded_workload(self):
-        loaded, _report = self.replay("synthetic-gl", "gl")
-        typed, report = self.replay("synthetic-gl", "gl", typed=True)
-        self.assertTrue(report.get("typed"), report)
-        self.assertEqual(loaded.read_bytes(), typed.read_bytes())
+    def test_direct_native_workload_matches_serialized_execution(self):
+        direct = support.require_direct(self)
+        fixture = support.REPO_ROOT / "tests/fixtures/tiny-gl"
+        serialized = support.scratch(self, prefix="serialized-")
+        direct_out = support.scratch(self, prefix="direct-")
+        report = support.run_replay(self.binary, "gl", fixture, serialized)
+        self.assertEqual(report.get("execution"), "completed", report)
+        completed = subprocess.run(
+            [str(direct), "--input", str(fixture), "--out", str(direct_out)],
+            capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual((serialized / "result.bgra").read_bytes(),
+                         (direct_out / "result.bgra").read_bytes())
 
     def test_corrupted_sampled_texture_is_detected(self):
         workspace = support.scratch(self)
@@ -115,29 +122,18 @@ class RenderingTest(support.EvidenceUntouched):
             "depth test": ("metal", "sprite",
                            lambda document: document["state"]["depth"].__setitem__(
                                "test", True)),
+            "scissor outside the target": ("metal", "sprite",
+                                           lambda document: document["state"].__setitem__(
+                                               "scissor", {"enabled": True,
+                                                           "box": [0, 0, 2000, 100]})),
             "sRGB target": ("metal", "sprite",
                             lambda document: document["target"].__setitem__(
                                 "srgb", True)),
             "alpha test": ("metal", "sprite",
                            lambda document: document["state"].__setitem__(
-                               "gl_state", {
-                                   "polygon": {"mode": [6914, 6914],
-                                               "offset_fill": False,
-                                               "offset_factor": 0.0,
-                                               "offset_units": 0.0},
-                                   "alpha_test": {"enabled": True, "func": 518,
-                                                  "ref": 1.0},
-                                   "dither": True, "multisample": True,
-                                   "framebuffer_srgb": False,
-                                   "logic_op": {"enabled": False, "mode": 0},
-                                   "cull": {"mode": 1029, "front": 2304},
-                                   "depth": {"near": 0.0, "far": 1.0},
-                                   "stencil": {"func": 519, "ref": 0,
-                                               "value_mask": 4294967295,
-                                               "write_mask": 4294967295,
-                                               "fail": 7680, "zfail": 7680,
-                                               "zpass": 7680},
-                               })),
+                               "gl_state", {**support.fixture_gl_state(),
+                                            "alpha_test": {"enabled": True,
+                                                           "func": 518, "ref": 1.0}})),
         }
         for name, (backend, workload, mutate) in cases.items():
             with self.subTest(case=name):

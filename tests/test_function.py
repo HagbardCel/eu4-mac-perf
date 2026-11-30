@@ -121,6 +121,24 @@ class FunctionDifferentialTests(unittest.TestCase):
         self.assertEqual(result["verdicts"], [])
         self.assertEqual(result["total"], 0)
 
+    def test_execution_failure_is_not_a_scientific_mismatch(self):
+        """A host that cannot run is an execution failure, not a diverging row."""
+        from validation import function_compare, qualify
+
+        scenarios = qualify.evidence_root() / "workloads/constant-buffer/input/scenarios.json"
+        reference = qualify.evidence_root() / "workloads/constant-buffer/reference/reference.json"
+        if not (scenarios.is_file() and reference.is_file()):
+            self.skipTest("frozen corpus is absent")
+
+        result = function_compare.run_corpus(Path("/nonexistent/function-host"),
+                                             scenarios, reference)
+        self.assertTrue(result["executed"])
+        self.assertTrue(result["execution_errors"])
+        for verdict in result["execution_errors"]:
+            self.assertEqual(verdict["kind"], "execution_error")
+        self.assertFalse(any(verdict["kind"] == "mismatch"
+                             for verdict in result["verdicts"]))
+
 
 if __name__ == "__main__":
     unittest.main()
