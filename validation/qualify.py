@@ -195,7 +195,8 @@ def build(command: list[str], *, directory: Path, readable=(), linker: Path) -> 
 def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> tuple:
     tools = toolchain()
     readable = (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
-                Path(tools["sdk"]), Path(tools["resource"]))
+                Path(tools["sdk"]), Path(tools["resource"]),
+                Path(tools["clang"]).resolve().parent.parent)
     common = [tools["clang"], "-arch", architecture, "-O2",
               "-Wno-deprecated-declarations", "-isysroot", tools["sdk"],
               "-I", str(REPO_ROOT / "renderer"),
@@ -233,7 +234,8 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> t
 def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str) -> tuple:
     tools = toolchain()
     readable = (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
-                Path(tools["sdk"]), Path(tools["resource"]))
+                Path(tools["sdk"]), Path(tools["resource"]),
+                Path(tools["clang"]).resolve().parent.parent)
     executable = build_dir / "metal-host"
     recipe = build([tools["clangxx"], "-arch", architecture, "-O2", "-fobjc-arc",
                     "-isysroot", tools["sdk"],
@@ -254,7 +256,8 @@ def compile_function(candidate_sources: Path, build_dir: Path,
                      architecture: str) -> tuple:
     tools = toolchain()
     readable = (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
-                Path(tools["sdk"]), Path(tools["resource"]))
+                Path(tools["sdk"]), Path(tools["resource"]),
+                Path(tools["clang"]).resolve().parent.parent)
     executable = build_dir / "function-host"
     recipe = build([tools["clangxx"], "-arch", architecture, "-isysroot", tools["sdk"],
                     "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
