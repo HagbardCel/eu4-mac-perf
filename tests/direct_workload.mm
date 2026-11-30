@@ -104,13 +104,10 @@ int main(int argc, char **argv) {
         }
 
         uint8_t uniform_storage[20] = {0};
-        Eu4Uniform bad_uniform;
-        memset(&bad_uniform, 0, sizeof(bad_uniform));
-        snprintf(bad_uniform.name, sizeof(bad_uniform.name), "COLOR");
-        bad_uniform.components = 5;
-        bad_uniform.elements = 1;
-        bad_uniform.data.data = uniform_storage;
-        bad_uniform.data.size = sizeof(uniform_storage);
+        Eu4Uniform bad_uniform = {.name = "COLOR", .components = 5,
+                                  .elements = 1,
+                                  .data = {uniform_storage,
+                                           sizeof(uniform_storage)}};
         Eu4Texture bad_texture = {};
         bad_texture.target = 0x0DE0u; /* GL_TEXTURE_1D */
 
@@ -155,6 +152,15 @@ int main(int argc, char **argv) {
                 trial.draw.base_vertex = 1);
 #undef CONTROL
         if (failures != 0) return 4;
+
+        /* A producer-owned workload has no loader owner: release must be a
+           no-op, and the descriptor and borrowed storage stay usable. */
+        eu4_workload_release(&workload);
+        if (workload.attributes != attributes || workload.attribute_count != 1 ||
+            eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK) {
+            fprintf(stderr, "release damaged a producer-owned workload\n");
+            return 4;
+        }
 
         Eu4GlIdentity identity = {};
         Eu4Status status = eu4_replay_gl(&workload, output.UTF8String, &identity,

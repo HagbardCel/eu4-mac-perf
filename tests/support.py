@@ -1,5 +1,8 @@
-"""Shared helpers for the maintained tests: scratch directories, fixture copies,
-workload mutation and native execution. Evidence is never written to.
+"""Shared helpers for the maintained behavioural tests.
+
+Scratch directories are owned by the test, evidence is never written to, and
+native hosts are resolved through the canonical replay implementation so
+EU4_GL_HOST / EU4_METAL_HOST are respected.
 """
 
 from __future__ import annotations
@@ -10,17 +13,11 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from tools.replay import HOSTS, replay
+from tools.replay import executable
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-DIRECT_EXECUTABLE = REPO_ROOT / ".build/arm64/eu4-direct-workload"
-
-
-def evidence_root() -> Path:
-    from tools.evidence import root
-
-    return root()
+DIRECT = REPO_ROOT / ".build/arm64/eu4-direct-workload"
 
 
 def scratch(test, prefix: str = "eu4-test-") -> Path:
@@ -29,42 +26,28 @@ def scratch(test, prefix: str = "eu4-test-") -> Path:
     return directory
 
 
-def require_workload(test, name: str) -> Path:
-    path = evidence_root() / "workloads" / name / "input"
-    if not path.is_dir():
-        test.skipTest(f"evidence workload {name!r} is not available under {evidence_root()}")
+def host(test, backend: str) -> Path:
+    path = executable(backend)
+    if not path.is_file():
+        test.skipTest(f"{backend} host is not built: {path}")
     return path
 
 
-def require_tools(test, *, hosts: bool = False, direct: bool = False) -> None:
-    needed = ([path for path in HOSTS.values()] if hosts else []) + (
-        [DIRECT_EXECUTABLE] if direct else [])
-    missing = [str(path) for path in needed if not path.is_file()]
-    if missing:
-        test.skipTest(f"native tools are not built: {', '.join(missing)}")
-    return DIRECT_EXECUTABLE if direct else None
+def direct(test) -> Path:
+    if not DIRECT.is_file():
+        test.skipTest(f"direct-workload control is not built: {DIRECT}")
+    return DIRECT
 
 
-def run_replay(backend: str, input_dir: Path, out_dir: Path) -> dict:
-    """One fresh native execution; the report carries exit code and completion."""
-    return replay(backend, input_dir, out_dir)
+def copy(name: str, destination: Path) -> tuple[Path, dict]:
+    """Copy a fixture or evidence workload into a fresh owned directory."""
+    from tools.evidence import root
 
-
-def _copy(source: Path, destination: Path, prefix: str) -> tuple[Path, dict]:
-    target = Path(tempfile.mkdtemp(prefix=prefix, dir=destination)) / "input"
+    source = (FIXTURES / "tiny-gl" if name == "tiny-gl"
+              else root() / "workloads" / name / "input")
+    target = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=destination)) / "input"
     shutil.copytree(source, target)
     return target, json.loads((target / "workload.json").read_text())
-
-
-def copy_workload(name: str, destination: Path) -> tuple[Path, dict]:
-    """Copy one evidence workload input so mutations never touch the original."""
-    return _copy(evidence_root() / "workloads" / name / "input", destination,
-                 f"{name}-")
-
-
-def copy_fixture(destination: Path) -> tuple[Path, dict]:
-    """Copy the checked-in public fixture: 4x4 red quad, no private evidence."""
-    return _copy(FIXTURES / "tiny-gl", destination, "tiny-gl-")
 
 
 def write_workload(directory: Path, document: dict) -> None:
@@ -73,7 +56,6 @@ def write_workload(directory: Path, document: dict) -> None:
 
 
 def recompute_resource_hashes(directory: Path, document: dict) -> None:
-    """Re-declare every blob identity after a deliberate mutation."""
     for resource in document["resources"]:
         path = directory / resource["blob"]
         resource["bytes"] = path.stat().st_size

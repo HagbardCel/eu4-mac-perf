@@ -1,33 +1,25 @@
-"""Rendering behaviour: the direct-native control, texture sensitivity, Metal
-refusals, and the exact comparison contract.
-
-Retained reference comparisons themselves are established by mandatory
-independent qualification; these tests cover the interfaces around them.
+"""Rendering behaviour around the retained qualification reference comparisons:
+fixture execution, sampled-texture sensitivity, backend refusals, and the exact
+comparison contract.
 """
 
 from __future__ import annotations
 
 import subprocess
 import unittest
-from pathlib import Path
 
 from tests import support
-from tools import evidence
 from tools.compare import compare_pixels
+from tools.replay import replay
 
 
 class RenderingTests(unittest.TestCase):
-    def mutated(self, workload: str, mutate) -> Path:
-        directory, document = support.copy_workload(workload, support.scratch(self))
-        mutate(document)
-        support.write_workload(directory, document)
-        return directory
-
     def test_direct_native_workload_matches_serialized_execution(self):
-        direct = support.require_tools(self, hosts=True, direct=True)
+        support.host(self, "gl")
+        direct = support.direct(self)
         fixture = support.REPO_ROOT / "tests/fixtures/tiny-gl"
         serialized_dir = support.scratch(self)
-        serialized = support.run_replay("gl", fixture, serialized_dir)
+        serialized = replay("gl", fixture, serialized_dir)
         self.assertEqual(serialized["exit_code"], 0, serialized)
         self.assertEqual(serialized["execution"], "completed", serialized)
         direct_dir = support.scratch(self)
@@ -41,9 +33,13 @@ class RenderingTests(unittest.TestCase):
             self.assertEqual((directory / "result.bgra").read_bytes(), expected)
 
     def test_corrupted_sampled_texture_is_detected(self):
-        support.require_tools(self, hosts=True)
-        support.require_workload(self, "sprite")
-        directory, document = support.copy_workload("sprite", support.scratch(self))
+        support.host(self, "metal")
+        from validation import qualify
+
+        workload, _directory, reference, _seed, _identity = \
+            qualify.verified_case_inputs(qualify.CASES["sprite"])
+        width, height = workload["target"]["width"], workload["target"]["height"]
+        directory, document = support.copy("sprite", support.scratch(self))
         texture = document["textures"][0]["levels"][0]
         blob = directory / next(item["blob"] for item in document["resources"]
                                 if item["id"] == texture["data"])
@@ -54,21 +50,19 @@ class RenderingTests(unittest.TestCase):
         support.recompute_resource_hashes(directory, document)
         support.write_workload(directory, document)
         out = support.scratch(self)
-        report = support.run_replay("metal", directory, out)
+        report = replay("metal", directory, out)
         self.assertEqual(report["exit_code"], 0, report)
-        reference = evidence.reference("sprite", "post.bgra")
+        expected = qualify.CASES["sprite"]["reference"]
         statistics = compare_pixels(
-            reference["data"], (out / "result.bgra").read_bytes(),
-            width=reference["width"], height=reference["height"],
-            reference_layout=reference["layout"],
-            reference_origin=reference["origin"],
-            actual_layout="BGRA8", actual_origin="top_left")
+            reference, (out / "result.bgra").read_bytes(), width=width,
+            height=height, reference_layout=expected["layout"],
+            reference_origin=expected["origin"], actual_layout="BGRA8",
+            actual_origin="top_left")
         self.assertFalse(statistics["exact"], statistics)
         self.assertGreater(statistics["mismatched_pixels"], 1000)
 
     def test_metal_refuses_unsupported_state(self):
-        support.require_tools(self, hosts=True)
-        support.require_workload(self, "sprite")
+        support.host(self, "metal")
         cases = {
             "depth testing": (lambda d: d["state"]["depth"].__setitem__("test", True), "depth"),
             "scissor beyond the target": (lambda d: d["state"].__setitem__("scissor", {"enabled": True, "box": [0, 0, 2000, 100]}), "scissor"),
@@ -77,9 +71,13 @@ class RenderingTests(unittest.TestCase):
         }
         for name, (mutate, fragment) in cases.items():
             with self.subTest(case=name):
-                report = support.run_replay(
-                    "metal", self.mutated("sprite", mutate), support.scratch(self))
+                directory, document = support.copy(
+                    "sprite", support.scratch(self))
+                mutate(document)
+                support.write_workload(directory, document)
+                report = replay("metal", directory, support.scratch(self))
                 self.assertEqual(report["exit_code"], 3, report)
+                self.assertEqual(report["execution"], "unsupported", report)
                 self.assertIn(fragment, report.get("reason", "").lower())
 
     def test_comparator_is_exact_and_preserves_alpha(self):
@@ -87,7 +85,7 @@ class RenderingTests(unittest.TestCase):
                       90, 100, 110, 120, 130, 140, 150, 160])
         bgra = bytes([110, 100, 90, 120, 150, 140, 130, 160,
                       30, 20, 10, 40, 70, 60, 50, 80])
-        # The two sequences describe the same 2x2 image with opposite row origins.
+
         def compare(actual: bytes) -> dict:
             return compare_pixels(
                 rgba, actual, width=2, height=2, reference_layout="RGBA8",

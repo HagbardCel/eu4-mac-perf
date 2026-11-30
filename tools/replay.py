@@ -22,17 +22,16 @@ HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
 
 def executable(backend: str) -> Path:
     configured = os.environ.get(f"EU4_{backend.upper()}_HOST")
-    path = Path(configured) if configured else HOSTS[backend]
-    if not path.is_file():
-        raise SystemExit(f"host executable not found: {path}")
-    return path
+    return Path(configured) if configured else HOSTS[backend]
 
 
 def replay(backend: str, input_dir: Path, out_dir: Path,
            binary: Path | None = None) -> dict:
     """Run one fresh execution and return its report with the process status."""
-    binary = binary or executable(backend)
     out_dir = admit_output(out_dir)
+    binary = binary or executable(backend)
+    if not binary.is_file():
+        raise EvidenceError(f"host executable not found: {binary}")
     out_dir.mkdir(parents=True, exist_ok=True)
     command = [str(binary), "--input", str(input_dir), "--out", str(out_dir)]
     if backend == "gl":

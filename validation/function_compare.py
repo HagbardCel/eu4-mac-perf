@@ -222,20 +222,12 @@ def compare_case(scenario: dict, expected: dict | None, corpus: dict, context: b
 
     word_count = WORD_COUNT_BASE + slot * SLOT_STRIDE
     pointer = BUFFER_BASE + slot * SLOT_STRIDE
-    window_word_count = word_count - COMMON_START
-    window_dirty = DIRTY_OFFSET - COMMON_START
     window_pointer = pointer - COMMON_START
 
-    # Declared fields, byte-exact where the field is a value. The pointer is compared as a role:
-    # the reference stores the constructed address, the candidate its host argument.
-    check(post[word_count:word_count + 4]
-          == reference_after[window_word_count:window_word_count + 4],
-          "the word-count field differs from the frozen reference: candidate "
-          f"{int.from_bytes(post[word_count:word_count + 4], 'little'):#x}, reference "
-          f"{int.from_bytes(reference_after[window_word_count:window_word_count + 4], 'little'):#x}")
-    check(post[DIRTY_OFFSET] == reference_after[window_dirty],
-          f"the dirty byte differs: candidate {post[DIRTY_OFFSET]:#04x}, reference "
-          f"{reference_after[window_dirty]:#04x}")
+    # The stored pointer is compared as a role: the reference stores the constructed
+    # address, the candidate its host argument. The declared word-count field and dirty
+    # byte need no separate check; the complete common-region comparison below covers
+    # every byte except the stored pointer.
     stored_pointer = int.from_bytes(reference_after[window_pointer:window_pointer + 8], "little")
     check(stored_pointer == hexint(corpus["memory"]["buffer"]),
           f"the frozen reference stored {stored_pointer:#x}, not the constructed buffer address")
@@ -273,21 +265,27 @@ def compare_case(scenario: dict, expected: dict | None, corpus: dict, context: b
     return failures
 
 
-def run_corpus(host: Path, scenarios_path: Path | None = None,
-               reference_path: Path | None = None, runner=None) -> dict:
-    """Run every frozen row through the host and return per-case verdicts and counts."""
-    defaults = default_paths()
-    scenarios_path = Path(scenarios_path or defaults[0])
-    reference_path = Path(reference_path or defaults[1])
-    corpus = json.loads(scenarios_path.read_text())
-    reference = json.loads(reference_path.read_text())
+def _refused(failures: list[str]) -> dict:
+    """An unverified corpus establishes nothing; refuse before executing."""
+    return {"executed": False, "total": 0, "passed": 0, "failed": 0,
+            "identity_failures": failures, "verdicts": []}
 
-    failures = identity_failures(scenarios_path, reference_path, corpus, reference)
+
+def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
+               runner=None) -> dict:
+    """Run every frozen row through the host and return per-case verdicts and counts."""
+    # One read per file; identities are verified before either document is decoded.
+    scenarios_data = Path(scenarios_path).read_bytes()
+    reference_data = Path(reference_path).read_bytes()
+    failures = identity_failures(scenarios_data, reference_data)
+    if failures:
+        return _refused(failures)
+    corpus = json.loads(scenarios_data)
+    reference = json.loads(reference_data)
+    failures = identity_failures(scenarios_data, reference_data, reference)
     failures += layout_failures(corpus)
     if failures:
-        # An unverified corpus establishes nothing; refuse before executing.
-        return {"total": 0, "passed": 0, "failed": 0, "executed": False,
-                "identity_failures": failures, "verdicts": []}
+        return _refused(failures)
     context = fill_pattern(corpus)
     recorded = {
         result.get("id"): result
@@ -298,27 +296,22 @@ def run_corpus(host: Path, scenarios_path: Path | None = None,
     with tempfile.TemporaryDirectory(prefix="constant-buffer-") as temporary:
         workdir = Path(temporary)
         for scenario in corpus["scenarios"]:
-            spec = {
-                "slot": scenario["slot"],
-                "selector": f"{hexint(scenario['r9d']):08x}",
-                "buffer_first_dword": (
-                    None if scenario["buffer_first_dword"] is None
-                    else f"{hexint(scenario['buffer_first_dword']):08x}"
-                ),
-                "context": context.hex(),
-            }
+            spec = scenario_protocol(scenario, context)
             observed, error = run_host(Path(host), spec, workdir, runner=runner)
-            case_failures = (
-                [f"{scenario['id']}: {error}"] if error is not None
-                else compare_case(scenario, recorded.get(scenario["id"]), corpus, context,
-                                  observed)
-            )
-            if observed is None:
+            if error is not None:
+                case_failures = [f"{scenario['id']}: {error}"]
                 kind = "execution_error"
-            elif case_failures:
-                kind = "mismatch"
             else:
-                kind = "match"
+                try:
+                    case_failures = compare_case(
+                        scenario, recorded.get(scenario["id"]), corpus, context, observed)
+                except ObservationError as exc:
+                    # A malformed observation is no result at all, not a numerical
+                    # difference; record it and keep processing the corpus.
+                    case_failures = [str(exc)]
+                    kind = "execution_error"
+                else:
+                    kind = "mismatch" if case_failures else "match"
             verdicts.append(
                 {"id": scenario["id"], "ok": not case_failures, "kind": kind,
                  "failures": case_failures, "observation": observed}

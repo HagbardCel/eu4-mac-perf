@@ -1,21 +1,11 @@
 """Independent qualification of one immutable candidate commit.
 
-Independent qualification runs from an approved, clean validator checkout that
-is *not* the candidate checkout. The candidate supplies only the scientific
-implementation listed in ALLOWLIST; mandatory case selection, evidence
-identities, the workload loader, the native adapters, the observers, the
-comparison and the verdict are owned by this revision.
-
-Nothing here executes a candidate-provided build recipe, module or case
-definition. Candidate sources are materialised from Git, compiled inside the
-worker fence, and executed inside the same fence with only the declared input
-visible.
-
-Scope of the separation: the trusted observer and the candidate backend share
-an address space, so this is practical independence, not tamper-proof
-isolation against arbitrary malicious code. Development self-tests
-(`self_test=True`) skip the distinct-checkout requirement and never produce an
-aggregate pass.
+Runs from an approved, clean validator checkout that is not the candidate
+checkout. This revision owns case selection, evidence identities, the workload
+loader, adapters, observer, comparison, compiler invocation and verdict; the
+candidate supplies only ALLOWLIST. Trusted and candidate code share an address
+space, so this is practical independence, not adversarial isolation. A
+self-test never produces an aggregate pass.
 """
 
 from __future__ import annotations

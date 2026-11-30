@@ -3,20 +3,11 @@
 
 /* Typed rendering inputs shared by the OpenGL and Metal backends.
  *
- * There are three layers, and only these are authoritative:
- *
- *   1. a serialized workload (workload.json + blobs) - interchange only;
- *   2. this typed state, built by the loader or directly by a live adapter;
- *   3. backend-owned GPU resources, created by <backend>_prepare.
- *
- * A live adapter builds this state from verified engine state and hands the
- * backend its own resources. It never writes workload files, and the backend
- * never reads them.
- *
- * Coverage: one draw operation against one colour attachment, with the
- * vertex attributes, index data, program sources, uniform values, captured
- * constant block, textures and samplers that operation consumes. Anything not
- * representable here is unsupported rather than invented.
+ * The three layers (serialized workload, this typed state, backend-owned
+ * resources) and the rule that only this state is authoritative are described
+ * in docs/architecture.md. Coverage: one draw operation against one colour
+ * attachment, with the attributes, program, uniforms, constant block, textures
+ * and samplers it consumes; anything not representable is unsupported.
  */
 
 #ifdef __cplusplus

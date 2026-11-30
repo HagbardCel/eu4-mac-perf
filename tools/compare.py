@@ -56,16 +56,6 @@ def compare_pixels(reference: bytes, actual: bytes, *, width: int, height: int,
     }
 
 
-def changed_pixels(before: bytes, after: bytes, *, width: int, height: int,
-                   layout: str, origin: str) -> int:
-    """Count pixels whose canonical values differ between two observed images."""
-    first = canonical_pixels(before, width=width, height=height, layout=layout,
-                             origin=origin)
-    second = canonical_pixels(after, width=width, height=height, layout=layout,
-                              origin=origin)
-    return int(np.count_nonzero(np.any(first != second, axis=2)))
-
-
 def compare_files(reference: Path, actual: Path, *, width: int, height: int,
                   reference_layout: str, reference_origin: str,
                   actual_layout: str, actual_origin: str) -> dict:
