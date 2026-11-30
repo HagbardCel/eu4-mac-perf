@@ -50,32 +50,36 @@ The budget is a design constraint, not a quota. Never compress formatting, drop 
 | Evidence and CLI | 450 | 219 | −231 |
 | Migration utilities | 300 | 0 | −300 |
 | Build and configuration | 120 | 59 | −61 |
-| Tests | 850 | 839 | −11 |
-| **Total** | **6 450** | **6 187** | **−263** |
+| Tests | 800 | 824 | **+24** |
+| **Total** | **6 450** | **6 172** | **−278** |
 
 The total is inside the approved allocation and inside the final upper target of
-6 200, 37 lines above the preferred 6 000–6 150 band. Test source is 839 lines:
-39 above the preferred upper target of 800 and 89 above the preferred
-680–750 band. The excess is concentrated in the regression controls this change
-was required to keep — a direct-native control host, the qualification admission,
-provenance, confinement, trusted-interface and output guards — and was not
-resolved by removing scientific checks.
+6 200, 22 lines above the preferred 6 000–6 150 band. Test source is 824 lines:
+24 above the stated upper target of 800 and 74 above the preferred 680–750 band.
+The excess is the regression controls this change was required to keep — the
+direct-native control host, and the qualification admission, provenance,
+confinement, trusted-interface and output guards. Reaching 800 would mean
+deleting one of those mandated controls, so the deviation is reported rather
+than resolved by removing coverage.
 
-Change `e5277aa5..b5c875e3`: 13 files, +489 / −685 lines. Test source fell from
-1 048 to 839 (−209); evidence tooling fell 6; workload growth (+7) is the
+Change `e5277aa5..4914c622`: 14 files, +542 / −710 lines. Test source fell from
+1 048 to 824 (−224); evidence tooling fell 6; workload growth (+7) is the
 authoritative validator and ownership corrections; qualification grew 8 for the
-readback-vs-observer comparison and the pure verdict helper.
+readback-vs-observer comparison and the pure verdict helper. A further
+`b5c875e3..4914c622` pass trimmed tests from 839 to 824 (−15) by inlining
+single-use helpers, sharing the workload-copy setup, and removing state the GL
+backend never applies for the direct fixture.
 
 ### Test source by file
 
 | File | Lines | Purpose |
 | --- | --- | --- |
 | `tests/test_qualification.py` | 253 | one end-to-end independent run plus verdict, admission, provenance, confinement, trusted-interface and output controls |
-| `tests/direct_workload.mm` | 172 | direct native construction, ten validation-only refusal controls, unchanged rendering |
-| `tests/test_rendering.py` | 113 | direct-vs-serialized fixture equality, texture sensitivity, Metal refusals, comparator contract |
-| `tests/test_function.py` | 113 | one genuine observation per arithmetic path, field-alteration sensitivity, evidence admission, execution-error classification |
-| `tests/test_workload.py` | 98 | serialized malformed and unsupported input, path confinement, uniform declaration errors |
-| `tests/support.py` | 81 | scratch directories, fixture copies, mutation helpers, native execution |
+| `tests/direct_workload.mm` | 169 | direct native construction, ten validation-only refusal controls, unchanged rendering |
+| `tests/test_rendering.py` | 105 | direct-vs-serialized fixture equality, texture sensitivity, Metal refusals, comparator contract |
+| `tests/test_function.py` | 111 | one genuine observation per arithmetic path, field-alteration sensitivity, evidence admission, execution-error classification |
+| `tests/test_workload.py` | 97 | serialized malformed and unsupported input, path confinement, uniform declaration errors |
+| `tests/support.py` | 80 | scratch directories, fixture copies, mutation helpers, native execution |
 | `tests/fixtures/tiny-gl` shaders | 9 | authored GLSL for the public fixture |
 
 ### Deliberately removed recurring coverage
@@ -118,6 +122,6 @@ omitted authored shader sources and before the final correction:
 | After the first correction | 6 204 | still excluded shader sources |
 | Correction revision | 6 250 | counts shader sources; adds the direct-native control and the qualification requirements |
 | Correction revision | 6 387 | authoritative native validator, refusal controls, simplified qualification details |
-| Test consolidation | 6 187 | consolidated tests, readback agreement, defect corrections |
+| Test consolidation | 6 172 | consolidated tests, readback agreement, defect corrections |
 
-The 6 187 figure is the authoritative maintained-source count for this revision.
+The 6 172 figure is the authoritative maintained-source count for this revision.
