@@ -43,8 +43,7 @@ class RenderingTests(unittest.TestCase):
     def test_corrupted_sampled_texture_is_detected(self):
         support.require_tools(self, hosts=True)
         support.require_workload(self, "sprite")
-        workspace = support.scratch(self)
-        directory, document = support.copy_workload("sprite", workspace)
+        directory, document = support.copy_workload("sprite", support.scratch(self))
         texture = document["textures"][0]["levels"][0]
         blob = directory / next(item["blob"] for item in document["resources"]
                                 if item["id"] == texture["data"])
@@ -71,17 +70,10 @@ class RenderingTests(unittest.TestCase):
         support.require_tools(self, hosts=True)
         support.require_workload(self, "sprite")
         cases = {
-            "depth testing": (lambda document: document["state"]["depth"].__setitem__(
-                "test", True), "depth"),
-            "scissor beyond the target": (
-                lambda document: document["state"].__setitem__(
-                    "scissor", {"enabled": True, "box": [0, 0, 2000, 100]}),
-                "scissor"),
-            "sRGB target": (lambda document: document["target"].__setitem__(
-                "srgb", True), "srgb"),
-            "culling without the admitted assumption": (
-                lambda document: document["state"]["cull"].pop("effect_unobserved"),
-                "cull"),
+            "depth testing": (lambda d: d["state"]["depth"].__setitem__("test", True), "depth"),
+            "scissor beyond the target": (lambda d: d["state"].__setitem__("scissor", {"enabled": True, "box": [0, 0, 2000, 100]}), "scissor"),
+            "sRGB target": (lambda d: d["target"].__setitem__("srgb", True), "srgb"),
+            "culling without the assumption": (lambda d: d["state"]["cull"].pop("effect_unobserved"), "cull"),
         }
         for name, (mutate, fragment) in cases.items():
             with self.subTest(case=name):

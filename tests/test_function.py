@@ -31,52 +31,50 @@ class FunctionComparisonTests(unittest.TestCase):
             self.skipTest(f"function host is not built: {self.host}")
         self.corpus = json.loads(self.scenarios_path.read_text())
         self.context = function_compare.fill_pattern(self.corpus)
-        self.recorded = {row["id"]: row for row in
-                         json.loads(self.reference_path.read_text())
-                         ["canonical"]["results"]}
+        self.recorded = {row["id"]: row for row in json.loads(
+            self.reference_path.read_text())["canonical"]["results"]}
 
-    def observe(self, scenario: dict) -> dict:
+    def observe(self, scenario):
         dword = scenario["buffer_first_dword"]
         observed, error = function_compare.run_host(self.host, {
             "slot": scenario["slot"],
             "selector": f"{function_compare.hexint(scenario['r9d']):08x}",
-            "buffer_first_dword": None if dword is None
-            else f"{function_compare.hexint(dword):08x}",
+            "buffer_first_dword": None if dword is None else
+            f"{function_compare.hexint(dword):08x}",
             "context": self.context.hex()}, support.scratch(self))
         self.assertIsNone(error)
         return observed
 
     def test_observation_sensitivity_for_both_arithmetic_paths(self):
+        def flip(entry, offset):
+            post = bytearray.fromhex(entry["post"])
+            post[offset] ^= 0x01
+            entry["post"] = post.hex()
+
         for label in ("length_from_buffer", "explicit_length"):
             with self.subTest(path=label):
-                scenario = next(
-                    item for item in self.corpus["scenarios"]
-                    if function_compare.path_label(
-                        function_compare.hexint(item["r9d"])) == label)
-                expected = self.recorded[scenario["id"]]
-                observed = self.observe(scenario)
-                compare = lambda entry: function_compare.compare_case(  # noqa: E731
-                    scenario, expected, self.corpus, self.context, entry)
-                self.assertEqual(compare(observed), [])
+                scenario = next(item for item in self.corpus["scenarios"]
+                                if function_compare.path_label(
+                                    function_compare.hexint(item["r9d"])) == label)
                 slot = int(scenario["slot"])
+                observed = self.observe(scenario)
+                expected = self.recorded[scenario["id"]]
 
-                def word_count(entry):
-                    post = bytearray.fromhex(entry["post"])
-                    post[function_compare.WORD_COUNT_BASE
-                         + slot * function_compare.SLOT_STRIDE] ^= 0x01
-                    entry["post"] = post.hex()
+                def compare(entry):
+                    return function_compare.compare_case(
+                        scenario, expected, self.corpus, self.context, entry)
 
-                def undeclared_byte(entry):
-                    post = bytearray.fromhex(entry["post"])
-                    post[function_compare.COMMON_START + 1] ^= 0x01
-                    entry["post"] = post.hex()
-
-                def stored_role(entry):
-                    entry["stored_buffer"] = "handle"
-
-                for name, mutate in (("word count", word_count),
-                                     ("stored buffer role", stored_role),
-                                     ("undeclared byte", undeclared_byte)):
+                self.assertEqual(compare(observed), [])
+                mutators = {
+                    "word count": lambda e: flip(
+                        e, function_compare.WORD_COUNT_BASE
+                        + slot * function_compare.SLOT_STRIDE),
+                    "stored buffer role": lambda e: e.__setitem__(
+                        "stored_buffer", "handle"),
+                    "undeclared byte": lambda e: flip(e,
+                                                      function_compare.COMMON_START + 1),
+                }
+                for name, mutate in mutators.items():
                     altered = json.loads(json.dumps(observed))
                     mutate(altered)
                     self.assertTrue(compare(altered), name)

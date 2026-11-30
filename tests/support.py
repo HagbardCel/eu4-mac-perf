@@ -1,6 +1,5 @@
-"""Shared helpers for the maintained behavioural tests: scratch directories,
-fixture copies, workload mutation and native execution with a fresh output
-directory. Evidence is never written to.
+"""Shared helpers for the maintained tests: scratch directories, fixture copies,
+workload mutation and native execution. Evidence is never written to.
 """
 
 from __future__ import annotations

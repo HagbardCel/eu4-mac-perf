@@ -118,8 +118,8 @@ class QualificationTests(unittest.TestCase):
                 ("wrong approved validator revision",
                  {"validator_commit": "0" * 40}, "not the approved")):
             with self.subTest(case=name):
-                report = qualify.qualify(self.candidate_worktree(), head(),
-                                         self.output(), "synthetic-gl", **kwargs)
+                report = qualify.qualify(candidate, head(), self.output(),
+                                         "synthetic-gl", **kwargs)
                 self.assertEqual(report["verdict"], "fail")
                 self.assertIn(reason, " ".join(report["cases"][0]["problems"]))
         dirty_validator = self.candidate_worktree()

@@ -83,8 +83,6 @@ int main(int argc, char **argv) {
         workload.attribute_count = 1;
         workload.state.color_mask[0] = workload.state.color_mask[1] = 1;
         workload.state.color_mask[2] = workload.state.color_mask[3] = 1;
-        workload.state.blend_eq_rgb = 0x8006u;
-        workload.state.blend_eq_alpha = 0x8006u;
         workload.state.depth_func = 0x0203u;
         workload.state.stencil_func = 0x0207u;
         workload.state.stencil_fail = 0x1E00u;
@@ -92,7 +90,6 @@ int main(int argc, char **argv) {
         workload.state.stencil_zpass = 0x1E00u;
         workload.state.polygon_mode_front = 0x1B02u;
         workload.state.polygon_mode_back = 0x1B02u;
-        workload.state.depth_range[1] = 1.0f;
         workload.state.viewport[2] = workload.state.viewport[3] = 4;
         workload.state.multisample = true;
         workload.state.gl_captured = true;

@@ -1,7 +1,6 @@
 """The serialized workload contract rejects malformed and unsupported input.
 
-Every case mutates a copy of the checked-in public fixture and asks the real
-loader.
+Every case mutates a copy of the checked-in public fixture and asks the loader.
 """
 
 from __future__ import annotations
