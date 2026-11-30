@@ -26,8 +26,9 @@ RESOURCE_FENCES = [
 ]
 
 
-def profile(readable: tuple[Path, ...], writable: Path, *, program: Path,
-            graphics: str, translated: bool, tools: bool = False) -> str:
+def profile(readable: tuple[Path, ...], writable: Path, *,
+            executables: tuple[Path, ...], graphics: str, translated: bool,
+            tools: bool = False) -> str:
     entries = [
         "(version 3)",
         "(deny default)",
@@ -37,7 +38,8 @@ def profile(readable: tuple[Path, ...], writable: Path, *, program: Path,
         *RESOURCE_FENCES,
         *(f"(allow process-exec* file-read* file-map-executable "
           f"(literal {json.dumps(path)}))"
-          for path in dict.fromkeys((str(program), str(Path(program).resolve())))),
+          for executable in executables
+          for path in dict.fromkeys((str(executable), str(Path(executable).resolve())))),
         f"(allow file-write* (subpath {json.dumps(str(writable))}))",
     ]
     for path in readable:
@@ -83,10 +85,12 @@ def profile(readable: tuple[Path, ...], writable: Path, *, program: Path,
 
 
 def run(command, *, writable: Path, readable=(), graphics: str | None = None,
-        translated: bool = False, timeout: float = 120) -> subprocess.CompletedProcess:
+        translated: bool = False, tools: bool = False, timeout: float = 120,
+        executable: Path | None = None) -> subprocess.CompletedProcess:
     """Supervise one confined execution and always clean up its process group."""
     command = [str(argument) for argument in command]
-    if not Path(command[0]).is_absolute():
+    program = Path(command[0])
+    if not program.is_absolute():
         raise ValueError("worker executable must be absolute")
     writable = writable.resolve(strict=True)
     readable = tuple(Path(path).resolve(strict=True) for path in readable)
@@ -97,8 +101,10 @@ def run(command, *, writable: Path, readable=(), graphics: str | None = None,
         "TMPDIR": str(writable) + "/",
         "EU4_QUALIFICATION_WORKER": "1",
     }
-    policy = profile(readable, writable, program=Path(command[0]),
-                     graphics=graphics or "none", translated=translated)
+    executables = (program,) if executable is None else (program, executable)
+    policy = profile(readable, writable, executables=executables,
+                     graphics=graphics or "none", translated=translated,
+                     tools=tools)
     with subprocess.Popen(
             ["/usr/bin/sandbox-exec", "-p", policy, *command],
             cwd=writable, env=environment, stdin=subprocess.DEVNULL,
@@ -116,3 +122,15 @@ def run(command, *, writable: Path, readable=(), graphics: str | None = None,
             except ProcessLookupError:
                 pass
         return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+
+
+def compile(command, *, readable=(), writable: Path, timeout: float = 240,
+            linker: Path | None = None) -> subprocess.CompletedProcess:
+    """Run one trusted compiler invocation inside the same fence.
+
+    A candidate source file can include or assemble external content, so the
+    compiler runs with the candidate sources, the SDK, the toolchain resources
+    and the build directory as its only visible inputs.
+    """
+    return run(command, writable=writable, readable=readable, tools=True,
+               timeout=timeout, executable=linker)

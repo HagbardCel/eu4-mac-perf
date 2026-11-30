@@ -110,7 +110,8 @@ def identity_failures(scenarios_path: Path, reference_path: Path, corpus: dict,
     return failures
 
 
-def run_host(host: Path, spec: dict, workdir: Path) -> tuple[dict | None, str | None]:
+def run_host(host: Path, spec: dict, workdir: Path,
+             runner=None) -> tuple[dict | None, str | None]:
     """Execute one declared input and return the host's observation."""
     spec_path = workdir / "scenario.json"
     result_path = workdir / "result.json"
@@ -255,7 +256,7 @@ def compare_case(scenario: dict, expected: dict | None, corpus: dict, context: b
 
 
 def run_corpus(host: Path, scenarios_path: Path | None = None,
-               reference_path: Path | None = None) -> dict:
+               reference_path: Path | None = None, runner=None) -> dict:
     """Run every frozen row through the host and return per-case verdicts and counts."""
     defaults = default_paths()
     scenarios_path = Path(scenarios_path or defaults[0])
@@ -265,6 +266,10 @@ def run_corpus(host: Path, scenarios_path: Path | None = None,
 
     failures = identity_failures(scenarios_path, reference_path, corpus, reference)
     failures += layout_failures(corpus)
+    if failures:
+        # An unverified corpus establishes nothing; refuse before executing.
+        return {"total": 0, "passed": 0, "failed": 0, "executed": False,
+                "identity_failures": failures, "verdicts": []}
     context = fill_pattern(corpus)
     recorded = {
         result.get("id"): result
@@ -285,7 +290,7 @@ def run_corpus(host: Path, scenarios_path: Path | None = None,
                 ),
                 "context": context.hex(),
             }
-            observed, error = run_host(Path(host), spec, workdir)
+            observed, error = run_host(Path(host), spec, workdir, runner=runner)
             case_failures = (
                 [f"{scenario['id']}: {error}"] if error is not None
                 else compare_case(scenario, recorded.get(scenario["id"]), corpus, context,
@@ -300,6 +305,7 @@ def run_corpus(host: Path, scenarios_path: Path | None = None,
         "total": len(verdicts),
         "passed": passed,
         "failed": len(verdicts) - passed,
+        "executed": True,
         "identity_failures": failures,
         "verdicts": verdicts,
     }

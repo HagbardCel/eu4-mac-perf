@@ -178,6 +178,13 @@ static Eu4Status load_resource(Eu4Loader *loader, NSDictionary *record,
     if ([attributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
         return fail(reason, size, @"resource %@ is a symlink", identity);
     }
+    NSString *resolved_directory = loader->directory.stringByResolvingSymlinksInPath;
+    NSString *resolved_path = path.stringByResolvingSymlinksInPath;
+    if ([resolved_path isEqualToString:resolved_directory] ||
+        [resolved_path hasPrefix:[resolved_directory stringByAppendingString:@"/"]] == NO) {
+        return fail(reason, size, @"resource %@ resolves outside the input directory",
+                    identity);
+    }
     NSData *data = [NSData dataWithContentsOfFile:path];
     if (data == nil) {
         return fail(reason, size, @"resource %@ is unreadable: %@", identity, blob);
@@ -224,6 +231,21 @@ static Eu4Status load_target(Eu4Loader *loader, NSDictionary *object,
     if (target->internal_format != 0x8058u) {
         return unsupported(reason, size, @"target internal format 0x%x is not supported",
                            target->internal_format);
+    }
+    /* Attachments are only representable together with the pre-draw contents
+       that were actually observed. Asking for one without its seed would mean
+       inventing it. */
+    if (target->depth_bits > 0 &&
+        field_float(object, @"initial_depth", &target->initial_depth) == false) {
+        return fail(reason, size, @"target has a depth attachment but no captured depth seed");
+    }
+    if (target->stencil_bits > 0) {
+        uint32_t stencil = 0;
+        if (field_u32(object, @"initial_stencil", &stencil) == false || stencil > 255u) {
+            return fail(reason, size,
+                        @"target has a stencil attachment but no captured stencil seed");
+        }
+        target->initial_stencil = (uint8_t)stencil;
     }
     NSDictionary *seed = object[@"initial_color"];
     if (![seed isKindOfClass:NSDictionary.class]) {
@@ -337,11 +359,6 @@ static Eu4Status load_attributes(Eu4Loader *loader, NSArray *records,
             return fail(reason, size, @"attribute %lu references an undeclared buffer",
                         (unsigned long)i);
         }
-        if (item->offset < 0 || (size_t)item->offset > item->buffer.size) {
-            free(items);
-            return fail(reason, size, @"attribute %lu offset is outside its buffer",
-                        (unsigned long)i);
-        }
         if (item->integer) {
             free(items);
             return unsupported(reason, size, @"attribute %lu is an integer attribute",
@@ -391,11 +408,6 @@ static Eu4Status load_uniforms(Eu4Loader *loader, NSArray *records,
             return fail(reason, size, @"uniform %s references an undeclared buffer",
                         item->name);
         }
-        if (item->data.size != (size_t)item->components * item->elements * 4u) {
-            free(items);
-            return fail(reason, size, @"uniform %s payload size is inconsistent",
-                        item->name);
-        }
     }
     *out = items;
     *count = records.count;
@@ -442,21 +454,10 @@ static Eu4Status load_levels(Eu4Loader *loader, NSArray *records,
                         (unsigned long)i);
         }
         if (item->compressed) {
-            if (item->data.size == 0) {
-                free(items);
-                return fail(reason, size, @"texture level %lu is empty", (unsigned long)i);
-            }
-        } else {
-            if (item->row_stride != item->width * 4u) {
-                free(items);
-                return fail(reason, size, @"texture level %lu row stride disagrees with its width",
-                            (unsigned long)i);
-            }
-            if (item->data.size < (size_t)item->row_stride * item->height) {
-                free(items);
-                return fail(reason, size, @"texture level %lu payload is too small",
-                            (unsigned long)i);
-            }
+            free(items);
+            return unsupported(reason, size,
+                               @"compressed texture level %lu is not reconstructed",
+                               (unsigned long)i);
         }
     }
     *out = items;
@@ -605,6 +606,10 @@ static Eu4Status load_state(NSDictionary *object, Eu4State *state,
     if (field_bool(cull, @"enabled", &state->cull) == false) {
         return fail(reason, size, @"cull state is incomplete");
     }
+    if (cull[@"effect_unobserved"] != nil &&
+        field_bool(cull, @"effect_unobserved", &state->cull_effect_unobserved) == false) {
+        return fail(reason, size, @"cull effect_unobserved is not a boolean");
+    }
     if (field_bool(scissor, @"enabled", &state->scissor) == false ||
         field_i32_array(scissor, @"box", state->scissor_box, 4) == false) {
         return fail(reason, size, @"scissor state is incomplete");
@@ -670,11 +675,13 @@ static Eu4Status load_state(NSDictionary *object, Eu4State *state,
     return EU4_OK;
 }
 
-static Eu4Status load_draw(Eu4Loader *loader, NSDictionary *object, Eu4Draw *draw,
+static Eu4Status load_draw(Eu4Loader *loader, id object, Eu4Draw *draw,
                            char *reason, size_t size) {
     uint32_t mode = 0;
-    if (object == nil ||
-        field_u32(object, @"mode", &mode) == false ||
+    if (![object isKindOfClass:NSDictionary.class]) {
+        return fail(reason, size, @"workload has no draw description");
+    }
+    if (field_u32(object, @"mode", &mode) == false ||
         field_i32(object, @"first", &draw->first) == false ||
         field_u32(object, @"count", &draw->count) == false ||
         field_bool(object, @"indexed", &draw->indexed) == false ||
@@ -692,41 +699,131 @@ static Eu4Status load_draw(Eu4Loader *loader, NSDictionary *object, Eu4Draw *dra
     if (draw->first < 0 || draw->base_vertex != 0) {
         return unsupported(reason, size, @"rebased vertex ranges are not supported");
     }
+    /* Neither operation is implemented, and neither accessed vertex range is
+       validated, so admitting one would mean drawing something else. */
     if (draw->indexed) {
-        if (field_u32(object, @"index_type", &draw->index_type) == false ||
-            resource_bytes(loader, object, @"indices", &draw->indices) == false) {
-            return fail(reason, size, @"indexed draw has no index data or type");
-        }
-        uint32_t width = gl_type_width(draw->index_type);
-        if (width == 0) {
-            return unsupported(reason, size, @"index type 0x%x is not supported",
-                               draw->index_type);
-        }
-        if (draw->indices.size < (size_t)draw->count * width) {
-            return fail(reason, size, @"index buffer is smaller than the draw count");
-        }
+        return unsupported(reason, size, @"indexed draws are not implemented");
     }
+    if (draw->instance_count != 1) {
+        return unsupported(reason, size, @"instanced draws are not implemented");
+    }
+    (void)loader;
     return EU4_OK;
 }
 
-static Eu4Status check_attribute_spans(const Eu4Workload *workload,
-                                       char *reason, size_t size) {
-    if (workload->draw.indexed) return EU4_OK;
-    uint32_t vertices = (uint32_t)workload->draw.first + workload->draw.count;
+/* Typed invariants that hold for any workload, however it was obtained. */
+Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
+                                size_t reason_size) {
+    if (workload == NULL) {
+        return fail(reason, reason_size, @"no workload was supplied");
+    }
+    const Eu4Target *target = &workload->target;
+    if (target->width == 0 || target->height == 0 || target->samples == 0) {
+        return fail(reason, reason_size, @"target has a zero extent or sample count");
+    }
+    if (target->initial_color.size != 0 &&
+        target->initial_color.size != (size_t)target->width * (size_t)target->height * 4u) {
+        return fail(reason, reason_size,
+                    @"target initial colour is not a %ux%u image",
+                    target->width, target->height);
+    }
+    if (workload->attribute_count == 0) {
+        return unsupported(reason, reason_size, @"the draw declares no vertex attributes");
+    }
+    if (workload->draw.count == 0 || workload->draw.instance_count != 1 ||
+        workload->draw.indexed) {
+        return unsupported(reason, reason_size,
+                           @"only one non-indexed instance is implemented");
+    }
+    if (workload->draw.first < 0) {
+        return fail(reason, reason_size, @"draw has a negative first vertex");
+    }
+    uint64_t vertices = (uint64_t)workload->draw.first + workload->draw.count;
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *item = &workload->attributes[i];
+        for (size_t j = 0; j < i; j++) {
+            if (workload->attributes[j].location == item->location) {
+                return fail(reason, reason_size,
+                            @"duplicate attribute location %u", item->location);
+            }
+        }
         if (item->enabled == false) continue;
         if (item->stride <= 0) {
-            return fail(reason, size, @"enabled attribute %zu has a non-positive stride", i);
+            return fail(reason, reason_size,
+                        @"enabled attribute %zu has a non-positive stride", i);
         }
-        size_t last = (size_t)(vertices - 1) * (size_t)item->stride +
-                      (size_t)item->offset +
-                      (size_t)item->components * gl_type_width(item->gl_type);
+        if (item->offset < 0) {
+            return fail(reason, reason_size,
+                        @"enabled attribute %zu has a negative offset", i);
+        }
+        uint64_t last = (vertices - 1) * (uint64_t)item->stride +
+                        (uint64_t)item->offset +
+                        (uint64_t)item->components * gl_type_width(item->gl_type);
         if (last > item->buffer.size) {
-            return fail(reason, size,
-                        @"attribute %zu span runs past its buffer (%zu > %zu)", i,
-                        last, item->buffer.size);
+            return fail(reason, reason_size,
+                        @"attribute %zu span runs past its buffer (%llu > %zu)", i,
+                        (unsigned long long)last, item->buffer.size);
         }
+    }
+    for (size_t i = 0; i < workload->uniform_count; i++) {
+        if (workload->uniforms[i].data.size !=
+            (size_t)workload->uniforms[i].components *
+                workload->uniforms[i].elements * 4u) {
+            return fail(reason, reason_size, @"uniform %s payload size is inconsistent",
+                        workload->uniforms[i].name);
+        }
+    }
+    for (size_t i = 0; i < workload->texture_count; i++) {
+        const Eu4Texture *texture = &workload->textures[i];
+        for (size_t j = 0; j < i; j++) {
+            if (workload->textures[j].unit == texture->unit) {
+                return fail(reason, reason_size,
+                            @"duplicate texture unit %u", texture->unit);
+            }
+        }
+        if (texture->level_count == 0) {
+            return fail(reason, reason_size, @"texture unit %u has no levels",
+                        texture->unit);
+        }
+        for (size_t j = 0; j < texture->level_count; j++) {
+            const Eu4TextureLevel *level = &texture->levels[j];
+            if (level->compressed) {
+                return unsupported(reason, reason_size,
+                                   @"compressed texture levels are not reconstructed");
+            }
+            if (level->internal_format != 0x8058u && level->internal_format != 0x8C43u) {
+                return unsupported(reason, reason_size,
+                                   @"texture internal format 0x%x is not reconstructed",
+                                   level->internal_format);
+            }
+            if ((uint64_t)level->width * 4u != level->row_stride) {
+                return fail(reason, reason_size,
+                            @"texture level row stride disagrees with its width");
+            }
+            if (level->data.size <
+                (size_t)level->row_stride * (size_t)level->height) {
+                return fail(reason, reason_size, @"texture level payload is too small");
+            }
+        }
+    }
+    for (size_t i = 0; i < workload->sampler_count; i++) {
+        bool tracked = false;
+        for (size_t j = 0; j < workload->texture_count; j++) {
+            if (workload->textures[j].unit == workload->samplers[i].unit) tracked = true;
+        }
+        if (tracked == false) {
+            return fail(reason, reason_size,
+                        @"sampler %s names an untracked texture unit",
+                        workload->samplers[i].name);
+        }
+    }
+    if (workload->state.viewport[2] <= 0 || workload->state.viewport[3] <= 0) {
+        return fail(reason, reason_size, @"viewport has an empty extent");
+    }
+    if (workload->state.scissor &&
+        (workload->state.scissor_box[0] < 0 || workload->state.scissor_box[1] < 0 ||
+         workload->state.scissor_box[2] < 0 || workload->state.scissor_box[3] < 0)) {
+        return fail(reason, reason_size, @"scissor box is negative");
     }
     return EU4_OK;
 }
@@ -820,12 +917,8 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
 
         status = load_draw(&loader, root[@"draw"], &workload->draw, reason, reason_size);
         if (status != EU4_OK) return status;
-        status = check_attribute_spans(workload, reason, reason_size);
+        status = eu4_workload_validate(workload, reason, reason_size);
         if (status != EU4_OK) return status;
-
-        if (workload->attribute_count == 0) {
-            return unsupported(reason, reason_size, @"the draw declares no vertex attributes");
-        }
     }
     return EU4_OK;
 }
@@ -854,4 +947,115 @@ const char *eu4_status_name(Eu4Status status) {
         case EU4_EXECUTION_ERROR: return "execution_error";
     }
     return "unknown";
+}
+
+Eu4Status eu4_workload_clone(const Eu4Workload *source, Eu4Workload *clone,
+                             char *reason, size_t reason_size) {
+    if (source == NULL || clone == NULL) {
+        return fail(reason, reason_size, @"no workload was supplied");
+    }
+    memset(clone, 0, sizeof(*clone));
+    size_t total = source->target.initial_color.size + source->program.vertex.size +
+                   source->program.fragment.size + source->program.constants.size;
+    for (size_t i = 0; i < source->attribute_count; i++) {
+        total += source->attributes[i].buffer.size;
+    }
+    for (size_t i = 0; i < source->uniform_count; i++) {
+        total += source->uniforms[i].data.size;
+    }
+    for (size_t i = 0; i < source->texture_count; i++) {
+        for (size_t j = 0; j < source->textures[i].level_count; j++) {
+            total += source->textures[i].levels[j].data.size;
+        }
+    }
+    NSMutableData *storage = [NSMutableData dataWithLength:total ? total : 1];
+    uint8_t *bytes = (uint8_t *)storage.mutableBytes;
+    Eu4Attribute *attributes = (Eu4Attribute *)calloc(
+        source->attribute_count ? source->attribute_count : 1, sizeof(Eu4Attribute));
+    Eu4Uniform *uniforms = (Eu4Uniform *)calloc(
+        source->uniform_count ? source->uniform_count : 1, sizeof(Eu4Uniform));
+    Eu4Texture *textures = (Eu4Texture *)calloc(
+        source->texture_count ? source->texture_count : 1, sizeof(Eu4Texture));
+    Eu4SamplerBinding *samplers = (Eu4SamplerBinding *)calloc(
+        source->sampler_count ? source->sampler_count : 1, sizeof(Eu4SamplerBinding));
+    if (bytes == NULL || attributes == NULL || uniforms == NULL || textures == NULL ||
+        samplers == NULL) {
+        free(attributes);
+        free(uniforms);
+        free(textures);
+        free(samplers);
+        return fail(reason, reason_size, @"out of memory");
+    }
+    uint8_t *cursor = bytes;
+    clone->target = source->target;
+    clone->program = source->program;
+    clone->state = source->state;
+    clone->draw = source->draw;
+    clone->attributes = attributes;
+    clone->attribute_count = source->attribute_count;
+    clone->uniforms = uniforms;
+    clone->uniform_count = source->uniform_count;
+    clone->textures = textures;
+    clone->texture_count = source->texture_count;
+    clone->samplers = samplers;
+    clone->sampler_count = source->sampler_count;
+#define EU4_CLONE_COPY(field)                                                \
+    do {                                                                     \
+        if (source->field.size > 0) {                                        \
+            memcpy(cursor, source->field.data, source->field.size);          \
+            clone->field.data = cursor;                                      \
+            clone->field.size = source->field.size;                          \
+            cursor += source->field.size;                                    \
+        } else {                                                             \
+            clone->field.data = NULL;                                        \
+            clone->field.size = 0;                                           \
+        }                                                                    \
+    } while (0)
+    EU4_CLONE_COPY(target.initial_color);
+    EU4_CLONE_COPY(program.vertex);
+    EU4_CLONE_COPY(program.fragment);
+    EU4_CLONE_COPY(program.constants);
+    for (size_t i = 0; i < source->attribute_count; i++) {
+        attributes[i] = source->attributes[i];
+        /* Attributes that read the same source buffer keep sharing one copy;
+           the interleaved-vertex invariant is expressed by that identity. */
+        bool shared = false;
+        for (size_t j = 0; j < i; j++) {
+            if (source->attributes[j].buffer.data == source->attributes[i].buffer.data &&
+                source->attributes[j].buffer.size == source->attributes[i].buffer.size) {
+                attributes[i].buffer = attributes[j].buffer;
+                shared = true;
+                break;
+            }
+        }
+        if (!shared) EU4_CLONE_COPY(attributes[i].buffer);
+    }
+    for (size_t i = 0; i < source->uniform_count; i++) {
+        uniforms[i] = source->uniforms[i];
+        EU4_CLONE_COPY(uniforms[i].data);
+    }
+    for (size_t i = 0; i < source->texture_count; i++) {
+        textures[i] = source->textures[i];
+        textures[i].levels = (Eu4TextureLevel *)calloc(
+            source->textures[i].level_count ? source->textures[i].level_count : 1,
+            sizeof(Eu4TextureLevel));
+        if (textures[i].levels == NULL) {
+            for (size_t j = 0; j < i; j++) free(textures[j].levels);
+            free(attributes);
+            free(uniforms);
+            free(textures);
+            free(samplers);
+            return fail(reason, reason_size, @"out of memory");
+        }
+        for (size_t j = 0; j < source->textures[i].level_count; j++) {
+            textures[i].levels[j] = source->textures[i].levels[j];
+            EU4_CLONE_COPY(textures[i].levels[j].data);
+        }
+    }
+    for (size_t i = 0; i < source->sampler_count; i++) {
+        samplers[i] = source->samplers[i];
+    }
+#undef EU4_CLONE_COPY
+    clone->owner = (void *)CFBridgingRetain(storage);
+    return eu4_workload_validate(clone, reason, reason_size);
 }

@@ -35,9 +35,9 @@ Eu4Status metal_draw(const Eu4Workload *workload, Eu4MetalResources *resources,
                      id<MTLCommandBuffer> command, char *reason,
                      size_t reason_size);
 
-/* Read the rendered target back as top-left BGRA8 rows. */
-Eu4Status metal_read_color(const Eu4Workload *workload, Eu4MetalResources *resources,
-                           uint8_t *pixels, char *reason, size_t reason_size);
+/* The actual render target, so the calling adapter reads what was rendered
+ * instead of trusting a backend-provided copy. Rows are top-left. */
+id<MTLTexture> metal_target_texture(Eu4MetalResources *resources);
 
 void metal_release(Eu4MetalResources *resources);
 

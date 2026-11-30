@@ -39,7 +39,6 @@ struct Eu4GlResources {
     GLuint depth_texture;
     GLuint stencil_renderbuffer;
     GLuint program;
-    GLuint index_buffer;
     GLuint *attribute_buffers;
     size_t attribute_buffer_count;
     GLuint *textures;
@@ -195,6 +194,10 @@ static Eu4Status prepare_target(const Eu4Workload *workload,
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     glViewport(0, 0, (GLsizei)target->width, (GLsizei)target->height);
     if (target->initial_color.size > 0) {
+        if (target->initial_origin != EU4_ORIGIN_LOWER_LEFT) {
+            return unsupported(reason, reason_size,
+                               "the OpenGL backend uploads lower-left seed images only");
+        }
         glBindTexture(GL_TEXTURE_2D, resources->color_texture);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)target->width,
@@ -205,15 +208,12 @@ static Eu4Status prepare_target(const Eu4Workload *workload,
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         glClear(GL_COLOR_BUFFER_BIT);
     }
-    /* Captured depth and stencil seeds are not part of this contract; both
-       attachments are seeded with the clear history the integrity check
-       requires, or the workload is unsupported. */
     if (target->depth_bits > 0) {
-        glClearDepth(1.0);
+        glClearDepth((GLdouble)target->initial_depth);
         glClear(GL_DEPTH_BUFFER_BIT);
     }
     if (target->stencil_bits > 0) {
-        glClearStencil(0);
+        glClearStencil((GLint)target->initial_stencil);
         glClear(GL_STENCIL_BUFFER_BIT);
     }
     if (glGetError() != GL_NO_ERROR) {
@@ -243,30 +243,17 @@ static Eu4Status prepare_textures(const Eu4Workload *workload,
         glBindTexture(GL_TEXTURE_2D, resources->textures[i]);
         for (size_t j = 0; j < unit->level_count; j++) {
             const Eu4TextureLevel *level = &unit->levels[j];
-            if (level->compressed) {
-                glCompressedTexImage2D(GL_TEXTURE_2D, (GLint)level->level,
-                                       (GLenum)level->internal_format,
-                                       (GLsizei)level->width, (GLsizei)level->height, 0,
-                                       (GLsizei)level->data.size, level->data.data);
-                continue;
-            }
             if (level->layout != EU4_LAYOUT_RGBA8) {
                 return unsupported(reason, reason_size,
                                    "texture unit %u level %u is not RGBA8-ordered",
                                    unit->unit, level->level);
             }
-            /* The recorder always read uncompressed levels as RGBA8 or RGBA
-               float, so the upload layout is RGBA whatever the internal format. */
-            int float_level = level->internal_format == 0x881Au ||
-                              level->internal_format == 0x8814u ||
-                              level->internal_format == 0x881Bu ||
-                              level->internal_format == 0x8815u ||
-                              level->internal_format == 0x805Bu ||
-                              level->internal_format == 0x8059u;
+            /* The recorder always read levels as RGBA8, so the upload layout is
+               RGBA whatever the internal format. */
             glTexImage2D(GL_TEXTURE_2D, (GLint)level->level,
                          (GLint)level->internal_format, (GLsizei)level->width,
-                         (GLsizei)level->height, 0, GL_RGBA,
-                         float_level ? GL_FLOAT : GL_UNSIGNED_BYTE, level->data.data);
+                         (GLsizei)level->height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                         level->data.data);
         }
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, (GLint)unit->base_level);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)unit->max_level);
@@ -352,12 +339,6 @@ static Eu4Status prepare_buffers(const Eu4Workload *workload,
         glBindBuffer(GL_ARRAY_BUFFER, resources->attribute_buffers[i]);
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)item->buffer.size, item->buffer.data,
                      GL_STATIC_DRAW);
-    }
-    if (workload->draw.indexed) {
-        glGenBuffers(1, &resources->index_buffer);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, resources->index_buffer);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)workload->draw.indices.size,
-                     workload->draw.indices.data, GL_STATIC_DRAW);
     }
     if (glGetError() != GL_NO_ERROR) {
         return fail(reason, reason_size, "buffer preparation produced a GL error");
@@ -561,21 +542,15 @@ Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
     status = bind_uniforms(workload, resources, reason, reason_size);
     if (status != EU4_OK) return status;
     bind_attributes(workload, resources);
-    if (workload->draw.indexed) {
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, resources->index_buffer);
-    }
     if (glGetError() != GL_NO_ERROR) {
         return fail(reason, reason_size, "state restoration produced a GL error");
     }
 
-    if (workload->draw.indexed) {
-        glDrawElements((GLenum)workload->draw.mode, (GLsizei)workload->draw.count,
-                       (GLenum)workload->draw.index_type, (const void *)0);
-    } else {
-        glDrawArrays((GLenum)workload->draw.mode, workload->draw.first,
-                     (GLsizei)workload->draw.count);
-    }
-    glFinish();
+    glDrawArrays((GLenum)workload->draw.mode, workload->draw.first,
+                 (GLsizei)workload->draw.count);
+    /* Completion and readback belong to the calling adapter: live execution
+       must not inherit a GPU barrier after every draw. The trusted observer
+       synchronises before its post-draw observation. */
     GLenum error = glGetError();
     if (error != GL_NO_ERROR) {
         return fail(reason, reason_size, "the draw produced GL error 0x%x", error);
@@ -614,7 +589,6 @@ void gl_release(Eu4GlResources *resources) {
         }
         free(resources->attribute_buffers);
     }
-    if (resources->index_buffer != 0) glDeleteBuffers(1, &resources->index_buffer);
     if (resources->stencil_renderbuffer != 0) {
         glDeleteRenderbuffers(1, &resources->stencil_renderbuffer);
     }

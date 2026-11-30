@@ -1,36 +1,32 @@
 /* Trusted Metal replay host.
  *
- * Loads one workload through the validator's own loader, then invokes the
- * candidate's prepare/draw. The host owns the device, the command queue, the
- * completion check and the attachment readback, so a successful GPU execution
- * is established by trusted code rather than reported by the candidate.
+ * Loads one workload through the validator's own loader, then runs the shared
+ * native adapter compiled from this validator revision. The adapter, not the
+ * candidate, creates the device and queue, submits, waits for completion and
+ * reads the actual render target, so a successful GPU execution and the bytes
+ * compared are established outside the code under test.
  */
 #import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
 
 #include <stdio.h>
 #include <string.h>
 
-#include "metal/backend.h"
+#include "adapter.h"
 #include "workload.h"
 
-static BOOL write_status(NSString *directory, NSDictionary *report) {
+static int finish(NSString *directory, Eu4Status status, NSDictionary *detail,
+                  NSString *reason, int code) {
+    NSMutableDictionary *report = [NSMutableDictionary dictionaryWithDictionary:detail ?: @{}];
+    report[@"execution"] = status == EU4_OK ? @"completed"
+                          : status == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
+    report[@"reason"] = reason ?: @"";
     NSData *body = [NSJSONSerialization dataWithJSONObject:report
                                                    options:NSJSONWritingPrettyPrinted |
                                                            NSJSONWritingSortedKeys
                                                      error:NULL];
-    return body != nil &&
-           [body writeToFile:[directory stringByAppendingPathComponent:@"execution.json"]
-                  atomically:NO];
-}
-
-static int finish(NSString *directory, Eu4Status status, int code,
-                  NSDictionary *extra, NSString *reason) {
-    NSMutableDictionary *report = [NSMutableDictionary dictionaryWithDictionary:extra ?: @{}];
-    report[@"execution"] = status == EU4_OK ? @"completed"
-                          : status == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
-    if (reason != nil) report[@"reason"] = reason;
-    if (write_status(directory, report) == NO) {
+    if (body == nil ||
+        ![body writeToFile:[directory stringByAppendingPathComponent:@"execution.json"]
+                atomically:NO]) {
         fprintf(stderr, "cannot write execution.json\n");
         return 4;
     }
@@ -60,59 +56,19 @@ int main(int argc, char **argv) {
         Eu4Status status = eu4_workload_load(input.UTF8String, &workload, reason,
                                              sizeof(reason));
         if (status != EU4_OK) {
-            return finish(output, status, 2, nil,
-                          [NSString stringWithUTF8String:reason]);
+            return finish(output, status, nil,
+                          [NSString stringWithUTF8String:reason], 2);
         }
-        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-        if (device == nil) {
-            eu4_workload_release(&workload);
-            return finish(output, EU4_UNSUPPORTED, 3, nil,
-                          @"no Metal device is available");
-        }
-        id<MTLCommandQueue> queue = [device newCommandQueue];
-        Eu4MetalResources *resources = NULL;
-        status = metal_prepare(device, &workload, &resources, reason, sizeof(reason));
-        id<MTLCommandBuffer> command = nil;
-        if (status == EU4_OK) {
-            command = [queue commandBuffer];
-            status = metal_draw(&workload, resources, command, reason, sizeof(reason));
-            if (status == EU4_OK) {
-                [command commit];
-                [command waitUntilCompleted];
-                if (command.status != MTLCommandBufferStatusCompleted) {
-                    snprintf(reason, sizeof(reason), "Metal command buffer status %ld",
-                             (long)command.status);
-                    status = EU4_EXECUTION_ERROR;
-                } else if (command.error != nil) {
-                    snprintf(reason, sizeof(reason), "Metal command buffer error: %s",
-                             command.error.localizedDescription.UTF8String);
-                    status = EU4_EXECUTION_ERROR;
-                }
-            }
-        }
-        size_t bytes = (size_t)workload.target.width * workload.target.height * 4u;
-        uint8_t *pixels = status == EU4_OK ? (uint8_t *)calloc(bytes, 1) : NULL;
-        if (status == EU4_OK) {
-            status = metal_read_color(&workload, resources, pixels, reason,
-                                      sizeof(reason));
-        }
-        if (status == EU4_OK) {
-            NSData *body = [NSData dataWithBytes:pixels length:bytes];
-            [body writeToFile:[output stringByAppendingPathComponent:@"result.bgra"]
-                   atomically:NO];
-        }
-        free(pixels);
-        metal_release(resources);
+        Eu4MetalIdentity identity = {};
+        status = eu4_replay_metal(&workload, output.UTF8String, &identity, reason,
+                                  sizeof(reason));
         eu4_workload_release(&workload);
-
-        NSDictionary *extra = @{
+        NSDictionary *detail = @{
             @"gpu": @{@"completed": @(status == EU4_OK),
-                      @"device": device.name ?: @"unknown"},
-            @"artifact": @{@"file": @"result.bgra", @"bytes": @(bytes),
-                           @"layout": @"BGRA8", @"origin": @"top_left"},
+                      @"device": @(identity.device)},
         };
         int code = status == EU4_OK ? 0 : status == EU4_UNSUPPORTED ? 3 : 4;
-        return finish(output, status, code, extra,
-                      [NSString stringWithUTF8String:reason]);
+        return finish(output, status, detail,
+                      [NSString stringWithUTF8String:reason], code);
     }
 }

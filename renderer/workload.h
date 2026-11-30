@@ -66,6 +66,8 @@ typedef struct {
     Eu4Layout initial_layout;
     Eu4Origin initial_origin;
     Eu4Bytes initial_color;     /* target-sized seed image; empty means cleared to zero */
+    float initial_depth;        /* depth clear value; required when depth_bits > 0 */
+    uint8_t initial_stencil;    /* stencil clear value; required when stencil_bits > 0 */
 } Eu4Target;
 
 typedef struct {
@@ -158,6 +160,11 @@ typedef struct {
     uint32_t stencil_zpass;
     uint32_t stencil_write_mask;
     bool cull;
+    /* Set only when the capture recorded culling as enabled but never recorded
+       its mode, and a qualified reference established that culling did not
+       affect the observed output. A backend that implements no culling must
+       refuse an enabled cull state unless this is set. */
+    bool cull_effect_unobserved;
     uint32_t cull_mode;
     uint32_t front_face;
     uint32_t polygon_mode_front;
@@ -214,14 +221,27 @@ typedef struct {
  * descriptor arrays.
  *
  * Rejects, with EU4_INVALID_INPUT and a reason: missing or mistyped fields,
- * unknown required enum values, absolute blob paths or directory traversal,
- * duplicate resource identities, blob hash and byte-count mismatches,
- * inconsistent texture extents and row strides, malformed vertex attribute
- * spans, and draw ranges outside their buffers. Returns EU4_UNSUPPORTED for
- * combinations this contract does not represent.
+ * unknown required enum values, absolute or escaping blob paths, duplicate
+ * resource, attribute and texture identities, blob hash and byte-count
+ * mismatches, inconsistent texture extents and row strides, malformed vertex
+ * attribute spans, and draw ranges outside their buffers. Returns
+ * EU4_UNSUPPORTED for operations this contract does not represent, including
+ * indexed draws and instanced draws, whose accessed vertex ranges are not
+ * checked.
  */
 Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
                             char *reason, size_t reason_size);
+
+/* Cross-field invariants of the typed workload, independent of how it was
+ * obtained. The loader calls this after deserialization; a future live adapter
+ * calls it directly after constructing the same state from engine data. */
+Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
+                                size_t reason_size);
+
+/* Deep copy backed by bytes owned by the clone, so the source and its loader
+ * backing store can be released before execution. */
+Eu4Status eu4_workload_clone(const Eu4Workload *source, Eu4Workload *clone,
+                             char *reason, size_t reason_size);
 
 void eu4_workload_release(Eu4Workload *workload);
 

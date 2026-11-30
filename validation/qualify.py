@@ -1,17 +1,21 @@
 """Independent qualification of one immutable candidate commit.
 
-Runs from an approved validator checkout. The candidate supplies only the
-scientific implementation listed in ALLOWLIST; mandatory case selection,
-evidence identities, the workload loader, the observers, the comparison and
-the verdict are all owned here.
+Independent qualification runs from an approved, clean validator checkout that
+is *not* the candidate checkout. The candidate supplies only the scientific
+implementation listed in ALLOWLIST; mandatory case selection, evidence
+identities, the workload loader, the native adapters, the observers, the
+comparison and the verdict are owned by this revision.
 
-Nothing in this module executes a candidate-provided build recipe, module or
-case definition. Candidate sources are materialised from Git, compiled by this
-checkout's own compiler invocation, and executed inside the worker boundary.
+Nothing here executes a candidate-provided build recipe, module or case
+definition. Candidate sources are materialised from Git, compiled inside the
+worker fence, and executed inside the same fence with only the declared input
+visible.
 
 Scope of the separation: the trusted observer and the candidate backend share
 an address space, so this is practical independence, not tamper-proof
-isolation against arbitrary malicious code.
+isolation against arbitrary malicious code. Development self-tests
+(`self_test=True`) skip the distinct-checkout requirement and never produce an
+aggregate pass.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ import subprocess
 import sys
 import tempfile
 
-from tools.compare import canonical_pixels
+from tools.compare import canonical_pixels, compare_pixels
 from validation import function_compare
 from validation import worker
 
@@ -43,11 +47,15 @@ ALLOWLIST = (
     "renderer/draw_semantics.h",
 )
 
+# The engine declaration is a trusted ABI: a candidate may implement it but may
+# not redefine it without review.
+TRUSTED_ABI = ("renderer/engine/gfx_set_constant_buffer.hpp",)
+
 CASES = {
     "synthetic-gl": {
         "kind": "gl-draw",
         "workload": "synthetic-gl",
-        "input_sha256": "6d2ca173844ff074e10d47941a00d9463803fff9571cc8e6057a746c13b636df",
+        "input_sha256": "ccbf446a41174405ad90053209dea06ce4b5f5186c585336d65ad5a64bbda452",
         "architecture": "arm64",
         "reference": {"member": "expected.bgra", "layout": "BGRA8",
                       "origin": "lower_left",
@@ -65,8 +73,6 @@ CASES = {
         "reference": {"member": "post.bgra", "layout": "RGBA8",
                       "origin": "lower_left",
                       "sha256": "63c6d8c04571f84843ead7f8326b441ce85dcbc98ca9d6625003fdfdb593aad0"},
-        "seed": {"member": "pre.bgra", "layout": "RGBA8", "origin": "lower_left",
-                 "sha256": "e139eeac793146caccdfa4f6735bc1d16e81a96c57916084e501ffec5acd1c2a"},
         "pixels": 482112,
         "contribution": 482112,
         "environment": {"vendor": "Apple", "renderer": "Apple M5 Max",
@@ -76,13 +82,11 @@ CASES = {
     "sprite": {
         "kind": "metal-draw",
         "workload": "sprite",
-        "input_sha256": "ba9e5abae4bd42b3a3ba6ab0972342971974e17b7862002c9f212b4c7bb61e81",
+        "input_sha256": "dc39bae2ea9d5304f4ce164a52f2ee0c572d30d8a67e3d9dfdf7404575d235d4",
         "architecture": "arm64",
         "reference": {"member": "post.bgra", "layout": "BGRA8",
                       "origin": "lower_left",
                       "sha256": "9cff01cae22e91013b715bf59cb392ee0c9b33450d1497dc1e1c16482403784c"},
-        "seed": {"member": "pre.bgra", "layout": "BGRA8", "origin": "lower_left",
-                 "sha256": "c25baa6812776eeead3be5ef3c9a5fd265575f71fe10bb1419b464f307dee86a"},
         "pixels": 1930176,
         "contribution": 157254,
     },
@@ -123,6 +127,30 @@ def git(candidate: Path, *arguments: str) -> str:
     return completed.stdout
 
 
+def macos_build() -> str:
+    return subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.osversion"],
+                                   text=True).strip()
+
+
+def toolchain() -> dict:
+    clang = subprocess.check_output(["/usr/bin/xcrun", "--find", "clang"],
+                                    text=True).strip()
+    clangxx = subprocess.check_output(["/usr/bin/xcrun", "--find", "clang++"],
+                                      text=True).strip()
+    linker = subprocess.check_output(["/usr/bin/xcrun", "--find", "ld"],
+                                     text=True).strip()
+    sdk = subprocess.check_output(
+        ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"],
+        text=True).strip()
+    resource = subprocess.check_output(
+        [clang, "-print-resource-dir"], text=True).strip()
+    sanitizer = subprocess.check_output(
+        [clang, "-print-file-name=libclang_rt.ubsan_osx_dynamic.dylib"],
+        text=True).strip()
+    return {"clang": clang, "clangxx": clangxx, "linker": linker, "sdk": sdk,
+            "resource": resource, "sanitizer": sanitizer}
+
+
 def materialise(candidate: Path, commit: str, destination: Path) -> dict:
     """Copy the reviewed candidate source closure out of immutable Git objects."""
     head = git(candidate, "rev-parse", "HEAD").strip()
@@ -130,10 +158,8 @@ def materialise(candidate: Path, commit: str, destination: Path) -> dict:
         raise QualificationProblem(
             "invalid_provenance",
             f"candidate HEAD {head} is not the requested commit {commit}")
-    dirty = git(candidate, "status", "--porcelain").strip()
-    if dirty:
-        raise QualificationProblem(
-            "invalid_provenance", "candidate worktree is dirty")
+    if git(candidate, "status", "--porcelain").strip():
+        raise QualificationProblem("invalid_provenance", "candidate worktree is dirty")
     digests = {}
     for relative in ALLOWLIST:
         try:
@@ -144,6 +170,12 @@ def materialise(candidate: Path, commit: str, destination: Path) -> dict:
             raise QualificationProblem(
                 "invalid_provenance",
                 f"candidate has no {relative}: {error.stderr.decode().strip()}") from error
+        if relative in TRUSTED_ABI:
+            trusted = (REPO_ROOT / relative).read_bytes()
+            if body != trusted:
+                raise QualificationProblem(
+                    "invalid_provenance",
+                    f"candidate redefines the trusted interface {relative}")
         path = destination / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(body)
@@ -151,74 +183,88 @@ def materialise(candidate: Path, commit: str, destination: Path) -> dict:
     return digests
 
 
-def toolchain() -> tuple[str, str, str]:
-    clang = subprocess.check_output(["/usr/bin/xcrun", "--find", "clang"],
-                                    text=True).strip()
-    clangxx = subprocess.check_output(["/usr/bin/xcrun", "--find", "clang++"],
-                                      text=True).strip()
-    sdk = subprocess.check_output(
-        ["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"],
-        text=True).strip()
-    return clang, clangxx, sdk
-
-
-def build(command: list[str], *, directory: Path) -> None:
-    completed = subprocess.run(command, cwd=directory, capture_output=True, text=True)
+def build(command: list[str], *, directory: Path, readable=(), linker: Path) -> dict:
+    completed = worker.compile(command, readable=readable, writable=directory,
+                               linker=linker)
     if completed.returncode:
         raise QualificationProblem(
             "execution_error", "trusted build failed: " + completed.stderr[-3000:])
+    return {"command": [str(argument) for argument in command]}
 
 
-def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> Path:
-    clang, clangxx, sdk = toolchain()
-    base = [clang, "-arch", architecture, "-O2", "-Wno-deprecated-declarations",
-            "-isysroot", sdk, "-I", str(REPO_ROOT / "renderer"),
-            "-I", str(candidate_sources / "renderer")]
+def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> tuple:
+    tools = toolchain()
+    readable = (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
+                Path(tools["sdk"]), Path(tools["resource"]))
+    common = [tools["clang"], "-arch", architecture, "-O2",
+              "-Wno-deprecated-declarations", "-isysroot", tools["sdk"],
+              "-I", str(REPO_ROOT / "renderer"),
+              "-I", str(candidate_sources / "renderer")]
     redirects = ["-DglDrawArrays=eu4_observed_draw_arrays",
                  "-DglDrawElements=eu4_observed_draw_elements"]
     object_path = build_dir / "candidate-backend.o"
-    build([*base, *redirects, "-c",
-           str(candidate_sources / "renderer/gl/backend.c"), "-o", str(object_path)],
-          directory=build_dir)
-    observer_object = build_dir / "observer.o"
-    build([clang, "-arch", architecture, "-O2", "-Wno-deprecated-declarations",
-           "-isysroot", sdk, "-c", str(REPO_ROOT / "validation/gl_observer.c"),
-           "-o", str(observer_object)], directory=build_dir)
+    recipe = [build([*common, *redirects, "-c",
+                     str(candidate_sources / "renderer/gl/backend.c"),
+                     "-o", str(object_path)],
+                    directory=build_dir, readable=readable,
+                    linker=Path(tools["linker"]))]
+    observer = build_dir / "observer.o"
+    recipe.append(build([tools["clang"], "-arch", architecture, "-O2",
+                         "-Wno-deprecated-declarations", "-isysroot", tools["sdk"],
+                         "-c", str(REPO_ROOT / "validation/gl_observer.c"),
+                         "-o", str(observer)],
+                        directory=build_dir, readable=readable,
+                        linker=Path(tools["linker"])))
     executable = build_dir / "gl-host"
-    build([clangxx, *base[1:], "-fobjc-arc", str(observer_object),
-           str(REPO_ROOT / "validation/gl_host.mm"),
-           str(REPO_ROOT / "renderer/workload.mm"), str(object_path),
-           "-framework", "OpenGL", "-framework", "Foundation", "-o", str(executable)],
-          directory=build_dir)
-    return executable
+    recipe.append(build([tools["clangxx"], "-arch", architecture, "-O2",
+                         "-fobjc-arc", "-isysroot", tools["sdk"],
+                         "-I", str(REPO_ROOT / "renderer"),
+                         "-I", str(candidate_sources / "renderer"),
+                         str(observer), str(REPO_ROOT / "validation/gl_host.mm"),
+                         str(REPO_ROOT / "renderer/adapter.mm"),
+                         str(REPO_ROOT / "renderer/workload.mm"), str(object_path),
+                         "-framework", "OpenGL", "-framework", "Foundation",
+                         "-o", str(executable)],
+                        directory=build_dir, readable=readable,
+                        linker=Path(tools["linker"])))
+    return executable, recipe
 
 
-def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str) -> Path:
-    _clang, clangxx, sdk = toolchain()
+def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str) -> tuple:
+    tools = toolchain()
+    readable = (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
+                Path(tools["sdk"]), Path(tools["resource"]))
     executable = build_dir / "metal-host"
-    build([clangxx, "-arch", architecture, "-O2", "-fobjc-arc", "-isysroot", sdk,
-           "-I", str(REPO_ROOT / "renderer"),
-           "-I", str(candidate_sources / "renderer"),
-           str(REPO_ROOT / "validation/metal_host.mm"),
-           str(candidate_sources / "renderer/metal/backend.mm"),
-           str(REPO_ROOT / "renderer/workload.mm"),
-           "-framework", "Metal", "-framework", "Foundation", "-o", str(executable)],
-          directory=build_dir)
-    return executable
+    recipe = build([tools["clangxx"], "-arch", architecture, "-O2", "-fobjc-arc",
+                    "-isysroot", tools["sdk"],
+                    "-I", str(REPO_ROOT / "renderer"),
+                    "-I", str(candidate_sources / "renderer"),
+                    str(REPO_ROOT / "validation/metal_host.mm"),
+                    str(REPO_ROOT / "renderer/adapter.mm"),
+                    str(candidate_sources / "renderer/metal/backend.mm"),
+                    str(REPO_ROOT / "renderer/workload.mm"),
+                    "-framework", "Metal", "-framework", "Foundation",
+                    "-o", str(executable)],
+                   directory=build_dir, readable=readable,
+                   linker=Path(tools["linker"]))
+    return executable, [recipe]
 
 
 def compile_function(candidate_sources: Path, build_dir: Path,
-                     architecture: str) -> Path:
-    _clang, clangxx, sdk = toolchain()
+                     architecture: str) -> tuple:
+    tools = toolchain()
+    readable = (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
+                Path(tools["sdk"]), Path(tools["resource"]))
     executable = build_dir / "function-host"
-    build([clangxx, "-arch", architecture, "-isysroot", sdk, "-std=c++20", "-O0",
-           "-Wall", "-Wextra",
-           "-Werror", "-fsanitize=undefined", "-fno-sanitize-recover=all",
-           str(REPO_ROOT / "validation/function_host.cpp"),
-           str(candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"),
-           "-fsanitize=undefined", "-o", str(executable)],
-          directory=build_dir)
-    return executable
+    recipe = build([tools["clangxx"], "-arch", architecture, "-isysroot", tools["sdk"],
+                    "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
+                    "-fsanitize=undefined", "-fno-sanitize-recover=all",
+                    str(REPO_ROOT / "validation/function_host.cpp"),
+                    str(candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"),
+                    "-fsanitize=undefined", "-o", str(executable)],
+                   directory=build_dir, readable=readable,
+                   linker=Path(tools["linker"]))
+    return executable, [recipe]
 
 
 def load_workload(name: str) -> dict:
@@ -228,14 +274,25 @@ def load_workload(name: str) -> dict:
     return json.loads(path.read_text())
 
 
-def verify_workload_input(name: str, expected_sha256: str) -> Path:
-    path = evidence_root() / "workloads" / name / "input/workload.json"
-    if not path.is_file():
+def input_dir(name: str) -> Path:
+    path = evidence_root() / "workloads" / name / "input"
+    if not path.is_dir():
         raise QualificationProblem("missing_evidence", f"no workload input for {name}")
-    if sha256_file(path) != expected_sha256:
-        raise QualificationProblem(
-            "invalid_provenance", f"workload input for {name} is not the pinned one")
-    return path.parent
+    return path
+
+
+def resource_sha256(workload: dict, identity: str) -> str:
+    for resource in workload["resources"]:
+        if resource["id"] == identity:
+            return resource["sha256"]
+    raise QualificationProblem("invalid_provenance", f"unknown resource {identity}")
+
+
+def blob_bytes(workload: dict, identity: str) -> bytes:
+    for resource in workload["resources"]:
+        if resource["id"] == identity:
+            return (input_dir(workload["name"]) / resource["blob"]).read_bytes()
+    raise QualificationProblem("invalid_provenance", f"unknown resource {identity}")
 
 
 def reference_bytes(name: str, entry: dict) -> bytes:
@@ -249,13 +306,6 @@ def reference_bytes(name: str, entry: dict) -> bytes:
             "invalid_provenance",
             f"reference {entry['member']} for {name} does not match its pinned identity")
     return data
-
-
-def resource_sha256(workload: dict, identity: str) -> str:
-    for resource in workload["resources"]:
-        if resource["id"] == identity:
-            return resource["sha256"]
-    raise QualificationProblem("invalid_provenance", f"unknown resource {identity}")
 
 
 def gl_expectations(workload: dict) -> dict:
@@ -335,30 +385,77 @@ def gl_expectations(workload: dict) -> dict:
             "post": {**restored, "submitted": 1}}
 
 
-def shader_identities(workload: dict, input_dir: Path) -> dict:
+def gl_shader_identities(workload: dict) -> dict:
     """GL reports shader source with a trailing newline even when none was supplied."""
     identities = {}
     for stage, key in (("vertex", "vertex"), ("fragment", "pixel")):
-        identity = workload["program"][stage]["source"]
-        resource = next(item for item in workload["resources"]
-                        if item["id"] == identity)
-        body = (input_dir / resource["blob"]).read_bytes()
+        body = blob_bytes(workload, workload["program"][stage]["source"])
         if not body.endswith(b"\n"):
             body += b"\n"
         identities[key] = sha256_bytes(body)
     return identities
 
 
-def run_gl(case: dict, executable: Path, workdir: Path) -> dict:
-    input_dir = verify_workload_input(case["workload"], case["input_sha256"])
+def read_status(directory: Path) -> dict:
+    path = directory / "execution.json"
+    try:
+        status = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise QualificationProblem(
+            "execution_error", f"missing or unreadable execution report: {error}") from error
+    if not isinstance(status, dict):
+        raise QualificationProblem("execution_error", "execution report is not an object")
+    return status
+
+
+def check_native_status(status: dict, code: int, label: str) -> None:
+    """Distinguish unsupported behaviour from execution failure."""
+    reported = status.get("execution")
+    if reported == "unsupported":
+        raise QualificationProblem("unsupported", f"{label}: {status.get('reason', '')}")
+    if reported != "completed" or code != 0:
+        raise QualificationProblem(
+            "execution_error",
+            f"{label} exit {code}: {status.get('reason', '') or 'no reason reported'}")
+
+
+def require_applicable(case: dict) -> None:
+    if case.get("macos_build") is not None:
+        observed = macos_build()
+        if observed != case["macos_build"]:
+            raise QualificationProblem(
+                "inapplicable_environment",
+                f"macOS build {observed} is not the recorded {case['macos_build']}")
+
+
+def check_environment(environment: dict, expected: dict | None) -> None:
+    if expected is None:
+        return
+    for key, value in expected.items():
+        if str(environment.get(key)) != str(value):
+            raise QualificationProblem(
+                "inapplicable_environment",
+                f"observed GL {key} {environment.get(key)!r} is not the qualified {value!r}")
+
+
+def seed_from_workload(workload: dict) -> bytes:
+    seed = workload["target"]["initial_color"]
+    return blob_bytes(workload, seed["blob"])
+
+
+def run_gl(case: dict, executable: Path, workdir: Path, constants: dict) -> dict:
+    directory = input_dir(case["workload"])
+    if sha256_file(directory / "workload.json") != case["input_sha256"]:
+        raise QualificationProblem(
+            "invalid_provenance", "workload input is not the pinned one")
     reference = reference_bytes(case["workload"], case["reference"])
-    seed = reference_bytes(case["workload"], case["seed"]) if "seed" in case else None
-    workload = load_workload(case["workload"])
+    workload = dict(load_workload(case["workload"]), name=case["workload"])
     expectations = gl_expectations(workload)
-    shaders = shader_identities(workload, input_dir)
+    shaders = gl_shader_identities(workload)
     for phase in expectations.values():
         phase["shader_sha256"] = shaders
     width, height = workload["target"]["width"], workload["target"]["height"]
+    seed = seed_from_workload(workload)
     translated = case["architecture"] == "x86_64"
 
     observations = {}
@@ -366,20 +463,13 @@ def run_gl(case: dict, executable: Path, workdir: Path) -> dict:
         mode_dir = workdir / mode
         mode_dir.mkdir()
         completed = worker.run(
-            [str(executable), "--input", str(input_dir), "--out", str(mode_dir),
+            [str(executable), "--input", str(directory), "--out", str(mode_dir),
              "--mode", mode],
-            writable=mode_dir, readable=(input_dir,), graphics="gl",
+            writable=mode_dir, readable=(directory,), graphics="gl",
             translated=translated)
-        if completed.returncode:
-            raise QualificationProblem(
-                "execution_error",
-                f"GL worker exit {completed.returncode}: {completed.stderr[-2000:]}")
-        status = json.loads((mode_dir / "execution.json").read_text())
-        if status.get("execution") != "completed":
-            raise QualificationProblem(
-                "unsupported" if status.get("execution") == "unsupported"
-                else "execution_error",
-                f"GL execution reported {status.get('execution')}: {status.get('reason', '')}")
+        status = read_status(mode_dir)
+        check_native_status(status, completed.returncode, f"GL {mode}")
+        (mode_dir / "observations.jsonl").write_text(completed.stdout)
         rows = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
         if [(row.get("transition"), row.get("phase")) for row in rows] != [
                 (0, "restore"), (0, "post")]:
@@ -390,140 +480,142 @@ def run_gl(case: dict, executable: Path, workdir: Path) -> dict:
             ("vendor", "renderer", "version", "context_profile"),
             (mode_dir / "observed-context.txt").read_text().splitlines(), strict=True))
         observations[mode] = {
-            "rows": rows,
-            "environment": environment,
+            "rows": rows, "environment": environment,
             "restore": (mode_dir / "observed-0-restore.bgra").read_bytes(),
             "post": (mode_dir / "observed-0-post.bgra").read_bytes(),
         }
 
-    expected_environment = case.get("environment")
-    if expected_environment is not None:
-        observed_environment = observations["draw"]["environment"]
-        for key, value in expected_environment.items():
-            if str(observed_environment.get(key)) != str(value):
-                raise QualificationProblem(
-                    "inapplicable_environment",
-                    f"observed GL {key} {observed_environment.get(key)!r} is not "
-                    f"the qualified {value!r}")
+    draw, omission = observations["draw"], observations["omit"]
+    for mode, observation in observations.items():
+        check_environment(observation["environment"], case.get("environment"))
 
     problems = []
-    statistics = {}
-    draw = observations["draw"]
-    omission = observations["omit"]
     for phase in ("restore", "post"):
-        actual = draw["rows"][0 if phase == "restore" else 1]
+        index = 0 if phase == "restore" else 1
         for field, expected in expectations[phase].items():
-            if actual.get(field) != expected:
+            actual = draw["rows"][index].get(field)
+            if actual != expected:
                 problems.append(f"{phase}.{field} differs: expected {expected!r} "
-                                f"observed {actual.get(field)!r}")
-        if phase == "restore":
-            continue
-        if draw["rows"][1].get("submitted") != 1:
+                                f"observed {actual!r}")
+        if phase == "post" and draw["rows"][1].get("submitted") != 1:
             problems.append("the normal control did not submit exactly one draw")
-    for phase in ("restore", "post"):
-        if omission["rows"][0 if phase == "restore" else 1].get("submitted") != 0:
+        if omission["rows"][index].get("submitted") != 0:
             problems.append("the omission control submitted a draw")
+    if omission["rows"] != [{**draw["rows"][0], "submitted": 0},
+                            {**draw["rows"][1], "submitted": 0}]:
+        problems.append("the omission control observed restored state that the "
+                        "normal control did not")
 
-    def compare(actual: bytes, expected: bytes, actual_layout: str,
-                expected_layout: str, expected_origin: str) -> dict:
-        from tools.compare import compare_pixels
+    def compare(actual: bytes, expected: bytes, expected_layout: str,
+                expected_origin: str) -> dict:
         return compare_pixels(expected, actual, width=width, height=height,
                               reference_layout=expected_layout,
                               reference_origin=expected_origin,
-                              actual_layout=actual_layout,
-                              actual_origin="lower_left")
+                              actual_layout="BGRA8", actual_origin="lower_left")
 
-    post = compare(draw["post"], reference, "BGRA8",
-                   case["reference"]["layout"], case["reference"]["origin"])
-    statistics["post"] = post
-    if post["exact"] is False:
+    statistics = {
+        "restore_vs_seed": compare(draw["restore"], seed,
+                                   workload["target"]["initial_color"]["layout"],
+                                   workload["target"]["initial_color"]["origin"]),
+        "post_vs_reference": compare(draw["post"], reference,
+                                     case["reference"]["layout"],
+                                     case["reference"]["origin"]),
+        "omitted_restore_vs_seed": compare(omission["restore"], seed,
+                                           workload["target"]["initial_color"]["layout"],
+                                           workload["target"]["initial_color"]["origin"]),
+        "omitted_post_vs_seed": compare(omission["post"], seed,
+                                        workload["target"]["initial_color"]["layout"],
+                                        workload["target"]["initial_color"]["origin"]),
+        "omitted_post_vs_reference": compare(omission["post"], reference,
+                                             case["reference"]["layout"],
+                                             case["reference"]["origin"]),
+    }
+    seed_canonical = canonical_pixels(
+        seed, width=width, height=height,
+        layout=workload["target"]["initial_color"]["layout"],
+        origin=workload["target"]["initial_color"]["origin"])
+    reference_canonical = canonical_pixels(
+        reference, width=width, height=height, layout=case["reference"]["layout"],
+        origin=case["reference"]["origin"])
+    changed = int((seed_canonical != reference_canonical).any(axis=2).sum())
+    statistics["draw_changes"] = changed
+    if statistics["restore_vs_seed"]["exact"] is False:
+        problems.append("the seeded attachment was not restored exactly")
+    if statistics["post_vs_reference"]["exact"] is False:
         problems.append("the drawn attachment differs from the original observation")
-    if seed is not None:
-        restore = compare(draw["restore"], seed, "BGRA8",
-                          case["seed"]["layout"], case["seed"]["origin"])
-        statistics["restore"] = restore
-        if restore["exact"] is False:
-            problems.append("the seeded attachment was not restored exactly")
-        omitted = compare(omission["post"], seed, "BGRA8",
-                          case["seed"]["layout"], case["seed"]["origin"])
-        statistics["omitted_post_equals_seed"] = omitted
-        if omitted["exact"] is False:
-            problems.append("the omission control did not preserve the seed image")
-        differs = compare(omission["post"], reference, "BGRA8",
-                          case["reference"]["layout"], case["reference"]["origin"])
-        statistics["omitted_post_vs_reference"] = differs
-        if differs["mismatched_pixels"] != case["contribution"]:
-            problems.append(
-                "the omission control differs from the reference at "
-                f"{differs['mismatched_pixels']} pixels, expected {case['contribution']}")
-        if omission["rows"] != [{**draw["rows"][0], "submitted": 0},
-                                {**draw["rows"][1], "submitted": 0}]:
-            problems.append("the omission control observed unexpected restored state")
-
+    if statistics["omitted_restore_vs_seed"]["exact"] is False:
+        problems.append("the omission control did not restore the seed image")
+    if statistics["omitted_post_vs_seed"]["exact"] is False:
+        problems.append("the omission control did not preserve the seed image")
+    if statistics["omitted_post_vs_reference"]["mismatched_pixels"] != changed:
+        problems.append(
+            "the omission control differs from the reference at "
+            f"{statistics['omitted_post_vs_reference']['mismatched_pixels']} pixels, "
+            f"the draw's own contribution is {changed}")
+    if changed == 0:
+        problems.append("the draw has no observable attachment effect")
+    if case["contribution"] is not None and changed != case["contribution"]:
+        problems.append(f"the draw changed {changed} pixels, expected "
+                        f"{case['contribution']} in the protected reference")
+    if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
+        problems.append("the compared extent differs from the pinned case")
     statistics["pixels"] = case["pixels"]
     return {"problems": problems, "statistics": statistics,
-            "environment": observations["draw"]["environment"]}
+            "environment": draw["environment"]}
 
 
-def run_metal(case: dict, executable: Path, workdir: Path) -> dict:
-    input_dir = verify_workload_input(case["workload"], case["input_sha256"])
+def run_metal(case: dict, executable: Path, workdir: Path, constants: dict) -> dict:
+    directory = input_dir(case["workload"])
+    if sha256_file(directory / "workload.json") != case["input_sha256"]:
+        raise QualificationProblem(
+            "invalid_provenance", "workload input is not the pinned one")
     reference = reference_bytes(case["workload"], case["reference"])
-    seed = reference_bytes(case["workload"], case["seed"]) if "seed" in case else None
-    workload = load_workload(case["workload"])
+    workload = dict(load_workload(case["workload"]), name=case["workload"])
     width, height = workload["target"]["width"], workload["target"]["height"]
-    from tools.compare import compare_pixels
+    seed = seed_from_workload(workload)
 
     results = []
+    environment = {}
     for run in range(2):
         run_dir = workdir / f"run-{run}"
         run_dir.mkdir()
         completed = worker.run(
-            [str(executable), "--input", str(input_dir), "--out", str(run_dir)],
-            writable=run_dir, readable=(input_dir,), graphics="metal")
-        if completed.returncode:
-            raise QualificationProblem(
-                "execution_error",
-                f"Metal worker exit {completed.returncode}: {completed.stderr[-2000:]}")
-        status = json.loads((run_dir / "execution.json").read_text())
-        if status.get("execution") != "completed":
-            raise QualificationProblem(
-                "unsupported" if status.get("execution") == "unsupported"
-                else "execution_error",
-                f"Metal execution reported {status.get('execution')}: {status.get('reason', '')}")
-        if status.get("gpu", {}).get("completed") is not True:
-            raise QualificationProblem(
-                "execution_error", "GPU completion was not observed")
+            [str(executable), "--input", str(directory), "--out", str(run_dir)],
+            writable=run_dir, readable=(directory,), graphics="metal")
+        status = read_status(run_dir)
+        check_native_status(status, completed.returncode, "Metal")
+        environment = status.get("gpu", {})
+        if environment.get("completed") is not True:
+            raise QualificationProblem("execution_error",
+                                       "GPU completion was not observed")
         results.append((run_dir / "result.bgra").read_bytes())
 
     problems = []
     if results[0] != results[1]:
         problems.append("two independent executions produced different raw results")
     statistics = {
-        "post": compare_pixels(reference, results[0], width=width, height=height,
-                               reference_layout=case["reference"]["layout"],
-                               reference_origin=case["reference"]["origin"],
-                               actual_layout="BGRA8", actual_origin="top_left"),
+        "post_vs_reference": compare_pixels(
+            reference, results[0], width=width, height=height,
+            reference_layout=case["reference"]["layout"],
+            reference_origin=case["reference"]["origin"],
+            actual_layout="BGRA8", actual_origin="top_left"),
     }
-    if statistics["post"]["exact"] is False:
+    if statistics["post_vs_reference"]["exact"] is False:
         problems.append("the rendered attachment differs from the original observation")
-    if seed is not None:
-        expected = canonical_pixels(seed, width=width, height=height,
-                                    layout=case["seed"]["layout"],
-                                    origin=case["seed"]["origin"])
-        actual = canonical_pixels(results[0], width=width, height=height,
-                                  layout="BGRA8", origin="top_left")
-        statistics["contribution"] = int(
-            (expected != actual).any(axis=2).sum())
-        if statistics["contribution"] != case["contribution"]:
-            problems.append(
-                f"the draw changed {statistics['contribution']} pixels, "
-                f"expected {case['contribution']}")
+    expected = canonical_pixels(seed, width=width, height=height,
+                                layout=workload["target"]["initial_color"]["layout"],
+                                origin=workload["target"]["initial_color"]["origin"])
+    actual = canonical_pixels(results[0], width=width, height=height,
+                              layout="BGRA8", origin="top_left")
+    statistics["contribution"] = int((expected != actual).any(axis=2).sum())
+    if statistics["contribution"] != case["contribution"]:
+        problems.append(f"the draw changed {statistics['contribution']} pixels, "
+                        f"expected {case['contribution']}")
     statistics["pixels"] = case["pixels"]
-    return {"problems": problems, "statistics": statistics,
-            "environment": {"device": "apple-gpu"}}
+    return {"problems": problems, "statistics": statistics, "environment": environment}
 
 
-def run_function(case: dict, executable: Path, workdir: Path) -> dict:
+def run_function(case: dict, executable: Path, workdir: Path, constants: dict) -> dict:
     scenarios = evidence_root() / "workloads/constant-buffer/input/scenarios.json"
     reference = evidence_root() / "workloads/constant-buffer/reference/reference.json"
     for path, expected in ((scenarios, case["scenarios_sha256"]),
@@ -533,19 +625,32 @@ def run_function(case: dict, executable: Path, workdir: Path) -> dict:
         if sha256_file(path) != expected:
             raise QualificationProblem(
                 "invalid_provenance", f"{path.name} does not match its pinned identity")
-    # Each row is executed by the validator's own comparator, which starts the
-    # host for one declared scenario and reads one observed result.
-    result = function_compare.run_corpus(executable, scenarios, reference)
+
+    # The sanitizer runtime is the only input a row needs besides its own
+    # scenario file, which lives in the row's writable directory.
+    readable = (Path(constants["sanitizer"]).parent,)
+
+    def runner(command: list[str], cwd: Path):
+        return worker.run(command, writable=cwd, readable=readable)
+
+    result = function_compare.run_corpus(executable, scenarios, reference,
+                                         runner=runner)
+    if result.get("executed") is False:
+        raise QualificationProblem("invalid_provenance",
+                                   "; ".join(result["identity_failures"]))
     problems = []
-    if result["identity_failures"]:
-        raise QualificationProblem(
-            "invalid_provenance", "; ".join(result["identity_failures"]))
     if result["failed"]:
         failed = [verdict["id"] for verdict in result["verdicts"] if not verdict["ok"]]
         problems.append(f"{result['failed']} of {result['total']} rows differ "
                         f"(first: {failed[0]})")
     if result["total"] != case["cases"]:
         problems.append(f"the corpus has {result['total']} rows, expected {case['cases']}")
+    (workdir / "comparison.json").write_text(
+        json.dumps({"total": result["total"], "passed": result["passed"],
+                    "failed": result["failed"],
+                    "failures": [verdict for verdict in result["verdicts"]
+                                 if not verdict["ok"]]},
+                   indent=2, sort_keys=True) + "\n")
     return {"problems": problems,
             "statistics": {"cases": result["total"], "passed": result["passed"],
                            "failed": result["failed"]},
@@ -557,69 +662,133 @@ COMPILERS = {"gl-draw": compile_gl, "metal-draw": compile_metal,
              "function": compile_function}
 
 
-def qualify(candidate: Path, commit: str, output: Path, selected: str | None) -> dict:
+def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
+            *, validator_commit: str | None = None,
+            self_test: bool = False) -> dict:
+    candidate = candidate.resolve()
+    tools = toolchain()
     report = {
         "candidate_commit": commit,
         "validator_commit": git(REPO_ROOT, "rev-parse", "HEAD").strip(),
         "validator_clean": not git(REPO_ROOT, "status", "--porcelain").strip(),
+        "candidate_checkout": str(candidate),
+        "validator_checkout": str(REPO_ROOT),
+        "independent": not self_test,
+        "macos_build": macos_build(),
+        "toolchain": {"clang": tools["clang"], "clangxx": tools["clangxx"],
+                      "linker": tools["linker"], "sdk": tools["sdk"]},
+        "architecture": "arm64",
         "evidence_root": str(evidence_root()),
         "execution": "completed",
-        "verdict": "pass",
+        "verdict": "fail",
         "cases": [],
     }
-    names = [selected] if selected else list(MANDATORY)
-    for name in names:
-        if name not in CASES:
-            raise QualificationProblem("execution_error", f"unknown case {name}")
-    with tempfile.TemporaryDirectory(prefix="qualification-") as temporary:
-        workspace = Path(temporary)
-        sources = workspace / "candidate"
-        try:
-            digests = materialise(candidate, commit, sources)
-        except QualificationProblem as problem:
-            report["verdict"] = "fail"
-            report["cases"].append({"id": "candidate", "execution": "failed",
-                                    "status": problem.status,
-                                    "problems": [str(problem)], "statistics": {}})
-            output.mkdir(parents=True, exist_ok=True)
-            (output / "qualification.json").write_text(
-                json.dumps(report, indent=2, sort_keys=True) + "\n")
-            return report
-        report["candidate_sources"] = digests
+    if output.exists() and any(output.iterdir()):
+        raise QualificationProblem(
+            "execution_error", f"qualification output directory is not fresh: {output}")
+    try:
+        if not self_test:
+            if validator_commit is None:
+                raise QualificationProblem(
+                    "invalid_provenance",
+                    "independent qualification requires an approved --validator-commit")
+            if validator_commit != report["validator_commit"]:
+                raise QualificationProblem(
+                    "invalid_provenance",
+                    f"validator HEAD {report['validator_commit']} is not the approved "
+                    f"{validator_commit}")
+            if not report["validator_clean"]:
+                raise QualificationProblem(
+                    "invalid_provenance", "validator worktree is dirty")
+            if candidate == REPO_ROOT:
+                raise QualificationProblem(
+                    "invalid_provenance",
+                    "candidate and validator are the same checkout")
+        names = [selected] if selected else list(MANDATORY)
         for name in names:
-            case = CASES[name]
-            entry = {"id": name, "kind": case["kind"],
-                     "evidence_tier": "synthetic" if name == "synthetic-gl"
-                     else "emulated-original" if name == "constant-buffer"
-                     else "original-eu4"}
+            if name not in CASES:
+                raise QualificationProblem("execution_error", f"unknown case {name}")
+
+        with tempfile.TemporaryDirectory(prefix="qualification-build-") as temporary:
+            sources = Path(temporary) / "candidate"
             try:
-                build_dir = workspace / f"build-{name}"
-                build_dir.mkdir()
-                executable = COMPILERS[case["kind"]](sources, build_dir,
-                                                     case.get("architecture", "arm64"))
-                workdir = workspace / f"run-{name}"
-                workdir.mkdir()
-                outcome = RUNNERS[case["kind"]](case, executable, workdir)
-                entry.update(status="exact" if not outcome["problems"] else "different",
-                             statistics=outcome["statistics"],
-                             environment=outcome["environment"],
-                             problems=outcome["problems"],
-                             executable_sha256=sha256_file(executable))
-                if case["kind"] == "function":
-                    entry["status"] = "exact" if not outcome["problems"] else "different"
+                digests = materialise(candidate, commit, sources)
             except QualificationProblem as problem:
-                entry.update(status=problem.status, problems=[str(problem)],
-                             statistics={})
-            except TimeoutError as expired:
-                entry.update(status="execution_error", problems=[str(expired)],
-                             statistics={})
-            entry["execution"] = "completed" if entry["status"] in (
-                "exact", "different", "unsupported") else "failed"
-            report["cases"].append(entry)
+                report["cases"].append({"id": "candidate", "execution": "failed",
+                                        "status": problem.status,
+                                        "problems": [str(problem)], "statistics": {}})
+                return write_report(report, output)
+            report["candidate_sources"] = digests
+            constants = {"toolchain": tools, "sanitizer": tools["sanitizer"]}
+            for name in names:
+                case = CASES[name]
+                entry = {"id": name, "kind": case["kind"],
+                         "evidence_tier": "synthetic" if name == "synthetic-gl"
+                         else "emulated-original" if name == "constant-buffer"
+                         else "original-eu4"}
+                try:
+                    require_applicable(case)
+                    build_dir = Path(temporary) / f"build-{name}"
+                    build_dir.mkdir()
+                    executable, recipe = COMPILERS[case["kind"]](
+                        sources, build_dir, case.get("architecture", "arm64"))
+                    entry["recipe"] = recipe
+                    entry["executable_sha256"] = sha256_file(executable)
+                    entry["architecture"] = case.get("architecture", "arm64")
+                    workdir = output / name
+                    workdir.mkdir(parents=True)
+                    if case["kind"] == "function":
+                        entry["evidence_sha256"] = case["scenarios_sha256"]
+                    else:
+                        entry["evidence_sha256"] = sha256_file(
+                            input_dir(case["workload"]) / "workload.json")
+                    entry["reference_sha256"] = (case["reference"]["sha256"]
+                                                 if "reference" in case else
+                                                 case["reference_sha256"])
+                    outcome = RUNNERS[case["kind"]](case, executable, workdir, constants)
+                    entry.update(
+                        status="exact" if not outcome["problems"] else "different",
+                        statistics=outcome["statistics"],
+                        environment=outcome["environment"],
+                        problems=outcome["problems"])
+                    observed = {}
+                    for path in sorted(workdir.rglob("*")):
+                        if path.is_file():
+                            observed[path.relative_to(output).as_posix()] = {
+                                "bytes": path.stat().st_size,
+                                "sha256": sha256_file(path)}
+                    entry["observations"] = observed
+                except QualificationProblem as problem:
+                    entry.update(status=problem.status, problems=[str(problem)],
+                                 statistics={})
+                except (OSError, KeyError, TypeError, ValueError, IndexError) as error:
+                    entry.update(status="execution_error",
+                                 problems=[f"{type(error).__name__}: {error}"],
+                                 statistics={})
+                entry["execution"] = "completed" if entry["status"] in (
+                    "exact", "different", "unsupported") else "failed"
+                report["cases"].append(entry)
+    except QualificationProblem as problem:
+        report["verdict"] = "fail"
+        report["cases"].append({"id": "qualification", "execution": "failed",
+                                "status": problem.status,
+                                "problems": [str(problem)], "statistics": {}})
+        return write_report(report, output)
+
     report["mandatory"] = list(MANDATORY)
     report["focused"] = selected is not None
     failing = [entry for entry in report["cases"] if entry["status"] != "exact"]
-    report["verdict"] = "pass" if not failing else "fail"
+    if selected is not None:
+        report["verdict"] = "focused-exact" if not failing else "focused-fail"
+    else:
+        missing = [name for name in MANDATORY
+                   if name not in {entry["id"] for entry in report["cases"]}]
+        report["verdict"] = "pass" if not failing and not missing and not self_test \
+            else "fail"
+    return write_report(report, output)
+
+
+def write_report(report: dict, output: Path) -> dict:
     output.mkdir(parents=True, exist_ok=True)
     (output / "qualification.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n")
@@ -632,15 +801,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--commit", required=True)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--case", default=None)
+    parser.add_argument("--validator-commit", default=None,
+                        help="approved validator revision; required for independent runs")
+    parser.add_argument("--self-test", action="store_true",
+                        help="development self-test; never reports an aggregate pass")
     arguments = parser.parse_args(argv)
-    report = qualify(arguments.candidate.resolve(), arguments.commit, arguments.out,
-                     arguments.case)
+    try:
+        report = qualify(arguments.candidate, arguments.commit, arguments.out,
+                         arguments.case,
+                         validator_commit=arguments.validator_commit,
+                         self_test=arguments.self_test)
+    except QualificationProblem as problem:
+        print(f"qualification refused: {problem.status}: {problem}")
+        return 2
     for entry in report["cases"]:
         print(f"{entry['id']}: {entry['status']}")
         for problem in entry["problems"]:
             print(f"  {problem}")
     print(f"verdict: {report['verdict']}")
-    return 0 if report["verdict"] == "pass" else 1
+    return 0 if report["verdict"] in ("pass", "focused-exact") else 1
 
 
 if __name__ == "__main__":

@@ -12,8 +12,8 @@ endif()
 # Shared foundation of the maintained implementation.
 set(EU4_RENDERER_SOURCES
   renderer/workload.mm
+  renderer/adapter.mm
   renderer/gl/backend.c
-  renderer/gl/context.c
   renderer/metal/backend.mm
 )
 
