@@ -633,8 +633,9 @@ def run_function(case: dict, executable: Path, workdir: Path, constants: dict) -
     # scenario file, which lives in the row's writable directory.
     readable = (Path(constants["sanitizer"]).parent,)
 
-    def runner(command: list[str], cwd: Path):
-        return worker.run(command, writable=cwd, readable=readable)
+    def runner(command: list[str], cwd: Path, stdin_text: str | None = None):
+        return worker.run(command, writable=cwd, readable=readable,
+                          stdin_text=stdin_text)
 
     result = function_compare.run_corpus(executable, scenarios, reference,
                                          runner=runner)

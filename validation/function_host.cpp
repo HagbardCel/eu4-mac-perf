@@ -1,19 +1,10 @@
 // Trusted executor for one declared `_GfxSetConstantBuffer` input.
 //
-// The comparator owns the corpus, the expected result and the verdict. This host reads one
-// scenario from stdin - a slot, a selector, either the buffer's first dword or an explicitly
-// unreadable buffer, and the context pre-state - runs the reconstructed function through its
-// six-position ABI adapter, and writes the observed post-state and the role checks as one JSON
-// line. It has no path to the reference and therefore cannot agree with the candidate by
-// construction.
-//
-// stdin, one value per line:
-//   1  slot index, decimal in [0, 6)
-//   2  selector, hexadecimal, the function's R9D value
-//   3  buffer first dword as hexadecimal, or `absent` when the contents are not declared
-//   4  context pre-state as 0x130 bytes of hexadecimal
-//
-// Diagnostics go to stderr with a nonzero exit status; no result is printed on refusal.
+// stdin: line 1 slot (decimal), line 2 selector (hex, optional 0x), line 3 buffer first dword
+// (hex) or `absent`, line 4 the 0x130-byte context pre-state (hex). The six-position ABI adapter
+// runs the reconstructed function; one JSON line reports the observed post-state and the role
+// checks. There is no path to the reference, so the host cannot agree by construction.
+// Diagnostics go to stderr with a nonzero exit status; nothing is printed on refusal.
 
 #include "../renderer/engine/gfx_set_constant_buffer.hpp"
 

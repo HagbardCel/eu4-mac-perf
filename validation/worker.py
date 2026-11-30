@@ -86,7 +86,8 @@ def profile(readable: tuple[Path, ...], writable: Path, *,
 
 def run(command, *, writable: Path, readable=(), graphics: str | None = None,
         translated: bool = False, tools: bool = False, timeout: float = 120,
-        executable: Path | None = None) -> subprocess.CompletedProcess:
+        executable: Path | None = None,
+        stdin_text: str | None = None) -> subprocess.CompletedProcess:
     """Supervise one confined execution and always clean up its process group."""
     command = [str(argument) for argument in command]
     program = Path(command[0])
@@ -107,11 +108,12 @@ def run(command, *, writable: Path, readable=(), graphics: str | None = None,
                      tools=tools)
     with subprocess.Popen(
             ["/usr/bin/sandbox-exec", "-p", policy, *command],
-            cwd=writable, env=environment, stdin=subprocess.DEVNULL,
+            cwd=writable, env=environment,
+            stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             start_new_session=True, text=True) as child:
         try:
-            stdout, stderr = child.communicate(timeout=timeout)
+            stdout, stderr = child.communicate(input=stdin_text, timeout=timeout)
         except subprocess.TimeoutExpired as expired:
             os.killpg(child.pid, signal.SIGKILL)
             child.wait()
