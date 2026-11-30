@@ -86,7 +86,7 @@ int main(int argc, char **argv) {
             kCGLPFAAlphaSize, (CGLPixelFormatAttribute)8,
             kCGLPFADepthSize, (CGLPixelFormatAttribute)24,
             kCGLPFAStencilSize, (CGLPixelFormatAttribute)8,
-            0};
+            (CGLPixelFormatAttribute)0};
         CGLPixelFormatObj format = NULL;
         GLint format_count = 0;
         CGLContextObj context = NULL;
