@@ -199,13 +199,22 @@ runner, the provisional-checkpoint and launch-ledger machinery, Oracle
 promotion, historical acceptance helpers and the three command aliases. It
 adds the surviving packet validator (759 lines), presentation identity/extent
 checks in `live_gfx._presentation_block`, `gfx_compare.contribution_metrics`
-and replacement test cases. Measured source diff: **1,351 lines added,
-10,693 removed, 9,342 net maintained lines removed**. Census-counted, the
-deleted enabling and test source totals 5,877 lines and the retired campaign
-source totals 4,207 lines; the retained replacement is 1,230 lines, for a
-**8,854-line net census reduction**. Test source falls by 1,213 raw lines
-against the five retired modules (1,233 including trims to retained tests),
-meeting the 1,200-line test budget. The remaining
+and replacement test cases. Measured three ways:
+
+1. **Complete Git diff, including documentation:** 1,548 lines added, 10,766
+   removed, 9,218 net removed.
+2. **Maintained source tree relative to the actual PR base (`a9cac264`):**
+   1,464 lines added, 10,480 removed, 9,016 net removed (all non-Markdown
+   files, including campaign manifests).
+3. **Cumulative contraction against the pinned census:** 8,713 net
+   census-counted lines removed by this PR (3,315 production/enabling,
+   4,207 campaign source and 1,191 test source), plus #313's 3,085 lines
+   counted once, for **11,798 lines** since the pinned baseline.
+
+Replacement test source is 542 lines against 1,733 removed, a net 1,191-line
+test reduction. The additional replacement lines restore the field-range,
+cross-resource, seven-validator and production-probe controls requested in
+review; they remain within the achieved contraction. The remaining
 campaigns were deleted rather than archived; recover them at `c6fb68c7` and
 the completion/contract manifests at `b633b9ad`. The measurement runner
 (`benchmark/autonomous_runner.py`) and the M6 orientation diagnostics remain

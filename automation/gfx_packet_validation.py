@@ -10,6 +10,13 @@ The selected-draw capture validation is scoped to caller ``0xedfcd1`` and its
 established draw contract. It does not independently qualify arbitrary EU4
 draws, and a passing packet validation does not promote a packet to qualified
 renderer behavior.
+
+``validate_capture()`` returns the original-observation context. Static
+evidence (``static_table`` and ``static_reconstruction``) additionally needs
+trusted inputs that the capture reader does not supply: a caller must set
+``ctx["manifest_members"]`` (repo-relative path to pinned SHA-256) and
+``ctx["target_metadata"]`` (the pinned executable identity from the protected
+verification manifest) before calling ``validate_packet()``.
 """
 
 from __future__ import annotations
@@ -314,6 +321,14 @@ def _validate_vertex_contents(value: dict, ctx: dict, packet_dir: Path) -> str |
             return f"slot {slot} header has no preceding create record"
         if resource_id != create.resource_id:
             return f"slot {slot} resource_id differs from the header's create record"
+        bound_evidence = {
+            entry.get("resource_id")
+            for entry in (ctx.get("field_evidence") or [])
+            if isinstance(entry, dict)
+            and entry.get("type") == "resource_observation"
+        }
+        if bound_evidence and resource_id not in bound_evidence:
+            return f"slot {slot} evidence is not bound to resource {resource_id}"
         resource_call_id = item.get("resource_call_id", item.get("first_call_id"))
         if resource_call_id is not None and resource_call_id != create.call_id:
             return f"slot {slot} resource call id differs from the create record"
@@ -602,6 +617,8 @@ def validate_packet(
             states[name] = "provisional"
             provisional.append(name)
             continue
+        ctx["field_name"] = name
+        ctx["field_evidence"] = evidence
         try:
             error = validator(value, ctx)
         except Exception as exc:

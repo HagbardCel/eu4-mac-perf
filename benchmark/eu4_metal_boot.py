@@ -19,7 +19,7 @@ if str(ROOT) not in sys.path:
 
 import eu4_benchmark as base  # noqa: E402
 from automation import launch_lease  # noqa: E402
-from automation.live_gfx import _validate_timeout  # noqa: E402
+from automation.launch_lease import validate_timeout as _validate_timeout  # noqa: E402
 
 
 BENCH = ROOT / "benchmark"

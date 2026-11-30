@@ -458,56 +458,42 @@ class ComparatorTests(unittest.TestCase):
 class ContributionMetricsTests(unittest.TestCase):
     """Contribution masks are a separate claim from final-image equivalence."""
 
-    @staticmethod
-    def rgba(*pixels: tuple[int, int, int, int]) -> bytes:
-        return b"".join(bytes(pixel) for pixel in pixels)
+    PRE = bytes((0, 0, 0, 255)) * 2
+    POST = bytes((255, 0, 0, 255)) + bytes((0, 0, 0, 255))
 
-    def test_identical_contribution_masks_are_recomputed(self) -> None:
-        pre = self.rgba((0, 0, 0, 255), (0, 0, 0, 255), (0, 0, 0, 255))
-        post = self.rgba((255, 0, 0, 255), (0, 0, 0, 255), (0, 0, 0, 255))
-        metrics = gfx_compare.contribution_metrics(
-            pre, post, pre, post, reference_reported=1, candidate_reported=1
-        )
-        self.assertEqual(metrics["reference_changed"], 1)
-        self.assertEqual(metrics["candidate_changed"], 1)
-        self.assertEqual(metrics["mask_iou"], 1.0)
-        self.assertTrue(metrics["reported_agree"])
+    def test_masks_are_recomputed_and_reported_counts_are_checked(self) -> None:
+        for reported, agree in (((1, 1), True), ((2, 1), False), ((None, 1), True)):
+            with self.subTest(reported=reported):
+                metrics = gfx_compare.contribution_metrics(
+                    self.PRE, self.POST, self.PRE, self.POST,
+                    reference_reported=reported[0],
+                    candidate_reported=reported[1])
+                self.assertEqual(metrics["reference_changed"], 1)
+                self.assertEqual(metrics["candidate_changed"], 1)
+                self.assertEqual(metrics["mask_iou"], 1.0)
+                self.assertEqual(metrics["reported_agree"], agree)
 
-    def test_reported_contribution_disagreement_is_not_accepted(self) -> None:
-        pre = self.rgba((0, 0, 0, 255), (0, 0, 0, 255))
-        post = self.rgba((255, 0, 0, 255), (0, 0, 0, 255))
-        metrics = gfx_compare.contribution_metrics(
-            pre, post, pre, post, reference_reported=2, candidate_reported=1
-        )
-        self.assertEqual(metrics["reference_changed"], 1)
-        self.assertFalse(metrics["reported_agree"])
+    def test_contribution_is_distinct_from_final_equivalence(self) -> None:
+        other = bytes((0, 255, 0, 255)) + bytes((0, 0, 0, 255))
+        same_mask = gfx_compare.contribution_metrics(
+            self.PRE, self.POST, self.PRE, other)
+        self.assertEqual(same_mask["mask_iou"], 1.0)
+        self.assertNotEqual(self.POST, other)
+        same_image = gfx_compare.contribution_metrics(
+            self.POST, self.POST, self.PRE, self.POST)
+        self.assertEqual((same_image["reference_changed"],
+                          same_image["candidate_changed"],
+                          same_image["mask_iou"]), (0, 1, 0.0))
 
-    def test_identical_masks_do_not_imply_identical_final_images(self) -> None:
-        pre = self.rgba((0, 0, 0, 255), (0, 0, 0, 255))
-        reference_post = self.rgba((255, 0, 0, 255), (0, 0, 0, 255))
-        candidate_post = self.rgba((0, 255, 0, 255), (0, 0, 0, 255))
-        metrics = gfx_compare.contribution_metrics(
-            pre, reference_post, pre, candidate_post
-        )
-        self.assertEqual(metrics["mask_iou"], 1.0)
-        self.assertNotEqual(reference_post, candidate_post)
-
-    def test_identical_final_images_do_not_imply_identical_masks(self) -> None:
-        final = self.rgba((255, 0, 0, 255), (0, 0, 0, 255))
-        reference_pre = final  # already at the final colour: no contribution
-        candidate_pre = self.rgba((0, 0, 0, 255), (0, 0, 0, 255))
-        metrics = gfx_compare.contribution_metrics(
-            reference_pre, final, candidate_pre, final
-        )
-        self.assertEqual(metrics["reference_changed"], 0)
-        self.assertEqual(metrics["candidate_changed"], 1)
-        self.assertEqual(metrics["mask_iou"], 0.0)
-
-    def test_mismatched_extents_are_refused(self) -> None:
-        with self.assertRaises(gfx_compare.InputError):
-            gfx_compare.contribution_metrics(
-                b"\x00" * 8, b"\x00" * 8, b"\x00" * 4, b"\x00" * 4
-            )
+    def test_invalid_payloads_are_refused(self) -> None:
+        for label, args in (
+            ("empty", (b"", b"", b"", b"")),
+            ("malformed", (b"\x00" * 8, b"\x00" * 8, b"\x00" * 4, b"\x00" * 4)),
+            ("extent", (b"\x00" * 8, b"\x00" * 8, b"\x00" * 12, b"\x00" * 12)),
+        ):
+            with self.subTest(label):
+                with self.assertRaises(gfx_compare.InputError):
+                    gfx_compare.contribution_metrics(*args)
 
 
 if __name__ == "__main__":

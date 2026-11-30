@@ -421,10 +421,10 @@ def contribution_metrics(
 ) -> dict:
     """Compare two pre/post contribution masks on canonical RGBA8 data.
 
-    The masks answer "which pixels did the draw change?" They are separate from
-    final-image equivalence: identical masks can still produce different final
-    images, and identical final images can come from different contributions.
-    Independently reported changed-pixel counts are checked when supplied.
+    Callers must supply previously validated images sharing one extent. The
+    masks answer "which pixels did the draw change?", which is separate from
+    final-image equivalence. Reported changed-pixel counts are checked when
+    supplied.
     """
     try:
         import numpy as np
@@ -432,31 +432,28 @@ def contribution_metrics(
         raise InputError(
             "unavailable", "numpy is required for contribution comparison"
         ) from exc
-    images = {
-        "reference_before": reference_before,
-        "reference_after": reference_after,
-        "candidate_before": candidate_before,
-        "candidate_after": candidate_after,
-    }
-    arrays = {}
-    for label, data in images.items():
-        if len(data) % 4:
-            raise InputError("payload", f"{label} is not four-channel pixel data")
-        arrays[label] = np.frombuffer(data, dtype=np.uint8).reshape(-1, 4)
-    shapes = {array.shape for array in arrays.values()}
-    if len(shapes) != 1:
-        raise InputError("extent", "contribution images must share an extent")
-    reference_mask = np.any(arrays["reference_before"] != arrays["reference_after"], axis=1)
-    candidate_mask = np.any(arrays["candidate_before"] != arrays["candidate_after"], axis=1)
-    intersection = int(np.logical_and(reference_mask, candidate_mask).sum())
-    union = int(np.logical_or(reference_mask, candidate_mask).sum())
+    pairs = (reference_before, reference_after, candidate_before, candidate_after)
+    if any(not data or len(data) % 4 for data in pairs):
+        raise InputError(
+            "payload", "contribution images must be non-empty four-channel pixels"
+        )
+    arrays = [np.frombuffer(data, dtype=np.uint8).reshape(-1, 4) for data in pairs]
+    if len({array.shape for array in arrays}) != 1:
+        raise InputError("extent", "contribution images must share one extent")
+    reference_mask = np.any(arrays[0] != arrays[1], axis=1)
+    candidate_mask = np.any(arrays[2] != arrays[3], axis=1)
+    intersection = int((reference_mask & candidate_mask).sum())
+    union = int((reference_mask | candidate_mask).sum())
     reference_changed = int(reference_mask.sum())
     candidate_changed = int(candidate_mask.sum())
-    checks = []
-    if reference_reported is not None:
-        checks.append(reference_reported == reference_changed)
-    if candidate_reported is not None:
-        checks.append(candidate_reported == candidate_changed)
+    checks = [
+        expected == actual
+        for expected, actual in (
+            (reference_reported, reference_changed),
+            (candidate_reported, candidate_changed),
+        )
+        if expected is not None
+    ]
     return {
         "total_pixels": int(reference_mask.size),
         "reference_changed": reference_changed,

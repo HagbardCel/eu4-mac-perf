@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "benchmark"))
 
-from automation import campaign_guard, launch_lease, live_gfx, state  # noqa: E402
+from automation import campaign_guard, launch_lease, state  # noqa: E402
 import eu4_benchmark  # noqa: E402
 import eu4_metal_boot  # noqa: E402
 
@@ -210,8 +210,8 @@ class TimeoutValidationTests(unittest.TestCase):
         for value in (math.nan, math.inf, -math.inf, 0, 0.0, -1, -1.0, True, "30",
                       10 ** 400):
             with self.assertRaises(ValueError):
-                live_gfx._validate_timeout(value)
-        self.assertEqual(live_gfx._validate_timeout(30, field="--timeout"), 30.0)
+                launch_lease.validate_timeout(value)
+        self.assertEqual(launch_lease.validate_timeout(30, field="--timeout"), 30.0)
 
     def test_metal_boot_rejects_invalid_wait_before_spawn(self) -> None:
         for value in (math.nan, math.inf, -math.inf, 0, -1, True, "180"):
