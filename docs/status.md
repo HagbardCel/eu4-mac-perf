@@ -63,9 +63,10 @@ Refused with a precise unsupported result, never approximated:
 - indexed draws and instancing (their accessed vertex ranges are not validated)
 - compressed and floating-point texture levels
 - depth or stencil attachments without their captured clear values
-- culling in the Metal backend unless the workload records that the captured
-  mode was never observed and the qualified reference established the draw was
-  unaffected
+- culling in the Metal backend: no culling is implemented, so an enabled cull
+  state is refused unless the workload is one for which rendering with culling
+  disabled reproduces its captured observation exactly; the original cull mode
+  remains unknown
 - sRGB targets, polygon offset, alpha test, logic operations, depth and stencil
   testing in the Metal backend
 - seed images whose declared layout or origin a backend cannot represent
@@ -78,8 +79,11 @@ Refused with a precise unsupported result, never approximated:
 - The trusted observer and the candidate backend share an address space. The
   worker fence and the distinct validator checkout establish practical
   independence, not protection against arbitrary malicious code.
-- For this pinned isolated Sprite workload, rendering with culling disabled reproduces the captured reference exactly. The original cull mode remains unknown. Equivalence is not established for changed geometry or state. The workload records this assumption explicitly and the
-  qualification report repeats it as one descriptive field.
+- For this pinned isolated Sprite workload, rendering with culling disabled
+  reproduces the captured reference exactly. The original cull mode remains
+  unknown. Equivalence is not established for changed geometry or state. The
+  workload records this assumption explicitly and the qualification report
+  repeats it as one descriptive field.
 - The OpenGL backend's depth and stencil seeds are the captured clear values,
   not arbitrary pre-draw contents; non-uniform observations remain unsupported.
 - Multi-operation workloads, resource-lifetime reuse and externally owned render

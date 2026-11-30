@@ -1,9 +1,8 @@
 /* Direct native workload control: builds the typed workload in memory (no
- * loader, no JSON) and executes it through the ordinary validator and adapter.
- * It also exercises the native validator's refusal paths on shallow copies of
- * that same workload. The test suite compares the rendered bytes with the
- * serialized execution of the same fixture. This is a test host, not a
- * maintained execution mode. */
+ * loader, no JSON), exercises the native validator's refusal paths on shallow
+ * copies, and renders through the ordinary validator and adapter. The test
+ * suite compares the rendered bytes with the serialized execution of the same
+ * fixture. This is a test host, not a maintained execution mode. */
 #import <Foundation/Foundation.h>
 
 #include <stdio.h>
@@ -15,7 +14,6 @@
 #define GL_RGBA8 0x8058u
 #define GL_FLOAT 0x1406u
 
-/* Borrowed from the producer: the NSData objects stay alive for the whole run. */
 static Eu4Bytes borrowed(NSData *data) {
     Eu4Bytes bytes = {(const uint8_t *)data.bytes, data.length};
     return bytes;
@@ -46,10 +44,15 @@ int main(int argc, char **argv) {
                                   withIntermediateDirectories:YES
                                                    attributes:nil
                                                         error:NULL];
-        NSData *seed = read_blob(input, "blobs/seed.bgra");
-        NSData *vertices = read_blob(input, "blobs/vertex.bin");
-        NSData *vertex_shader = read_blob(input, "blobs/shader.vert");
-        NSData *fragment_shader = read_blob(input, "blobs/shader.frag");
+        /* The borrowed byte views are only valid while these objects live. */
+        NSData *seed __attribute__((objc_precise_lifetime)) =
+            read_blob(input, "blobs/seed.bgra");
+        NSData *vertices __attribute__((objc_precise_lifetime)) =
+            read_blob(input, "blobs/vertex.bin");
+        NSData *vertex_shader __attribute__((objc_precise_lifetime)) =
+            read_blob(input, "blobs/shader.vert");
+        NSData *fragment_shader __attribute__((objc_precise_lifetime)) =
+            read_blob(input, "blobs/shader.frag");
         if (seed == nil || vertices == nil || vertex_shader == nil ||
             fragment_shader == nil) {
             fprintf(stderr, "fixture inputs are unreadable\n");
@@ -115,15 +118,19 @@ int main(int argc, char **argv) {
             return 4;
         }
 
+        uint8_t uniform_storage[20] = {0};
         Eu4Uniform bad_uniform;
         memset(&bad_uniform, 0, sizeof(bad_uniform));
         snprintf(bad_uniform.name, sizeof(bad_uniform.name), "COLOR");
         bad_uniform.components = 5;
         bad_uniform.elements = 1;
+        bad_uniform.data.data = uniform_storage;
+        bad_uniform.data.size = sizeof(uniform_storage);
         Eu4Texture bad_texture;
         memset(&bad_texture, 0, sizeof(bad_texture));
         bad_texture.target = 0x0DE0u; /* GL_TEXTURE_1D */
 
+        int failures = 0;
 #define CONTROL(label, expected, statement)                                    \
     do {                                                                       \
         Eu4Attribute trial_attributes[1];                                      \
@@ -135,19 +142,21 @@ int main(int argc, char **argv) {
         Eu4Status status = eu4_workload_validate(&trial, detail, sizeof(detail)); \
         if (status != (expected)) {                                            \
             fprintf(stderr, "control '%s': expected status %d, got %d (%s)\n", \
-                    label, (int)expected, (int)status, detail); \
-            return 4;                                                          \
+                    label, (int)expected, (int)status, detail);               \
+            failures++;                                                        \
         }                                                                      \
-        printf("control ok: %s\n", label);                                     \
     } while (0)
 
-        CONTROL("target extent that would overflow its byte count",
-                EU4_INVALID_INPUT,
-                trial.target.width = UINT32_MAX; trial.target.height = UINT32_MAX);
+        CONTROL("target extent outside the signed GL domain", EU4_INVALID_INPUT,
+                trial.target.width = 1u << 31; trial.target.height = 1u << 31;
+                trial.target.initial_color.size = 0);
         CONTROL("correct seed size with null data pointer", EU4_INVALID_INPUT,
                 trial.target.initial_color.data = NULL);
         CONTROL("shader bytes with null data pointer", EU4_INVALID_INPUT,
                 trial.program.vertex.data = NULL);
+        CONTROL("mismatching shader identity", EU4_INVALID_INPUT,
+                memset(trial.program.vertex_identity, '0',
+                       sizeof(trial.program.vertex_identity) - 1));
         CONTROL("attribute count with null array", EU4_INVALID_INPUT,
                 trial.attributes = NULL);
         CONTROL("attribute buffer extent with null data pointer", EU4_INVALID_INPUT,
@@ -161,6 +170,7 @@ int main(int argc, char **argv) {
         CONTROL("nonzero base vertex", EU4_UNSUPPORTED,
                 trial.draw.base_vertex = 1);
 #undef CONTROL
+        if (failures != 0) return 4;
 
         Eu4GlIdentity identity = {};
         Eu4Status status = eu4_replay_gl(&workload, output.UTF8String, &identity,

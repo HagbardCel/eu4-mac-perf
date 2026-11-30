@@ -573,10 +573,17 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict) -> dict
         environment = dict(zip(
             ("vendor", "renderer", "version", "context_profile"),
             (mode_dir / "observed-context.txt").read_text().splitlines(), strict=True))
+        observed_post = (mode_dir / "observed-0-post.bgra").read_bytes()
+        # The candidate's own readback must agree with the trusted observation;
+        # both use BGRA8 lower-left rows.
+        if (mode_dir / "result.bgra").read_bytes() != observed_post:
+            raise QualificationProblem(
+                "execution_error",
+                f"GL {mode}: candidate readback differs from the trusted observation")
         observations[mode] = {
-            "rows": rows, "environment": environment,
+            "rows": rows, "environment": environment, "readback_matches": True,
             "restore": (mode_dir / "observed-0-restore.bgra").read_bytes(),
-            "post": (mode_dir / "observed-0-post.bgra").read_bytes(),
+            "post": observed_post,
         }
 
     draw, omission = observations["draw"], observations["omit"]
@@ -755,6 +762,7 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
             *, validator_commit: str | None = None,
             self_test: bool = False) -> dict:
     candidate = candidate.resolve()
+    validator_root = REPO_ROOT.resolve()
     refuse_protected_output(output)
     tools = toolchain()
     report = {
@@ -762,7 +770,7 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
         "validator_commit": git(REPO_ROOT, "rev-parse", "HEAD").strip(),
         "validator_clean": not git(REPO_ROOT, "status", "--porcelain").strip(),
         "candidate_checkout": str(candidate),
-        "validator_checkout": str(REPO_ROOT),
+        "validator_checkout": str(validator_root),
         "independent": not self_test,
         "macos_build": macos_build(),
         "toolchain": {key: tools[key] for key in
@@ -792,7 +800,7 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
             if not report["validator_clean"]:
                 raise QualificationProblem(
                     "invalid_provenance", "validator worktree is dirty")
-            if candidate == REPO_ROOT:
+            if candidate == validator_root:
                 raise QualificationProblem(
                     "invalid_provenance",
                     "candidate and validator are the same checkout")
@@ -879,15 +887,19 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
 
     report["mandatory"] = list(MANDATORY)
     report["focused"] = selected is not None
-    failing = [entry for entry in report["cases"] if entry["status"] != "exact"]
-    if selected is not None:
-        report["verdict"] = "focused-exact" if not failing else "focused-fail"
-    else:
-        missing = [name for name in MANDATORY
-                   if name not in {entry["id"] for entry in report["cases"]}]
-        report["verdict"] = "pass" if not failing and not missing and not self_test \
-            else "fail"
+    report["verdict"] = verdict_for(report["cases"], selected, self_test)
     return write_report(report, output)
+
+
+def verdict_for(cases: list[dict], selected: str | None,
+                self_test: bool) -> str:
+    """The final verdict: a pure function of the observed case entries."""
+    failing = [entry for entry in cases if entry["status"] != "exact"]
+    if selected is not None:
+        return "focused-exact" if not failing else "focused-fail"
+    present = {entry["id"] for entry in cases}
+    missing = [name for name in MANDATORY if name not in present]
+    return "pass" if not failing and not missing and not self_test else "fail"
 
 
 def write_report(report: dict, output: Path) -> dict:

@@ -319,7 +319,3 @@ def run_corpus(host: Path, scenarios_path: Path | None = None,
         "identity_failures": failures,
         "verdicts": verdicts,
     }
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

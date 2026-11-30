@@ -356,13 +356,13 @@ static Eu4Status load_uniforms(Eu4Loader *loader, NSArray *records,
         type = field_string(record, @"type");
         if ([type isEqualToString:@"float"] == NO) {
             free(items);
-            return unsupported(reason, size, @"uniform %s has an unsupported type",
-                               item->name);
+            return unsupported(reason, size, @"uniform %lu has an unsupported type",
+                               (unsigned long)i);
         }
         if (resource_bytes(loader, record, @"buffer", &item->data) == false) {
             free(items);
-            return fail(reason, size, @"uniform %s references an undeclared buffer",
-                        item->name);
+            return fail(reason, size, @"uniform %lu references an undeclared buffer",
+                        (unsigned long)i);
         }
     }
     *out = items;
@@ -416,6 +416,10 @@ static Eu4Status load_textures(Eu4Loader *loader, NSArray *records,
     if (records == nil) return EU4_OK;
     Eu4Texture *items = (Eu4Texture *)calloc(records.count ? records.count : 1, sizeof(Eu4Texture));
     if (items == NULL) return fail(reason, size, @"out of memory");
+    /* Hand the array to the workload immediately: every later failure is then
+       released by eu4_workload_release() together with the loaded levels. */
+    *out = items;
+    *count = records.count;
     for (NSUInteger i = 0; i < records.count; i++) {
         NSDictionary *record = records[i];
         Eu4Texture *item = &items[i];
@@ -429,7 +433,6 @@ static Eu4Status load_textures(Eu4Loader *loader, NSArray *records,
             field_u32(record, @"mag_filter", &item->mag_filter) == false ||
             field_u32(record, @"wrap_s", &item->wrap_s) == false ||
             field_u32(record, @"wrap_t", &item->wrap_t) == false) {
-            free(items);
             return fail(reason, size, @"texture %lu is missing a required field",
                         (unsigned long)i);
         }
@@ -446,8 +449,7 @@ static Eu4Status load_textures(Eu4Loader *loader, NSArray *records,
                 field_u32(gl_sampler, @"compare_mode", &item->compare_mode) == false ||
                 field_u32(gl_sampler, @"compare_func", &item->compare_func) == false ||
                 field_float(gl_sampler, @"anisotropy", &item->anisotropy) == false) {
-                free(items);
-                return fail(reason, size, @"texture %lu has an incomplete gl_sampler group",
+                    return fail(reason, size, @"texture %lu has an incomplete gl_sampler group",
                             (unsigned long)i);
             }
             item->gl_sampler_captured = true;
@@ -455,24 +457,19 @@ static Eu4Status load_textures(Eu4Loader *loader, NSArray *records,
         target = field_string(record, @"target_name");
         if (item->target == GL_TEXTURE_2D) {
             if (target != nil && [target isEqualToString:@"2D"] == NO) {
-                free(items);
-                return fail(reason, size, @"texture %lu target disagrees with target_name",
+                    return fail(reason, size, @"texture %lu target disagrees with target_name",
                             (unsigned long)i);
             }
         } else {
-            free(items);
             return unsupported(reason, size, @"texture %lu target 0x%x is not supported",
                                (unsigned long)i, item->target);
         }
         status = load_levels(loader, field_array(record, @"levels"), &item->levels,
                              &item->level_count, reason, size);
         if (status != EU4_OK) {
-            free(items);
             return status;
         }
     }
-    *out = items;
-    *count = records.count;
     return EU4_OK;
 }
 
@@ -659,8 +656,10 @@ static bool known_layout(Eu4Layout layout) {
 static bool identity_matches(const char *identity, Eu4Bytes source) {
     if (identity[0] == 0) return true;
     if (source.data == NULL || source.size == 0) return false;
-    return strcmp(identity,
-                  sha256_hex(source.data, source.size).UTF8String) == 0;
+    char calculated[EU4_HASH_CAP] = {0};
+    snprintf(calculated, sizeof(calculated), "%s",
+             sha256_hex(source.data, source.size).UTF8String);
+    return memcmp(identity, calculated, sizeof(calculated)) == 0;
 }
 
 /* Typed invariants that hold for any workload, however it was obtained. This
@@ -714,6 +713,11 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
         workload->program.fragment.size == 0 ||
         workload->program.fragment.data == NULL) {
         return fail(reason, reason_size, @"program is missing a shader source");
+    }
+    if (workload->program.vertex.size > INT32_MAX ||
+        workload->program.fragment.size > INT32_MAX) {
+        return fail(reason, reason_size,
+                    @"shader source exceeds the signed GL source length");
     }
     if (!valid_bytes(workload->program.constants)) {
         return fail(reason, reason_size, @"constant block has no backing storage");
@@ -879,9 +883,7 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                         workload->samplers[i].name);
         }
     }
-    if (workload->state.viewport[2] <= 0 || workload->state.viewport[3] <= 0 ||
-        workload->state.viewport[2] > INT32_MAX ||
-        workload->state.viewport[3] > INT32_MAX) {
+    if (workload->state.viewport[2] <= 0 || workload->state.viewport[3] <= 0) {
         return fail(reason, reason_size, @"viewport has an invalid extent");
     }
     if (workload->state.scissor &&
@@ -995,7 +997,9 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
 }
 
 void eu4_workload_release(Eu4Workload *workload) {
-    if (workload == NULL) return;
+    /* Only loader-owned storage is released; a directly constructed workload
+       keeps producer ownership of its descriptors and byte views. */
+    if (workload == NULL || workload->owner == NULL) return;
     free(workload->attributes);
     free(workload->uniforms);
     for (size_t i = 0; i < workload->texture_count; i++) {

@@ -18,6 +18,10 @@ HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
          "metal": REPO_ROOT / ".build/arm64/eu4-metal-host"}
 
 
+class StaleOutput(RuntimeError):
+    """The requested output directory already holds another run's artifacts."""
+
+
 def executable(backend: str) -> Path:
     configured = os.environ.get(f"EU4_{backend.upper()}_HOST")
     path = Path(configured) if configured else HOSTS[backend]
@@ -28,7 +32,10 @@ def executable(backend: str) -> Path:
 
 def replay(backend: str, input_dir: Path, out_dir: Path,
            binary: Path | None = None) -> dict:
+    """Run one fresh execution and return its report with the process status."""
     binary = binary or executable(backend)
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise StaleOutput(f"replay output directory is not fresh: {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
     command = [str(binary), "--input", str(input_dir), "--out", str(out_dir)]
     if backend == "gl":
@@ -38,6 +45,7 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     report = json.loads(report_path.read_text()) if report_path.is_file() else {}
     report["exit_code"] = completed.returncode
     report["stderr"] = completed.stderr.strip()
+    report["ok"] = completed.returncode == 0 and report.get("execution") == "completed"
     return report
 
 
@@ -47,9 +55,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     arguments = parser.parse_args(argv)
-    report = replay(arguments.backend, arguments.input, arguments.out)
+    try:
+        report = replay(arguments.backend, arguments.input, arguments.out)
+    except StaleOutput as stale:
+        print(stale, file=sys.stderr)
+        return 2
     print(json.dumps(report, indent=2, sort_keys=True))
-    return 0 if report.get("execution") == "completed" else 1
+    return 0 if report["ok"] else 1
 
 
 if __name__ == "__main__":

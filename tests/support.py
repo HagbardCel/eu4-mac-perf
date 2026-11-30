@@ -1,22 +1,22 @@
 """Shared helpers for the maintained behavioural tests.
 
-Output always goes to a directory this module owns, never into the evidence
-root, so test results cannot pollute retained scientific data.
+Every invocation gets a fresh output directory owned by the test; evidence is
+never written to.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import tempfile
 
+from tools.replay import HOSTS, replay
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
-HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
-         "metal": REPO_ROOT / ".build/arm64/eu4-metal-host"}
-DIRECT_EXECUTABLE = REPO_ROOT / ".build/arm64/eu4-direct-workload"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+DIRECT_EXECUTABLE = REPO_ROOT / ".build/arm64/eu4-direct-workload"
 
 
 def evidence_root() -> Path:
@@ -25,9 +25,10 @@ def evidence_root() -> Path:
     return root()
 
 
-def executable(backend: str = "gl") -> Path:
-    configured = os.environ.get(f"EU4_{backend.upper()}_HOST")
-    return Path(configured) if configured else HOSTS[backend]
+def scratch(test, prefix: str = "eu4-test-") -> Path:
+    directory = Path(tempfile.mkdtemp(prefix=prefix))
+    test.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+    return directory
 
 
 def require_workload(test, name: str) -> Path:
@@ -37,17 +38,10 @@ def require_workload(test, name: str) -> Path:
     return path
 
 
-def require_hosts(test) -> dict:
+def require_hosts(test) -> None:
     missing = [str(path) for path in HOSTS.values() if not path.is_file()]
     if missing:
         test.skipTest(f"native hosts are not built: {', '.join(missing)}")
-    return dict(HOSTS)
-
-
-def scratch(test, prefix: str = "eu4-test-") -> Path:
-    directory = Path(tempfile.mkdtemp(prefix=prefix))
-    test.addCleanup(shutil.rmtree, directory, ignore_errors=True)
-    return directory
 
 
 def require_direct(test) -> Path:
@@ -56,32 +50,26 @@ def require_direct(test) -> Path:
     return DIRECT_EXECUTABLE
 
 
-def run_replay(hosts: dict, backend: str, input_dir: Path, out_dir: Path) -> dict:
-    from tools.replay import replay
+def run_replay(backend: str, input_dir: Path, out_dir: Path) -> dict:
+    """One fresh native execution; the report carries exit code and completion."""
+    return replay(backend, input_dir, out_dir)
 
-    return replay(backend, input_dir, out_dir, binary=hosts[backend])
+
+def _copy(source: Path, destination: Path, prefix: str) -> tuple[Path, dict]:
+    target = Path(tempfile.mkdtemp(prefix=prefix, dir=destination)) / "input"
+    shutil.copytree(source, target)
+    return target, json.loads((target / "workload.json").read_text())
 
 
 def copy_workload(name: str, destination: Path) -> tuple[Path, dict]:
     """Copy one evidence workload input so mutations never touch the original."""
-    source = evidence_root() / "workloads" / name / "input"
-    target = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=destination)) / "input"
-    shutil.copytree(source, target)
-    document = json.loads((target / "workload.json").read_text())
-    return target, document
-
-
-def fixture_gl_state() -> dict:
-    """The fixture's captured GL restore extras, reused by state-refusal controls."""
-    return json.loads((FIXTURES / "tiny-gl/workload.json").read_text())["state"]["gl_state"]
+    return _copy(evidence_root() / "workloads" / name / "input", destination,
+                 f"{name}-")
 
 
 def copy_fixture(destination: Path) -> tuple[Path, dict]:
     """Copy the checked-in public fixture: 4x4 red quad, no private evidence."""
-    target = Path(tempfile.mkdtemp(prefix="tiny-gl-", dir=destination)) / "tiny-gl"
-    shutil.copytree(FIXTURES / "tiny-gl", target)
-    document = json.loads((target / "workload.json").read_text())
-    return target, document
+    return _copy(FIXTURES / "tiny-gl", destination, "tiny-gl-")
 
 
 def write_workload(directory: Path, document: dict) -> None:
@@ -91,19 +79,7 @@ def write_workload(directory: Path, document: dict) -> None:
 
 def recompute_resource_hashes(directory: Path, document: dict) -> None:
     """Re-declare every blob identity after a deliberate mutation."""
-    import hashlib
-
     for resource in document["resources"]:
         path = directory / resource["blob"]
         resource["bytes"] = path.stat().st_size
         resource["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def evidence_listing() -> dict:
-    """A cheap fingerprint of the evidence root used to prove it was untouched."""
-    root = evidence_root()
-    if not root.is_dir():
-        return {}
-    return {path.relative_to(root).as_posix(): path.stat().st_mtime_ns
-            for path in root.rglob("*") if path.is_file()}
-
