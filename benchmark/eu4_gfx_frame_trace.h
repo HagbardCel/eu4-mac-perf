@@ -20,7 +20,7 @@
  * though the title scene is animated, and it keeps the predicate in run-time
  * configuration rather than in the renderer.
  *
- * Environment (configured by automation.m6_frame):
+ * Environment (configured by automation.gfx_frame):
  *   EU4_GFX_FRAME_TRACE_DIR        absolute output directory (required)
  *   EU4_GFX_FRAME_TRACE_CALLERS    comma-separated caller RVAs that must all
  *                                  appear in the selecting frame (hex, "0x")

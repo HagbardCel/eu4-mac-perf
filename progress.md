@@ -6,9 +6,12 @@ remains unresolved. [Current evidence and next discriminator](analysis/m7/event1
 
 # L3.2b infrastructure bootstrap — current progress
 
-> Historical record. The v1 checker and effective-state campaign are retired
-> from maintained main; recover them at `8f154e4a`. The surviving packet
-> validator is `automation/gfx_draw_accept_v2.py`. See
+> Historical record. The v1/v2 checkers, the effective-state, completion and
+> contract campaigns, the versioned contract registry, the provisional
+> checkpoint/ledger machinery and the bootstrap checker are retired from
+> maintained main; recover them at `8f154e4a` (original environment) and
+> `b633b9ad` (completion/contract environment). The surviving independent
+> packet validator is `automation/gfx_packet_validation.py`. See
 > [evidence retention](docs/evidence-retention.md#protected-collections-and-recovery-status).
 
 ## Objective

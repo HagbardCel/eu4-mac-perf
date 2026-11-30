@@ -25,8 +25,8 @@ python3.14 -m automation.test_runner run --profile offline \
 ```
 
 The published L3.2b round-two record binds candidate `8f154e4a…` to oracle
-manifest `f3c87a4a…`. The historical `campaigns/eu4-l32b-reviewer/accept.py`
-checks the recorded identities and review schema. [Retained review](../analysis/gfx-draw/v0/l32b/effective-state/review.json)
+manifest `f3c87a4a…`. Recover the historical `campaigns/eu4-l32b-reviewer/accept.py` at the
+L3.2b pin to re-check the recorded identities and review schema. [Retained review](../analysis/gfx-draw/v0/l32b/effective-state/review.json)
 · [Original recovery sequence](https://github.com/HagbardCel/eu4-mac-perf/blob/8f154e4a810b93c03d8a8d35ac7d97ea0ab6ae18/campaigns/eu4-l32b-effective-state/REVIEW.md)
 
 Record review findings against the tested commit. Review, scientific

@@ -275,5 +275,130 @@ class ReferenceEqualityTests(unittest.TestCase):
         self.assertTrue(Path(result["difference_image"]).is_file())
 
 
+class PresentationValidationTests(unittest.TestCase):
+    """After-present identity, extent, payload and screenshot correspondence.
+
+    Consolidated from the retired M4 campaign checker. The maintained owners are
+    ``live_gfx._presentation_block`` and ``similarity_to_drawable``.
+    """
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.run = Path(self.tmp.name) / "run"
+        self.run.mkdir()
+        self.width = self.height = 8
+        self.raw = bytes((0, 0, 255, 255)) * (self.width * self.height)
+        (self.run / "drawable.bgra").write_bytes(self.raw)
+        self.identity = {
+            "executable_sha256": "a" * 64, "library_sha256": "b" * 64,
+            "session": "session-1", "pid": 7,
+        }
+        self.descriptor = {
+            "schema": "gfx-checkpoint/v1", "checkpoint": "after-present",
+            "occurrence": 1, "executable_sha256": self.identity["executable_sha256"],
+            "library_sha256": self.identity["library_sha256"],
+            "session": self.identity["session"], "caller": {"pid": self.identity["pid"]},
+            "target": {"width": self.width, "height": self.height},
+            "capture": {
+                "raw_file": "drawable.bgra", "raw_bytes": len(self.raw),
+                "raw_sha256": hashlib.sha256(self.raw).hexdigest(),
+            },
+            "gpu": {"completed": True, "command_status": 4},
+            "presentation": {"shown": True, "drawable_readback": True},
+        }
+        self.write_descriptor()
+        self.write_marker(1)
+
+    def write_descriptor(self, occurrence: int = 1, descriptor: dict | None = None) -> None:
+        (self.run / f"checkpoint-after-present-{occurrence}.json").write_text(
+            json.dumps(descriptor or self.descriptor)
+        )
+
+    def write_marker(self, occurrence: int = 1) -> None:
+        (self.run / "presented.json").write_text(json.dumps({
+            "schema": "gfx-presentation/v1", "shown": True,
+            "occurrence": occurrence,
+            "checkpoint_file": f"checkpoint-after-present-{occurrence}.json",
+            "raw_file": "drawable.bgra",
+        }))
+
+    def block(self, **kwargs):
+        return live_gfx._presentation_block(self.run, 1, **kwargs)
+
+    def test_valid_presentation_passes_identity_and_extent(self) -> None:
+        block = self.block(identity=self.identity,
+                           expected_extent=(self.width, self.height))
+        self.assertTrue(block["presented"], block.get("reason"))
+        self.assertEqual(block["occurrence"], 1)
+
+    def test_missing_presentation_is_missing_not_success(self) -> None:
+        (self.run / "checkpoint-after-present-1.json").unlink()
+        block = self.block()
+        self.assertEqual(block["status"], "missing")
+        self.assertFalse(block["presented"])
+
+    def test_identity_and_extent_mismatches_are_refused(self) -> None:
+        cases = [
+            ("library", dict(self.identity, library_sha256="c" * 64),
+             "library identity"),
+            ("session", dict(self.identity, session="other"), "session"),
+            ("pid", dict(self.identity, pid=8), "pid"),
+            ("executable", dict(self.identity, executable_sha256="d" * 64),
+             "executable identity"),
+        ]
+        for label, identity, reason in cases:
+            with self.subTest(label):
+                block = self.block(identity=identity)
+                self.assertFalse(block["presented"])
+                self.assertIn(reason, block["reason"])
+        block = self.block(expected_extent=(self.width * 2, self.height * 2))
+        self.assertFalse(block["presented"])
+        self.assertIn("extent", block["reason"])
+
+    def test_synthetic_observation_cannot_establish_live_execution(self) -> None:
+        synthetic = {key: self.descriptor[key] for key in (
+            "schema", "checkpoint", "occurrence", "target", "capture", "gpu",
+            "presentation")}
+        self.write_descriptor(descriptor=synthetic)
+        block = self.block(identity=self.identity)
+        self.assertFalse(block["presented"])
+        self.assertIn("identity", block["reason"])
+
+    def test_payload_digest_mismatch_is_refused(self) -> None:
+        (self.run / "drawable.bgra").write_bytes(bytes(len(self.raw)))
+        block = self.block()
+        self.assertFalse(block["presented"])
+        self.assertIn("sha256", block["reason"])
+
+    def test_occurrence_two_is_resolved_from_its_own_descriptor(self) -> None:
+        self.descriptor["occurrence"] = 2
+        self.write_descriptor(2)
+        self.write_marker(2)
+        block = live_gfx._presentation_block(self.run, 2)
+        self.assertTrue(block["presented"], block.get("reason"))
+        self.assertFalse(live_gfx._presentation_block(self.run, 1)["presented"])
+
+    def test_screenshot_drawable_correspondence(self) -> None:
+        try:
+            from PIL import Image
+        except Exception:  # noqa: BLE001
+            self.skipTest("PIL is not installed")
+        window = self.run / "window.png"
+        for color, threshold in (((255, 0, 0), 2.0), ((0, 255, 0), 2.0)):
+            Image.new("RGB", (self.width * 2, self.height * 2), color).save(window)
+            result = live_gfx.similarity_to_drawable(
+                window, self.run / "drawable.bgra", self.width, self.height)
+            self.assertEqual(result["status"], "compared")
+            if color == (255, 0, 0):
+                self.assertLess(result["mean_abs_error"], threshold)
+            else:
+                self.assertGreater(result["mean_abs_error"], threshold)
+        window.unlink()
+        missing = live_gfx.similarity_to_drawable(
+            window, self.run / "drawable.bgra", self.width, self.height)
+        self.assertEqual(missing["status"], "unavailable")
+
+
 if __name__ == "__main__":
     unittest.main()

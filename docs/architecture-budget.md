@@ -192,6 +192,26 @@ net test reduction of 218 lines. The campaign's 462 documentation and manifest
 lines are retired separately and are not source census lines. The 29,500 target
 and the pinned totals are unchanged.
 
+The historical campaign and acceptance retirement removes the remaining five
+campaign directories, the v2 draw-acceptance checker (replaced by
+`automation/gfx_packet_validation.py`), the versioned contract registry and
+runner, the provisional-checkpoint and launch-ledger machinery, Oracle
+promotion, historical acceptance helpers and the three command aliases. It
+adds the surviving packet validator (759 lines), presentation identity/extent
+checks in `live_gfx._presentation_block`, `gfx_compare.contribution_metrics`
+and replacement test cases. Measured source diff: **1,351 lines added,
+10,693 removed, 9,342 net maintained lines removed**. Census-counted, the
+deleted enabling and test source totals 5,877 lines and the retired campaign
+source totals 4,207 lines; the retained replacement is 1,230 lines, for a
+**8,854-line net census reduction**. Test source falls by 1,213 raw lines
+against the five retired modules (1,233 including trims to retained tests),
+meeting the 1,200-line test budget. The remaining
+campaigns were deleted rather than archived; recover them at `c6fb68c7` and
+the completion/contract manifests at `b633b9ad`. The measurement runner
+(`benchmark/autonomous_runner.py`) and the M6 orientation diagnostics remain
+outstanding under their functional consolidation scopes. The pinned census and
+the 29,500 target are unchanged.
+
 ### 2.3 Proposed scope transfer requiring operator review
 
 The residual R5c and R5e requirements overlap the contraction owners C1, C2,
@@ -294,30 +314,30 @@ Targets are thousands of authored physical source lines.
 | **B Capture/observation** | 38.085 | 38.085 | 3.5 | 34.585 | 34.585 | Low–medium |
 | B1 Native capture/observation | 33.415 | 33.415 | 2.7 | 30.715 | 30.715 | Low–medium |
 | B2 Session/launch/termination | 4.670 | 4.670 | 0.8 | 3.870 | 3.870 | Medium |
-| **C Replay/validation** | 42.567 | 37.767 | 3.4 | 39.167 | 34.367 | Medium |
-| C1 Evidence and cases | 12.944 | 11.644 | 0.9 | 12.044 | 10.744 | Medium |
+| **C Replay/validation** | 42.567 | 34.746 | 3.4 | 39.167 | 31.346 | Medium |
+| C1 Evidence and cases | 12.944 | 10.604 | 0.9 | 12.044 | 9.704 | Medium |
 | C2 Replay execution | 11.458 | 9.658 | 1.0 | 10.458 | 8.658 | Medium |
 | C3 Differential diagnostics | 7.326 | 6.626 | 0.7 | 6.626 | 5.926 | Medium–high |
-| C4 Independent qualification | 10.839 | 9.839 | 0.8 | 10.039 | 9.039 | Medium |
+| C4 Independent qualification | 10.839 | 7.858 | 0.8 | 10.039 | 7.058 | Medium |
 | **D Reverse engineering** | 31.853 | 31.434 | 3.5 | 28.353 | 27.934 | Medium |
 | D1 Static reverse engineering | 12.962 | 12.962 | 1.3 | 11.662 | 11.662 | Medium |
 | D2 Dynamic tracing/emulation | 8.251 | 8.251 | 0.8 | 7.451 | 7.451 | Medium |
 | D3 Function oracle | 10.221 | 10.221 | 1.4 | 8.821 | 8.821 | Medium |
 | D4 Oracle orchestration | 0.419 | 0 | 0 | 0.419 | 0 | High |
-| **E Agent integration** | 11.214 | 8.014 | 1.5 | 9.714 | 6.514 | Medium |
+| **E Agent integration** | 11.214 | 4.843 | 1.5 | 9.714 | 3.343 | Medium |
 | E1 Scientific tool interface | 2.738 | 2.738 | 0.6 | 2.138 | 2.138 | High |
 | E2 Native DSH integration | 1.376 | 1.376 | 0.9 | 0.476 | 0.476 | Medium–high |
-| E3 Historical campaign orchestration | 7.100 | 3.900 | 0 | 7.100 | 3.900 | Medium |
+| E3 Historical campaign orchestration | 7.100 | 0.729 | 0 | 7.100 | 0.729 | Medium |
 | **F Profiling/infrastructure** | 12.458 | 12.458 | 2.5 | 9.958 | 9.958 | Medium |
 | F1 Profiling and attribution | 8.079 | 8.379 | 2.2 | 5.879 | 6.179 | Medium |
 | F2 General repository tooling | 4.136 | 3.836 | 0.3 | 3.836 | 3.536 | Medium |
 | F3 Historical optimization | 0.243 | 0.243 | 0 | 0.243 | 0.243 | High |
-| **G Tests** | 96.382 | 95.582 | 7.6 | 88.782 | 87.982 | Low–medium |
-| G1 Renderer/capture/replay tests | 60.927 | 60.627 | 3.8 | 57.127 | 56.827 | Low |
+| **G Tests** | 96.382 | 94.347 | 7.6 | 88.782 | 86.747 | Low–medium |
+| G1 Renderer/capture/replay tests | 60.927 | 60.516 | 3.8 | 57.127 | 56.716 | Low |
 | G2 RE/function tests | 19.904 | 19.904 | 1.8 | 18.104 | 18.104 | Low–medium |
-| G3 Agent/qualification tests | 9.017 | 8.517 | 0.9 | 8.117 | 7.617 | Medium |
+| G3 Agent/qualification tests | 9.017 | 7.393 | 0.9 | 8.117 | 6.493 | Medium |
 | G4 Profiling/tooling tests | 6.534 | 6.534 | 1.1 | 5.434 | 5.434 | High |
-| **Total** | 260.372 | 251.153 | 29.5 | 230.872 | 221.653 | Medium |
+| **Total** | 260.372 | 243.726 | 29.5 | 230.872 | 214.226 | Medium |
 
 The proposed target split, before any approved reallocation, is **5,150
 scientific production, 16,750 enabling infrastructure and 7,600 tests**. The
@@ -424,8 +444,8 @@ Children reconcile to parents in [§4.8](#48-parent-child-reconciliation).
 
 | Node | Responsibility | Current owner (representative) | Cur | Post | Target | Save | Main lever | Consequences / risks / preservation | Conf |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |
-| C1a Case representation | Case manifests, scenario, graph, artifacts | `gfx_case`, `gfx_scenario`, `gfx_frame_graph`, `gfx_replay_case`, `gfx_contracts` | 4,553 | 4,053 | 400 | 4,153 | One canonical case/workload representation | Preserve case identity, portability and provenance | Medium |
-| C1b Evidence discovery | Discovery, verification, policy, checkpoints, historical launch provenance | `case_locator`, `evidence_index`, `evidence_policy`, `gfx_checkpoint`, `launch_ledger` | 4,366 | 4,166 | 300 | 4,066 | Reuse existing index/manifest owners | Preserve verified identity, bounds and refusal semantics | Medium |
+| C1a Case representation | Case manifests, scenario, graph, artifacts | `gfx_case`, `gfx_scenario`, `gfx_frame_graph`, `gfx_replay_case` | 4,553 | 3,760 | 400 | 4,153 | One canonical case/workload representation | Preserve case identity, portability and provenance | Medium |
+| C1b Evidence discovery | Discovery, verification, policy | `case_locator`, `evidence_index`, `evidence_policy` | 4,366 | 3,419 | 300 | 4,066 | Reuse existing index/manifest owners | Preserve verified identity, bounds and refusal semantics | Medium |
 | C1c Resource materialization | Materialize inputs, validate paths/budgets | `gfx_replay_case`, `gfx_frame_graph`, `gfx_gl_replay_input` | 4,025 | 3,425 | 200 | 3,825 | Materialize on demand from verified evidence | Preserve path safety, budgets and missing-resource reporting | Medium |
 | C2a Function/operation replay | Function/operation execution and shadow-worker dispatch | `replay_primitive`, `gfx_sprite_replay`, `eu4_gfx_shadow_worker.mm`, shims | 2,826 | 2,526 | 400 | 2,426 | One typed operation/function replay contract | Preserve function evidence tiers | Medium |
 | C2b Frame/sequence replay | Frame, sequence, continuous execution | `gfx_frame`, `gfx_independent_replay`, `m7_continuous` | 7,531 | 6,031 | 400 | 7,131 | One replay interface; consolidate three owners | Preserve checkpoints, ordering and first divergence | Medium |
@@ -435,7 +455,7 @@ Children reconcile to parents in [§4.8](#48-parent-child-reconciliation).
 | C3c Diagnostic reporting | Reports, classification, CLI projections | `gfx_gl_control`, `op_diff`, `startup_diff` | 3,216 | 3,016 | 200 | 3,016 | Reuse one report projection | Preserve actionable diagnostics and missing evidence | Medium |
 | C4a Reference selection | Protected mandatory reference selection | `gfx_prefix_check`, `gfx_qualification`, `verification_manifest` | 1,653 | 1,653 | 200 | 1,453 | One protected policy/selection owner | Preserve independence and mandatory coverage | High |
 | C4b Trusted execution | Sandboxed independent execution | `qualification_sandbox`, `dual_run`, `correction_accept` | 4,412 | 4,412 | 300 | 4,112 | One trusted execution path | Preserve isolation and address-space limits | Medium–high |
-| C4c Decision/receipt | Decision, receipt, publication, legacy acceptance | `gfx_revision`, `draw_accept*`, `contract*`, `infra_accept`, `review_result` | 4,774 | 3,774 | 300 | 4,474 | One qualifier; retire legacy acceptance after coverage migration | Preserve keyless receipt and historical verification | Medium |
+| C4c Decision/receipt | Decision, receipt, publication, independent packet validation | `gfx_revision`, `gfx_packet_validation` | 4,774 | 1,793 | 300 | 4,474 | One qualifier; retire legacy acceptance after coverage migration | Preserve keyless receipt and historical verification | Medium |
 
 ### 4.4 D Reverse engineering
 
@@ -452,7 +472,7 @@ Children reconcile to parents in [§4.8](#48-parent-child-reconciliation).
 | D3b Original/candidate execution | Recorder, drivers, replay, certification record | `oracle/recorder`, `function/replay`, `build_record` | 4,289 | 4,289 | 500 | 3,789 | One recorder/replay owner | Preserve byte-level execution and tiers | Medium |
 | D3c Observation comparison | Oracle comparison and certification | `certify`, `reconstruction_diff` | 2,884 | 2,884 | 300 | 2,584 | Reuse typed comparison | Preserve exact before/after and negative controls | Medium |
 | D3d Qualification integration | Oracle qualification integration | `certify/__init__`, `recorder/schema`, `policy_reference` | 593 | 593 | 300 | 293 | Share C4 policy/receipt | Preserve protected scope and promotion | Medium |
-| D4 Oracle orchestration | Historical oracle promotion | `oracle_promote.py` | 419 | 0 | 0 | 419 | Fold into D3/C1; archive workflow | Preserve promotion provenance | High |
+| D4 Oracle orchestration | Retired historical oracle promotion | Removed in this PR; recover at `c6fb68c7` | 419 | 0 | 0 | 419 | Retired; promotion provenance remains in Git | Preserve promotion provenance | High |
 
 ### 4.5 E Agent integration
 
@@ -467,8 +487,8 @@ Children reconcile to parents in [§4.8](#48-parent-child-reconciliation).
 | E2c Bounded execution | Bounded launch and scripts | DSH scripts, profile | 310 | 310 | 200 | 110 | Reuse DSH lifecycle | Preserve deadline/cancellation | Medium |
 | E2d Git checkpoint/recovery | Candidate snapshot and receipts | `candidate_snapshot`, `dsh_receipts` | 670 | 670 | 200 | 470 | Reuse Git/DSH checkpoint | Preserve recovery and immutability | Medium |
 | E3a Campaign drivers | Historical autonomous runner | `autonomous_runner` | 1,029 | 729 | 0 | 1,029 | Move measurement orchestration to F1/F2; archive campaign paths | Preserve findings, measurement behavior and recovery | Medium |
-| E3b Historical acceptance | Campaign acceptance wrappers | `campaigns/*/accept.py`, manifests | 2,441 | 1,641 | 0 | 2,441 | Archive after case migration | Preserve case identities and negatives | Medium |
-| E3c Frozen duplicate hosts | Frozen campaign capture hosts | `campaigns/*/frozen/` | 3,630 | 1,530 | 0 | 3,630 | Archive; use canonical capture | Preserve reproduction and evidence | Medium |
+| E3b Historical acceptance | Campaign acceptance wrappers | Retired; recover at `c6fb68c7` | 2,441 | 0 | 0 | 2,441 | Archive after case migration | Preserve case identities and negatives | Medium |
+| E3c Frozen duplicate hosts | Frozen campaign capture hosts | Retired; maintained fixtures are in `tests/` | 3,630 | 0 | 0 | 3,630 | Archive; use canonical capture | Preserve reproduction and evidence | Medium |
 
 ### 4.6 F Profiling and infrastructure
 
@@ -495,13 +515,13 @@ infrastructure. Test reduction follows functionality consolidation.
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |
 | G1a OpenGL backend contracts | GL state/resource/draw/readback invariants | `test_gfx_gl*`, `test_gl_reference`, GL hosts | 2,286 | 2,286 | 500 | 1,786 | Consolidate GL hosts; parameterize cases | Preserve qualified offscreen draw and refusal cases | Medium |
 | G1b Metal backend contracts | Metal state/resources/draw/init/presentation invariants | `test_gfx_metal*`, `test_metal*`, `gfx_*_host`, `metal_boot_host` | 14,227 | 14,227 | 900 | 13,327 | Consolidate native hosts; retain state/ABI/lifetime | Preserve scoped M4/M5/M6 behavior | Low–medium |
-| G1c Capture/observation contracts | Capture health, observables, serialization | `test_gfx_capture*`, observe/frame/startup/UV2 tests | 25,597 | 25,597 | 500 | 25,097 | Parameterize observables; delete wrapper tests | Preserve missing/unsupported observations and health | Low |
-| G1d Replay/comparison contracts | Replay, sequence, comparison, divergence cases | `test_gfx_replay*`, `test_gfx_frame*`, `test_gfx_compare*`, sequence supervisor tests | 17,923 | 17,623 | 900 | 17,023 | Share cases and builds; one comparison contract | Preserve exact/negative/state-only cases | Low–medium |
-| G1e Authentic regression cases | M4/M5 and authentic retained cases | `test_m4_accept`, `test_m5_accept`; event-prefix region | 894 | 894 | 1,000 | −106 | Keep case identities; consolidate per invariant | Preserve authentic evidence and case scope | Medium |
+| G1c Capture/observation contracts | Capture health, observables, serialization | `test_gfx_capture*`, observe/frame/startup/UV2 tests, packet validation | 25,597 | 25,947 | 500 | 25,097 | Parameterize observables; delete wrapper tests | Preserve missing/unsupported observations and health | Low |
+| G1d Replay/comparison contracts | Replay, sequence, comparison, divergence cases | `test_gfx_replay*`, `test_gfx_frame*`, `test_gfx_compare*`, sequence supervisor tests | 17,923 | 17,595 | 900 | 17,023 | Share cases and builds; one comparison contract | Preserve exact/negative/state-only cases | Low–medium |
+| G1e Authentic regression cases | M4/M5 and authentic retained cases | event-prefix region | 894 | 461 | 1,000 | −106 | Keep case identities; consolidate per invariant | Preserve authentic evidence and case scope | Medium |
 | G2a Engine semantic contracts | Reconstructed function/renderer contracts | `test_reconstruction_faithful`, semantic dossiers | 856 | 856 | 400 | 456 | Consolidate semantic contracts | Preserve ABI and byte-level claims | Medium |
 | G2b Function oracle/ABI contracts | Oracle, recorder, ABI, RE tests | `test_oracle*`, `test_re*`, `test_ghidra*`, `test_trace*` | 19,048 | 19,048 | 1,400 | 17,648 | Parameterize corpus rows; share native harnesses | Preserve tiers, diversity and negative rows | Low–medium |
-| G3a Qualification invariants | Policy, independence, receipts, sandbox, trusted-prefix validation | `test_correction_accept`, `test_gfx_infra_frozen`, prefix region | 3,052 | 3,052 | 500 | 2,552 | One qualification contract | Preserve independence and fail-closed behavior | Medium |
-| G3b Agent integration | DSH, tools, campaign/workflow tests | DSH plugin tests, `test_agent_tools`, campaign tests | 5,965 | 5,465 | 400 | 5,565 | Retire campaign tests; one tool contract | Preserve cancellation and trust boundaries | Medium |
+| G3a Qualification invariants | Policy, independence, receipts, sandbox, trusted-prefix validation | `test_correction_accept`, prefix region | 3,052 | 2,101 | 500 | 2,552 | One qualification contract | Preserve independence and fail-closed behavior | Medium |
+| G3b Agent integration | DSH, tools, campaign/workflow tests | DSH plugin tests, `test_agent_tools` | 5,965 | 5,292 | 400 | 5,565 | Retire campaign tests; one tool contract | Preserve cancellation and trust boundaries | Medium |
 | G4a Profiling contracts | CPU/power/frame measurement tests | `test_r0*`, `test_cpu*`, `test_thread_cpu*` | 3,464 | 3,464 | 700 | 2,764 | Test measurement mechanics | Preserve unavailable-counter and reconcile failures | High |
 | G4b General tooling tests | Runner, profiles, repo guards, build | `test_test_runner`, `test_repo_inventory`, `test_test_profiles`, runtime and doc guards | 3,070 | 3,070 | 400 | 2,670 | Reuse standard runner; keep guards | Preserve mandatory gate and build failures | High |
 
@@ -655,18 +675,18 @@ findings.
 | `automation/agent_tools.py` | Simplify | E1 | One catalog; move descriptions/dispatch to functional owners where practical |
 | `automation/campaign_guard.py` | Consolidate | B2 | Active launch/campaign safety consumed by live entry points; merge into B2a after live safety unification |
 | `automation/gfx_display.py` | Retain/Simplify | B2c | Virtual-display/window isolation and restoration; reuse AppKit/OS APIs; preserve cleanup |
-| `automation/launch_ledger.py` | Retain compatibility reader | C1b | Historical launch provenance and packet-checker compatibility; retire after retained cases migrate. Do not reintroduce budget/authorization use |
+| `automation/launch_ledger.py` | Retired | C1b | Removed; finite-positive timeout validation now lives in `automation/live_gfx.py`. Recover the workflow ledger and receipt selection at `b633b9ad` |
 | `benchmark/eu4_gfx_shadow_worker.py` | Retain enabling wrapper | A1e | Compiler/process/communication wrapper |
 | `benchmark/eu4_gfx_shadow_worker.mm` | Simplify | C2a | Operation dispatch, validation, resource tracking and observation; delegates rendering to existing renderer functions |
 | `automation/autonomous_runner.py` | Simplify/Archive | E3 → F1/F2 | Move measurement orchestration used by profiling to F1/F2; retire campaign-specific paths after migration |
-| `automation/gfx_draw_accept.py` | Retired | C4c | Retired from maintained main; `automation/gfx_draw_accept_v2.py` is the surviving checker. Recover the corrected original verification environment at `8f154e4a`. The effective-state campaign and its duplicated native fixture pair were retired with it. |
-| `automation/gfx_draw_accept_v2.py` | Simplify | C4 | Retain validated/provisional/missing semantics in one qualifier |
+| `automation/gfx_draw_accept.py` | Retired | C4c | Retired from maintained main. Recover the corrected original verification environment at `8f154e4a`. The effective-state campaign and its duplicated native fixture pair were retired with it. |
+| `automation/gfx_draw_accept_v2.py` | Retired; replaced | C4 | `automation/gfx_packet_validation.py` retains the scientific validation (validated/provisional/missing/invalid, original-byte binding, static spans) without campaign orchestration |
 | `automation/gfx_dual_run.py` | Consolidate | C2/C4 | Retain alignment/dump primitives; remove campaign coordinator role |
-| `automation/acceptance.py`, `gfx_contract_accept.py`, `gfx_contract_runner.py`, `gfx_infra_accept.py` | Consolidate/Remove | C4 | Fold reusable checks into one authority |
+| `automation/acceptance.py`, `gfx_contract_accept.py`, `gfx_contract_runner.py`, `gfx_infra_accept.py` | Removed | C4 | Retired; no replacement acceptance layer |
 | `benchmark/r0_*.py`, `benchmark/eu4_r0_*.c/.h` | Generalize/Simplify | F1/B1 | Preserve measurement protocol as data/constants; rename to functional roles |
 | `automation/m7_continuous.py` | Rename/Consolidate | C2 | Express as sequence replay; historical case IDs remain data |
 | `automation/m6_live_capture.py`, `m6_live_accept.py` | Consolidate | B1/C4 | Fold into capture/session and qualification |
-| `automation/m5_replay.py`, `m6_compare.py`, `m6_frame.py` | Remove | C2 | Six-line compatibility shims; retire after last callers migrate |
+| `automation/m5_replay.py`, `m6_compare.py`, `m6_frame.py` | Removed | C2 | Retired; use `gfx_sprite_replay`, `gfx_frame_pixels` and `gfx_frame` |
 | `analysis/metal-stage-d/`, `analysis/gfx-shader/` | Archive | A6 | Migrate `test_metal_color_ref`, `test_metal_simple_ref`, `test_gfx_draw_indexed`; preserve findings |
 | `analysis/harness-remediation/evidence/efficiency/trials.py` | Archive | F3 | Preserve negative efficiency findings |
 | `tooling/common/repo_*`, doc/link/tracked-path guards | Retain | F2 | Keep repository audit and CI guards; no new governance engine |
@@ -695,7 +715,7 @@ Categories:
 | --- | --- | --- | --- |
 | `renderer/metal/eu4_gfx_frame_replay.mm` M5 comment | 1 | Comment only; A1 | May remain as provenance |
 | `renderer/gl/eu4_gfx_draw_control.c` M7 comment | 1 | Comment only; A3 | May remain |
-| `benchmark/eu4_gfx_frame_trace.h` `automation.m6_frame` comment | 1 | Comment only; B1 | Update with functional name during consolidation |
+| `benchmark/eu4_gfx_frame_trace.h` `automation.m6_frame` comment | 0 | Comment only; B1 | Updated to `automation.gfx_frame` in this PR |
 | Historical seals and `m7-live-frame-*`/`m7-continuous-frame-*` case IDs | 2/4 | Stored case IDs are legitimate; newly generated IDs are historical naming in new records | Convert new IDs to functional case identities; retain old IDs as data |
 | `automation/gfx_prefix_check.py` accepts `m7-trusted-evidence/v1` | 3 | Legacy reader; C4 | Keep until retained cases migrate; document compatibility |
 | `automation/case_locator.py` accepts `m7-trusted-evidence/v1` | 3 | Legacy reader; C1 | Keep until locator records migrate |
@@ -708,7 +728,7 @@ Categories:
 | `automation/gfx_revision.py` imports `campaign_guard` and `require_active_from_env` | 5 | Qualification C4 | Remove campaign dependency after live launch safety unification |
 | `automation/agent_tools.py` M7 help/reasons and sequence dispatch | 5 | Tool interface E1 | Rename to frame/sequence/diagnosis by function |
 | `automation/gfx_frame.py` vs `gfx_independent_replay.py` vs `m7_continuous.py` | 6 | Duplicated replay pipelines; C2 | Consolidate under one replay owner |
-| `automation/gfx_draw_accept_v2.py` vs contract/infra acceptance | 6 | Duplicated acceptance pipelines; C4 | v1 retired; consolidate the remaining qualifier and acceptance layers |
+| `automation/gfx_draw_accept_v2.py` vs contract/infra acceptance | 0 | Duplicated acceptance pipelines; C4 | v1, v2 and the contract/infra acceptance layers are retired; one independent packet validator remains |
 | `campaigns/eu4-l32b-complete/frozen/gfx_startup_trace_host.c` duplicates `tests/gfx_startup_trace_host.c` | 6 | Duplicate historical host; B1/E3 | `tests/` is the maintained fixture; the completion campaign copy is the remaining historical duplicate |
 | `tests/test_m4_accept.py`, `test_m5_accept.py`, `test_m6_*`, `test_m7_*`, `test_r0_*` | 2/6 | Case identities legitimate; module names historical | Consolidate tests by functional contract; keep case IDs |
 

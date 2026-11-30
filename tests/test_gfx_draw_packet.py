@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 import eu4_gfx_draw_packet as packet_builder  # noqa: E402
 import eu4_gfx_op_capture as capture  # noqa: E402
 import automation.live_gfx as live_gfx  # noqa: E402
-from automation import gfx_draw_accept_v2 as accept  # noqa: E402
+from automation import gfx_packet_validation as validation  # noqa: E402
 
 BASE_CAPTURE = ROOT / "analysis" / "gfx-ops" / "v0" / "capture"
 DRAW_RVA = "0x15ea789"
@@ -528,12 +528,12 @@ class DrawPacketTests(unittest.TestCase):
             hashes = packet["provenance"]["source_hashes"]
             self.assertIn("payloads/vb_1.bin", hashes)
             self.assertIn("payloads/matrix.bin", hashes)
-            ctx, error = accept.validate_capture(
+            ctx, error = validation.validate_capture(
                 capture_dir, DIGEST, {"library_sha256": DIGEST}
             )
             self.assertIsNone(error, error)
             self.assertIsNotNone(ctx)
-            validated, error = accept.validate_packet(
+            validated, error = validation.validate_packet(
                 packet, output, ctx, REQUIRED
             )
             self.assertIsNone(error, error)
@@ -542,7 +542,7 @@ class DrawPacketTests(unittest.TestCase):
             self.assertEqual(validated["missing"], [])
             self.assertEqual(validated["provisional"], [])
 
-    def _validate_mutation(self, mutate):
+    def _validate_mutation(self, mutate, *, packet_ready: bool = False):
         """Apply *mutate* to a fresh packet built from synthetic original
         observations, then validate it."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -550,12 +550,13 @@ class DrawPacketTests(unittest.TestCase):
             capture_dir = self._full_capture(directory)
             output = directory / "packet"
             result = packet_builder.write_packet(capture_dir, output)
+            result["packet"]["packet_ready"] = packet_ready
             mutate(result["packet"], output)
-            ctx, error = accept.validate_capture(
+            ctx, error = validation.validate_capture(
                 capture_dir, DIGEST, {"library_sha256": DIGEST}
             )
             self.assertIsNone(error, error)
-            return accept.validate_packet(result["packet"], output, ctx, REQUIRED)
+            return validation.validate_packet(result["packet"], output, ctx, REQUIRED)
 
     def test_draw_packet_rejects_unbound_original_observations(self):
         def matrix_value(packet):
@@ -610,6 +611,27 @@ class DrawPacketTests(unittest.TestCase):
             evidence["sha256"] = hashlib.sha256(bytes(altered)).hexdigest()
             evidence["size"] = len(altered)
 
+        def snapshot_evidence(packet) -> dict:
+            return next(
+                item
+                for item in packet["inputs"]["vertex_buffer_bindings"]["evidence"]
+                if item["type"] == "draw_snapshot"
+            )
+
+        def incorrect_payload_range(packet, _output):
+            evidence = snapshot_evidence(packet)
+            evidence["offset"] = 0
+            evidence["length"] = 0x172
+
+        def invalid_packet_snapshot(packet, _output):
+            snapshot_evidence(packet)["sha256"] = "0" * 64
+
+        def absolute_payload_path(packet, _output):
+            snapshot_evidence(packet)["payload"] = "/tmp/escape.bin"
+
+        def escaping_payload_path(packet, _output):
+            snapshot_evidence(packet)["payload"] = "../escape.bin"
+
         with self.subTest("missing_matrix"):
             def omit_matrix(packet, _output):
                 packet["inputs"]["matrix_constant"]["status"] = "missing"
@@ -634,11 +656,270 @@ class DrawPacketTests(unittest.TestCase):
              "differs from the original operation"),
             ("modified_draw_snapshot", modified_draw_snapshot,
              "selected draw record"),
+            ("incorrect_payload_range", incorrect_payload_range,
+             "outside the selected draw payload"),
+            ("invalid_packet_snapshot", invalid_packet_snapshot,
+             "hash/size mismatch"),
+            ("absolute_payload_path", absolute_payload_path,
+             "payload is missing"),
+            ("escaping_payload_path", escaping_payload_path,
+             "payload is missing"),
         ]:
             with self.subTest(name):
                 validated, error = self._validate_mutation(mutate)
                 self.assertIsNone(validated)
                 self.assertIn(expected, error or "")
+
+SRC_BYTES = b"#version 150\n// captured shader source\n"
+OBJ_BYTES = b"shader-object"
+TEX_BYTES = b"texture-bytes"
+
+
+class PacketValidationPolicyTests(unittest.TestCase):
+    """Field-evidence classification, semantic binding and false readiness.
+
+    These consolidate the retired frozen-infrastructure suite. They exercise
+    the maintained validator directly; there is no candidate-provided contract
+    loading, reviewer schema or campaign promotion.
+    """
+
+    def _evidence_capture(self, directory: Path) -> Path:
+        draw = _draw_row(6, payload="payloads/6-6.bin")
+        draw["completion_seq"] = 4
+        rows = [
+            _resource_row(
+                3,
+                "_GfxInitializeTexture",
+                "0x15ec100",
+                kind="texture_init",
+                resource_id="texture_1",
+                completion_seq=1,
+                contents_known=True,
+                payload={"size": len(TEX_BYTES), "file": "payloads/3-1.bin"},
+            ),
+            _resource_row(
+                4,
+                "_GfxAddVertexShader",
+                "0x15ec200",
+                kind="shader_source",
+                resource_id="shader_1",
+                completion_seq=2,
+                contents_known=True,
+                payload={"size": len(SRC_BYTES), "file": "payloads/4-1.bin"},
+            ),
+            _resource_row(
+                5,
+                "_GfxSetShader",
+                "0x15ec300",
+                kind="shader_set",
+                resource_id="shader_1",
+                completion_seq=3,
+                contents_known=True,
+                payload={"size": len(OBJ_BYTES), "file": "payloads/5-1.bin"},
+            ),
+            draw,
+        ]
+        return _write_capture(
+            directory,
+            rows=rows,
+            payload=_master(),
+            payload_path="payloads/6-6.bin",
+            payloads={
+                "payloads/3-1.bin": TEX_BYTES,
+                "payloads/4-1.bin": SRC_BYTES,
+                "payloads/5-1.bin": OBJ_BYTES,
+            },
+            targets=[
+                {"symbol": symbol, "rva": rva, "length": 6,
+                 "relocation": "safe"}
+                for symbol, rva in (
+                    ("_GfxDraw", DRAW_RVA),
+                    ("_GfxInitializeTexture", "0x15ec100"),
+                    ("_GfxAddVertexShader", "0x15ec200"),
+                    ("_GfxSetShader", "0x15ec300"),
+                )
+            ],
+            summary_overrides={
+                "target_draw_call_id": 6,
+                "draw_observed": len(rows),
+                "draw_qualified": 1,
+            },
+        )
+
+    def _packet_and_ctx(self, directory: Path):
+        capture_dir = self._evidence_capture(directory)
+        output = directory / "packet"
+        packet = packet_builder.write_packet(capture_dir, output)["packet"]
+        ctx, error = validation.validate_capture(
+            capture_dir, DIGEST, {"library_sha256": DIGEST}
+        )
+        self.assertIsNone(error, error)
+        return packet, output, ctx
+
+    def _resource(self, call_id: int, symbol: str, resource_id: str,
+                  payload: str) -> dict:
+        data = {"_GfxInitializeTexture": TEX_BYTES,
+                "_GfxAddVertexShader": SRC_BYTES,
+                "_GfxSetShader": OBJ_BYTES}[symbol]
+        return {
+            "type": "resource_observation",
+            "call_id": call_id,
+            "symbol": symbol,
+            "resource_id": resource_id,
+            "payload": payload,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "size": len(data),
+        }
+
+    def test_field_evidence_classification(self) -> None:
+        draw_record = {"type": "draw_record", "call_id": 6}
+        provisional = [
+            ("shader_identity", [
+                draw_record, self._resource(5, "_GfxSetShader", "shader_1",
+                                            "payloads/5-1.bin"),
+            ]),
+            ("shader_stage_sources", [
+                self._resource(4, "_GfxAddVertexShader", "shader_1",
+                               "payloads/4-1.bin"),
+            ]),
+            ("texture_slot_0_contents", [
+                self._resource(3, "_GfxInitializeTexture", "texture_1",
+                               "payloads/3-1.bin"),
+            ]),
+        ]
+        rejected = [
+            ("shader_identity", []),
+            ("shader_identity", [{"type": "unresolved", "reason_code": "x"}]),
+            ("shader_stage_sources", [draw_record]),
+            ("texture_slot_0_contents", [
+                {"type": "static_reconstruction", "symbol": "_GfxInitializeTexture"},
+            ]),
+            ("shader_stage_sources", [
+                {"type": "static_reconstruction", "symbol": "_GfxAddVertexShader"},
+            ]),
+            ("shader_identity", [
+                draw_record, self._resource(5, "_GfxSetShader", "shader_missing",
+                                            "payloads/5-1.bin"),
+            ], "identity mismatch"),
+            ("render_state_blend", [
+                {"type": "draw_snapshot", "call_id": 6, "offset": 0x30,
+                 "length": 0x24},
+            ]),
+            ("sampler_state", [
+                {"type": "draw_snapshot", "call_id": 999,
+                 "sampler": {"filter": "linear"}},
+            ]),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            packet, output, ctx = self._packet_and_ctx(directory)
+            for field, evidence in provisional:
+                with self.subTest(field=field, outcome="provisional"):
+                    packet["inputs"][field] = {
+                        "status": "established", "value": {}, "evidence": evidence,
+                    }
+                    validated, error = validation.validate_packet(
+                        packet, output, dict(ctx), {"required_inputs": [field]}
+                    )
+                    self.assertIsNone(error, error)
+                    self.assertEqual(validated["provisional"], [field])
+            for entry in rejected:
+                field, evidence = entry[0], entry[1]
+                expected = entry[2] if len(entry) > 2 else "field-relevant evidence"
+                with self.subTest(field=field, outcome="rejected"):
+                    packet["inputs"][field] = {
+                        "status": "established", "value": {}, "evidence": evidence,
+                    }
+                    validated, error = validation.validate_packet(
+                        packet, output, dict(ctx), {"required_inputs": [field]}
+                    )
+                    self.assertIsNone(validated)
+                    self.assertIn(expected, error or "")
+            with self.subTest(field="shader_identity", outcome="missing"):
+                packet["inputs"]["shader_identity"] = {"status": "missing"}
+                validated, error = validation.validate_packet(
+                    packet, output, dict(ctx),
+                    {"required_inputs": ["shader_identity"]},
+                )
+                self.assertIsNone(error, error)
+                self.assertEqual(validated["missing"], ["shader_identity"])
+
+    def test_static_span_identity_hash_and_bytes(self) -> None:
+        from automation import gfx_packet_validation as validator
+        from reverse_engineering.macho_rva import build_synthetic_macho_64
+
+        with tempfile.TemporaryDirectory() as tmp:
+            executable = Path(tmp) / "synthetic.macho"
+            code = b"\x90\x90\x90\x90"
+            executable.write_bytes(build_synthetic_macho_64(
+                image_base=0x100000000, segment_fileoff=0x100,
+                code_bytes=code, vmaddr=0x100000000 + 0x10,
+            ))
+            metadata = {
+                "sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
+                "default_executable": str(executable),
+            }
+            span = {
+                "executable_sha256": metadata["sha256"], "rva": "0x10",
+                "instruction_span": code.hex(),
+                "span_sha256": hashlib.sha256(code).hexdigest(),
+            }
+
+            def verify(candidate: dict) -> str | None:
+                return validator.verify_static_span(
+                    candidate, repo=ROOT, target_metadata=metadata,
+                    manifest_members={},
+                )
+
+            self.assertIsNone(verify(span))
+            cases = [
+                (dict(span, executable_sha256="b" * 64), "executable identity"),
+                (dict(span, span_sha256="c" * 64), "hash"),
+                (dict(span, instruction_span="91" * 4,
+                      span_sha256=hashlib.sha256(b"\x91" * 4).hexdigest()),
+                 "differs from the pinned executable"),
+            ]
+            for candidate, expected in cases:
+                with self.subTest(expected):
+                    self.assertIn(expected, verify(candidate) or "")
+
+    def test_false_readiness_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            packet, output, ctx = self._packet_and_ctx(directory)
+            packet["inputs"]["shader_identity"] = {
+                "status": "established", "value": {},
+                "evidence": [{"type": "draw_record", "call_id": 6},
+                             self._resource(5, "_GfxSetShader", "shader_1",
+                                            "payloads/5-1.bin")],
+            }
+            packet["packet_ready"] = True
+            validated, error = validation.validate_packet(
+                packet, output, dict(ctx), {"required_inputs": ["shader_identity"]}
+            )
+            self.assertIsNone(validated)
+            self.assertIn("packet_ready=true", error or "")
+            packet["inputs"]["shader_identity"] = {"status": "missing"}
+            validated, error = validation.validate_packet(
+                packet, output, dict(ctx), {"required_inputs": ["shader_identity"]}
+            )
+            self.assertIsNone(validated)
+            self.assertIn("packet_ready=true", error or "")
+
+    def test_false_readiness_with_invalid_observation_is_rejected(self) -> None:
+        def forged_matrix(packet, output):
+            forged = b"\xff" * 64
+            (output / "payloads" / "matrix.bin").write_bytes(forged)
+            value = packet["inputs"]["matrix_constant"]["value"]
+            value["hex"] = forged.hex()
+            value["sha256"] = hashlib.sha256(forged).hexdigest()
+
+        validated, error = DrawPacketTests()._validate_mutation(
+            forged_matrix, packet_ready=True
+        )
+        self.assertIsNone(validated)
+        self.assertIn("original constant record", error or "")
+
 
 class DrawCaptureStatusTests(unittest.TestCase):
     def _report(self, **operations):

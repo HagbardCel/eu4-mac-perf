@@ -32,7 +32,6 @@ sys.path.insert(0, str(ROOT / "benchmark"))
 
 import eu4_gfx_op_capture as capture_reader  # noqa: E402
 import eu4_gfx_startup_trace as startup  # noqa: E402
-from automation import launch_ledger  # noqa: E402
 
 EXIT_COMPLETE = 0
 EXIT_INCOMPLETE = 2
@@ -48,6 +47,23 @@ def _rva_value(text: str) -> int:
     if not 0 < value <= 0xFFFFFFFF:
         raise argparse.ArgumentTypeError(f"RVA out of range: {text}")
     return value
+
+
+def _validate_timeout(value, *, field: str = "timeout") -> float:
+    """Return a finite positive timeout, or raise ValueError.
+
+    Booleans and non-numeric values are rejected before a launch so a direct
+    Python caller cannot bypass the CLI checks with NaN or infinity.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field} must be a finite positive number")
+    try:
+        number = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError(f"{field} must be a finite positive number") from exc
+    if not math.isfinite(number) or number <= 0:
+        raise ValueError(f"{field} must be a finite positive number")
+    return number
 
 
 def _capture_status(report: dict, *, until_target_draw: bool = False) -> tuple[str, str]:
@@ -351,8 +367,8 @@ def capture(args: argparse.Namespace) -> int:
         print(f"capture output already exists: {output}", file=sys.stderr)
         return EXIT_INCOMPLETE
     try:
-        launch_ledger.validate_timeout(args.timeout, field="--timeout")
-    except launch_ledger.LedgerError as exc:
+        _validate_timeout(args.timeout, field="--timeout")
+    except ValueError as exc:
         print(f"capture refused: {exc}", file=sys.stderr)
         return EXIT_INCOMPLETE
     until_target_draw = bool(args.until_target_draw)
@@ -1189,7 +1205,9 @@ def _presentation_descriptor(output: Path, occurrence: int = 1) -> tuple[Path, d
 
 
 def _presentation_block(output: Path, occurrence: int = 1,
-                        similarity_threshold: float = 18.0) -> dict:
+                        similarity_threshold: float = 18.0, *,
+                        identity: dict | None = None,
+                        expected_extent: tuple[int, int] | None = None) -> dict:
     path, data = _presentation_descriptor(output, occurrence)
     marker = output / "presented.json"
     if not path.is_file():
@@ -1231,6 +1249,23 @@ def _presentation_block(output: Path, occurrence: int = 1,
         problems.append("present command did not complete")
     if not marker.is_file():
         problems.append("presented.json marker is absent")
+    if identity is not None:
+        if data.get("executable_sha256") != identity.get("executable_sha256"):
+            problems.append("checkpoint executable identity differs from the candidate")
+        if data.get("library_sha256") != identity.get("library_sha256"):
+            problems.append("checkpoint library identity differs from the candidate")
+        if data.get("session") != identity.get("session"):
+            problems.append("checkpoint session differs from the candidate")
+        if (data.get("caller") or {}).get("pid") != identity.get("pid"):
+            problems.append("checkpoint pid differs from the candidate")
+    if expected_extent is not None:
+        target = data.get("target") or {}
+        extent = (target.get("width"), target.get("height"))
+        if extent != tuple(expected_extent):
+            problems.append(
+                f"drawable extent {extent[0]}x{extent[1]} differs from expected "
+                f"{expected_extent[0]}x{expected_extent[1]}"
+            )
     return {
         "status": "ok" if not problems else "invalid",
         "presented": not problems,
