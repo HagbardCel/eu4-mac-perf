@@ -78,8 +78,8 @@ Refused with a precise unsupported result, never approximated:
 - The trusted observer and the candidate backend share an address space. The
   worker fence and the distinct validator checkout establish practical
   independence, not protection against arbitrary malicious code.
-- The captured Sprite cull mode was never observed; the workload records that
-  assumption explicitly and the qualification report repeats it.
+- For this pinned isolated Sprite workload, rendering with culling disabled reproduces the captured reference exactly. The original cull mode remains unknown. Equivalence is not established for changed geometry or state. The workload records this assumption explicitly and the
+  qualification report repeats it as one descriptive field.
 - The OpenGL backend's depth and stencil seeds are the captured clear values,
   not arbitrary pre-draw contents; non-uniform observations remain unsupported.
 - Multi-operation workloads, resource-lifetime reuse and externally owned render

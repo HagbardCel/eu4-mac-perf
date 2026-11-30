@@ -39,6 +39,10 @@ class WorkloadContractTest(unittest.TestCase):
 
     def test_malformed_inputs_are_rejected(self):
         cases = {
+            "mistyped uniforms collection":
+                lambda document: document.__setitem__("uniforms", {}),
+            "mistyped textures collection":
+                lambda document: document.__setitem__("textures", "none"),
             "absolute blob path":
                 lambda document: document["resources"][0].__setitem__(
                     "blob", "/etc/passwd"),

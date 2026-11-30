@@ -99,6 +99,10 @@ CASES = {
                  "layout": "BGRA8", "origin": "lower_left"},
         "pixels": 1930176,
         "contribution": 157254,
+        "assumption": ("For this pinned isolated Sprite workload, rendering with "
+                       "culling disabled reproduces the captured reference exactly. "
+                       "The original cull mode remains unknown. Equivalence is not "
+                       "established for changed geometry or state."),
     },
     "constant-buffer": {
         "kind": "function",
@@ -218,8 +222,8 @@ def build(command: list[str], *, directory: Path, readable=(), linker: Path) -> 
     return {"command": [str(argument) for argument in command]}
 
 
-def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> tuple:
-    tools = toolchain()
+def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
+               tools: dict) -> tuple:
     readable = compiler_inputs(candidate_sources, tools)
     common = [tools["clang"], "-arch", architecture, "-O2",
               "-Wno-deprecated-declarations", "-isysroot", tools["sdk"],
@@ -256,8 +260,8 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str) -> t
     return executable, recipe
 
 
-def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str) -> tuple:
-    tools = toolchain()
+def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str,
+                  tools: dict) -> tuple:
     readable = compiler_inputs(candidate_sources, tools)
     executable = build_dir / "metal-host"
     recipe = build([tools["clangxx"], "-arch", architecture, "-O2", "-fobjc-arc",
@@ -277,8 +281,7 @@ def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str) -
 
 
 def compile_function(candidate_sources: Path, build_dir: Path,
-                     architecture: str) -> tuple:
-    tools = toolchain()
+                     architecture: str, tools: dict) -> tuple:
     readable = compiler_inputs(candidate_sources, tools)
     executable = build_dir / "function-host"
     recipe = build([tools["clangxx"], "-arch", architecture, "-isysroot", tools["sdk"],
@@ -292,21 +295,25 @@ def compile_function(candidate_sources: Path, build_dir: Path,
     return executable, [recipe]
 
 
-def protected_directories() -> tuple[Path, ...]:
-    root = evidence_root()
-    directories = [root / "import", root / "original"]
-    for workload in (root / "workloads").glob("*"):
-        directories.extend((workload / "input", workload / "reference"))
-    return tuple(path.resolve() for path in directories if path.is_dir())
+PROTECTED_ROOTS = ("workloads", "import", "original")
 
 
 def refuse_protected_output(output: Path) -> None:
+    """Refuse a result directory inside the evidence the qualifier protects.
+
+    The comparison is made on resolved paths and does not require the protected
+    directory to exist yet. The `qualification` results area and unrelated
+    temporary directories remain permitted.
+    """
     resolved = output.resolve()
-    for directory in protected_directories():
-        if resolved == directory or directory in resolved.parents:
+    root = evidence_root()
+    for name in PROTECTED_ROOTS:
+        protected = (root / name).resolve()
+        if resolved == protected or protected in resolved.parents:
             raise QualificationProblem(
                 "execution_error",
-                f"qualification output {resolved} is inside protected evidence {directory}")
+                f"qualification output {resolved} is inside protected evidence "
+                f"{protected}")
 
 
 def import_binding(name: str, required: set[str]) -> dict:
@@ -708,6 +715,13 @@ def run_function(case: dict, executable: Path, workdir: Path, constants: dict) -
     if result.get("executed") is False:
         raise QualificationProblem("invalid_provenance",
                                    "; ".join(result["identity_failures"]))
+    # Retain every row the host did produce, including when other rows failed.
+    with (workdir / "rows.jsonl").open("w") as rows:
+        for verdict in result["verdicts"]:
+            rows.write(json.dumps({"id": verdict["id"], "kind": verdict["kind"],
+                                   "failures": verdict["failures"],
+                                   "observation": verdict["observation"]},
+                                  sort_keys=True) + "\n")
     if result.get("execution_errors"):
         raise QualificationProblem(
             "execution_error",
@@ -720,12 +734,6 @@ def run_function(case: dict, executable: Path, workdir: Path, constants: dict) -
                         f"(first: {failed[0]})")
     if result["total"] != case["cases"]:
         problems.append(f"the corpus has {result['total']} rows, expected {case['cases']}")
-    with (workdir / "rows.jsonl").open("w") as rows:
-        for verdict in result["verdicts"]:
-            rows.write(json.dumps({"id": verdict["id"], "kind": verdict["kind"],
-                                   "failures": verdict["failures"],
-                                   "observation": verdict["observation"]},
-                                  sort_keys=True) + "\n")
     return {"problems": problems,
             "statistics": {"cases": result["total"], "passed": result["passed"],
                            "failed": result["failed"]},
@@ -804,6 +812,8 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                          "evidence_tier": "synthetic" if name == "synthetic-gl"
                          else "emulated-original" if name == "constant-buffer"
                          else "original-eu4"}
+                if "assumption" in case:
+                    entry["assumption"] = case["assumption"]
                 try:
                     if case["kind"] == "function":
                         entry["import_record"] = import_binding(
@@ -817,7 +827,7 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                     build_dir = Path(temporary) / f"build-{name}"
                     build_dir.mkdir()
                     executable, recipe = COMPILERS[case["kind"]](
-                        sources, build_dir, case.get("architecture", "arm64"))
+                        sources, build_dir, case.get("architecture", "arm64"), tools)
                     entry["recipe"] = recipe
                     entry["executable_sha256"] = sha256_file(executable)
                     entry["architecture"] = case.get("architecture", "arm64")

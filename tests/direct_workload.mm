@@ -1,29 +1,31 @@
 /* Direct native workload control: builds the typed workload in memory (no
  * loader, no JSON) and executes it through the ordinary validator and adapter.
- * The test suite compares the result with the serialized execution of the same
- * fixture. This is a test host, not a maintained execution mode. */
+ * It also exercises the native validator's refusal paths on shallow copies of
+ * that same workload. The test suite compares the rendered bytes with the
+ * serialized execution of the same fixture. This is a test host, not a
+ * maintained execution mode. */
 #import <Foundation/Foundation.h>
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "adapter.h"
 #include "workload.h"
 
 #define GL_RGBA8 0x8058u
-#define GL_UNSIGNED_FLOAT 0x1406u
+#define GL_FLOAT 0x1406u
 
-static uint8_t *read_blob(NSString *directory, const char *name, size_t *size) {
-    NSString *path = [directory stringByAppendingPathComponent:
-                      [NSString stringWithUTF8String:name]];
-    NSData *body = [NSData dataWithContentsOfFile:path];
-    if (body == nil || body.length == 0) return NULL;
-    uint8_t *bytes = (uint8_t *)malloc(body.length);
-    if (bytes == NULL) return NULL;
-    memcpy(bytes, body.bytes, body.length);
-    *size = body.length;
+/* Borrowed from the producer: the NSData objects stay alive for the whole run. */
+static Eu4Bytes borrowed(NSData *data) {
+    Eu4Bytes bytes = {(const uint8_t *)data.bytes, data.length};
     return bytes;
+}
+
+static NSData *read_blob(NSString *directory, const char *name) {
+    NSData *data = [NSData dataWithContentsOfFile:
+                    [directory stringByAppendingPathComponent:
+                     [NSString stringWithUTF8String:name]]];
+    return data.length > 0 ? data : nil;
 }
 
 int main(int argc, char **argv) {
@@ -44,15 +46,12 @@ int main(int argc, char **argv) {
                                   withIntermediateDirectories:YES
                                                    attributes:nil
                                                         error:NULL];
-        size_t seed_size = 0, vertex_size = 0, vertex_shader_size = 0,
-               fragment_shader_size = 0;
-        uint8_t *seed = read_blob(input, "blobs/seed.bgra", &seed_size);
-        uint8_t *vertices = read_blob(input, "blobs/vertex.bin", &vertex_size);
-        uint8_t *vertex_shader = read_blob(input, "blobs/shader.vert", &vertex_shader_size);
-        uint8_t *fragment_shader = read_blob(input, "blobs/shader.frag",
-                                             &fragment_shader_size);
-        if (seed == NULL || vertices == NULL || vertex_shader == NULL ||
-            fragment_shader == NULL) {
+        NSData *seed = read_blob(input, "blobs/seed.bgra");
+        NSData *vertices = read_blob(input, "blobs/vertex.bin");
+        NSData *vertex_shader = read_blob(input, "blobs/shader.vert");
+        NSData *fragment_shader = read_blob(input, "blobs/shader.frag");
+        if (seed == nil || vertices == nil || vertex_shader == nil ||
+            fragment_shader == nil) {
             fprintf(stderr, "fixture inputs are unreadable\n");
             return 2;
         }
@@ -63,10 +62,9 @@ int main(int argc, char **argv) {
         snprintf(attributes[0].name, sizeof(attributes[0].name), "in_POSITION");
         attributes[0].enabled = true;
         attributes[0].components = 2;
-        attributes[0].gl_type = GL_UNSIGNED_FLOAT;
+        attributes[0].gl_type = GL_FLOAT;
         attributes[0].stride = 8;
-        attributes[0].buffer.data = vertices;
-        attributes[0].buffer.size = vertex_size;
+        attributes[0].buffer = borrowed(vertices);
 
         Eu4Workload workload;
         memset(&workload, 0, sizeof(workload));
@@ -78,12 +76,9 @@ int main(int argc, char **argv) {
         workload.target.color_bits[2] = workload.target.color_bits[3] = 8;
         workload.target.initial_layout = EU4_LAYOUT_BGRA8;
         workload.target.initial_origin = EU4_ORIGIN_LOWER_LEFT;
-        workload.target.initial_color.data = seed;
-        workload.target.initial_color.size = seed_size;
-        workload.program.vertex.data = vertex_shader;
-        workload.program.vertex.size = vertex_shader_size;
-        workload.program.fragment.data = fragment_shader;
-        workload.program.fragment.size = fragment_shader_size;
+        workload.target.initial_color = borrowed(seed);
+        workload.program.vertex = borrowed(vertex_shader);
+        workload.program.fragment = borrowed(fragment_shader);
         workload.attributes = attributes;
         workload.attribute_count = 1;
         workload.state.color_mask[0] = workload.state.color_mask[1] = 1;
@@ -115,16 +110,61 @@ int main(int argc, char **argv) {
         workload.draw.instance_count = 1;
 
         char reason[512] = {0};
-        Eu4Status status = eu4_workload_validate(&workload, reason, sizeof(reason));
-        if (status == EU4_OK) {
-            Eu4GlIdentity identity = {};
-            status = eu4_replay_gl(&workload, output.UTF8String, &identity, reason,
-                                   sizeof(reason));
+        if (eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK) {
+            fprintf(stderr, "valid workload refused: %s\n", reason);
+            return 4;
         }
-        free(seed);
-        free(vertices);
-        free(vertex_shader);
-        free(fragment_shader);
+
+        Eu4Uniform bad_uniform;
+        memset(&bad_uniform, 0, sizeof(bad_uniform));
+        snprintf(bad_uniform.name, sizeof(bad_uniform.name), "COLOR");
+        bad_uniform.components = 5;
+        bad_uniform.elements = 1;
+        Eu4Texture bad_texture;
+        memset(&bad_texture, 0, sizeof(bad_texture));
+        bad_texture.target = 0x0DE0u; /* GL_TEXTURE_1D */
+
+#define CONTROL(label, expected, statement)                                    \
+    do {                                                                       \
+        Eu4Attribute trial_attributes[1];                                      \
+        memcpy(trial_attributes, attributes, sizeof(attributes));               \
+        Eu4Workload trial = workload;                                          \
+        trial.attributes = trial_attributes;                                    \
+        statement;                                                             \
+        char detail[512] = {0};                                                \
+        Eu4Status status = eu4_workload_validate(&trial, detail, sizeof(detail)); \
+        if (status != (expected)) {                                            \
+            fprintf(stderr, "control '%s': expected %s, got %s (%s)\n", label, \
+                    eu4_status_name(expected), eu4_status_name(status), detail); \
+            return 4;                                                          \
+        }                                                                      \
+        printf("control ok: %s\n", label);                                     \
+    } while (0)
+
+        CONTROL("target extent that would overflow its byte count",
+                EU4_INVALID_INPUT,
+                trial.target.width = UINT32_MAX; trial.target.height = UINT32_MAX);
+        CONTROL("correct seed size with null data pointer", EU4_INVALID_INPUT,
+                trial.target.initial_color.data = NULL);
+        CONTROL("shader bytes with null data pointer", EU4_INVALID_INPUT,
+                trial.program.vertex.data = NULL);
+        CONTROL("attribute count with null array", EU4_INVALID_INPUT,
+                trial.attributes = NULL);
+        CONTROL("attribute buffer extent with null data pointer", EU4_INVALID_INPUT,
+                trial.attributes[0].buffer.data = NULL);
+        CONTROL("unsupported attribute divisor", EU4_UNSUPPORTED,
+                trial.attributes[0].divisor = 1);
+        CONTROL("invalid uniform component count", EU4_INVALID_INPUT,
+                trial.uniforms = &bad_uniform; trial.uniform_count = 1);
+        CONTROL("unsupported texture target", EU4_UNSUPPORTED,
+                trial.textures = &bad_texture; trial.texture_count = 1);
+        CONTROL("nonzero base vertex", EU4_UNSUPPORTED,
+                trial.draw.base_vertex = 1);
+#undef CONTROL
+
+        Eu4GlIdentity identity = {};
+        Eu4Status status = eu4_replay_gl(&workload, output.UTF8String, &identity,
+                                         reason, sizeof(reason));
         if (status != EU4_OK) {
             fprintf(stderr, "direct workload: %s: %s\n", eu4_status_name(status),
                     reason);

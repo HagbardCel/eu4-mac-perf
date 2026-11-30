@@ -39,10 +39,10 @@ class QualificationTest(unittest.TestCase):
             os.environ["EU4_EVIDENCE_ROOT"] = self.saved_root
 
     def output(self) -> Path:
-        return Path(tempfile.mkdtemp(prefix="qualification-out-"))
+        return support.scratch(self, prefix="qualification-out-")
 
     def candidate_worktree(self) -> Path:
-        directory = Path(tempfile.mkdtemp(prefix="candidate-")) / "worktree"
+        directory = support.scratch(self, prefix="candidate-") / "worktree"
         added = subprocess.run(
             ["git", "-C", str(support.REPO_ROOT), "worktree", "add", "--detach",
              str(directory), head()], capture_output=True, text=True)
@@ -155,7 +155,8 @@ class QualificationTest(unittest.TestCase):
 
     def test_missing_evidence_is_reported(self):
         candidate = self.candidate_worktree()
-        os.environ["EU4_EVIDENCE_ROOT"] = tempfile.mkdtemp(prefix="empty-evidence-")
+        os.environ["EU4_EVIDENCE_ROOT"] = str(
+            support.scratch(self, prefix="empty-evidence-"))
         report = qualify.qualify(candidate, head(), self.output(),
                                  "synthetic-gl", self_test=True)
         self.assertEqual(report["verdict"], "focused-fail")
@@ -165,7 +166,7 @@ class QualificationTest(unittest.TestCase):
         source = qualify.evidence_root() / "workloads/synthetic-gl"
         if not source.is_dir():
             self.skipTest("synthetic evidence is absent")
-        root = Path(tempfile.mkdtemp(prefix="tampered-evidence-"))
+        root = support.scratch(self, prefix="tampered-evidence-")
         shutil.copytree(source, root / "workloads/synthetic-gl")
         (root / "import").mkdir()
         shutil.copyfile(qualify.evidence_root() / "import/synthetic-gl.json",
@@ -198,7 +199,7 @@ class QualificationTest(unittest.TestCase):
                                  capture_output=True)
         self.assertEqual(outside.returncode, 0)
         self.assertEqual(outside.stdout, protected.read_bytes())
-        work = Path(tempfile.mkdtemp(prefix="worker-confinement-"))
+        work = support.scratch(self, prefix="worker-confinement-")
         # cat is the allowed program; the protected file is not in its inputs.
         denied = worker.run(["/bin/cat", str(protected)], writable=work,
                             readable=())
@@ -207,7 +208,7 @@ class QualificationTest(unittest.TestCase):
         self.assertEqual(denied.stdout, "")
 
     def test_candidate_redefining_a_trusted_interface_is_refused(self):
-        repository = Path(tempfile.mkdtemp(prefix="abi-candidate-"))
+        repository = support.scratch(self, prefix="abi-candidate-")
         for relative in qualify.ALLOWLIST:
             target = repository / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -230,7 +231,7 @@ class QualificationTest(unittest.TestCase):
                     text=True).strip()
                 with self.assertRaises(qualify.QualificationProblem) as refused:
                     qualify.materialise(repository, commit,
-                                        Path(tempfile.mkdtemp(prefix="abi-stage-")))
+                                        support.scratch(self, prefix="abi-stage-"))
                 self.assertIn("trusted interface", str(refused.exception))
                 target.write_text(original)
                 subprocess.run(["git", "-C", str(repository), "add", "-A"], check=True)
@@ -238,7 +239,7 @@ class QualificationTest(unittest.TestCase):
                                 "restore"], check=True)
 
     def test_compiler_cannot_read_protected_evidence(self):
-        workspace = Path(tempfile.mkdtemp(prefix="compiler-confinement-"))
+        workspace = support.scratch(self, prefix="compiler-confinement-")
         (workspace / "protected").mkdir()
         (workspace / "protected/probe.h").write_text("#define PROBE_VALUE 42\n")
         (workspace / "src").mkdir()
@@ -261,6 +262,50 @@ class QualificationTest(unittest.TestCase):
             writable=build, linker=Path(tools["linker"]))
         self.assertNotEqual(confined.returncode, 0)
         self.assertIn("not permitted", confined.stderr.lower())
+
+    def test_dirty_candidate_is_invalid_provenance(self):
+        candidate = self.candidate_worktree()
+        (candidate / "untracked.txt").write_text("dirty\n")
+        report = qualify.qualify(candidate, head(), self.output(), "synthetic-gl",
+                                 self_test=True)
+        self.assertEqual(report["verdict"], "fail")
+        self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
+        self.assertIn("dirty", report["cases"][0]["problems"][0])
+
+    def test_existing_output_is_refused_and_untouched(self):
+        output = self.output()
+        sentinel = output / "sentinel.txt"
+        sentinel.write_text("keep\n")
+        with self.assertRaises(qualify.QualificationProblem) as refused:
+            qualify.qualify(support.REPO_ROOT, head(), output, None, self_test=True)
+        self.assertIn("fresh", str(refused.exception))
+        self.assertEqual(sentinel.read_text(), "keep\n")
+        self.assertEqual(sorted(path.name for path in output.iterdir()),
+                         ["sentinel.txt"])
+
+    def test_protected_output_destinations_are_refused(self):
+        root = support.scratch(self, prefix="evidence-root-")
+        for name in qualify.PROTECTED_ROOTS:
+            (root / name).mkdir()
+        (root / "workloads" / "existing").mkdir()
+        os.environ["EU4_EVIDENCE_ROOT"] = str(root)
+        refused = {
+            "workloads root": root / "workloads",
+            "existing workload descendant": root / "workloads" / "existing" / "out",
+            "not-yet-created descendant": root / "workloads" / "future" / "out",
+            "import descendant": root / "import" / "out",
+            "original descendant": root / "original" / "out",
+        }
+        for name, destination in refused.items():
+            with self.subTest(case=name):
+                with self.assertRaises(qualify.QualificationProblem) as refused_by:
+                    qualify.qualify(support.REPO_ROOT, head(), destination,
+                                    "synthetic-gl", self_test=True)
+                self.assertIn("protected evidence", str(refused_by.exception))
+        permitted = root / "qualification" / "out"
+        report = qualify.qualify(self.candidate_worktree(), head(), permitted,
+                                 "synthetic-gl", self_test=True)
+        self.assertEqual(report["cases"][0]["status"], "missing_evidence")
 
 
 if __name__ == "__main__":

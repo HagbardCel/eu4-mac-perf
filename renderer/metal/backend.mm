@@ -205,8 +205,10 @@ static Eu4Status check_supported_state(const Eu4Workload *workload, char *reason
                           "the Metal backend does not implement sRGB targets");
     }
     /* Culling is not implemented. An enabled cull state is refused unless the
-       workload records that the captured mode was never observed and that a
-       qualified reference established the draw was unaffected by it. */
+       workload is one whose captured mode was never observed and for which a
+       qualified reference established that rendering with culling disabled
+       reproduces the captured image exactly. The original mode remains
+       unknown, and nothing is established for changed geometry or state. */
     if (state->cull && state->cull_effect_unobserved == false) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal pipeline does not implement culling");

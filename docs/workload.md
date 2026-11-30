@@ -131,8 +131,10 @@ refuses it instead of applying defaults.
 
 `cull.effect_unobserved` may only be set when the capture recorded culling as
 enabled but never recorded its mode, and a qualified reference established that
-culling did not affect the observed output. A backend without culling refuses an
-enabled cull state unless that assumption is recorded.
+rendering with culling disabled reproduces the captured image exactly. The
+original mode stays unknown; the record is a scoped observation about one pinned
+workload and establishes nothing about changed geometry or state. A backend
+without culling refuses an enabled cull state unless it is recorded.
 
 ## draw
 

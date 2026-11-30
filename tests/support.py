@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -56,18 +55,9 @@ def require_direct(test) -> Path:
 
 
 def run_replay(hosts: dict, backend: str, input_dir: Path, out_dir: Path) -> dict:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    command = [str(hosts[backend]), "--input", str(input_dir), "--out", str(out_dir)]
-    if backend == "gl":
-        command += ["--mode", "draw"]
-    completed = subprocess.run(command, capture_output=True, text=True)
-    report = {}
-    path = out_dir / "execution.json"
-    if path.is_file():
-        report = json.loads(path.read_text())
-    report["exit_code"] = completed.returncode
-    report["stderr"] = completed.stderr.strip()
-    return report
+    from tools.replay import replay
+
+    return replay(backend, input_dir, out_dir, binary=hosts[backend])
 
 
 def copy_workload(name: str, destination: Path) -> tuple[Path, dict]:

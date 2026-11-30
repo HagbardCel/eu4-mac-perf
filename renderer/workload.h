@@ -65,7 +65,7 @@ typedef struct {
     bool srgb;
     Eu4Layout initial_layout;
     Eu4Origin initial_origin;
-    Eu4Bytes initial_color;     /* target-sized seed image; empty means cleared to zero */
+    Eu4Bytes initial_color;     /* required target-sized seed image */
     float initial_depth;        /* depth clear value; required when depth_bits > 0 */
     uint8_t initial_stencil;    /* stencil clear value; required when stencil_bits > 0 */
 } Eu4Target;
@@ -160,10 +160,13 @@ typedef struct {
     uint32_t stencil_zpass;
     uint32_t stencil_write_mask;
     bool cull;
-    /* Set only when the capture recorded culling as enabled but never recorded
-       its mode, and a qualified reference established that culling did not
-       affect the observed output. A backend that implements no culling must
-       refuse an enabled cull state unless this is set. */
+    /* Set only for a pinned workload whose capture recorded culling as enabled
+       but never recorded its mode, and for which a qualified reference
+       established that rendering with culling disabled reproduces the captured
+       image exactly. The original mode stays unknown: this is a scoped
+       observation about one workload, not recovered state, and it establishes
+       nothing about changed geometry or state. A backend that implements no
+       culling must refuse an enabled cull state unless this is set. */
     bool cull_effect_unobserved;
     uint32_t cull_mode;
     uint32_t front_face;
@@ -220,6 +223,11 @@ typedef struct {
  * once, verified against their declared size and sha256, and borrowed by the
  * descriptor arrays.
  *
+ * A workload constructed directly from engine state belongs to its producer:
+ * `eu4_workload_release` only frees loader-owned storage, so the producer keeps
+ * the descriptor arrays and byte views it supplied alive for the whole
+ * execution and frees them itself.
+ *
  * Rejects, with EU4_INVALID_INPUT and a reason: missing or mistyped fields,
  * unknown required enum values, absolute or escaping blob paths, duplicate
  * resource, attribute and texture identities, blob hash and byte-count
@@ -233,8 +241,10 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
                             char *reason, size_t reason_size);
 
 /* Cross-field invariants of the typed workload, independent of how it was
- * obtained. The loader calls this after deserialization; a future live adapter
- * calls it directly after constructing the same state from engine data. */
+ * obtained, including that every supplied byte view has backing storage of the
+ * extent its descriptor requires. This is the authority for what the backends
+ * can render: the loader calls it after deserialization, and a directly
+ * constructed workload must pass it before execution. */
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                 size_t reason_size);
 

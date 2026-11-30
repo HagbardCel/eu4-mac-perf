@@ -97,11 +97,13 @@ class FunctionDifferentialTests(unittest.TestCase):
     def test_signed_division_on_the_buffer_path_is_rejected(self) -> None:
         result = self.run_corpus(self.mutations["signed-division"])
         self.assertEqual(result["failed"], 48)
+        self.assertEqual(result["execution_errors"], [])
         self.assertEqual(result["passed"], 414 - 48)
 
     def test_selector_path_without_the_wrapped_addition_is_rejected(self) -> None:
         result = self.run_corpus(self.mutations["selector-no-add"])
         self.assertEqual(result["failed"], 168)
+        self.assertEqual(result["execution_errors"], [])
         self.assertEqual(result["passed"], 414 - 168)
 
     def test_corrupted_reference_row_is_rejected(self) -> None:
@@ -138,6 +140,19 @@ class FunctionDifferentialTests(unittest.TestCase):
             self.assertEqual(verdict["kind"], "execution_error")
         self.assertFalse(any(verdict["kind"] == "mismatch"
                              for verdict in result["verdicts"]))
+
+    def test_malformed_observation_is_an_execution_error(self):
+        from validation import function_compare
+
+        workspace = Path(tempfile.mkdtemp(prefix="malformed-host-"))
+        host = workspace / "host"
+        host.write_text("#!/bin/sh\ncat >/dev/null\necho '[1,2]'\n")
+        host.chmod(0o755)
+        spec = {"slot": 0, "selector": "00000000", "buffer_first_dword": None,
+                "context": "00" * 0x130}
+        observed, error = function_compare.run_host(host, spec, workspace)
+        self.assertIsNone(observed)
+        self.assertIn("not a JSON object", error)
 
 
 if __name__ == "__main__":

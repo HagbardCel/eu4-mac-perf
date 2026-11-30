@@ -93,9 +93,8 @@ Verification performed during migration:
 Attachments are only representable together with the pre-draw contents that
 were observed: a workload specifying depth or stencil attaches the captured
 clear values, and no backend invents them. The Sprite workload records that
-culling was enabled while its mode was never captured; the qualified reference
-establishes that culling did not affect that draw, and the Metal backend refuses
-an enabled cull state that does not carry that record.
+culling was enabled while its mode was never captured. For this pinned isolated Sprite workload, rendering with culling disabled reproduces the captured reference exactly. The original cull mode remains unknown. Equivalence is not established for changed geometry or state. The Metal
+backend refuses an enabled cull state that does not carry that record.
 
 The mandatory case identities (workload digests, reference digests, expected
 pixel counts and environment) are defined in `validation/qualify.py`, which is

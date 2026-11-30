@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import inspect
 import json
 import os
 import subprocess
@@ -126,18 +125,19 @@ def run_host(host: Path, spec: dict, workdir: Path,
             process = subprocess.run(
                 command, input=protocol, capture_output=True, text=True, timeout=HOST_TIMEOUT
             )
-        elif "stdin_text" in inspect.signature(runner).parameters:
-            process = runner(command, workdir, stdin_text=protocol)
         else:
-            process = runner(command, workdir)
+            process = runner(command, workdir, stdin_text=protocol)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, f"host invocation failed: {exc}"
     if process.returncode != 0:
         return None, f"host exited {process.returncode}: {process.stderr.strip()}"
     try:
-        return json.loads(process.stdout), None
+        observation = json.loads(process.stdout)
     except json.JSONDecodeError as exc:
         return None, f"host result unreadable: {exc}"
+    if not isinstance(observation, dict):
+        return None, "host observation is not a JSON object"
+    return observation, None
 
 
 def compare_case(scenario: dict, expected: dict | None, corpus: dict, context: bytes,
