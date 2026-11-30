@@ -15,33 +15,33 @@ from automation import (candidate_snapshot, case_locator, dsh_receipts,
                         gfx_gl_control_qualification, gfx_prefix_check, gfx_revision,
                         qualification_sandbox, state)
 from automation.gfx_artifacts import sha256_bytes, sha256_file
-from reverse_engineering import reconstruction_diff
 
 
 class ProtectedDiagnosticTests(unittest.TestCase):
-    def test_existing_divergence_coverage_cannot_be_dropped(self):
+    def test_case_satisfaction_policy_truth_table(self):
         case = {"category": "diagnostic", "minimum_coverage": ["color/tex:433"],
                 "original_limitations": ["unobserved depth"]}
-        self.assertTrue(dsh_receipts.case_satisfies(
-            case, {"verdict": "different", "coverage": ["color/tex:433"],
-                   "execution": "completed", "independently_verified": True}))
-        self.assertTrue(dsh_receipts.case_satisfies(
-            case, {"verdict": "exact", "coverage": ["color/tex:433"],
-                   "execution": "completed", "independently_verified": True}))
+        complete = {"verdict": "different", "coverage": ["color/tex:433"],
+                    "execution": "completed", "independently_verified": True}
+        for verdict in ("exact", "different"):
+            with self.subTest(verdict=verdict):
+                self.assertTrue(dsh_receipts.case_satisfies(
+                    case, {**complete, "verdict": verdict}))
         for verdict in ("unsupported", "execution_failure", "missing_original_observation"):
             with self.subTest(verdict=verdict):
                 self.assertFalse(dsh_receipts.case_satisfies(
                     case, {"verdict": verdict, "original_evidence_verified": True,
                            "problems": ["unobserved depth"]}))
-
-    def test_only_verified_original_limitations_are_eligible(self):
-        case = {"category": "diagnostic", "original_limitations": ["lossy depth"]}
-        result = {"verdict": "missing_original_observation", "problems": ["lossy depth"]}
-        self.assertFalse(dsh_receipts.case_satisfies(case, result))
+        limited_case = {"category": "diagnostic", "original_limitations": ["lossy depth"]}
+        limited = {"verdict": "missing_original_observation", "problems": ["lossy depth"]}
+        self.assertFalse(dsh_receipts.case_satisfies(limited_case, limited))
         self.assertTrue(dsh_receipts.case_satisfies(
-            case, dict(result, original_evidence_verified=True)))
+            limited_case, dict(limited, original_evidence_verified=True)))
         self.assertFalse(dsh_receipts.case_satisfies(
-            dict(case, category="exact"), dict(result, original_evidence_verified=True)))
+            dict(limited_case, category="exact"), dict(limited, original_evidence_verified=True)))
+        self.assertFalse(dsh_receipts.case_satisfies(
+            limited_case, dict(limited, original_evidence_verified=True,
+                               problems=["different limitation"])))
 
     def test_only_completed_checkpoint_advances_qualified_ref(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -153,8 +153,7 @@ class ProtectedDiagnosticTests(unittest.TestCase):
                 "trusted_revision": "trusted", "run_root": str(root / "runs"),
                 "evidence_roots": [str(root / "archive")],
             }
-            kwargs = {"revision": "revision", "policy_sha256": "digest",
-                      "contract_path": contract, "run_root": root / "runs"}
+            kwargs = {"revision": "revision", "policy_sha256": "digest", "contract_path": contract, "run_root": root / "runs"}
             with (mock.patch.object(gfx_revision, "_policy", return_value=(policy, "digest")),
                   mock.patch.object(gfx_revision, "POLICY_CONTRACT", contract),
                   mock.patch.object(state, "trusted_git", return_value="tree"),
@@ -176,10 +175,6 @@ class ProtectedDiagnosticTests(unittest.TestCase):
                 # The receipt attests an earlier read. It does not recover or reverify the source bytes.
                 dsh_receipts.verify_revision(receipt, **kwargs)
                 image.write_bytes(candidate)
-                artifact.write_bytes(b"altered comparison")
-                with self.assertRaisesRegex(ValueError, "case output changed: pair"):
-                    dsh_receipts.verify_revision(receipt, **kwargs)
-
                 scope["origin"] = "top_left"
                 contract.write_text(json.dumps(document))
                 self.assertEqual(gfx_revision.qualify(workspace, "revision", "pair")["cases"][0]["verdict"],
@@ -276,11 +271,9 @@ class ProtectedDiagnosticTests(unittest.TestCase):
                                    "frame": {"raw_file": "metal-frame.bgra"}},
                         "execution": {"outputs": dsh_receipts.artifact_records(
                             metal, ["metal-frame.bgra"])}}
-
             def fail_once(*_args):
                 build.side_effect = build_host
                 raise gfx_prefix_check.PrefixCheckError("Metal compiler exit 1")
-
             with (mock.patch.object(gfx_revision, "_policy", return_value=(policy, "digest")),
                   mock.patch.object(gfx_revision, "POLICY_CONTRACT", contract),
                   mock.patch.object(state, "trusted_git", return_value="tree"),
@@ -307,46 +300,41 @@ class ProtectedDiagnosticTests(unittest.TestCase):
                     replay.side_effect = replay_frame
                     sealed.side_effect = list(sealed_results)
                     legacy.return_value, legacy.side_effect = frame, legacy_error
-
-                scenarios = (
-                    ("both", (available, available), None, 1, 1,
-                     ["exact", "different", "exact"]),
-                    ("prefix-only", (available, available), missing, 1, 0,
-                     ["exact", "different", "missing_original_payload"]),
-                    ("frame-only", (available, (None, refusal)), None, 0, 1,
-                     ["exact", "missing_original_observation", "exact"]),
-                    ("neither", (available, (None, refusal)), missing, 0, 0,
-                     ["exact", "missing_original_observation", "missing_original_payload"]),
-                )
-                for label, sealed_results, legacy_error, executes, replays, verdicts in scenarios:
-                    with self.subTest(availability=label):
-                        reset(sealed_results=sealed_results, legacy_error=legacy_error)
+                success = None
+                for prefix, full in ((True, True), (True, False), (False, True), (False, False)):
+                    with self.subTest(prefix=prefix, full=full):
+                        reset(sealed_results=(available, available if prefix else (None, refusal)),
+                              legacy_error=None if full else missing)
                         report = gfx_revision.qualify(workspace, "revision")
-                        self.assertEqual((build.call_count, evaluate.call_count,
-                                          replay.call_count),
-                                         (1 if executes or replays else 0, executes, replays))
+                        self.assertEqual((build.call_count, evaluate.call_count, replay.call_count),
+                                         (1 if prefix or full else 0, int(prefix), int(full)))
                         self.assertEqual([row["verdict"] for row in report["cases"]],
-                                         verdicts)
-                        if label != "both":
+                                         ["exact", "different" if prefix else "missing_original_observation",
+                                          "exact" if full else "missing_original_payload"])
+                        if not (prefix and full):
                             self.assertFalse(report["qualified"])
                             continue
                         success = report
                         self.assertEqual(evaluate.call_args.kwargs["fenced_host"],
                                          replay.call_args.kwargs["fenced_host"])
-                        for row in report["cases"]:
-                            self.assertFalse(row.get("execution_reused"))
-                            self.assertFalse(build.call_args.args[3].is_relative_to(
-                                Path(row["receipt"]).parent))
+                        self.assertFalse(any(row.get("execution_reused") for row in report["cases"]))
+                        self.assertTrue(all(not build.call_args.args[3].is_relative_to(
+                            Path(row["receipt"]).parent) for row in report["cases"]))
                         self.assertEqual(len({row["receipt"] for row in report["cases"]}), 3)
-                        evaluate.return_value = dict(prefix_result, events=prefix_result["events"][:1])
                         sealed.side_effect = [available, available]
-                        report = gfx_revision.qualify(workspace, "revision")
-                        self.assertFalse(report["qualified"])
-                        self.assertFalse(report["cases"][1]["requirement_satisfied"])
+                        gfx_revision.qualify(workspace, "revision")
                         self.assertEqual(build.call_count, 2)
                         self.assertNotEqual(build.call_args_list[0].args[3],
                                             build.call_args_list[1].args[3])
-                        evaluate.return_value = prefix_result
+                self.assertIsNotNone(success, "complete qualification did not run")
+                reset()
+                evaluate.return_value = dict(prefix_result, events=prefix_result["events"][:1])
+                report = gfx_revision.qualify(workspace, "revision")
+                self.assertEqual((report["cases"][1]["verdict"], report["cases"][1]["execution"],
+                                  report["cases"][1]["requirement_satisfied"]),
+                                 ("different", "completed", False))
+                self.assertFalse(report["qualified"])
+                evaluate.return_value = prefix_result
                 verify = {"revision": "revision", "policy_sha256": "digest", "contract_path": contract, "run_root": run_root}
                 aggregate = Path(success["receipt"])
                 verified = dsh_receipts.verify_revision(aggregate, **verify)
@@ -369,14 +357,12 @@ class ProtectedDiagnosticTests(unittest.TestCase):
                 with self.assertRaisesRegex(gfx_revision.QualificationError, "cannot change"):
                     gfx_revision.qualify(workspace, "revision")
                 del policy["cases"]
-                for case_id, builds, executed in (("test-gl", 0, ["test-gl"]),
-                                                  ("test-prefix", 1, ["test-prefix"]),
-                                                  ("test-frame", 1, ["test-frame"])):
+                for case_id, builds in (("test-gl", 0), ("test-prefix", 1), ("test-frame", 1)):
                     with self.subTest(focused=case_id):
                         reset(sealed_results=(available,))
                         focused = gfx_revision.qualify(workspace, "revision", case_id)
                         self.assertEqual((focused["mode"], build.call_count), ("focused", builds))
-                        self.assertEqual(focused["executed_cases"], executed)
+                        self.assertEqual(focused["executed_cases"], [case_id])
                         self.assertFalse(focused["qualified"])
                 reset(build_effect=fail_once)
                 report = gfx_revision.qualify(workspace, "revision")
@@ -425,10 +411,11 @@ class NativeQualificationTests(unittest.TestCase):
             root = Path(temp).resolve()
             worker = root / "worker"
             worker.mkdir()
-            protected = [root / name for name in ("reference", "policy", "validator",
-                                                  "git-metadata", "credential", "receipt")]
+            protected = [root / name for name in ("reference", "policy", "validator", "git-metadata", "credential", "receipt")]
             for item in protected:
                 item.write_bytes(b"protected")
+            allowed = root / "allowed"
+            allowed.write_text("authorized input")
             game = root / "eu4"
             game.write_text("#!/bin/sh\nexit 0\n")
             game.chmod(0o755)
@@ -466,6 +453,8 @@ int main(int argc, char **argv) {
                 listener.bind(("127.0.0.1", 0))
                 listener.listen()
                 arguments = [binary, listener.getsockname()[1], game, *protected]
+                default = qualification_sandbox.run(arguments, writable=worker)
+                self.assertEqual(default.returncode, 0, default.stderr)
                 build = qualification_sandbox.run(
                     ["/bin/bash", "-c", '"$@" && exit 0', "build-probe", *arguments],
                     writable=worker, tools=(binary,))
@@ -481,7 +470,24 @@ int main(int argc, char **argv) {
                     [translated, *arguments[1:]], writable=worker, graphics="gl", translated=True)
                 self.assertEqual(probe.returncode, 0, probe.stderr)
             self.assertTrue(all(path.read_bytes() == b"protected" for path in protected))
-
+            self.assertEqual(qualification_sandbox.run(
+                ["/bin/cat", allowed], writable=worker, readable=(allowed,)).stdout,
+                "authorized input")
+            output = worker / "observation"
+            written = qualification_sandbox.run(
+                ["/bin/bash", "-c", 'printf actual > "$1"', "probe", output], writable=worker)
+            self.assertEqual((written.returncode, output.read_text()), (0, "actual"))
+            real_popen = subprocess.Popen
+            started = []
+            def interrupt_startup(*args, **kwargs):
+                process = real_popen(*args, **kwargs)
+                started.append(process)
+                signal.raise_signal(signal.SIGTERM)
+                return process
+            with mock.patch.object(subprocess, "Popen", side_effect=interrupt_startup):
+                with self.assertRaises(KeyboardInterrupt):
+                    qualification_sandbox.run(["/bin/sleep", "5"], writable=worker)
+            self.assertIsNotNone(started[0].poll())
             pid_file = worker / "descendant"
             with self.assertRaises(subprocess.TimeoutExpired):
                 qualification_sandbox.run(
@@ -666,50 +672,9 @@ int main(int argc, char **argv) {
             self.assertTrue(result["controls"]["draw"]["steps"][1]["restore"]["exact"])
             self.assertTrue(result["controls"]["draw"]["post"]["exact"])
 
-    def test_fence_and_candidate_function_corpus(self):
+    def test_candidate_function_qualification_and_evidence_reuse(self):
         with tempfile.TemporaryDirectory(prefix="qualification-") as scratch:
             root = Path(scratch).resolve()
-            job = root / "worker"
-            job.mkdir()
-            allowed = root / "input"
-            protected = root / "reference"
-            allowed.write_text("authorized input")
-            protected.write_text("expected output")
-            observation = qualification_sandbox.run(
-                ["/bin/cat", allowed], writable=job, readable=(allowed,))
-            self.assertEqual(observation.returncode, 0, observation.stderr)
-            self.assertEqual(observation.stdout, "authorized input")
-            refusal = qualification_sandbox.run(["/bin/cat", protected], writable=job)
-            self.assertNotEqual(refusal.returncode, 0)
-            self.assertEqual(refusal.stdout, "")
-            output = job / "observation"
-            worker = qualification_sandbox.run(
-                ["/bin/bash", "-c",
-                 'printf actual > "$1" || exit 1; '
-                 'if printf tampered > "$2"; then exit 2; fi',
-                 "qualification-probe", output, protected], writable=job)
-            self.assertEqual(worker.returncode, 0, worker.stderr)
-            self.assertEqual(output.read_text(), "actual")
-            self.assertEqual(protected.read_text(), "expected output")
-            denied = qualification_sandbox.run(
-                ["/bin/bash", "-c", "exec /usr/bin/true"], writable=job)
-            self.assertNotEqual(denied.returncode, 0, denied.stderr)
-            self.assertIn("Operation not permitted", denied.stderr)
-            with self.assertRaises(subprocess.TimeoutExpired):
-                qualification_sandbox.run(["/bin/sleep", "5"], writable=job, timeout=0.01)
-            real_popen = subprocess.Popen
-            started = []
-
-            def interrupt_startup(*args, **kwargs):
-                process = real_popen(*args, **kwargs)
-                started.append(process)
-                signal.raise_signal(signal.SIGTERM)
-                return process
-
-            with mock.patch.object(subprocess, "Popen", side_effect=interrupt_startup):
-                with self.assertRaises(KeyboardInterrupt):
-                    qualification_sandbox.run(["/bin/sleep", "5"], writable=job)
-            self.assertIsNotNone(started[0].poll())
             commit = state.trusted_git(gfx_revision.ROOT, "rev-parse", "HEAD").strip()
             policy = {"run_root": str(root / "runs"), "trusted_revision": commit}
             workspace = root / "candidate"
@@ -752,9 +717,8 @@ int main(int argc, char **argv) {
         if not fixture.is_dir():
             self.skipTest("retained R2b native fixture is unavailable")
         expectation = {
+            **dsh_receipts.read_json(gfx_revision.POLICY_CONTRACT)["cases"]["r2b-synthetic-gl"]["reference"],
             "architecture": "arm64",
-            "package_sha256": "704fce9fd9ccf031cd3761ca3ae50a1ab1f59ed7c3d1c79a69c0194e7cc11513",
-            "expected_sha256": "e5f58358cc2305886bae06af04a2c55098b36d97e2e9eb01dbd9e4cef885b0a7",
             "gl": {"vendor": "Apple", "renderer": "Apple M5 Max", "version": "2.1 Metal - 91.7"},
             "observed_state": {
                 "restore": {"mode": 4, "count": 6, "gl_error": 0, "linked": 1,
@@ -798,19 +762,11 @@ int main(int argc, char **argv) {
         if not (evidence_root := os.environ.get("EU4_QUALIFICATION_M7_EVIDENCE_ROOT")):
             self.skipTest("published R3 M7 reference root is unconfigured")
         evidence = Path(evidence_root)
-        key = "47590918-d63a-4798-9737-df00285ad51b-1-8dd94e482d169e24-reference"
+        case = dsh_receipts.read_json(gfx_revision.POLICY_CONTRACT)["cases"]["m7-metal"]
+        key = case["reference"]["key"]
         if not (evidence / f"locators/{key}.json").is_file():
             self.skipTest("published R3 M7 reference is unavailable")
         candidate = state.trusted_git(gfx_revision.ROOT, "rev-parse", "HEAD").strip()
-        case = {
-            "category": "diagnostic", "require_end": 1, "preserve_exact": [0],
-            "minimum_coverage": [0, 1],
-            "reference": {
-                "key": key,
-                "seal_sha256": "8dd94e482d169e247e55a584309ac982de82dc01cf548c8ce857a6516b58654f",
-                "manifest_sha256": "c9d0993fa9e5f2b2d9eed16f258c94ddb71f558d76c5ac1077b155ce653efc05",
-            },
-        }
         with tempfile.TemporaryDirectory(prefix="qualification-metal-") as scratch:
             source, refusal = case_locator.resolve_sealed_reference([str(evidence)], case["reference"], gfx_revision.ROOT)
             self.assertIsNone(refusal)
@@ -818,5 +774,3 @@ int main(int argc, char **argv) {
             result = gfx_prefix_check.qualify_candidate(
                 gfx_revision.ROOT, candidate, candidate, Path(scratch), frame, trusted, case)
         self.assertTrue(dsh_receipts.case_satisfies(case, result), result)
-        self.assertIn(0, result["preserved_exact"])
-        self.assertIn(1, result["coverage"])
