@@ -73,14 +73,16 @@ static int run_gl(const Eu4Workload *workload, NSString *directory) {
     gl_release(resources);
     gl_context_destroy(context);
 
-    NSDictionary *detail = @{
+    NSMutableDictionary *detail = [NSMutableDictionary dictionaryWithDictionary:@{
         @"backend": @"gl",
         @"driver": @{@"vendor": [NSString stringWithUTF8String:vendor],
                      @"renderer": [NSString stringWithUTF8String:renderer],
                      @"version": [NSString stringWithUTF8String:version]},
-        @"artifact": @{@"file": @"result.bgra", @"bytes": @(bytes),
-                       @"layout": @"BGRA8", @"origin": @"lower_left"},
-    };
+    }];
+    if (status == EU4_OK) {
+        detail[@"artifact"] = @{@"file": @"result.bgra", @"bytes": @(bytes),
+                                @"layout": @"BGRA8", @"origin": @"lower_left"};
+    }
     return finish(directory, status, [NSString stringWithUTF8String:reason], detail);
 }
 
@@ -125,13 +127,15 @@ static int run_metal(const Eu4Workload *workload, NSString *directory) {
     free(pixels);
     metal_release(resources);
 
-    NSDictionary *detail = @{
+    NSMutableDictionary *detail = [NSMutableDictionary dictionaryWithDictionary:@{
         @"backend": @"metal",
         @"driver": @{@"device": device.name ?: @"unknown"},
         @"gpu": @{@"completed": @(status == EU4_OK)},
-        @"artifact": @{@"file": @"result.bgra", @"bytes": @(bytes),
-                       @"layout": @"BGRA8", @"origin": @"top_left"},
-    };
+    }];
+    if (status == EU4_OK) {
+        detail[@"artifact"] = @{@"file": @"result.bgra", @"bytes": @(bytes),
+                                @"layout": @"BGRA8", @"origin": @"top_left"};
+    }
     return finish(directory, status, [NSString stringWithUTF8String:reason], detail);
 }
 
