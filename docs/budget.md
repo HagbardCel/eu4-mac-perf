@@ -4,7 +4,10 @@
 
 Count every tracked authored source path once, including blank lines and comments:
 
-`.c .cpp .h .hpp .m .mm .metal .py .js .sh .S .def .cmake`, plus `CMakeLists.txt`.
+`.c .cpp .h .hpp .m .mm .metal .vert .frag .glsl .msl .py .js .sh .S .def .cmake`, plus `CMakeLists.txt`.
+
+Authored shader sources are executable rendering input and are counted wherever
+they live, including fixtures additionally to their test host.
 
 Excluded: documentation (`*.md`, `docs/`), immutable evidence, generated outputs, and declarative test data.
 
@@ -33,41 +36,54 @@ The budget is a design constraint, not a quota. Never compress formatting, drop 
 
 `git ls-files` over the extension set above, counting physical lines. No census framework is maintained.
 
-## Measured pilot (corrected)
+## Measured pilot
 
 | Responsibility | Budget | Actual | Difference |
 | --- | --- | --- | --- |
-| OpenGL backend and adapter | 1 250 | 649 | −601 |
-| Metal backend, adapter and shader | 900 | 754 | −146 |
-| Shared workload and native adapters | 750 | 1 634 | **+884** |
+| OpenGL backend and adapter | 1 250 | 646 | −604 |
+| Metal backend, adapter and shader | 900 | 762 | −138 |
+| Shared workload and native adapters | 750 | 1 404 | **+654** |
 | Engine reconstruction | 150 | 150 | ±0 |
 | Trusted GL observation | 350 | 323 | −27 |
-| Independent qualification | 1 150 | 1 480 | **+330** |
+| Independent qualification | 1 150 | 1 528 | **+378** |
 | Function execution host | 180 | 180 | ±0 |
-| Evidence and CLI | 450 | 223 | −227 |
+| Evidence and CLI | 450 | 224 | −226 |
 | Migration utilities | 300 | 0 | −300 |
-| Build and configuration | 120 | 39 | −81 |
-| Tests | 850 | 772 | −78 |
-| **Total** | **6 450** | **6 204** | **−246** |
+| Build and configuration | 120 | 59 | −61 |
+| Tests | 850 | 974 | **+124** |
+| **Total** | **6 450** | **6 250** | **−200** |
 
-The total is inside the approved allocation and below the 7 000 review
-threshold. It is 104 lines above the follow-up review's preferred 6 100.
+The total stays 200 lines inside the approved allocation and below the 7 000
+review threshold. It is 50 lines above the most recent guideline of 6 100–6 200
+(0.8 %), which is reported rather than resolved by deleting scientific controls.
 
-Deviations, in order of size:
+Deviations:
 
-- **Shared workload and adapters (+884).** The serialized-contract validator
-  and the typed invariants now live in one place, and the deep copy that lets a
-  workload execute without its loader backing store is part of the maintained
-  contract. The OpenGL and Metal adapters, previously duplicated between
-  development replay and the trusted hosts, are now single implementations
-  counted here.
-- **Independent qualification (+330).** Confined compilation and per-row
-  confined execution, validator identity enforcement, macOS applicability,
-  unified restoration/omission verification, and retained observations and
-  recipes.
-- **OpenGL (−601) and Metal (−146)** are smaller because the shared adapters
-  moved out of the backend domain and unsupported branches were deleted.
+- **Shared workload and adapters (+654).** The serialized-contract validator and
+  the typed invariants are one implementation, and the context/submission/
+  readback adapter is now shared by development replay, the trusted hosts and
+  the direct-native control instead of being duplicated per consumer.
+- **Independent qualification (+378).** Confined compilation and per-row
+  execution, validator identity, macOS applicability, unified restoration and
+  omission verification, import-record binding, compiler and SDK identities,
+  and retained observations, recipes and per-row results.
+- **Tests (+124).** The direct-native workload control, ABI-compatibility
+  controls, confinement controls with a successful positive compilation,
+  execution-failure classification, scissor and unsupported-state refusals.
+  Test growth is covered by unique behavioural coverage, not by duplicated
+  cases.
 
-No new framework or runtime dependency was introduced. Test source remains
-below its allocation.
+No framework, registry or new runtime dependency was introduced.
 
+## Reconciliation
+
+Earlier figures in this repository were measured with an extension set that
+omitted authored shader sources and before the final correction:
+
+| Stage | Lines | Note |
+| --- | --- | --- |
+| Clean-baseline pilot | 5 890 | excluded `.vert`/`.frag`; no direct-native control |
+| After the first correction | 6 204 | still excluded shader sources |
+| This revision | 6 250 | counts shader sources; adds the direct-native control and the qualification requirements |
+
+The 6 250 figure is the authoritative maintained-source count for this revision.

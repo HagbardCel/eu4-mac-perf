@@ -4,14 +4,15 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `14e5c5dcc74640150e326dc8c561d6a14ee4ce02` |
-| Validator commit | `14e5c5dcc74640150e326dc8c561d6a14ee4ce02`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/final-14e5c5dc/qualification.json` |
+| Candidate commit | `b20ba3c7` |
+| Validator commit | `b20ba3c7`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/correction-b20ba3c7/qualification.json` |
 | Verdict | `pass`, all four mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
-executable digests, evidence identities and the native observations that were
-compared, so the result can be reviewed without re-running it. Later commits
+compiler and SDK identities, executable digests, evidence and import-record
+identities and the native observations that were compared, so the result can be
+reviewed without re-running it. Later commits
 change documentation only and leave the qualified source closure
 (`validation/qualify.py` `ALLOWLIST`) byte-identical; any change to that closure
 requires a new qualification run and a new row here.
@@ -21,7 +22,9 @@ requires a new qualification run and a new row here.
 | Capability | Implementation | Qualification scope |
 | --- | --- | --- |
 | Typed rendering workload | `renderer/workload.h`, `renderer/workload.mm` | One non-indexed, single-instance draw against one colour attachment. Structural validation is behavioural and covered by tests; the format is documented in [docs/workload.md](workload.md). |
-| Context, submission, readback | `renderer/adapter_gl.mm`, `renderer/adapter_metal.mm` | One implementation shared by development replay and the trusted hosts; qualification compiles it from the validator revision. |
+| Context, submission, readback | `renderer/adapter_gl.mm`, `renderer/adapter_metal.mm` | One implementation shared by development replay, the trusted hosts and the direct-native control; qualification compiles it from the validator revision. |
+| Development replay | `validation/host.mm` (one source, one backend per build) | The development hosts are the trusted hosts, so there is one execution path; the OpenGL host always runs the trusted observer. |
+| Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader and must render the same bytes as the serialized execution of the same fixture. |
 | Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Refuses instancing, indexed draws, float or compressed texture layouts, and seed images whose origin it cannot represent. |
 | Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only; colour-only, single-sample, non-indexed. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
@@ -66,6 +69,7 @@ Refused with a precise unsupported result, never approximated:
 - sRGB targets, polygon offset, alpha test, logic operations, depth and stencil
   testing in the Metal backend
 - seed images whose declared layout or origin a backend cannot represent
+- scissor rectangles outside the Metal target domain
 - GL_CLAMP, sampled-texture settings the Metal backend ignores, constant blocks
   shorter than the reconstructed program's 96-byte prefix
 
