@@ -42,7 +42,7 @@ def profile(readable: tuple[Path, ...], writable: Path, *,
           for path in dict.fromkeys((str(executable), str(Path(executable).resolve())))),
         f"(allow file-write* (subpath {json.dumps(str(writable))}))",
     ]
-    for path in readable:
+    for path in (writable, *readable):
         rule = "subpath" if path.is_dir() else "literal"
         entries.append(
             f"(allow file-read* file-map-executable ({rule} {json.dumps(str(path))}))")
