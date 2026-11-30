@@ -1,8 +1,9 @@
-"""Independent qualification must accept the faithful candidate and reject bad inputs.
+"""Independent qualification: trust boundaries, negative controls and verdicts.
 
-These tests exercise the maintained qualifier itself: immutable candidate
-identity, evidence identity, worker confinement, environment applicability and
-the mandatory aggregate verdict.
+These tests exercise the maintained qualifier: immutable and distinct
+checkouts, evidence identity, worker confinement for both compilation and
+execution, environment applicability, and the difference between a focused
+diagnostic and an aggregate pass.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from validation import qualify
 from validation import worker
 
 
-def commit() -> str:
+def head() -> str:
     return subprocess.check_output(
         ["git", "-C", str(support.REPO_ROOT), "rev-parse", "HEAD"],
         text=True).strip()
@@ -37,57 +38,112 @@ class QualificationTest(unittest.TestCase):
         else:
             os.environ["EU4_EVIDENCE_ROOT"] = self.saved_root
 
-    def qualify(self, *, case=None, candidate=None, revision=None):
-        output = Path(tempfile.mkdtemp(prefix="qualification-test-"))
-        report = qualify.qualify(candidate or support.REPO_ROOT, revision or commit(),
-                                 output, case)
-        self.assertTrue((output / "qualification.json").is_file())
-        return report
+    def output(self) -> Path:
+        return Path(tempfile.mkdtemp(prefix="qualification-out-"))
 
-    def test_mandatory_cases_pass(self):
-        if not qualify.evidence_root().is_dir():
-            self.skipTest(f"evidence root is absent: {qualify.evidence_root()}")
-        report = self.qualify()
-        statuses = {entry["id"]: entry["status"] for entry in report["cases"]}
-        self.assertEqual(report["verdict"], "pass", json.dumps(report, indent=2)[:4000])
-        self.assertEqual(statuses, {name: "exact" for name in qualify.MANDATORY})
-        cases = {entry["id"]: entry for entry in report["cases"]}
-        self.assertEqual(cases["synthetic-gl"]["statistics"]["post"]["pixels"], 16)
-        self.assertEqual(
-            cases["offscreen"]["statistics"]["post"]["mismatched_pixels"], 0)
-        self.assertEqual(
-            cases["offscreen"]["statistics"]["omitted_post_vs_reference"]
-            ["mismatched_pixels"], 482112)
-        self.assertEqual(
-            cases["sprite"]["statistics"]["post"]["mismatched_pixels"], 0)
-        self.assertEqual(cases["sprite"]["statistics"]["contribution"], 157254)
-        self.assertEqual(cases["constant-buffer"]["statistics"]["passed"], 414)
-
-    def test_mismatched_commit_is_invalid_provenance(self):
-        report = self.qualify(case="synthetic-gl", revision="0" * 40)
-        self.assertEqual(report["verdict"], "fail")
-        self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
-
-    def test_dirty_candidate_is_invalid_provenance(self):
-        if not qualify.evidence_root().is_dir():
-            self.skipTest("evidence root is absent")
-        directory = Path(tempfile.mkdtemp(prefix="dirty-candidate-")) / "worktree"
+    def candidate_worktree(self) -> Path:
+        directory = Path(tempfile.mkdtemp(prefix="candidate-")) / "worktree"
         added = subprocess.run(
             ["git", "-C", str(support.REPO_ROOT), "worktree", "add", "--detach",
-             str(directory), commit()], capture_output=True, text=True)
+             str(directory), head()], capture_output=True, text=True)
         if added.returncode:
             self.skipTest(f"cannot create a candidate worktree: {added.stderr.strip()}")
         self.addCleanup(subprocess.run,
                         ["git", "-C", str(support.REPO_ROOT), "worktree", "remove",
                          "--force", str(directory)], capture_output=True)
-        (directory / "uncommitted.txt").write_text("dirty\n")
-        report = self.qualify(case="synthetic-gl", candidate=directory)
+        return directory
+
+    def require_evidence(self):
+        if not qualify.evidence_root().is_dir():
+            self.skipTest(f"evidence root is absent: {qualify.evidence_root()}")
+
+    def test_mandatory_cases_pass_from_a_distinct_checkout(self):
+        self.require_evidence()
+        candidate = self.candidate_worktree()
+        report = qualify.qualify(candidate, head(), self.output(), None,
+                                 validator_commit=head())
+        self.assertEqual(report["verdict"], "pass",
+                         json.dumps(report, indent=2)[:4000])
+        self.assertTrue(report["independent"])
+        self.assertNotEqual(report["candidate_checkout"], report["validator_checkout"])
+        cases = {entry["id"]: entry for entry in report["cases"]}
+        self.assertEqual(set(cases), set(qualify.MANDATORY))
+        self.assertEqual(cases["synthetic-gl"]["statistics"]["pixels"], 16)
+        self.assertEqual(
+            cases["offscreen"]["statistics"]["post_vs_reference"]["mismatched_pixels"], 0)
+        self.assertEqual(
+            cases["offscreen"]["statistics"]["omitted_post_vs_reference"]
+            ["mismatched_pixels"], 482112)
+        self.assertEqual(
+            cases["sprite"]["statistics"]["post_vs_reference"]["mismatched_pixels"], 0)
+        self.assertEqual(cases["sprite"]["statistics"]["contribution"], 157254)
+        self.assertEqual(cases["constant-buffer"]["statistics"]["passed"], 414)
+        for entry in report["cases"]:
+            self.assertTrue(entry["recipe"])
+            self.assertTrue(entry["executable_sha256"])
+            self.assertTrue(entry["observations"])
+
+    def test_self_test_never_reports_an_aggregate_pass(self):
+        self.require_evidence()
+        report = qualify.qualify(support.REPO_ROOT, head(), self.output(), None,
+                                 self_test=True)
+        self.assertFalse(report["independent"])
+        self.assertEqual(report["verdict"], "fail")
+
+    def test_independent_run_requires_an_approved_validator(self):
+        report = qualify.qualify(support.REPO_ROOT, head(), self.output(),
+                                 "synthetic-gl")
         self.assertEqual(report["verdict"], "fail")
         self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
 
+    def test_independent_run_rejects_the_same_checkout(self):
+        self.require_evidence()
+        report = qualify.qualify(support.REPO_ROOT, head(), self.output(),
+                                 "synthetic-gl", validator_commit=head())
+        self.assertEqual(report["verdict"], "fail")
+        self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
+
+    def test_focused_result_is_not_an_aggregate_pass(self):
+        self.require_evidence()
+        candidate = self.candidate_worktree()
+        report = qualify.qualify(candidate, head(), self.output(), "synthetic-gl",
+                                 validator_commit=head())
+        self.assertEqual(report["verdict"], "focused-exact")
+        self.assertTrue(report["focused"])
+        self.assertEqual(len(report["cases"]), 1)
+
+    def test_dirty_validator_is_rejected(self):
+        validator = self.candidate_worktree()
+        (validator / "uncommitted.txt").write_text("dirty\n")
+        output = self.output()
+        completed = subprocess.run(
+            ["python3.14", "-m", "validation.qualify", "--candidate",
+             str(support.REPO_ROOT), "--commit", head(), "--out", str(output),
+             "--validator-commit", head(), "--case", "synthetic-gl"],
+            cwd=validator, capture_output=True, text=True,
+            env={**os.environ, "PYTHONPATH": str(validator)})
+        self.assertNotEqual(completed.returncode, 0)
+        report = json.loads((output / "qualification.json").read_text())
+        statuses = {entry["status"] for entry in report["cases"]}
+        self.assertIn("invalid_provenance", statuses)
+        self.assertIn("dirty", json.dumps(report))
+
+    def test_mismatched_commit_is_invalid_provenance(self):
+        report = qualify.qualify(support.REPO_ROOT, "0" * 40, self.output(),
+                                 "synthetic-gl", self_test=True)
+        self.assertEqual(report["verdict"], "fail")
+        self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
+
+    def test_output_directory_must_be_fresh(self):
+        output = self.output()
+        (output / "stale.json").write_text("{}\n")
+        with self.assertRaises(qualify.QualificationProblem):
+            qualify.qualify(support.REPO_ROOT, head(), output, None, self_test=True)
+
     def test_missing_evidence_is_reported(self):
         os.environ["EU4_EVIDENCE_ROOT"] = tempfile.mkdtemp(prefix="empty-evidence-")
-        report = self.qualify(case="synthetic-gl")
+        report = qualify.qualify(support.REPO_ROOT, head(), self.output(),
+                                 "synthetic-gl", self_test=True)
         self.assertEqual(report["verdict"], "fail")
         self.assertEqual(report["cases"][0]["status"], "missing_evidence")
 
@@ -105,35 +161,61 @@ class QualificationTest(unittest.TestCase):
         body[0] ^= 0xFF
         reference.write_bytes(bytes(body))
         os.environ["EU4_EVIDENCE_ROOT"] = str(root)
-        report = self.qualify(case="synthetic-gl")
+        report = qualify.qualify(support.REPO_ROOT, head(), self.output(),
+                                 "synthetic-gl", self_test=True)
         self.assertEqual(report["verdict"], "fail")
         self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
 
-    def test_confined_worker_cannot_read_protected_evidence(self):
-        binary = support.require_executable(self)
-        protected = qualify.evidence_root() / "workloads/synthetic-gl/reference"
-        if not protected.is_dir():
-            self.skipTest("protected reference is absent")
-        work = Path(tempfile.mkdtemp(prefix="worker-confinement-"))
-        completed = worker.run(
-            [str(binary), "--backend", "gl", "--input", str(protected),
-             "--out", str(work)], writable=work, readable=())
-        self.assertNotEqual(completed.returncode, 0)
-        report = json.loads((work / "execution.json").read_text())
-        self.assertEqual(report["execution"], "invalid_input")
-        self.assertIn("unreadable", report["reason"])
-        self.assertFalse((work / "result.bgra").exists())
-
-    def test_inapplicable_environment_is_reported(self):
-        if not qualify.evidence_root().is_dir():
-            self.skipTest("evidence root is absent")
-        case = qualify.CASES["synthetic-gl"]
-        saved = dict(case["environment"])
-        case["environment"] = {**saved, "version": "0.0 unqualified"}
-        self.addCleanup(case.__setitem__, "environment", saved)
-        report = self.qualify(case="synthetic-gl")
+    def test_wrong_macos_build_is_inapplicable(self):
+        self.require_evidence()
+        saved = qualify.CASES["offscreen"]["macos_build"]
+        qualify.CASES["offscreen"]["macos_build"] = "0"
+        self.addCleanup(qualify.CASES["offscreen"].__setitem__, "macos_build", saved)
+        report = qualify.qualify(support.REPO_ROOT, head(), self.output(),
+                                 "offscreen", self_test=True)
         self.assertEqual(report["verdict"], "fail")
         self.assertEqual(report["cases"][0]["status"], "inapplicable_environment")
+
+    def test_worker_cannot_read_a_protected_file(self):
+        protected = qualify.evidence_root() / "workloads/synthetic-gl/reference/expected.bgra"
+        if not protected.is_file():
+            self.skipTest("protected reference is absent")
+        outside = subprocess.run(["/bin/cat", str(protected)],
+                                 capture_output=True)
+        self.assertEqual(outside.returncode, 0)
+        self.assertEqual(outside.stdout, protected.read_bytes())
+        work = Path(tempfile.mkdtemp(prefix="worker-confinement-"))
+        # cat is the allowed program; the protected file is not in its inputs.
+        denied = worker.run(["/bin/cat", str(protected)], writable=work,
+                            readable=())
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn("not permitted", denied.stderr.lower())
+        self.assertEqual(denied.stdout, "")
+
+    def test_compiler_cannot_read_protected_evidence(self):
+        protected = qualify.evidence_root() / "import/synthetic-gl.json"
+        if not protected.is_file():
+            self.skipTest("protected evidence record is absent")
+        workspace = Path(tempfile.mkdtemp(prefix="compiler-confinement-"))
+        build = workspace / "build"
+        build.mkdir()
+        source = workspace / "probe.c"
+        source.write_text(f'#include "{protected}"\nint main(void) {{ return 0; }}\n')
+        tools = qualify.toolchain()
+        completed = worker.compile(
+            [tools["clang"], "-isysroot", tools["sdk"], "-c", str(source),
+             "-o", str(build / "probe.o")],
+            readable=(workspace, Path(tools["sdk"]), Path(tools["resource"]),
+                      Path(tools["clang"]).resolve().parent.parent),
+            writable=build, linker=Path(tools["linker"]))
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("not permitted", completed.stderr.lower())
+        # Control: the same source proves it read the file when nothing fences it.
+        outside = subprocess.run(
+            [tools["clang"], "-isysroot", tools["sdk"], "-c", str(source),
+             "-o", str(workspace / "outside.o")], capture_output=True, text=True)
+        self.assertNotEqual(outside.returncode, 0)
+        self.assertNotIn("not permitted", outside.stderr.lower())
 
 
 if __name__ == "__main__":

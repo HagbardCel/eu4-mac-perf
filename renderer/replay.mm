@@ -13,6 +13,18 @@
 #include "adapter.h"
 #include "workload.h"
 
+static NSString *status_name(Eu4Status status) {
+    return status == EU4_OK ? @"completed"
+         : status == EU4_UNSUPPORTED ? @"unsupported"
+         : status == EU4_INVALID_INPUT ? @"invalid_input" : @"failed";
+}
+
+static int exit_code(Eu4Status status) {
+    return status == EU4_OK ? 0
+         : status == EU4_UNSUPPORTED ? 3
+         : status == EU4_INVALID_INPUT ? 2 : 4;
+}
+
 static void write_report(NSString *directory, NSDictionary *report) {
     NSData *body = [NSJSONSerialization dataWithJSONObject:report
                                                    options:NSJSONWritingPrettyPrinted |
@@ -58,9 +70,9 @@ int main(int argc, char **argv) {
         Eu4Status status = eu4_workload_load(input.UTF8String, &loaded, reason,
                                              sizeof(reason));
         if (status != EU4_OK) {
-            write_report(output, @{@"execution": @"invalid_input",
+            write_report(output, @{@"execution": status_name(status),
                                    @"reason": [NSString stringWithUTF8String:reason]});
-            return 2;
+            return exit_code(status);
         }
 
         /* --typed releases the loader and executes a workload reconstructed
@@ -71,9 +83,9 @@ int main(int argc, char **argv) {
             status = eu4_workload_clone(&loaded, &memory, reason, sizeof(reason));
             eu4_workload_release(&loaded);
             if (status != EU4_OK) {
-                write_report(output, @{@"execution": @"invalid_input",
+                write_report(output, @{@"execution": status_name(status),
                                        @"reason": [NSString stringWithUTF8String:reason]});
-                return 2;
+                return exit_code(status);
             }
             workload = &memory;
         }
@@ -101,9 +113,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "unknown backend\n");
             return 2;
         }
-        report[@"execution"] = status == EU4_OK ? @"completed"
-                             : status == EU4_UNSUPPORTED ? @"unsupported"
-                             : status == EU4_INVALID_INPUT ? @"invalid_input" : @"failed";
+        report[@"execution"] = status_name(status);
         report[@"reason"] = @(reason);
         if (status != EU4_OK) {
             [report removeObjectForKey:@"artifact"];
@@ -111,8 +121,6 @@ int main(int argc, char **argv) {
         }
         write_report(output, report);
         eu4_workload_release(workload);
-        if (status == EU4_OK) return 0;
-        if (status == EU4_UNSUPPORTED) return 3;
-        return status == EU4_INVALID_INPUT ? 2 : 4;
+        return exit_code(status);
     }
 }
