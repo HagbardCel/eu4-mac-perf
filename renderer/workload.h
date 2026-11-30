@@ -250,9 +250,6 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
 
 void eu4_workload_release(Eu4Workload *workload);
 
-/* Render a short status tag for reports; never used for control flow. */
-const char *eu4_status_name(Eu4Status status);
-
 #ifdef __cplusplus
 }
 #endif

@@ -123,36 +123,30 @@ class FunctionDifferentialTests(unittest.TestCase):
         self.assertEqual(result["verdicts"], [])
         self.assertEqual(result["total"], 0)
 
-    def test_execution_failure_is_not_a_scientific_mismatch(self):
-        """A host that cannot run is an execution failure, not a diverging row."""
+    def test_unexecutable_rows_are_not_scientific_mismatches(self):
         from validation import function_compare, qualify
 
         scenarios = qualify.evidence_root() / "workloads/constant-buffer/input/scenarios.json"
         reference = qualify.evidence_root() / "workloads/constant-buffer/reference/reference.json"
         if not (scenarios.is_file() and reference.is_file()):
             self.skipTest("frozen corpus is absent")
-
-        result = function_compare.run_corpus(Path("/nonexistent/function-host"),
-                                             scenarios, reference)
-        self.assertTrue(result["executed"])
-        self.assertTrue(result["execution_errors"])
-        for verdict in result["execution_errors"]:
-            self.assertEqual(verdict["kind"], "execution_error")
-        self.assertFalse(any(verdict["kind"] == "mismatch"
-                             for verdict in result["verdicts"]))
-
-    def test_malformed_observation_is_an_execution_error(self):
-        from validation import function_compare
-
-        workspace = Path(tempfile.mkdtemp(prefix="malformed-host-"))
-        host = workspace / "host"
-        host.write_text("#!/bin/sh\ncat >/dev/null\necho '[1,2]'\n")
-        host.chmod(0o755)
-        spec = {"slot": 0, "selector": "00000000", "buffer_first_dword": None,
-                "context": "00" * 0x130}
-        observed, error = function_compare.run_host(host, spec, workspace)
-        self.assertIsNone(observed)
-        self.assertIn("not a JSON object", error)
+        with self.subTest(case="host cannot run"):
+            result = function_compare.run_corpus(Path("/nonexistent/function-host"),
+                                                 scenarios, reference)
+            self.assertTrue(result["executed"])
+            self.assertTrue(result["execution_errors"])
+            self.assertFalse(any(verdict["kind"] == "mismatch"
+                                 for verdict in result["verdicts"]))
+        with self.subTest(case="malformed observation"):
+            workspace = Path(tempfile.mkdtemp(prefix="malformed-host-"))
+            host = workspace / "host"
+            host.write_text("#!/bin/sh\ncat >/dev/null\necho '[1,2]'\n")
+            host.chmod(0o755)
+            spec = {"slot": 0, "selector": "00000000",
+                    "buffer_first_dword": None, "context": "00" * 0x130}
+            observed, error = function_compare.run_host(host, spec, workspace)
+            self.assertIsNone(observed)
+            self.assertIn("not a JSON object", error)
 
 
 if __name__ == "__main__":

@@ -134,8 +134,8 @@ int main(int argc, char **argv) {
         char detail[512] = {0};                                                \
         Eu4Status status = eu4_workload_validate(&trial, detail, sizeof(detail)); \
         if (status != (expected)) {                                            \
-            fprintf(stderr, "control '%s': expected %s, got %s (%s)\n", label, \
-                    eu4_status_name(expected), eu4_status_name(status), detail); \
+            fprintf(stderr, "control '%s': expected status %d, got %d (%s)\n", \
+                    label, (int)expected, (int)status, detail); \
             return 4;                                                          \
         }                                                                      \
         printf("control ok: %s\n", label);                                     \
@@ -166,7 +166,7 @@ int main(int argc, char **argv) {
         Eu4Status status = eu4_replay_gl(&workload, output.UTF8String, &identity,
                                          reason, sizeof(reason));
         if (status != EU4_OK) {
-            fprintf(stderr, "direct workload: %s: %s\n", eu4_status_name(status),
+            fprintf(stderr, "direct workload: status %d: %s\n", (int)status,
                     reason);
             return status == EU4_UNSUPPORTED ? 3 : 4;
         }

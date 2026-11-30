@@ -549,6 +549,7 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict) -> dict
     for phase in expectations.values():
         phase["shader_sha256"] = shaders
     width, height = workload["target"]["width"], workload["target"]["height"]
+    seed_declaration = workload["target"]["initial_color"]
     translated = case["architecture"] == "x86_64"
 
     observations = {}
@@ -599,33 +600,31 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict) -> dict
         problems.append("the omission control observed restored state that the "
                         "normal control did not")
 
-    def compare(actual: bytes, expected: bytes, expected_layout: str,
-                expected_origin: str) -> dict:
-        return compare_pixels(expected, actual, width=width, height=height,
-                              reference_layout=expected_layout,
-                              reference_origin=expected_origin,
-                              actual_layout="BGRA8", actual_origin="lower_left")
-
     statistics = {
-        "restore_vs_seed": compare(draw["restore"], seed,
-                                   workload["target"]["initial_color"]["layout"],
-                                   workload["target"]["initial_color"]["origin"]),
+        "restore_vs_seed": compare_pixels(
+            seed, draw["restore"], width=width, height=height,
+            reference_layout=seed_declaration["layout"],
+            reference_origin=seed_declaration["origin"],
+            actual_layout="BGRA8", actual_origin="lower_left"),
         "post_vs_reference": compare_native(reference, draw["post"], case, width,
                                             height, "lower_left"),
-        "omitted_restore_vs_seed": compare(omission["restore"], seed,
-                                           workload["target"]["initial_color"]["layout"],
-                                           workload["target"]["initial_color"]["origin"]),
-        "omitted_post_vs_seed": compare(omission["post"], seed,
-                                        workload["target"]["initial_color"]["layout"],
-                                        workload["target"]["initial_color"]["origin"]),
+        "omitted_restore_vs_seed": compare_pixels(
+            seed, omission["restore"], width=width, height=height,
+            reference_layout=seed_declaration["layout"],
+            reference_origin=seed_declaration["origin"],
+            actual_layout="BGRA8", actual_origin="lower_left"),
+        "omitted_post_vs_seed": compare_pixels(
+            seed, omission["post"], width=width, height=height,
+            reference_layout=seed_declaration["layout"],
+            reference_origin=seed_declaration["origin"],
+            actual_layout="BGRA8", actual_origin="lower_left"),
         "omitted_post_vs_reference": compare_native(reference, omission["post"],
                                                     case, width, height,
                                                     "lower_left"),
     }
     seed_canonical = canonical_pixels(
-        seed, width=width, height=height,
-        layout=workload["target"]["initial_color"]["layout"],
-        origin=workload["target"]["initial_color"]["origin"])
+        seed, width=width, height=height, layout=seed_declaration["layout"],
+        origin=seed_declaration["origin"])
     reference_canonical = canonical_pixels(
         reference, width=width, height=height, layout=case["reference"]["layout"],
         origin=case["reference"]["origin"])

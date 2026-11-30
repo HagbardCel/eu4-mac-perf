@@ -154,30 +154,26 @@ class RenderingTest(unittest.TestCase):
                                     workspace / "out")
         self.assertEqual(report.get("execution"), "unsupported", report)
 
-    def test_comparison_detects_one_alpha_byte(self):
+    def test_comparison_is_exact_and_convention_normalising(self):
         reference = self.reference("sprite", "post.bgra")
-        actual = bytearray(reference["data"])
-        actual[3] ^= 0x01
+        width, height = reference["width"], reference["height"]
+        perturbed = bytearray(reference["data"])
+        perturbed[3] ^= 0x01
         statistics = compare_pixels(
-            reference["data"], bytes(actual), width=reference["width"],
-            height=reference["height"], reference_layout=reference["layout"],
+            reference["data"], bytes(perturbed), width=width, height=height,
+            reference_layout=reference["layout"],
             reference_origin=reference["origin"],
             actual_layout=reference["layout"], actual_origin=reference["origin"])
         self.assertFalse(statistics["exact"])
         self.assertEqual(statistics["mismatched_pixels"], 1)
         self.assertEqual(statistics["alpha_mismatches"], 1)
-
-    def test_canonicalisation_is_not_a_difference(self):
-        reference = self.reference("sprite", "post.bgra")
-        width, height = reference["width"], reference["height"]
         pixels = np.frombuffer(reference["data"], dtype=np.uint8).reshape(
             height, width, 4)
         swizzled = pixels[:, :, [2, 1, 0, 3]][::-1]
-        statistics = compare_pixels(
+        self.assertTrue(compare_pixels(
             reference["data"], swizzled.tobytes(), width=width, height=height,
             reference_layout="BGRA8", reference_origin="lower_left",
-            actual_layout="RGBA8", actual_origin="top_left")
-        self.assertTrue(statistics["exact"], statistics)
+            actual_layout="RGBA8", actual_origin="top_left")["exact"])
 
 
 if __name__ == "__main__":

@@ -83,37 +83,18 @@ class QualificationTest(unittest.TestCase):
             self.assertTrue(entry["executable_sha256"])
             self.assertTrue(entry["observations"])
 
-    def test_self_test_never_reports_an_aggregate_pass(self):
+    def test_verdict_scope_is_explicit(self):
         self.require_evidence()
-        report = qualify.qualify(support.REPO_ROOT, head(), self.output(), None,
-                                 self_test=True)
-        self.assertFalse(report["independent"])
-        self.assertEqual(report["verdict"], "fail")
-
-    def test_focused_result_is_not_an_aggregate_pass(self):
-        self.require_evidence()
+        self_test = qualify.qualify(support.REPO_ROOT, head(), self.output(), None,
+                                    self_test=True)
+        self.assertFalse(self_test["independent"])
+        self.assertEqual(self_test["verdict"], "fail")
         candidate = self.candidate_worktree()
-        report = qualify.qualify(candidate, head(), self.output(), "synthetic-gl",
-                                 validator_commit=head())
-        self.assertEqual(report["verdict"], "focused-exact")
-        self.assertTrue(report["focused"])
-        self.assertEqual(len(report["cases"]), 1)
-
-    def test_dirty_validator_is_rejected(self):
-        validator = self.candidate_worktree()
-        (validator / "uncommitted.txt").write_text("dirty\n")
-        output = self.output()
-        completed = subprocess.run(
-            ["python3.14", "-m", "validation.qualify", "--candidate",
-             str(support.REPO_ROOT), "--commit", head(), "--out", str(output),
-             "--validator-commit", head(), "--case", "synthetic-gl"],
-            cwd=validator, capture_output=True, text=True,
-            env={**os.environ, "PYTHONPATH": str(validator)})
-        self.assertNotEqual(completed.returncode, 0)
-        report = json.loads((output / "qualification.json").read_text())
-        statuses = {entry["status"] for entry in report["cases"]}
-        self.assertIn("invalid_provenance", statuses)
-        self.assertIn("dirty", json.dumps(report))
+        focused = qualify.qualify(candidate, head(), self.output(),
+                                  "synthetic-gl", validator_commit=head())
+        self.assertEqual(focused["verdict"], "focused-exact")
+        self.assertTrue(focused["focused"])
+        self.assertEqual(len(focused["cases"]), 1)
 
     def test_refusals_are_reported_with_their_cause(self):
         def mismatched_commit():

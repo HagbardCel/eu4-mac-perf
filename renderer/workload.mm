@@ -655,10 +655,6 @@ static bool known_layout(Eu4Layout layout) {
     return layout == EU4_LAYOUT_RGBA8 || layout == EU4_LAYOUT_BGRA8;
 }
 
-static bool known_origin(Eu4Origin origin) {
-    return origin == EU4_ORIGIN_LOWER_LEFT || origin == EU4_ORIGIN_TOP_LEFT;
-}
-
 /* A supplied identity must describe the bytes actually handed to the backend. */
 static bool identity_matches(const char *identity, Eu4Bytes source) {
     if (identity[0] == 0) return true;
@@ -694,7 +690,9 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                            @"target internal format 0x%x is not reconstructed",
                            target->internal_format);
     }
-    if (!known_layout(target->initial_layout) || !known_origin(target->initial_origin)) {
+    if (!known_layout(target->initial_layout) ||
+        (target->initial_origin != EU4_ORIGIN_LOWER_LEFT &&
+         target->initial_origin != EU4_ORIGIN_TOP_LEFT)) {
         return fail(reason, reason_size,
                     @"target initial colour layout or origin is not a known value");
     }
@@ -1012,12 +1010,3 @@ void eu4_workload_release(Eu4Workload *workload) {
     memset(workload, 0, sizeof(*workload));
 }
 
-const char *eu4_status_name(Eu4Status status) {
-    switch (status) {
-        case EU4_OK: return "ok";
-        case EU4_UNSUPPORTED: return "unsupported";
-        case EU4_INVALID_INPUT: return "invalid_input";
-        case EU4_EXECUTION_ERROR: return "execution_error";
-    }
-    return "unknown";
-}
