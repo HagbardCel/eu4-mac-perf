@@ -1,0 +1,55 @@
+"""Offline replay: load one workload and run one backend.
+
+Development tool. Its result is not independent qualification; qualification
+compiles the same backend sources into its own trusted host.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_EXECUTABLE = REPO_ROOT / ".build/arm64/eu4-replay"
+
+
+def executable() -> Path:
+    configured = os.environ.get("EU4_REPLAY_EXECUTABLE")
+    path = Path(configured) if configured else DEFAULT_EXECUTABLE
+    if not path.is_file():
+        raise SystemExit(f"replay executable not found: {path}")
+    return path
+
+
+def replay(backend: str, input_dir: Path, out_dir: Path,
+           binary: Path | None = None) -> dict:
+    binary = binary or executable()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    completed = subprocess.run(
+        [str(binary), "--backend", backend, "--input", str(input_dir),
+         "--out", str(out_dir)],
+        capture_output=True, text=True)
+    report_path = out_dir / "execution.json"
+    report = json.loads(report_path.read_text()) if report_path.is_file() else {}
+    report["exit_code"] = completed.returncode
+    report["stderr"] = completed.stderr.strip()
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Replay one serialized workload.")
+    parser.add_argument("--backend", required=True, choices=("gl", "metal"))
+    parser.add_argument("--input", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    arguments = parser.parse_args(argv)
+    report = replay(arguments.backend, arguments.input, arguments.out)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report.get("execution") == "completed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

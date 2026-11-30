@@ -1,0 +1,47 @@
+#ifndef EU4_METAL_BACKEND_H
+#define EU4_METAL_BACKEND_H
+
+/* Metal backend: one draw operation from the same typed workload the OpenGL
+ * backend consumes.
+ *
+ * Resource preparation and resource ownership are Metal's. The adapter owns
+ * the device, the command queue and command submission; gl-style context and
+ * presentation concerns have no Metal counterpart.
+ *
+ * Probe: this backend implements the pipeline features required by the
+ * qualified seeded Sprite draw. Anything else is EU4_UNSUPPORTED with a
+ * reason, never an approximation.
+ */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#include <stddef.h>
+#include <stdint.h>
+
+#import <Metal/Metal.h>
+
+#include "../workload.h"
+
+typedef struct Eu4MetalResources Eu4MetalResources;
+
+Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
+                        Eu4MetalResources **out, char *reason,
+                        size_t reason_size);
+
+/* Encode the draw into `command`. The caller commits and waits. */
+Eu4Status metal_draw(const Eu4Workload *workload, Eu4MetalResources *resources,
+                     id<MTLCommandBuffer> command, char *reason,
+                     size_t reason_size);
+
+/* Read the rendered target back as top-left BGRA8 rows. */
+Eu4Status metal_read_color(const Eu4Workload *workload, Eu4MetalResources *resources,
+                           uint8_t *pixels, char *reason, size_t reason_size);
+
+void metal_release(Eu4MetalResources *resources);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
