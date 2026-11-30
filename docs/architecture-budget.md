@@ -181,8 +181,8 @@ next census refresh.
 The draw-acceptance retirement deletes 3,209 census-counted source lines:
 1,003 enabling lines for `automation/gfx_draw_accept.py`, 49 enabling lines for
 the effective-state campaign driver and configuration, 1,815 duplicated frozen
-native-host lines and 342 test lines for `tests/test_gfx_draw_accept.py`. The
-net-zero `automation/candidate_snapshot.py` docstring correction adds and
+native-host lines and 342 test lines for `tests/test_gfx_draw_accept.py` (G1d).
+The net-zero `automation/candidate_snapshot.py` docstring correction adds and
 removes one enabling line. Surviving-owner test changes are +130/−30 in
 `tests/test_gfx_draw_packet.py` (G1c) and +77/−53 in
 `tests/test_gfx_infra_frozen.py` (G3a), including the retired historical
