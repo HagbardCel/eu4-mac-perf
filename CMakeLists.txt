@@ -28,5 +28,11 @@ target_link_libraries(eu4-replay PRIVATE
   "-framework OpenGL" "-framework Metal" "-framework Foundation")
 
 # Trusted host for one reconstructed engine function.
-add_executable(eu4-function-host validation/function_host.cpp)
-target_link_libraries(eu4-function-host PRIVATE "-framework Security")
+add_executable(eu4-function-host
+  validation/function_host.cpp
+  renderer/engine/gfx_set_constant_buffer.cpp)
+target_include_directories(eu4-function-host PRIVATE renderer)
+target_compile_options(eu4-function-host PRIVATE
+  -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all)
+target_link_options(eu4-function-host PRIVATE
+  -fsanitize=undefined -fno-sanitize-recover=all)
