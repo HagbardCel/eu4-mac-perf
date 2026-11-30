@@ -2,11 +2,6 @@
 
 **Status:** accepted 2026-11-09. Immutable. Supersede with a later record.
 
-**Superseded in part (2026-11-30):** the v1 checker and effective-state
-campaign are retired from maintained main. Frozen source is recovered from Git
-at `8f154e4a` (corrected original) and `b633b9ad` (successor/coordinator). The
-decision itself is unchanged.
-
 **Scope:** the L3.2b-II completion campaign for the pinned GOG EU IV 1.37.5
 x86-64 loading-screen draw at caller RVA `0xedfcd1`. This decision does not
 authorize L3.3, Metal execution, pixel equivalence, or a general workflow

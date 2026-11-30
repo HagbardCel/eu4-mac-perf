@@ -405,7 +405,7 @@ class DrawPacketTests(unittest.TestCase):
             self.assertEqual(packet["status"], "unavailable")
             self.assertEqual(packet["reason"], "caller_mismatch")
 
-    def test_packet_cli_exit_codes(self):
+    def test_packet_cli_writes_incomplete_packet_and_refuses_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             capture_dir = _write_capture(
@@ -426,6 +426,12 @@ class DrawPacketTests(unittest.TestCase):
             self.assertEqual(result, live_gfx.EXIT_INCOMPLETE)
             packet = json.loads((output / "draw-packet.json").read_text())
             self.assertEqual(packet["status"], "incomplete")
+            self.assertTrue((output / "payloads" / "4-draw.bin").is_file())
+            self.assertIn(
+                "payloads/4-draw.bin", packet["provenance"]["source_hashes"]
+            )
+            with self.assertRaises(packet_builder.PacketError):
+                packet_builder.write_packet(capture_dir, output)
 
     def _full_capture(self, directory: Path) -> Path:
         draw = _draw_row(5, payload="payloads/5-5.bin")
@@ -492,10 +498,17 @@ class DrawPacketTests(unittest.TestCase):
             },
         )
 
-    def test_lifecycle_and_constant_inputs_are_established(self):
+    def test_resource_and_matrix_packet_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
-            capture_dir = self._full_capture(Path(tmp))
-            packet = packet_builder.build_packet(capture_dir)
+            directory = Path(tmp)
+            capture_dir = self._full_capture(directory)
+            output = directory / "packet"
+            packet_builder.write_packet(capture_dir, output)
+            packet = json.loads((output / "draw-packet.json").read_text())
+            self.assertEqual((output / "payloads" / "vb_1.bin").read_bytes(),
+                             VB_BYTES)
+            self.assertEqual((output / "payloads" / "matrix.bin").read_bytes(),
+                             CB_BYTES)
             for name in ("vertex_buffer_bindings", "vertex_buffer_contents",
                          "matrix_constant"):
                 self.assertEqual(packet["inputs"][name]["status"],
@@ -512,18 +525,7 @@ class DrawPacketTests(unittest.TestCase):
             self.assertEqual(matrix["hex"], CB_BYTES.hex())
             self.assertTrue(matrix["draw_time_match"])
             self.assertEqual(matrix["last_call_id"], 4)
-
-    def test_writer_emits_resource_and_matrix_sidecars(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            capture_dir = self._full_capture(directory)
-            output = directory / "packet"
-            result = packet_builder.write_packet(capture_dir, output)
-            self.assertEqual((output / "payloads" / "vb_1.bin").read_bytes(),
-                             VB_BYTES)
-            self.assertEqual((output / "payloads" / "matrix.bin").read_bytes(),
-                             CB_BYTES)
-            hashes = result["packet"]["provenance"]["source_hashes"]
+            hashes = packet["provenance"]["source_hashes"]
             self.assertIn("payloads/vb_1.bin", hashes)
             self.assertIn("payloads/matrix.bin", hashes)
             ctx, error = accept.validate_capture(
@@ -532,7 +534,7 @@ class DrawPacketTests(unittest.TestCase):
             self.assertIsNone(error, error)
             self.assertIsNotNone(ctx)
             validated, error = accept.validate_packet(
-                result["packet"], output, ctx, REQUIRED
+                packet, output, ctx, REQUIRED
             )
             self.assertIsNone(error, error)
             self.assertEqual(set(validated["established"]),
@@ -541,13 +543,14 @@ class DrawPacketTests(unittest.TestCase):
             self.assertEqual(validated["provisional"], [])
 
     def _validate_mutation(self, mutate):
-        """Build a fresh authentic packet, apply *mutate*, and validate it."""
+        """Apply *mutate* to a fresh packet built from synthetic original
+        observations, then validate it."""
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             capture_dir = self._full_capture(directory)
             output = directory / "packet"
             result = packet_builder.write_packet(capture_dir, output)
-            mutate(result["packet"], output, capture_dir)
+            mutate(result["packet"], output)
             ctx, error = accept.validate_capture(
                 capture_dir, DIGEST, {"library_sha256": DIGEST}
             )
@@ -558,31 +561,31 @@ class DrawPacketTests(unittest.TestCase):
         def matrix_value(packet):
             return packet["inputs"]["matrix_constant"]["value"]
 
-        def forged_matrix(packet, output, _capture_dir):
+        def forged_matrix(packet, output):
             forged = b"\xff" * 64
             (output / "payloads" / "matrix.bin").write_bytes(forged)
             matrix_value(packet)["hex"] = forged.hex()
             matrix_value(packet)["sha256"] = hashlib.sha256(forged).hexdigest()
 
-        def wrong_constant_call(packet, _output, _capture_dir):
+        def wrong_constant_call(packet, _output):
             matrix_value(packet)["last_call_id"] = 3
 
-        def draw_time_contents(packet, _output, _capture_dir):
+        def draw_time_contents(packet, _output):
             packet["inputs"]["vertex_buffer_contents"]["value"]["buffers"][0][
                 "method"
             ] = "draw_time"
 
-        def unknown_binding(packet, _output, _capture_dir):
+        def unknown_binding(packet, _output):
             packet["inputs"]["vertex_buffer_bindings"]["value"]["slots"][0][
                 "resource_id"
             ] = "vb_missing"
 
-        def foreign_contents(packet, _output, _capture_dir):
+        def foreign_contents(packet, _output):
             packet["inputs"]["vertex_buffer_contents"]["value"]["buffers"][0][
                 "resource_id"
             ] = "vb_2"
 
-        def unrelated_original_record(packet, output, _capture_dir):
+        def unrelated_original_record(packet, output):
             forged = b"\x11" * len(VB_BYTES)
             (output / "payloads" / "unrelated.bin").write_bytes(forged)
             evidence = next(
@@ -594,7 +597,7 @@ class DrawPacketTests(unittest.TestCase):
             evidence["sha256"] = hashlib.sha256(forged).hexdigest()
             evidence["size"] = len(forged)
 
-        def modified_draw_snapshot(packet, output, _capture_dir):
+        def modified_draw_snapshot(packet, output):
             altered = bytearray(_full_master())
             altered[0x08] = 4
             (output / "payloads" / "5-draw.bin").write_bytes(bytes(altered))
@@ -608,7 +611,7 @@ class DrawPacketTests(unittest.TestCase):
             evidence["size"] = len(altered)
 
         with self.subTest("missing_matrix"):
-            def omit_matrix(packet, _output, _capture_dir):
+            def omit_matrix(packet, _output):
                 packet["inputs"]["matrix_constant"]["status"] = "missing"
             validated, error = self._validate_mutation(omit_matrix)
             self.assertIsNone(error, error)
@@ -636,25 +639,6 @@ class DrawPacketTests(unittest.TestCase):
                 validated, error = self._validate_mutation(mutate)
                 self.assertIsNone(validated)
                 self.assertIn(expected, error or "")
-
-    def test_writer_emits_snapshot_and_refuses_existing_output(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            capture_dir = _write_capture(
-                directory, rows=[_draw_row(4)], payload=_master()
-            )
-            output = directory / "packet"
-            result = packet_builder.write_packet(capture_dir, output)
-            self.assertTrue((output / "draw-packet.json").is_file())
-            snapshot = output / "payloads" / "4-draw.bin"
-            self.assertTrue(snapshot.is_file())
-            self.assertIn(
-                "payloads/4-draw.bin",
-                result["packet"]["provenance"]["source_hashes"],
-            )
-            with self.assertRaises(packet_builder.PacketError):
-                packet_builder.write_packet(capture_dir, output)
-
 
 class DrawCaptureStatusTests(unittest.TestCase):
     def _report(self, **operations):
