@@ -6,6 +6,11 @@ remains unresolved. [Current evidence and next discriminator](analysis/m7/event1
 
 # L3.2b infrastructure bootstrap — current progress
 
+> Historical record. The v1 checker and effective-state campaign are retired
+> from maintained main; recover them at `8f154e4a`. The surviving packet
+> validator is `automation/gfx_draw_accept_v2.py`. See
+> [evidence retention](docs/evidence-retention.md#protected-collections-and-recovery-status).
+
 ## Objective
 
 Build the thin fail-closed infrastructure for autonomous L3.2b-II completion:

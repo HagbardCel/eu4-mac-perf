@@ -658,44 +658,83 @@ class LedgerSelectionTests(unittest.TestCase):
         from automation import launch_ledger
         import automation.gfx_draw_accept_v2 as accept
 
-        with tempfile.TemporaryDirectory() as raw:
-            tmp = Path(raw)
-            run_root = tmp / "campaign"
-            capture = run_root / "captures" / "c1"
-            capture.mkdir(parents=True)
-            (run_root / "capture-plans").mkdir(parents=True)
-            (run_root / "capture-plans" / "c1.json").write_text(
-                json.dumps({"question": "q", "expected_observation": "e"})
-            )
-            (capture / "capture-request.json").write_text(
-                json.dumps({"library_sha256": "a" * 64})
-            )
-            ledger = tmp / "ledger.json"
-            ledger.write_text(json.dumps({
-                "schema": launch_ledger.LEDGER_SCHEMA,
-                "workflow_id": "wf", "limit": 6, "used": 1,
-                "deadline_seconds": 120,
-                "launches": [{"campaign_id": "campaign", "run_root": str(run_root),
-                              "output": str(capture), "token": "captured-token",
-                              "targets": ["_GfxDraw"], "status": "completed", "pid": 123}],
-            }))
-            (run_root / "workflow-ledger.json").write_text(json.dumps({
-                "schema": launch_ledger.POINTER_SCHEMA, "workflow_id": "wf",
-                "ledger": str(ledger), "limit": 6,
-            }))
-            config = {
-                "capture_root": "captures",
-                "capture_plans": "capture-plans",
-            }
-            launch, error = accept.read_launch(run_root, 3, config)
-            self.assertIsNone(error)
-            self.assertEqual(launch["used"], 1)
-            selected, metadata, error = accept.select_capture(
-                run_root, config, "a" * 64, launch
-            )
-            self.assertIsNone(error)
-            self.assertEqual(selected, capture.resolve())
-            self.assertEqual(metadata["plan"]["question"], "q")
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), \
+                    tempfile.TemporaryDirectory() as raw:
+                tmp = Path(raw)
+                run_root = tmp / "campaign"
+                capture = run_root / "captures" / "c1"
+                capture.mkdir(parents=True)
+                (run_root / "capture-plans").mkdir(parents=True)
+                (run_root / "capture-plans" / "c1.json").write_text(
+                    json.dumps({"question": "q", "expected_observation": "e"})
+                )
+                (capture / "capture-request.json").write_text(
+                    json.dumps({"library_sha256": "a" * 64})
+                )
+                if legacy:
+                    (run_root / "live-launch.json").write_text(json.dumps({
+                        "schema": "live-launch/v0",
+                        "campaign_id": "campaign",
+                        "limit": 3,
+                        "used": 1,
+                        "launches": [{
+                            "token": "captured-token",
+                            "output": str(capture),
+                            "status": "complete",
+                        }],
+                    }))
+                else:
+                    ledger = tmp / "ledger.json"
+                    ledger.write_text(json.dumps({
+                        "schema": launch_ledger.LEDGER_SCHEMA,
+                        "workflow_id": "wf", "limit": 6, "used": 1,
+                        "deadline_seconds": 120,
+                        "launches": [{
+                            "campaign_id": "campaign", "run_root": str(run_root),
+                            "output": str(capture), "token": "captured-token",
+                            "targets": ["_GfxDraw"], "status": "completed",
+                            "pid": 123,
+                        }],
+                    }))
+                    (run_root / "workflow-ledger.json").write_text(json.dumps({
+                        "schema": launch_ledger.POINTER_SCHEMA,
+                        "workflow_id": "wf",
+                        "ledger": str(ledger), "limit": 6,
+                    }))
+                config = {
+                    "capture_root": "captures",
+                    "capture_plans": "capture-plans",
+                }
+                launch, error = accept.read_launch(run_root, 3, config)
+                self.assertIsNone(error, error)
+                self.assertEqual(launch["used"], 1)
+                selected, metadata, error = accept.select_capture(
+                    run_root, config, "a" * 64, launch
+                )
+                self.assertIsNone(error, error)
+                self.assertEqual(selected, capture.resolve())
+                self.assertEqual(metadata["plan"]["question"], "q")
+
+
+class PathAllowlistTests(unittest.TestCase):
+    def test_path_allowlist(self):
+        import automation.gfx_draw_accept_v2 as accept
+
+        patterns = [
+            "progress.md",
+            "benchmark/eu4_gfx_observe*.c",
+            "analysis/gfx-draw/v0/**",
+        ]
+        for path, allowed in [
+            ("progress.md", True),
+            ("benchmark/eu4_gfx_observe_draw.c", True),
+            ("analysis/gfx-draw/v0/packet/note.md", True),
+            ("benchmark/eu4_gfx_op_capture.py", False),
+            ("analysis/gfx-ops/v0/note.md", False),
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(accept.path_allowed(path, patterns), allowed)
 
 
 class ContractRunnerTests(unittest.TestCase):
@@ -930,21 +969,6 @@ class ContractRunnerTests(unittest.TestCase):
             )
             self.assertTrue(result["ok"], result)
             self.assertEqual(result["cases"][0]["outcome"], "semantic_rejection")
-
-
-@unittest.skipUnless(
-    (ROOT / ".local/automation/eu4-l32b-effective-state/workspace").is_dir(),
-    "authentic L3.2b-I capture/worktree is not available",
-)
-class LegacyRequalificationTests(unittest.TestCase):
-    def test_v2_accepts_the_existing_l3_2b_i_capture(self):
-        import automation.gfx_draw_accept_v2 as accept
-
-        result = accept.check(
-            ROOT / ".local/automation/eu4-l32b-effective-state/workspace",
-            ROOT / "campaigns/eu4-l32b-effective-state",
-        )
-        self.assertEqual(result["verdict"], "pass", result["diagnostics"])
 
 
 if __name__ == "__main__":
