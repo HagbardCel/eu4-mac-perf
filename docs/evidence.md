@@ -4,15 +4,16 @@ Evidence is not part of this repository. It lives in an external root selected b
 
 ```
 $EU4_EVIDENCE_ROOT/
-├── original/                 original retained captures and seals (read-only, operator-held)
 ├── workloads/
 │   ├── synthetic-gl/{input,reference}/
 │   ├── offscreen/{input,reference}/
 │   ├── sprite/{input,reference}/
 │   └── constant-buffer/{input,reference}/
-├── import/                   one import record per workload: source revision, hashes, transformations
-└── qualification/            fresh writable output of an independent qualification run
+└── import/                   one import record per workload: source revision, hashes, transformations
 ```
+
+A qualification run writes into its own fresh output directory; it never writes
+into the evidence root.
 
 Candidate execution receives only the explicitly allowed `input/` directory and a fresh output directory. Protected `reference/` outputs are never mounted into candidate execution.
 
@@ -72,9 +73,35 @@ Historical source: `analysis/reconstruction/_GfxSetConstantBuffer/` at the pinne
 | `scenarios.json` | `c67f45ab6ec0116094673798175cc361833eed3b7f7131d838c8bbc95971dd88` |
 | `reference.json` | `34b273977eddbbc658399d4515794887515dbf2d4957c148e9b29feb6d0df24e` |
 
+## Normalized workloads
+
+| Workload | Input | Protected reference |
+| --- | --- | --- |
+| `synthetic-gl` | restricted package blobs, re-serialized | `expected.bgra`, BGRA8, lower-left, 16 px |
+| `offscreen` | restricted package blobs, re-serialized; initial colour is the original pre-draw observation | `post.bgra` (original post-draw observation, RGBA8, lower-left) and `pre.bgra` |
+| `sprite` | captured vertex stream, 112-byte constant block, captured BGRA texture, shader sources | `post.bgra` and `pre.bgra`, both BGRA8, lower-left |
+| `constant-buffer` | frozen scenario corpus | frozen reference corpus |
+
+Verification performed during migration:
+
+- both restricted packages re-verified with the historical `verify_package`;
+- the authentic case manifest and seal verified against their recorded digests;
+- every blob identity re-derived from the migrated bytes;
+- the Sprite reference descriptor and payload hashes matched the historical
+  evidence manifest.
+
+The mandatory case identities (workload digests, reference digests, expected
+pixel counts and environment) are defined in `validation/qualify.py`, which is
+the authoritative location for what qualification requires. This document only
+records provenance.
+
 ## Import records
 
 Every converted workload carries one `import/<workload>.json` record: source revision, evidence tier, source manifest hash, source members, derived members, transformations and verification state. Records are produced outside the candidate; a candidate writing `"verified": true` establishes nothing.
+
+The one-time migration used the pinned historical checkout in a separate
+environment and is not maintained here. No maintained runtime or qualification
+path imports the historical repository.
 
 ## Recovery
 

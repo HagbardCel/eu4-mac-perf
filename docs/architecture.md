@@ -30,6 +30,14 @@ The serialized layer never becomes the renderer's execution interface. A future 
 - One OpenGL backend, one Metal backend. No generic backend class, factory or virtual dispatch layer.
 - Shared helpers live with their natural functional owner. There is no `common/`, `core/`, `utils/` or `framework/` layer.
 
+## Qualification
+
+`validation/` is owned by the trusted qualifier. Qualification materialises only
+the candidate sources it lists, compiles them with its own invocation, and uses
+its own copy of the workload loader and the comparison code. The candidate's
+build files, replay adapter, tests and comparison are never part of a
+qualification build.
+
 ## Evidence tiers
 
 Static analysis, emulated original execution, authentic original EU4 execution, synthetic fixtures and candidate execution remain distinguishable in every conclusion. Qualification decisions belong to `validation/`, never to the code under test.
