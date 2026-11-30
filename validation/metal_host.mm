@@ -14,15 +14,14 @@
 #include "metal/backend.h"
 #include "workload.h"
 
-static void write_status(NSString *directory, NSDictionary *report) {
+static BOOL write_status(NSString *directory, NSDictionary *report) {
     NSData *body = [NSJSONSerialization dataWithJSONObject:report
                                                    options:NSJSONWritingPrettyPrinted |
                                                            NSJSONWritingSortedKeys
                                                      error:NULL];
-    if (body != nil) {
-        [body writeToFile:[directory stringByAppendingPathComponent:@"execution.json"]
-               atomically:YES];
-    }
+    return body != nil &&
+           [body writeToFile:[directory stringByAppendingPathComponent:@"execution.json"]
+                  atomically:NO];
 }
 
 static int finish(NSString *directory, Eu4Status status, int code,
@@ -31,7 +30,10 @@ static int finish(NSString *directory, Eu4Status status, int code,
     report[@"execution"] = status == EU4_OK ? @"completed"
                           : status == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
     if (reason != nil) report[@"reason"] = reason;
-    write_status(directory, report);
+    if (write_status(directory, report) == NO) {
+        fprintf(stderr, "cannot write execution.json\n");
+        return 4;
+    }
     return code;
 }
 
@@ -97,7 +99,7 @@ int main(int argc, char **argv) {
         if (status == EU4_OK) {
             NSData *body = [NSData dataWithBytes:pixels length:bytes];
             [body writeToFile:[output stringByAppendingPathComponent:@"result.bgra"]
-                   atomically:YES];
+                   atomically:NO];
         }
         free(pixels);
         metal_release(resources);

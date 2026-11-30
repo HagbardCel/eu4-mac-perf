@@ -24,7 +24,7 @@ static void write_report(NSString *directory, NSDictionary *report) {
                                                      error:NULL];
     if (body != nil) {
         [body writeToFile:[directory stringByAppendingPathComponent:@"execution.json"]
-               atomically:YES];
+               atomically:NO];
     }
 }
 
@@ -67,7 +67,7 @@ static int run_gl(const Eu4Workload *workload, NSString *directory) {
     if (status == EU4_OK) {
         NSData *body = [NSData dataWithBytes:pixels length:bytes];
         [body writeToFile:[directory stringByAppendingPathComponent:@"result.bgra"]
-               atomically:YES];
+               atomically:NO];
     }
     free(pixels);
     gl_release(resources);
@@ -120,7 +120,7 @@ static int run_metal(const Eu4Workload *workload, NSString *directory) {
     if (status == EU4_OK) {
         NSData *body = [NSData dataWithBytes:pixels length:bytes];
         [body writeToFile:[directory stringByAppendingPathComponent:@"result.bgra"]
-               atomically:YES];
+               atomically:NO];
     }
     free(pixels);
     metal_release(resources);
