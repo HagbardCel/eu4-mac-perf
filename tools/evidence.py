@@ -25,36 +25,18 @@ def root() -> Path:
     return Path(os.environ.get("EU4_EVIDENCE_ROOT", DEFAULT_ROOT)).expanduser()
 
 
-def workload_dir(name: str) -> Path:
-    path = root() / "workloads" / name
-    if not path.is_dir():
-        raise EvidenceError(f"no evidence workload {name!r} under {root()}")
-    return path
-
-
-def input_dir(name: str) -> Path:
-    return workload_dir(name) / "input"
-
-
-def manifest(name: str) -> dict:
-    return json.loads((input_dir(name) / "workload.json").read_text())
-
-
-def import_record(name: str) -> dict:
+def reference(name: str, member: str) -> dict:
+    """Reference image metadata: path, bytes, layout, origin, extent."""
     path = root() / "import" / f"{name}.json"
     if not path.is_file():
         raise EvidenceError(f"no import record for {name!r}")
-    return json.loads(path.read_text())
-
-
-def reference(name: str, member: str) -> dict:
-    """Reference image metadata: path, bytes, layout, origin, extent."""
-    record = import_record(name)
+    record = json.loads(path.read_text())
     for entry in record.get("reference_members", []):
         if entry["file"] != member:
             continue
-        path = workload_dir(name) / "reference" / member
-        target = manifest(name)["target"]
+        path = root() / "workloads" / name / "reference" / member
+        target = json.loads(
+            (root() / "workloads" / name / "input" / "workload.json").read_text())["target"]
         data = path.read_bytes()
         if len(data) != entry["bytes"]:
             raise EvidenceError(f"reference {member!r} is not the imported size")

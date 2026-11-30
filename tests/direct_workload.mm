@@ -11,9 +11,6 @@
 #include "adapter.h"
 #include "workload.h"
 
-#define GL_RGBA8 0x8058u
-#define GL_FLOAT 0x1406u
-
 static Eu4Bytes borrowed(NSData *data) {
     Eu4Bytes bytes = {(const uint8_t *)data.bytes, data.length};
     return bytes;
@@ -65,7 +62,7 @@ int main(int argc, char **argv) {
         snprintf(attributes[0].name, sizeof(attributes[0].name), "in_POSITION");
         attributes[0].enabled = true;
         attributes[0].components = 2;
-        attributes[0].gl_type = GL_FLOAT;
+        attributes[0].gl_type = 0x1406u; /* GL_FLOAT */
         attributes[0].stride = 8;
         attributes[0].buffer = borrowed(vertices);
 
@@ -73,7 +70,7 @@ int main(int argc, char **argv) {
         memset(&workload, 0, sizeof(workload));
         workload.target.width = 4;
         workload.target.height = 4;
-        workload.target.internal_format = GL_RGBA8;
+        workload.target.internal_format = 0x8058u; /* GL_RGBA8 */
         workload.target.samples = 1;
         workload.target.color_bits[0] = workload.target.color_bits[1] = 8;
         workload.target.color_bits[2] = workload.target.color_bits[3] = 8;
@@ -86,25 +83,16 @@ int main(int argc, char **argv) {
         workload.attribute_count = 1;
         workload.state.color_mask[0] = workload.state.color_mask[1] = 1;
         workload.state.color_mask[2] = workload.state.color_mask[3] = 1;
-        workload.state.blend_src_rgb = 1;
-        workload.state.blend_src_alpha = 1;
         workload.state.blend_eq_rgb = 0x8006u;
         workload.state.blend_eq_alpha = 0x8006u;
         workload.state.depth_func = 0x0203u;
         workload.state.stencil_func = 0x0207u;
-        workload.state.stencil_value_mask = 0xFFFFFFFFu;
-        workload.state.stencil_write_mask = 0xFFFFFFFFu;
         workload.state.stencil_fail = 0x1E00u;
         workload.state.stencil_zfail = 0x1E00u;
         workload.state.stencil_zpass = 0x1E00u;
-        workload.state.cull_mode = 0x0405u;
-        workload.state.front_face = 0x0901u;
         workload.state.polygon_mode_front = 0x1B02u;
         workload.state.polygon_mode_back = 0x1B02u;
-        workload.state.alpha_func = 0x0206u;
-        workload.state.alpha_ref = 1.0f;
         workload.state.depth_range[1] = 1.0f;
-        workload.state.scissor_box[2] = workload.state.scissor_box[3] = 4;
         workload.state.viewport[2] = workload.state.viewport[3] = 4;
         workload.state.multisample = true;
         workload.state.gl_captured = true;
@@ -126,8 +114,7 @@ int main(int argc, char **argv) {
         bad_uniform.elements = 1;
         bad_uniform.data.data = uniform_storage;
         bad_uniform.data.size = sizeof(uniform_storage);
-        Eu4Texture bad_texture;
-        memset(&bad_texture, 0, sizeof(bad_texture));
+        Eu4Texture bad_texture = {};
         bad_texture.target = 0x0DE0u; /* GL_TEXTURE_1D */
 
         int failures = 0;

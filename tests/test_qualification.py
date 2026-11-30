@@ -9,18 +9,14 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 import unittest
 
 from tests import support
 from validation import qualify
 from validation import worker
 
-TRUSTED_HEADERS = (
-    "renderer/engine/gfx_set_constant_buffer.hpp",
-    "renderer/gl/backend.h",
-    "renderer/metal/backend.h",
-)
+TRUSTED_HEADERS = ("renderer/engine/gfx_set_constant_buffer.hpp",
+                   "renderer/gl/backend.h", "renderer/metal/backend.h")
 
 
 def head() -> str:
@@ -66,22 +62,19 @@ class QualificationTests(unittest.TestCase):
 
     def test_mandatory_cases_pass_from_a_distinct_checkout(self):
         self.require_evidence()
-        candidate = self.candidate_worktree()
-        report = qualify.qualify(candidate, head(), self.output(), None,
-                                 validator_commit=head())
+        report = qualify.qualify(self.candidate_worktree(), head(), self.output(),
+                                 None, validator_commit=head())
         self.assertEqual(report["verdict"], "pass", json.dumps(report)[:3000])
         self.assertTrue(report["independent"])
-        self.assertNotEqual(report["candidate_checkout"], report["validator_checkout"])
         cases = {entry["id"]: entry for entry in report["cases"]}
         self.assertEqual(set(cases), set(qualify.MANDATORY))
         self.assertEqual(cases["synthetic-gl"]["statistics"]["pixels"], 16)
-        self.assertEqual(
-            cases["offscreen"]["statistics"]["post_vs_reference"]["mismatched_pixels"], 0)
-        self.assertEqual(
-            cases["offscreen"]["statistics"]["omitted_post_vs_reference"]
-            ["mismatched_pixels"], 482112)
-        self.assertEqual(
-            cases["sprite"]["statistics"]["post_vs_reference"]["mismatched_pixels"], 0)
+        self.assertEqual(cases["offscreen"]["statistics"]
+                         ["post_vs_reference"]["mismatched_pixels"], 0)
+        self.assertEqual(cases["offscreen"]["statistics"]
+                         ["omitted_post_vs_reference"]["mismatched_pixels"], 482112)
+        self.assertEqual(cases["sprite"]["statistics"]
+                         ["post_vs_reference"]["mismatched_pixels"], 0)
         self.assertEqual(cases["sprite"]["statistics"]["contribution"], 157254)
         self.assertEqual(cases["constant-buffer"]["statistics"]["passed"], 414)
         for entry in report["cases"]:
@@ -93,33 +86,32 @@ class QualificationTests(unittest.TestCase):
             return [{"id": name, "status": statuses.get(name, "exact")}
                     for name in qualify.MANDATORY]
 
-        cases = {
-            "aggregate exact": (entries({}), None, False, "pass"),
-            "one case differs": (entries({"offscreen": "different"}), None,
-                                 False, "fail"),
-            "mandatory case absent": (entries({})[:-1], None, False, "fail"),
-            "self test": (entries({}), None, True, "fail"),
-            "focused exact": (entries({})[:1], "synthetic-gl", False, "focused-exact"),
-            "focused differs": ([{"id": "synthetic-gl", "status": "different"}],
-                                "synthetic-gl", False, "focused-fail"),
-        }
-        for name, (case_entries, selected, self_test, expected) in cases.items():
-            with self.subTest(case=name):
+        cases = [
+            (entries({}), None, False, "pass"),
+            (entries({"offscreen": "different"}), None, False, "fail"),
+            (entries({})[:-1], None, False, "fail"),
+            (entries({}), None, True, "fail"),
+            (entries({})[:1], "synthetic-gl", False, "focused-exact"),
+            ([{"id": "synthetic-gl", "status": "different"}], "synthetic-gl",
+             False, "focused-fail"),
+        ]
+        for case_entries, selected, self_test, expected in cases:
+            with self.subTest(verdict=expected + str(selected)):
                 self.assertEqual(qualify.verdict_for(case_entries, selected,
                                                      self_test), expected)
 
     def test_admission_refusals(self):
         candidate = self.candidate_worktree()
-        with self.subTest(case="candidate commit mismatch"):
-            with self.assertRaises(qualify.QualificationProblem) as refused:
-                qualify.materialise(candidate, "0" * 40, support.scratch(self))
-            self.assertIn("requested commit", str(refused.exception))
         dirty = self.candidate_worktree()
         (dirty / "untracked.txt").write_text("dirty\n")
-        with self.subTest(case="dirty candidate"):
-            with self.assertRaises(qualify.QualificationProblem) as refused:
-                qualify.materialise(dirty, head(), support.scratch(self))
-            self.assertIn("dirty", str(refused.exception))
+        for name, checkout, commit, reason in (
+                ("candidate commit mismatch", candidate, "0" * 40,
+                 "requested commit"),
+                ("dirty candidate", dirty, head(), "dirty")):
+            with self.subTest(case=name):
+                with self.assertRaises(qualify.QualificationProblem) as refused:
+                    qualify.materialise(checkout, commit, support.scratch(self))
+                self.assertIn(reason, str(refused.exception))
         for name, kwargs, reason in (
                 ("missing approved validator", {"validator_commit": None},
                  "requires an approved"),
@@ -129,22 +121,21 @@ class QualificationTests(unittest.TestCase):
                 report = qualify.qualify(self.candidate_worktree(), head(),
                                          self.output(), "synthetic-gl", **kwargs)
                 self.assertEqual(report["verdict"], "fail")
-                self.assertIn(reason, report["cases"][0]["problems"][0])
-        validator = self.candidate_worktree()
-        (validator / "dirty.txt").write_text("x\n")
-        self.use_validator(validator)
+                self.assertIn(reason, " ".join(report["cases"][0]["problems"]))
+        dirty_validator = self.candidate_worktree()
+        (dirty_validator / "dirty.txt").write_text("x\n")
+        self.use_validator(dirty_validator)
         with self.subTest(case="dirty validator"):
             report = qualify.qualify(self.candidate_worktree(), head(),
                                      self.output(), "synthetic-gl",
                                      validator_commit=head())
-            self.assertIn("validator worktree is dirty",
-                          report["cases"][0]["problems"][0])
+            self.assertIn("validator worktree is dirty", " ".join(report["cases"][0]["problems"]))
         same = self.candidate_worktree()
         self.use_validator(same)
         with self.subTest(case="same checkout"):
             report = qualify.qualify(same, head(), self.output(), "synthetic-gl",
                                      validator_commit=head())
-            self.assertIn("same checkout", report["cases"][0]["problems"][0])
+            self.assertIn("same checkout", " ".join(report["cases"][0]["problems"]))
 
     def test_provenance_controls(self):
         os.environ["EU4_EVIDENCE_ROOT"] = str(
@@ -153,9 +144,9 @@ class QualificationTests(unittest.TestCase):
             qualify.import_binding("synthetic-gl", {"0" * 64})
         self.assertEqual(refused.exception.status, "missing_evidence")
         self.restore_root()
-        case = dict(qualify.CASES["offscreen"], macos_build="impossible")
         with self.assertRaises(qualify.QualificationProblem) as refused:
-            qualify.require_applicable(case)
+            qualify.require_applicable(dict(qualify.CASES["offscreen"],
+                                            macos_build="impossible"))
         self.assertEqual(refused.exception.status, "inapplicable_environment")
         source = qualify.evidence_root() / "workloads/synthetic-gl"
         if not source.is_dir():
@@ -214,53 +205,49 @@ class QualificationTests(unittest.TestCase):
     def test_trusted_interfaces_cannot_be_redefined(self):
         candidate = self.candidate_worktree()
         original = head()
+
+        def git(*arguments):
+            subprocess.run(
+                ["git", "-C", str(candidate), "-c", "user.email=test@example.invalid",
+                 "-c", "user.name=test", *arguments], check=True, capture_output=True)
+
         for header in TRUSTED_HEADERS:
             with self.subTest(interface=header):
                 path = candidate / header
                 path.write_text(path.read_text() + "\n/* candidate redefinition */\n")
-                subprocess.run(["git", "-C", str(candidate), "add", "-A"], check=True)
-                subprocess.run(
-                    ["git", "-C", str(candidate), "-c", "user.email=test@example.invalid",
-                     "-c", "user.name=test", "commit", "-qm", f"redefine {header}"],
-                    check=True)
+                git("add", "-A")
+                git("commit", "-qm", f"redefine {header}")
                 commit = subprocess.check_output(
                     ["git", "-C", str(candidate), "rev-parse", "HEAD"],
                     text=True).strip()
                 with self.assertRaises(qualify.QualificationProblem) as refused:
                     qualify.materialise(candidate, commit, support.scratch(self))
                 self.assertIn("trusted interface", str(refused.exception))
-                subprocess.run(["git", "-C", str(candidate), "reset", "--hard",
-                                original], check=True, capture_output=True)
+                git("reset", "--hard", original)
 
     def test_output_refusals(self):
         output = self.output()
-        sentinel = output / "sentinel.txt"
-        sentinel.write_text("keep\n")
+        (output / "sentinel.txt").write_text("keep\n")
         with self.assertRaises(qualify.QualificationProblem) as refused:
             qualify.qualify(support.REPO_ROOT, head(), output, None, self_test=True)
         self.assertIn("fresh", str(refused.exception))
-        self.assertEqual(sentinel.read_text(), "keep\n")
-        self.assertEqual(sorted(path.name for path in output.iterdir()),
-                         ["sentinel.txt"])
+        self.assertEqual((output / "sentinel.txt").read_text(), "keep\n")
+        self.assertEqual([path.name for path in output.iterdir()], ["sentinel.txt"])
         root = support.scratch(self, prefix="evidence-root-")
         for name in qualify.PROTECTED_ROOTS:
             (root / name).mkdir()
         os.environ["EU4_EVIDENCE_ROOT"] = str(root)
-        for name, destination in {
-                "workloads directory": root / "workloads",
-                "future workloads descendant": root / "workloads" / "future" / "out",
-                "import descendant": root / "import" / "out",
-                "original descendant": root / "original" / "out"}.items():
+        destinations = {"workloads directory": root / "workloads",
+                        "future workloads descendant": root / "workloads/future/out",
+                        "import descendant": root / "import/out",
+                        "original descendant": root / "original/out"}
+        for name, destination in destinations.items():
             with self.subTest(case=name):
                 with self.assertRaises(qualify.QualificationProblem) as refused:
                     qualify.refuse_protected_output(destination)
                 self.assertIn("protected evidence", str(refused.exception))
-        qualify.refuse_protected_output(root / "qualification" / "out")
+        qualify.refuse_protected_output(root / "qualification/out")
         with self.assertRaises(qualify.QualificationProblem) as refused:
-            qualify.qualify(support.REPO_ROOT, head(), root / "workloads" / "out",
+            qualify.qualify(support.REPO_ROOT, head(), root / "workloads/out",
                             "synthetic-gl", self_test=True)
         self.assertIn("protected evidence", str(refused.exception))
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -1,7 +1,6 @@
-"""Shared helpers for the maintained behavioural tests.
-
-Every invocation gets a fresh output directory owned by the test; evidence is
-never written to.
+"""Shared helpers for the maintained behavioural tests: scratch directories,
+fixture copies, workload mutation and native execution with a fresh output
+directory. Evidence is never written to.
 """
 
 from __future__ import annotations
@@ -38,16 +37,13 @@ def require_workload(test, name: str) -> Path:
     return path
 
 
-def require_hosts(test) -> None:
-    missing = [str(path) for path in HOSTS.values() if not path.is_file()]
+def require_tools(test, *, hosts: bool = False, direct: bool = False) -> None:
+    needed = ([path for path in HOSTS.values()] if hosts else []) + (
+        [DIRECT_EXECUTABLE] if direct else [])
+    missing = [str(path) for path in needed if not path.is_file()]
     if missing:
-        test.skipTest(f"native hosts are not built: {', '.join(missing)}")
-
-
-def require_direct(test) -> Path:
-    if not DIRECT_EXECUTABLE.is_file():
-        test.skipTest(f"native direct-workload control is not built: {DIRECT_EXECUTABLE}")
-    return DIRECT_EXECUTABLE
+        test.skipTest(f"native tools are not built: {', '.join(missing)}")
+    return DIRECT_EXECUTABLE if direct else None
 
 
 def run_replay(backend: str, input_dir: Path, out_dir: Path) -> dict:

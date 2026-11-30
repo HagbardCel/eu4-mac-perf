@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import subprocess
 import unittest
+from pathlib import Path
 
 from tests import support
 from tools import evidence
@@ -16,9 +17,14 @@ from tools.compare import compare_pixels
 
 
 class RenderingTests(unittest.TestCase):
+    def mutated(self, workload: str, mutate) -> Path:
+        directory, document = support.copy_workload(workload, support.scratch(self))
+        mutate(document)
+        support.write_workload(directory, document)
+        return directory
+
     def test_direct_native_workload_matches_serialized_execution(self):
-        support.require_hosts(self)
-        direct = support.require_direct(self)
+        direct = support.require_tools(self, hosts=True, direct=True)
         fixture = support.REPO_ROOT / "tests/fixtures/tiny-gl"
         serialized_dir = support.scratch(self)
         serialized = support.run_replay("gl", fixture, serialized_dir)
@@ -31,17 +37,17 @@ class RenderingTests(unittest.TestCase):
         # The host also executes its validation-only refusal controls.
         self.assertEqual(completed.returncode, 0, completed.stderr)
         expected = bytes([0, 0, 255, 255]) * 16
-        self.assertEqual((serialized_dir / "result.bgra").read_bytes(), expected)
-        self.assertEqual((direct_dir / "result.bgra").read_bytes(), expected)
+        for directory in (serialized_dir, direct_dir):
+            self.assertEqual((directory / "result.bgra").read_bytes(), expected)
 
     def test_corrupted_sampled_texture_is_detected(self):
-        support.require_hosts(self)
+        support.require_tools(self, hosts=True)
         support.require_workload(self, "sprite")
         workspace = support.scratch(self)
         directory, document = support.copy_workload("sprite", workspace)
         texture = document["textures"][0]["levels"][0]
-        blob = directory / next(resource["blob"] for resource in document["resources"]
-                                if resource["id"] == texture["data"])
+        blob = directory / next(item["blob"] for item in document["resources"]
+                                if item["id"] == texture["data"])
         body = bytearray(blob.read_bytes())
         for index in range(0, len(body), 4):
             body[index] ^= 0xFF
@@ -62,7 +68,7 @@ class RenderingTests(unittest.TestCase):
         self.assertGreater(statistics["mismatched_pixels"], 1000)
 
     def test_metal_refuses_unsupported_state(self):
-        support.require_hosts(self)
+        support.require_tools(self, hosts=True)
         support.require_workload(self, "sprite")
         cases = {
             "depth testing": (lambda document: document["state"]["depth"].__setitem__(
@@ -79,12 +85,8 @@ class RenderingTests(unittest.TestCase):
         }
         for name, (mutate, fragment) in cases.items():
             with self.subTest(case=name):
-                workspace = support.scratch(self)
-                directory, document = support.copy_workload("sprite", workspace)
-                mutate(document)
-                support.write_workload(directory, document)
-                report = support.run_replay("metal", directory,
-                                            support.scratch(self))
+                report = support.run_replay(
+                    "metal", self.mutated("sprite", mutate), support.scratch(self))
                 self.assertEqual(report["exit_code"], 3, report)
                 self.assertIn(fragment, report.get("reason", "").lower())
 
@@ -93,23 +95,19 @@ class RenderingTests(unittest.TestCase):
                       90, 100, 110, 120, 130, 140, 150, 160])
         bgra = bytes([110, 100, 90, 120, 150, 140, 130, 160,
                       30, 20, 10, 40, 70, 60, 50, 80])
-        statistics = compare_pixels(
-            rgba, bgra, width=2, height=2, reference_layout="RGBA8",
-            reference_origin="lower_left", actual_layout="BGRA8",
-            actual_origin="lower_left")
-        self.assertTrue(statistics["exact"], statistics)
+        # The two sequences describe the same 2x2 image with opposite row origins.
+        def compare(actual: bytes) -> dict:
+            return compare_pixels(
+                rgba, actual, width=2, height=2, reference_layout="RGBA8",
+                reference_origin="top_left", actual_layout="BGRA8",
+                actual_origin="lower_left")
+
+        self.assertTrue(compare(bgra)["exact"])
         perturbed = bytearray(bgra)
         perturbed[3] ^= 0x01
-        statistics = compare_pixels(
-            rgba, bytes(perturbed), width=2, height=2, reference_layout="RGBA8",
-            reference_origin="lower_left", actual_layout="BGRA8",
-            actual_origin="lower_left")
+        statistics = compare(bytes(perturbed))
         self.assertFalse(statistics["exact"])
         self.assertEqual(statistics["mismatched_pixels"], 1)
         self.assertEqual(statistics["mismatched_channels"], 1)
         self.assertEqual(statistics["alpha_mismatches"], 1)
         self.assertEqual(statistics["max_channel_error"], 1)
-
-
-if __name__ == "__main__":
-    unittest.main()
