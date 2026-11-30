@@ -8,16 +8,12 @@ bytes, execution order, declared stores, repeat-run consistency) and does not re
 historical checkout. A row is accepted only when the candidate agrees with the frozen reference
 inside the common comparison region and passes the role, containment and preservation checks.
 
-Usage:
-    python3 -m validation.function_compare --scenarios ... --reference ... --host ...
-
-Exit status: 0 when every row and every identity check passes, 1 on any mismatch, 2 when the
-evidence cannot be read.
+The corpus is verified against its pinned identities before any row executes; an unverified
+corpus is refused rather than compared.
 """
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -323,31 +319,6 @@ def run_corpus(host: Path, scenarios_path: Path | None = None,
         "identity_failures": failures,
         "verdicts": verdicts,
     }
-
-
-def main(argv: list[str] | None = None) -> int:
-    scenarios_default, reference_default = default_paths()
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--scenarios", type=Path, default=scenarios_default)
-    parser.add_argument("--reference", type=Path, default=reference_default)
-    parser.add_argument("--host", type=Path, required=True)
-    args = parser.parse_args(argv)
-    try:
-        result = run_corpus(args.host, args.scenarios, args.reference)
-    except (OSError, ValueError, KeyError) as exc:
-        print(f"error: {exc}")
-        return 2
-
-    for failure in result["identity_failures"]:
-        print(f"identity: {failure}")
-    for verdict in result["verdicts"]:
-        for failure in verdict["failures"][:4]:
-            print(failure)
-    print(
-        f"constant-buffer: {result['passed']}/{result['total']} cases passed, "
-        f"{result['failed']} failed"
-    )
-    return 0 if not result["failed"] and not result["identity_failures"] else 1
 
 
 if __name__ == "__main__":

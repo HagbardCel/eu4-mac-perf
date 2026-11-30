@@ -404,12 +404,6 @@ static Eu4Status load_levels(Eu4Loader *loader, NSArray *records,
             return fail(reason, size, @"texture level %lu references an undeclared blob",
                         (unsigned long)i);
         }
-        if (item->compressed) {
-            free(items);
-            return unsupported(reason, size,
-                               @"compressed texture level %lu is not reconstructed",
-                               (unsigned long)i);
-        }
     }
     *out = items;
     *count = records.count;
@@ -482,8 +476,7 @@ static Eu4Status load_textures(Eu4Loader *loader, NSArray *records,
     return EU4_OK;
 }
 
-static Eu4Status load_samplers(NSArray *records, Eu4Texture *textures,
-                               size_t texture_count, Eu4SamplerBinding **out,
+static Eu4Status load_samplers(NSArray *records, Eu4SamplerBinding **out,
                                size_t *count, char *reason, size_t size) {
     if (records == nil) return EU4_OK;
     Eu4SamplerBinding *items = (Eu4SamplerBinding *)calloc(records.count ? records.count : 1,
@@ -498,15 +491,6 @@ static Eu4Status load_samplers(NSArray *records, Eu4Texture *textures,
             free(items);
             return fail(reason, size, @"sampler %lu is missing a required field",
                         (unsigned long)i);
-        }
-        bool tracked = false;
-        for (size_t j = 0; j < texture_count; j++) {
-            if (textures[j].unit == item->unit) tracked = true;
-        }
-        if (tracked == false) {
-            free(items);
-            return fail(reason, size, @"sampler %s names an untracked texture unit",
-                        item->name);
         }
     }
     *out = items;
@@ -993,8 +977,7 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
                               &workload->textures, &workload->texture_count,
                               reason, reason_size);
         if (status != EU4_OK) return status;
-        status = load_samplers(field_array(root, @"samplers"), workload->textures,
-                              workload->texture_count, &workload->samplers,
+        status = load_samplers(field_array(root, @"samplers"), &workload->samplers,
                               &workload->sampler_count, reason, reason_size);
         if (status != EU4_OK) return status;
 

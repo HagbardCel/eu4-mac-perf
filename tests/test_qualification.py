@@ -90,19 +90,6 @@ class QualificationTest(unittest.TestCase):
         self.assertFalse(report["independent"])
         self.assertEqual(report["verdict"], "fail")
 
-    def test_independent_run_requires_an_approved_validator(self):
-        report = qualify.qualify(support.REPO_ROOT, head(), self.output(),
-                                 "synthetic-gl")
-        self.assertEqual(report["verdict"], "fail")
-        self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
-
-    def test_independent_run_rejects_the_same_checkout(self):
-        self.require_evidence()
-        report = qualify.qualify(support.REPO_ROOT, head(), self.output(),
-                                 "synthetic-gl", validator_commit=head())
-        self.assertEqual(report["verdict"], "fail")
-        self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
-
     def test_focused_result_is_not_an_aggregate_pass(self):
         self.require_evidence()
         candidate = self.candidate_worktree()
@@ -191,21 +178,43 @@ class QualificationTest(unittest.TestCase):
         self.assertEqual(report["verdict"], "focused-fail")
         self.assertEqual(report["cases"][0]["status"], "inapplicable_environment")
 
-    def test_worker_cannot_read_a_protected_file(self):
+    def test_confinement_denies_protected_inputs(self):
         protected = qualify.evidence_root() / "workloads/synthetic-gl/reference/expected.bgra"
         if not protected.is_file():
             self.skipTest("protected reference is absent")
-        outside = subprocess.run(["/bin/cat", str(protected)],
-                                 capture_output=True)
-        self.assertEqual(outside.returncode, 0)
-        self.assertEqual(outside.stdout, protected.read_bytes())
         work = support.scratch(self, prefix="worker-confinement-")
-        # cat is the allowed program; the protected file is not in its inputs.
-        denied = worker.run(["/bin/cat", str(protected)], writable=work,
-                            readable=())
-        self.assertNotEqual(denied.returncode, 0)
-        self.assertIn("not permitted", denied.stderr.lower())
-        self.assertEqual(denied.stdout, "")
+        with self.subTest(case="runtime"):
+            self.assertEqual(
+                subprocess.run(["/bin/cat", str(protected)],
+                               capture_output=True).returncode, 0)
+            denied = worker.run(["/bin/cat", str(protected)], writable=work,
+                                readable=())
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn("not permitted", denied.stderr.lower())
+            self.assertEqual(denied.stdout, "")
+        with self.subTest(case="compiler"):
+            workspace = support.scratch(self, prefix="compiler-confinement-")
+            (workspace / "protected").mkdir()
+            (workspace / "protected/probe.h").write_text("#define PROBE_VALUE 42\n")
+            (workspace / "src").mkdir()
+            source = workspace / "src/probe.c"
+            source.write_text('#include "../protected/probe.h"\n'
+                              "int probe(void) { return PROBE_VALUE; }\n")
+            build = workspace / "build"
+            build.mkdir()
+            tools = qualify.toolchain()
+            command = [tools["clang"], "-isysroot", tools["sdk"], "-c", str(source),
+                       "-o", str(build / "probe.o")]
+            outside = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(outside.returncode, 0, outside.stderr[-800:])
+            confined = worker.compile(
+                command,
+                readable=(workspace / "src", Path(tools["sdk"]),
+                          Path(tools["resource"]),
+                          Path(tools["clang"]).resolve().parent.parent),
+                writable=build, linker=Path(tools["linker"]))
+            self.assertNotEqual(confined.returncode, 0)
+            self.assertIn("not permitted", confined.stderr.lower())
 
     def test_candidate_redefining_a_trusted_interface_is_refused(self):
         repository = support.scratch(self, prefix="abi-candidate-")

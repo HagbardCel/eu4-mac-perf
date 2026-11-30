@@ -206,6 +206,11 @@ def materialise(candidate: Path, commit: str, destination: Path) -> dict:
     return digests
 
 
+def compiler_flags(tools: dict, architecture: str) -> list[str]:
+    return [tools["clang"], "-arch", architecture, "-O2",
+            "-Wno-deprecated-declarations", "-isysroot", tools["sdk"]]
+
+
 def compiler_inputs(candidate_sources: Path, tools: dict) -> tuple[Path, ...]:
     """Everything the trusted compiler may read besides its own build directory."""
     return (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
@@ -225,8 +230,7 @@ def build(command: list[str], *, directory: Path, readable=(), linker: Path) -> 
 def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
                tools: dict) -> tuple:
     readable = compiler_inputs(candidate_sources, tools)
-    common = [tools["clang"], "-arch", architecture, "-O2",
-              "-Wno-deprecated-declarations", "-isysroot", tools["sdk"],
+    common = [*compiler_flags(tools, architecture),
               "-I", str(REPO_ROOT / "renderer"),
               "-I", str(candidate_sources / "renderer")]
     redirects = ["-DglDrawArrays=eu4_observed_draw_arrays",
@@ -238,15 +242,14 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
                     directory=build_dir, readable=readable,
                     linker=Path(tools["linker"]))]
     observer = build_dir / "observer.o"
-    recipe.append(build([tools["clang"], "-arch", architecture, "-O2",
-                         "-Wno-deprecated-declarations", "-isysroot", tools["sdk"],
-                         "-c", str(REPO_ROOT / "validation/gl_observer.c"),
+    recipe.append(build([*compiler_flags(tools, architecture), "-c",
+                         str(REPO_ROOT / "validation/gl_observer.c"),
                          "-o", str(observer)],
                         directory=build_dir, readable=readable,
                         linker=Path(tools["linker"])))
     executable = build_dir / "gl-host"
-    recipe.append(build([tools["clangxx"], "-arch", architecture, "-O2",
-                         "-fobjc-arc", "-isysroot", tools["sdk"],
+    recipe.append(build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
+                         "-fobjc-arc",
                          "-I", str(REPO_ROOT / "renderer"),
                          "-I", str(candidate_sources / "renderer"),
                          str(observer), str(REPO_ROOT / "validation/host.mm"),
@@ -264,8 +267,8 @@ def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str,
                   tools: dict) -> tuple:
     readable = compiler_inputs(candidate_sources, tools)
     executable = build_dir / "metal-host"
-    recipe = build([tools["clangxx"], "-arch", architecture, "-O2", "-fobjc-arc",
-                    "-isysroot", tools["sdk"],
+    recipe = build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
+                    "-fobjc-arc",
                     "-I", str(REPO_ROOT / "renderer"),
                     "-I", str(candidate_sources / "renderer"),
                     str(REPO_ROOT / "validation/host.mm"),
@@ -284,8 +287,8 @@ def compile_function(candidate_sources: Path, build_dir: Path,
                      architecture: str, tools: dict) -> tuple:
     readable = compiler_inputs(candidate_sources, tools)
     executable = build_dir / "function-host"
-    recipe = build([tools["clangxx"], "-arch", architecture, "-isysroot", tools["sdk"],
-                    "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
+    recipe = build([tools["clangxx"], "-arch", architecture,
+                    "-isysroot", tools["sdk"], "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
                     "-fsanitize=undefined", "-fno-sanitize-recover=all",
                     str(REPO_ROOT / "validation/function_host.cpp"),
                     str(candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"),
@@ -394,6 +397,14 @@ def verified_case_inputs(case: dict) -> tuple[dict, Path, bytes, bytes]:
             "invalid_provenance",
             "the normalized seed is not the original pre-draw observation")
     return workload, directory, reference, seed
+
+
+def compare_native(reference: bytes, actual: bytes, case: dict, width: int,
+                   height: int, actual_origin: str) -> dict:
+    return compare_pixels(reference, actual, width=width, height=height,
+                          reference_layout=case["reference"]["layout"],
+                          reference_origin=case["reference"]["origin"],
+                          actual_layout="BGRA8", actual_origin=actual_origin)
 
 
 def gl_expectations(workload: dict) -> dict:
@@ -599,18 +610,17 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict) -> dict
         "restore_vs_seed": compare(draw["restore"], seed,
                                    workload["target"]["initial_color"]["layout"],
                                    workload["target"]["initial_color"]["origin"]),
-        "post_vs_reference": compare(draw["post"], reference,
-                                     case["reference"]["layout"],
-                                     case["reference"]["origin"]),
+        "post_vs_reference": compare_native(reference, draw["post"], case, width,
+                                            height, "lower_left"),
         "omitted_restore_vs_seed": compare(omission["restore"], seed,
                                            workload["target"]["initial_color"]["layout"],
                                            workload["target"]["initial_color"]["origin"]),
         "omitted_post_vs_seed": compare(omission["post"], seed,
                                         workload["target"]["initial_color"]["layout"],
                                         workload["target"]["initial_color"]["origin"]),
-        "omitted_post_vs_reference": compare(omission["post"], reference,
-                                             case["reference"]["layout"],
-                                             case["reference"]["origin"]),
+        "omitted_post_vs_reference": compare_native(reference, omission["post"],
+                                                    case, width, height,
+                                                    "lower_left"),
     }
     seed_canonical = canonical_pixels(
         seed, width=width, height=height,
@@ -670,11 +680,8 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict) -> d
     if results[0] != results[1]:
         problems.append("two independent executions produced different raw results")
     statistics = {
-        "post_vs_reference": compare_pixels(
-            reference, results[0], width=width, height=height,
-            reference_layout=case["reference"]["layout"],
-            reference_origin=case["reference"]["origin"],
-            actual_layout="BGRA8", actual_origin="top_left"),
+        "post_vs_reference": compare_native(reference, results[0], case, width,
+                                            height, "top_left"),
     }
     if statistics["post_vs_reference"]["exact"] is False:
         problems.append("the rendered attachment differs from the original observation")
