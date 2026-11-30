@@ -73,6 +73,7 @@ int main(int argc, char **argv) {
         Eu4Status status = eu4_workload_load(input.UTF8String, &workload, reason,
                                              sizeof(reason));
         if (status != EU4_OK) {
+            eu4_workload_release(&workload);
             return finish(output, status, nil,
                           [NSString stringWithUTF8String:reason], 2);
         }
