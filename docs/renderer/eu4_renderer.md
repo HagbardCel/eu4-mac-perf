@@ -61,6 +61,6 @@ is not evidence. See
 
 - [Renderer census](../../analysis/metal-census/v1/boundary.md)
 - [RE queries](../../reverse_engineering/re_query.py)
-- [Engine contracts](../../automation/gfx_contracts)
+- [Packet validation](../../automation/gfx_packet_validation.py)
 - [Current status](../status.md)
 - [Review assessment](../../plans/closed/harness-review-20261120/assessment.md)

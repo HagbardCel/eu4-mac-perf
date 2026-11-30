@@ -455,5 +455,46 @@ class ComparatorTests(unittest.TestCase):
         self.assertTrue(any("origin" in reason for reason in report["reasons"]))
 
 
+class ContributionMetricsTests(unittest.TestCase):
+    """Contribution masks are a separate claim from final-image equivalence."""
+
+    PRE = bytes((0, 0, 0, 255)) * 2
+    POST = bytes((255, 0, 0, 255)) + bytes((0, 0, 0, 255))
+
+    def test_masks_are_recomputed_and_reported_counts_are_checked(self) -> None:
+        for reported, agree in (((1, 1), True), ((2, 1), False), ((None, 1), True)):
+            with self.subTest(reported=reported):
+                metrics = gfx_compare.contribution_metrics(
+                    self.PRE, self.POST, self.PRE, self.POST,
+                    reference_reported=reported[0],
+                    candidate_reported=reported[1])
+                self.assertEqual(metrics["reference_changed"], 1)
+                self.assertEqual(metrics["candidate_changed"], 1)
+                self.assertEqual(metrics["mask_iou"], 1.0)
+                self.assertEqual(metrics["reported_agree"], agree)
+
+    def test_contribution_is_distinct_from_final_equivalence(self) -> None:
+        other = bytes((0, 255, 0, 255)) + bytes((0, 0, 0, 255))
+        same_mask = gfx_compare.contribution_metrics(
+            self.PRE, self.POST, self.PRE, other)
+        self.assertEqual(same_mask["mask_iou"], 1.0)
+        self.assertNotEqual(self.POST, other)
+        same_image = gfx_compare.contribution_metrics(
+            self.POST, self.POST, self.PRE, self.POST)
+        self.assertEqual((same_image["reference_changed"],
+                          same_image["candidate_changed"],
+                          same_image["mask_iou"]), (0, 1, 0.0))
+
+    def test_invalid_payloads_are_refused(self) -> None:
+        for label, args in (
+            ("empty", (b"", b"", b"", b"")),
+            ("malformed", (b"\x00" * 8, b"\x00" * 8, b"\x00" * 4, b"\x00" * 4)),
+            ("extent", (b"\x00" * 8, b"\x00" * 8, b"\x00" * 12, b"\x00" * 12)),
+        ):
+            with self.subTest(label):
+                with self.assertRaises(gfx_compare.InputError):
+                    gfx_compare.contribution_metrics(*args)
+
+
 if __name__ == "__main__":
     unittest.main()

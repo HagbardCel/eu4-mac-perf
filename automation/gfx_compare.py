@@ -410,6 +410,63 @@ def _canonical_rgba(capture: Capture) -> bytes:
         capture.payload, capture.width, capture.height, capture.pixel_format, capture.origin)
 
 
+def contribution_metrics(
+    reference_before: bytes,
+    reference_after: bytes,
+    candidate_before: bytes,
+    candidate_after: bytes,
+    *,
+    reference_reported: int | None = None,
+    candidate_reported: int | None = None,
+) -> dict:
+    """Compare two pre/post contribution masks on canonical RGBA8 data.
+
+    Callers must supply previously validated images sharing one extent. The
+    masks answer "which pixels did the draw change?", which is separate from
+    final-image equivalence. Reported changed-pixel counts are checked when
+    supplied.
+    """
+    try:
+        import numpy as np
+    except ImportError as exc:  # pragma: no cover - numpy is a test dependency
+        raise InputError(
+            "unavailable", "numpy is required for contribution comparison"
+        ) from exc
+    pairs = (reference_before, reference_after, candidate_before, candidate_after)
+    if any(not data or len(data) % 4 for data in pairs):
+        raise InputError(
+            "payload", "contribution images must be non-empty four-channel pixels"
+        )
+    arrays = [np.frombuffer(data, dtype=np.uint8).reshape(-1, 4) for data in pairs]
+    if len({array.shape for array in arrays}) != 1:
+        raise InputError("extent", "contribution images must share one extent")
+    reference_mask = np.any(arrays[0] != arrays[1], axis=1)
+    candidate_mask = np.any(arrays[2] != arrays[3], axis=1)
+    intersection = int((reference_mask & candidate_mask).sum())
+    union = int((reference_mask | candidate_mask).sum())
+    reference_changed = int(reference_mask.sum())
+    candidate_changed = int(candidate_mask.sum())
+    checks = [
+        expected == actual
+        for expected, actual in (
+            (reference_reported, reference_changed),
+            (candidate_reported, candidate_changed),
+        )
+        if expected is not None
+    ]
+    return {
+        "total_pixels": int(reference_mask.size),
+        "reference_changed": reference_changed,
+        "candidate_changed": candidate_changed,
+        "mask_intersection": intersection,
+        "mask_union": union,
+        "mask_iou": round(intersection / union, 6) if union else 0.0,
+        "reference_reported": reference_reported,
+        "candidate_reported": candidate_reported,
+        "reported_agree": all(checks) if checks else None,
+    }
+
+
 def _stats(reference: bytes, candidate: bytes, width: int, height: int,
            tolerance: int) -> dict:
     deltas = measure_pixel_deltas(reference, candidate, width, height, tolerance)

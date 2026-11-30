@@ -6,12 +6,15 @@ entry shim and the Metal test hosts. It is not a second capture system.
 
 ## 1. Host-wide launch coordination
 
-Two independent controls exist and must not be confused:
+One current control exists for process launch:
 
 | Control | Owner | Purpose |
 | --- | --- | --- |
-| `automation.launch_ledger` | workflow | How many launches are authorized, time/output limits, receipts, reconciliation |
 | `automation.launch_lease` | host | Mutual exclusion for the canonical installed executable |
+
+The historical workflow ledger that recorded launch authorization and receipts
+is retired; recover it at the L3.2b pin. Do not reintroduce it as a budget or
+authorization layer.
 
 The lease is one `flock(2)` on
 `/tmp/eu4-mac-perf-launch-lease-<uid>/eu4-<name>-<key>.lease`, keyed by the
@@ -39,8 +42,9 @@ python3 -m automation.live_gfx probe \
 ```
 
 The command builds the probe, starts the pinned x86-64 executable under
-the host-wide lease and stops at the selected checkpoint. A configured
-campaign also applies its mode and deadline.
+the host-wide lease and stops at the selected checkpoint. Campaign-configured
+mode and deadline overlays are historical; current probes take their bounds
+from the command line.
 
 Supported checkpoints use one implementation:
 

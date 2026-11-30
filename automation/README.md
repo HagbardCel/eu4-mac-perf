@@ -87,9 +87,10 @@ Retained checker and evidence identities are indexed in
 [evidence retention](../docs/evidence-retention.md#protected-collections-and-recovery-status).
 Current capture and verification still distinguish validated, provisional,
 missing and invalid fields. A provisional field cannot establish packet
-readiness. The maintained `gfx_evidence_policy` and `gfx_checkpoint` modules
-bind inputs to the actual observation, and the trusted v2 draw checker
-recomputes readiness from verified evidence.
+readiness. The maintained `gfx_evidence_policy` and `gfx_packet_validation`
+modules bind inputs to the actual observation, and the independent packet
+validator recomputes readiness from verified evidence. It does not promote a
+packet to qualified renderer behavior.
 
 ### Host-wide lease, bounded authorization and live GPU probes
 
@@ -119,9 +120,9 @@ with separate `draw_reached`, `draw_encoded`, `gpu_completed`,
 
 ### Launch provenance
 
-Historical L3.2b packet verification still reads the recorded workflow ledger.
-The live launchers retain provenance for operator-directed runs. Use a fresh
-output directory and preserve the session, executable, observation and outcome
+The historical workflow ledger is retired; recover it at the L3.2b pin. The
+live launchers retain provenance for operator-directed runs. Use a fresh output
+directory and preserve the session, executable, observation and outcome
 identities together.
 
 ### Capture artifact

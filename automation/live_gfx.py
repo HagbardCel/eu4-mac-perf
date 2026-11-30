@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "benchmark"))
 
 import eu4_gfx_op_capture as capture_reader  # noqa: E402
 import eu4_gfx_startup_trace as startup  # noqa: E402
-from automation import launch_ledger  # noqa: E402
+from automation import launch_lease  # noqa: E402
 
 EXIT_COMPLETE = 0
 EXIT_INCOMPLETE = 2
@@ -351,8 +351,8 @@ def capture(args: argparse.Namespace) -> int:
         print(f"capture output already exists: {output}", file=sys.stderr)
         return EXIT_INCOMPLETE
     try:
-        launch_ledger.validate_timeout(args.timeout, field="--timeout")
-    except launch_ledger.LedgerError as exc:
+        launch_lease.validate_timeout(args.timeout, field="--timeout")
+    except ValueError as exc:
         print(f"capture refused: {exc}", file=sys.stderr)
         return EXIT_INCOMPLETE
     until_target_draw = bool(args.until_target_draw)
@@ -1189,7 +1189,9 @@ def _presentation_descriptor(output: Path, occurrence: int = 1) -> tuple[Path, d
 
 
 def _presentation_block(output: Path, occurrence: int = 1,
-                        similarity_threshold: float = 18.0) -> dict:
+                        similarity_threshold: float = 18.0, *,
+                        identity: dict | None = None,
+                        expected_extent: tuple[int, int] | None = None) -> dict:
     path, data = _presentation_descriptor(output, occurrence)
     marker = output / "presented.json"
     if not path.is_file():
@@ -1214,12 +1216,24 @@ def _presentation_block(output: Path, occurrence: int = 1,
         return {"status": "invalid", "presented": False, "reason": str(exc)}
     presentation = data.get("presentation") or {}
     capture = data.get("capture") or {}
+    target = data.get("target") or {}
     raw = output / str(capture.get("raw_file") or "")
+    width = target.get("width")
+    height = target.get("height")
     problems = []
+    if data.get("schema") != "gfx-checkpoint/v1":
+        problems.append("checkpoint descriptor schema is not gfx-checkpoint/v1")
+    if data.get("checkpoint") != "after-present":
+        problems.append("checkpoint descriptor is not an after-present checkpoint")
     if presentation.get("shown") is not True:
         problems.append("presentation is not marked as shown")
     if presentation.get("drawable_readback") is not True:
         problems.append("no drawable readback proves the presented image")
+    if type(width) is not int or type(height) is not int or width <= 0 or height <= 0:
+        problems.append("drawable extent is invalid")
+    elif type(capture.get("raw_bytes")) is not int \
+            or capture["raw_bytes"] != width * height * 4:
+        problems.append("drawable payload extent does not match its dimensions")
     if not raw.is_file():
         problems.append("drawable payload is absent")
     elif raw.stat().st_size != capture.get("raw_bytes"):
@@ -1229,8 +1243,34 @@ def _presentation_block(output: Path, occurrence: int = 1,
     gpu = data.get("gpu") or {}
     if gpu.get("completed") is not True:
         problems.append("present command did not complete")
+    if gpu.get("command_status") != 4:
+        problems.append("present command did not complete successfully")
     if not marker.is_file():
         problems.append("presented.json marker is absent")
+    if identity is not None:
+        for key, label in (
+            ("executable_sha256", "executable"),
+            ("library_sha256", "library"),
+            ("session", "session"),
+        ):
+            expected = identity.get(key)
+            if not isinstance(expected, str) or not expected:
+                problems.append(f"candidate {label} identity is unavailable")
+            elif data.get(key) != expected:
+                problems.append(
+                    f"checkpoint {label} identity differs from the candidate"
+                )
+        pid = identity.get("pid")
+        if type(pid) is not int or pid <= 0:
+            problems.append("candidate pid identity is unavailable")
+        elif (data.get("caller") or {}).get("pid") != pid:
+            problems.append("checkpoint pid differs from the candidate")
+    if expected_extent is not None:
+        if (width, height) != tuple(expected_extent):
+            problems.append(
+                f"drawable extent {width}x{height} differs from expected "
+                f"{expected_extent[0]}x{expected_extent[1]}"
+            )
     return {
         "status": "ok" if not problems else "invalid",
         "presented": not problems,
@@ -1239,11 +1279,8 @@ def _presentation_block(output: Path, occurrence: int = 1,
         "occurrence": occurrence,
         "raw_file": capture.get("raw_file"),
         "raw_sha256": capture.get("raw_sha256"),
-        "extent": [
-            (data.get("target") or {}).get("width"),
-            (data.get("target") or {}).get("height"),
-        ],
-        "origin": (data.get("target") or {}).get("origin"),
+        "extent": [width, height],
+        "origin": target.get("origin"),
         "presentation": presentation,
         "draw": data.get("draw"),
         "marker": marker.is_file(),
@@ -1634,8 +1671,17 @@ def probe(args: argparse.Namespace) -> int:
     logical_capture = {"status": "not_requested", "ok": None}
     if args.checkpoint == "after-present":
         presentation = _presentation_block(
-            output, args.occurrence, similarity_threshold
+            output,
+            args.occurrence,
+            similarity_threshold,
+            identity={
+                "executable_sha256": identity["executable_sha256"],
+                "library_sha256": env.get("EU4_GFX_LIBRARY_SHA256"),
+                "session": session,
+                "pid": (metadata or {}).get("pid"),
+            },
         )
+        status["presented"] = bool(presentation.get("presented"))
         window = window_evidence.get("window") or {
             "status": "missing",
             "reason": "the live window capture did not run",

@@ -670,7 +670,7 @@ def _derive_evidence(trace: dict, seal: dict, *, checkpoint_event: int,
     """Derive mandatory pre-draw evidence from the sealed event graph.
 
     Nothing here trusts caller-supplied JSON.  ``trace`` must be a verified
-    frame trace (``m6_frame.load_trace``) and ``seal`` its verified seal.
+    frame trace (``gfx_frame.load_trace``) and ``seal`` its verified seal.
     Structural objections raise :class:`ReplayInputError`; malformed nested
     values are converted to a structured refusal by :func:`derive_evidence`.
     """

@@ -34,6 +34,7 @@ import datetime as dt
 import errno
 import fcntl
 import json
+import math
 import os
 import re
 import subprocess
@@ -52,6 +53,23 @@ LEASE_SCHEMA = "eu4-launch-lease/v1"
 DEFAULT_LEASE_DIR = Path("/tmp") / (
     f"eu4-mac-perf-launch-lease-{getattr(os, 'getuid', lambda: 0)()}"
 )
+
+
+def validate_timeout(value, *, field: str = "timeout") -> float:
+    """Return a finite positive timeout, or raise ValueError.
+
+    Booleans and non-numeric values are rejected before a launch so a direct
+    Python caller cannot bypass the CLI checks with NaN or infinity.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field} must be a finite positive number")
+    try:
+        number = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError(f"{field} must be a finite positive number") from exc
+    if not math.isfinite(number) or number <= 0:
+        raise ValueError(f"{field} must be a finite positive number")
+    return number
 
 
 @contextlib.contextmanager

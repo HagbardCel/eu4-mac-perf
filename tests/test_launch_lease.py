@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "benchmark"))
 
-from automation import campaign_guard, launch_ledger, launch_lease, state  # noqa: E402
+from automation import campaign_guard, launch_lease, state  # noqa: E402
 import eu4_benchmark  # noqa: E402
 import eu4_metal_boot  # noqa: E402
 
@@ -209,19 +209,9 @@ class TimeoutValidationTests(unittest.TestCase):
     def test_non_finite_zero_and_negative_timeouts_are_rejected(self) -> None:
         for value in (math.nan, math.inf, -math.inf, 0, 0.0, -1, -1.0, True, "30",
                       10 ** 400):
-            with self.assertRaises(launch_ledger.LedgerError) as caught:
-                launch_ledger.validate_timeout(value)
-            self.assertEqual(caught.exception.kind, "timeout")
-
-    def test_ledger_rejects_invalid_recorded_deadline(self) -> None:
-        ledger = self.root / "ledger.json"
-        for value in (0, -1, math.inf, math.nan):
-            ledger.write_text(json.dumps({
-                "schema": launch_ledger.LEDGER_SCHEMA, "workflow_id": "historical",
-                "limit": 2, "used": 0, "launches": [], "deadline_seconds": value,
-            }))
-            with self.assertRaises(launch_ledger.LedgerError):
-                launch_ledger.load_ledger(ledger)
+            with self.assertRaises(ValueError):
+                launch_lease.validate_timeout(value)
+        self.assertEqual(launch_lease.validate_timeout(30, field="--timeout"), 30.0)
 
     def test_metal_boot_rejects_invalid_wait_before_spawn(self) -> None:
         for value in (math.nan, math.inf, -math.inf, 0, -1, True, "180"):
