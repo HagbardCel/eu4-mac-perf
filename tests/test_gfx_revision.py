@@ -758,7 +758,7 @@ int main(int argc, char **argv) {
         self.assertEqual(result["earliest_observed_divergence"]["field"], "scissor_enabled")
 
 
-    def test_fenced_m7_prefix_protects_event_zero_and_observes_event_one(self):
+    def test_protected_metal_prefix_satisfies_committed_policy(self):
         if not (evidence_root := os.environ.get("EU4_QUALIFICATION_M7_EVIDENCE_ROOT")):
             self.skipTest("published R3 M7 reference root is unconfigured")
         evidence = Path(evidence_root)
