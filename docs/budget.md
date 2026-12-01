@@ -47,19 +47,19 @@ number beside it is the consolidation target, not a replacement allocation.
 | Metal backend | 900 | — | 709 |
 | Workload and adapters | 750 | — | 1 509 |
 | Engine reconstruction | 150 | — | 150 |
-| Shared GL observation | — | — | 936 |
+| Shared GL observation | — | — | 949 |
 | Original-process interception | — | — | 768 |
-| Trusted GL observation | 350 | — | 135 |
+| Trusted GL observation | 350 | — | 136 |
 | Independent qualification | 1 150 | — | 1 844 |
 | Function execution host | 180 | — | 180 |
 | Evidence and CLI | 450 | — | 214 |
 | Capture preparation and verification | — | — | 204 |
 | Migration utilities | 300 | — | 0 |
 | Build and configuration | 120 | — | 69 |
-| Tests | 850 | ~700 | 1 334 |
-| **Total** | **6 450** | **~6 000** | **8 444** |
+| Tests | 850 | ~700 | 1 337 |
+| **Total** | **6 450** | **~6 000** | **8 463** |
 
-The total is now 1 994 lines above the 6 450 allocation and 1 444 lines above
+The total is now 2 013 lines above the 6 450 allocation and 1 463 lines above
 the 7 000 review threshold. The new enabling responsibilities have no approved
 allocation; they are recorded here pending operator approval and are not
 authorised retroactively by this document.
@@ -71,15 +71,16 @@ ceiling. The measured change is larger:
 
 | Responsibility | Estimate | Actual added | Actual removed | Net |
 | --- | --- | --- | --- | --- |
-| Shared observation extraction and generalisation, including the trusted consumer | +280 | 1 021 | 276 | +745 |
+| Shared observation extraction and generalisation, including the trusted consumer | +280 | 1 035 | 276 | +759 |
 | Original native interception | +160 | 768 | 0 | +768 |
 | Capture preparation and reporting | +125 | 204 | 0 | +204 |
 | Build and qualification integration | +35 | 31 | 10 | +21 |
-| Tests | +215 | 495 | 10 | +485 |
-| **Total** | **+815** | **2 519** | **296** | **+2 223** |
+| Tests | +215 | 500 | 10 | +490 |
+| **Total** | **+815** | **2 538** | **296** | **+2 242** |
 
-The whole-repository measurement is 6 221 → 8 444 lines (+2 223), consistent
-with the per-file measurement above.
+The whole-repository measurement is 6 221 → 8 463 lines (+2 242), consistent
+with the per-file measurement above. Split by account: scientific production 0,
+enabling infrastructure +1 752, tests +490.
 
 Why the existing infrastructure could not be generalised further without
 sacrificing the acceptance criteria:

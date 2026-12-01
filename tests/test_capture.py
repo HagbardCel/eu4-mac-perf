@@ -82,6 +82,10 @@ class CaptureTests(unittest.TestCase):
         # Forwarding is exactly once: the injected execution ends byte-identical
         # to the uninjected one, and the captured boundary is a distinct state.
         self.assertEqual(injected_final, final)
+        # Loading the library with capture disabled leaves rendering unchanged.
+        library = support.capture_library(self, "x86_64")
+        disabled = self.render(environment={"DYLD_INSERT_LIBRARIES": str(library)})
+        self.assertEqual((disabled / "final.bgra").read_bytes(), final)
         self.assertNotEqual(unselected, selected)
         self.assertNotEqual(selected, final)
         self.assertEqual(unselected[0] * 2, selected[0])
@@ -125,6 +129,7 @@ class CaptureTests(unittest.TestCase):
             with self.assertRaises(EvidenceError):
                 capture.prepare(evidence / "workloads/out", executable=binary,
                                 library=library)
+            self.assertEqual(list((evidence / "workloads").iterdir()), [])
         occupied = support.scratch(self, prefix="capture-occupied-")
         (occupied / "sentinel.txt").write_text("keep\n")
         with self.assertRaises(EvidenceError):
