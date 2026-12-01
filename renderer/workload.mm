@@ -860,15 +860,11 @@ static bool identity_matches(const char *identity, Eu4Bytes source) {
 }
 
 static uint32_t uniform_scalar_size(Eu4UniformScalar scalar) {
-    switch (scalar) {
-        case EU4_UNIFORM_FLOAT:
-        case EU4_UNIFORM_INT:
-        case EU4_UNIFORM_UINT:
-        case EU4_UNIFORM_BOOL:
-            return 4; /* GL uploads every represented scalar family as 4-byte units */
-        default:
-            return 0;
+    if (scalar != EU4_UNIFORM_FLOAT && scalar != EU4_UNIFORM_INT &&
+        scalar != EU4_UNIFORM_UINT && scalar != EU4_UNIFORM_BOOL) {
+        return 0;
     }
+    return 4; /* every represented scalar family occupies one 4-byte unit */
 }
 
 typedef enum {
@@ -1078,13 +1074,9 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
     if (draw->first < 0) {
         return fail(reason, reason_size, @"draw has a negative first vertex");
     }
-    if (draw->count > INT32_MAX) {
+    if (draw->count > INT32_MAX || draw->instance_count > INT32_MAX) {
         return fail(reason, reason_size,
                     @"draw count exceeds the signed GL count domain");
-    }
-    if (draw->index_offset > UINT32_MAX) {
-        return fail(reason, reason_size,
-                    @"index offset exceeds the represented byte domain");
     }
     int64_t vmax = 0;
     if (draw->indexed) {
@@ -1149,6 +1141,17 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
             return unsupported(reason, reason_size,
                                @"attribute %zu type 0x%x is not represented", i,
                                item->gl_type);
+        }
+        bool integer_type = item->gl_type == 0x1400u || item->gl_type == 0x1401u ||
+                            item->gl_type == 0x1402u || item->gl_type == 0x1403u ||
+                            item->gl_type == 0x1404u || item->gl_type == 0x1405u;
+        if (item->integer && !integer_type) {
+            return fail(reason, reason_size,
+                        @"attribute %zu declares integer data with a non-integer type", i);
+        }
+        if (item->normalized && !integer_type) {
+            return fail(reason, reason_size,
+                        @"attribute %zu normalizes a non-integer type", i);
         }
         if (item->enabled) {
             if (item->buffer_index == EU4_NO_BUFFER ||

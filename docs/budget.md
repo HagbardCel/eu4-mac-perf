@@ -44,21 +44,21 @@ with the deviation made explicit.
 
 | Responsibility | Allocation | Before | After | Net |
 | --- | --- | --- | --- | --- |
-| OpenGL backend | 1 250 | 631 | 768 | +137 |
-| Metal backend | 900 | 691 | 790 | +99 |
-| Workload and adapters | 750 | 1 516 | 2 188 | +672 |
+| OpenGL backend | 1 250 | 631 | 780 | +149 |
+| Metal backend | 900 | 691 | 772 | +81 |
+| Workload and adapters | 750 | 1 516 | 2 191 | +675 |
 | Engine reconstruction | 150 | 150 | 150 | 0 |
 | Trusted GL observation | 350 | 326 | 340 | +14 |
 | Independent qualification and function host | 1 330 | 1 693 | 1 698 | +5 |
 | Evidence and CLI | 450 | 214 | 214 | 0 |
 | Migration utilities | 300 | 0 | 0 | 0 |
 | Build and configuration | 120 | 59 | 59 | 0 |
-| Tests | 850 | 785 | 1 092 | +307 |
-| **Total** | **6 450** | **6 065** | **7 299** | **+1 234** |
+| Tests | 850 | 785 | 1 091 | +306 |
+| **Total** | **6 450** | **6 065** | **7 295** | **+1 230** |
 
-The change is 549 lines (8.1 %) above the proposed 6,750 upper bound and 699
+The change is 545 lines (8.1 %) above the proposed 6,750 upper bound and 695
 above the preferred 6,600. The corrective revision reduced test source from
-1,161 to 1,092 and consolidated the native control, but the added admission,
+1,161 to 1,091 and consolidated the native control, but the added admission,
 payload-encoding and initialization invariants offset most of the production
 savings. The remaining overage requires explicit approval; it is reported
 rather than hidden by deleting unique controls.
@@ -67,12 +67,12 @@ rather than hidden by deleting unique controls.
 
 | Area | Net | Content |
 | --- | --- | --- |
-| Workload contract | +672 | Canonical buffer table and identity resolution; indexed/instanced range mathematics shared from the recovered historical semantics; constant-binding array with stage scopes; uniform scalar/vector/matrix extents; texture resource/binding/sampler separation with RGBA8, RGBA16F and BC3 payload validation; attachment initialization modes and presence flags; separation of common validity from backend admission; loader failure cleanup; JSON integral fields reject booleans, and names are decoded and terminated explicitly. |
-| OpenGL backend | +137 | One GPU buffer per workload resource, per-binding texture preparation, the admission function, shared-resource sampler-conflict refusal, and prepared-workload ownership checks. |
-| Metal backend | +99 | Admission generalized to the whole workload, canonical buffer/binding lookups, stage-scoped constant selection, the reconstructed program's exact one-sampler (`MapSampler`) contract, and prepared-workload ownership checks. |
+| Workload contract | +675 | Canonical buffer table and identity resolution; indexed/instanced range mathematics shared from the recovered historical semantics; constant-binding array with stage scopes; uniform scalar/vector/matrix extents; texture resource/binding/sampler separation with RGBA8, RGBA16F and BC3 payload validation; attachment initialization modes and presence flags; separation of common validity from backend admission; loader failure cleanup; JSON integral fields reject booleans, and names are decoded and terminated explicitly. |
+| OpenGL backend | +149 | One GPU buffer per workload resource, per-binding texture preparation, the admission function, shared-resource sampler-conflict refusal, and prepared-workload ownership checks. |
+| Metal backend | +81 | Admission generalized to the whole workload, canonical buffer/binding lookups, stage-scoped constant selection, the reconstructed program's exact one-sampler (`MapSampler`) contract, and prepared-workload ownership checks. |
 | Trusted observer | +14 | Top-level `attribute_buffers` observation so two attributes sharing one interleaved resource can be shown to read one GL buffer without changing exact-state comparison. |
 | Qualification | +5 | Retained native diagnostics and one native-status helper; no new acceptance pipeline. |
-| Tests | +307 | Native structural controls (indexed widths and base vertex, truncation, offsets, instance-rate bounds, exact final-element extent, buffer identity, stage-scoped constants, BC3 extents, attachment initialization, duplicate levels/names, empty and unterminated names); the serialized refusal/success table distinguishing malformed representation from missing execution support, including boolean-as-integer and symlinked-directory confinement; the shared-buffer rendering observation and additional binding refusals. |
+| Tests | +306 | Native structural controls (indexed widths and base vertex, truncation, offsets, instance-rate bounds, exact final-element extent, buffer identity, stage-scoped constants, BC3 extents, attachment initialization, duplicate levels/names, empty and unterminated names); the serialized refusal/success table distinguishing malformed representation from missing execution support, including boolean-as-integer and symlinked-directory confinement; the shared-buffer rendering observation and additional binding refusals. |
 | Other | 0 | No engine, evidence, build or adapter changes beyond the interface above. |
 
 No new maintained subsystem, native host, execution pipeline, third-party
@@ -93,13 +93,13 @@ approval rather than further weakening.
 | File | Lines | Purpose |
 | --- | --- | --- |
 | `tests/test_qualification.py` | 229 | verdict scope, native status pairs, admission, provenance, confinement, trusted interfaces, output policy |
-| `tests/direct_workload.mm` | 372 | direct native construction, structural status-and-reason controls, non-owning release, unchanged rendering |
-| `tests/test_rendering.py` | 156 | merged fixture execution and resource-identity observation, sampled-texture sensitivity, Metal binding/multisample refusals, comparator contract |
+| `tests/direct_workload.mm` | 373 | direct native construction, structural status-and-reason controls, non-owning release, unchanged rendering |
+| `tests/test_rendering.py` | 157 | merged fixture execution and resource-identity observation, sampled-texture sensitivity, Metal binding/multisample refusals, comparator contract |
 | `tests/test_function.py` | 99 | one genuine observation with three mutations, byte-identity refusal, execution-error classification |
-| `tests/test_workload.py` | 168 | serialized refusal table |
+| `tests/test_workload.py` | 165 | serialized refusal table |
 | `tests/support.py` | 55 | scratch directories, fixture copies, native host resolution |
 
-The preferred test size was approximately 875; 1,092 is reported. The growth is
+The preferred test size was approximately 875; 1,091 is reported. The growth is
 the native structural controls, corrected boundary pairs and the serialized
 distinction between invalid input and unsupported execution, not duplicate
 fixtures or another host.

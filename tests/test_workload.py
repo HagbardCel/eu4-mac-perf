@@ -30,13 +30,6 @@ class WorkloadContractTests(unittest.TestCase):
                          detail)
         self.assertIn(reason, detail)
 
-    def assert_accepted(self, mutate):
-        directory, document = support.copy("tiny-gl", support.scratch(self))
-        mutate(document)
-        support.write_workload(directory, document)
-        report = replay("gl", directory, support.scratch(self))
-        self.assertTrue(report["ok"], report)
-
     def test_invalid_and_unsupported_input_is_refused(self):
         external = support.scratch(self, prefix="outside-") / "seed-copy.bgra"
         external.write_bytes((support.FIXTURES / "tiny-gl/blobs/seed.bgra").read_bytes())
@@ -119,9 +112,13 @@ class WorkloadContractTests(unittest.TestCase):
                 "invalid_input", "index"),
             "missing captured gl state": (lambda d: d["state"].pop("gl_state"),
                                           "unsupported", "captured gl render state"),
-            "integer attribute": (
-                lambda d: d["attributes"][0].__setitem__("integer", True),
+            "valid integer attribute": (
+                lambda d: (d["attributes"][0].__setitem__("integer", True),
+                           d["attributes"][0].__setitem__("gl_type", 5124)),
                 "unsupported", "integer"),
+            "integer attribute with a float type": (
+                lambda d: d["attributes"][0].__setitem__("integer", True),
+                "invalid_input", "non-integer type"),
             "valid indexed draw reaching the backend": (indexed, "unsupported",
                                                         "indexed"),
             "instanced draw": (lambda d: d["draw"].__setitem__("instance_count", 2),

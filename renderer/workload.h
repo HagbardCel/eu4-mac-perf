@@ -257,7 +257,7 @@ typedef struct {
     bool indexed;
     uint32_t index_type;        /* GL index enum; 0 for a non-indexed draw */
     uint32_t index_buffer;      /* EU4_NO_BUFFER for a non-indexed draw */
-    size_t index_offset;        /* first index byte within the index resource */
+    uint32_t index_offset;      /* first index byte within the index resource */
     int32_t base_vertex;        /* added to each decoded index */
     uint32_t instance_count;
 } Eu4Draw;

@@ -179,7 +179,7 @@ int main(int argc, char **argv) {
         Eu4Uniform collision_uniform = base_uniform;
         snprintf(collision_uniform.name, sizeof(collision_uniform.name),
                  "MapSampler");
-        Eu4Uniform matrix_uniform = {.name = "MATRIX", .scalar = EU4_UNIFORM_INT,
+        Eu4Uniform matrix_uniform = {.name = "MATRIX", .scalar = EU4_UNIFORM_FLOAT,
                                      .rows = 2, .columns = 2, .elements = 1,
                                      .data = {payload, 16}};
         Eu4SamplerBinding sampler = {.name = "MapSampler", .unit = 0};
@@ -196,10 +196,6 @@ int main(int argc, char **argv) {
             .compressed = true, .row_stride = 32, .data = {payload, 64}};
         Eu4Texture bc3_texture = {.target = 0x0DE1u, .levels = &bc3_level,
                                   .level_count = 1};
-        Eu4TextureLevel truncated_level = bc3_level;
-        truncated_level.data.size = 63;
-        Eu4Texture truncated_texture = bc3_texture;
-        truncated_texture.levels = &truncated_level;
         int failures = 0;
         Trial trial;
         trial_from(&trial, &workload, attributes, buffers);
@@ -246,7 +242,7 @@ int main(int argc, char **argv) {
         trial.workload.texture_bindings = &binding;
         trial.workload.texture_binding_count = 1;
         expect_status("BC3 non-block-multiple image", &trial.workload, EU4_OK, "", &failures);
-        trial.workload.textures = &truncated_texture;
+        bc3_level.data.size = 63;
         expect_status("truncated BC3 payload", &trial.workload, EU4_INVALID_INPUT, "payload is too small", &failures);
         trial_from(&trial, &workload, attributes, buffers);
         trial.workload.textures = &duplicate_texture;
@@ -299,6 +295,11 @@ int main(int argc, char **argv) {
         trial.workload.draw.index_offset = 2;
         expect_status("nonzero index byte offset", &trial.workload, EU4_OK, "", &failures);
         trial.workload.draw.index_offset = 0;
+        trial.workload.draw.base_vertex = 2;
+        trial.workload.buffers[1].bytes.data = (const uint8_t *)indices16;
+        trial.workload.buffers[1].bytes.size = sizeof(indices16);
+        trial.workload.buffers[0].bytes.size = 232;
+        expect_status("indexed 232-byte boundary", &trial.workload, EU4_OK, "", &failures);
         trial.workload.buffers[0].bytes.size = 231;
         expect_status("index above vertex capacity", &trial.workload, EU4_INVALID_INPUT, "span runs past", &failures);
         /* Index decoding must not truncate: each width reads its high value. */

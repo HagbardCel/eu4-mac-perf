@@ -110,6 +110,14 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
         return unsupported(reason, reason_size, "draw mode %u is not reconstructed",
                            workload->draw.mode);
     }
+    GLint max_attributes = 0;
+    GLint max_texture_units = 0;
+    glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &max_attributes);
+    glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &max_texture_units);
+    if (max_attributes <= 0 || max_texture_units <= 0) {
+        return unsupported(reason, reason_size,
+                           "the native attribute or texture-unit domain is unavailable");
+    }
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *item = &workload->attributes[i];
         if (item->integer) {
@@ -123,6 +131,11 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
         if (item->enabled && item->name[0] == 0) {
             return unsupported(reason, reason_size,
                                "an enabled attribute has no GLSL name");
+        }
+        if (item->enabled && item->location >= (uint32_t)max_attributes) {
+            return unsupported(reason, reason_size,
+                               "attribute location %u exceeds the native domain",
+                               item->location);
         }
     }
     for (size_t i = 0; i < workload->buffer_count; i++) {
@@ -148,6 +161,11 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
     for (size_t i = 0; i < workload->texture_binding_count; i++) {
         const Eu4TextureBinding *binding = &workload->texture_bindings[i];
         const Eu4Texture *texture = &workload->textures[binding->texture_index];
+        if (binding->unit >= (uint32_t)max_texture_units) {
+            return unsupported(reason, reason_size,
+                               "texture unit %u exceeds the native domain",
+                               binding->unit);
+        }
         if (binding->sampler.gl_sampler_captured == false) {
             return unsupported(reason, reason_size,
                                "texture unit %u does not carry captured sampler state",
@@ -494,11 +512,8 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     return EU4_OK;
 }
 
-static Eu4Status apply_state(const Eu4Workload *workload, char *reason,
-                             size_t reason_size) {
+static void apply_state(const Eu4Workload *workload) {
     const Eu4State *state = &workload->state;
-    (void)reason;
-    (void)reason_size;
     if (state->blend) {
         glEnable(GL_BLEND);
         glBlendFuncSeparate((GLenum)state->blend_src_rgb, (GLenum)state->blend_dst_rgb,
@@ -566,7 +581,6 @@ static Eu4Status apply_state(const Eu4Workload *workload, char *reason,
     }
     if (state->framebuffer_srgb) glEnable(GL_FRAMEBUFFER_SRGB);
     else glDisable(GL_FRAMEBUFFER_SRGB);
-    return EU4_OK;
 }
 
 static Eu4Status bind_uniforms(const Eu4Workload *workload, Eu4GlResources *resources,
@@ -612,8 +626,8 @@ static Eu4Status bind_uniforms(const Eu4Workload *workload, Eu4GlResources *reso
     return EU4_OK;
 }
 
-static Eu4Status bind_attributes(const Eu4Workload *workload,
-                                 Eu4GlResources *resources) {
+static void bind_attributes(const Eu4Workload *workload,
+                            Eu4GlResources *resources) {
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *item = &workload->attributes[i];
         GLuint index = (GLuint)item->location;
@@ -628,7 +642,6 @@ static Eu4Status bind_attributes(const Eu4Workload *workload,
                               (GLboolean)(item->normalized ? GL_TRUE : GL_FALSE),
                               item->stride, (const void *)(intptr_t)item->offset);
     }
-    return EU4_OK;
 }
 
 Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
@@ -638,8 +651,7 @@ Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
     glBindFramebuffer(GL_FRAMEBUFFER, resources->framebuffer);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
-    Eu4Status status = apply_state(workload, reason, reason_size);
-    if (status != EU4_OK) return status;
+    apply_state(workload);
 
     glUseProgram(resources->program);
     for (size_t i = 0; i < workload->texture_binding_count; i++) {
@@ -647,7 +659,7 @@ Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
         glActiveTexture(GL_TEXTURE0 + binding->unit);
         glBindTexture(GL_TEXTURE_2D, resources->textures[binding->texture_index]);
     }
-    status = bind_uniforms(workload, resources, reason, reason_size);
+    Eu4Status status = bind_uniforms(workload, resources, reason, reason_size);
     if (status != EU4_OK) return status;
     bind_attributes(workload, resources);
     if (glGetError() != GL_NO_ERROR) {

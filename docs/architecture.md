@@ -47,7 +47,10 @@ Texture images, texture bindings and sampler state are separate descriptors;
 `Eu4SamplerBinding` only associates a shader-visible sampler name with a bound
 unit. OpenGL allocates one texture object per canonical texture resource and
 binds it per unit, mirroring the buffer identity rule; a resource bound to
-several units must use compatible sampler state. `EU4_ATTACHMENT_EXISTING`
+several units must use compatible sampler state. Metal validates the
+reconstructed Sprite's fixed input interface during admission and builds its
+vertex descriptor once; it does not maintain a generic vertex-format layer for
+a single shader. `EU4_ATTACHMENT_EXISTING`
 records initialization intent only until the resource-lifecycle work provides an
 identity for an external attachment.
 

@@ -52,7 +52,9 @@ attachment is rejected. Missing observations are never interpreted as zeroes.
 `existing` records initialization intent only: the current typed contract has
 no identity for a particular external attachment, so it documents the
 requirement for the subsequent resource-lifecycle implementation rather than
-resolving one. The current backends reconstruct `seed` only and refuse `clear`
+resolving one. The serialized v1 format likewise maps each original texture
+record to one canonical texture resource; native producers may share a resource
+between bindings, but no serialized aliasing format exists yet. The current backends reconstruct `seed` only and refuse `clear`
 and `existing` rather than inventing or round-tripping attachment contents.
 
 ## resources and buffers
@@ -105,7 +107,10 @@ Metal Sprite program requires exactly one binding at index 1 consuming exactly
 ```
 
 One entry per captured vertex attribute. `buffer` names a declared resource; a
-disabled attribute may omit it, in which case it reads nothing. The accessed
+disabled attribute may omit it, in which case it reads nothing. An `integer`
+attribute must declare an integer component type (signed/unsigned byte, short
+or int); `GL_FLOAT` and the other floating-point types are contradictory with
+integer submission. `normalized` requires an integer component type. The accessed
 byte range is `offset + a_max × stride + components × typeWidth`, where `a_max`
 is the last vertex index for ordinary attributes and
 `floor((instance_count − 1) / divisor)` for instance-rate attributes. The final
@@ -233,8 +238,9 @@ An indexed draw additionally requires `index_type` (`5121`, `5123` or `5125`),
 ```
 
 For a non-indexed draw no index binding may be present and `base_vertex` must be
-zero. `count` must fit the signed 32-bit GL count domain, and `index_offset`
-must fit the serialized 32-bit byte domain for both native and serialized input.
+zero. `count` and `instance_count` must fit the signed 32-bit GL count domain, and
+`index_offset` is a 32-bit byte offset in both the native and serialized
+representations.
 For an indexed draw the index view must fit its resource, every effective index
 (`index + base_vertex`) must be nonnegative and within the signed 32-bit vertex
 domain, and the draw's accessed vertex range is validated once against every

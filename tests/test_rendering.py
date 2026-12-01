@@ -111,7 +111,8 @@ class RenderingTests(unittest.TestCase):
             "scissor beyond the target": (lambda d: d["state"].__setitem__("scissor", {"enabled": True, "box": [0, 0, 2000, 100]}), "scissor"),
             "sRGB target": (lambda d: d["target"].__setitem__("srgb", True), "srgb"),
             "culling without the assumption": (lambda d: d["state"]["cull"].pop("effect_unobserved"), "cull"),
-            "attribute location outside the domain": (lambda d: d["attributes"][0].__setitem__("location", 31), "attribute location"),
+            "texcoord interface mismatch": (lambda d: d["attributes"][1].__setitem__(
+                "offset", 8), "sprite shader"),
             "additional uniform binding": (lambda d: d["uniforms"].append(
                 {"name": "UNIFORM0[0]", "type": "float", "components": 4,
                  "elements": 7, "buffer": "constants"}), "individual uniform"),
