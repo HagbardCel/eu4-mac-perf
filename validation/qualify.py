@@ -449,6 +449,23 @@ def gl_shader_identities(workload: dict) -> dict:
     return identities
 
 
+def native_status(directory: Path, completed, label: str, *, jsonl: bool) -> dict:
+    """Retain what the process produced, then read the report with its exit code."""
+    name = "observations.jsonl" if jsonl else "stdout.txt"
+    if jsonl or completed.stdout:
+        (directory / name).write_text(completed.stdout)
+    if completed.stderr:
+        (directory / "stderr.txt").write_text(completed.stderr)
+    try:
+        return read_status(directory)
+    except QualificationProblem as unreadable:
+        lines = completed.stderr.strip().splitlines()
+        raise QualificationProblem(
+            unreadable.status,
+            f"{label} {unreadable} (exit {completed.returncode}"
+            + (f"; {lines[-1]}" if lines else "") + ")") from unreadable
+
+
 def read_status(directory: Path) -> dict:
     path = directory / "execution.json"
     try:
@@ -522,19 +539,7 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
              "--mode", mode],
             writable=mode_dir, readable=(directory,), graphics="gl",
             translated=translated)
-        # Retain what the process produced before interpreting its status, so an
-        # observer failure keeps its diagnostic.
-        (mode_dir / "observations.jsonl").write_text(completed.stdout)
-        if completed.stderr:
-            (mode_dir / "stderr.txt").write_text(completed.stderr)
-        try:
-            status = read_status(mode_dir)
-        except QualificationProblem as unreadable:
-            lines = completed.stderr.strip().splitlines()
-            raise QualificationProblem(
-                unreadable.status,
-                f"{unreadable} (exit {completed.returncode}"
-                + (f"; {lines[-1]}" if lines else "") + ")") from unreadable
+        status = native_status(mode_dir, completed, f"GL {mode}", jsonl=True)
         check_native_status(status, completed.returncode, f"GL {mode}")
         rows = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
         if [(row.get("transition"), row.get("phase")) for row in rows] != [
@@ -647,7 +652,7 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
         completed = worker.run(
             [str(executable), "--input", str(directory), "--out", str(run_dir)],
             writable=run_dir, readable=(directory,), graphics="metal")
-        status = read_status(run_dir)
+        status = native_status(run_dir, completed, "Metal", jsonl=False)
         check_native_status(status, completed.returncode, "Metal")
         environment = status.get("gpu", {})
         if environment.get("completed") is not True:

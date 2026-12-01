@@ -15,8 +15,10 @@ class WorkloadContractTests(unittest.TestCase):
     def setUp(self):
         support.host(self, "gl")
 
-    def assert_refused(self, mutate, status, reason):
+    def assert_refused(self, mutate, status, reason, prepare=None):
         directory, document = support.copy("tiny-gl", support.scratch(self))
+        if prepare is not None:
+            prepare(directory)
         mutate(document)
         support.write_workload(directory, document)
         report = replay("gl", directory, support.scratch(self))
@@ -29,6 +31,12 @@ class WorkloadContractTests(unittest.TestCase):
     def test_invalid_and_unsupported_input_is_refused(self):
         external = support.scratch(self, prefix="outside-") / "seed-copy.bgra"
         external.write_bytes((support.FIXTURES / "tiny-gl/blobs/seed.bgra").read_bytes())
+
+        def symlinked_resource(directory):
+            external = support.scratch(self, prefix="external-") / "seed.bgra"
+            external.write_bytes(
+                (support.FIXTURES / "tiny-gl/blobs/seed.bgra").read_bytes())
+            (directory / "blobs/link.bgra").symlink_to(external)
 
         def texture(document, internal_format, compressed=False):
             document["textures"] = [{
@@ -87,12 +95,19 @@ class WorkloadContractTests(unittest.TestCase):
                                        "unsupported", "internal format"),
             "compressed texture": (lambda d: texture(d, 0x8058, True),
                                    "unsupported", "compressed"),
+            "boolean supplied as an integer field": (
+                lambda d: d["target"].__setitem__("width", True),
+                "invalid_input", "required field"),
+            "resource reached through a symlink": (
+                lambda d: d["resources"][0].__setitem__("blob", "blobs/link.bgra"),
+                "invalid_input", "symlink", symlinked_resource),
             "unsupported uniform type": (
                 lambda d: d["uniforms"].append(
                     {"name": "COLOR", "type": "vec4", "components": 4,
                      "elements": 1, "buffer": "vertex-buffer"}),
                 "unsupported", "uniform 0"),
         }
-        for name, (mutate, status, reason) in cases.items():
+        for name, entry in cases.items():
             with self.subTest(case=name):
-                self.assert_refused(mutate, status, reason)
+                self.assert_refused(entry[0], entry[1], entry[2],
+                                    entry[3] if len(entry) > 3 else None)

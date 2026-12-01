@@ -110,6 +110,35 @@ int main(int argc, char **argv) {
                                            sizeof(uniform_storage)}};
         Eu4Texture bad_texture = {};
         bad_texture.target = 0x0DE0u; /* GL_TEXTURE_1D */
+        uint8_t payload[16] = {0};
+        Eu4TextureLevel duplicate_levels[2] = {
+            {.level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
+             .layout = EU4_LAYOUT_RGBA8, .row_stride = 8,
+             .data = {payload, sizeof(payload)}},
+            {.level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
+             .layout = EU4_LAYOUT_RGBA8, .row_stride = 8,
+             .data = {payload, sizeof(payload)}},
+        };
+        Eu4Texture duplicate_texture = {.unit = 0, .target = 0x0DE1u,
+                                        .levels = duplicate_levels,
+                                        .level_count = 2};
+        Eu4Texture safe_texture = {.unit = 0, .target = 0x0DE1u,
+                                   .levels = duplicate_levels, .level_count = 1};
+        Eu4Uniform duplicate_uniforms[2] = {
+            {.name = "COLOR", .components = 4, .elements = 1,
+             .data = {payload, sizeof(payload)}},
+            {.name = "COLOR", .components = 4, .elements = 1,
+             .data = {payload, sizeof(payload)}},
+        };
+        Eu4SamplerBinding duplicate_samplers[2] = {
+            {.name = "MapSampler", .unit = 0},
+            {.name = "MapSampler", .unit = 0},
+        };
+        Eu4Uniform conflicting_uniform = {.name = "MapSampler", .components = 4,
+                                          .elements = 1,
+                                          .data = {payload, sizeof(payload)}};
+        Eu4SamplerBinding conflicting_sampler = {.name = "MapSampler", .unit = 0};
+        Eu4SamplerBinding empty_sampler = {.name = "", .unit = 0};
 
         int failures = 0;
 #define CONTROL(label, expected, fragment, statement)                          \
@@ -160,6 +189,23 @@ int main(int argc, char **argv) {
         CONTROL("nonzero base vertex", EU4_UNSUPPORTED,
                 "rebased",
                 trial.draw.base_vertex = 1);
+        CONTROL("duplicate mipmap level", EU4_INVALID_INPUT,
+                "duplicate mipmap",
+                trial.textures = &duplicate_texture; trial.texture_count = 1);
+        CONTROL("duplicate uniform name", EU4_INVALID_INPUT,
+                "duplicate uniform name",
+                trial.uniforms = duplicate_uniforms; trial.uniform_count = 2);
+        CONTROL("duplicate sampler name", EU4_INVALID_INPUT,
+                "duplicate sampler name",
+                trial.textures = &safe_texture; trial.texture_count = 1;
+                trial.samplers = duplicate_samplers; trial.sampler_count = 2);
+        CONTROL("sampler conflicting with a uniform name", EU4_INVALID_INPUT,
+                "conflicts with a uniform name",
+                trial.uniforms = &conflicting_uniform; trial.uniform_count = 1;
+                trial.samplers = &conflicting_sampler; trial.sampler_count = 1);
+        CONTROL("empty sampler name", EU4_INVALID_INPUT,
+                "empty or unterminated name",
+                trial.samplers = &empty_sampler; trial.sampler_count = 1);
 #undef CONTROL
         if (failures != 0) return 4;
 

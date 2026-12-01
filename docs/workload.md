@@ -48,7 +48,8 @@ combination refuses the workload with a reason.
 ```
 
 `id` is unique and is what descriptors reference. `bytes` and `sha256` are
-verified when the file is read.
+verified when the file is read. Integer fields must be JSON numbers: boolean
+values are rejected wherever an integer is required.
 
 ## program
 
@@ -87,7 +88,10 @@ attributes and non-zero divisors are refused.
 ```
 
 Float vector arrays only. The payload length must equal
-`components × elements × 4`.
+`components × elements × 4`. Descriptor names must be nonempty and
+NUL-terminated within their fixed-size arrays, unique within their collection,
+and a sampler may not reuse a uniform's name; duplicate texture units, duplicate
+mipmap levels and conflicting bindings are rejected as invalid input.
 
 ## textures and samplers
 
@@ -102,8 +106,10 @@ Float vector arrays only. The payload length must equal
                 "compare_mode": 0, "compare_func": 515, "anisotropy": 1.0}}
 ```
 
-`target` must be `3553` (`GL_TEXTURE_2D`); no other target is reconstructed.
-`levels` is required. Only uncompressed, 8-bit RGBA levels are accepted, with
+`target` must be `3553` (`GL_TEXTURE_2D`); the serialized loader records the
+target and its `target_name` consistency, and the typed validator admits only
+the 2D target. `levels` is required, and mipmap-level identifiers must be unique
+within one texture. Only uncompressed, 8-bit RGBA levels are accepted, with
 `row_stride == width × 4`; float and compressed layouts are refused rather than
 guessed. `gl_sampler` carries the GL-only sampler extras and is optional: a
 workload without it is complete for a backend whose sampling subset needs only
@@ -141,9 +147,19 @@ refuses it instead of applying defaults.
 `cull.effect_unobserved` may only be set when the capture recorded culling as
 enabled but never recorded its mode, and a qualified reference established that
 rendering with culling disabled reproduces the captured image exactly. The
-original mode stays unknown; the record is a scoped observation about one pinned
-workload and establishes nothing about changed geometry or state. A backend
-without culling refuses an enabled cull state unless it is recorded.
+original mode stays unknown; the record is a scoped diagnostic assumption about
+one independently qualified workload and establishes nothing about changed
+geometry or state. Rendering never selects behaviour by workload identity. A
+backend without culling refuses an enabled cull state unless it is recorded.
+
+## Reconstructed Metal binding contract
+
+The single reconstructed Sprite program consumes exactly one sampler binding
+named `MapSampler` on texture unit 0, a texture on unit 0 with one mip level,
+and its constant block at buffer index 1 with at least the 96-byte prefix it
+reads. Additional or conflicting named bindings cannot be consumed by that
+program and are refused rather than ignored; the backend rejects them instead of
+performing shader reflection.
 
 ## draw
 

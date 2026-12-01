@@ -75,6 +75,9 @@ class RenderingTests(unittest.TestCase):
             "sRGB target": (lambda d: d["target"].__setitem__("srgb", True), "srgb"),
             "culling without the assumption": (lambda d: d["state"]["cull"].pop("effect_unobserved"), "cull"),
             "attribute location outside the domain": (lambda d: d["attributes"][0].__setitem__("location", 31), "attribute location"),
+            "additional uniform binding": (lambda d: d["uniforms"].append(
+                {"name": "UNIFORM0[0]", "type": "float", "components": 4,
+                 "elements": 7, "buffer": "constants"}), "individual uniform"),
         }
         for name, (mutate, fragment) in cases.items():
             with self.subTest(case=name):

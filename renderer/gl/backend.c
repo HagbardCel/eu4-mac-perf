@@ -317,6 +317,17 @@ static Eu4Status prepare_buffers(const Eu4Workload *workload,
     }
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *item = &workload->attributes[i];
+        /* Attributes interleaved over one captured buffer share one GPU buffer;
+           only a previously unseen byte view is uploaded. */
+        for (size_t j = 0; j < i; j++) {
+            const Eu4Attribute *seen = &workload->attributes[j];
+            if (seen->buffer.data == item->buffer.data &&
+                seen->buffer.size == item->buffer.size) {
+                resources->attribute_buffers[i] = resources->attribute_buffers[j];
+                break;
+            }
+        }
+        if (resources->attribute_buffers[i] != 0) continue;
         glGenBuffers(1, &resources->attribute_buffers[i]);
         glBindBuffer(GL_ARRAY_BUFFER, resources->attribute_buffers[i]);
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)item->buffer.size, item->buffer.data,
@@ -567,7 +578,14 @@ void gl_release(Eu4GlResources *resources) {
     }
     if (resources->attribute_buffers != NULL) {
         for (size_t i = 0; i < resources->attribute_buffer_count; i++) {
-            glDeleteBuffers(1, &resources->attribute_buffers[i]);
+            bool shared = false;
+            for (size_t j = 0; j < i; j++) {
+                if (resources->attribute_buffers[j] == resources->attribute_buffers[i]) {
+                    shared = true;
+                    break;
+                }
+            }
+            if (shared == false) glDeleteBuffers(1, &resources->attribute_buffers[i]);
         }
         free(resources->attribute_buffers);
     }

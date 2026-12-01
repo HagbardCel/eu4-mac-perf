@@ -43,7 +43,7 @@ Two commands, in this order:
 | Development replay | `validation/host.mm` (one source, one backend per build) | The development hosts are the trusted hosts, so there is one execution path; the OpenGL host always runs the trusted observer. |
 | Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's refusal paths on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
 | Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Refuses instancing, indexed draws, float or compressed texture layouts, and seed images whose origin it cannot represent. |
-| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only; colour-only, single-sample, non-indexed. |
+| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only; colour-only, single-sample, non-indexed. Its binding contract is explicit: one `MapSampler` sampler on unit 0, one single-level texture on unit 0, and the constant block at buffer 1; additional or conflicting named bindings are refused. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
 | Independent qualification | `validation/` | The four mandatory cases, confined compilation and execution, retained observations. |
@@ -82,11 +82,14 @@ Refused with a precise unsupported result, never approximated:
 - compressed and floating-point texture levels
 - depth or stencil attachments without their captured clear values
 - culling in the Metal backend: no culling is implemented, so an enabled cull
-  state is refused unless the workload is one for which rendering with culling
-  disabled reproduces its captured observation exactly; the original cull mode
-  remains unknown
+  state is refused unless the workload carries the recorded diagnostic
+  assumption that rendering with culling disabled reproduces its captured
+  observation exactly; the original cull mode remains unknown and rendering
+  never selects behaviour by workload identity
 - sRGB targets, polygon offset, alpha test, logic operations, depth and stencil
   testing in the Metal backend
+- duplicate texture units, duplicate mipmap levels, duplicate or empty binding
+  names, and a sampler sharing a uniform's name (authoritative workload validation)
 - seed images whose declared layout or origin a backend cannot represent
 - scissor rectangles outside the Metal target domain
 - GL_CLAMP, sampled-texture settings the Metal backend ignores, constant blocks

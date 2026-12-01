@@ -204,10 +204,13 @@ static Eu4Status check_supported_state(const Eu4Workload *workload, char *reason
                           "the Metal backend does not implement sRGB targets");
     }
     /* Culling is not implemented. An enabled cull state is refused unless the
-       workload is one whose captured mode was never observed and for which a
-       qualified reference established that rendering with culling disabled
-       reproduces the captured image exactly. The original mode remains
-       unknown, and nothing is established for changed geometry or state. */
+       workload carries the recorded diagnostic assumption that its captured
+       mode was never observed and that a qualified reference established
+       rendering with culling disabled reproduces the captured image exactly.
+       That assumption is valid only for the independently qualified workload;
+       rendering never selects behaviour by workload identity. The original
+       mode remains unknown, and nothing is established for changed geometry or
+       state. */
     if (state->cull && state->cull_effect_unobserved == false) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal pipeline does not implement culling");
@@ -318,6 +321,35 @@ static Eu4Status prepare_pipeline(const Eu4Workload *workload, id<MTLDevice> dev
     return EU4_OK;
 }
 
+/* The reconstructed Sprite program consumes exactly one fragment sampler named
+ * MapSampler on unit 0 and one constant block at buffer index 1. Additional or
+ * conflicting named bindings cannot be consumed by that program. */
+static Eu4Status check_bindings(const Eu4Workload *workload, char *reason,
+                                size_t reason_size) {
+    if (workload->sampler_count != 1) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the reconstructed program consumes exactly one sampler binding");
+    }
+    if (strcmp(workload->samplers[0].name, "MapSampler") != 0 ||
+        workload->samplers[0].unit != 0) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the reconstructed program samples MapSampler on unit 0");
+    }
+    if (workload->uniform_count != 0) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the reconstructed program consumes no individual uniform bindings");
+    }
+    if (workload->program.constants_binding != 1) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the reconstructed program reads its constant block at buffer 1");
+    }
+    if (workload->program.constants_consumed < 96u) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the captured constant block is too small for the program");
+    }
+    return EU4_OK;
+}
+
 static Eu4Status prepare_target(const Eu4Workload *workload, id<MTLDevice> device,
                                 Eu4MetalResources *resources, char *reason,
                                 size_t reason_size) {
@@ -368,10 +400,6 @@ static Eu4Status prepare_texture(const Eu4Workload *workload, id<MTLDevice> devi
     if (unit->unit != 0) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal backend binds texture unit 0");
-    }
-    if (workload->sampler_count > 0 && workload->samplers[0].unit != 0) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the Metal backend binds the sampler to texture unit 0");
     }
     if (unit->level_count != 1 || unit->levels[0].level != 0) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -468,14 +496,6 @@ static Eu4Status prepare_buffers(const Eu4Workload *workload, id<MTLDevice> devi
     resources->vertices = retain_object(vertices);
 
     const Eu4Program *program = &workload->program;
-    if (program->constants_binding != 1) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the reconstructed program reads its constant block at buffer 1");
-    }
-    if (program->constants_consumed < 96u) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the captured constant block is too small for the program");
-    }
     /* Bind exactly the prefix the program reads; the captured block is 112
        bytes and the program consumes the first 96. */
     id<MTLBuffer> constants =
@@ -499,6 +519,9 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     }
     *out = NULL;
     Eu4Status status = check_supported_state(workload, reason, reason_size);
+    if (status == EU4_OK) {
+        status = check_bindings(workload, reason, reason_size);
+    }
     if (status != EU4_OK) return status;
     Eu4MetalResources *resources = (Eu4MetalResources *)calloc(1, sizeof(Eu4MetalResources));
     if (resources == NULL) {
@@ -533,10 +556,6 @@ Eu4Status metal_draw(const Eu4Workload *workload, Eu4MetalResources *resources,
     if ((int)primitive < 0) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "draw mode %u has no Metal primitive", workload->draw.mode);
-    }
-    if (workload->draw.instance_count != 1) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "instanced draws are not reconstructed");
     }
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     /* The target already holds the authenticated pre-draw image. */

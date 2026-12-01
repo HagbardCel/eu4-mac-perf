@@ -17,6 +17,16 @@ into the evidence root.
 
 Candidate execution receives only the explicitly allowed `input/` directory and a fresh output directory. Protected `reference/` outputs are never mounted into candidate execution.
 
+## Evidence root versus protected subtrees
+
+`EU4_EVIDENCE_ROOT` names the external evidence root. Within it, `workloads/`,
+`import/` and `original/` are **protected evidence subtrees**: no candidate
+execution and no test output may be written into them, and qualification refuses
+output destinations there (including future descendants). Workload `input/`
+directories are the only evidence that candidate execution may read, and
+`reference/` directories are validator-only. The `qualification/` area beneath
+the root is writable results, not protected evidence.
+
 ## Identity sources
 
 | Artifact           | Identity                                                           |

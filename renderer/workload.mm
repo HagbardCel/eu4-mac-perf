@@ -31,22 +31,38 @@ static Eu4Status report(Eu4Status status, char *reason, size_t size,
 #define fail(reason, size, ...) report(EU4_INVALID_INPUT, reason, size, __VA_ARGS__)
 #define unsupported(reason, size, ...) report(EU4_UNSUPPORTED, reason, size, __VA_ARGS__)
 
-static bool field_u32(NSDictionary *object, NSString *key, uint32_t *out) {
-    id value = object[key];
+/* One integral conversion for scalars and arrays; JSON booleans are not integers. */
+static bool number_integer(id value, double *out) {
     if (![value isKindOfClass:NSNumber.class]) return false;
+    if (CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return false;
     double raw = [value doubleValue];
-    if (raw < 0.0 || raw > 4294967295.0 || raw != floor(raw)) return false;
+    if (raw != floor(raw)) return false;
+    *out = raw;
+    return true;
+}
+
+static bool number_u32(id value, uint32_t *out) {
+    double raw = 0.0;
+    if (!number_integer(value, &raw) || raw < 0.0 || raw > 4294967295.0) return false;
     *out = (uint32_t)raw;
     return true;
 }
 
-static bool field_i32(NSDictionary *object, NSString *key, int32_t *out) {
-    id value = object[key];
-    if (![value isKindOfClass:NSNumber.class]) return false;
-    double raw = [value doubleValue];
-    if (raw < -2147483648.0 || raw > 2147483647.0 || raw != floor(raw)) return false;
+static bool number_i32(id value, int32_t *out) {
+    double raw = 0.0;
+    if (!number_integer(value, &raw) || raw < -2147483648.0 || raw > 2147483647.0) {
+        return false;
+    }
     *out = (int32_t)raw;
     return true;
+}
+
+static bool field_u32(NSDictionary *object, NSString *key, uint32_t *out) {
+    return number_u32(object[key], out);
+}
+
+static bool field_i32(NSDictionary *object, NSString *key, int32_t *out) {
+    return number_i32(object[key], out);
 }
 
 static bool field_float(NSDictionary *object, NSString *key, float *out) {
@@ -100,11 +116,7 @@ static bool field_u32_array(NSDictionary *object, NSString *key, uint32_t *out,
     NSArray *values = field_array(object, key);
     if (values == nil || values.count != count) return false;
     for (NSUInteger i = 0; i < count; i++) {
-        id value = values[i];
-        if (![value isKindOfClass:NSNumber.class]) return false;
-        double raw = [value doubleValue];
-        if (raw < 0.0 || raw > 4294967295.0 || raw != floor(raw)) return false;
-        out[i] = (uint32_t)raw;
+        if (!number_u32(values[i], &out[i])) return false;
     }
     return true;
 }
@@ -114,11 +126,7 @@ static bool field_i32_array(NSDictionary *object, NSString *key, int32_t *out,
     NSArray *values = field_array(object, key);
     if (values == nil || values.count != count) return false;
     for (NSUInteger i = 0; i < count; i++) {
-        id value = values[i];
-        if (![value isKindOfClass:NSNumber.class]) return false;
-        double raw = [value doubleValue];
-        if (raw < -2147483648.0 || raw > 2147483647.0 || raw != floor(raw)) return false;
-        out[i] = (int32_t)raw;
+        if (!number_i32(values[i], &out[i])) return false;
     }
     return true;
 }
@@ -278,8 +286,8 @@ static Eu4Status load_program(Eu4Loader *loader, NSDictionary *object,
     return EU4_OK;
 }
 
-static uint32_t gl_type_width(uint32_t type) {
-    return (uint32_t)eu4_gfx_gl_type_size(type);
+static bool valid_name(const char *name) {
+    return name[0] != 0 && memchr(name, 0, EU4_NAME_CAP) != NULL;
 }
 
 static Eu4Status load_attributes(Eu4Loader *loader, NSArray *records,
@@ -755,7 +763,7 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
             return fail(reason, reason_size,
                         @"attribute %zu has an invalid component count", i);
         }
-        if (gl_type_width(item->gl_type) == 0) {
+        if (eu4_gfx_gl_type_size(item->gl_type) == 0) {
             return unsupported(reason, reason_size,
                                @"attribute %zu type 0x%x is not reconstructed", i,
                                item->gl_type);
@@ -779,7 +787,7 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
         }
         uint64_t last = (vertices - 1) * (uint64_t)item->stride +
                         (uint64_t)item->offset +
-                        (uint64_t)item->components * gl_type_width(item->gl_type);
+                        (uint64_t)item->components * (uint64_t)eu4_gfx_gl_type_size(item->gl_type);
         if (last > item->buffer.size) {
             return fail(reason, reason_size,
                         @"attribute %zu span runs past its buffer (%llu > %zu)", i,
@@ -788,6 +796,16 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
     }
     for (size_t i = 0; i < workload->uniform_count; i++) {
         const Eu4Uniform *uniform = &workload->uniforms[i];
+        if (!valid_name(uniform->name)) {
+            return fail(reason, reason_size,
+                        @"uniform %zu has an empty or unterminated name", i);
+        }
+        for (size_t j = 0; j < i; j++) {
+            if (strcmp(workload->uniforms[j].name, uniform->name) == 0) {
+                return fail(reason, reason_size, @"duplicate uniform name %s",
+                            uniform->name);
+            }
+        }
         if (uniform->components < 1 || uniform->components > 4 ||
             uniform->elements < 1 || uniform->elements > INT32_MAX) {
             return fail(reason, reason_size, @"uniform %s has an invalid extent",
@@ -821,6 +839,15 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                         texture->unit);
         }
         for (size_t j = 0; j < texture->level_count; j++) {
+            for (size_t k = 0; k < j; k++) {
+                if (texture->levels[k].level == texture->levels[j].level) {
+                    return fail(reason, reason_size,
+                                @"texture unit %u has duplicate mipmap level %u",
+                                texture->unit, texture->levels[j].level);
+                }
+            }
+        }
+        for (size_t j = 0; j < texture->level_count; j++) {
             const Eu4TextureLevel *level = &texture->levels[j];
             if (level->compressed) {
                 return unsupported(reason, reason_size,
@@ -851,6 +878,24 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
         }
     }
     for (size_t i = 0; i < workload->sampler_count; i++) {
+        const Eu4SamplerBinding *sampler = &workload->samplers[i];
+        if (!valid_name(sampler->name)) {
+            return fail(reason, reason_size,
+                        @"sampler %zu has an empty or unterminated name", i);
+        }
+        for (size_t j = 0; j < i; j++) {
+            if (strcmp(workload->samplers[j].name, sampler->name) == 0) {
+                return fail(reason, reason_size, @"duplicate sampler name %s",
+                            sampler->name);
+            }
+        }
+        for (size_t j = 0; j < workload->uniform_count; j++) {
+            if (strcmp(workload->uniforms[j].name, sampler->name) == 0) {
+                return fail(reason, reason_size,
+                            @"sampler %s conflicts with a uniform name",
+                            sampler->name);
+            }
+        }
         bool tracked = false;
         for (size_t j = 0; j < workload->texture_count; j++) {
             if (workload->textures[j].unit == workload->samplers[i].unit) tracked = true;
