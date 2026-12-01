@@ -19,6 +19,7 @@
 
 #include "draw_semantics.h"
 #include "workload.h"
+#include "workload_io.h"
 
 #define GL_TEXTURE_2D 0x0DE1u
 #define GL_RGBA8 0x8058u
@@ -42,84 +43,19 @@ static Eu4Status report(Eu4Status status, char *reason, size_t size,
 #define fail(reason, size, ...) report(EU4_INVALID_INPUT, reason, size, __VA_ARGS__)
 #define unsupported(reason, size, ...) report(EU4_UNSUPPORTED, reason, size, __VA_ARGS__)
 
-/* One numeric policy for scalars and fixed arrays: JSON numbers only (never
- * booleans), integral values in the represented range, finite floats. */
-static bool is_json_number(id value) {
-    return [value isKindOfClass:NSNumber.class] &&
-           CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID();
-}
-
-template <class T>
-static bool decode_integral(id value, T *out) {
-    if (!is_json_number(value)) return false;
-    double raw = [value doubleValue];
-    if (raw != floor(raw) ||
-        raw < (double)std::numeric_limits<T>::min() ||
-        raw > (double)std::numeric_limits<T>::max()) {
-        return false;
+void eu4_workload_set_shader_identities(Eu4Program *program) {
+    if (program == NULL) return;
+    program->vertex_identity[0] = 0;
+    program->fragment_identity[0] = 0;
+    if (program->vertex.data != NULL && program->vertex.size > 0) {
+        eu4_io_sha256(program->vertex.data, program->vertex.size,
+                      program->vertex_identity, sizeof(program->vertex_identity));
     }
-    *out = (T)raw;
-    return true;
-}
-
-static bool decode_number(id value, uint32_t *out) {
-    return decode_integral(value, out);
-}
-
-static bool decode_number(id value, int32_t *out) {
-    return decode_integral(value, out);
-}
-
-static bool decode_number(id value, float *out) {
-    if (!is_json_number(value)) return false;
-    float converted = [value floatValue];
-    if (!isfinite(converted)) return false;
-    *out = converted;
-    return true;
-}
-
-static bool decode_number(id value, bool *out) {
-    if (![value isKindOfClass:@YES.class] && ![value isKindOfClass:@NO.class]) {
-        return false;
+    if (program->fragment.data != NULL && program->fragment.size > 0) {
+        eu4_io_sha256(program->fragment.data, program->fragment.size,
+                      program->fragment_identity,
+                      sizeof(program->fragment_identity));
     }
-    *out = [value boolValue];
-    return true;
-}
-
-template <class T>
-static bool field(NSDictionary *object, NSString *key, T *out) {
-    return decode_number(object[key], out);
-}
-
-static NSArray *field_array(NSDictionary *object, NSString *key) {
-    id value = object[key];
-    return [value isKindOfClass:NSArray.class] ? (NSArray *)value : nil;
-}
-
-template <class T>
-static bool field_array_values(NSDictionary *object, NSString *key, T *out,
-                               NSUInteger count) {
-    NSArray *values = field_array(object, key);
-    if (values == nil || values.count != count) return false;
-    for (NSUInteger i = 0; i < count; i++) {
-        if (!decode_number(values[i], &out[i])) return false;
-    }
-    return true;
-}
-
-static NSString *field_string(NSDictionary *object, NSString *key) {
-    id value = object[key];
-    return [value isKindOfClass:NSString.class] ? (NSString *)value : nil;
-}
-
-static bool field_name(NSDictionary *object, NSString *key, char *out, size_t size) {
-    NSString *value = field_string(object, key);
-    if (value == nil) return false;
-    NSUInteger length = [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
-    const char *text = value.UTF8String;
-    if (text == NULL || length >= size || strlen(text) != length) return false;
-    memcpy(out, text, length + 1);
-    return true;
 }
 
 static bool parse_layout(NSString *text, Eu4Layout *out) {
@@ -137,43 +73,6 @@ static bool parse_origin(NSString *text, Eu4Origin *out) {
 
 /* One SHA-256 implementation, writing hexadecimal directly so a native
  * producer can fill identities without an autorelease pool or Foundation. */
-static void sha256_hex(const uint8_t *data, size_t size, char *out, size_t capacity) {
-    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-    static const char hex[] = "0123456789abcdef";
-    if (capacity < EU4_HASH_CAP) {
-        if (capacity > 0) out[0] = 0;
-        return;
-    }
-    CC_SHA256(data, (CC_LONG)size, digest);
-    for (size_t i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
-        out[2 * i] = hex[digest[i] >> 4];
-        out[2 * i + 1] = hex[digest[i] & 0x0Fu];
-    }
-    out[CC_SHA256_DIGEST_LENGTH * 2] = 0;
-}
-
-void eu4_workload_set_shader_identities(Eu4Program *program) {
-    if (program == NULL) return;
-    program->vertex_identity[0] = 0;
-    program->fragment_identity[0] = 0;
-    if (program->vertex.data != NULL && program->vertex.size > 0) {
-        sha256_hex(program->vertex.data, program->vertex.size,
-                   program->vertex_identity, sizeof(program->vertex_identity));
-    }
-    if (program->fragment.data != NULL && program->fragment.size > 0) {
-        sha256_hex(program->fragment.data, program->fragment.size,
-                   program->fragment_identity, sizeof(program->fragment_identity));
-    }
-}
-
-static bool path_is_confined(NSString *blob) {
-    if (blob.length == 0 || [blob isAbsolutePath]) return false;
-    for (NSString *part in blob.pathComponents) {
-        if ([part isEqualToString:@".."]) return false;
-    }
-    return true;
-}
-
 typedef struct {
     NSString *directory;
     NSMutableDictionary *by_id;       /* resource id -> NSData, retained by owner */
@@ -184,17 +83,17 @@ typedef struct {
 /* Load one declared resource, verifying confinement, size and digest. */
 static Eu4Status load_resource(Eu4Loader *loader, NSDictionary *record,
                                char *reason, size_t size) {
-    NSString *identity = field_string(record, @"id");
-    NSString *blob = field_string(record, @"blob");
-    NSString *digest = field_string(record, @"sha256");
+    NSString *identity = eu4_io_string(record, @"id");
+    NSString *blob = eu4_io_string(record, @"blob");
+    NSString *digest = eu4_io_string(record, @"sha256");
     uint32_t bytes = 0;
     if (identity.length == 0 || blob == nil || digest == nil) {
         return fail(reason, size, @"a resource record is missing id, blob or sha256");
     }
-    if (field(record, @"bytes", &bytes) == false) {
+    if (eu4_io_field(record, @"bytes", &bytes) == false) {
         return fail(reason, size, @"resource %@ has no byte count", identity);
     }
-    if (path_is_confined(blob) == false) {
+    if (eu4_io_relative(blob) == false) {
         return fail(reason, size, @"resource %@ has an unconfined blob path", identity);
     }
     if (loader->by_id[identity] != nil) {
@@ -224,7 +123,7 @@ static Eu4Status load_resource(Eu4Loader *loader, NSDictionary *record,
                     identity, (unsigned long)data.length, bytes);
     }
     char calculated[EU4_HASH_CAP];
-    sha256_hex((const uint8_t *)data.bytes, data.length, calculated, sizeof(calculated));
+    eu4_io_sha256((const uint8_t *)data.bytes, data.length, calculated, sizeof(calculated));
     if ([digest caseInsensitiveCompare:[NSString stringWithUTF8String:calculated]] != NSOrderedSame) {
         return fail(reason, size, @"resource %@ does not match its declared sha256", identity);
     }
@@ -234,7 +133,7 @@ static Eu4Status load_resource(Eu4Loader *loader, NSDictionary *record,
 
 static bool resource_bytes(Eu4Loader *loader, NSDictionary *object, NSString *key,
                            Eu4Bytes *out) {
-    NSString *identity = field_string(object, key);
+    NSString *identity = eu4_io_string(object, key);
     NSData *data = identity != nil ? loader->by_id[identity] : nil;
     if (data == nil) return false;
     out->data = (const uint8_t *)data.bytes;
@@ -274,19 +173,19 @@ static Eu4Status loader_buffer_index(Eu4Loader *loader, Eu4Workload *workload,
 
 static Eu4Status load_target(Eu4Loader *loader, NSDictionary *object,
                              Eu4Target *target, char *reason, size_t size) {
-    if (field(object, @"width", &target->width) == false ||
-        field(object, @"height", &target->height) == false ||
-        field(object, @"internal_format", &target->internal_format) == false ||
-        field(object, @"samples", &target->samples) == false ||
-        field(object, @"depth_bits", &target->depth_bits) == false ||
-        field(object, @"stencil_bits", &target->stencil_bits) == false ||
-        field(object, @"srgb", &target->srgb) == false ||
-        field_array_values(object, @"color_bits", target->color_bits, 4) == false) {
+    if (eu4_io_field(object, @"width", &target->width) == false ||
+        eu4_io_field(object, @"height", &target->height) == false ||
+        eu4_io_field(object, @"internal_format", &target->internal_format) == false ||
+        eu4_io_field(object, @"samples", &target->samples) == false ||
+        eu4_io_field(object, @"depth_bits", &target->depth_bits) == false ||
+        eu4_io_field(object, @"stencil_bits", &target->stencil_bits) == false ||
+        eu4_io_field(object, @"srgb", &target->srgb) == false ||
+        eu4_io_array_values(object, @"color_bits", target->color_bits, 4) == false) {
         return fail(reason, size, @"target is missing a required field");
     }
 
     target->initialization = EU4_ATTACHMENT_SEED;
-    NSString *initialization = field_string(object, @"initialization");
+    NSString *initialization = eu4_io_string(object, @"initialization");
     if (object[@"initialization"] != nil && initialization == nil) {
         return fail(reason, size, @"target initialization is not a string");
     }
@@ -309,8 +208,8 @@ static Eu4Status load_target(Eu4Loader *loader, NSDictionary *object,
         if (![seed isKindOfClass:NSDictionary.class]) {
             return fail(reason, size, @"target initial colour is not an object");
         }
-        NSString *layout = field_string(seed, @"layout");
-        NSString *origin = field_string(seed, @"origin");
+        NSString *layout = eu4_io_string(seed, @"layout");
+        NSString *origin = eu4_io_string(seed, @"origin");
         if (parse_layout(layout, &target->initial_layout) == false ||
             parse_origin(origin, &target->initial_origin) == false) {
             return fail(reason, size, @"target initial colour layout or origin is invalid");
@@ -320,14 +219,14 @@ static Eu4Status load_target(Eu4Loader *loader, NSDictionary *object,
         }
     }
     if (object[@"clear_color"] != nil) {
-        if (field_array_values(object, @"clear_color", target->initial_color_clear, 4) == false) {
+        if (eu4_io_array_values(object, @"clear_color", target->initial_color_clear, 4) == false) {
             return fail(reason, size, @"target clear colour is not four numbers");
         }
         target->initial_color_clear_present = true;
     }
     id depth_seed = object[@"initial_depth"];
     if (depth_seed != nil) {
-        if (field(object, @"initial_depth", &target->initial_depth) == false) {
+        if (eu4_io_field(object, @"initial_depth", &target->initial_depth) == false) {
             return fail(reason, size, @"target initial depth is not a number");
         }
         target->initial_depth_present = true;
@@ -335,7 +234,7 @@ static Eu4Status load_target(Eu4Loader *loader, NSDictionary *object,
     id stencil_seed = object[@"initial_stencil"];
     if (stencil_seed != nil) {
         uint32_t stencil = 0;
-        if (field(object, @"initial_stencil", &stencil) == false || stencil > 255u) {
+        if (eu4_io_field(object, @"initial_stencil", &stencil) == false || stencil > 255u) {
             return fail(reason, size, @"target initial stencil is not a byte");
         }
         target->initial_stencil = (uint8_t)stencil;
@@ -404,14 +303,14 @@ static Eu4Status load_program(Eu4Loader *loader, NSDictionary *object,
                             @"constant binding %lu references an undeclared blob",
                             (unsigned long)i);
             }
-            if (field(record, @"binding", &binding.binding) == false ||
-                field(record, @"consumed_bytes", &binding.consumed_bytes) == false) {
+            if (eu4_io_field(record, @"binding", &binding.binding) == false ||
+                eu4_io_field(record, @"consumed_bytes", &binding.consumed_bytes) == false) {
                 return fail(reason, size, @"constant binding %lu is incomplete",
                             (unsigned long)i);
             }
             binding.stages = 0;
             if (record[@"stages"] != nil &&
-                field(record, @"stages", &binding.stages) == false) {
+                eu4_io_field(record, @"stages", &binding.stages) == false) {
                 return fail(reason, size,
                             @"constant binding %lu stage mask is not a number",
                             (unsigned long)i);
@@ -425,20 +324,20 @@ static Eu4Status load_attributes(Eu4Loader *loader, Eu4Workload *workload,
     return decode_records(
         records, &workload->attributes, &workload->attribute_count, @"attribute",
         [&](NSDictionary *record, Eu4Attribute &item, NSUInteger i) {
-            if (field(record, @"location", &item.location) == false ||
-                field(record, @"enabled", &item.enabled) == false ||
-                field(record, @"normalized", &item.normalized) == false ||
-                field(record, @"integer", &item.integer) == false ||
-                field(record, @"components", &item.components) == false ||
-                field(record, @"gl_type", &item.gl_type) == false ||
-                field(record, @"stride", &item.stride) == false ||
-                field(record, @"offset", &item.offset) == false ||
-                field(record, @"divisor", &item.divisor) == false) {
+            if (eu4_io_field(record, @"location", &item.location) == false ||
+                eu4_io_field(record, @"enabled", &item.enabled) == false ||
+                eu4_io_field(record, @"normalized", &item.normalized) == false ||
+                eu4_io_field(record, @"integer", &item.integer) == false ||
+                eu4_io_field(record, @"components", &item.components) == false ||
+                eu4_io_field(record, @"gl_type", &item.gl_type) == false ||
+                eu4_io_field(record, @"stride", &item.stride) == false ||
+                eu4_io_field(record, @"offset", &item.offset) == false ||
+                eu4_io_field(record, @"divisor", &item.divisor) == false) {
                 return fail(reason, size, @"attribute %lu is missing a required field",
                             (unsigned long)i);
             }
             if (record[@"name"] != nil &&
-                field_name(record, @"name", item.name, sizeof(item.name)) == false) {
+                eu4_io_name(record, @"name", item.name, sizeof(item.name)) == false) {
                 return fail(reason, size, @"attribute %lu has an invalid name",
                             (unsigned long)i);
             }
@@ -467,12 +366,12 @@ static Eu4Status load_uniforms(Eu4Loader *loader, Eu4Workload *workload,
     return decode_records(
         records, &workload->uniforms, &workload->uniform_count, @"uniform",
         [&](NSDictionary *record, Eu4Uniform &item, NSUInteger i) {
-            if (field_name(record, @"name", item.name, sizeof(item.name)) == false ||
-                field(record, @"elements", &item.elements) == false) {
+            if (eu4_io_name(record, @"name", item.name, sizeof(item.name)) == false ||
+                eu4_io_field(record, @"elements", &item.elements) == false) {
                 return fail(reason, size, @"uniform %lu is missing a required field",
                             (unsigned long)i);
             }
-            NSString *type = field_string(record, @"type");
+            NSString *type = eu4_io_string(record, @"type");
             if ([type isEqualToString:@"float"]) {
                 item.scalar = EU4_UNIFORM_FLOAT;
             } else if ([type isEqualToString:@"int"]) {
@@ -487,14 +386,14 @@ static Eu4Status load_uniforms(Eu4Loader *loader, Eu4Workload *workload,
             }
             if (record[@"components"] != nil) {
                 if (record[@"rows"] != nil || record[@"columns"] != nil ||
-                    field(record, @"components", &item.rows) == false) {
+                    eu4_io_field(record, @"components", &item.rows) == false) {
                     return fail(reason, size,
                                 @"uniform %lu mixes or omits its dimensional "
                                 @"description", (unsigned long)i);
                 }
                 item.columns = 1;
-            } else if (field(record, @"rows", &item.rows) == false ||
-                       field(record, @"columns", &item.columns) == false) {
+            } else if (eu4_io_field(record, @"rows", &item.rows) == false ||
+                       eu4_io_field(record, @"columns", &item.columns) == false) {
                 return fail(reason, size,
                             @"uniform %lu mixes or omits its dimensional description",
                             (unsigned long)i);
@@ -515,17 +414,17 @@ static Eu4Status load_levels(Eu4Loader *loader, NSArray *records,
     return decode_records(
         records, out, count, @"texture level",
         [&](NSDictionary *record, Eu4TextureLevel &item, NSUInteger i) {
-            if (field(record, @"level", &item.level) == false ||
-                field(record, @"width", &item.width) == false ||
-                field(record, @"height", &item.height) == false ||
-                field(record, @"internal_format", &item.internal_format) == false ||
-                field(record, @"row_stride", &item.row_stride) == false ||
-                field(record, @"compressed", &item.compressed) == false) {
+            if (eu4_io_field(record, @"level", &item.level) == false ||
+                eu4_io_field(record, @"width", &item.width) == false ||
+                eu4_io_field(record, @"height", &item.height) == false ||
+                eu4_io_field(record, @"internal_format", &item.internal_format) == false ||
+                eu4_io_field(record, @"row_stride", &item.row_stride) == false ||
+                eu4_io_field(record, @"compressed", &item.compressed) == false) {
                 return fail(reason, size,
                             @"texture level %lu is missing a required field",
                             (unsigned long)i);
             }
-            NSString *layout = field_string(record, @"layout");
+            NSString *layout = eu4_io_string(record, @"layout");
             if (parse_layout(layout, &item.layout) == false) {
                 return fail(reason, size,
                             @"texture level %lu has an invalid layout",
@@ -566,12 +465,12 @@ static Eu4Status load_textures(Eu4Loader *loader, Eu4Workload *workload,
         NSDictionary *gl_sampler = nil;
         NSString *target_name = nil;
         if (![record isKindOfClass:NSDictionary.class] ||
-            field(record, @"unit", &binding->unit) == false ||
-            field(record, @"target", &texture->target) == false ||
-            field(record, @"min_filter", &binding->sampler.min_filter) == false ||
-            field(record, @"mag_filter", &binding->sampler.mag_filter) == false ||
-            field(record, @"wrap_s", &binding->sampler.wrap_s) == false ||
-            field(record, @"wrap_t", &binding->sampler.wrap_t) == false) {
+            eu4_io_field(record, @"unit", &binding->unit) == false ||
+            eu4_io_field(record, @"target", &texture->target) == false ||
+            eu4_io_field(record, @"min_filter", &binding->sampler.min_filter) == false ||
+            eu4_io_field(record, @"mag_filter", &binding->sampler.mag_filter) == false ||
+            eu4_io_field(record, @"wrap_s", &binding->sampler.wrap_s) == false ||
+            eu4_io_field(record, @"wrap_t", &binding->sampler.wrap_t) == false) {
             return fail(reason, size, @"texture %lu is missing a required field",
                         (unsigned long)i);
         }
@@ -580,28 +479,28 @@ static Eu4Status load_textures(Eu4Loader *loader, Eu4Workload *workload,
         if (record[@"gl_sampler"] != nil) {
             gl_sampler = record[@"gl_sampler"];
             if (![gl_sampler isKindOfClass:NSDictionary.class] ||
-                field(gl_sampler, @"wrap_r", &binding->sampler.wrap_r) == false ||
-                field(gl_sampler, @"min_lod", &binding->sampler.min_lod) == false ||
-                field(gl_sampler, @"max_lod", &binding->sampler.max_lod) == false ||
-                field(gl_sampler, @"lod_bias", &binding->sampler.lod_bias) == false ||
-                field(gl_sampler, @"base_level", &texture->base_level) == false ||
-                field(gl_sampler, @"max_level", &texture->max_level) == false ||
-                field(gl_sampler, @"compare_mode", &binding->sampler.compare_mode) == false ||
-                field(gl_sampler, @"compare_func", &binding->sampler.compare_func) == false ||
-                field(gl_sampler, @"anisotropy", &binding->sampler.anisotropy) == false) {
+                eu4_io_field(gl_sampler, @"wrap_r", &binding->sampler.wrap_r) == false ||
+                eu4_io_field(gl_sampler, @"min_lod", &binding->sampler.min_lod) == false ||
+                eu4_io_field(gl_sampler, @"max_lod", &binding->sampler.max_lod) == false ||
+                eu4_io_field(gl_sampler, @"lod_bias", &binding->sampler.lod_bias) == false ||
+                eu4_io_field(gl_sampler, @"base_level", &texture->base_level) == false ||
+                eu4_io_field(gl_sampler, @"max_level", &texture->max_level) == false ||
+                eu4_io_field(gl_sampler, @"compare_mode", &binding->sampler.compare_mode) == false ||
+                eu4_io_field(gl_sampler, @"compare_func", &binding->sampler.compare_func) == false ||
+                eu4_io_field(gl_sampler, @"anisotropy", &binding->sampler.anisotropy) == false) {
                 return fail(reason, size, @"texture %lu has an incomplete gl_sampler group",
                             (unsigned long)i);
             }
             binding->sampler.gl_sampler_captured = true;
         }
-        target_name = field_string(record, @"target_name");
+        target_name = eu4_io_string(record, @"target_name");
         if (texture->target == GL_TEXTURE_2D) {
             if (target_name != nil && [target_name isEqualToString:@"2D"] == NO) {
                 return fail(reason, size, @"texture %lu target disagrees with target_name",
                             (unsigned long)i);
             }
         }
-        Eu4Status status = load_levels(loader, field_array(record, @"levels"),
+        Eu4Status status = load_levels(loader, eu4_io_array(record, @"levels"),
                                        &texture->levels, &texture->level_count,
                                        reason, size);
         if (status != EU4_OK) return status;
@@ -614,8 +513,8 @@ static Eu4Status load_samplers(NSArray *records, Eu4SamplerBinding **out,
     return decode_records(
         records, out, count, @"sampler",
         [&](NSDictionary *record, Eu4SamplerBinding &item, NSUInteger i) {
-            if (field_name(record, @"name", item.name, sizeof(item.name)) == false ||
-                field(record, @"unit", &item.unit) == false) {
+            if (eu4_io_name(record, @"name", item.name, sizeof(item.name)) == false ||
+                eu4_io_field(record, @"unit", &item.unit) == false) {
                 return fail(reason, size, @"sampler %lu is missing a required field",
                             (unsigned long)i);
             }
@@ -641,40 +540,40 @@ static Eu4Status load_state(NSDictionary *object, Eu4State *state,
         ![scissor isKindOfClass:NSDictionary.class]) {
         return fail(reason, size, @"state is missing a required group");
     }
-    if (field(blend, @"enabled", &state->blend) == false ||
-        field(blend, @"src_rgb", &state->blend_src_rgb) == false ||
-        field(blend, @"dst_rgb", &state->blend_dst_rgb) == false ||
-        field(blend, @"src_alpha", &state->blend_src_alpha) == false ||
-        field(blend, @"dst_alpha", &state->blend_dst_alpha) == false ||
-        field(blend, @"eq_rgb", &state->blend_eq_rgb) == false ||
-        field(blend, @"eq_alpha", &state->blend_eq_alpha) == false) {
+    if (eu4_io_field(blend, @"enabled", &state->blend) == false ||
+        eu4_io_field(blend, @"src_rgb", &state->blend_src_rgb) == false ||
+        eu4_io_field(blend, @"dst_rgb", &state->blend_dst_rgb) == false ||
+        eu4_io_field(blend, @"src_alpha", &state->blend_src_alpha) == false ||
+        eu4_io_field(blend, @"dst_alpha", &state->blend_dst_alpha) == false ||
+        eu4_io_field(blend, @"eq_rgb", &state->blend_eq_rgb) == false ||
+        eu4_io_field(blend, @"eq_alpha", &state->blend_eq_alpha) == false) {
         return fail(reason, size, @"blend state is incomplete");
     }
     uint32_t mask[4] = {0, 0, 0, 0};
-    if (field_array_values(object, @"color_mask", mask, 4) == false) {
+    if (eu4_io_array_values(object, @"color_mask", mask, 4) == false) {
         return fail(reason, size, @"colour mask is missing");
     }
     for (int i = 0; i < 4; i++) state->color_mask[i] = mask[i] ? 1 : 0;
-    if (field(depth, @"test", &state->depth_test) == false ||
-        field(depth, @"func", &state->depth_func) == false ||
-        field(depth, @"write", &state->depth_write) == false) {
+    if (eu4_io_field(depth, @"test", &state->depth_test) == false ||
+        eu4_io_field(depth, @"func", &state->depth_func) == false ||
+        eu4_io_field(depth, @"write", &state->depth_write) == false) {
         return fail(reason, size, @"depth state is incomplete");
     }
-    if (field(stencil, @"test", &state->stencil_test) == false) {
+    if (eu4_io_field(stencil, @"test", &state->stencil_test) == false) {
         return fail(reason, size, @"stencil state is incomplete");
     }
-    if (field(cull, @"enabled", &state->cull) == false) {
+    if (eu4_io_field(cull, @"enabled", &state->cull) == false) {
         return fail(reason, size, @"cull state is incomplete");
     }
     if (cull[@"effect_unobserved"] != nil &&
-        field(cull, @"effect_unobserved", &state->cull_effect_unobserved) == false) {
+        eu4_io_field(cull, @"effect_unobserved", &state->cull_effect_unobserved) == false) {
         return fail(reason, size, @"cull effect_unobserved is not a boolean");
     }
-    if (field(scissor, @"enabled", &state->scissor) == false ||
-        field_array_values(scissor, @"box", state->scissor_box, 4) == false) {
+    if (eu4_io_field(scissor, @"enabled", &state->scissor) == false ||
+        eu4_io_array_values(scissor, @"box", state->scissor_box, 4) == false) {
         return fail(reason, size, @"scissor state is incomplete");
     }
-    if (field_array_values(object, @"viewport", state->viewport, 4) == false) {
+    if (eu4_io_array_values(object, @"viewport", state->viewport, 4) == false) {
         return fail(reason, size, @"viewport is missing");
     }
 
@@ -698,37 +597,37 @@ static Eu4Status load_state(NSDictionary *object, Eu4State *state,
         return fail(reason, size, @"gl_state is missing a required group");
     }
     uint32_t modes[2] = {0, 0};
-    if (field_array_values(polygon, @"mode", modes, 2) == false ||
-        field(polygon, @"offset_fill", &state->polygon_offset_fill) == false ||
-        field(polygon, @"offset_factor", &state->polygon_offset_factor) == false ||
-        field(polygon, @"offset_units", &state->polygon_offset_units) == false) {
+    if (eu4_io_array_values(polygon, @"mode", modes, 2) == false ||
+        eu4_io_field(polygon, @"offset_fill", &state->polygon_offset_fill) == false ||
+        eu4_io_field(polygon, @"offset_factor", &state->polygon_offset_factor) == false ||
+        eu4_io_field(polygon, @"offset_units", &state->polygon_offset_units) == false) {
         return fail(reason, size, @"polygon state is incomplete");
     }
     state->polygon_mode_front = modes[0];
     state->polygon_mode_back = modes[1];
-    if (field(alpha, @"enabled", &state->alpha_test) == false ||
-        field(alpha, @"func", &state->alpha_func) == false ||
-        field(alpha, @"ref", &state->alpha_ref) == false) {
+    if (eu4_io_field(alpha, @"enabled", &state->alpha_test) == false ||
+        eu4_io_field(alpha, @"func", &state->alpha_func) == false ||
+        eu4_io_field(alpha, @"ref", &state->alpha_ref) == false) {
         return fail(reason, size, @"alpha test state is incomplete");
     }
-    if (field(extras, @"dither", &state->dither) == false ||
-        field(extras, @"multisample", &state->multisample) == false ||
-        field(extras, @"framebuffer_srgb", &state->framebuffer_srgb) == false ||
-        field(logic, @"enabled", &state->logic_op) == false ||
-        field(logic, @"mode", &state->logic_mode) == false ||
-        field(cull_state, @"mode", &state->cull_mode) == false ||
-        field(cull_state, @"front", &state->front_face) == false) {
+    if (eu4_io_field(extras, @"dither", &state->dither) == false ||
+        eu4_io_field(extras, @"multisample", &state->multisample) == false ||
+        eu4_io_field(extras, @"framebuffer_srgb", &state->framebuffer_srgb) == false ||
+        eu4_io_field(logic, @"enabled", &state->logic_op) == false ||
+        eu4_io_field(logic, @"mode", &state->logic_mode) == false ||
+        eu4_io_field(cull_state, @"mode", &state->cull_mode) == false ||
+        eu4_io_field(cull_state, @"front", &state->front_face) == false) {
         return fail(reason, size, @"gl_state is incomplete");
     }
-    if (field(depth_state, @"near", &state->depth_range[0]) == false ||
-        field(depth_state, @"far", &state->depth_range[1]) == false ||
-        field(stencil_state, @"func", &state->stencil_func) == false ||
-        field(stencil_state, @"ref", &state->stencil_ref) == false ||
-        field(stencil_state, @"value_mask", &state->stencil_value_mask) == false ||
-        field(stencil_state, @"write_mask", &state->stencil_write_mask) == false ||
-        field(stencil_state, @"fail", &state->stencil_fail) == false ||
-        field(stencil_state, @"zfail", &state->stencil_zfail) == false ||
-        field(stencil_state, @"zpass", &state->stencil_zpass) == false) {
+    if (eu4_io_field(depth_state, @"near", &state->depth_range[0]) == false ||
+        eu4_io_field(depth_state, @"far", &state->depth_range[1]) == false ||
+        eu4_io_field(stencil_state, @"func", &state->stencil_func) == false ||
+        eu4_io_field(stencil_state, @"ref", &state->stencil_ref) == false ||
+        eu4_io_field(stencil_state, @"value_mask", &state->stencil_value_mask) == false ||
+        eu4_io_field(stencil_state, @"write_mask", &state->stencil_write_mask) == false ||
+        eu4_io_field(stencil_state, @"fail", &state->stencil_fail) == false ||
+        eu4_io_field(stencil_state, @"zfail", &state->stencil_zfail) == false ||
+        eu4_io_field(stencil_state, @"zpass", &state->stencil_zpass) == false) {
         return fail(reason, size, @"gl_state state groups are incomplete");
     }
     state->gl_captured = true;
@@ -741,24 +640,24 @@ static Eu4Status load_draw(Eu4Loader *loader, Eu4Workload *workload, id object,
         return fail(reason, size, @"workload has no draw description");
     }
     Eu4Draw *draw = &workload->draw;
-    if (field(object, @"mode", &draw->mode) == false ||
-        field(object, @"first", &draw->first) == false ||
-        field(object, @"count", &draw->count) == false ||
-        field(object, @"indexed", &draw->indexed) == false ||
-        field(object, @"base_vertex", &draw->base_vertex) == false ||
-        field(object, @"instance_count", &draw->instance_count) == false) {
+    if (eu4_io_field(object, @"mode", &draw->mode) == false ||
+        eu4_io_field(object, @"first", &draw->first) == false ||
+        eu4_io_field(object, @"count", &draw->count) == false ||
+        eu4_io_field(object, @"indexed", &draw->indexed) == false ||
+        eu4_io_field(object, @"base_vertex", &draw->base_vertex) == false ||
+        eu4_io_field(object, @"instance_count", &draw->instance_count) == false) {
         return fail(reason, size, @"draw is missing a required field");
     }
     if (draw->indexed) {
         uint32_t offset = 0;
-        NSString *index_buffer = field_string(object, @"index_buffer");
-        if (field(object, @"index_type", &draw->index_type) == false) {
+        NSString *index_buffer = eu4_io_string(object, @"index_buffer");
+        if (eu4_io_field(object, @"index_type", &draw->index_type) == false) {
             return fail(reason, size, @"indexed draw has no index type");
         }
         if (index_buffer == nil) {
             return fail(reason, size, @"indexed draw has no index buffer");
         }
-        if (field(object, @"index_offset", &offset) == false) {
+        if (eu4_io_field(object, @"index_offset", &offset) == false) {
             return fail(reason, size, @"indexed draw has no index offset");
         }
         draw->index_offset = offset;
@@ -828,7 +727,7 @@ static bool identity_matches(const char *identity, Eu4Bytes source) {
     }
     if (source.data == NULL || source.size == 0) return false;
     char calculated[EU4_HASH_CAP];
-    sha256_hex(source.data, source.size, calculated, sizeof(calculated));
+    eu4_io_sha256(source.data, source.size, calculated, sizeof(calculated));
     return strcmp(identity, calculated) == 0;
 }
 
@@ -1348,7 +1247,7 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
     }
     NSDictionary *root = parsed;
     uint32_t version = 0;
-    if (field(root, @"format_version", &version) == false || version != 1u) {
+    if (eu4_io_field(root, @"format_version", &version) == false || version != 1u) {
         return fail(reason, reason_size, @"unsupported workload format version");
     }
     Eu4Loader loader = {
@@ -1358,7 +1257,7 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
     };
     workload->owner = (void *)CFBridgingRetain(loader.by_id);
 
-    NSArray *resources = field_array(root, @"resources");
+    NSArray *resources = eu4_io_array(root, @"resources");
     if (resources == nil || resources.count == 0) {
         return fail(reason, reason_size, @"workload declares no resources");
     }
@@ -1387,16 +1286,16 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
     }
     status = load_program(&loader, program, &workload->program, reason, reason_size);
     if (status != EU4_OK) return status;
-    status = load_attributes(&loader, workload, field_array(root, @"attributes"),
+    status = load_attributes(&loader, workload, eu4_io_array(root, @"attributes"),
                              reason, reason_size);
     if (status != EU4_OK) return status;
-    status = load_uniforms(&loader, workload, field_array(root, @"uniforms"),
+    status = load_uniforms(&loader, workload, eu4_io_array(root, @"uniforms"),
                            reason, reason_size);
     if (status != EU4_OK) return status;
-    status = load_textures(&loader, workload, field_array(root, @"textures"),
+    status = load_textures(&loader, workload, eu4_io_array(root, @"textures"),
                            reason, reason_size);
     if (status != EU4_OK) return status;
-    status = load_samplers(field_array(root, @"samplers"), &workload->samplers,
+    status = load_samplers(eu4_io_array(root, @"samplers"), &workload->samplers,
                            &workload->sampler_count, reason, reason_size);
     if (status != EU4_OK) return status;
 

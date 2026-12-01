@@ -436,6 +436,18 @@ static Eu4Status prepare_program(const Eu4Workload *workload,
         glGetProgramInfoLog(resources->program, sizeof(log), &used, log);
         return fail(reason, reason_size, "program link failed: %.*s", (int)used, log);
     }
+    /* The captured location must be the linked location: binding an array at a
+       different index would render some other attribute's data. */
+    for (size_t i = 0; i < workload->attribute_count; i++) {
+        const Eu4Attribute *item = &workload->attributes[i];
+        if (item->enabled == false) continue;
+        GLint linked_at = glGetAttribLocation(resources->program, item->name);
+        if (linked_at != (GLint)item->location) {
+            return fail(reason, reason_size,
+                        "attribute %s linked at %d, captured at %u", item->name,
+                        (int)linked_at, item->location);
+        }
+    }
     return EU4_OK;
 }
 

@@ -24,6 +24,7 @@ extern "C" {
 #import <Metal/Metal.h>
 
 #include "workload.h"
+#include "program.h"
 
 typedef struct Eu4MetalResources Eu4MetalResources;
 
@@ -34,7 +35,11 @@ typedef struct Eu4MetalResources Eu4MetalResources;
  * The returned resources belong to `workload` and are the execution handle;
  * the caller must keep that workload and its descriptors immutable until
  * metal_release(). */
+/* A NULL program selects the manually reconstructed implementation admitted
+ * by shader identity; otherwise the supplied program must implement exactly
+ * this workload's original shader identities and resource contract. */
 Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
+                        const Eu4MetalProgram *program,
                         Eu4MetalResources **out, char *reason,
                         size_t reason_size);
 

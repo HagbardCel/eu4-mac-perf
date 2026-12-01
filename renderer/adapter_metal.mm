@@ -2,22 +2,28 @@
  *
  * The adapter owns the device, command submission, completion and readback.
  * When replay is given a derived program artifact (a translated
- * implementation of the workload's original GLSL program), the adapter parses
- * that artifact into an `Eu4MetalProgram` and hands it to the backend; the
- * backend never reads files or knows the artifact format.
+ * implementation of the workload's original GLSL program), the adapter
+ * verifies and parses that artifact into an `Eu4MetalProgram` and hands it to
+ * the backend; the backend never reads files or knows the artifact format.
+ *
+ * Artifact admission is deliberately strict: the artifact must claim exactly
+ * this workload's original shader identities, its recorded attribute linkage
+ * must match the captured linkage, every stage source must remain confined and
+ * match its recorded digest, and the serialized form may declare at most one
+ * sampler and no constant block.
  */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
 #include <stdarg.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "adapter.h"
 #include "adapter_io.h"
 #include "metal/backend.h"
 #include "metal/program.h"
+#include "workload_io.h"
 
 
 static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
@@ -50,8 +56,8 @@ static Eu4Status replay(const Eu4Workload *workload,
         return EU4_EXECUTION_ERROR;
     }
     Eu4MetalResources *resources = NULL;
-    Eu4Status status = metal_prepare_program(device, workload, program,
-                                             &resources, reason, reason_size);
+    Eu4Status status = metal_prepare(device, workload, program, &resources,
+                                     reason, reason_size);
     if (status == EU4_OK) {
         id<MTLCommandBuffer> command = [queue commandBuffer];
         status = metal_draw(resources, command, reason, reason_size);
@@ -93,208 +99,210 @@ static Eu4Status replay(const Eu4Workload *workload,
     return status;
 }
 
-/* Copy one stage's Metal source out of the artifact directory. The bytes stay
- * alive until the execution is complete. */
-static Eu4Status stage_source(NSString *directory, NSString *relative,
-                             const uint8_t **out, size_t *size, char *reason,
-                             size_t reason_size) {
-    *out = NULL;
-    if (relative.length == 0 || [relative isAbsolutePath]) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "a program stage has no confined source path");
+/* Read one stage's Metal source out of the artifact directory and verify both
+ * its confinement and its recorded digest. The bytes stay alive through the
+ * synchronous execution that follows. */
+static Eu4Status stage_source(NSString *directory, NSDictionary *stage,
+                              const char *stage_name, NSMutableArray *alive,
+                              Eu4Bytes *out, char *reason, size_t size) {
+    NSString *relative = eu4_io_string(stage, @"source");
+    NSString *recorded = eu4_io_string(stage, @"msl_sha256");
+    NSString *path = eu4_io_confined(directory, relative);
+    if (path == nil) {
+        return set_reason(reason, size, EU4_INVALID_INPUT,
+                          "the %s program source is outside the artifact "
+                          "directory", stage_name);
     }
-    for (NSString *component in relative.pathComponents) {
-        if ([component isEqualToString:@".."]) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a program stage source escapes the artifact directory");
-        }
-    }
-    NSData *data = [NSData dataWithContentsOfFile:
-        [directory stringByAppendingPathComponent:relative]];
+    NSData *data = [NSData dataWithContentsOfFile:path];
     if (data == nil || data.length == 0) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "a program stage source is missing or empty");
+        return set_reason(reason, size, EU4_INVALID_INPUT,
+                          "the %s program source is missing or empty",
+                          stage_name);
     }
-    uint8_t *copy = (uint8_t *)malloc(data.length);
-    if (copy == NULL) {
-        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                          "out of memory");
+    if (recorded.length != EU4_HASH_CAP - 1) {
+        return set_reason(reason, size, EU4_INVALID_INPUT,
+                          "the %s program source has no recorded digest",
+                          stage_name);
     }
-    memcpy(copy, data.bytes, data.length);
-    *out = copy;
-    *size = data.length;
+    char digest[EU4_HASH_CAP];
+    eu4_io_sha256((const uint8_t *)data.bytes, data.length, digest,
+                  sizeof(digest));
+    if ([recorded caseInsensitiveCompare:
+            [NSString stringWithUTF8String:digest]] != NSOrderedSame) {
+        return set_reason(reason, size, EU4_INVALID_INPUT,
+                          "the %s program source does not match its recorded "
+                          "digest", stage_name);
+    }
+    [alive addObject:data];
+    out->data = (const uint8_t *)data.bytes;
+    out->size = data.length;
     return EU4_OK;
 }
 
-static void release_program(Eu4MetalProgram *program) {
-    free((void *)program->vertex.data);
-    free((void *)program->fragment.data);
-    program->vertex = (Eu4Bytes){0};
-    program->fragment = (Eu4Bytes){0};
-}
-
-static bool copy_entry(char *destination, NSString *entry, const char *stage,
-                       char *reason, size_t reason_size) {
-    if (![entry isKindOfClass:NSString.class] || entry.length == 0 ||
-        entry.length >= EU4_NAME_CAP) {
+static bool stage_body(NSDictionary *stages, NSString *name, NSString *stage,
+                       char *entry, char *reason, size_t reason_size) {
+    NSDictionary *body = stages[name];
+    if (![body isKindOfClass:NSDictionary.class] ||
+        !eu4_io_name(body, @"entry_point", entry, EU4_NAME_CAP)) {
         set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                   "the %s stage has no entry point", stage);
+                   "the program artifact has no valid %s stage", stage.UTF8String);
         return false;
     }
-    snprintf(destination, EU4_NAME_CAP, "%s", entry.UTF8String);
     return true;
 }
 
-/* Parse the derived program artifact (the translator's program.json) into the
- * typed program description. Anything malformed or outside the Metal binding
- * domain is refused before a device is touched. */
-static Eu4Status load_program(const char *path, Eu4MetalProgram *program,
-                              char *reason, size_t reason_size) {
+/* Verify the artifact's attribute linkage against the captured workload and
+ * derive the required-location mask. The artifact may not invent, omit or
+ * relocate an attribute. */
+static Eu4Status check_attributes(NSDictionary *document,
+                                  const Eu4Workload *workload,
+                                  uint32_t *mask, char *reason, size_t size) {
+    NSDictionary *attributes = document[@"attributes"];
+    if (![attributes isKindOfClass:NSDictionary.class] ||
+        attributes.count != workload->attribute_count) {
+        return set_reason(reason, size, EU4_INVALID_INPUT,
+                          "the program artifact's attribute linkage does not "
+                          "match the captured workload");
+    }
+    uint32_t required = 0;
+    for (NSString *name in attributes) {
+        uint32_t location = 0;
+        if (![name isKindOfClass:NSString.class] || name.length == 0 ||
+            !eu4_io_field(attributes, name, &location) ||
+            location > EU4_METAL_MAX_LOCATION) {
+            return set_reason(reason, size, EU4_INVALID_INPUT,
+                              "a program attribute linkage is malformed");
+        }
+        const Eu4Attribute *matched = NULL;
+        for (size_t i = 0; i < workload->attribute_count; i++) {
+            const Eu4Attribute *item = &workload->attributes[i];
+            if (strcmp(item->name, name.UTF8String) == 0 &&
+                item->location == location) {
+                matched = item;
+                break;
+            }
+        }
+        if (matched == NULL) {
+            return set_reason(reason, size, EU4_INVALID_INPUT,
+                              "attribute %s at location %u is not the captured "
+                              "linkage", name.UTF8String, location);
+        }
+        if (matched->enabled) required |= 1u << location;
+    }
+    *mask = required;
+    return EU4_OK;
+}
+
+static Eu4Status check_samplers(NSDictionary *document, Eu4MetalProgram *program,
+                                char *reason, size_t size) {
+    NSArray *samplers = eu4_io_array(document, @"samplers");
+    if (samplers == nil || samplers.count > 1) {
+        return set_reason(reason, size, EU4_INVALID_INPUT,
+                          "the translated subset declares at most one sampler");
+    }
+    if (samplers.count == 0) return EU4_OK;
+    NSDictionary *binding = samplers[0];
+    if (![binding isKindOfClass:NSDictionary.class] ||
+        !eu4_io_name(binding, @"name", program->sampler.name,
+                     sizeof(program->sampler.name)) ||
+        !eu4_io_field(binding, @"unit", &program->sampler.unit) ||
+        !eu4_io_field(binding, @"index", &program->sampler.index) ||
+        program->sampler.unit > EU4_METAL_MAX_LOCATION ||
+        program->sampler.index > EU4_METAL_MAX_LOCATION) {
+        return set_reason(reason, size, EU4_INVALID_INPUT,
+                          "the program sampler binding is malformed");
+    }
+    program->has_sampler = true;
+    return EU4_OK;
+}
+
+static Eu4Status load_artifact(const char *path, const Eu4Workload *workload,
+                               Eu4MetalProgram *program, NSMutableArray *alive,
+                               char *reason, size_t reason_size) {
     NSString *artifact = [NSString stringWithUTF8String:path];
-    NSData *body = [NSData dataWithContentsOfFile:artifact];
+    NSData *body = artifact != nil
+                       ? [NSData dataWithContentsOfFile:artifact]
+                       : nil;
     if (body == nil) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the program artifact could not be read");
     }
     NSError *error = nil;
-    id root = [NSJSONSerialization JSONObjectWithData:body options:0 error:&error];
-    if (![root isKindOfClass:NSDictionary.class]) {
+    id parsed = [NSJSONSerialization JSONObjectWithData:body options:0
+                                                  error:&error];
+    if (![parsed isKindOfClass:NSDictionary.class]) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the program artifact is not a JSON object");
     }
-    NSDictionary *document = (NSDictionary *)root;
+    NSDictionary *document = (NSDictionary *)parsed;
+    uint32_t version = 0;
+    if (!eu4_io_field(document, @"format_version", &version) || version != 1u) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the program artifact has no supported format version");
+    }
     NSDictionary *stages = document[@"stages"];
     if (![stages isKindOfClass:NSDictionary.class]) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the program artifact has no stage descriptions");
     }
-    NSString *directory = [artifact stringByDeletingLastPathComponent];
     memset(program, 0, sizeof(*program));
     program->constants_binding = EU4_METAL_NO_BINDING;
-
-    NSDictionary *vertex_stage = stages[@"vertex"];
-    NSDictionary *fragment_stage = stages[@"fragment"];
-    if (![vertex_stage isKindOfClass:NSDictionary.class] ||
-        ![fragment_stage isKindOfClass:NSDictionary.class]) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the program artifact is missing a stage");
-    }
-    if (!copy_entry(program->vertex_entry, vertex_stage[@"entry_point"],
-                    "vertex", reason, reason_size) ||
-        !copy_entry(program->fragment_entry, fragment_stage[@"entry_point"],
-                    "fragment", reason, reason_size)) {
+    if (!stage_body(stages, @"vertex", @"vertex", program->vertex_entry,
+                    reason, reason_size) ||
+        !stage_body(stages, @"fragment", @"fragment", program->fragment_entry,
+                    reason, reason_size)) {
         return EU4_INVALID_INPUT;
     }
-    size_t size = 0;
-    const uint8_t *bytes = NULL;
-    Eu4Status status = stage_source(directory, vertex_stage[@"source"], &bytes,
-                                    &size, reason, reason_size);
+    NSDictionary *vertex = stages[@"vertex"];
+    NSDictionary *fragment = stages[@"fragment"];
+    NSString *vertex_original = eu4_io_string(vertex, @"original_sha256");
+    NSString *fragment_original = eu4_io_string(fragment, @"original_sha256");
+    if (vertex_original == nil || fragment_original == nil ||
+        [vertex_original caseInsensitiveCompare:
+            [NSString stringWithUTF8String:workload->program.vertex_identity]]
+            != NSOrderedSame ||
+        [fragment_original caseInsensitiveCompare:
+            [NSString stringWithUTF8String:workload->program.fragment_identity]]
+            != NSOrderedSame) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the program artifact does not implement this "
+                          "workload's original shader identities");
+    }
+    snprintf(program->vertex_identity, sizeof(program->vertex_identity), "%s",
+             workload->program.vertex_identity);
+    snprintf(program->fragment_identity, sizeof(program->fragment_identity),
+             "%s", workload->program.fragment_identity);
+
+    NSString *directory = artifact.stringByDeletingLastPathComponent;
+    Eu4Status status = stage_source(directory, vertex, "vertex", alive,
+                                    &program->vertex, reason, reason_size);
     if (status != EU4_OK) return status;
-    program->vertex = (Eu4Bytes){bytes, size};
-    status = stage_source(directory, fragment_stage[@"source"], &bytes, &size,
-                          reason, reason_size);
-    if (status != EU4_OK) {
-        release_program(program);
-        return status;
-    }
-    program->fragment = (Eu4Bytes){bytes, size};
-
-    NSArray *locations = document[@"attribute_locations"];
-    if (![locations isKindOfClass:NSArray.class]) {
-        release_program(program);
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the program artifact has no attribute locations");
-    }
-    for (id value in locations) {
-        if (![value isKindOfClass:NSNumber.class]) {
-            release_program(program);
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a program attribute location is not a number");
-        }
-        unsigned location = [(NSNumber *)value unsignedIntValue];
-        if (location > EU4_METAL_MAX_LOCATION) {
-            release_program(program);
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a program attribute location is outside the Metal domain");
-        }
-        program->attribute_mask |= 1u << location;
-    }
-
+    status = stage_source(directory, fragment, "fragment", alive,
+                          &program->fragment, reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = check_attributes(document, workload, &program->attribute_mask,
+                              reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = check_samplers(document, program, reason, reason_size);
+    if (status != EU4_OK) return status;
     id constants = document[@"constants"];
-    if ([constants isKindOfClass:NSDictionary.class]) {
-        NSDictionary *description = (NSDictionary *)constants;
-        NSNumber *binding = description[@"binding"];
-        NSNumber *consumed = description[@"consumed_bytes"];
-        if (![binding isKindOfClass:NSNumber.class] ||
-            ![consumed isKindOfClass:NSNumber.class] ||
-            binding.unsignedIntValue > EU4_METAL_MAX_LOCATION ||
-            consumed.unsignedIntValue == 0) {
-            release_program(program);
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a program constant binding is invalid");
-        }
-        program->constants_binding = binding.unsignedIntValue;
-        program->constants_consumed = consumed.unsignedIntValue;
-    } else if (constants != nil && constants != [NSNull null]) {
-        release_program(program);
+    if (constants != nil && constants != [NSNull null]) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "a program constant binding is malformed");
-    }
-
-    NSArray *samplers = document[@"samplers"];
-    if (![samplers isKindOfClass:NSArray.class] ||
-        samplers.count > EU4_METAL_MAX_SAMPLERS) {
-        release_program(program);
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the program artifact has no valid sampler list");
-    }
-    for (id value in samplers) {
-        if (![value isKindOfClass:NSDictionary.class]) {
-            release_program(program);
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a program sampler binding is malformed");
-        }
-        NSDictionary *description = (NSDictionary *)value;
-        NSString *name = description[@"name"];
-        NSNumber *unit = description[@"unit"];
-        NSNumber *index = description[@"index"];
-        if (![name isKindOfClass:NSString.class] ||
-            ![unit isKindOfClass:NSNumber.class] ||
-            ![index isKindOfClass:NSNumber.class] ||
-            name.length == 0 || name.length >= EU4_NAME_CAP ||
-            unit.unsignedIntValue > EU4_METAL_MAX_LOCATION ||
-            index.unsignedIntValue > EU4_METAL_MAX_LOCATION) {
-            release_program(program);
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a program sampler binding is invalid");
-        }
-        Eu4MetalSamplerBinding *binding =
-            &program->samplers[program->sampler_count++];
-        snprintf(binding->name, sizeof(binding->name), "%s", name.UTF8String);
-        binding->unit = unit.unsignedIntValue;
-        binding->index = index.unsignedIntValue;
+                          "a translated constant block is not supported");
     }
     return EU4_OK;
 }
 
-Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *out_dir,
-                           Eu4MetalIdentity *identity, char *reason,
-                           size_t reason_size) {
-    return replay(workload, NULL, out_dir, identity, reason, reason_size);
-}
-
-Eu4Status eu4_replay_metal_program(const Eu4Workload *workload,
-                                   const char *program_path, const char *out_dir,
-                                   Eu4MetalIdentity *identity, char *reason,
-                                   size_t reason_size) {
+Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path,
+                           const char *out_dir, Eu4MetalIdentity *identity,
+                           char *reason, size_t reason_size) {
     if (program_path == NULL || program_path[0] == 0) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "no program artifact was supplied");
+        return replay(workload, NULL, out_dir, identity, reason, reason_size);
     }
     Eu4MetalProgram program;
-    Eu4Status status = load_program(program_path, &program, reason, reason_size);
+    NSMutableArray *alive = [NSMutableArray array];
+    Eu4Status status = load_artifact(program_path, workload, &program, alive,
+                                     reason, reason_size);
     if (status != EU4_OK) return status;
-    status = replay(workload, &program, out_dir, identity, reason, reason_size);
-    release_program(&program);
-    return status;
+    return replay(workload, &program, out_dir, identity, reason, reason_size);
 }

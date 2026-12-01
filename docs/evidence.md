@@ -324,11 +324,18 @@ blocked instead.
 compiler artifacts it actually produced (`vertex.glsl`, `vertex.spv`,
 `vertex.metal` and the fragment equivalents) and one `program.json` that is both
 the executable description and the translation report. The report retains, per
-stage, the original source SHA-256, the effective compiler-input SHA-256, the
-generated GLSL, SPIR-V and MSL SHA-256, the Metal entry point, the captured
-attribute locations, the program-wide varying assignment, the captured sampler
+stage, the original source SHA-256, the effective compiler-input and SPIR-V
+SHA-256, the generated MSL SHA-256, the Metal entry point, the captured
+attribute linkage, the program-wide varying assignment, the captured sampler
 name/unit to Metal index mapping, and the resolved compiler paths, versions,
 digests and argument vectors. It does not copy or amend the workload.
+
+The native adapter admits an artifact only when it names the workload's exact
+original vertex and fragment identities, its attribute linkage matches the
+captured linkage, each source remains confined and matches its recorded MSL
+digest, it declares at most one sampler and no constant block, and its JSON
+field types are exact. These checks prevent stale or substituted artifacts from
+executing; they do not establish semantic correctness.
 
 These artifacts are candidate-produced observations, not protected evidence.
 They establish what was compiled and with which tools; they do not establish

@@ -2,23 +2,20 @@
 
 The supported subset is deliberately small: a GLSL 1.20 vertex/fragment pair
 whose stage interfaces are scalar or vec2/vec3/vec4 attributes and varyings,
-one `gl_FragColor` result, optional one `sampler2D` on a captured unit, and no
-preprocessor transformation. Anything else is refused with the construct
-named, because a translator that silently substitutes a different program is
-not a translator.
+one `gl_FragColor` result, and at most one `sampler2D` on its captured unit.
+No preprocessor transformation is performed. Anything else is refused with the
+construct named, because a translator that silently substitutes a different
+program is not a translator.
 
 The original source bytes keep their identity and are hashed exactly as
 supplied. Normalization rewrites only the constructs listed in
-`docs/workload.md`; the effective compiler input is itself retained and hashed
-separately. Compilation uses glslang and SPIRV-Cross, and translation never
-falls back to a different source variant.
+`docs/workload.md`; the effective compiler input is retained and hashed
+separately. Compilation uses glslang and SPIRV-Cross.
 
 The output is a self-contained artifact directory: the effective GLSL, SPIR-V
 and MSL for each stage, plus `program.json`, which records the executable
-description (sources, entry points, attribute locations, sampler bindings) and
-the identities of every input and output. It deliberately does not copy or
-amend the workload: captured original state and a candidate executable
-implementation stay distinct.
+description and the identities of every input and output. It never copies or
+amends the workload.
 """
 
 from __future__ import annotations
@@ -30,26 +27,29 @@ import re
 import shutil
 import subprocess
 
-from tools.evidence import EvidenceError, admit_output, sha256_bytes, sha256_file
+from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
+                            sha256_file, workload_resource)
 
 # Metal's vertex attribute and user-varying index domain is 0..30.
 MAX_LOCATION = 30
-MAX_SAMPLERS = 1
 TIMEOUT_SECONDS = 60.0
 _TYPES = ("float", "vec2", "vec3", "vec4")
 _DECLARATION = re.compile(
-    r"^\s*(attribute|varying)\s+(" + "|".join(_TYPES) + r")\s+([A-Za-z_]\w*)\s*;\s*$")
+    r"^\s*(attribute|varying)\s+(" + "|".join(_TYPES) + r")\s+"
+    r"([A-Za-z_]\w*)\s*;\s*$")
 _SAMPLER = re.compile(r"^\s*uniform\s+sampler2D\s+([A-Za-z_]\w*)\s*;\s*$")
 _VERSION = re.compile(r"^\s*#\s*version\s+120\s*$")
-_KEYWORD_DECLARATION = re.compile(
-    r"^\s*(uniform|layout|flat|centroid|smooth|noperspective|sampler\w*)\b")
+_INTERFACE = re.compile(
+    r"^\s*(uniform|layout|flat|centroid|smooth|noperspective|sampler\w*|"
+    r"in|out|attribute|varying)\b")
 _UNSUPPORTED_OUTPUT = re.compile(r"\bgl_FragData\b|\bgl_FragDepth\b")
 _UNSUPPORTED_SAMPLING = re.compile(
     r"\b(?:texture2D(?:Lod|Proj|ProjLod|Grad)|shadow2D\w*|textureCube\w*|"
     r"texture3D\w*|texelFetch\w*)\b")
 _FRAGMENT_COLOR = re.compile(r"\bgl_FragColor\b")
 _TEXTURE2D = re.compile(r"\btexture2D\s*\(")
-_COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+_BUILTIN = re.compile(r"\bgl_[A-Za-z_]\w*")
+_ALLOWED_BUILTINS = {"gl_Position", "gl_FragColor"}
 
 
 class TranslationError(RuntimeError):
@@ -60,20 +60,43 @@ def _decode(source: bytes, stage: str) -> str:
     try:
         return source.decode("utf-8")
     except UnicodeDecodeError as error:
-        raise TranslationError(f"the {stage} shader is not valid UTF-8") from error
+        raise TranslationError(
+            f"the {stage} shader is not valid UTF-8") from error
 
 
 def _without_comments(source: str) -> str:
-    """Remove comments, preserving the line count for readable diagnostics."""
-    if source.count("/*") != source.count("*/"):
-        raise TranslationError("the shader contains an unterminated comment")
-    return _COMMENTS.sub(
-        lambda match: "\n" * match.group().count("\n"), source)
+    """Remove comments while keeping token separation and line count.
+
+    A block comment becomes whitespace, never nothing: `a+/**/+b` must stay two
+    `+` tokens. A line comment ends at its newline, which is retained.
+    """
+    result = []
+    index = 0
+    while index < len(source):
+        if source.startswith("//", index):
+            newline = source.find("\n", index)
+            if newline < 0:
+                break
+            result.append("\n")
+            index = newline + 1
+        elif source.startswith("/*", index):
+            end = source.find("*/", index + 2)
+            if end < 0:
+                raise TranslationError(
+                    "the shader contains an unterminated comment")
+            result.append("\n" * source.count("\n", index, end))
+            result.append(" ")
+            index = end + 2
+        else:
+            result.append(source[index])
+            index += 1
+    return "".join(result)
 
 
-def _scan(code: str, stage: str) -> tuple[
-        list[tuple[str, str]], list[tuple[str, str]], list[str]]:
-    """Parse the stage's attribute, varying and sampler declarations."""
+def _scan(code: str, stage: str) -> tuple[list[tuple[str, str]],
+                                          list[tuple[str, str]],
+                                          list[str], dict[int, tuple]]:
+    """Parse one stage's declarations and refuse unestablished constructs."""
     lines = code.splitlines()
     first = next((line.strip() for line in lines if line.strip()), "")
     if not _VERSION.match(first):
@@ -87,37 +110,43 @@ def _scan(code: str, stage: str) -> tuple[
         raise TranslationError(
             f"the {stage} stage uses a sampling operation outside the "
             "supported subset")
+    builtins = set(_BUILTIN.findall(code)) - _ALLOWED_BUILTINS
+    if builtins:
+        raise TranslationError(
+            f"the {stage} stage uses {sorted(builtins)[0]}, whose translation "
+            "semantics are not established")
     attributes: list[tuple[str, str]] = []
     varyings: list[tuple[str, str]] = []
     samplers: list[str] = []
+    records: dict[int, tuple] = {}
     seen: set[str] = set()
-    for line in lines:
-        match = _SAMPLER.match(line)
-        if match:
+    for number, line in enumerate(lines):
+        sampler = _SAMPLER.match(line)
+        declaration = _DECLARATION.match(line)
+        if sampler:
             if stage != "fragment":
                 raise TranslationError(
                     "the vertex stage declares a sampled texture")
-            name = match.group(1)
+            kind, type_name, name = "sampler", "", sampler.group(1)
+        elif declaration:
+            kind, type_name, name = declaration.groups()
+            if kind == "attribute" and stage != "vertex":
+                raise TranslationError(
+                    "the fragment stage declares a vertex attribute")
+        else:
+            kind = None
+        if kind is not None:
             if name in seen:
                 raise TranslationError(
                     f"the {stage} stage declares {name} more than once")
             seen.add(name)
-            samplers.append(name)
-            continue
-        match = _DECLARATION.match(line)
-        if match:
-            kind, type_name, name = match.groups()
-            if name in seen:
-                raise TranslationError(
-                    f"the {stage} stage declares {name} more than once")
-            seen.add(name)
+            records[number] = (kind, type_name, name)
             if kind == "attribute":
-                if stage != "vertex":
-                    raise TranslationError(
-                        "the fragment stage declares a vertex attribute")
                 attributes.append((type_name, name))
-            else:
+            elif kind == "varying":
                 varyings.append((type_name, name))
+            else:
+                samplers.append(name)
             continue
         stripped = line.strip()
         if not stripped:
@@ -128,42 +157,36 @@ def _scan(code: str, stage: str) -> tuple[
             raise TranslationError(
                 "preprocessor directive "
                 f"`{stripped.split()[0]}` is outside the supported subset")
-        if _KEYWORD_DECLARATION.match(stripped):
+        if _INTERFACE.match(stripped):
             raise TranslationError(
-                f"`{stripped.split()[0]}` declarations are outside the supported subset")
-        if re.match(r"(attribute|varying)\b", stripped):
-            raise TranslationError(
-                f"unsupported {stage} declaration form: {stripped}")
-    return attributes, varyings, samplers
+                f"`{stripped.split()[0]}` declarations are outside the "
+                "supported subset")
+    return attributes, varyings, samplers, records
 
 
-def _link_attributes(attributes: list[tuple[str, str]],
-                     locations: dict[str, int]) -> dict[str, int]:
-    declared = [name for _type, name in attributes]
-    missing = sorted(set(declared) - set(locations))
-    extra = sorted(set(locations) - set(declared))
+def _link_names(declared: list[str], observed: dict[str, int],
+                what: str) -> dict[str, int]:
+    """Require exactly the observed name-to-index mapping."""
+    missing = sorted(set(declared) - set(observed))
+    extra = sorted(set(observed) - set(declared))
     if missing or extra:
         raise TranslationError(
-            "the captured attribute locations do not match the vertex shader"
+            f"the captured {what} do not match the shader"
             + (f"; missing {missing}" if missing else "")
             + (f"; unexpected {extra}" if extra else ""))
-    if any(not isinstance(location, int) or isinstance(location, bool)
-           or not 0 <= location <= MAX_LOCATION for location in locations.values()):
-        raise TranslationError(
-            f"an attribute location is outside 0..{MAX_LOCATION}")
-    if len(set(locations.values())) != len(locations):
-        raise TranslationError("two attributes share one location")
-    return dict(locations)
+    for name, index in observed.items():
+        if (not isinstance(index, int) or isinstance(index, bool) or
+                not 0 <= index <= MAX_LOCATION):
+            raise TranslationError(
+                f"{what[:-1]} {name} has an index outside 0..{MAX_LOCATION}")
+    if len(set(observed.values())) != len(observed):
+        raise TranslationError(f"two {what} share one index")
+    return dict(observed)
 
 
 def _link_varyings(vertex: list[tuple[str, str]],
                    fragment: list[tuple[str, str]]) -> dict[str, int]:
-    outputs = {}
-    for type_name, name in vertex:
-        if name in outputs and outputs[name] != type_name:
-            raise TranslationError(
-                f"the vertex stage declares varying {name} with two types")
-        outputs[name] = type_name
+    outputs = dict((name, type_name) for type_name, name in vertex)
     for type_name, name in fragment:
         if name not in outputs:
             raise TranslationError(
@@ -175,56 +198,26 @@ def _link_varyings(vertex: list[tuple[str, str]],
                 f"{type_name} in the fragment stage")
     names = sorted(outputs)
     if len(names) > MAX_LOCATION + 1:
-        raise TranslationError(f"more than {MAX_LOCATION + 1} varyings are declared")
-    return {name: location for location, name in enumerate(names)}
-
-
-def _link_samplers(declared: list[str], units: dict[str, int]) -> dict[str, int]:
-    """Bind each declared sampler to its captured texture unit.
-
-    Units are preserved exactly: a non-contiguous captured unit must not be
-    compressed into declaration order, which would bind a different texture.
-    """
-    if len(declared) > MAX_SAMPLERS:
         raise TranslationError(
-            f"more than {MAX_SAMPLERS} sampled texture is outside the translated subset")
-    missing = sorted(set(declared) - set(units))
-    extra = sorted(set(units) - set(declared))
-    if missing or extra:
-        raise TranslationError(
-            "the captured sampler bindings do not match the fragment shader"
-            + (f"; missing {missing}" if missing else "")
-            + (f"; unexpected {extra}" if extra else ""))
-    bindings = {}
-    for name in declared:
-        unit = units[name]
-        if not isinstance(unit, int) or isinstance(unit, bool) or \
-                not 0 <= unit <= MAX_LOCATION:
-            raise TranslationError(
-                f"sampler {name} has a texture unit outside 0..{MAX_LOCATION}")
-        bindings[name] = unit
-    if len(set(bindings.values())) != len(bindings):
-        raise TranslationError("two samplers share one texture unit")
-    return bindings
+            f"more than {MAX_LOCATION + 1} varyings are declared")
+    return {name: index for index, name in enumerate(names)}
 
 
-def _rewrite(code: str, stage: str, attributes: dict[str, int],
-             varyings: dict[str, int], samplers: dict[str, int]) -> str:
-    lines = code.splitlines()
+def _rewrite(code: str, stage: str, records: dict[int, tuple],
+             attributes: dict[str, int], varyings: dict[str, int],
+             samplers: dict[str, int]) -> str:
     output = ["#version 450"]
     if stage == "fragment":
         output.append("layout(location = 0) out vec4 fragColor;")
-    for line in lines:
-        match = _SAMPLER.match(line)
-        if match:
-            name = match.group(1)
-            output.append(
-                f"layout(binding = {samplers[name]}) uniform sampler2D {name};")
-            continue
-        match = _DECLARATION.match(line)
-        if match:
-            kind, type_name, name = match.groups()
-            if kind == "attribute":
+    for number, line in enumerate(code.splitlines()):
+        record = records.get(number)
+        if record is not None:
+            kind, type_name, name = record
+            if kind == "sampler":
+                output.append(
+                    f"layout(binding = {samplers[name]}) uniform sampler2D "
+                    f"{name};")
+            elif kind == "attribute":
                 output.append(
                     f"layout(location = {attributes[name]}) in {type_name} {name};")
             else:
@@ -244,8 +237,7 @@ def _rewrite(code: str, stage: str, attributes: dict[str, int],
 
 
 def _tool_identity(path: Path) -> dict[str, str]:
-    identity = {"path": str(path), "sha256": sha256_file(path),
-                "version": ""}
+    identity = {"path": str(path), "sha256": sha256_file(path), "version": ""}
     try:
         completed = subprocess.run([str(path), "--version"], capture_output=True,
                                    text=True, timeout=TIMEOUT_SECONDS)
@@ -282,36 +274,45 @@ def _run(arguments: list[str], label: str) -> None:
         raise TranslationError(f"{label} failed: {diagnostics[-2000:]}")
 
 
+def _samplers(declared: list[str], units: dict[str, int]) -> dict[str, int]:
+    if len(declared) > 1:
+        raise TranslationError(
+            "more than one sampled texture is outside the translated subset")
+    return _link_names(declared, units, "sampler bindings")
+
+
 def translate_program(vertex: bytes, fragment: bytes,
                       attribute_locations: dict[str, int],
                       sampler_units: dict[str, int] | None,
                       output: Path) -> dict:
     """Translate one original program and retain the artifact and its report."""
     output = admit_output(output)
-    sampler_units = sampler_units or {}
-    tools = _resolve_tools()
-    vertex_text = _decode(vertex, "vertex")
-    fragment_text = _decode(fragment, "fragment")
-    vertex_code = _without_comments(vertex_text)
-    fragment_code = _without_comments(fragment_text)
-    vertex_attributes, vertex_varyings, _vertex_samplers = _scan(vertex_code,
-                                                                 "vertex")
-    _fragment_attributes, fragment_varyings, fragment_samplers = _scan(
+    vertex_code = _without_comments(_decode(vertex, "vertex"))
+    fragment_code = _without_comments(_decode(fragment, "fragment"))
+    vertex_attributes, vertex_varyings, _, vertex_records = _scan(
+        vertex_code, "vertex")
+    _, fragment_varyings, fragment_samplers, fragment_records = _scan(
         fragment_code, "fragment")
     if _FRAGMENT_COLOR.search(fragment_code) is None:
-        raise TranslationError(
-            "the fragment stage does not write gl_FragColor")
-    attributes = _link_attributes(vertex_attributes, attribute_locations)
+        raise TranslationError("the fragment stage does not write gl_FragColor")
+    attributes = _link_names([name for _type, name in vertex_attributes],
+                             attribute_locations, "attribute locations")
     varyings = _link_varyings(vertex_varyings, fragment_varyings)
-    samplers = _link_samplers(fragment_samplers, sampler_units)
+    samplers = _samplers(fragment_samplers, sampler_units or {})
     effective = {
-        "vertex": _rewrite(vertex_code, "vertex", attributes, varyings, samplers),
-        "fragment": _rewrite(fragment_code, "fragment", {}, varyings, samplers),
+        "vertex": _rewrite(vertex_code, "vertex", vertex_records, attributes,
+                           varyings, samplers),
+        "fragment": _rewrite(fragment_code, "fragment", fragment_records, {},
+                             varyings, samplers),
     }
+    # Compiler resolution follows source admission: an invalid program is
+    # refused without depending on an installed toolchain.
+    tools = _resolve_tools()
+
     output.mkdir(parents=True, exist_ok=True)
     report = {
+        "format_version": 1,
         "attributes": dict(sorted(attributes.items())),
-        "attribute_locations": sorted(attributes.values()),
         "varyings": dict(sorted(varyings.items())),
         "samplers": [{"name": name, "unit": unit, "index": unit}
                      for name, unit in sorted(samplers.items())],
@@ -336,11 +337,11 @@ def translate_program(vertex: bytes, fragment: bytes,
             "--msl-version", "20100"]
         # OpenGL clip space is [-w, w] in depth and Metal's is [0, w]. The
         # transformation belongs to the translated implementation once, not to
-        # the already qualified manually reconstructed Sprite program.
+        # the qualified manually reconstructed Sprite program.
         if stage == "vertex":
             cross.append("--fixup-clipspace")
-        # Preserve captured sampler units as Metal texture and sampler indices
-        # instead of compressing them into declaration order.
+        # Preserve captured sampler units as Metal indices instead of
+        # compressing them into declaration order.
         if samplers:
             cross.append("--msl-decoration-binding")
         cross += ["--rename-entry-point", "main", entry_point, spirv_stage,
@@ -354,7 +355,6 @@ def translate_program(vertex: bytes, fragment: bytes,
             "original_sha256": sha256_bytes(
                 vertex if stage == "vertex" else fragment),
             "effective_sha256": sha256_bytes(effective[stage].encode("utf-8")),
-            "glsl_sha256": sha256_file(source_path),
             "spirv_sha256": sha256_file(spirv_path),
             "msl_sha256": sha256_file(metal_path),
         }
@@ -367,34 +367,14 @@ def translate_program(vertex: bytes, fragment: bytes,
     return report
 
 
-def _resource(directory: Path, document: dict, identity: str) -> bytes:
-    for record in document["resources"]:
-        if record["id"] != identity:
-            continue
-        relative = Path(record["blob"])
-        if relative.is_absolute() or ".." in relative.parts:
-            raise TranslationError(f"resource {identity} has an unconfined path")
-        data = (directory / relative).read_bytes()
-        if (len(data) != record["bytes"] or
-                sha256_bytes(data) != record["sha256"]):
-            raise TranslationError(
-                f"resource {identity} does not match its declared identity")
-        return data
-    raise TranslationError(f"the workload has no resource {identity}")
-
-
-def _attribute_locations(document: dict) -> dict[str, int]:
-    locations = {}
-    for attribute in document["attributes"]:
-        name = attribute["name"]
-        if not name:
-            raise TranslationError("an attribute has no name to translate")
-        locations[name] = attribute["location"]
-    return locations
-
-
-def _sampler_units(document: dict) -> dict[str, int]:
-    return {sampler["name"]: sampler["unit"] for sampler in document["samplers"]}
+def _observed(records: list[dict], value: str) -> dict[str, int]:
+    observed = {}
+    for record in records:
+        name = record["name"]
+        if not name or name in observed:
+            raise TranslationError("an observed binding name is empty or duplicated")
+        observed[name] = record[value]
+    return observed
 
 
 def _prepare(arguments: argparse.Namespace) -> dict:
@@ -404,10 +384,11 @@ def _prepare(arguments: argparse.Namespace) -> dict:
         raise TranslationError("the output directory must differ from the input")
     document = json.loads((source / "workload.json").read_text())
     program = document["program"]
-    vertex = _resource(source, document, program["vertex"]["source"])
-    fragment = _resource(source, document, program["fragment"]["source"])
-    return translate_program(vertex, fragment, _attribute_locations(document),
-                             _sampler_units(document), destination)
+    vertex = workload_resource(document, source, program["vertex"]["source"])
+    fragment = workload_resource(document, source, program["fragment"]["source"])
+    return translate_program(
+        vertex, fragment, _observed(document["attributes"], "location"),
+        _observed(document["samplers"], "unit"), destination)
 
 
 def main(argv: list[str] | None = None) -> int:

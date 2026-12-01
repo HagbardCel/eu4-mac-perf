@@ -83,5 +83,6 @@ def translate(test, directory: Path) -> Path:
         [sys.executable, "-m", "tools.shader_translate", "--input",
          str(directory), "--out", str(destination)],
         cwd=REPO_ROOT, capture_output=True, text=True)
-    test.assertEqual(completed.returncode, 0, completed.stderr)
+    test.assertEqual(completed.returncode, 0,
+                     completed.stdout + completed.stderr)
     return destination / "program.json"

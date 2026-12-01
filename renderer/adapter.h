@@ -31,17 +31,13 @@ typedef struct {
     char device[256];
 } Eu4MetalIdentity;
 
-Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *out_dir,
-                           Eu4MetalIdentity *identity, char *reason,
-                           size_t reason_size);
-
-/* Replay with a derived program artifact (a translated executable
- * implementation of the workload's original GLSL program). The adapter parses
- * the artifact; the backend never does. */
-Eu4Status eu4_replay_metal_program(const Eu4Workload *workload,
-                                   const char *program_path, const char *out_dir,
-                                   Eu4MetalIdentity *identity, char *reason,
-                                   size_t reason_size);
+/* Replay on Metal. A non-NULL `program_path` names a derived program artifact
+ * (a translated executable implementation of the workload's original GLSL
+ * program) that the adapter verifies and parses; the backend never does.
+ * NULL selects the manually reconstructed implementation. */
+Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path,
+                           const char *out_dir, Eu4MetalIdentity *identity,
+                           char *reason, size_t reason_size);
 
 #ifdef __cplusplus
 }

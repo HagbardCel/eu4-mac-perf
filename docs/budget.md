@@ -131,39 +131,38 @@ directly comparable.
 
 ## Metal program preparation and bounded shader translation
 
-Measured on top of the approved B.1 revision `2a1b5b7d` (7 248 maintained
-lines):
+Measured against the current redevelopment base `2a1b5b7d` (7 248 maintained
+lines, which already includes the workload-contract and B.1 budget revisions):
 
 | Responsibility | Added | Removed | Net |
 | --- | --- | --- | --- |
-| Metal program description (`renderer/metal/program.h`, scientific) | 65 | 0 | +65 |
-| Metal backend generalization (`renderer/metal/backend.mm`, scientific) | 794 | 296 | +498 |
-| Bounded translation and CLI (`tools/shader_translate.py`, enabling) | 434 | 0 | +434 |
-| Derived-program transport (`renderer/adapter.h`, `renderer/adapter_metal.mm`, `validation/host.mm`, `tools/replay.py`, enabling) | 274 | 10 | +264 |
-| Qualification allowlist (`validation/qualify.py`) | 1 | 0 | +1 |
-| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/support.py`) | 546 | 2 | +544 |
-| **Total** | **2 114** | **308** | **+1 806** |
+| Metal program description and backend (scientific) | 797 | 280 | +517 |
+| Bounded translation and CLI (enabling) | 415 | 0 | +415 |
+| Derived-program transport (enabling) | 266 | 10 | +256 |
+| Shared workload I/O consolidation and GL linkage verification | 205 | 336 | -131 |
+| Tests | 494 | 4 | +490 |
+| **Total** | **2 177** | **630** | **+1 547** |
 
-Measured maintained source is 9 054 lines (from 7 248): +1 806, 24.9 %. The
-split is 699 enabling, 563 scientific production and 544 test lines.
+Measured maintained source is 9 032 lines (from 7 248): +1 547, 21.3 %. The
+split is 785 enabling, 517 scientific production and 490 test lines; the shared
+I/O consolidation removes 131 lines net.
 
-The base revision itself carries an operator-approved 7 250-line phase ceiling
-for PR #317. This revision exceeds that ceiling by 1 804 lines and therefore
-requires explicit operator approval before merge; it is not silently accepted.
-The change is over the 500-line total and 200-line enabling review thresholds.
+The result exceeds the 7 000-line pilot review threshold by 2 032 lines and the
+reviewed C.1 maximum by roughly 450. It therefore requires explicit operator
+approval; this revision does not silently accept the deviation.
 
-Deviations from the implementation plan's +890 preferred / +1 100 maximum
-estimate (measured against the plan's older 6 031-line estimate):
+Corrections relative to the reviewed revision:
 
-| Area | Plan | Actual | Cause |
-| --- | --- | --- | --- |
-| Metal backend and program description | 290 | 563 | One typed program description, captured-buffer grouping with an upload per distinct resource, program-selected constant/texture/sampler bindings, RGBA/lower-left seed conversion and one prepared-binding owner replace the Sprite-only admission and binding sequence. The removed 296 lines are the superseded fixed interface and binding code. |
-| Translator and CLI | 300 | 434 | The normalization grammar, sampler-unit linkage, clip-space conversion, tool identity/version capture, per-stage artifact retention and refusal diagnostics are all in the one module. |
-| Execution integration | 65 | 264 | The plan estimated only a minimal replay change. The derived artifact is a separate candidate file, so the adapter must parse it and carry typed program data; the estimate omitted that transport. |
-| Tests | 160 | 544 | Eight end-to-end differential controls and the translator failure table run the real compilers and both GPU backends. Each control is a distinct failure mechanism documented in `docs/status.md`, not a metadata assertion. |
-| Qualification | 75 | 1 | The interface work is deferred to the trusted-validation owner. Only the new candidate header is added to the materialized allowlist. |
+| Area | Effect |
+| --- | --- |
+| Single sampler and one prepared texture | removes the multi-sampler array, allocation and duplicate-index checks |
+| One vertex-buffer registry | removes `Eu4MetalOwnedBuffer`, its allocation, searches and cleanup |
+| Consolidated prepare/replay interfaces | one `metal_prepare` and one `eu4_replay_metal`, both accepting NULL |
+| Shared workload I/O | one numeric/name/hash/confinement implementation for the loader and artifact reader |
+| Translator | declarations parsed once, compiler resolution after admission, no duplicate report fields |
+| Tests | overlapping positive differentials replaced by one geometry/binding case, one asymmetric texture case, one seed matrix and one artifact-admission case |
 
 No scientific or regression coverage was removed to offset the increase. The
-four mandatory qualification cases were not rerun: this revision changes
-candidate rendering code and the materialized source closure, so the recorded
-`4ac42452` qualification no longer applies.
+four mandatory qualification cases were not rerun: the candidate source closure
+and trusted native adapter/host changed, and no translated acceptance case with
+an admitted synthetic reference exists yet.

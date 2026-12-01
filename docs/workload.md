@@ -280,7 +280,6 @@ the workload:
 ```json
 {
   "attributes": {"in_POSITION": 0},
-  "attribute_locations": [0],
   "varyings": {},
   "samplers": [{"name": "MapSampler", "unit": 3, "index": 3}],
   "constants": null,
@@ -295,15 +294,21 @@ the workload:
 ```
 
 `program.json` is both the executable description and the translation report.
-Each stage retains the original source, effective compiler input, GLSL, SPIR-V
-and MSL identities. `attribute_locations` are the Metal vertex attribute
-locations the program requires; `constants` is `null` or
-`{binding, consumed_bytes}`; `samplers` map a captured name and unit to the
-Metal texture and sampler index.
+Each stage retains the original source, effective compiler input, SPIR-V and MSL
+identities. `attributes` is the one captured name-to-location linkage; the
+adapter derives the required-location mask only after checking every entry
+against the workload. `constants` is `null` (a serialized translated constant
+block is refused), and `samplers` map a captured name and unit to the Metal
+texture and sampler index.
 
-The native adapter converts this artifact into typed program data and passes it
-to the Metal backend; the backend never reads the artifact, the workload
-directory or a compiler. Replay passes it explicitly with `--program`:
+The native adapter admits the artifact only if its format version is supported,
+both stages name the workload's exact original shader identities, every
+attribute name and location matches the captured linkage, each stage source
+stays confined inside the artifact directory and matches its recorded MSL
+digest, and at most one sampler is declared. Typed JSON errors are invalid
+input, never exceptions. The backend then receives typed program data and never
+reads the artifact, the workload directory or a compiler. Replay passes the
+artifact explicitly with `--program`:
 
 ```
 python3.14 -m tools.shader_translate --input <workload-input-dir> --out <fresh-artifact-dir>
