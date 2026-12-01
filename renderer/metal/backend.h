@@ -58,11 +58,11 @@ typedef struct {
      * EU4_METAL_NO_BINDING for it. */
     uint32_t constants_binding;
     uint32_t constants_consumed;
-    /* At most one sampled texture at a captured unit and matching Metal index. */
+    /* At most one sampled texture at a captured unit in the Metal sampler
+     * domain; the captured unit is the Metal texture and sampler index. */
     bool has_sampler;
     char sampler_name[EU4_NAME_CAP];
     uint32_t sampler_unit;
-    uint32_t sampler_index;
 } Eu4MetalProgram;
 
 typedef struct Eu4MetalResources Eu4MetalResources;

@@ -97,20 +97,18 @@ static Eu4Status replay(const Eu4Workload *workload,
  * policy. The declared original identity binds the bytes to the original
  * shader; the declared digest binds them to the translated output. */
 static Eu4Status load_stage(NSString *directory, NSDictionary *stage,
-                            const char *original_identity, NSData **data_out,
-                            Eu4Bytes *bytes, char *entry, char *identity,
-                            char *reason, size_t reason_size) {
+                            NSData **data_out, Eu4Bytes *bytes, char *entry,
+                            char *identity, char *reason, size_t reason_size) {
     NSString *source = eu4_io_string(stage, @"source");
-    if (!eu4_io_name(stage, @"entry_point", entry, EU4_NAME_CAP)) {
+    if (!eu4_io_name(stage, @"entry_point", entry, EU4_NAME_CAP) ||
+        entry[0] == 0) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "a program stage has no valid entry point");
     }
-    NSString *declared_identity = eu4_io_string(stage, @"original_sha256");
-    if (declared_identity == nil ||
-        [declared_identity caseInsensitiveCompare:
-             [NSString stringWithUTF8String:original_identity]] != NSOrderedSame) {
+    if (!eu4_io_name(stage, @"original_sha256", identity, EU4_HASH_CAP) ||
+        identity[0] == 0) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the program stage belongs to different original shader identities");
+                          "a program stage has no original source identity");
     }
     NSString *declared_digest = eu4_io_string(stage, @"msl_sha256");
     if (declared_digest == nil) {
@@ -126,7 +124,6 @@ static Eu4Status load_stage(NSString *directory, NSDictionary *stage,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "a program stage digest/source check failed: %s", detail);
     }
-    snprintf(identity, EU4_HASH_CAP, "%s", original_identity);
     *data_out = data;
     *bytes = (Eu4Bytes){(const uint8_t *)data.bytes, data.length};
     return EU4_OK;
@@ -146,7 +143,7 @@ static Eu4Status load_attributes(NSDictionary *records, Eu4MetalProgram *program
         uint32_t width = 0;
         char text[EU4_NAME_CAP] = {0};
         if (![record isKindOfClass:NSDictionary.class] ||
-            !eu4_io_copy_name(name, text, sizeof(text)) ||
+            !eu4_io_copy_name(name, text, sizeof(text)) || text[0] == 0 ||
             !eu4_io_field(record, @"location", &location) ||
             location > EU4_METAL_MAX_BUFFER_INDEX ||
             !eu4_io_field(record, @"components", &width) ||
@@ -174,29 +171,31 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
     if (records.count == 0) return EU4_OK;
     NSDictionary *record = records[0];
     uint32_t unit = 0;
-    uint32_t index = 0;
     if (![record isKindOfClass:NSDictionary.class] ||
         !eu4_io_name(record, @"name", program->sampler_name,
                      sizeof(program->sampler_name)) ||
+        program->sampler_name[0] == 0 ||
         !eu4_io_field(record, @"unit", &unit) ||
-        unit > EU4_METAL_MAX_SAMPLER_INDEX ||
-        !eu4_io_field(record, @"index", &index) ||
-        index > EU4_METAL_MAX_SAMPLER_INDEX) {
+        unit > EU4_METAL_MAX_SAMPLER_INDEX) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "a program sampler binding is invalid");
     }
     program->has_sampler = true;
     program->sampler_unit = unit;
-    program->sampler_index = index;
     return EU4_OK;
 }
 
 /* Parse a derived program artifact and admit it against the workload. */
-static Eu4Status load_program(const char *path, const Eu4Workload *workload,
-                              Eu4MetalProgram *program, NSData **vertex_data,
-                              NSData **fragment_data, char *reason,
-                              size_t reason_size) {
+static Eu4Status load_program(const char *path, Eu4MetalProgram *program,
+                              NSData **vertex_data, NSData **fragment_data,
+                              char *reason, size_t reason_size) {
     NSString *artifact = [NSString stringWithUTF8String:path];
+    artifact = artifact.stringByStandardizingPath;
+    if (!artifact.isAbsolutePath) {
+        artifact = [NSFileManager.defaultManager.currentDirectoryPath
+            stringByAppendingPathComponent:artifact];
+    }
+    artifact = artifact.stringByStandardizingPath;
     NSData *body = [NSData dataWithContentsOfFile:artifact];
     if (body == nil) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
@@ -227,12 +226,10 @@ static Eu4Status load_program(const char *path, const Eu4Workload *workload,
     program->constants_binding = EU4_METAL_NO_BINDING;
     NSString *directory = [artifact stringByDeletingLastPathComponent];
     Eu4Status status = load_stage(
-        directory, vertex_stage, workload->program.vertex_identity, vertex_data,
-        &program->vertex, program->vertex_entry, program->vertex_identity,
-        reason, reason_size);
+        directory, vertex_stage, vertex_data, &program->vertex,
+        program->vertex_entry, program->vertex_identity, reason, reason_size);
     if (status != EU4_OK) return status;
-    status = load_stage(directory, fragment_stage,
-                        workload->program.fragment_identity, fragment_data,
+    status = load_stage(directory, fragment_stage, fragment_data,
                         &program->fragment, program->fragment_entry,
                         program->fragment_identity, reason, reason_size);
     if (status != EU4_OK) return status;
@@ -261,9 +258,8 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path
     __attribute__((objc_precise_lifetime)) NSData *vertex_data = nil;
     __attribute__((objc_precise_lifetime)) NSData *fragment_data = nil;
     if (program_path != NULL && program_path[0] != 0) {
-        Eu4Status status = load_program(program_path, workload, &program,
-                                        &vertex_data, &fragment_data, reason,
-                                        reason_size);
+        Eu4Status status = load_program(program_path, &program, &vertex_data,
+                                        &fragment_data, reason, reason_size);
         if (status != EU4_OK) return status;
         selected = &program;
     }

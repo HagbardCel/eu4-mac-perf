@@ -285,7 +285,7 @@ the workload:
   "format_version": 1,
   "attributes": {"in_POSITION": {"location": 0, "components": 2}},
   "varyings": {},
-  "samplers": [{"name": "MapSampler", "unit": 3, "index": 3}],
+  "samplers": [{"name": "MapSampler", "unit": 3}],
   "constants": null,
   "fragment_output": {"name": "eu4_fragColor", "location": 0},
   "stages": {
@@ -306,8 +306,8 @@ and MSL identities; the validated original sources are also written as
 `original.vert` and `original.frag`. `attributes` is the authoritative named
 attribute record set (location and width); `constants` is `null` for the
 supported translated subset; `samplers` contains zero or one captured name/unit
-to Metal index mapping, and the captured unit must be in the Metal sampler
-domain 0–15. `format_version` must be `1`.
+binding; the captured unit is the Metal texture and sampler index and must be
+in the Metal sampler domain 0–15. `format_version` must be `1`.
 
 Admission verifies the format version, each stage's original identity against
 the validated workload, the generated MSL digest against the bytes read, the

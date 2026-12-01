@@ -107,6 +107,12 @@ class WorkloadContractTests(unittest.TestCase):
                 "invalid_input", "index"),
             "missing captured gl state": (lambda d: d["state"].pop("gl_state"),
                                           "unsupported", "captured gl render state"),
+            "explicitly empty optional attribute name": (
+                lambda d: d["attributes"][1].__setitem__("name", ""),
+                "unsupported", "glsl name"),
+            "omitted optional attribute name": (
+                lambda d: d["attributes"][1].pop("name", None),
+                "unsupported", "glsl name"),
             "valid integer attribute": (
                 lambda d: (d["attributes"][0].__setitem__("integer", True),
                            d["attributes"][0].__setitem__("gl_type", 5124)),

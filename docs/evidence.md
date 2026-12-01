@@ -328,7 +328,7 @@ stage, the original source SHA-256, the effective compiler-input SHA-256, the
 generated GLSL, SPIR-V and MSL SHA-256, the Metal entry point, one named
 attribute record per location (width included), the program-wide varying
 assignment, the collision-free fragment-output name, zero or one captured
-sampler name/unit to Metal index mapping (unit 0–15), and the resolved compiler
+sampler name/unit binding (unit as the Metal index, 0–15), and the resolved compiler
 paths, versions, digests and argument vectors, including the original-source
 validation invocations. It does not copy or amend the workload.
 

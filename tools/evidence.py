@@ -46,8 +46,12 @@ def workload_resource(document: dict, directory: Path, identity: str) -> bytes:
         relative = Path(record["blob"])
         if relative.is_absolute() or ".." in relative.parts:
             raise EvidenceError(f"resource {identity} has an unconfined path")
-        resolved = (directory / relative).resolve()
+        path = directory / relative
+        resolved = path.resolve()
         root = directory.resolve()
+        if path.is_symlink() or not resolved.is_file():
+            raise EvidenceError(
+                f"resource {identity} is not a regular non-symlink file")
         if resolved == root or root not in resolved.parents:
             raise EvidenceError(
                 f"resource {identity} resolves outside the workload directory")

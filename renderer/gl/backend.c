@@ -448,6 +448,16 @@ static Eu4Status prepare_program(const Eu4Workload *workload,
         GLenum type = 0;
         glGetActiveAttrib(resources->program, (GLuint)i, sizeof(name), &length,
                           &size, &type, name);
+        /* One array element per captured attribute; matrices consume several
+           locations and arrays represent composite linkage the submission
+           model does not establish. Admit float scalars/vectors only. */
+        if (size != 1 ||
+            (type != GL_FLOAT && type != 0x8B50u && type != 0x8B51u &&
+             type != 0x8B52u)) {
+            return unsupported(reason, reason_size,
+                               "active shader input %s uses an unsupported array "
+                               "or composite type", name);
+        }
         const Eu4Attribute *captured = NULL;
         for (size_t j = 0; j < workload->attribute_count; j++) {
             const Eu4Attribute *item = &workload->attributes[j];

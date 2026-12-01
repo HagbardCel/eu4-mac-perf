@@ -65,7 +65,7 @@ python3.14 -m tools.shader_translate \
 The artifact holds the effective GLSL, SPIR-V and MSL for each stage plus
 `program.json`, which records the original, effective compiler-input, SPIR-V and
 MSL identities, the entry points, captured attribute locations, the program-wide
-varying assignment, captured sampler name/unit to Metal index mappings, and the
+varying assignment, captured sampler name/unit bindings, and the
 resolved compiler identities and arguments. It does not copy or amend the
 workload: captured original state and a candidate executable stay distinct.
 Replay the original workload on OpenGL and the same workload with the translated

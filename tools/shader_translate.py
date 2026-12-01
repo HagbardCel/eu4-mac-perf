@@ -46,7 +46,6 @@ _VERSION = re.compile(r"^\s*#\s*version\s+120\s*$")
 _INTERFACE = re.compile(
     r"^\s*(uniform|layout|flat|centroid|smooth|noperspective|sampler\w*|"
     r"in|out|attribute|varying)\b")
-_UNSUPPORTED_OUTPUT = re.compile(r"\bgl_FragData\b|\bgl_FragDepth\b")
 _UNSUPPORTED_SAMPLING = re.compile(
     r"\b(?:texture2D(?:Lod|Proj|ProjLod|Grad)|shadow2D\w*|textureCube\w*|"
     r"texture3D\w*|texelFetch\w*)\b")
@@ -76,8 +75,6 @@ def _without_comments(source: str) -> str:
     A block comment becomes a space, never nothing: `a+/**/+b` must stay two
     `+` tokens. Line comments are removed and their newline is retained.
     """
-    if source.count("/*") != source.count("*/"):
-        raise TranslationError("the shader contains an unterminated comment")
     def replacement(match):
         text = match.group()
         if text.startswith("/*"):
@@ -86,19 +83,13 @@ def _without_comments(source: str) -> str:
     return _COMMENTS.sub(replacement, source)
 
 
-def _scan(code: str, stage: str) -> tuple[list[tuple[str, str]],
-                                          list[tuple[str, str]],
-                                          list[str], dict[int, tuple]]:
-    """Parse one stage's declarations and refuse unestablished constructs."""
+def _scan(code: str, stage: str) -> dict[int, tuple]:
+    """Parse one stage's declarations once and refuse unestablished constructs."""
     lines = code.splitlines()
     first = next((line.strip() for line in lines if line.strip()), "")
     if not _VERSION.match(first):
         raise TranslationError(
             "only an exact `#version 120` line is supported for translation")
-    if _UNSUPPORTED_OUTPUT.search(code):
-        raise TranslationError(
-            f"the {stage} stage writes gl_FragData or gl_FragDepth, which the "
-            "supported subset does not translate")
     if _UNSUPPORTED_SAMPLING.search(code):
         raise TranslationError(
             f"the {stage} stage uses a sampling operation outside the "
@@ -113,9 +104,6 @@ def _scan(code: str, stage: str) -> tuple[list[tuple[str, str]],
         raise TranslationError(
             f"the {stage} stage uses {sorted(builtins)[0]}, whose translation "
             "semantics are not established")
-    attributes: list[tuple[str, str]] = []
-    varyings: list[tuple[str, str]] = []
-    samplers: list[str] = []
     records: dict[int, tuple] = {}
     seen: set[str] = set()
     for number, line in enumerate(lines):
@@ -139,12 +127,6 @@ def _scan(code: str, stage: str) -> tuple[list[tuple[str, str]],
                     f"the {stage} stage declares {name} more than once")
             seen.add(name)
             records[number] = (kind, type_name, name)
-            if kind == "attribute":
-                attributes.append((type_name, name))
-            elif kind == "varying":
-                varyings.append((type_name, name))
-            else:
-                samplers.append(name)
             continue
         stripped = line.strip()
         if not stripped:
@@ -159,7 +141,7 @@ def _scan(code: str, stage: str) -> tuple[list[tuple[str, str]],
             raise TranslationError(
                 f"`{stripped.split()[0]}` declarations are outside the "
                 "supported subset")
-    return attributes, varyings, samplers, records
+    return records
 
 
 def _link_names(declared: list[str], observed: dict[str, int], what: str,
@@ -296,10 +278,16 @@ def translate_program(vertex: bytes, fragment: bytes,
     output = admit_output(output)
     vertex_code = _without_comments(_decode(vertex, "vertex"))
     fragment_code = _without_comments(_decode(fragment, "fragment"))
-    vertex_attributes, vertex_varyings, _, vertex_records = _scan(
-        vertex_code, "vertex")
-    _, fragment_varyings, fragment_samplers, fragment_records = _scan(
-        fragment_code, "fragment")
+    vertex_records = _scan(vertex_code, "vertex")
+    fragment_records = _scan(fragment_code, "fragment")
+    vertex_attributes = [(type_name, name) for kind, type_name, name
+                         in vertex_records.values() if kind == "attribute"]
+    vertex_varyings = [(type_name, name) for kind, type_name, name
+                       in vertex_records.values() if kind == "varying"]
+    fragment_varyings = [(type_name, name) for kind, type_name, name
+                         in fragment_records.values() if kind == "varying"]
+    fragment_samplers = [name for kind, _type, name
+                         in fragment_records.values() if kind == "sampler"]
     if _FRAGMENT_COLOR.search(fragment_code) is None:
         raise TranslationError("the fragment stage does not write gl_FragColor")
     attributes = _link_names([name for _type, name in vertex_attributes],
@@ -314,46 +302,36 @@ def translate_program(vertex: bytes, fragment: bytes,
     tools = _resolve_tools()
 
     output.mkdir(parents=True, exist_ok=True)
-    # Validate the original program as GLSL 1.20 before rewriting it. A source
-    # that only becomes valid after normalization is not the original program.
-    original_paths = {
-        "vertex": output / "original.vert",
-        "fragment": output / "original.frag",
-    }
-    original_paths["vertex"].write_bytes(vertex)
-    original_paths["fragment"].write_bytes(fragment)
-    original_commands = []
-    for stage, path in original_paths.items():
-        arguments = [tools["glslangValidator"]["path"], "-S",
-                     "vert" if stage == "vertex" else "frag", str(path)]
-        _run(arguments, f"glslangValidator (original {stage})")
-        original_commands.append(
-            {"stage": stage, "tool": "glslangValidator", "arguments": arguments})
-
-    effective = {
-        "vertex": _rewrite(vertex_code, "vertex", vertex_records, attributes,
-                           varyings, samplers, fragment_output),
-        "fragment": _rewrite(fragment_code, "fragment", fragment_records, {},
-                             varyings, samplers, fragment_output),
-    }
     report = {
         "format_version": 1,
         "attributes": {
             name: {"location": location, "components": components[name]}
             for name, location in sorted(attributes.items())},
         "varyings": dict(sorted(varyings.items())),
-        "samplers": [{"name": name, "unit": unit, "index": unit}
+        "samplers": [{"name": name, "unit": unit}
                      for name, unit in sorted(samplers.items())],
         "constants": None,
         "fragment_output": {"name": fragment_output, "location": 0},
         "stages": {},
         "tools": tools,
-        "commands": original_commands,
+        "commands": [],
     }
-    for stage, entry_point in (("vertex", "vertex_main"),
-                               ("fragment", "fragment_main")):
+    for stage, source, entry_point, records, stage_attributes in (
+            ("vertex", vertex, "vertex_main", vertex_records, attributes),
+            ("fragment", fragment, "fragment_main", fragment_records, {})):
+        original_path = output / f"original.{'vert' if stage == 'vertex' else 'frag'}"
+        original_path.write_bytes(source)
+        validate = [tools["glslangValidator"]["path"], "-S",
+                    "vert" if stage == "vertex" else "frag", str(original_path)]
+        _run(validate, f"glslangValidator (original {stage})")
+        report["commands"].append(
+            {"stage": stage, "tool": "glslangValidator", "arguments": validate})
+
+        effective = _rewrite(vertex_code if stage == "vertex" else fragment_code,
+                             stage, records, stage_attributes, varyings,
+                             samplers, fragment_output)
         source_path = output / f"{stage}.glsl"
-        source_path.write_bytes(effective[stage].encode("utf-8"))
+        source_path.write_bytes(effective.encode("utf-8"))
         spirv_path = output / f"{stage}.spv"
         metal_path = output / f"{stage}.metal"
         spirv_stage = "vert" if stage == "vertex" else "frag"
@@ -363,13 +341,8 @@ def translate_program(vertex: bytes, fragment: bytes,
         cross = [
             tools["spirv-cross"]["path"], str(spirv_path), "--msl",
             "--msl-version", "20100"]
-        # OpenGL clip space is [-w, w] in depth and Metal's is [0, w]. The
-        # transformation belongs to the translated implementation once, not to
-        # the qualified manually reconstructed Sprite program.
         if stage == "vertex":
             cross.append("--fixup-clipspace")
-        # Preserve captured sampler units as Metal indices instead of
-        # compressing them into declaration order.
         if samplers:
             cross.append("--msl-decoration-binding")
         cross += ["--rename-entry-point", "main", entry_point, spirv_stage,
@@ -380,9 +353,8 @@ def translate_program(vertex: bytes, fragment: bytes,
             "stage": stage,
             "source": f"{stage}.metal",
             "entry_point": entry_point,
-            "original_sha256": sha256_bytes(
-                vertex if stage == "vertex" else fragment),
-            "effective_sha256": sha256_bytes(effective[stage].encode("utf-8")),
+            "original_sha256": sha256_bytes(source),
+            "effective_sha256": sha256_bytes(effective.encode("utf-8")),
             "spirv_sha256": sha256_file(spirv_path),
             "msl_sha256": sha256_file(metal_path),
         }

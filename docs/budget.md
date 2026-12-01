@@ -132,43 +132,41 @@ directly comparable.
 ## Metal program preparation and bounded shader translation
 
 Measured on top of the approved B.1 revision `2a1b5b7d` (7 248 maintained
-lines), after the second remediation pass:
+lines), after the third remediation pass:
 
 | Responsibility | Net |
 | --- | ---: |
-| Metal program interface, backend and executable admission (scientific) | +566 |
+| Metal interface, backend and executable admission (scientific) | +557 |
 | Faithful OpenGL active-attribute admission (scientific) | +31 |
-| Bounded translation (enabling) | +443 |
-| Shared input boundary and derived-program transport (enabling) | +329 |
-| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/support.py`) | +572 |
-| **Total measured** | **+1 941** |
+| Bounded translation (enabling) | +415 |
+| Shared input boundary and derived-program transport (enabling) | +340 |
+| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/test_workload.py`, `tests/support.py`) | +577 |
+| **Total measured** | **+1 920** |
 
-Measured maintained source is 9 189 lines (from 7 248): +1 941, 26.8 %. The
-split is 772 enabling, 597 scientific production and 572 test lines.
+Measured maintained source is 9 168 lines (from 7 248): +1 920, 26.5 %. The
+split is 755 enabling, 588 scientific production and 577 test lines.
 
 The review proposed a +1 450 preferred increase and a +1 600 ceiling. This
-revision exceeds the ceiling by 341 lines and the B.1 7 250-line phase ceiling
-by 1 939, so operator approval is required. The excess is reported, not
-silently accepted.
+revision exceeds the ceiling by 320 lines and the B.1 7 250-line phase ceiling
+by 1 918, so operator approval is required. The excess is reported.
 
-This pass applied the review's concrete consolidation targets: the program
-representation now carries one attribute record per location instead of a mask
-plus parallel arrays; the artifact uses that one record set instead of two
-dictionaries; single-resource lookups were removed; the file-admission and name
-policies have one implementation in `renderer/workload_io.h`; derivative and
-sampler-domain admission were added; the reflection logic distinguishes
-explicit arguments from implicit vertex fetch; and the test suite was
-consolidated (the geometry control now uses two genuinely discriminating
-attribute streams and an exact texture image). Those reductions were offset by
-the required executable-interface type/extent checks, original-source command
-provenance and the additional admission controls.
+This pass applied the review's local consolidation targets: the static Sprite
+descriptor is one frozen value, the adapter no longer duplicates original
+identity comparison, the sampler index field and artifact index were removed,
+the shared name decoder no longer rejects optional empty names, file admission
+requires a regular file, the translator derives declarations from one record
+map and validates/compiles in one per-stage loop, the unused reflection argument
+and duplicated constant predicate were removed, and tests were reorganized
+around exact expected images and reused workloads. Those reductions were
+offset by the required controls that were missing or had to be restored:
+translated-program culling refusal, active-but-uncaptured GL attribute refusal,
+empty-name consistency controls, and the additional artifact-admission
+mutations.
 
-The review's test-code target was approximately +300–350 incremental lines;
-the actual test growth is +572. Further reduction would mean deleting distinct
-required controls (cross-program identity, explicit-argument reflection,
-texture-type reflection, sampler-domain and derivative admission, interleaved
-layout equivalence, exact seed and texture images). The implementation keeps
-them and reports the resulting overrun instead.
+The net change from the preceding revision is −21 lines. Further reduction would
+require deleting distinct required controls rather than duplicating them. The
+review's projected +1 650–1 780 outcome was not reached; the measured result is
+reported for operator decision rather than compressed artificially.
 
 No scientific or regression coverage was removed to meet the target. The four
 mandatory qualification cases were not rerun: this revision changes candidate

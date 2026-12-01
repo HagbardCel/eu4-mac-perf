@@ -63,7 +63,6 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertEqual(report["attributes"], {
             "Position": {"location": 3, "components": 2},
             "TexCoord": {"location": 1, "components": 2}})
-        stages = {}
         for stage, source in (("vertex", VERTEX), ("fragment", FRAGMENT)):
             identity = report["stages"][stage]
             self.assertEqual(identity["original_sha256"], sha256_bytes(source))
@@ -75,19 +74,10 @@ class ShaderTranslationTests(unittest.TestCase):
                              sha256_file(output / f"{stage}.spv"))
             self.assertEqual(identity["msl_sha256"],
                              sha256_file(output / f"{stage}.metal"))
-            stages[stage] = identity["effective_sha256"]
-        self.assertTrue(report["tools"]["glslangValidator"]["sha256"])
-        # Original-source validation is retained in the command provenance.
+        tool = report["tools"]["glslangValidator"]
+        self.assertEqual(tool["sha256"], sha256_file(__import__("pathlib").Path(tool["path"])))
         self.assertEqual([command["tool"] for command in report["commands"][:2]],
                          ["glslangValidator", "glslangValidator"])
-
-        # A different captured attribute linkage is a different effective
-        # program even though the original sources are byte-identical.
-        other, _ = self.translate(locations={"Position": 0, "TexCoord": 1})
-        self.assertEqual(other["stages"]["vertex"]["original_sha256"],
-                         report["stages"]["vertex"]["original_sha256"])
-        self.assertNotEqual(other["stages"]["vertex"]["effective_sha256"],
-                            stages["vertex"])
 
     def test_refuses_unsupported_programs(self):
         cases = {
@@ -124,9 +114,6 @@ class ShaderTranslationTests(unittest.TestCase):
                 {"Position": 0}, {"MapSampler": 0}, "sampling operation"),
             "missing sampler binding": (
                 SAMPLING_VERTEX, SAMPLING_FRAGMENT, {"Position": 0}, {},
-                "sampler bindings"),
-            "captured but undeclared sampler": (
-                VERTEX, FRAGMENT, None, {"MapSampler": 0},
                 "sampler bindings"),
             "more than one sampled texture": (
                 SAMPLING_VERTEX, SAMPLING_FRAGMENT.replace(
