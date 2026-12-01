@@ -210,6 +210,8 @@ NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase
         @"submitted": @(submitted),
         @"gl_error": @0,
         @"framebuffer_status": @(witness->framebuffer_status),
+        @"draw_framebuffer": @(witness->draw_framebuffer),
+        @"read_framebuffer": @(witness->read_framebuffer),
         @"draw_buffer": @(witness->draw_buffer),
         @"read_buffer": @(witness->read_buffer),
         @"viewport": numbers(state->viewport, 4),
@@ -274,6 +276,5 @@ NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase
             @"instance_count": @(workload->draw.instance_count),
         },
     } mutableCopy];
-    if (state->scissor) record[@"scissor"] = numbers(state->scissor_box, 4);
     return record;
 }

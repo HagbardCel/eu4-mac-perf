@@ -84,6 +84,10 @@ static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 static _Atomic int g_claimed;
 static _Thread_local int g_recursing;
 
+static NSString *text(const char *value) {
+    return [NSString stringWithUTF8String:value != NULL ? value : ""];
+}
+
 static int is_sha256(const char *text) {
     if (text == NULL || strlen(text) != 64) return 0;
     for (size_t i = 0; i < 64; i++) {
@@ -169,7 +173,7 @@ static uint64_t json_integer(NSDictionary *dictionary, NSString *key, int *prese
 static void initialise(void) {
     const char *request_path = getenv("EU4_GL_CAPTURE_REQUEST");
     if (request_path == NULL || request_path[0] == 0) return;
-    NSData *request = [NSData dataWithContentsOfFile:@(request_path)];
+    NSData *request = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:request_path]];
     if (request == nil) {
         fprintf(stderr, "eu4 gl capture: cannot read the prepared request\n");
         return;
@@ -292,10 +296,10 @@ static int select_draw(GLenum mode, GLint first, GLsizei count, void *caller) {
 static NSDictionary *process_record(const Identity *identity) {
     NSMutableDictionary *process = [@{
         @"architecture": @(EU4_PROCESS_ARCHITECTURE),
-        @"executable": @(identity->executable),
-        @"sha256": @(identity->executable_sha256),
-        @"library": @(identity->library),
-        @"library_sha256": @(identity->library_sha256),
+        @"executable": text(identity->executable),
+        @"sha256": text(identity->executable_sha256),
+        @"library": text(identity->library),
+        @"library_sha256": text(identity->library_sha256),
         @"image_base": [NSString stringWithFormat:@"0x%llx",
                         (unsigned long long)identity->image_base],
         @"main_image_matched": @(identity->image_matched),
@@ -395,7 +399,7 @@ static BOOL write_blob(int directory, int blobs, NSString *relative,
     char digest[65];
     hash_bytes(bytes, size, digest);
     [artifacts addObject:@{
-        @"path": relative, @"bytes": @(size), @"sha256": @(digest)}];
+        @"path": relative, @"bytes": @(size), @"sha256": text(digest)}];
     return YES;
 }
 
@@ -411,9 +415,9 @@ static BOOL write_payloads(int directory, const Eu4GlObservation *observation,
     ok = ok && write_blob(directory, blobs, @"observed-0-post.bgra",
                           observation->image[1], observation->image_bytes[1],
                           artifacts);
-    NSString *context = [NSString stringWithFormat:@"%@\n%@\n%@\n%d\n",
-                         @(observation->vendor), @(observation->renderer),
-                         @(observation->version),
+    NSString *context = [NSString stringWithFormat:@"%s\n%s\n%s\n%d\n",
+                         observation->vendor, observation->renderer,
+                         observation->version,
                          (int)observation->context_profile];
     NSData *context_data = [context dataUsingEncoding:NSUTF8StringEncoding];
     ok = ok && write_blob(directory, blobs, @"observed-context.txt",
@@ -484,7 +488,7 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
         NSString *failure = nil;
         NSString *failure_status = @"failed";
         NSMutableDictionary *report = [@{
-            @"request_sha256": @(g_config.request_sha256),
+            @"request_sha256": text(g_config.request_sha256),
             @"draw": @{@"mode": @(mode), @"first": @(first), @"count": @(count)},
             @"submission_count": @0,
             @"continuity": @{@"established": @NO, @"reason": @""},
@@ -522,7 +526,7 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
             Eu4Status status = eu4_gl_observe_before(&observation, &draw, reason,
                                                      sizeof(reason));
             if (status != EU4_OK) {
-                failure = @(reason);
+                failure = text(reason);
                 failure_status = status == EU4_UNSUPPORTED ? @"unsupported"
                                                             : @"failed";
             }
@@ -546,7 +550,7 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
                 Eu4Status status = eu4_workload_validate(&observation.state[0],
                                                          reason, sizeof(reason));
                 if (status != EU4_OK) {
-                    failure = @(reason);
+                    failure = text(reason);
                     failure_status = status == EU4_UNSUPPORTED ? @"unsupported"
                                                                 : @"failed";
                 }
@@ -562,7 +566,7 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
             Eu4Status status = eu4_gl_observe_continuity(&observation, reason,
                                                          sizeof(reason));
             if (status != EU4_OK) {
-                failure = @(reason);
+                failure = text(reason);
                 failure_status = status == EU4_UNSUPPORTED ? @"unsupported"
                                                             : @"failed";
             } else {
@@ -598,6 +602,10 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
                     attachments_record(&observation.continuity[1]),
                 @"framebuffer_status":
                     @(observation.continuity[1].framebuffer_status),
+                @"draw_framebuffer":
+                    @(observation.continuity[1].draw_framebuffer),
+                @"read_framebuffer":
+                    @(observation.continuity[1].read_framebuffer),
                 @"draw_buffer": @(observation.continuity[1].draw_buffer),
                 @"read_buffer": @(observation.continuity[1].read_buffer),
             };

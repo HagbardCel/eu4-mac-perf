@@ -17,6 +17,7 @@ import unittest
 from unittest import mock
 
 from tests import support
+from tools import capture
 from tools.evidence import EvidenceError, admit_output, root
 from tools.replay import replay
 from validation import qualify
@@ -238,6 +239,14 @@ class QualificationTests(unittest.TestCase):
             self.assertIn("protected evidence", str(refused.exception))
             with self.assertRaises(EvidenceError) as refused:
                 replay("gl", support.FIXTURES / "tiny-gl", evidence / "import/out")
+            self.assertIn("protected evidence", str(refused.exception))
+            executable = support.scratch(self) / "executable"
+            executable.write_bytes(b"executable")
+            library = support.scratch(self) / "library"
+            library.write_bytes(b"library")
+            with self.assertRaises(EvidenceError) as refused:
+                capture.prepare(evidence / "original/out", executable=executable,
+                                library=library)
             self.assertIn("protected evidence", str(refused.exception))
         sentinel = support.scratch(self, prefix="occupied-")
         (sentinel / "sentinel.txt").write_text("keep\n")

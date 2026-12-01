@@ -17,7 +17,6 @@
 #include <string.h>
 
 #include "capture/gl_observation.h"
-#include "draw_semantics.h"
 
 #ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
 #define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
@@ -545,11 +544,12 @@ static uint32_t uniform_shape(GLenum type, Eu4UniformScalar *scalar,
 }
 
 /* Effective sampling state and level-0 content for one texture unit. The
+ * texture must stay selected on the unit until its content is read; the
  * readback uses tight packing and no pixel-pack buffer, and restores both. */
 static Eu4Status sampler_state(Eu4GlObservation *observation, uint32_t unit,
-                               uint32_t attachment, Eu4SamplerState *sampler,
-                               Eu4Texture *texture, Eu4TextureLevel *level,
-                               char *reason, size_t reason_size) {
+                               Eu4SamplerState *sampler, Eu4Texture *texture,
+                               Eu4TextureLevel *level, char *reason,
+                               size_t reason_size) {
     GLint previous_active = 0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &previous_active);
     glActiveTexture(GL_TEXTURE0 + (GLenum)unit);
@@ -575,38 +575,27 @@ static Eu4Status sampler_state(Eu4GlObservation *observation, uint32_t unit,
         glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
                             &anisotropy);
     }
-    glActiveTexture((GLenum)previous_active);
+    Eu4Status status = EU4_OK;
     if (format != GL_RGBA8 || width <= 0 || height <= 0 ||
         width > EU4_GL_MAX_EXTENT || height > EU4_GL_MAX_EXTENT) {
-        return unsupported(reason, reason_size, "unsupported_texture_format %u",
-                           unit);
+        status = unsupported(reason, reason_size, "unsupported_texture_format %u",
+                             unit);
+        goto restore;
     }
     bool mipmapped = values[0] == GL_NEAREST_MIPMAP_NEAREST ||
                      values[0] == GL_LINEAR_MIPMAP_NEAREST ||
                      values[0] == GL_NEAREST_MIPMAP_LINEAR ||
                      values[0] == GL_LINEAR_MIPMAP_LINEAR;
     if (base_level != 0 || (mipmapped && max_level > 0)) {
-        return unsupported(reason, reason_size, "unsupported_texture_levels %u",
-                           unit);
+        status = unsupported(reason, reason_size, "unsupported_texture_levels %u",
+                             unit);
+        goto restore;
     }
-    *sampler = (Eu4SamplerState){
-        .min_filter = (uint32_t)values[0],
-        .mag_filter = (uint32_t)values[1],
-        .wrap_s = (uint32_t)values[2],
-        .wrap_t = (uint32_t)values[3],
-        .wrap_r = (uint32_t)values[4],
-        .min_lod = values[5],
-        .max_lod = values[6],
-        .lod_bias = values[7],
-        .compare_mode = (uint32_t)values[8],
-        .compare_func = (uint32_t)values[9],
-        .anisotropy = anisotropy,
-        .gl_sampler_captured = true,
-    };
     size_t bytes = (size_t)width * (size_t)height * 4u;
     uint8_t *pixels = take(observation, bytes);
     if (pixels == NULL) {
-        return execution(reason, reason_size, "out_of_memory");
+        status = execution(reason, reason_size, "out_of_memory");
+        goto restore;
     }
     GLint pack[5] = {0};
     const GLenum keys[5] = {
@@ -623,8 +612,23 @@ static Eu4Status sampler_state(Eu4GlObservation *observation, uint32_t unit,
     for (size_t i = 0; i < 5; i++) glPixelStorei(keys[i], pack[i]);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack_buffer);
     if (readback != GL_NO_ERROR) {
-        return execution(reason, reason_size, "texture_readback_failed");
+        status = execution(reason, reason_size, "texture_readback_failed");
+        goto restore;
     }
+    *sampler = (Eu4SamplerState){
+        .min_filter = (uint32_t)values[0],
+        .mag_filter = (uint32_t)values[1],
+        .wrap_s = (uint32_t)values[2],
+        .wrap_t = (uint32_t)values[3],
+        .wrap_r = (uint32_t)values[4],
+        .min_lod = values[5],
+        .max_lod = values[6],
+        .lod_bias = values[7],
+        .compare_mode = (uint32_t)values[8],
+        .compare_func = (uint32_t)values[9],
+        .anisotropy = anisotropy,
+        .gl_sampler_captured = true,
+    };
     texture->target = GL_TEXTURE_2D;
     texture->base_level = base_level;
     texture->max_level = max_level;
@@ -638,7 +642,9 @@ static Eu4Status sampler_state(Eu4GlObservation *observation, uint32_t unit,
         .row_stride = (uint32_t)width * 4u,
         .data = (Eu4Bytes){pixels, bytes},
     };
-    return EU4_OK;
+restore:
+    glActiveTexture((GLenum)previous_active);
+    return status;
 }
 
 static Eu4Status collect_uniforms(Eu4GlObservation *observation,
@@ -720,8 +726,8 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                 }
                 Eu4SamplerState sampler = {0};
                 Eu4Status status = sampler_state(observation, (uint32_t)unit,
-                                                 attachment, &sampler, texture,
-                                                 level, reason, reason_size);
+                                                 &sampler, texture, level,
+                                                 reason, reason_size);
                 if (status != EU4_OK) return status;
                 texture->levels = level;
                 texture->level_count = 1;
