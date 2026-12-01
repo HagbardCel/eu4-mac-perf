@@ -18,7 +18,8 @@ import sys
 import tempfile
 
 from tools.compare import canonical_pixels, compare_pixels
-from tools.evidence import EvidenceError, admit_output, root, sha256_bytes, sha256_file
+from tools.evidence import (EvidenceError, admit_output, root,
+                            sha256_bytes, sha256_file, workload_resource)
 from validation import function_compare
 from validation import worker
 
@@ -30,7 +31,6 @@ ALLOWLIST = (
     "renderer/gl/backend.h",
     "renderer/metal/backend.mm",
     "renderer/metal/backend.h",
-    "renderer/metal/program.h",
     "renderer/metal/shaders.metal",
     "renderer/draw_semantics.h",
 )
@@ -312,10 +312,10 @@ def resource_sha256(workload: dict, identity: str) -> str:
 
 
 def blob_bytes(workload: dict, identity: str) -> bytes:
-    for resource in workload["resources"]:
-        if resource["id"] == identity:
-            return (input_dir(workload["name"]) / resource["blob"]).read_bytes()
-    raise QualificationProblem("invalid_provenance", f"unknown resource {identity}")
+    try:
+        return workload_resource(workload, input_dir(workload["name"]), identity)
+    except EvidenceError as refused:
+        raise QualificationProblem("invalid_provenance", str(refused)) from refused
 
 
 def reference_bytes(name: str, entry: dict) -> bytes:

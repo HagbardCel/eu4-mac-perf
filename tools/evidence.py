@@ -33,6 +33,32 @@ def sha256_file(path: Path) -> str:
     return sha256_bytes(Path(path).read_bytes())
 
 
+def workload_resource(document: dict, directory: Path, identity: str) -> bytes:
+    """Read one declared workload resource, verifying confinement and identity.
+
+    The one Python implementation of this policy, shared by development tools.
+    The native loader keeps its own implementation because directly constructed
+    native workloads cannot depend on Python.
+    """
+    for record in document["resources"]:
+        if record["id"] != identity:
+            continue
+        relative = Path(record["blob"])
+        if relative.is_absolute() or ".." in relative.parts:
+            raise EvidenceError(f"resource {identity} has an unconfined path")
+        resolved = (directory / relative).resolve()
+        root = directory.resolve()
+        if resolved == root or root not in resolved.parents:
+            raise EvidenceError(
+                f"resource {identity} resolves outside the workload directory")
+        data = resolved.read_bytes()
+        if len(data) != record["bytes"] or sha256_bytes(data) != record["sha256"]:
+            raise EvidenceError(
+                f"resource {identity} does not match its declared identity")
+        return data
+    raise EvidenceError(f"the workload has no resource {identity}")
+
+
 def admit_output(path: Path | str) -> Path:
     """Validate a fresh output destination and return its absolute path.
 

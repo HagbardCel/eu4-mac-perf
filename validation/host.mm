@@ -124,12 +124,10 @@ int main(int argc, char **argv) {
                                 @"version": @(identity.version)}};
 #else
         Eu4MetalIdentity identity = {};
-        status = program != nil
-                     ? eu4_replay_metal_program(&workload, program.UTF8String,
-                                                output.UTF8String, &identity,
-                                                reason, sizeof(reason))
-                     : eu4_replay_metal(&workload, output.UTF8String, &identity,
-                                        reason, sizeof(reason));
+        status = eu4_replay_metal(&workload,
+                                  program != nil ? program.UTF8String : NULL,
+                                  output.UTF8String, &identity, reason,
+                                  sizeof(reason));
         detail = @{@"gpu": @{@"completed": @(status == EU4_OK),
                              @"device": @(identity.device)}};
 #endif

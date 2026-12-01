@@ -3,7 +3,7 @@
 ## Maintained redevelopment backend
 
 The maintained backend executes one typed draw from `Eu4Workload` with a typed
-executable description from `renderer/metal/program.h`. Two producers resolve
+executable description from `renderer/metal/backend.h`. Two producers resolve
 into that one description: the manually reconstructed Sprite program, admitted
 by the verified original GLSL identities, and a translated implementation
 supplied by the native adapter from a derived artifact. One shared Metal
@@ -13,12 +13,20 @@ draw encoder serve both; there is no second renderer path.
 Established semantics:
 
 - **Source identity.** The Sprite program is selected by the SHA-256 of its
-  original vertex and fragment GLSL, never by case name, extent or caller.
-- **Bindings.** The program description carries its required vertex attribute
-  locations, its constant buffer index and consumed prefix, and its sampled
-  texture/sampler indices. Captured textures resolve by sampler name and
+  original vertex and fragment GLSL, never by case name, extent or caller. A
+  derived artifact records the same original identities, and the adapter
+  refuses it unless they equal the validated workload's identities; it also
+  verifies the generated MSL digest before execution.
+- **Bindings.** The typed description carries the named attribute locations and
+  widths, an optional constant binding and consumed prefix, and an optional
+  single sampled texture. Captured textures resolve by sampler name and
   captured texture unit; units are never inferred from declaration order, so
-  non-contiguous units are preserved.
+  non-contiguous units are preserved. Workload and program linkage are compared
+  by name, location and width, not by a location set alone.
+- **Executable interface.** After pipeline construction, Metal reflection
+  verifies every active vertex buffer, fragment buffer, texture and sampler
+  binding against the prepared resources; a compiled function that reads an
+  unprepared binding is refused.
 - **Vertex data.** Enabled attributes are grouped by captured buffer identity and
   effective stride; each distinct captured buffer is uploaded once and assigned
   a Metal vertex-buffer index that avoids the program's constant binding.
@@ -33,24 +41,28 @@ Established semantics:
 - **Linkage.** Captured attribute locations and one program-wide varying
   assignment are applied to both stages before compilation.
 - **Fail-closed.** State the pipeline does not implement (depth, stencil, alpha
-  test, logic ops, sRGB, polygon offset, non-fill polygon modes) is refused.
-  The pinned Sprite cull exception remains scoped to its recorded diagnostic
-  assumption. A program or workload binding that does not match is refused
-  rather than ignored.
+  test, logic ops, sRGB, polygon offset, dithering, non-default depth range,
+  non-fill polygon modes) is refused. The pinned Sprite cull exception is
+  permitted only through the manually reconstructed program; translated
+  programs never inherit it. A program or workload binding that does not match
+  is refused rather than ignored.
 
 Development controls (not independent qualification) compare the reconstructed
 OpenGL execution with the Metal execution of the same workload: the generic
-`tiny-gl` fixture, a changed fragment source, an asymmetric triangle with a
-varying, an OpenGL-visible `z = -0.5` vertex, two distinct vertex-buffer views,
-all four seed layout/origin combinations, and one symmetric sampled texture.
-The authenticated Sprite result remains at its recorded qualified revision; see
-[docs/status.md](../../status.md).
+`tiny-gl` fixture and a changed fragment source, an asymmetric triangle with
+sparse attribute locations, two varyings declared in different orders, split
+and interleaved vertex layouts, an OpenGL-visible `z = -0.5` vertex, all four
+seed layout/origin combinations with a partially painted target, a four-texel
+texture sampled through captured unit 3, cross-supplied artifacts, tampered
+digests, linkage mismatches, an unprepared reflected binding, and the
+Sprite-only culling exception. The authenticated Sprite result remains at its
+recorded qualified revision; see [docs/status.md](../../status.md).
 
 Limitations: no depth/stencil, culling, sRGB, polygon offset, alpha test, logic
 operations or presentation; one colour attachment; single-level uncompressed
-2D textures; no transformed sampled-texture row-orientation reconstruction; no
-multiple render targets, vertex-stage sampling, individual uniforms, matrices,
-cube/array textures, geometry or compute stages.
+2D textures; sampled-texture origin is established only for the nearest-sampled
+2 × 2 control; no multiple render targets, vertex-stage sampling, individual
+uniforms, matrices, cube/array textures, geometry or compute stages.
 
 ## Historical reconstruction context
 

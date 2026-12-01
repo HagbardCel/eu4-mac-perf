@@ -1,6 +1,6 @@
 """Rendering behaviour around the retained qualification reference comparisons:
-fixture execution, sampled-texture sensitivity, backend refusals, and the exact
-comparison contract.
+fixture execution, translated programs, sampled-texture sensitivity, backend
+refusals, and the exact comparison contract.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import shutil
 import struct
 import subprocess
 import unittest
+from pathlib import Path
 
 from tests import support
 from tools.compare import canonical_pixels, compare_pixels
@@ -123,10 +124,6 @@ class RenderingTests(unittest.TestCase):
                                        d["target"].__setitem__("internal_format", 35907)),
                             "srgb"),
             "culling without the assumption": (lambda d: d["state"]["cull"].pop("effect_unobserved"), "cull"),
-            "texcoord interface mismatch": (lambda d: d["attributes"][1].__setitem__(
-                "offset", 8), "sprite shader"),
-            "position stride mismatch": (lambda d: d["attributes"][0].__setitem__(
-                "stride", 16), "stride-20"),
             "unsupported blend factor": (
                 lambda d: d["state"]["blend"].__setitem__("src_rgb", 0x8001),
                 "blend state"),
@@ -167,229 +164,144 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(statistics["alpha_mismatches"], 1)
         self.assertEqual(statistics["max_channel_error"], 1)
 
-    def test_translated_program_renders_exactly_like_opengl(self):
+    def test_program_identity_and_shader_semantics(self):
         support.host(self, "gl")
         support.host(self, "metal")
-        directory = self.fixture()
-        program = support.translate(self, directory)
-        gl = self.execute("gl", directory)
-        metal = self.execute("metal", directory, program)
-        self.assertTrue(self.compare(gl, metal)["exact"])
+        baseline, baseline_document = support.copy(
+            "tiny-gl", support.scratch(self))
+        baseline_program = support.translate(self, baseline)
+        gl_baseline = self.execute("gl", baseline)
+        metal_baseline = self.execute("metal", baseline, baseline_program)
+        self.assertTrue(self.compare(gl_baseline, metal_baseline)["exact"])
 
-        # The original fixture has no reconstructed program, so the Metal
-        # execution above can only have run the translated implementation. The
-        # same workload without an artifact is refused.
-        refused = replay("metal", directory, support.scratch(self))
-        self.assertEqual((refused["execution"], refused["exit_code"]),
-                         ("unsupported", 3), refused)
-
-        # Captured resources the translated program does not consume are
-        # refused rather than silently ignored.
-        captured, document = support.copy("tiny-gl", support.scratch(self))
-        document["program"]["constants"] = {
-            "blob": "vertex-buffer", "binding": 1, "consumed_bytes": 4}
-        support.write_workload(captured, document)
-        report = replay("metal", captured, support.scratch(self), program=program)
-        self.assertEqual((report["execution"], report["exit_code"]),
-                         ("unsupported", 3), report)
-        self.assertIn("consumes no constant block", report["reason"].lower())
-
-    def test_changed_fragment_source_is_observed(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
-        directory, document = support.copy("tiny-gl", support.scratch(self))
-        self.set_resources(directory, document, {
+        changed, changed_document = support.copy(
+            "tiny-gl", support.scratch(self))
+        self.set_resources(changed, changed_document, {
             "shader-pixel": (
                 b"#version 120\n"
                 b"void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 0.5); }\n")})
-        program = support.translate(self, directory)
-        gl = self.execute("gl", directory)
-        metal = self.execute("metal", directory, program)
-        self.assertTrue(self.compare(gl, metal)["exact"])
-        for pixels, origin in ((gl, "lower_left"), (metal, "top_left")):
-            self.assertEqual(
-                {tuple(pixel) for pixel in canonical_pixels(
-                    pixels, width=4, height=4, layout="BGRA8", origin=origin)
-                 .reshape(-1, 4).tolist()}, {(0, 255, 0, 128)})
+        changed_program = support.translate(self, changed)
+        gl_changed = self.execute("gl", changed)
+        metal_changed = self.execute("metal", changed, changed_program)
+        self.assertTrue(self.compare(gl_changed, metal_changed)["exact"])
+        self.assertNotEqual(gl_changed, gl_baseline)
+        self.assertEqual(
+            {tuple(pixel) for pixel in canonical_pixels(
+                gl_changed, width=4, height=4, layout="BGRA8",
+                origin="lower_left").reshape(-1, 4).tolist()},
+            {(0, 255, 0, 128)})
 
-    def test_asymmetric_geometry_and_varying_linkage(self):
+        # Each artifact belongs to its own original program. Cross-supplying
+        # them is refused rather than rendered.
+        for directory, program in ((baseline, changed_program),
+                                   (changed, baseline_program)):
+            outcome = replay("metal", directory, support.scratch(self),
+                             program=program)
+            self.assertEqual(outcome["exit_code"], 2, outcome)
+            self.assertIn("identities", outcome["reason"].lower())
+
+    def test_translated_geometry_and_bindings(self):
         support.host(self, "gl")
         support.host(self, "metal")
         directory, document = support.copy("tiny-gl", support.scratch(self))
         positions = struct.pack("<6f", -1.0, -1.0, 1.0, -1.0, -0.25, 1.0)
-        document["attributes"] = [{
-            "location": 0, "name": "in_POSITION", "enabled": True,
-            "components": 2, "gl_type": 5126, "normalized": False,
-            "integer": False, "stride": 8, "offset": 0, "divisor": 0,
-            "buffer": "vertex-buffer"}]
-        document["draw"]["count"] = 3
-        self.set_resources(directory, document, {
-            "vertex-buffer": positions,
-            "shader-vertex": (
-                b"#version 120\n"
-                b"attribute vec2 in_POSITION;\n"
-                b"varying vec2 v_position;\n"
-                b"void main() { v_position = in_POSITION; "
-                b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n"),
-            "shader-pixel": (
-                b"#version 120\n"
-                b"varying vec2 v_position;\n"
-                b"void main() { gl_FragColor = vec4(step(0.0, v_position.x), "
-                b"step(0.0, v_position.y), 0.0, 1.0); }\n")})
-        program = support.translate(self, directory)
-        gl = self.execute("gl", directory)
-        metal = self.execute("metal", directory, program)
-        statistics = self.compare(gl, metal)
-        self.assertTrue(statistics["exact"], statistics)
-        colours = {
-            tuple(pixel) for pixel in canonical_pixels(
-                gl, width=4, height=4, layout="BGRA8",
-                origin="lower_left").reshape(-1, 4).tolist()}
-        self.assertGreaterEqual(len(colours), 3)
-
-        # Break the fragment's user-varying location. The observable must
-        # change or execution must fail.
-        broken_program = self.corrupt("fragment.metal", b"[[user(locn0)]]",
-                                      b"[[user(locn1)]]", program=program)
-        out = support.scratch(self)
-        report = replay("metal", directory, out, program=broken_program)
-        if report["ok"]:
-            self.assertFalse(
-                self.compare(gl, (out / "result.bgra").read_bytes())["exact"])
-        else:
-            self.assertNotEqual(report["exit_code"], 0)
-
-    def test_clip_space_depth_conversion(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
-        directory, document = support.copy("tiny-gl", support.scratch(self))
-        document["attributes"] = [{
-            "location": 0, "name": "in_POSITION", "enabled": True,
-            "components": 2, "gl_type": 5126, "normalized": False,
-            "integer": False, "stride": 8, "offset": 0, "divisor": 0,
-            "buffer": "vertex-buffer"}]
-        positions = struct.pack(
-            "<12f", -1.0, -1.0, 1.0, -1.0, -1.0, 1.0,
-            -1.0, 1.0, 1.0, -1.0, 1.0, 1.0)
-        self.set_resources(directory, document, {
-            "vertex-buffer": positions,
-            "shader-vertex": (
-                b"#version 120\n"
-                b"attribute vec2 in_POSITION;\n"
-                b"void main() { gl_Position = vec4(in_POSITION, -0.5, 1.0); }\n"),
-            "shader-pixel": (
-                b"#version 120\n"
-                b"void main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n")})
-        program = support.translate(self, directory)
-        gl = self.execute("gl", directory)
-        metal = self.execute("metal", directory, program)
-        # OpenGL admits z = -0.5; Metal's clip volume does not. Exact equality
-        # is only possible when the translation moved the clip range once.
-        self.assertEqual(gl, bytes([0, 0, 255, 255]) * 16)
-        self.assertTrue(self.compare(gl, metal)["exact"])
-
-    def test_multiple_vertex_buffer_views(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
-        directory, document = support.copy("tiny-gl", support.scratch(self))
-        positions = struct.pack("<6f", -1.0, -1.0, 1.0, -1.0, -0.25, 1.0)
-        colours = struct.pack("<6f", 1.0, 0.0, 0.0, 1.0, 0.5, 0.5)
+        colours = struct.pack("<6f", 1.0, 0.0, 0.0, 1.0, 1.0, 1.0)
         document["resources"].append(
             {"id": "colours", "blob": "blobs/colours.bin", "bytes": 0,
              "sha256": ""})
-        document["attributes"] = [
-            {"location": 0, "name": "in_POSITION", "enabled": True,
-             "components": 2, "gl_type": 5126, "normalized": False,
-             "integer": False, "stride": 8, "offset": 0, "divisor": 0,
-             "buffer": "vertex-buffer"},
-            {"location": 1, "name": "in_COLOR", "enabled": True,
-             "components": 2, "gl_type": 5126, "normalized": False,
-             "integer": False, "stride": 8, "offset": 0, "divisor": 0,
-             "buffer": "colours"}]
-        document["draw"]["count"] = 3
         self.set_resources(directory, document, {
             "vertex-buffer": positions,
             "colours": colours,
             "shader-vertex": (
                 b"#version 120\n"
-                b"attribute vec2 in_POSITION;\n"
-                b"attribute vec2 in_COLOR;\n"
-                b"varying vec2 v_color;\n"
-                b"void main() { v_color = in_COLOR; "
-                b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n"),
+                b"attribute vec2 Anchor;\n"
+                b"attribute vec2 Colour;\n"
+                b"attribute vec2 Position;\n"
+                b"varying vec2 v_colour;\n"
+                b"varying vec2 v_position;\n"
+                b"void main() { v_colour = Colour; v_position = Position; "
+                b"gl_Position = vec4(Position + Anchor * 0.0, -0.5, 1.0); }\n"),
             "shader-pixel": (
                 b"#version 120\n"
-                b"varying vec2 v_color;\n"
-                b"void main() { gl_FragColor = vec4(v_color, 0.0, 1.0); }\n")})
+                b"varying vec2 v_position;\n"
+                b"varying vec2 v_colour;\n"
+                b"void main() { gl_FragColor = vec4(step(0.0, v_colour.x), "
+                b"step(0.0, v_colour.y), step(0.0, v_position.x), 1.0); }\n")})
+        # Legacy GL aliases attribute array 0 with gl_Vertex, so a draw with no
+        # enabled array 0 produces nothing. Keep one real captured attribute at
+        # location 0 and the tested sparse linkage at 3 and 1.
+        document["attributes"] = [
+            self.attribute("Anchor", 0, "colours", 2),
+            self.attribute("Position", 3, "vertex-buffer", 2),
+            self.attribute("Colour", 1, "colours", 2)]
+        document["draw"] = {"mode": 4, "first": 0, "count": 3,
+                            "indexed": False, "base_vertex": 0,
+                            "instance_count": 1}
+        support.write_workload(directory, document)
         program = support.translate(self, directory)
         gl = self.execute("gl", directory)
         metal = self.execute("metal", directory, program)
         self.assertTrue(self.compare(gl, metal)["exact"])
+        colours_seen = {
+            tuple(pixel) for pixel in canonical_pixels(
+                gl, width=4, height=4, layout="BGRA8",
+                origin="lower_left").reshape(-1, 4).tolist()}
+        self.assertGreaterEqual(len(colours_seen), 3)
+        self.assertNotEqual(gl, self.seed_bytes())
 
-    def test_seed_layout_and_origin_conversion(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
-        width = height = 4
-        canonical = bytes(
-            value
-            for y in range(height)
-            for x in range(width)
-            for value in ((x * 60 + 10) % 256, (y * 60 + 20) % 256,
-                          (x * 20 + y * 30) % 256, (x * 40 + y * 15 + 7) % 256))
+        # The same executable must consume an interleaved layout of the same
+        # captured attributes. Only the buffer views change; the program does
+        # not.
+        interleaved = bytearray()
+        for vertex in range(3):
+            interleaved += struct.pack(
+                "<6f", 0.0, 0.0,
+                struct.unpack_from("<2f", positions, vertex * 8)[0],
+                struct.unpack_from("<2f", positions, vertex * 8)[1],
+                struct.unpack_from("<2f", colours, vertex * 8)[0],
+                struct.unpack_from("<2f", colours, vertex * 8)[1])
+        document["resources"] = [
+            record for record in document["resources"]
+            if record["id"] != "colours"]
+        for attribute in document["attributes"]:
+            attribute["buffer"] = "vertex-buffer"
+            attribute["stride"] = 24
+            attribute["offset"] = {"Anchor": 0, "Position": 8,
+                                   "Colour": 16}[attribute["name"]]
+        self.set_resources(directory, document,
+                           {"vertex-buffer": bytes(interleaved)})
+        gl_interleaved = self.execute("gl", directory)
+        metal_interleaved = self.execute("metal", directory, program)
+        self.assertTrue(self.compare(gl_interleaved, metal_interleaved)["exact"])
+        self.assertEqual(metal_interleaved, metal)
 
-        def encode(layout: str, origin: str) -> bytes:
-            body = bytearray()
-            rows = range(height) if origin == "top_left" \
-                else range(height - 1, -1, -1)
-            for row in rows:
-                body += canonical[row * width * 4:(row + 1) * width * 4]
-            if layout == "RGBA8":
-                for index in range(0, len(body), 4):
-                    body[index], body[index + 2] = body[index + 2], body[index]
-            return bytes(body)
-
-        def workload(layout: str, origin: str) -> Path:
-            directory, document = support.copy("tiny-gl", support.scratch(self))
-            seed = encode(layout, origin)
-            self.set_resources(directory, document, {"pre-color": seed})
-            document["target"]["initial_color"] = {
-                "blob": "pre-color", "layout": layout, "origin": origin}
-            document["state"]["scissor"] = {"enabled": True,
-                                            "box": [0, 0, 2, 2]}
-            support.write_workload(directory, document)
-            return directory
-
-        reference = workload("BGRA8", "lower_left")
-        program = support.translate(self, reference)
-        gl = self.execute("gl", reference)
-        encoded = {
-            (layout, origin): self.execute("metal", workload(layout, origin),
-                                           program)
-            for layout in ("BGRA8", "RGBA8")
-            for origin in ("lower_left", "top_left")}
-        self.assertEqual(set(encoded.values()), {encoded[("BGRA8", "lower_left")]})
-        for layout in ("BGRA8", "RGBA8"):
-            self.assertTrue(self.compare(gl, encoded[(layout, "lower_left")])["exact"])
+        # A deterministic semantic mutation that still compiles: swap the two
+        # same-type fragment varying inputs and refresh the recorded digest. The
+        # differential must observe the wrong stage linkage.
+        swapped = self.rewrite_msl(program, "fragment", self.swap_varyings)
+        wrong = self.execute("metal", directory, swapped)
+        self.assertFalse(self.compare(gl, wrong)["exact"])
 
     def test_translated_sampled_texture(self):
         support.host(self, "gl")
         support.host(self, "metal")
         directory, document = support.copy("tiny-gl", support.scratch(self))
-        texture = bytes([10, 20, 30, 255]) * 4
-        document["resources"].append(
-            {"id": "sampled", "blob": "blobs/sampled.rgba", "bytes": 0,
-             "sha256": ""})
-        document["attributes"] = [{
-            "location": 0, "name": "in_POSITION", "enabled": True,
-            "components": 2, "gl_type": 5126, "normalized": False,
-            "integer": False, "stride": 8, "offset": 0, "divisor": 0,
-            "buffer": "vertex-buffer"}]
+        texels = bytes([255, 0, 0, 255,
+                        0, 255, 0, 192,
+                        0, 0, 255, 128,
+                        255, 255, 0, 64])
         positions = struct.pack(
             "<12f", -1.0, -1.0, 1.0, -1.0, -1.0, 1.0,
             -1.0, 1.0, 1.0, -1.0, 1.0, 1.0)
+        document["resources"].append(
+            {"id": "sampled", "blob": "blobs/sampled.rgba", "bytes": 0,
+             "sha256": ""})
+        document["attributes"] = [self.attribute("in_POSITION", 0,
+                                                 "vertex-buffer", 2)]
+        document["draw"]["count"] = 6
         self.set_resources(directory, document, {
             "vertex-buffer": positions,
-            "sampled": texture,
+            "sampled": texels,
             "shader-vertex": (
                 b"#version 120\n"
                 b"attribute vec2 in_POSITION;\n"
@@ -401,58 +313,179 @@ class RenderingTests(unittest.TestCase):
                 b"uniform sampler2D MapSampler;\n"
                 b"varying vec2 v_uv;\n"
                 b"void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n")})
-        document["textures"] = [{
-            "unit": 0, "target": 3553, "target_name": "2D",
-            "min_filter": 9728, "mag_filter": 9728, "wrap_s": 33071,
-            "wrap_t": 33071,
-            "levels": [{"level": 0, "width": 2, "height": 2,
-                        "internal_format": 32856, "layout": "RGBA8",
-                        "compressed": False, "row_stride": 8,
-                        "data": "sampled"}],
-            "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0,
-                           "max_lod": 1000.0, "lod_bias": 0.0,
-                           "base_level": 0, "max_level": 1000,
-                           "compare_mode": 0, "compare_func": 515,
-                           "anisotropy": 1.0}}]
-        document["samplers"] = [{"name": "MapSampler", "unit": 0}]
+        document["textures"] = [self.texture("sampled", 3, 2, 2)]
+        document["samplers"] = [{"name": "MapSampler", "unit": 3}]
         support.write_workload(directory, document)
         program = support.translate(self, directory)
         gl = self.execute("gl", directory)
         metal = self.execute("metal", directory, program)
-        self.assertEqual(gl, bytes([30, 20, 10, 255]) * 16)
         self.assertTrue(self.compare(gl, metal)["exact"])
+        pixels = canonical_pixels(gl, width=4, height=4, layout="BGRA8",
+                                  origin="lower_left").reshape(-1, 4).tolist()
+        counts = {}
+        for pixel in pixels:
+            counts[tuple(pixel)] = counts.get(tuple(pixel), 0) + 1
+        # A 2 x 2 texture on a nearest-sampled full-target quad gives one
+        # uniform 2 x 2 block per texel: consumption, spatial mapping and
+        # channel order, not merely "a texture was bound".
+        for texel in (texels[index:index + 4]
+                      for index in range(0, len(texels), 4)):
+            self.assertEqual(counts.get(tuple(texel)), 4, counts)
 
-    def test_incompatible_program_bindings_are_refused(self):
+    def test_seed_layout_and_origin_conversion(self):
+        support.host(self, "gl")
         support.host(self, "metal")
-        directory = self.fixture()
-        program = support.translate(self, directory)
-        cases = {
-            "sampler without captured state": (
-                self.artifact_with(program, samplers=[
-                    {"name": "MapSampler", "unit": 0, "index": 0}]),
-                "sampler bindings"),
-            "constant block without captured state": (
-                self.artifact_with(program, constants={
-                    "binding": 1, "consumed_bytes": 4}),
-                "constant block"),
-            "missing required attribute": (
-                self.artifact_with(program, attribute_locations=[0, 2]),
-                "attribute location 2"),
-        }
-        for name, (artifact, reason) in cases.items():
-            with self.subTest(case=name):
-                outcome = replay("metal", directory, support.scratch(self),
-                                 program=artifact)
-                self.assertEqual(outcome["exit_code"], 3, outcome)
-                self.assertIn(reason, outcome["reason"].lower())
-        malformed = self.artifact(b"{")
-        outcome = replay("metal", directory, support.scratch(self),
-                         program=malformed)
-        self.assertEqual(outcome["exit_code"], 2, outcome)
+        width = height = 4
+        canonical = bytes(
+            value
+            for y in range(height)
+            for x in range(width)
+            for value in ((x * 60 + 10) % 256, (y * 60 + 20) % 256,
+                          (x * 20 + y * 30) % 256, (x * 40 + y * 15 + 7) % 256))
+        # The fixture's small scissored draw paints cyan in the bottom-left
+        # 2 x 2 region; everything else is the seed.
+        expected = bytearray(canonical)
+        for y in (height - 2, height - 1):
+            for x in (0, 1):
+                offset = (y * width + x) * 4
+                expected[offset:offset + 4] = bytes([0, 255, 255, 255])
 
-    def fixture(self) -> Path:
-        directory, _document = support.copy("tiny-gl", support.scratch(self))
-        return directory
+        def encode(layout: str, origin: str) -> bytes:
+            body = bytearray()
+            rows = range(height) if origin == "top_left" \
+                else range(height - 1, -1, -1)
+            for row in rows:
+                body += canonical[row * width * 4:(row + 1) * width * 4]
+            if layout == "BGRA8":
+                for index in range(0, len(body), 4):
+                    body[index], body[index + 2] = body[index + 2], body[index]
+            return bytes(body)
+
+        def workload(layout: str, origin: str) -> Path:
+            directory, document = support.copy("tiny-gl", support.scratch(self))
+            self.set_resources(directory, document,
+                               {"pre-color": encode(layout, origin)})
+            document["target"]["initial_color"] = {
+                "blob": "pre-color", "layout": layout, "origin": origin}
+            document["state"]["scissor"] = {"enabled": True,
+                                            "box": [0, 0, 2, 2]}
+            support.write_workload(directory, document)
+            return directory
+
+        program = support.translate(self, workload("BGRA8", "lower_left"))
+        for layout in ("BGRA8", "RGBA8"):
+            for origin in ("lower_left", "top_left"):
+                with self.subTest(layout=layout, origin=origin):
+                    actual = self.execute("metal", workload(layout, origin),
+                                          program)
+                    pixels = canonical_pixels(
+                        actual, width=width, height=height, layout="BGRA8",
+                        origin="top_left")
+                    self.assertEqual(pixels.tobytes(), bytes(expected))
+
+    def test_program_artifact_admission(self):
+        support.host(self, "metal")
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        program = support.translate(self, directory)
+
+        # A stale artifact from another shader implementation is refused.
+        stale, stale_document = support.copy("tiny-gl", support.scratch(self))
+        self.set_resources(stale, stale_document, {
+            "shader-pixel": b"#version 120\n"
+                            b"void main() { gl_FragColor = vec4(0,1,0,1); }\n"})
+        outcome = replay("metal", stale, support.scratch(self), program=program)
+        self.assertEqual(outcome["exit_code"], 2, outcome)
+        self.assertIn("identities", outcome["reason"].lower())
+
+        # Modified MSL without a refreshed digest is refused.
+        altered = self.rewrite_msl(
+            program, "fragment", lambda body: body + b"\n// altered\n",
+            refresh=False)
+        outcome = replay("metal", directory, support.scratch(self),
+                         program=altered)
+        self.assertEqual(outcome["exit_code"], 2, outcome)
+        self.assertIn("digest", outcome["reason"].lower())
+
+        # A different attribute linkage is refused even with matching sources.
+        wrong_linkage = self.artifact_with(
+            program, attributes={"in_POSITION": 1, "in_TINT": 0})
+        outcome = replay("metal", directory, support.scratch(self),
+                         program=wrong_linkage)
+        self.assertEqual(outcome["exit_code"], 2, outcome)
+        self.assertIn("linkage", outcome["reason"].lower())
+
+        # The compiled executable interface is checked, not trusted: a vertex
+        # function that reads an unprepared buffer binding is refused.
+        def declare_extra_buffer(body: bytes) -> bytes:
+            body = body.replace(
+                b"vertex_main_in in [[stage_in]])",
+                b"vertex_main_in in [[stage_in]], "
+                b"constant float4 &extra [[buffer(5)]])")
+            return body.replace(
+                b"out.gl_Position = float4(in.in_POSITION, 0.0, 1.0);",
+                b"out.gl_Position = float4(in.in_POSITION + extra.xy * 1e-30, "
+                b"0.0, 1.0);")
+
+        extra_buffer = self.rewrite_msl(program, "vertex", declare_extra_buffer)
+        outcome = replay("metal", directory, support.scratch(self),
+                         program=extra_buffer)
+        self.assertEqual(outcome["exit_code"], 3, outcome)
+        self.assertIn("unprepared buffer binding", outcome["reason"].lower())
+
+        # The recorded Sprite culling assumption does not extend to translated
+        # programs, even when the workload carries it.
+        culled, culled_document = support.copy("tiny-gl", support.scratch(self))
+        culled_document["state"]["cull"] = {
+            "enabled": True, "effect_unobserved": True}
+        support.write_workload(culled, culled_document)
+        outcome = replay("metal", culled, support.scratch(self), program=program)
+        self.assertEqual(outcome["exit_code"], 3, outcome)
+        self.assertIn("culling", outcome["reason"].lower())
+
+        # A translated constant block is outside the serialized subset.
+        constants = self.artifact_with(
+            program, constants={"binding": 1, "consumed_bytes": 4})
+        outcome = replay("metal", directory, support.scratch(self),
+                         program=constants)
+        self.assertEqual(outcome["exit_code"], 2, outcome)
+        self.assertIn("constant block", outcome["reason"].lower())
+
+        # Malformed JSON and wrong field types are invalid input, not crashes.
+        for body in (b"{", json.dumps({
+                "format_version": 1,
+                "stages": {"vertex": {"entry_point": 3},
+                           "fragment": {"entry_point": "f"}},
+                "attributes": {}, "samplers": []}).encode()):
+            with self.subTest(body=body[:20]):
+                outcome = replay("metal", directory, support.scratch(self),
+                                 program=self.artifact(body))
+                self.assertEqual(outcome["exit_code"], 2, outcome)
+
+    def attribute(self, name: str, location: int, buffer: str,
+                  components: int) -> dict:
+        return {"location": location, "name": name, "enabled": True,
+                "components": components, "gl_type": 5126,
+                "normalized": False, "integer": False,
+                "stride": 8, "offset": 0, "divisor": 0, "buffer": buffer}
+
+    def texture(self, resource: str, unit: int, width: int,
+                height: int) -> dict:
+        return {"unit": unit, "target": 3553, "target_name": "2D",
+                "min_filter": 9728, "mag_filter": 9728,
+                "wrap_s": 33071, "wrap_t": 33071,
+                "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0,
+                               "max_lod": 1000.0, "lod_bias": 0.0,
+                               "base_level": 0, "max_level": 1000,
+                               "compare_mode": 0, "compare_func": 515,
+                               "anisotropy": 1.0},
+                "levels": [{"level": 0, "width": width, "height": height,
+                            "internal_format": 32856, "layout": "RGBA8",
+                            "compressed": False, "row_stride": width * 4,
+                            "data": resource}]}
+
+    def seed_bytes(self) -> bytes:
+        return (support.REPO_ROOT /
+                "tests/fixtures/tiny-gl/blobs/seed.bgra").read_bytes()
 
     def execute(self, backend: str, directory: Path,
                 program: Path | None = None) -> bytes:
@@ -483,7 +516,7 @@ class RenderingTests(unittest.TestCase):
         return path
 
     def artifact_with(self, program: Path, **changes) -> Path:
-        """Copy a translated artifact with one executable field replaced."""
+        """Copy a translated artifact with executable fields replaced."""
         directory = support.scratch(self) / "artifact"
         shutil.copytree(program.parent, directory)
         document = json.loads((directory / "program.json").read_text())
@@ -492,12 +525,31 @@ class RenderingTests(unittest.TestCase):
             json.dumps(document, indent=2, sort_keys=True) + "\n")
         return directory / "program.json"
 
-    def corrupt(self, relative: str, old: bytes, new: bytes,
-                *, program: Path) -> Path:
+    def rewrite_msl(self, program: Path, stage: str, transform,
+                    *, refresh: bool = True) -> Path:
+        """Copy an artifact, transform one stage, optionally refresh its digest."""
         directory = support.scratch(self) / "artifact"
         shutil.copytree(program.parent, directory)
+        document = json.loads((directory / "program.json").read_text())
+        relative = document["stages"][stage]["source"]
         path = directory / relative
-        body = path.read_bytes()
-        self.assertIn(old, body)
-        path.write_bytes(body.replace(old, new))
+        original = path.read_bytes()
+        body = transform(original)
+        self.assertNotEqual(body, original)
+        path.write_bytes(body)
+        if refresh:
+            document["stages"][stage]["msl_sha256"] = sha256_bytes(body)
+        (directory / "program.json").write_text(
+            json.dumps(document, indent=2, sort_keys=True) + "\n")
         return directory / "program.json"
+
+    def swap_varyings(self, body: bytes) -> bytes:
+        """Swap two same-type user-varying names, preserving their locations."""
+        lines = []
+        for line in body.splitlines(keepends=True):
+            if b"[[user(locn0)]]" in line or b"[[user(locn1)]]" in line:
+                line = (line.replace(b"v_position", b"__swap__")
+                            .replace(b"v_colour", b"v_position")
+                            .replace(b"__swap__", b"v_colour"))
+            lines.append(line)
+        return b"".join(lines)

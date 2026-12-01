@@ -132,38 +132,48 @@ directly comparable.
 ## Metal program preparation and bounded shader translation
 
 Measured on top of the approved B.1 revision `2a1b5b7d` (7 248 maintained
-lines):
+lines), after the review remediation:
 
-| Responsibility | Added | Removed | Net |
-| --- | --- | --- | --- |
-| Metal program description (`renderer/metal/program.h`, scientific) | 65 | 0 | +65 |
-| Metal backend generalization (`renderer/metal/backend.mm`, scientific) | 794 | 296 | +498 |
-| Bounded translation and CLI (`tools/shader_translate.py`, enabling) | 434 | 0 | +434 |
-| Derived-program transport (`renderer/adapter.h`, `renderer/adapter_metal.mm`, `validation/host.mm`, `tools/replay.py`, enabling) | 274 | 10 | +264 |
-| Qualification allowlist (`validation/qualify.py`) | 1 | 0 | +1 |
-| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/support.py`) | 546 | 2 | +544 |
-| **Total** | **2 114** | **308** | **+1 806** |
+| Responsibility | Net |
+| --- | ---: |
+| Metal program interface and backend (`renderer/metal/backend.h`, `renderer/metal/backend.mm`, scientific) | +490 |
+| Faithful OpenGL attribute-linkage admission (`renderer/gl/backend.c`, scientific) | +12 |
+| Bounded translation (`tools/shader_translate.py`, enabling) | +443 |
+| Shared input boundary and derived-program transport (`renderer/workload.mm`, `renderer/workload_io.h`, `renderer/adapter*.{h,mm}`, `validation/host.mm`, `tools/replay.py`, `tools/evidence.py`, `validation/qualify.py`, enabling) | +337 |
+| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/support.py`) | +580 |
+| **Total measured** | **+1 862** |
 
-Measured maintained source is 9 054 lines (from 7 248): +1 806, 24.9 %. The
-split is 699 enabling, 563 scientific production and 544 test lines.
+The corresponding diff adds 2 433 lines and removes 572. Measured maintained
+source is 9 110 lines (from 7 248): +1 862, 25.7 %. The split is 780 enabling,
+502 scientific production and 580 test lines.
 
-The base revision itself carries an operator-approved 7 250-line phase ceiling
-for PR #317. This revision exceeds that ceiling by 1 804 lines and therefore
-requires explicit operator approval before merge; it is not silently accepted.
-The change is over the 500-line total and 200-line enabling review thresholds.
+The review proposed a +1 250 preferred increase and a +1 400 review ceiling.
+This revision exceeds the ceiling by 462 lines, and the B.1 base's approved
+7 250-line phase ceiling by 1 860. Operator approval is therefore required; the
+excess is reported, not silently accepted.
 
-Deviations from the implementation plan's +890 preferred / +1 100 maximum
-estimate (measured against the plan's older 6 031-line estimate):
+The review's consolidation targets were applied: the separate program header is
+gone (typed description in `renderer/metal/backend.h`), resource ownership is
+ARC-managed with fixed arrays, multi-sampler machinery is removed, the Metal
+preparation and adapter interfaces are single functions, shared JSON/name/hash/
+path primitives moved to `renderer/workload_io.h`, duplicate admission checks
+were removed, the Sprite layout restriction was removed, and the test suite was
+consolidated from 544 to 580 added lines while adding the required identity,
+reflection and culling controls. Those changes displaced roughly 250 lines.
+Implementing the review's required integrity and executable-interface checks,
+original-GLSL validation and the asymmetric texture control added roughly 300,
+leaving the net increase 56 lines above the rejected revision.
 
-| Area | Plan | Actual | Cause |
-| --- | --- | --- | --- |
-| Metal backend and program description | 290 | 563 | One typed program description, captured-buffer grouping with an upload per distinct resource, program-selected constant/texture/sampler bindings, RGBA/lower-left seed conversion and one prepared-binding owner replace the Sprite-only admission and binding sequence. The removed 296 lines are the superseded fixed interface and binding code. |
-| Translator and CLI | 300 | 434 | The normalization grammar, sampler-unit linkage, clip-space conversion, tool identity/version capture, per-stage artifact retention and refusal diagnostics are all in the one module. |
-| Execution integration | 65 | 264 | The plan estimated only a minimal replay change. The derived artifact is a separate candidate file, so the adapter must parse it and carry typed program data; the estimate omitted that transport. |
-| Tests | 160 | 544 | Eight end-to-end differential controls and the translator failure table run the real compilers and both GPU backends. Each control is a distinct failure mechanism documented in `docs/status.md`, not a metadata assertion. |
-| Qualification | 75 | 1 | The interface work is deferred to the trusted-validation owner. Only the new candidate header is added to the materialized allowlist. |
+Remaining deviations from the plan's +890 / +1 100 estimate:
 
-No scientific or regression coverage was removed to offset the increase. The
-four mandatory qualification cases were not rerun: this revision changes
-candidate rendering code and the materialized source closure, so the recorded
-`4ac42452` qualification no longer applies.
+| Area | Cause |
+| --- | --- |
+| Metal interface and backend | One typed description with original identities, named attribute linkage and widths, program-selected constant/texture bindings, captured-buffer grouping, pipeline reflection, RGBA/lower-left seed conversion and ARC ownership. |
+| Translator | Original GLSL 1.20 validation, comment-safe normalization, collision-free output naming, builtin refusal, sampler-unit linkage, clip-space conversion and full provenance in one module. |
+| Transport and shared input | The adapter admits and verifies the artifact (format, identities, digests, linkage) and keeps strong NSData owners; `renderer/workload_io.h` is the extracted one implementation of JSON number, name and path policies now shared by both readers. |
+| Tests | Nine rendering differential controls, the artifact-admission controls and the translator refusal table, all running real compilers and both GPU backends. |
+
+No scientific or regression coverage was removed to meet the target. The four
+mandatory qualification cases were not rerun: this revision changes candidate
+rendering code and the trusted source closure, so the recorded `4ac42452`
+qualification no longer applies.
