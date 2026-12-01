@@ -50,7 +50,8 @@ typedef enum {
 /* Byte order of an uploaded image, independent of the internal GPU format. */
 typedef enum {
     EU4_LAYOUT_RGBA8 = 0,
-    EU4_LAYOUT_BGRA8
+    EU4_LAYOUT_BGRA8,
+    EU4_LAYOUT_RGBA16F
 } Eu4Layout;
 
 /* Row origin of an uploaded image. GL images are lower-left. */

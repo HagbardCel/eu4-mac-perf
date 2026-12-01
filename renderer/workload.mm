@@ -11,6 +11,7 @@
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -110,6 +111,7 @@ static bool field_name(NSDictionary *object, NSString *key, char *out, size_t si
 static bool parse_layout(NSString *text, Eu4Layout *out) {
     if ([text isEqualToString:@"RGBA8"]) { *out = EU4_LAYOUT_RGBA8; return true; }
     if ([text isEqualToString:@"BGRA8"]) { *out = EU4_LAYOUT_BGRA8; return true; }
+    if ([text isEqualToString:@"RGBA16F"]) { *out = EU4_LAYOUT_RGBA16F; return true; }
     return false;
 }
 
@@ -328,36 +330,12 @@ static Eu4Status load_target(Eu4Loader *loader, NSDictionary *object,
         }
     }
 
-    id depth_seed = object[@"initial_depth"];
-    if (depth_seed != nil) {
-        if (field_float(object, @"initial_depth", &target->initial_depth) == false) {
-            return fail(reason, size, @"target initial depth is not a number");
-        }
-        target->initial_depth_present = true;
-    }
-    if (target->depth_bits > 0 && target->initialization != EU4_ATTACHMENT_EXISTING &&
-        depth_seed == nil) {
-        return fail(reason, size, @"target has a depth attachment but no depth seed");
-    }
-
-    id stencil_seed = object[@"initial_stencil"];
-    if (stencil_seed != nil) {
-        uint32_t stencil = 0;
-        if (field_u32(object, @"initial_stencil", &stencil) == false || stencil > 255u) {
-            return fail(reason, size, @"target initial stencil is not a byte");
-        }
-        target->initial_stencil = (uint8_t)stencil;
-        target->initial_stencil_present = true;
-    }
-    if (target->stencil_bits > 0 && target->initialization != EU4_ATTACHMENT_EXISTING &&
-        stencil_seed == nil) {
-        return fail(reason, size, @"target has a stencil attachment but no stencil seed");
-    }
-
-    if (target->initialization == EU4_ATTACHMENT_SEED) {
+    /* Parse every supplied initialization field; eu4_workload_validate decides
+     * whether the resulting combination is meaningful. */
+    if (object[@"initial_color"] != nil) {
         NSDictionary *seed = object[@"initial_color"];
         if (![seed isKindOfClass:NSDictionary.class]) {
-            return fail(reason, size, @"target has no initial colour description");
+            return fail(reason, size, @"target initial colour is not an object");
         }
         NSString *layout = field_string(seed, @"layout");
         NSString *origin = field_string(seed, @"origin");
@@ -368,14 +346,30 @@ static Eu4Status load_target(Eu4Loader *loader, NSDictionary *object,
         if (resource_bytes(loader, seed, @"blob", &target->initial_color) == false) {
             return fail(reason, size, @"target initial colour blob is undeclared");
         }
-    } else if (target->initialization == EU4_ATTACHMENT_CLEAR) {
+    } else if (target->initialization == EU4_ATTACHMENT_SEED) {
+        return fail(reason, size, @"target has no initial colour description");
+    }
+    if (object[@"clear_color"] != nil) {
         if (field_float_array(object, @"clear_color", target->initial_color_clear, 4) == false) {
-            return fail(reason, size, @"clear target has no explicit colour clear values");
+            return fail(reason, size, @"target clear colour is not four numbers");
         }
         target->initial_color_clear_present = true;
-    } else if (object[@"initial_color"] != nil) {
-        return fail(reason, size,
-                    @"an existing attachment cannot carry a seed image");
+    }
+    id depth_seed = object[@"initial_depth"];
+    if (depth_seed != nil) {
+        if (field_float(object, @"initial_depth", &target->initial_depth) == false) {
+            return fail(reason, size, @"target initial depth is not a number");
+        }
+        target->initial_depth_present = true;
+    }
+    id stencil_seed = object[@"initial_stencil"];
+    if (stencil_seed != nil) {
+        uint32_t stencil = 0;
+        if (field_u32(object, @"initial_stencil", &stencil) == false || stencil > 255u) {
+            return fail(reason, size, @"target initial stencil is not a byte");
+        }
+        target->initial_stencil = (uint8_t)stencil;
+        target->initial_stencil_present = true;
     }
     return EU4_OK;
 }
@@ -441,9 +435,8 @@ static Eu4Status load_program(Eu4Loader *loader, NSDictionary *object,
 
 static Eu4Status load_attributes(Eu4Loader *loader, Eu4Workload *workload,
                                  NSArray *records, char *reason, size_t size) {
-    if (records == nil) return EU4_OK;
-    Eu4Attribute *items = (Eu4Attribute *)calloc(records.count ? records.count : 1,
-                                                 sizeof(Eu4Attribute));
+    if (records.count == 0) return EU4_OK;
+    Eu4Attribute *items = (Eu4Attribute *)calloc(records.count, sizeof(Eu4Attribute));
     if (items == NULL) return fail(reason, size, @"out of memory");
     workload->attributes = items;
     workload->attribute_count = records.count;
@@ -491,9 +484,8 @@ static Eu4Status load_attributes(Eu4Loader *loader, Eu4Workload *workload,
 
 static Eu4Status load_uniforms(Eu4Loader *loader, Eu4Workload *workload,
                                NSArray *records, char *reason, size_t size) {
-    if (records == nil) return EU4_OK;
-    Eu4Uniform *items = (Eu4Uniform *)calloc(records.count ? records.count : 1,
-                                             sizeof(Eu4Uniform));
+    if (records.count == 0) return EU4_OK;
+    Eu4Uniform *items = (Eu4Uniform *)calloc(records.count, sizeof(Eu4Uniform));
     if (items == NULL) return fail(reason, size, @"out of memory");
     workload->uniforms = items;
     workload->uniform_count = records.count;
@@ -520,15 +512,24 @@ static Eu4Status load_uniforms(Eu4Loader *loader, Eu4Workload *workload,
             return fail(reason, size, @"uniform %lu has an unknown type",
                         (unsigned long)i);
         }
-        if (record[@"rows"] != nil) {
+        bool has_rows = record[@"rows"] != nil;
+        bool has_columns = record[@"columns"] != nil;
+        bool has_components = record[@"components"] != nil;
+        if (has_rows) {
+            if (has_components || !has_columns) {
+                return fail(reason, size,
+                            @"uniform %lu mixes or omits its dimensional description",
+                            (unsigned long)i);
+            }
             if (field_u32(record, @"rows", &item->rows) == false ||
                 field_u32(record, @"columns", &item->columns) == false) {
                 return fail(reason, size, @"uniform %lu has an incomplete matrix extent",
                             (unsigned long)i);
             }
         } else {
-            if (field_u32(record, @"components", &item->rows) == false) {
-                return fail(reason, size, @"uniform %lu has no vector width",
+            if (has_columns || field_u32(record, @"components", &item->rows) == false) {
+                return fail(reason, size,
+                            @"uniform %lu mixes or omits its dimensional description",
                             (unsigned long)i);
             }
             item->columns = 1;
@@ -580,11 +581,10 @@ static Eu4Status load_levels(Eu4Loader *loader, NSArray *records,
 
 static Eu4Status load_textures(Eu4Loader *loader, Eu4Workload *workload,
                                NSArray *records, char *reason, size_t size) {
-    if (records == nil) return EU4_OK;
-    Eu4Texture *textures = (Eu4Texture *)calloc(records.count ? records.count : 1,
-                                                sizeof(Eu4Texture));
-    Eu4TextureBinding *bindings = (Eu4TextureBinding *)calloc(
-        records.count ? records.count : 1, sizeof(Eu4TextureBinding));
+    if (records.count == 0) return EU4_OK;
+    Eu4Texture *textures = (Eu4Texture *)calloc(records.count, sizeof(Eu4Texture));
+    Eu4TextureBinding *bindings =
+        (Eu4TextureBinding *)calloc(records.count, sizeof(Eu4TextureBinding));
     if (textures == NULL || bindings == NULL) {
         free(textures);
         free(bindings);
@@ -649,9 +649,9 @@ static Eu4Status load_textures(Eu4Loader *loader, Eu4Workload *workload,
 
 static Eu4Status load_samplers(NSArray *records, Eu4SamplerBinding **out,
                                size_t *count, char *reason, size_t size) {
-    if (records == nil) return EU4_OK;
-    Eu4SamplerBinding *items = (Eu4SamplerBinding *)calloc(records.count ? records.count : 1,
-                                                           sizeof(Eu4SamplerBinding));
+    if (records.count == 0) return EU4_OK;
+    Eu4SamplerBinding *items =
+        (Eu4SamplerBinding *)calloc(records.count, sizeof(Eu4SamplerBinding));
     if (items == NULL) return fail(reason, size, @"out of memory");
     *out = items;
     *count = records.count;
@@ -916,18 +916,38 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
         return fail(reason, reason_size, @"target has a zero sample count");
     }
 
+    bool has_seed = target->initial_color.data != NULL ||
+                    target->initial_color.size != 0;
+    bool has_clear = target->initial_color_clear_present;
+    if (target->depth_bits == 0 && target->initial_depth_present) {
+        return fail(reason, reason_size,
+                    @"target supplies depth initialization without a depth attachment");
+    }
+    if (target->stencil_bits == 0 && target->initial_stencil_present) {
+        return fail(reason, reason_size,
+                    @"target supplies stencil initialization without a stencil attachment");
+    }
+
     if (target->initialization == EU4_ATTACHMENT_SEED) {
-        if (!known_layout(target->initial_layout) ||
-            (target->initial_origin != EU4_ORIGIN_LOWER_LEFT &&
-             target->initial_origin != EU4_ORIGIN_TOP_LEFT)) {
+        if (target->initial_layout != EU4_LAYOUT_RGBA8 &&
+            target->initial_layout != EU4_LAYOUT_BGRA8) {
             return fail(reason, reason_size,
-                        @"target initial colour layout or origin is not a known value");
+                        @"target initial colour layout is not an 8-bit layout");
+        }
+        if (target->initial_origin != EU4_ORIGIN_LOWER_LEFT &&
+            target->initial_origin != EU4_ORIGIN_TOP_LEFT) {
+            return fail(reason, reason_size,
+                        @"target initial colour origin is not a known value");
         }
         if (target->internal_format != GL_RGBA8 &&
             target->internal_format != GL_SRGB8_ALPHA8) {
             return unsupported(reason, reason_size,
                                @"target internal format 0x%x has no common seed layout",
                                target->internal_format);
+        }
+        if (has_clear) {
+            return fail(reason, reason_size,
+                        @"a seeded target cannot also carry clear values");
         }
         size_t pixels = 0;
         size_t seed_bytes = 0;
@@ -942,21 +962,37 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                         target->width, target->height);
         }
     } else if (target->initialization == EU4_ATTACHMENT_CLEAR) {
-        if (target->initial_color_clear_present == false) {
+        if (has_clear == false) {
             return fail(reason, reason_size,
                         @"clear target has no explicit colour clear values");
         }
-    }
-    if (target->initialization != EU4_ATTACHMENT_EXISTING &&
-        target->depth_bits > 0) {
-        if (target->initial_depth_present == false ||
-            !(target->initial_depth >= 0.0f && target->initial_depth <= 1.0f)) {
-            return fail(reason, reason_size, @"depth seed is outside [0,1]");
+        for (size_t i = 0; i < 4; i++) {
+            if (!isfinite(target->initial_color_clear[i])) {
+                return fail(reason, reason_size,
+                            @"clear target colour value is not finite");
+            }
+        }
+        if (has_seed) {
+            return fail(reason, reason_size,
+                        @"a clear target cannot also carry a seed image");
+        }
+    } else {
+        if (has_seed || has_clear || target->initial_depth_present ||
+            target->initial_stencil_present) {
+            return fail(reason, reason_size,
+                        @"an existing attachment cannot carry CPU initialization");
         }
     }
-    if (target->initialization != EU4_ATTACHMENT_EXISTING &&
-        target->stencil_bits > 0 && target->initial_stencil_present == false) {
-        return fail(reason, reason_size, @"stencil attachment has no explicit seed");
+    if (target->initialization != EU4_ATTACHMENT_EXISTING) {
+        if (target->depth_bits > 0 &&
+            (target->initial_depth_present == false ||
+             !(target->initial_depth >= 0.0f && target->initial_depth <= 1.0f))) {
+            return fail(reason, reason_size, @"depth seed is outside [0,1]");
+        }
+        if (target->stencil_bits > 0 && target->initial_stencil_present == false) {
+            return fail(reason, reason_size,
+                        @"stencil attachment has no explicit seed");
+        }
     }
 
     if (workload->program.vertex.size == 0 || workload->program.vertex.data == NULL ||
@@ -984,7 +1020,7 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
             return fail(reason, reason_size,
                         @"constant binding %zu consumes more bytes than it has", i);
         }
-        if (binding->consumed_bytes > 0 && binding->data.data == NULL) {
+        if (!valid_bytes(binding->data)) {
             return fail(reason, reason_size,
                         @"constant binding %zu has no backing storage", i);
         }
@@ -1042,7 +1078,14 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
     if (draw->first < 0) {
         return fail(reason, reason_size, @"draw has a negative first vertex");
     }
-    int64_t vmin = 0;
+    if (draw->count > INT32_MAX) {
+        return fail(reason, reason_size,
+                    @"draw count exceeds the signed GL count domain");
+    }
+    if (draw->index_offset > UINT32_MAX) {
+        return fail(reason, reason_size,
+                    @"index offset exceeds the represented byte domain");
+    }
     int64_t vmax = 0;
     if (draw->indexed) {
         uint32_t width = eu4_gfx_index_width(draw->index_type);
@@ -1056,14 +1099,14 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                         @"indexed draw references a missing index buffer");
         }
         const Eu4Bytes indexes = workload->buffers[draw->index_buffer].bytes;
-        if (draw->index_offset > indexes.size || width > indexes.size - draw->index_offset ||
-            (size_t)draw->count > (indexes.size - draw->index_offset) / width) {
+        Eu4IndexRangeStatus range = eu4_gfx_indexed_range(
+            indexes.data, indexes.size, draw->index_offset, width, draw->count,
+            draw->base_vertex, &vmax);
+        if (range == EU4_INDEX_RANGE_INVALID_VIEW) {
             return fail(reason, reason_size,
                         @"indexed draw index range runs past its buffer");
         }
-        if (!eu4_gfx_indexed_range(indexes.data, indexes.size, draw->index_offset,
-                                   width, draw->count, draw->base_vertex, &vmin,
-                                   &vmax)) {
+        if (range == EU4_INDEX_RANGE_INVALID_VERTEX) {
             return fail(reason, reason_size,
                         @"indexed draw accesses a negative or out-of-domain vertex index");
         }
@@ -1082,7 +1125,6 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
             return fail(reason, reason_size,
                         @"draw range exceeds the signed GL parameter domain");
         }
-        vmin = draw->first;
         vmax = last;
     }
 
@@ -1122,12 +1164,9 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                 return fail(reason, reason_size,
                             @"enabled attribute %zu has a negative offset", i);
             }
-            int64_t amax = 0;
-            if (!eu4_gfx_attribute_max(vmax, item->divisor, draw->instance_count,
-                                       &amax)) {
-                return fail(reason, reason_size,
-                            @"attribute %zu has an invalid access range", i);
-            }
+            int64_t amax = item->divisor == 0
+                               ? vmax
+                               : (int64_t)((draw->instance_count - 1u) / item->divisor);
             uint64_t end = 0;
             uint64_t element_width = (uint64_t)item->components *
                                      (uint64_t)type_width;
@@ -1171,6 +1210,11 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
             uniform->elements < 1 || uniform->elements > INT32_MAX) {
             return fail(reason, reason_size, @"uniform %s has an invalid extent",
                         uniform->name);
+        }
+        if (uniform->columns > 1 &&
+            (uniform->scalar != EU4_UNIFORM_FLOAT || uniform->rows < 2)) {
+            return fail(reason, reason_size,
+                        @"uniform %s is not a representable matrix", uniform->name);
         }
         size_t extent = 0;
         if (!checked_mul_size(uniform->rows, uniform->columns, &extent) ||
@@ -1227,41 +1271,47 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                 return fail(reason, reason_size,
                             @"texture level has no backing storage");
             }
-            if (!compressed) {
+            /* One extent calculation: uncompressed units are pixels, BC3 units
+               are 4x4 blocks. The declared payload encoding must agree with the
+               internal format; the format alone does not establish the encoding. */
+            uint64_t columns = level->width;
+            uint64_t rows = level->height;
+            uint64_t bytes_per_unit = 0;
+            if (compressed) {
+                columns = (columns + 3u) / 4u;
+                rows = (rows + 3u) / 4u;
+                bytes_per_unit = 16u;
                 if (!known_layout(level->layout)) {
                     return fail(reason, reason_size,
                                 @"texture level has no usable byte layout");
                 }
-                uint64_t bytes_per_pixel =
-                    encoding == EU4_TEXTURE_UNCOMPRESSED_RGBA16F ? 8u : 4u;
-                uint64_t expected_row = (uint64_t)level->width * bytes_per_pixel;
-                if ((uint64_t)level->row_stride != expected_row) {
+            } else if (encoding == EU4_TEXTURE_UNCOMPRESSED_RGBA16F) {
+                if (level->layout != EU4_LAYOUT_RGBA16F) {
                     return fail(reason, reason_size,
-                                @"texture level row stride disagrees with its width");
+                                @"texture level layout disagrees with its format");
                 }
-                size_t pixels = 0;
-                size_t payload = 0;
-                if (!checked_mul_size(level->width, level->height, &pixels) ||
-                    !checked_mul_size(pixels, (size_t)bytes_per_pixel, &payload)) {
-                    return fail(reason, reason_size,
-                                @"texture level extent overflows its byte count");
-                }
-                if (level->data.size < payload) {
-                    return fail(reason, reason_size,
-                                @"texture level payload is too small");
-                }
+                bytes_per_unit = 8u;
             } else {
-                uint64_t blocks_x = ((uint64_t)level->width + 3u) / 4u;
-                uint64_t blocks_y = ((uint64_t)level->height + 3u) / 4u;
-                uint64_t expected_row = blocks_x * 16u;
-                if ((uint64_t)level->row_stride != expected_row) {
+                if (level->layout != EU4_LAYOUT_RGBA8 &&
+                    level->layout != EU4_LAYOUT_BGRA8) {
                     return fail(reason, reason_size,
-                                @"compressed texture level row stride disagrees with its width");
+                                @"texture level layout disagrees with its format");
                 }
-                if (level->data.size < expected_row * blocks_y) {
-                    return fail(reason, reason_size,
-                                @"compressed texture level payload is too small");
-                }
+                bytes_per_unit = 4u;
+            }
+            uint64_t expected_row = columns * bytes_per_unit;
+            if ((uint64_t)level->row_stride != expected_row) {
+                return fail(reason, reason_size,
+                            @"texture level row stride disagrees with its width");
+            }
+            size_t payload = 0;
+            if (!checked_mul_size((size_t)expected_row, (size_t)rows, &payload)) {
+                return fail(reason, reason_size,
+                            @"texture level extent overflows its byte count");
+            }
+            if (level->data.size < payload) {
+                return fail(reason, reason_size,
+                            @"texture level payload is too small");
             }
         }
     }
@@ -1311,6 +1361,12 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
 
     if (workload->state.viewport[2] <= 0 || workload->state.viewport[3] <= 0) {
         return fail(reason, reason_size, @"viewport has an invalid extent");
+    }
+    if (workload->state.scissor &&
+        (workload->state.scissor_box[2] < 0 ||
+         workload->state.scissor_box[3] < 0)) {
+        return fail(reason, reason_size,
+                    @"scissor rectangle has a negative extent");
     }
     return EU4_OK;
 }

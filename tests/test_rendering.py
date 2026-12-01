@@ -16,48 +16,59 @@ from tools.replay import replay
 
 
 class RenderingTests(unittest.TestCase):
-    def test_direct_native_workload_matches_serialized_execution(self):
-        support.host(self, "gl")
+    def test_public_fixture_rendering_contract(self):
+        host = support.host(self, "gl")
         direct = support.direct(self)
         fixture = support.REPO_ROOT / "tests/fixtures/tiny-gl"
+        expected = bytes([255, 255, 0, 255]) * 16
+        digest = sha256_file(fixture / "blobs/vertex.bin")
+
+        def execute(input_dir, out):
+            completed = subprocess.run(
+                [str(host), "--input", str(input_dir), "--out", str(out),
+                 "--mode", "draw"], capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            rows = [json.loads(line) for line in completed.stdout.splitlines()
+                    if line.strip()]
+            post = [row for row in rows
+                    if row["phase"] == "post" and row["transition"] == 0]
+            self.assertEqual(len(post), 1, rows)
+            return post[0]
+
         serialized_dir = support.scratch(self)
-        serialized = replay("gl", fixture, serialized_dir)
-        self.assertEqual(serialized["exit_code"], 0, serialized)
-        self.assertEqual(serialized["execution"], "completed", serialized)
+        post = execute(fixture, serialized_dir)
+        self.assertEqual((serialized_dir / "result.bgra").read_bytes(), expected)
+        self.assertEqual(post["submitted"], 1)
+        attributes = post["attributes"]
+        self.assertEqual(set(attributes), {"in_POSITION", "in_TINT"})
+        for record in attributes.values():
+            self.assertEqual(record["sha256"], digest)
+        # Interleaved attributes over one declared resource share one GL buffer.
+        shared = set(post["attribute_buffers"].values())
+        self.assertEqual(len(shared), 1, post["attribute_buffers"])
+        self.assertNotEqual(shared.pop(), 0)
+
+        # The direct-native host must produce the same bytes.
         direct_dir = support.scratch(self)
         completed = subprocess.run(
             [str(direct), "--input", str(fixture), "--out", str(direct_dir)],
             capture_output=True, text=True)
-        # The host also executes its validation-only refusal controls.
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        # Fragment colour RGB(0,1,1) in lower-left BGRA8 rows.
-        expected = bytes([255, 255, 0, 255]) * 16
-        for directory in (serialized_dir, direct_dir):
-            self.assertEqual((directory / "result.bgra").read_bytes(), expected)
+        self.assertEqual((direct_dir / "result.bgra").read_bytes(), expected)
 
-    def test_two_attributes_share_one_vertex_buffer(self):
-        host = support.host(self, "gl")
-        fixture = support.REPO_ROOT / "tests/fixtures/tiny-gl"
-        out = support.scratch(self)
-        completed = subprocess.run(
-            [str(host), "--input", str(fixture), "--out", str(out),
-             "--mode", "draw"], capture_output=True, text=True)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        rows = [json.loads(line) for line in completed.stdout.splitlines()
-                if line.strip()]
-        post = [row for row in rows
-                if row["phase"] == "post" and row["transition"] == 0]
-        self.assertEqual(len(post), 1, rows)
-        attributes = post[0]["attributes"]
-        self.assertEqual(set(attributes), {"in_POSITION", "in_TINT"})
-        # Both attributes read the same GL buffer resource, not a copy per
-        # attribute, and that resource holds the fixture's interleaved bytes.
-        buffers = set(post[0]["attribute_buffers"].values())
-        self.assertEqual(len(buffers), 1, post[0]["attribute_buffers"])
-        self.assertNotEqual(buffers.pop(), 0)
-        digest = sha256_file(fixture / "blobs/vertex.bin")
-        for record in attributes.values():
-            self.assertEqual(record["sha256"], digest)
+        # Distinct declared identities stay distinct even with identical bytes.
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        vertex = next(item for item in document["resources"]
+                      if item["id"] == "vertex-buffer")
+        document["resources"].append(dict(vertex, id="vertex-buffer-copy"))
+        document["attributes"][1]["buffer"] = "vertex-buffer-copy"
+        support.write_workload(directory, document)
+        distinct_dir = support.scratch(self)
+        distinct = execute(directory, distinct_dir)
+        self.assertEqual((distinct_dir / "result.bgra").read_bytes(), expected)
+        identities = set(distinct["attribute_buffers"].values())
+        self.assertEqual(len(identities), 2, distinct["attribute_buffers"])
+        self.assertNotIn(0, identities)
 
     def test_corrupted_sampled_texture_is_detected(self):
         support.host(self, "metal")
@@ -108,6 +119,8 @@ class RenderingTests(unittest.TestCase):
                 {"name": "ExtraSampler", "unit": 0}), "exactly one sampler"),
             "incorrect sampler name": (lambda d: d["samplers"][0].__setitem__(
                 "name", "OtherSampler"), "samples mapsampler"),
+            "multisample target": (lambda d: d["target"].__setitem__(
+                "samples", 4), "single-sample"),
         }
         for name, (mutate, fragment) in cases.items():
             with self.subTest(case=name):

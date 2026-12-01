@@ -125,6 +125,26 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
                                "an enabled attribute has no GLSL name");
         }
     }
+    for (size_t i = 0; i < workload->buffer_count; i++) {
+        if (workload->buffers[i].bytes.size > (size_t)PTRDIFF_MAX) {
+            return unsupported(reason, reason_size,
+                               "buffer %zu exceeds the native signed size domain", i);
+        }
+    }
+    for (size_t i = 0; i < workload->uniform_count; i++) {
+        const Eu4Uniform *uniform = &workload->uniforms[i];
+        if (uniform->scalar != EU4_UNIFORM_FLOAT || uniform->columns != 1) {
+            return unsupported(reason, reason_size,
+                               "uniform %s type has no OpenGL submission yet",
+                               uniform->name);
+        }
+    }
+    for (size_t i = 0; i < workload->program.constant_count; i++) {
+        if (workload->program.constants[i].consumed_bytes != 0) {
+            return unsupported(reason, reason_size,
+                               "constant block submission is not reconstructed");
+        }
+    }
     for (size_t i = 0; i < workload->texture_binding_count; i++) {
         const Eu4TextureBinding *binding = &workload->texture_bindings[i];
         const Eu4Texture *texture = &workload->textures[binding->texture_index];
@@ -151,11 +171,7 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
         for (size_t j = 0; j < i; j++) {
             const Eu4TextureBinding *other = &workload->texture_bindings[j];
             if (other->texture_index != binding->texture_index) continue;
-            if (!same_sampler_state(&other->sampler, &binding->sampler) ||
-                workload->textures[other->texture_index].base_level !=
-                    texture->base_level ||
-                workload->textures[other->texture_index].max_level !=
-                    texture->max_level) {
+            if (!same_sampler_state(&other->sampler, &binding->sampler)) {
                 return unsupported(reason, reason_size,
                                    "one texture resource is bound with incompatible "
                                    "per-unit sampler state");
@@ -332,19 +348,21 @@ static Eu4Status prepare_target(const Eu4Workload *workload,
 static Eu4Status prepare_textures(const Eu4Workload *workload,
                                   Eu4GlResources *resources, char *reason,
                                   size_t reason_size) {
-    if (workload->texture_binding_count == 0) return EU4_OK;
-    resources->textures = calloc(workload->texture_binding_count, sizeof(GLuint));
+    if (workload->texture_count == 0) return EU4_OK;
+    resources->textures = calloc(workload->texture_count, sizeof(GLuint));
     if (resources->textures == NULL) {
         return fail(reason, reason_size, "out of memory");
     }
-    resources->texture_count = workload->texture_binding_count;
+    resources->texture_count = workload->texture_count;
     for (size_t i = 0; i < workload->texture_binding_count; i++) {
         const Eu4TextureBinding *binding = &workload->texture_bindings[i];
         const Eu4Texture *texture = &workload->textures[binding->texture_index];
         const Eu4SamplerState *sampler = &binding->sampler;
+        if (resources->textures[binding->texture_index] != 0) continue;
+        GLuint *handle = &resources->textures[binding->texture_index];
         glActiveTexture(GL_TEXTURE0 + binding->unit);
-        glGenTextures(1, &resources->textures[i]);
-        glBindTexture(GL_TEXTURE_2D, resources->textures[i]);
+        glGenTextures(1, handle);
+        glBindTexture(GL_TEXTURE_2D, *handle);
         for (size_t j = 0; j < texture->level_count; j++) {
             const Eu4TextureLevel *level = &texture->levels[j];
             /* The recorder always read levels as RGBA8, so the upload layout is
@@ -572,11 +590,6 @@ static Eu4Status bind_uniforms(const Eu4Workload *workload, Eu4GlResources *reso
                                "captured uniform %s is not active in the program",
                                item->name);
         }
-        if (item->scalar != EU4_UNIFORM_FLOAT || item->columns != 1) {
-            return unsupported(reason, reason_size,
-                               "uniform %s type has no OpenGL submission yet",
-                               item->name);
-        }
         const GLfloat *values = (const GLfloat *)item->data.data;
         GLsizei elements = (GLsizei)item->elements;
         switch (item->rows) {
@@ -630,8 +643,9 @@ Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
 
     glUseProgram(resources->program);
     for (size_t i = 0; i < workload->texture_binding_count; i++) {
-        glActiveTexture(GL_TEXTURE0 + workload->texture_bindings[i].unit);
-        glBindTexture(GL_TEXTURE_2D, resources->textures[i]);
+        const Eu4TextureBinding *binding = &workload->texture_bindings[i];
+        glActiveTexture(GL_TEXTURE0 + binding->unit);
+        glBindTexture(GL_TEXTURE_2D, resources->textures[binding->texture_index]);
     }
     status = bind_uniforms(workload, resources, reason, reason_size);
     if (status != EU4_OK) return status;
@@ -675,7 +689,9 @@ void gl_release(Eu4GlResources *resources) {
     if (resources->program != 0) glDeleteProgram(resources->program);
     if (resources->textures != NULL) {
         for (size_t i = 0; i < resources->texture_count; i++) {
-            glDeleteTextures(1, &resources->textures[i]);
+            if (resources->textures[i] != 0) {
+                glDeleteTextures(1, &resources->textures[i]);
+            }
         }
         free(resources->textures);
     }

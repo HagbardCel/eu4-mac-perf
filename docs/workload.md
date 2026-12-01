@@ -38,19 +38,22 @@ qualified inputs remain byte-identical.
 
 Configuration (extent, format, precision) is separate from initialization:
 
-| Mode | Required initialization data |
-| --- | --- |
-| `seed` | `initial_color` `{blob, layout, origin}`, exactly `width × height × 4` bytes. `layout` is `RGBA8` or `BGRA8`, `origin` is `lower_left` or `top_left`. |
-| `clear` | `clear_color` `[r, g, b, a]`. No seed image. |
-| `existing` | Neither; the attachment must resolve to an existing backend-owned resource. CPU bytes are not accepted. |
+| Mode | Required initialization data | Forbidden |
+| --- | --- | --- |
+| `seed` | `initial_color` `{blob, layout, origin}`, exactly `width × height × 4` bytes. `layout` is `RGBA8` or `BGRA8`, `origin` is `lower_left` or `top_left`. | `clear_color` |
+| `clear` | `clear_color` `[r, g, b, a]`, all finite. | `initial_color` |
+| `existing` | None. The attachment must resolve to an existing backend-owned resource. | `initial_color`, `clear_color`, `initial_depth`, `initial_stencil` |
 
 `initial_depth` is required whenever `depth_bits > 0` and the attachment is not
 `existing`, and must be in `[0, 1]`. `initial_stencil` is required in the same
-cases and must be `0..255`. Missing observations are never interpreted as
-zeroes.
+cases and must be `0..255`. Initialization supplied without a corresponding
+attachment is rejected. Missing observations are never interpreted as zeroes.
 
-The current backends reconstruct `seed` only and refuse `clear` and `existing`
-rather than inventing or round-tripping attachment contents.
+`existing` records initialization intent only: the current typed contract has
+no identity for a particular external attachment, so it documents the
+requirement for the subsequent resource-lifecycle implementation rather than
+resolving one. The current backends reconstruct `seed` only and refuse `clear`
+and `existing` rather than inventing or round-tripping attachment contents.
 
 ## resources and buffers
 
@@ -88,7 +91,10 @@ array of bindings. Every binding has `blob`, `binding`, `consumed_bytes` and an
 optional `stages` mask (`1` vertex, `2` fragment). `stages == 0` records imported
 evidence whose stage scope was not observed; backends must not treat it as an
 arbitrary stage choice. Bindings may share a numeric index only when their stage
-scopes are disjoint.
+scopes are disjoint. The OpenGL backend refuses any binding with a nonempty
+consumed prefix because constant-block submission is not reconstructed; the
+Metal Sprite program requires exactly one binding at index 1 consuming exactly
+96 bytes.
 
 ## attributes
 
@@ -114,11 +120,16 @@ element does not require a complete trailing stride.
 
 `type` is `float`, `int`, `uint` or `bool`. `components` is the legacy vector
 width and means one column; matrices use explicit `rows` and `columns` (each
-`1..4`). `elements` is the array length. The payload length must equal
-`rows × columns × elements × 4`. Descriptor names must be nonempty and
-NUL-terminated within their fixed-size arrays, unique within their collection,
-and a sampler may not reuse a uniform's name. Backends refuse newly represented
-scalar and matrix forms until they submit them natively.
+`1..4`, and only `float` with at least two rows). Supplying `components`
+together with `rows`/`columns`, or supplying only one of the matrix dimensions,
+is invalid. `elements` is the array length. The payload length must equal
+`rows × columns × elements × 4`; scalar families are stored in 4-byte units
+(float IEEE-754, int/uint two's complement, bool 0 or 1), and matrix payloads
+are column-major, as GLSL and GL uniform submission expect. Descriptor names
+must be nonempty and NUL-terminated within their fixed-size arrays, unique
+within their collection, and a sampler may not reuse a uniform's name. Backends
+refuse newly represented scalar and matrix forms until they submit them
+natively.
 
 ## textures, bindings and samplers
 
@@ -144,16 +155,18 @@ multiple units.
 Supported structural representations are uncompressed RGBA8, RGBA16F and BC3
 (DXT5):
 
-| Format | Row extent | Payload |
-| --- | --- | --- |
-| RGBA8 / BGRA8 | `width × 4` | `row_stride × height` |
-| RGBA16F | `width × 8` | `row_stride × height` |
-| BC3 | `16 × ceil(width / 4)` | `row_stride × ceil(height / 4)` |
+| Internal format | Declared payload layout | Row extent | Payload |
+| --- | --- | --- | --- |
+| RGBA8 / sRGB8_ALPHA8 | `RGBA8` or `BGRA8` | `width × 4` | `row_stride × height` |
+| RGBA16F | `RGBA16F` (four ordered IEEE binary16 components) | `width × 8` | `row_stride × height` |
+| BC3 / DXT5 | no uncompressed channel interpretation | `16 × ceil(width / 4)` | `row_stride × ceil(height / 4)` |
 
-The compression flag must agree with the format. Level identities are unique
-within a resource. The current backends execute uncompressed RGBA8 sampling
-only; compressed and floating-point resources are represented and validated but
-refused by both backends.
+The declared payload layout must agree with the internal format; the internal
+format alone does not establish the upload encoding. The compression flag must
+agree with the format. Level identities are unique within a resource. The
+current backends execute uncompressed RGBA8 sampling only; compressed and
+floating-point resources are represented and validated but refused by both
+backends.
 
 ```json
 "samplers": [{"name": "MapSampler", "unit": 0}]
@@ -172,7 +185,7 @@ Required by every backend:
 | `depth` | `{test, func, write}`. |
 | `stencil` | `{test}`. |
 | `cull` | `{enabled}`, plus the optional `effect_unobserved`. |
-| `scissor` | `{enabled, box}`, original GL coordinates; a negative origin is valid GL state. |
+| `scissor` | `{enabled, box}`, original GL coordinates; a negative origin is valid GL state, a negative width or height is not. |
 | `viewport` | `[x, y, width, height]`, lower-left. |
 | `gl_state` | Optional GL-only restore extras (see below). |
 
@@ -220,11 +233,14 @@ An indexed draw additionally requires `index_type` (`5121`, `5123` or `5125`),
 ```
 
 For a non-indexed draw no index binding may be present and `base_vertex` must be
-zero. For an indexed draw the index view must fit its resource, every effective
-index (`index + base_vertex`) must be nonnegative and within the signed 32-bit
-vertex domain, and the draw's accessed vertex range is validated once against
-every enabled attribute. Zero-count draws, primitive restart and base-instance
-semantics are not represented.
+zero. `count` must fit the signed 32-bit GL count domain, and `index_offset`
+must fit the serialized 32-bit byte domain for both native and serialized input.
+For an indexed draw the index view must fit its resource, every effective index
+(`index + base_vertex`) must be nonnegative and within the signed 32-bit vertex
+domain, and the draw's accessed vertex range is validated once against every
+enabled attribute. The index-view bounds and effective-range calculation have
+one authority in `renderer/draw_semantics.h`. Zero-count draws, primitive
+restart and base-instance semantics are not represented.
 
 Indexed and instanced draws, and nonzero divisors, are structurally validated
 but currently refused by both backends, which have not implemented their

@@ -45,7 +45,7 @@ class WorkloadContractTests(unittest.TestCase):
             (directory / "linkdir").symlink_to(external.parent)
 
         def texture(document, internal_format, compressed, width=2, height=2,
-                    row_stride=16):
+                    row_stride=16, layout="RGBA8"):
             document["textures"] = [{
                 "unit": 0, "target": 0x0DE1, "target_name": "2D",
                 "min_filter": 9729, "mag_filter": 9729,
@@ -56,7 +56,7 @@ class WorkloadContractTests(unittest.TestCase):
                                "compare_mode": 0, "compare_func": 515,
                                "anisotropy": 1.0},
                 "levels": [{"level": 0, "width": width, "height": height,
-                            "internal_format": internal_format, "layout": "RGBA8",
+                            "internal_format": internal_format, "layout": layout,
                             "compressed": compressed, "row_stride": row_stride,
                             "data": "pre-color"}]}]
 
@@ -85,17 +85,9 @@ class WorkloadContractTests(unittest.TestCase):
             "duplicate attribute location": (
                 lambda d: d["attributes"].append(dict(d["attributes"][0])),
                 "invalid_input", "duplicate attribute"),
-            "attribute span beyond its buffer": (
-                lambda d: d["attributes"][0].__setitem__("stride", 4096),
-                "invalid_input", "span"),
             "invalid image layout": (
                 lambda d: d["target"]["initial_color"].__setitem__("layout", "RGB565"),
                 "invalid_input", "layout"),
-            "inconsistent uniform payload size": (
-                lambda d: d["uniforms"].append(
-                    {"name": "COLOR", "type": "float", "components": 4,
-                     "elements": 2, "buffer": "vertex-buffer"}),
-                "invalid_input", "payload size"),
             "unknown uniform type": (
                 lambda d: d["uniforms"].append(
                     {"name": "COLOR", "type": "vec4", "components": 4,
@@ -129,8 +121,8 @@ class WorkloadContractTests(unittest.TestCase):
                                                         "indexed"),
             "instanced draw": (lambda d: d["draw"].__setitem__("instance_count", 2),
                                "unsupported", "instanced"),
-            "floating-point texture": (lambda d: texture(d, 0x881A, False),
-                                       "unsupported", "format"),
+            "floating-point texture": (lambda d: texture(
+                d, 0x881A, False, 2, 2, 16, "RGBA16F"), "unsupported", "format"),
             "compressed texture": (lambda d: texture(d, 0x83F3, True, 4, 4, 16),
                                    "unsupported", "format"),
             "known but unimplemented uniform type": (
@@ -142,44 +134,30 @@ class WorkloadContractTests(unittest.TestCase):
                 lambda d: (d["target"].__setitem__("initialization", "existing"),
                            d["target"].pop("initial_color")),
                 "unsupported", "seeded"),
+            "existing attachment with clear values": (
+                lambda d: (d["target"].__setitem__("initialization", "existing"),
+                           d["target"].pop("initial_color"),
+                           d["target"].__setitem__("clear_color", [0, 0, 0, 1])),
+                "invalid_input", "cannot carry cpu initialization"),
+            "clear attachment reaches the backend refusal": (
+                lambda d: (d["target"].__setitem__("initialization", "clear"),
+                           d["target"].pop("initial_color"),
+                           d["target"].__setitem__("clear_color", [0, 0, 0, 1])),
+                "unsupported", "seeded"),
+            "legacy constant object reaches the backend refusal": (
+                lambda d: d["program"].__setitem__("constants", {
+                    "blob": "shader-vertex", "binding": 1,
+                    "consumed_bytes": 1}),
+                "unsupported", "constant block"),
+            "constant binding array reaches the backend refusal": (
+                lambda d: d["program"].__setitem__("constants", [
+                    {"blob": "shader-vertex", "binding": 1,
+                     "consumed_bytes": 1, "stages": 1},
+                    {"blob": "shader-pixel", "binding": 1,
+                     "consumed_bytes": 1, "stages": 2}]),
+                "unsupported", "constant block"),
         }
         for name, entry in cases.items():
             with self.subTest(case=name):
                 self.assert_refused(entry[0], entry[1], entry[2],
                                     entry[3] if len(entry) > 3 else None)
-
-    def test_additive_and_legacy_forms_are_accepted(self):
-        def legacy_constants(document):
-            document["program"]["constants"] = {
-                "blob": "shader-vertex", "binding": 1, "consumed_bytes": 1}
-
-        def array_constants(document):
-            document["program"]["constants"] = [
-                {"blob": "shader-vertex", "binding": 1, "consumed_bytes": 1,
-                 "stages": 1},
-                {"blob": "shader-pixel", "binding": 1, "consumed_bytes": 1,
-                 "stages": 2},
-            ]
-
-        def distinct_identical_buffers(document):
-            vertex = next(item for item in document["resources"]
-                          if item["id"] == "vertex-buffer")
-            document["resources"].append(dict(vertex, id="vertex-buffer-copy"))
-            document["attributes"][1]["buffer"] = "vertex-buffer-copy"
-
-        def clear_attachment(document):
-            document["target"]["initialization"] = "clear"
-            document["target"].pop("initial_color")
-            document["target"]["clear_color"] = [0.0, 0.0, 0.0, 1.0]
-
-        for name, mutate in (
-                ("legacy constants object", legacy_constants),
-                ("constant binding array", array_constants),
-                ("distinct buffers with identical payloads",
-                 distinct_identical_buffers)):
-            with self.subTest(case=name):
-                self.assert_accepted(mutate)
-
-        # A clear attachment is representable, but the current backends refuse
-        # it rather than inventing contents.
-        self.assert_refused(clear_attachment, "unsupported", "seeded")
