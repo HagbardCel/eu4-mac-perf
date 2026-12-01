@@ -25,23 +25,29 @@ typedef struct Eu4GlResources Eu4GlResources;
 
 /* Prepare the colour attachment, seed image, textures, program and vertex
  * buffers from an already validated workload (see eu4_workload_validate).
- * Returns EU4_UNSUPPORTED for backend-specific narrowings and
- * EU4_EXECUTION_ERROR when the driver refuses an operation. */
+ * Backend admission runs before any GPU object is allocated: valid operations
+ * this implementation cannot execute faithfully return EU4_UNSUPPORTED.
+ * Returns EU4_EXECUTION_ERROR when the driver refuses an operation.
+ *
+ * The returned resources belong to `workload` and are the execution handle;
+ * the caller must keep that workload and its descriptors immutable until
+ * gl_release(). */
 Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
                      char *reason, size_t reason_size);
 
 /* Restore state, bind the prepared resources, submit the draw, and check the
  * resulting GL error. Exactly one submission is issued; a caller that needs a
  * draw-omission control intercepts `glDrawArrays`/`glDrawElements` instead of
- * asking this function to skip work. */
-Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
-                  char *reason, size_t reason_size);
+ * asking this function to skip work. The prepared resources are the execution
+ * handle and identify their workload. */
+Eu4Status gl_draw(Eu4GlResources *resources, char *reason, size_t reason_size);
 
 /* Read the colour attachment back as lower-left BGRA8 rows. */
-Eu4Status gl_read_color(const Eu4Workload *workload, Eu4GlResources *resources,
-                        uint8_t *pixels, char *reason, size_t reason_size);
+Eu4Status gl_read_color(Eu4GlResources *resources, uint8_t *pixels,
+                        char *reason, size_t reason_size);
 
-/* Release every GL object prepared above. */
+/* Release every GL object prepared above. Safe after partially failed
+ * preparation. */
 void gl_release(Eu4GlResources *resources);
 
 #ifdef __cplusplus

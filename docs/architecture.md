@@ -11,9 +11,6 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | Context, submission and readback     | `renderer/adapter_*.mm` |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
-| Native GL state and resource observation | `tools/capture/gl_observation.c` |
-| Original-process GL interception     | `tools/capture/gl_interpose.c` |
-| Capture preparation and verification | `tools/capture.py`   |
 | Evidence and offline execution       | `tools/`             |
 | Independent qualification            | `validation/`        |
 
@@ -25,44 +22,37 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 
 The serialized layer never becomes the renderer's execution interface. A future live adapter constructs typed state and supplies backend-owned resources directly; it does not serialize engine state to disk and does not reconstruct a fake process.
 
-## Observation and acquisition boundary
+## Representation, validity and capability
 
-There is one implementation of OpenGL state and resource observation:
-`tools/capture/gl_observation.c`. It reads the effective state immediately before
-a submission, retains the bytes the observed resources contain, reads the colour
-attachment, and serialises one record shape. It knows nothing about
-qualification cases, draw omission, expected images, evidence publication or
-which process it observes, and it never terminates the observed process.
+Three questions have three owners:
 
-It has two consumers with separate responsibilities:
+| Question | Owner |
+| --- | --- |
+| What can the contract represent? | `renderer/workload.h`, and the deserialization rules in `renderer/workload.mm` |
+| Is the represented operation structurally and semantically valid? | `eu4_workload_validate()` in `renderer/workload.mm` |
+| Can this backend execute it faithfully? | `check_supported_workload()` in each backend |
 
-- `validation/gl_observer.c` is the trusted qualification consumer. It owns
-  restore/post phase naming, transition numbering, draw omission and the
-  process exit contract. It compiles from the validator checkout whenever
-  independent qualification runs.
-- `tools/capture/gl_interpose.c` is the original-process consumer. It owns
-  Darwin interposition of one `glDrawArrays` import, bounded selection of one
-  draw, a process-wide one-shot claim, exactly-once forwarding and the
-  acquisition report. It never omits a draw.
+The common validator does not encode current backend limitations. A valid
+indexed draw therefore reaches the backend, which refuses it with
+`EU4_UNSUPPORTED` until its submission path exists. A malformed or contradictory
+one is `EU4_INVALID_INPUT` before any backend sees it. Backend admission runs
+before allocating GPU resources.
 
-`tools/capture.py` owns operator-side preparation and verification: bounded
-request validation, target and library identity, fresh output admission, and
-validation of a completed acquisition directory. It does not launch an
-application.
+Buffer identity is explicit: attributes and the draw reference workload-local
+buffer-table indices, not embedded byte views. One declared resource is uploaded
+once even when several attributes consume it at different offsets and strides;
+two declared identities stay distinct even when their payloads match.
 
-A raw capture directory is an acquisition artifact, not admitted evidence and
-not a rendering input. Rendering never consumes it; workloads remain the only
-maintained input representation. Because observation itself consumes GL errors
-through `glGetError()`, observation is not transparent to the observed process:
-a pre-existing error fails the observation, and the limitation is disclosed
-rather than hidden. Unselected submissions are forwarded without any diagnostic
-GL query.
-
-Context-dependent queries are gated on actual capabilities. No sampler-object
-binding is queried, because the recorded legacy profile has no sampler objects;
-the attribute divisor is read only when `GL_ARB_instanced_arrays` is advertised.
-A successful query on a modern profile is never treated as evidence that the
-original legacy profile supports the same operation.
+Texture images, texture bindings and sampler state are separate descriptors;
+`Eu4SamplerBinding` only associates a shader-visible sampler name with a bound
+unit. OpenGL allocates one texture object per canonical texture resource and
+binds it per unit, mirroring the buffer identity rule; a resource bound to
+several units must use compatible sampler state. Metal validates the
+reconstructed Sprite's fixed input interface during admission and builds its
+vertex descriptor once; it does not maintain a generic vertex-format layer for
+a single shader. `EU4_ATTACHMENT_EXISTING`
+records initialization intent only until the resource-lifecycle work provides an
+identity for an external attachment.
 
 ## Boundaries
 
@@ -70,7 +60,9 @@ original legacy profile supports the same operation.
 - Rendering behaviour follows verified engine state, shader semantics and resource state. It never branches on a case identity, caller RVA, scene name, historical milestone or expected image.
 - Context creation, presentation, synchronization and observation are adapter responsibilities, not `draw` responsibilities. `renderer/adapter_*.mm` is the single implementation of that orchestration; the trusted qualifier compiles the same files from its own revision and links them with the candidate backend.
 - `prepare` uploads resources; `draw` issues rendering with an already-prepared state. Live execution cannot re-upload every buffer per draw.
+- Prepared resources belong to the validated workload object that produced them and are the execution handle: draw and readback take the resource object, not a second workload pointer. Callers keep the workload and referenced descriptors immutable until release. Preparation is not yet split into independently reusable attachments, geometry, textures and pipelines; the live-resource work will extract those pieces from the existing functions rather than add a parallel path.
 - One OpenGL backend, one Metal backend. No generic backend class, factory or virtual dispatch layer.
+- Shared mathematical draw semantics live in `renderer/draw_semantics.h`: index decoding, signed base-vertex addition, accessed-vertex and attribute ranges, topology mapping and colour-write masks. There are no separate capture, GL, Metal and replay variants.
 - Shared helpers live with their natural functional owner. There is no `common/`, `core/`, `utils/` or `framework/` layer.
 
 ## Capability contract
@@ -93,9 +85,12 @@ requirement needs it, not because the contract lists it.
 
 `validation/` is owned by the trusted qualifier. Qualification materialises only
 the candidate sources it lists, compiles them with its own invocation, and uses
-its own copy of the workload loader and the comparison code. The candidate's
-build files, replay adapter, tests and comparison are never part of a
-qualification build.
+its own copy of the workload contract and loader (`renderer/workload.h`,
+`renderer/workload.mm`), the adapters, the observer and the comparison code. The
+candidate's build files, replay adapter, tests and comparison are never part of a
+qualification build. A change to the trusted workload contract requires a
+reviewed validator revision and requalification exactly like a candidate
+rendering change.
 
 ## Evidence tiers
 

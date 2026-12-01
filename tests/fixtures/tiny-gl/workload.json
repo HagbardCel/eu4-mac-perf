@@ -11,7 +11,20 @@
       "name": "in_POSITION",
       "normalized": false,
       "offset": 0,
-      "stride": 8
+      "stride": 20
+    },
+    {
+      "buffer": "vertex-buffer",
+      "components": 3,
+      "divisor": 0,
+      "enabled": true,
+      "gl_type": 5126,
+      "integer": false,
+      "location": 1,
+      "name": "in_TINT",
+      "normalized": false,
+      "offset": 8,
+      "stride": 20
     }
   ],
   "draw": {
@@ -40,21 +53,21 @@
     },
     {
       "blob": "blobs/vertex.bin",
-      "bytes": 48,
+      "bytes": 120,
       "id": "vertex-buffer",
-      "sha256": "5308451b42f27763950759933e4c238117d3da16cf6c1d149302db622f5e2968"
+      "sha256": "870a22de2fb166cbb08326e430a9ebcd21b8f4381a488edfb71071388dd6a659"
     },
     {
       "blob": "blobs/shader.vert",
-      "bytes": 104,
+      "bytes": 171,
       "id": "shader-vertex",
-      "sha256": "61fb40a59abeff6122b88b64a4ea18b5159d21af8ed996d1fae5c5880e8cfa98"
+      "sha256": "9bbd0abfba6795a8b16b25f0d3bccda42710aac9850bd70f44f43dee41c51b54"
     },
     {
       "blob": "blobs/shader.frag",
-      "bytes": 74,
+      "bytes": 100,
       "id": "shader-pixel",
-      "sha256": "940e0dcf9b17a70c30e3070a1fef3d8f6273a0e4a6e94f08d2528ba6ce4c0063"
+      "sha256": "5ebafc1265c50a09a31d0f3177b1f2183a470f3fb7e29d16a45eaefc609ccd15"
     }
   ],
   "samplers": [],

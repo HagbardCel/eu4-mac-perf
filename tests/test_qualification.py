@@ -64,6 +64,27 @@ class QualificationTests(unittest.TestCase):
                 self.assertEqual(qualify.verdict_for(entries_, selected, self_test),
                                  expected)
 
+    def test_resource_label_canonicalization(self):
+        def view(position, texcoord):
+            return qualify.canonical_rows([{
+                "attributes": {
+                    "in_POSITION": {"buffer": position, "location": 0},
+                    "in_TINT": {"buffer": texcoord, "location": 1}}}])
+
+        self.assertEqual(view(7, 7), view(19, 19))
+        self.assertNotEqual(view(7, 7), view(7, 8))
+        self.assertNotEqual(view(7, 7), view(0, 0))
+        self.assertEqual(qualify.resource_labels({"a": "x", "b": "x"}),
+                         {"a": "a", "b": "a"})
+        raw = [{"attributes": {"in_POSITION": {"buffer": 7}}}]
+        qualify.canonical_rows(raw)
+        self.assertEqual(raw[0]["attributes"]["in_POSITION"]["buffer"], 7)
+        with self.assertRaises(ValueError):
+            qualify.canonical_rows([{"attributes": {"in_POSITION": {}}}])
+        with self.assertRaises(ValueError):
+            qualify.canonical_rows([{"attributes": {
+                "in_POSITION": {"buffer": True}}}])
+
     def test_native_status_pairs(self):
         cases = [
             ({"execution": "completed"}, 0, None),
