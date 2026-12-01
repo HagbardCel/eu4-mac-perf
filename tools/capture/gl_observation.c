@@ -308,9 +308,18 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                                    (int)unit);
             }
             int32_t index = -1;
-            Eu4Status status = collect_texture(observation, phase, attachment_texture,
-                                               unit, &index, reason, reason_size);
-            if (status != EU4_OK) return status;
+            for (size_t j = 0; j < phase->texture_count; j++) {
+                if (phase->textures[j].unit == (uint32_t)unit) {
+                    index = (int32_t)j;
+                    break;
+                }
+            }
+            if (index < 0) {
+                Eu4Status status = collect_texture(observation, phase,
+                                                   attachment_texture, unit, &index,
+                                                   reason, reason_size);
+                if (status != EU4_OK) return status;
+            }
             uniform->kind = EU4_GL_UNIFORM_SAMPLER;
             uniform->elements = 1;
             uniform->texture_index = (uint32_t)index;

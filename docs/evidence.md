@@ -59,6 +59,55 @@ such invocations must respect the operator's protected-evidence policy.
 
 No additional sandboxing or authorization machinery is involved.
 
+## Raw acquisition artifacts
+
+A native capture writes one **raw acquisition directory**, for example:
+
+```
+<fresh-capture-directory>/
+    request.json               bounded selection and identities
+    observation.json           completion or failure report
+    observed-0-restore.bgra    attachment before the selected submission
+    observed-0-post.bgra       attachment after the selected submission
+    observed-context.txt       GL vendor, renderer, version and profile
+    blobs/                     retained program sources, uniform values,
+                               vertex buffers and 2D texture level-0 bytes
+```
+
+This directory is an acquisition artifact, not admitted evidence and not a
+rendering input. Nothing in `tools.replay` or either backend consumes it; the
+only maintained input representation remains the serialized workload. Raw
+captures are never written into `workloads/`, `import/` or `original/`; the
+existing admission policy in `tools/evidence.py` refuses those destinations and
+`tools/capture.py` uses it unchanged. The native writer additionally refuses an
+existing destination file, writes the required payloads before the completion
+report, and marks the transaction incomplete when any check or write fails.
+
+`request.json` records the bounded selection, the interception library, the
+executable and its pinned expected digest, and the declared evidence tier. The
+native adapter re-hashes its own executable: the `original-eu4` tier is only
+reported when that digest equals the pinned original identity, and a fixture that
+matches the pinned identity is refused as a tier mismatch. A synthetic fixture is
+therefore identified as synthetic even though it uses exactly the same
+observation implementation.
+
+`observation.json` is complete only when the pre- and post-submission
+observations succeeded, exactly one real submission occurred, attachment and
+framebuffer continuity were established, the observed resources are
+representable by the current rendering contract, and every required artifact was
+written. A successful acquisition is not a qualified workload and produces no
+qualification verdict.
+
+The observation path consumes pending GL errors through `glGetError()`, so it is
+not claimed to be universally transparent to the observed process. A
+pre-existing or observation-induced error fails the observation; the draw is
+still forwarded exactly once.
+
+No authentic original-EU4 acquisition with this implementation has been
+performed. The maintained evidence archive remains the consumed authority, and a
+new live capture requires explicit operator authorization for an identified
+evidence gap.
+
 ## Identity sources
 
 | Artifact           | Identity                                                           |

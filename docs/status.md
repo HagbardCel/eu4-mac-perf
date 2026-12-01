@@ -18,11 +18,19 @@ The qualified source closure is the candidate `ALLOWLIST` **plus** the trusted
 validator implementation: the workload contract and loader
 (`renderer/workload.h`, `renderer/workload.mm`), the native adapter headers and
 implementations (`renderer/adapter*.h`, `renderer/adapter_*.mm`), the trusted
-observer (`validation/gl_observer.c`), the validator implementation in
-`validation/`, and `tools/compare.py` with `tools/evidence.py`. The approved
+observer (`validation/gl_observer.c`) and the shared observation primitives it
+uses (`tools/capture/gl_observation.c`, `tools/capture/gl_observation.h`), the
+validator implementation in `validation/`, and `tools/compare.py` with
+`tools/evidence.py`. The approved
 validator commit identifies these sources; a change to any of them requires
 requalification exactly as a change to candidate rendering code does. Documentation-only commits leave the closure
 byte-identical; any change to it requires a new run and a new row here.
+
+> **Requalification required.** The shared observation extraction changed the
+> trusted observation source. The row above records the last independently
+> qualified revision and remains the authority for that revision only; it does
+> not cover this change. A new full four-case qualification from an approved
+> validator revision remains mandatory before merge.
 
 ## Acceptance workflow
 
@@ -47,6 +55,9 @@ Two commands, in this order:
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
 | Independent qualification | `validation/` | The four mandatory cases, confined compilation and execution, retained observations. |
+| Native single-draw observation | `tools/capture/gl_observation.c` | One texture-backed RGBA8 colour attachment, one linked vertex/fragment program, float-vector uniforms, 2D RGBA8 textures and buffer-backed attributes. Shared by the trusted observer and the capture adapter; a pre-existing or observation-induced GL error fails the observation. |
+| Original-process interception | `tools/capture/gl_interpose.c` | One `glDrawArrays` import, one bounded selected transaction, process-wide one-shot claim, exactly-once forwarding, restoration of every GL value it modifies. Exercised only by an injected x86-64 synthetic fixture. |
+| Capture preparation and verification | `tools/capture.py` | Bounded request, target and library identity, fresh output admission, artifact verification. No application launcher. |
 
 ## Scientific results of the qualified revision
 
@@ -109,8 +120,28 @@ Refused with a precise unsupported result, never approximated:
   not arbitrary pre-draw contents; non-uniform observations remain unsupported.
 - Multi-operation workloads, resource-lifetime reuse and externally owned render
   targets are not implemented.
-- The general shader translator, native capture, live engine adapters,
-  multi-frame replay, profiling and native DSH integration are not implemented.
+- Observation consumes pending GL errors through `glGetError()`. A pre-existing
+  error therefore fails the observation; observation-induced errors invalidate
+  it. Unselected submissions perform no diagnostic GL query, but universal
+  transparency is not claimed.
+- The capture adapter supports one selected non-indexed `glDrawArrays`, one
+  texture-backed single-sample RGBA8 colour attachment without depth or stencil,
+  one level per 2D RGBA8 texture, float-vector uniforms and buffer-backed
+  attributes. Anything outside that subset is refused with the first failed
+  check recorded.
+- The capture adapter's optional target-extent selector is verified from the
+  pre-submission observation, after the one-shot claim, because evaluating it
+  before selection would require diagnostic GL queries on every draw.
+- The maintained interceptor has been exercised only through an injected
+  x86-64 synthetic fixture. Its original-process caller identity, its
+  applicability to the pinned EU4 executable and any authentic original
+  acquisition using it are **not established**. No EU4 launch or capture was
+  performed.
+- A raw capture directory is an acquisition artifact. Workload materialisation,
+  evidence publication and promotion, full-frame recording, indexed/instanced
+  capture and asynchronous capture are not implemented.
+- The general shader translator, live engine adapters, multi-frame replay,
+  profiling and native DSH integration are not implemented.
 
 ## Outstanding functionality
 
@@ -120,7 +151,8 @@ Refused with a precise unsupported result, never approximated:
 | General shader translation | not implemented |
 | Multi-operation rendering and resource lifetimes | not implemented |
 | Complete menu-frame replay | not implemented |
-| Native observation and capture | not implemented (requires operator authorisation) |
+| Native single-draw observation and interception | implemented and exercised through an injected x86-64 synthetic fixture; original-EU4 capture not established |
+| Full-frame acquisition, workload materialisation, live engine capture | not implemented |
 | Live engine adapters over this workload contract | not implemented |
 | Profiling and performance work | not implemented |
 | Native DSH integration and autonomous sessions | not implemented |

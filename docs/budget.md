@@ -36,25 +36,80 @@ The budget is a design constraint, not a quota. Never compress formatting, drop 
 
 `git ls-files` over the extension set above, counting physical lines. No census framework is maintained.
 
-## Allocation and measured size (final pilot correction)
+## Allocation and measured size (native observation foundation)
 
 The allocation is the approved pilot budget and is unchanged. The narrower
 number beside it is the consolidation target, not a replacement allocation.
 
 | Responsibility | Allocation | Consolidation target | Actual |
 | --- | --- | --- | --- |
-| OpenGL backend | 1 250 | — | 649 |
-| Metal backend | 900 | — | 769 |
-| Workload and adapters | 750 | — | 1 510 |
+| OpenGL backend | 1 250 | — | 648 |
+| Metal backend | 900 | — | 709 |
+| Workload and adapters | 750 | — | 1 509 |
 | Engine reconstruction | 150 | — | 150 |
-| Trusted GL observation | 350 | — | 326 |
-| Independent qualification | 1 150 | — | 1 518 |
+| Shared GL observation | — | — | 936 |
+| Original-process interception | — | — | 768 |
+| Trusted GL observation | 350 | — | 135 |
+| Independent qualification | 1 150 | — | 1 844 |
 | Function execution host | 180 | — | 180 |
 | Evidence and CLI | 450 | — | 214 |
+| Capture preparation and verification | — | — | 204 |
 | Migration utilities | 300 | — | 0 |
-| Build and configuration | 120 | — | 59 |
-| Tests | 850 | ~700 | 849 |
-| **Total** | **6 450** | **~6 000** | **6 224** |
+| Build and configuration | 120 | — | 69 |
+| Tests | 850 | ~700 | 1 334 |
+| **Total** | **6 450** | **~6 000** | **8 444** |
+
+The total is now 1 994 lines above the 6 450 allocation and 1 444 lines above
+the 7 000 review threshold. The new enabling responsibilities have no approved
+allocation; they are recorded here pending operator approval and are not
+authorised retroactively by this document.
+
+## Native observation and capture growth
+
+The approved design targeted +815 net source lines with a +1 000 review
+ceiling. The measured change is larger:
+
+| Responsibility | Estimate | Actual added | Actual removed | Net |
+| --- | --- | --- | --- | --- |
+| Shared observation extraction and generalisation, including the trusted consumer | +280 | 1 021 | 276 | +745 |
+| Original native interception | +160 | 768 | 0 | +768 |
+| Capture preparation and reporting | +125 | 204 | 0 | +204 |
+| Build and qualification integration | +35 | 31 | 10 | +21 |
+| Tests | +215 | 495 | 10 | +485 |
+| **Total** | **+815** | **2 519** | **296** | **+2 223** |
+
+The whole-repository measurement is 6 221 → 8 444 lines (+2 223), consistent
+with the per-file measurement above.
+
+Why the existing infrastructure could not be generalised further without
+sacrificing the acceptance criteria:
+
+- The shared observation source must retain program sources, uniform values,
+  vertex-buffer bytes and texture level-0 bytes for the capture consumer while
+  producing the identical qualification record. Retaining bytes and serialising
+  one record shape is most of the extraction cost; it is not separable from the
+  required capture deliverable.
+- The interception adapter's required deliverables include process and
+  executable identity, image-base resolution under Rosetta, exactly-once
+  forwarding, bounded selection, resource-representability refusal, exclusive
+  artifact writing and the complete/failed report envelope. The +160 estimate
+  covered the interposition call itself, not those required behaviours.
+- The command-line estimate did not include target/library identity resolution,
+  fresh-output admission and artifact re-verification, which the acceptance
+  criteria require.
+- The test estimate did not anticipate the native scene needed to distinguish
+  zero, one and two submissions with a non-idempotent blend while asserting the
+  complete GL-state round trip.
+
+No standard API replaces any of these mechanisms: the observation uses OpenGL
+queries and CommonCrypto, the adapter uses Darwin's documented `__interpose`
+section, and the CLI uses `argparse`, `hashlib` and the existing
+`tools.evidence` admission policy. Removing any listed behaviour would remove a
+specified acceptance criterion, so the forecast, not the scope, was wrong.
+
+This growth needs explicit operator approval before merge; the review ceiling is
+not authorisation.
+
 
 The total stays 226 lines inside the allocation but is 174 lines (2.9 %) above
 the 6 050 consolidation upper target, and test source is 99 lines above the

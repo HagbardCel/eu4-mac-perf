@@ -12,7 +12,8 @@ Faithful reconstruction, OpenGL qualification and Metal migration of the Europa 
 
 ```
 renderer/       typed workload contract, faithful GL backend, Metal backend, engine semantics
-tools/          evidence, replay CLI and exact comparison
+tools/          evidence, replay/compare CLIs, capture preparation; tools/capture/ owns the
+                shared native GL observation and the original-process interposer
 validation/     independent qualification: trusted build, observation, verdict
 tests/          behavioural tests for the maintained implementation
 docs/           architecture, budget, status, evidence and scientific knowledge
@@ -22,12 +23,44 @@ docs/           architecture, budget, status, evidence and scientific knowledge
 
 ```
 cmake -S . -B .build/arm64 -G Ninja -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release
-cmake --build .build/arm64   # eu4-gl-host, eu4-metal-host, eu4-direct-workload, eu4-function-host
+cmake --build .build/arm64   # hosts, direct native control, capture library
 
 # The authentic offscreen reference was recorded under x86-64 legacy GL.
 cmake -S . -B .build/x86_64 -G Ninja -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_BUILD_TYPE=Release
 cmake --build .build/x86_64
 ```
+
+`libeu4-gl-capture.dylib` is an injected library, not an executable. Build it
+for the architecture of the process it observes; the pinned original executable
+is x86-64 and runs under Rosetta.
+
+## Native capture foundation
+
+`python3.14 -m tools.capture` prepares and verifies one bounded single-draw
+acquisition. It does not launch an application.
+
+```
+python3.14 -m tools.capture prepare --out <fresh-dir> \
+  --executable <resolved executable> \
+  --library .build/x86_64/libeu4-gl-capture.dylib \
+  --caller-rva 0xed7ba9 --mode 5 --first 0 --count 4 --width 864 --height 558
+
+python3.14 -m tools.capture verify --out <dir>
+```
+
+`prepare` validates the bounded selection, verifies the interception library,
+resolves the executable, compares its digest with the canonical identity in
+[docs/knowledge/target.json](docs/knowledge/target.json), admits a fresh output
+destination through the shared evidence policy, and writes `request.json`. The
+injected library receives the runtime configuration through its subprocess
+environment; no launcher exists in this phase.
+
+The resulting directory is a **raw acquisition artifact**, not a workload and not
+admitted evidence. Only the serialized workload format is renderable input.
+Original-EU4 acquisition with this implementation has not been established; the
+synthetic x86-64 fixture exercises interception, forwarding, acquisition and
+state preservation, and `tests/test_capture.py` retains those controls. See
+[docs/evidence.md](docs/evidence.md).
 
 ## Replay and compare
 
@@ -75,8 +108,9 @@ The qualified source closure is:
 - the trusted workload contract and loader (`renderer/workload.h`,
   `renderer/workload.mm`);
 - the trusted native adapter headers and implementations (`renderer/adapter*.h`,
-  `renderer/adapter_*.mm`) and the trusted observer
-  (`validation/gl_observer.c`);
+  `renderer/adapter_*.mm`), the trusted observer (`validation/gl_observer.c`) and
+  the shared observation primitives it compiles
+  (`tools/capture/gl_observation.c`, `tools/capture/gl_observation.h`);
 - the validator implementation in `validation/`;
 - `tools/compare.py` and `tools/evidence.py`.
 
