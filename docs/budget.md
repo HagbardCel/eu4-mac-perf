@@ -277,14 +277,14 @@ was explicitly an estimate, not an approved budget.
 | Replay bounded execution, net | 0 | 5 |
 | Qualification summary CLI | 25 | 28 |
 | **Enabling infrastructure** | **665** | **969** |
-| Node integration tests | 180 | 310 |
-| Python process tests | 75 | 93 |
+| Node integration tests | 180 | 314 |
+| Python process tests | 75 | 95 |
 | Qualification summary coverage | 15 | 23 |
-| **Tests** | **270** | **426** |
-| **Net addition** | **935** | **1,395** |
-| **Repository after this change** | — | **9,783** |
+| **Tests** | **270** | **432** |
+| **Net addition** | **935** | **1,401** |
+| **Repository after this change** | — | **9,787** |
 
-The addition is 295 lines (27 %) above the proposed 1,100 maximum and 460 lines
+The addition is 301 lines (27 %) above the proposed 1,100 maximum and 466 lines
 above the preferred estimate, so the operator must approve the deviation before
 merge. The overrun is concentrated in:
 
@@ -293,7 +293,7 @@ merge. The overrun is concentrated in:
 - the checkpoint (NUL status parsing, protected-path admission, conflict and
   clean-worktree checks), 56 above;
 - behavioural tests that exercise real subprocess-group cancellation, real Git
-  worktree checkpointing and argument-binding refusals, 156 above.
+  worktree checkpointing and argument-binding refusals, 162 above.
 
 No scientific production path was added. The scientific source closure is
 unchanged except for the shared process supervisor and the replay timeout, both
