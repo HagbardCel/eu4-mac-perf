@@ -15,7 +15,7 @@ The settings object is the caller's fourth argument, not the master. That positi
 
 ## Fields
 
-Writes recorded in [types.md](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/types.md): byte `+0x10` set to 1, dword `+0x14` (anisotropy, or 0), qword `+0x18` set to `0x30000000300`, dword `+0x20` set to `0x400`. A pointer at `+8` is walked as `0xc`-byte sample records. What those constants mean is `unknown`.
+Writes recorded in [types.md](../types.md): byte `+0x10` set to 1, dword `+0x14` (anisotropy, or 0), qword `+0x18` set to `0x30000000300`, dword `+0x20` set to `0x400`. A pointer at `+8` is walked as `0xc`-byte sample records. What those constants mean is `unknown`.
 
 ## Dependencies
 

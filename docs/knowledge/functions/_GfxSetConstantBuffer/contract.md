@@ -1,7 +1,7 @@
 # RE0 — `_GfxSetConstantBuffer` function contract
 
 **Status:** RE0 complete for this target, including the bounded offline execution pilot
-([`pilot/pilot.md`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/pilot/pilot.md), receipt [`pilot/observations-2026-10-18.json`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/pilot/observations-2026-10-18.json)).
+([`pilot/pilot.md`](pilot/pilot.md), receipt [`pilot/observations-2026-10-18.json`](pilot/observations-2026-10-18.json)).
 This is a *contract*, not reconstructed source: it records what the original machine code does to
 declared, observable memory, so that a reconstruction and a differential test can be built
 against it. It makes no performance claim and establishes no runtime behaviour.
@@ -19,7 +19,7 @@ to a binary.
 | Image base | `0x100000000` |
 | Binary | GOG EU IV 1.37.5 x86-64, SHA-256 `b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d` (pinned in `reverse_engineering/target.json`) |
 | Corpus | baseline `auto-v1-20261013`; sealed renderer snapshot `gfx-batch-00044.zip:static.jsonl` |
-| Instruction listing | [`instructions.json`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/instructions.json) (addresses, lengths, mnemonics, operands) |
+| Instruction listing | [`instructions.json`](instructions.json) (addresses, lengths, mnemonics, operands) |
 | Callers / callees | 37 selected direct callers, 0 selected direct callees (`analysis/renderer-corpus/scope/v1/renderer-functions.jsonl`) |
 | Decompiler hypothesis | `void _GfxSetConstantBuffer(void **, int *, ...)`; used only as a cross-check, never as evidence |
 
@@ -50,7 +50,7 @@ System V x86-64. Only four of the argument registers are read:
 | `R9` (`R9D`) | signed length selector: `-1` means "read the length from `[RSI]`" | yes |
 
 Return register: **no consumer in the audited direct fall-through windows.** The instructions establish that `RAX` holds
-the context base when the function returns. The [caller census](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/caller-census.md#return-register-audit-of-62-direct-call-windows)
+the context base when the function returns. The [caller census](caller-census.md#return-register-audit-of-62-direct-call-windows)
 found no consumer of the returned register value in 62 bounded fall-through windows
 across 39 functions. All eight explicit reads follow an intervening call that may
 clobber `RAX`. These observations cannot distinguish a `void` return from a `void *` return, so the differential contract
@@ -60,7 +60,7 @@ keeps `RAX` as an **observed register outcome to record**, not a declared return
 by `LEA EDX,[R9+3]` on the same branch, and the `R9D == -1` path skips that instruction. The
 incoming third argument therefore cannot affect any output for any input; whether the prototype
 declares it is a source-level interface question that this body cannot settle (see
-*Uncertainties* and the [caller census](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/caller-census.md#body-register-read-resolution-the-third-argument-is-dead-at-entry)).
+*Uncertainties* and the [caller census](caller-census.md#body-register-read-resolution-the-third-argument-is-dead-at-entry)).
 
 ## Behaviour, from the instructions
 
@@ -158,7 +158,7 @@ offline-execution target.
 ## Uncertainties
 
 - **Return register.** `RAX` holds `ctx` at `RET`, and no audited direct fall-through reads it
-  before an overwrite or intervening call ([caller census](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/caller-census.md#return-register-audit-of-62-direct-call-windows)).
+  before an overwrite or intervening call ([caller census](caller-census.md#return-register-audit-of-62-direct-call-windows)).
   The true source-level return type is therefore unobservable from direct call sites and stays
   unresolved; the differential records `RAX` as an observed outcome.
 - **`RDX`/`R8` are unused.** `RDX` is provably dead at entry (overwritten before either read on
@@ -184,11 +184,11 @@ reconstruction chain, not an optimisation claim.
 ## Next
 
 The bounded offline execution pilot **has been done** for this contract:
-[`pilot/pilot.md`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/pilot/pilot.md) records the original instructions executing in Ghidra's
+[`pilot/pilot.md`](pilot/pilot.md) records the original instructions executing in Ghidra's
 P-code emulator under an explicitly constructed state — both frozen paths, the three declared
 writes and the recorded register outcome (`RAX`), `slot ∈ [0, 6)`, every memory operation
 asserted as an exact expected sequence and two runs byte-identical. Its receipt is
-[`pilot/observations-2026-10-18.json`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/pilot/observations-2026-10-18.json); the limits it
+[`pilot/observations-2026-10-18.json`](pilot/observations-2026-10-18.json); the limits it
 carries (constructed state, `slot ∈ [0, 6)`, no reconstruction validated, no performance
 claim) travel with it.
 

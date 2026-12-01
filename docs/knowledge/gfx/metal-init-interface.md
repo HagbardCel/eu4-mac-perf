@@ -2,7 +2,7 @@
 
 This is the contract a Metal `_GfxInit` implements. [Decision 0001](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/decisions/0001-semantic-gfx-then-metal.md) stays in force. This file does not implement that function, authorize a live process change, or add a startup checkpoint.
 
-The reading is [architecture.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/architecture.md), [types.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/types.md), and [unknowns.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/unknowns.md). Field displacements below are the ones that reading already records. The B0/B1 record is [gfx-init-handoff](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/metal-census/v1/gfx-init-handoff.md). A1 attached the layer; that result is recorded in [status.md](../../../../docs/status.md).
+The reading is [architecture.md](architecture.md), [types.md](types.md), and [unknowns.md](unknowns.md). Field displacements below are the ones that reading already records. The B0/B1 record is [gfx-init-handoff](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/metal-census/v1/gfx-init-handoff.md). A1 attached the layer; that result is recorded in [status.md](../../../../docs/status.md).
 
 ```mermaid
 flowchart TD
@@ -26,7 +26,7 @@ flowchart TD
 
 Patch the existing entry RVAs. The master stays a `0x198`-byte block, stored in `gMasterContext` and at offset 0, returned in `rax`.
 
-Retained readers keep the displacements in [types.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/types.md): the window at `+0x178`, size at `+0xa0` and `+0xa4`, the viewport at `+0xac` (`0x18` bytes, what `_GfxGetViewPort` copies), the argument word at `+0xa8`, the capability span below, dirty bytes `+0x128` and `+0x170` clear, the wireframe byte `+0x194` clear, default objects at `+0x80`, `+0x88`, and `+0x90`, and the fallback texture at `+0x98`. On success the current shader pointer at `+0x70` is null.
+Retained readers keep the displacements in [types.md](types.md): the window at `+0x178`, size at `+0xa0` and `+0xa4`, the viewport at `+0xac` (`0x18` bytes, what `_GfxGetViewPort` copies), the argument word at `+0xa8`, the capability span below, dirty bytes `+0x128` and `+0x170` clear, the wireframe byte `+0x194` clear, default objects at `+0x80`, `+0x88`, and `+0x90`, and the fallback texture at `+0x98`. On success the current shader pointer at `+0x70` is null.
 
 On success the success byte is 1, and the master and every required backend-owned resource exist. The byte means those postconditions. It does not mean `_glewInit` succeeded. On failure the byte is clear and the returned allocation is safe for the caller cleanup the original return already expects. A Metal object created before the failure is released once. An engine header is either installed in the master or freed before return.
 
@@ -48,7 +48,7 @@ A1 gets the `NSWindow` with `SDL_GetWindowWMInfo`, inserts a child `NSView` in `
 
 This probe may run before the primary window and the A1 layer exist. It creates no window, no GL context, and no long-lived backend. It obtains a temporary device with `MTLCreateSystemDefaultDevice()`, queries that owned reference, and releases it before return. It does not read another object's `device` property.
 
-Writes on the caller object stay the ones in [types.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/types.md): byte `+0x10` is 1, and the immediates are `0x30000000300` and `0x400`. What those immediates mean stays unknown. Anisotropy at `+0x14` is 0. Metal has no device query that replaces the old GL anisotropy probe. The `0xc`-byte sample-record stride stays. Which fields sit inside a record stays unresolved. Supported sample counts come from `supportsTextureSampleCount:` on the temporary device. A record is emitted only for a count that device accepts. Implementation reads the sealed settings body to place that count.
+Writes on the caller object stay the ones in [types.md](types.md): byte `+0x10` is 1, and the immediates are `0x30000000300` and `0x400`. What those immediates mean stays unknown. Anisotropy at `+0x14` is 0. Metal has no device query that replaces the old GL anisotropy probe. The `0xc`-byte sample-record stride stays. Which fields sit inside a record stays unresolved. Supported sample counts come from `supportsTextureSampleCount:` on the temporary device. A record is emitted only for a count that device accepts. Implementation reads the sealed settings body to place that count.
 
 ## Capability span
 
@@ -60,7 +60,7 @@ There is no `MTLDevice.maxTextureSize`. The advertised max-texture dimension is 
 
 Call the original `GetDefaultBlendState`, `GetDefaultDepthStencil`, and `GetDefaultRasterizer`. The static graph shows no calls and no GL references from those three. Depth-stencil description bytes stay the B1 record: test on, write on, less-equal, stencil Always/Keep, all-ones masks. Byte `0xc` stays in the CPU record. Do not call `SOpenGL*::Init` or the `GetOpenGLContext*` readers.
 
-Engine headers keep the sizes and description offsets in [types.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/types.md). `_GfxGetBlendStateInfo` and `_GfxGetTextureDescription` keep reading the CPU description. The backend owns GPU resources in metadata keyed by the engine object pointer. A Metal reference is never stored in a 32-bit GL-name field.
+Engine headers keep the sizes and description offsets in [types.md](types.md). `_GfxGetBlendStateInfo` and `_GfxGetTextureDescription` keep reading the CPU description. The backend owns GPU resources in metadata keyed by the engine object pointer. A Metal reference is never stored in a 32-bit GL-name field.
 
 - Depth-stencil can be an `MTLDepthStencilState`, created at init from the B1 description.
 - Blend stays CPU state until a pipeline exists. Init does not create an `MTLRenderPipelineState`.
@@ -87,7 +87,7 @@ These six entries are the engine patch set, because init calls them or they own 
 
 PR4, from the live `glGetIntegerv` stop at RVA `0x15e9e20`, also replaces `_GfxReset` and `_GfxOnResetMasterContext`. The record is [pr4/note.md](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/metal-init/pr4/note.md). Reset returns 1 and leaves the master unchanged. OnReset force-applies the objects at `+0x80`, `+0x88`, and `+0x90` and does not query OpenGL. The six entries above stay the init contract.
 
-`_GfxBeginScene` stays `replace-metal`, as in its [dossier](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/init/_GfxBeginScene.md). It is not in this set. Its indirect call at `0x15ea71f` disables vertex-attrib arrays when a shader is current, and that branch is GL-dependent. Successful init leaves `+0x70` null, so a call before `_GfxSetShader` does not take the branch. It still calls `_GfxSetBlendState`. Replace `_GfxBeginScene` when execution reaches the shader-current branch.
+`_GfxBeginScene` stays `replace-metal`, as in its [dossier](init/_GfxBeginScene.md). It is not in this set. Its indirect call at `0x15ea71f` disables vertex-attrib arrays when a shader is current, and that branch is GL-dependent. Successful init leaves `+0x70` null, so a call before `_GfxSetShader` does not take the branch. It still calls `_GfxSetBlendState`. Replace `_GfxBeginScene` when execution reaches the shader-current branch.
 
 Specified now, patched when a run reaches them: `_GfxPresent`, drawable acquisition, the `_GfxCreate*` state wrappers, texture upload, draws, and shaders. The six functions above are the initial scope. They are not a proof that startup finishes with only those six.
 

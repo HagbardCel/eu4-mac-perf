@@ -1,8 +1,8 @@
 # RE1 — faithful reconstruction of `_GfxSetConstantBuffer`
 
 Handwritten C++20 functional reimplementation of the function RE0 characterised
-([`../contract.md`](../../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/contract.md), [`../instructions.json`](../../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/instructions.json),
-[`../pilot/pilot.md`](../../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/pilot/pilot.md)). It is written from the documented contract — offsets,
+([`../contract.md`](../contract.md), [`../instructions.json`](../instructions.json),
+[`../pilot/pilot.md`](../pilot/pilot.md)). It is written from the documented contract — offsets,
 widths, the two arithmetic paths, the three writes — not from decompiler output, under the narrow
 exception recorded in [`docs/conventions.md`](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/conventions.md).
 

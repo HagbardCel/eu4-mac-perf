@@ -3,7 +3,7 @@
 Facts below are tied to the pinned executable/version in
 [reverse_engineering/target.json](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/reverse_engineering/target.json). A
 different executable or driver build needs its own verified observations. The
-[renderer index](../../../../eu4-mac-perf-redevelopment/docs/knowledge/renderer/README.md) links the semantic dossiers and executable evidence.
+[renderer index](README.md) links the semantic dossiers and executable evidence.
 
 ## Observation method
 

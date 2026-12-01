@@ -33,4 +33,4 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 - `inferred`: No calls. Loads the object through the handle. If the selector is -1, the word count is the buffer's first dword plus 3, shifted right by 2. Otherwise the count is a signed divide-by-4 of the selector plus 3, with the wrap described in the existing contract. Writes the count, the pointer, and sets the byte at +0x128.
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
 - `runtime-observed`: The 2026-10-25 P5a session qualified 64 calls of this function ([publication](../../../../../results/20261025T155406Z-gfx-live-publication/publication-summary.md)). That does not cover every selector.
-- Reviewed ABI and offsets: [contract](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/contract.md).
+- Reviewed ABI and offsets: [contract](../../functions/_GfxSetConstantBuffer/contract.md).

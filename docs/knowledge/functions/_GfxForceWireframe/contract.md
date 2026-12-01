@@ -2,7 +2,7 @@
 
 **Status:** RE0→RE1 **PASS** for this function on static evidence (2026-10-25).
 This is a contract, not reconstructed source. The hand-off plan (fixture, harness,
-replay adapter, A2 closure decision) is [`package.md`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/package.md). G2 has not started.
+replay adapter, A2 closure decision) is [`package.md`](package.md). G2 has not started.
 Nothing here is a P-code run, a native execution, or a live game observation.
 
 **Scope:** offline, static. Nothing here launches EU IV, opens a game process, or
@@ -19,7 +19,7 @@ attaches to a binary.
 | Binary | GOG EU IV 1.37.5 x86-64, SHA-256 `b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d` (pinned in `reverse_engineering/target.json`, read only) |
 | Body SHA-256 | `45957994d8a114d2be65e430e66d98c04f4efa818180cbc1fe274fb75b3b3dae` (the 13 body bytes) |
 | Corpus | baseline `auto-v1-20261013`; sealed renderer snapshot `gfx-batch-00044.zip:static.jsonl` |
-| Instruction listing | [`instructions.json`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/instructions.json) |
+| Instruction listing | [`instructions.json`](instructions.json) |
 | Frozen contract baseline | `8632d66b8c9c977ec6f03eac76767a4800eb7ebc` |
 | Callers / callees | 4 selected direct callers, 0 selected direct callees (`analysis/renderer-corpus/scope/v1/renderer-functions.jsonl`). The sealed caller rows enumerate 7 direct sites in those 4 functions (below) |
 | Decompiler hypothesis | local index pseudocode renders `void _GfxForceWireframe(long, undefined1)` as one byte store. Hypothesis only. The committed evidence is the instruction row and the pinned bytes |
@@ -56,7 +56,7 @@ declare a return type.
 
 ## Behaviour, from the instructions
 
-Straight-line body. RVAs are from [`instructions.json`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/instructions.json).
+Straight-line body. RVAs are from [`instructions.json`](instructions.json).
 
 1. `0x15ed175` `PUSH RBP`; `0x15ed176` `MOV RBP,RSP` — frame pointer only.
 2. `0x15ed179` `MOV byte ptr [RDI + 0x194],SIL` — the only memory write.
@@ -104,7 +104,7 @@ A correct reconstruction, given the same `RDI` and the same `SIL`, must reproduc
 **Declared observation region:** `[RDI + 0x194, RDI + 0x195)`. The offset is a
 constant. The function has no index and no second store, so the region is closed
 for every `SIL`. A harness extends it with canary bytes on both sides; the canary
-width is part of the fixture plan in [`package.md`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/package.md), not a second
+width is part of the fixture plan in [`package.md`](package.md), not a second
 write this function performs.
 
 **Preconditions.** `RDI + 0x194` is writable for one byte. The body has no null
@@ -281,7 +281,7 @@ Nothing in *Not established* is promoted to a P-code, native, or live tier.
 
 1. **Identified callable boundary.** Sealed row in `gfx-batch-00044.zip`,
    status `success`, entry `0x15ed175`, `body_ranges` end `0x15ed182`.
-   [`instructions.json`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/instructions.json) tiles that half-open range with 5
+   [`instructions.json`](instructions.json) tiles that half-open range with 5
    instructions and 13 bytes. On 2026-10-25, `assert_pinned_executable` then
    `verify_static_row_bytes` against the executable named in `target.json`
    returned `(5, 13)`; the body SHA-256 is
@@ -303,7 +303,7 @@ Nothing in *Not established* is promoted to a P-code, native, or live tier.
    strategy the first RE0 contract named before its pilot existed. The
    strategy is credible because the memory operand is one fixed store and the
    body has no callee to stub. It has not been executed. The plan is in
-   [`package.md`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/package.md). Executing it would be new evidence, and this
+   [`package.md`](package.md). Executing it would be new evidence, and this
    reconciliation does not add any.
 4. **No unresolved ownership or context requirement that makes a faithful
    replacement unsafe.** The body does not allocate, free, lock, or call, and

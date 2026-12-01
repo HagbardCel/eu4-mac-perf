@@ -1,7 +1,7 @@
 # RE0 offline execution pilot — `_GfxSetConstantBuffer`
 
-**Status:** complete (2026-10-18). Receipt: [`observations-2026-10-18.json`](../../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/pilot/observations-2026-10-18.json).
-Frozen inputs: [`scenarios.json`](../../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/pilot/scenarios.json). Runner and validator:
+**Status:** complete (2026-10-18). Receipt: [`observations-2026-10-18.json`](observations-2026-10-18.json).
+Frozen inputs: [`scenarios.json`](scenarios.json). Runner and validator:
 `reverse_engineering/reconstruction_pilot.py`; emulator script:
 `reverse_engineering/ghidra/EmulateGfxSetConstantBuffer.java`; guards:
 `tests/test_reconstruction_pilot.py`.
