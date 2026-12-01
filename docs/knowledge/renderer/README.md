@@ -12,13 +12,14 @@ Start with [project status](../../status.md) for current capabilities, the
   and a paired draw omission. The verified scope uses x86-64 legacy CGL on
   the recorded macOS and Apple GL implementation. [Qualification interface,
   scope and limitations](metal.md#selected-draw-opengl-control) ·
-  [Native executor](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/gl/eu4_gfx_draw_control.c)
+  [OpenGL backend](../../../renderer/gl/backend.c) ·
+  [Historical executor (pinned)](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/gl/eu4_gfx_draw_control.c)
 - [Faithful Metal](metal.md) covers captured-state replay and exact attachment comparison.
 - [Optimized Metal](metal_optimized.md) records the proposed workload, measurement and qualification requirements.
 
 ## Functions
 
-Use the [pinned GOG EU IV executable identity](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/reverse_engineering/target.json),
+Use the [original executable identity](../target.json),
 the [static RE index and queries](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/reverse_engineering/README.md), and the
 [semantic dossier inventory](../gfx/inventory.md).
 The six dossier families describe 92 functions at the static semantic level.
@@ -52,8 +53,9 @@ The six dossier families describe 92 functions at the static semantic level.
   0–2, lacked slots 3–5 and zero input, and measured 10 distinct behaviors
   against a floor of 12.
   [Static ABI](../functions/_GfxSetConstantBuffer/contract.md) ·
-  [C++ source](../../../renderer/engine/) ·
-  [Native and ABI tests](../../../tests/test_function.py) ·
+  [C++ source](../../../renderer/engine/gfx_set_constant_buffer.cpp) ·
+  [Function tests](../../../tests/test_function.py) ·
+  [Trusted function host](../../../validation/function_host.cpp) ·
   [P-code differential](../functions/_GfxSetConstantBuffer/differential/README.md) ·
   [Recorded-original certificate](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/results/20261025T155406Z-gfx-live-cert/tier1-certificate.json) ·
   [Coverage audit](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/results/20261025T155406Z-gfx-live-analysis/e1-coverage-audit.md)
