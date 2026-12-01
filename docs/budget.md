@@ -271,29 +271,29 @@ was explicitly an estimate, not an approved budget.
 | Native scientific tools and invocation | 165 | 211 |
 | Session lifecycle and admission | 145 | 170 |
 | Git checkpointing | 65 | 121 |
-| Trusted launcher | 140 | 240 |
+| Trusted launcher | 140 | 245 |
 | Provisioning and profile | 65 | 95 |
 | Shared process generalization, net | 30 | 52 |
 | Replay bounded execution, net | 0 | 5 |
 | Qualification summary CLI | 25 | 28 |
-| **Enabling infrastructure** | **665** | **969** |
-| Node integration tests | 180 | 314 |
+| **Enabling infrastructure** | **665** | **974** |
+| Node integration tests | 180 | 315 |
 | Python process tests | 75 | 95 |
 | Qualification summary coverage | 15 | 23 |
-| **Tests** | **270** | **432** |
-| **Net addition** | **935** | **1,401** |
-| **Repository after this change** | — | **9,787** |
+| **Tests** | **270** | **433** |
+| **Net addition** | **935** | **1,407** |
+| **Repository after this change** | — | **9,793** |
 
-The addition is 301 lines (27 %) above the proposed 1,100 maximum and 466 lines
+The addition is 307 lines (28 %) above the proposed 1,100 maximum and 472 lines
 above the preferred estimate, so the operator must approve the deviation before
 merge. The overrun is concentrated in:
 
 - the launcher's startup admission (candidate/validator/profile/evidence
-  separation), 100 above its estimate;
+  separation), 105 above its estimate;
 - the checkpoint (NUL status parsing, protected-path admission, conflict and
   clean-worktree checks), 56 above;
 - behavioural tests that exercise real subprocess-group cancellation, real Git
-  worktree checkpointing and argument-binding refusals, 162 above.
+  worktree checkpointing and argument-binding refusals, 163 above.
 
 No scientific production path was added. The scientific source closure is
 unchanged except for the shared process supervisor and the replay timeout, both
