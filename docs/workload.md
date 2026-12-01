@@ -59,7 +59,8 @@ rather than inventing or round-tripping attachment contents.
 ```
 
 `id` is unique and is what descriptors reference. `bytes` and `sha256` are
-verified when the file is read.
+verified when the file is read. Integer fields must be JSON numbers: boolean
+values are rejected wherever an integer is required.
 
 A resource referenced by an attribute `buffer` or a draw `index_buffer` becomes
 an entry in the workload's canonical buffer table. Repeated references to one
@@ -114,8 +115,10 @@ element does not require a complete trailing stride.
 `type` is `float`, `int`, `uint` or `bool`. `components` is the legacy vector
 width and means one column; matrices use explicit `rows` and `columns` (each
 `1..4`). `elements` is the array length. The payload length must equal
-`rows × columns × elements × 4`. Backends refuse newly represented scalar and
-matrix forms until they submit them natively.
+`rows × columns × elements × 4`. Descriptor names must be nonempty and
+NUL-terminated within their fixed-size arrays, unique within their collection,
+and a sampler may not reuse a uniform's name. Backends refuse newly represented
+scalar and matrix forms until they submit them natively.
 
 ## textures, bindings and samplers
 
@@ -183,12 +186,22 @@ refuses it instead of applying defaults.
 `cull.effect_unobserved` may only be set when the capture recorded culling as
 enabled but never recorded its mode, and a qualified reference established that
 rendering with culling disabled reproduces the captured image exactly. The
-original mode stays unknown; the record is a scoped observation about one pinned
-workload and establishes nothing about changed geometry or state. A backend
-without culling refuses an enabled cull state unless it is recorded.
+original mode stays unknown; the record is a scoped diagnostic assumption about
+one independently qualified workload and establishes nothing about changed
+geometry or state. Rendering never selects behaviour by workload identity. A
+backend without culling refuses an enabled cull state unless it is recorded.
 
 A backend may clip or refuse a scissor rectangle it cannot represent (Metal
 refuses rectangles outside its target); the original GL state remains valid.
+
+## Reconstructed Metal binding contract
+
+The single reconstructed Sprite program consumes exactly one sampler binding
+named `MapSampler` on texture unit 0, a texture on unit 0 with one mip level,
+and its constant block at buffer index 1 with at least the 96-byte prefix it
+reads. Additional or conflicting named bindings cannot be consumed by that
+program and are refused rather than ignored; the backend rejects them instead of
+performing shader reflection.
 
 ## draw
 

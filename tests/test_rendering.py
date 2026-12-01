@@ -101,6 +101,13 @@ class RenderingTests(unittest.TestCase):
             "sRGB target": (lambda d: d["target"].__setitem__("srgb", True), "srgb"),
             "culling without the assumption": (lambda d: d["state"]["cull"].pop("effect_unobserved"), "cull"),
             "attribute location outside the domain": (lambda d: d["attributes"][0].__setitem__("location", 31), "attribute location"),
+            "additional uniform binding": (lambda d: d["uniforms"].append(
+                {"name": "UNIFORM0[0]", "type": "float", "components": 4,
+                 "elements": 7, "buffer": "constants"}), "individual uniform"),
+            "additional named sampler": (lambda d: d["samplers"].append(
+                {"name": "ExtraSampler", "unit": 0}), "exactly one sampler"),
+            "incorrect sampler name": (lambda d: d["samplers"][0].__setitem__(
+                "name", "OtherSampler"), "samples mapsampler"),
         }
         for name, (mutate, fragment) in cases.items():
             with self.subTest(case=name):

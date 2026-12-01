@@ -7,7 +7,7 @@ and adds the hand-off sections G1 requires. It is not a schema for a third
 function.
 
 The behavioural contract, the gate verdict, and the rejected candidates are in
-[`contract.md`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/contract.md). This file does not restate them.
+[`contract.md`](contract.md). This file does not restate them.
 
 **RE0→RE1: PASS.** The four written criteria and the evidence for each are in
 the contract section *Written gate, criterion by criterion*.
@@ -18,8 +18,8 @@ and no replay adapter in this directory.
 
 | File | Role |
 | --- | --- |
-| [`contract.md`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/contract.md) | Pinned identity, RE0 contract, layout, dependency map, callers, gate |
-| [`instructions.json`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/instructions.json) | Instruction inventory in the existing `eu4-re0-instruction-inventory/v1` shape |
+| [`contract.md`](contract.md) | Pinned identity, RE0 contract, layout, dependency map, callers, gate |
+| [`instructions.json`](instructions.json) | Instruction inventory in the existing `eu4-re0-instruction-inventory/v1` shape |
 | `package.md` | Fixture plan, evidence tier, harness plan, A2 decision, G2 work |
 
 `reconstruction/`, `pilot/`, and `differential/` exist for
@@ -114,7 +114,7 @@ G2 is not started. The work it has to finish:
 
 1. **RE1.** A faithful x86-64 C++ body that stores `SIL` at offset `0x194`,
    plus an ABI adapter and a layout check for that one offset. Written from
-   [`contract.md`](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/contract.md). Decompiler output stays out of the tree.
+   [`contract.md`](contract.md). Decompiler output stays out of the tree.
 2. **Harness.** The per-function harness above.
 3. **Reference.** An offline P-code (or stronger) reference under the fixture
    plan, pinned to the body digest. Until it exists, there is no behavioural

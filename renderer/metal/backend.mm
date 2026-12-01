@@ -227,10 +227,13 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
                           "the Metal pipeline does not implement polygon offset");
     }
     /* Culling is not implemented. An enabled cull state is refused unless the
-       workload is one whose captured mode was never observed and for which a
-       qualified reference established that rendering with culling disabled
-       reproduces the captured image exactly. The original mode remains
-       unknown, and nothing is established for changed geometry or state. */
+       workload carries the recorded diagnostic assumption that its captured
+       mode was never observed and that a qualified reference established
+       rendering with culling disabled reproduces the captured image exactly.
+       That assumption is valid only for the independently qualified workload;
+       rendering never selects behaviour by workload identity. The original
+       mode remains unknown, and nothing is established for changed geometry or
+       state. */
     if (state->cull && state->cull_effect_unobserved == false) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal pipeline does not implement culling");
@@ -293,26 +296,27 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the draw declares no enabled vertex attribute");
     }
+    if (workload->sampler_count != 1) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the reconstructed program consumes exactly one sampler binding");
+    }
+    if (strcmp(workload->samplers[0].name, "MapSampler") != 0 ||
+        workload->samplers[0].unit != 0) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the reconstructed program samples MapSampler on unit 0");
+    }
+    if (workload->uniform_count != 0) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the reconstructed program consumes no individual uniform bindings");
+    }
     if (workload->texture_binding_count != 1) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the reconstructed program requires exactly one sampled texture");
-    }
-    if (workload->uniform_count > 0) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the reconstructed program has no uniform inputs");
-    }
-    if (workload->sampler_count > 1) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the reconstructed program has one sampler input");
     }
     const Eu4TextureBinding *binding = &workload->texture_bindings[0];
     if (binding->unit != 0) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal backend binds texture unit 0");
-    }
-    if (workload->sampler_count > 0 && workload->samplers[0].unit != 0) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the Metal backend binds the sampler to texture unit 0");
     }
     const Eu4Texture *texture = &workload->textures[binding->texture_index];
     if (texture->level_count != 1 || texture->levels[0].level != 0) {

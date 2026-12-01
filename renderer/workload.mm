@@ -40,22 +40,39 @@ static Eu4Status report(Eu4Status status, char *reason, size_t size,
 #define fail(reason, size, ...) report(EU4_INVALID_INPUT, reason, size, __VA_ARGS__)
 #define unsupported(reason, size, ...) report(EU4_UNSUPPORTED, reason, size, __VA_ARGS__)
 
-static bool field_u32(NSDictionary *object, NSString *key, uint32_t *out) {
-    id value = object[key];
+/* One integral conversion for scalars and arrays; JSON booleans are not integers. */
+static bool number_integer(id value, double *out) {
     if (![value isKindOfClass:NSNumber.class]) return false;
+    if (CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return false;
     double raw = [value doubleValue];
-    if (raw < 0.0 || raw > 4294967295.0 || raw != floor(raw)) return false;
+    if (raw != floor(raw)) return false;
+    *out = raw;
+    return true;
+}
+
+static bool number_u32(id value, uint32_t *out) {
+    double raw = 0.0;
+    if (!number_integer(value, &raw) || raw < 0.0 || raw > 4294967295.0) return false;
     *out = (uint32_t)raw;
     return true;
 }
 
-static bool field_i32(NSDictionary *object, NSString *key, int32_t *out) {
-    id value = object[key];
-    if (![value isKindOfClass:NSNumber.class]) return false;
-    double raw = [value doubleValue];
-    if (raw < -2147483648.0 || raw > 2147483647.0 || raw != floor(raw)) return false;
+static bool number_i32(id value, int32_t *out) {
+    double raw = 0.0;
+    if (!number_integer(value, &raw) || raw < -2147483648.0 ||
+        raw > 2147483647.0) {
+        return false;
+    }
     *out = (int32_t)raw;
     return true;
+}
+
+static bool field_u32(NSDictionary *object, NSString *key, uint32_t *out) {
+    return number_u32(object[key], out);
+}
+
+static bool field_i32(NSDictionary *object, NSString *key, int32_t *out) {
+    return number_i32(object[key], out);
 }
 
 static bool field_float(NSDictionary *object, NSString *key, float *out) {
@@ -82,8 +99,11 @@ static NSString *field_string(NSDictionary *object, NSString *key) {
 
 static bool field_name(NSDictionary *object, NSString *key, char *out, size_t size) {
     NSString *value = field_string(object, key);
-    if (value == nil || value.length >= size) return false;
-    snprintf(out, size, "%s", value.UTF8String);
+    if (value == nil) return false;
+    NSUInteger length = [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    const char *text = value.UTF8String;
+    if (text == NULL || length >= size || strlen(text) != length) return false;
+    memcpy(out, text, length + 1);
     return true;
 }
 
@@ -109,11 +129,7 @@ static bool field_u32_array(NSDictionary *object, NSString *key, uint32_t *out,
     NSArray *values = field_array(object, key);
     if (values == nil || values.count != count) return false;
     for (NSUInteger i = 0; i < count; i++) {
-        id value = values[i];
-        if (![value isKindOfClass:NSNumber.class]) return false;
-        double raw = [value doubleValue];
-        if (raw < 0.0 || raw > 4294967295.0 || raw != floor(raw)) return false;
-        out[i] = (uint32_t)raw;
+        if (!number_u32(values[i], &out[i])) return false;
     }
     return true;
 }
@@ -123,11 +139,7 @@ static bool field_i32_array(NSDictionary *object, NSString *key, int32_t *out,
     NSArray *values = field_array(object, key);
     if (values == nil || values.count != count) return false;
     for (NSUInteger i = 0; i < count; i++) {
-        id value = values[i];
-        if (![value isKindOfClass:NSNumber.class]) return false;
-        double raw = [value doubleValue];
-        if (raw < -2147483648.0 || raw > 2147483647.0 || raw != floor(raw)) return false;
-        out[i] = (int32_t)raw;
+        if (!number_i32(values[i], &out[i])) return false;
     }
     return true;
 }
@@ -453,7 +465,11 @@ static Eu4Status load_attributes(Eu4Loader *loader, Eu4Workload *workload,
             return fail(reason, size, @"attribute %lu is missing a required field",
                         (unsigned long)i);
         }
-        field_name(record, @"name", item->name, sizeof(item->name));
+        if (record[@"name"] != nil &&
+            field_name(record, @"name", item->name, sizeof(item->name)) == false) {
+            return fail(reason, size, @"attribute %lu has an invalid name",
+                        (unsigned long)i);
+        }
         id buffer = record[@"buffer"];
         if (buffer != nil) {
             if (![buffer isKindOfClass:NSString.class]) {
@@ -820,6 +836,12 @@ static bool name_terminated(const char *name, size_t size) {
     return memchr(name, 0, size) != NULL;
 }
 
+/* A shader-visible binding name must be present and terminated. Attribute
+ * names may be absent; a backend that needs the GLSL name refuses one. */
+static bool usable_name(const char *name, size_t size) {
+    return name[0] != 0 && name_terminated(name, size);
+}
+
 static bool checked_mul_size(size_t a, size_t b, size_t *out) {
     if (a != 0 && b > SIZE_MAX / a) return false;
     *out = a * b;
@@ -1129,8 +1151,9 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
 
     for (size_t i = 0; i < workload->uniform_count; i++) {
         const Eu4Uniform *uniform = &workload->uniforms[i];
-        if (!name_terminated(uniform->name, sizeof(uniform->name))) {
-            return fail(reason, reason_size, @"uniform %zu name is not terminated", i);
+        if (!usable_name(uniform->name, sizeof(uniform->name))) {
+            return fail(reason, reason_size,
+                        @"uniform %zu has an empty or unterminated name", i);
         }
         for (size_t j = 0; j < i; j++) {
             if (strcmp(workload->uniforms[j].name, uniform->name) == 0) {
@@ -1260,8 +1283,9 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
 
     for (size_t i = 0; i < workload->sampler_count; i++) {
         const Eu4SamplerBinding *sampler = &workload->samplers[i];
-        if (!name_terminated(sampler->name, sizeof(sampler->name))) {
-            return fail(reason, reason_size, @"sampler %zu name is not terminated", i);
+        if (!usable_name(sampler->name, sizeof(sampler->name))) {
+            return fail(reason, reason_size,
+                        @"sampler %zu has an empty or unterminated name", i);
         }
         for (size_t j = 0; j < i; j++) {
             if (strcmp(workload->samplers[j].name, sampler->name) == 0) {

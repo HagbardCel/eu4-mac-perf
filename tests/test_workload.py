@@ -17,8 +17,10 @@ class WorkloadContractTests(unittest.TestCase):
     def setUp(self):
         support.host(self, "gl")
 
-    def assert_refused(self, mutate, status, reason):
+    def assert_refused(self, mutate, status, reason, prepare=None):
         directory, document = support.copy("tiny-gl", support.scratch(self))
+        if prepare is not None:
+            prepare(directory)
         mutate(document)
         support.write_workload(directory, document)
         report = replay("gl", directory, support.scratch(self))
@@ -38,6 +40,9 @@ class WorkloadContractTests(unittest.TestCase):
     def test_invalid_and_unsupported_input_is_refused(self):
         external = support.scratch(self, prefix="outside-") / "seed-copy.bgra"
         external.write_bytes((support.FIXTURES / "tiny-gl/blobs/seed.bgra").read_bytes())
+
+        def symlinked_directory(directory):
+            (directory / "linkdir").symlink_to(external.parent)
 
         def texture(document, internal_format, compressed, width=2, height=2,
                     row_stride=16):
@@ -105,6 +110,13 @@ class WorkloadContractTests(unittest.TestCase):
             "resource path outside the input": (
                 lambda d: d["resources"][0].__setitem__("blob", str(external)),
                 "invalid_input", "unconfined"),
+            "resource reached through a symlinked directory": (
+                lambda d: d["resources"][0].__setitem__(
+                    "blob", f"linkdir/{external.name}"),
+                "invalid_input", "resolves outside", symlinked_directory),
+            "boolean supplied as an integer field": (
+                lambda d: d["target"].__setitem__("width", True),
+                "invalid_input", "required field"),
             "indexed draw without index data": (
                 lambda d: d["draw"].__setitem__("indexed", True),
                 "invalid_input", "index"),
@@ -131,9 +143,10 @@ class WorkloadContractTests(unittest.TestCase):
                            d["target"].pop("initial_color")),
                 "unsupported", "seeded"),
         }
-        for name, (mutate, status, reason) in cases.items():
+        for name, entry in cases.items():
             with self.subTest(case=name):
-                self.assert_refused(mutate, status, reason)
+                self.assert_refused(entry[0], entry[1], entry[2],
+                                    entry[3] if len(entry) > 3 else None)
 
     def test_additive_and_legacy_forms_are_accepted(self):
         def legacy_constants(document):

@@ -1,17 +1,17 @@
 # Unknowns
 
-Blockers are questions a Metal `_GfxInit` cannot ignore. Everything else can wait until the call that needs it. Status counts are in [inventory.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/inventory.md). No function is `blocked`: every one of the 92 has a successful static and decompile row. `partial` means the reading stopped short of a closed account.
+Blockers are questions a Metal `_GfxInit` cannot ignore. Everything else can wait until the call that needs it. Status counts are in [inventory.md](inventory.md). No function is `blocked`: every one of the 92 has a successful static and decompile row. `partial` means the reading stopped short of a closed account.
 
 ## Blocks Metal `_GfxInit`
 
-The implementation contract is [metal-init-interface.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/metal-init-interface.md). It settles the settings probe, the context pointer, and the default-state objects. Still open, and not classified by that contract:
+The implementation contract is [metal-init-interface.md](metal-init-interface.md). It settles the settings probe, the context pointer, and the default-state objects. Still open, and not classified by that contract:
 
 - The fourteen indirect calls inside `_GfxInit`. Implementation inspects any whose side effect the postconditions require.
 - Which capability bytes besides the advertised max-texture dimension a later caller tests. The contract writes the rest of that span as 0.
 - The numeric format argument of the 4×4 texture.
 - Whether any caller outside the 92 reads `+0x180` as a GL context.
 - The meaning of the settings constants `0x400` and `0x30000000300`, and the fields inside a sample record.
-- The wireframe pointer alias in [architecture.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/architecture.md).
+- The wireframe pointer alias in [architecture.md](architecture.md).
 
 ## Does not block init
 

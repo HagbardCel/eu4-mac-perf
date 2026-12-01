@@ -4,8 +4,8 @@ Static census of the pinned GOG x86-64 executable
 (`eu4-gog-macos-1.37.5-x86_64`, binary SHA-256
 `b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d`). It answers the
 open canonical question "slot use beyond 0–5 remains open"
-([renderer index](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/renderer/README.md#initial-function-entries),
-[static contract](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/contract.md)).
+([renderer index](../../renderer/README.md#initial-function-entries),
+[static contract](contract.md)).
 
 ## Question and hypothesis
 
@@ -160,7 +160,7 @@ still cannot alter this function's contract.
 
 ## Return-register audit of 62 direct-call windows
 
-**Question.** `RAX` holds `ctx` at `RET` (see the [ABI](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/contract.md#abi)). Does
+**Question.** `RAX` holds `ctx` at `RET` (see the [ABI](contract.md#abi)). Does
 any of the 62 direct call sites read that post-call `RAX` before it is
 overwritten, i.e. does direct-caller behaviour constrain the real return type?
 

@@ -32,4 +32,4 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 - `static-verified`: 5 instructions, static `success`, decompile `success`, in `gfx-batch-00044.zip`. First memory operand is `MOV` RDI+0x194 at instruction `0x00000000015ed179`. No non-logging call.
 - `inferred`: Stores the low byte of the second argument at argument+0x194. No call. ABI and the single store are already reviewed in the existing contract.
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
-- Reviewed ABI and the single store: [contract](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/contract.md).
+- Reviewed ABI and the single store: [contract](../../functions/_GfxForceWireframe/contract.md).
