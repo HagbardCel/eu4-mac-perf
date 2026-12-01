@@ -4,9 +4,9 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `685dee015bfad705772e5010e451a259037390ac` |
-| Validator commit | `685dee015bfad705772e5010e451a259037390ac`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/final-acceptance-685dee01/qualification.json` |
+| Candidate commit | `007ba9616b55989052120e0ad6786f25c766253d` |
+| Validator commit | `007ba9616b55989052120e0ad6786f25c766253d`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/workload-contract-007ba96/qualification.json` |
 | Verdict | `pass`, all four mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
@@ -15,14 +15,16 @@ identities and the native observations that were compared, so the result can be
 reviewed without re-running it.
 
 The qualified source closure is the candidate `ALLOWLIST` **plus** the trusted
-validator implementation: the workload contract and loader
-(`renderer/workload.h`, `renderer/workload.mm`), the native adapter headers and
-implementations (`renderer/adapter*.h`, `renderer/adapter_*.mm`), the trusted
-observer (`validation/gl_observer.c`), the validator implementation in
-`validation/`, and `tools/compare.py` with `tools/evidence.py`. The approved
-validator commit identifies these sources; a change to any of them requires
-requalification exactly as a change to candidate rendering code does. Documentation-only commits leave the closure
-byte-identical; any change to it requires a new run and a new row here.
+validator implementation: the workload contract, loader and shared draw
+semantics (`renderer/workload.h`, `renderer/workload.mm`,
+`renderer/draw_semantics.h`), the native adapter headers and implementations
+(`renderer/adapter*.h`, `renderer/adapter_*.mm`), the trusted observer
+(`validation/gl_observer.c`), the validator implementation in `validation/`,
+and `tools/compare.py` with `tools/evidence.py`. The approved validator commit
+identifies these sources; a change to any of them requires requalification
+exactly as a change to candidate rendering code does. Documentation-only commits
+leave the closure byte-identical; any change to it requires a new run and a new
+row here.
 
 ## Acceptance workflow
 
@@ -38,12 +40,12 @@ Two commands, in this order:
 
 | Capability | Implementation | Qualification scope |
 | --- | --- | --- |
-| Typed rendering workload | `renderer/workload.h`, `renderer/workload.mm` | One non-indexed, single-instance draw against one colour attachment. `eu4_workload_validate()` is the authoritative contract for both serialized and directly constructed state; the format is documented in [docs/workload.md](workload.md). |
+| Typed rendering workload | `renderer/workload.h`, `renderer/workload.mm`, `renderer/draw_semantics.h` | One draw against one colour attachment with an explicit attachment initialization mode. Buffers have workload-local identities; indexed and instanced ranges, constant bindings, uniform extents and texture representations are structurally validated. `eu4_workload_validate()` is the common authority; backend admission decides execution. The format is documented in [docs/workload.md](workload.md). |
 | Context, submission, readback | `renderer/adapter_gl.mm`, `renderer/adapter_metal.mm` | One implementation shared by development replay, the trusted hosts and the direct-native control; qualification compiles it from the validator revision. |
 | Development replay | `validation/host.mm` (one source, one backend per build) | The development hosts are the trusted hosts, so there is one execution path; the OpenGL host always runs the trusted observer. |
-| Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's refusal paths on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
-| Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Refuses instancing, indexed draws, float or compressed texture layouts, and seed images whose origin it cannot represent. |
-| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only; colour-only, single-sample, non-indexed. |
+| Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's structural controls on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
+| Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Preparation uploads one GL buffer per workload buffer resource and one GL texture per binding. Admission refuses indexed and instanced draws, integer and instance-rate attributes, compressed or floating-point sampled textures, non-seeded attachments and seed images whose origin it cannot represent. |
+| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only; colour-only, single-sample, non-indexed, one interleaved vertex stream, one sampled texture and one constant binding. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
 | Independent qualification | `validation/` | The four mandatory cases, confined compilation and execution, retained observations. |
@@ -74,21 +76,36 @@ Applicable scope:
   reference instead. Rendered colours are identical and the original
   observation identity is preserved.
 
-## Supported and unsupported behaviour
+## Representable, validated, not yet executed
+
+These are valid common-contract inputs. A backend that cannot execute one
+returns `EU4_UNSUPPORTED` with a reason; none is approximated or silently
+ignored.
+
+| Capability | Representation | Current execution |
+| --- | --- | --- |
+| Indexed draws | 8/16/32-bit indices, byte offset, signed base vertex, effective range validated once | Both backends refuse until their submission path exists |
+| Instanced draws | `instance_count`, divisors, instance-rate attribute extents | Both backends refuse |
+| Integer attributes | `integer` flag and GL integer types | Both backends refuse |
+| Compressed BC3 / RGBA16F sampled textures | Levels, block/row extents and payload sizes validated | Both backends refuse |
+| Clear and existing attachment initialization | Explicit clear values or a backend-owned resource reference | Both backends refuse; `existing` must later reuse the actual backend resource, never a CPU round trip |
+| Non-float and matrix uniforms | Scalar family, rows, columns, elements and one extent calculation | OpenGL refuses at submission; Metal has no uniform inputs |
+| Multiple vertex streams | Per-attribute buffer identities and strides | OpenGL supports; Metal refuses beyond one interleaved stream |
+| Multiple constant bindings | Stage-scoped binding array | Metal refuses beyond the reconstructed Sprite binding |
+
+## Backend-specific refusals
 
 Refused with a precise unsupported result, never approximated:
 
-- indexed draws and instancing (their accessed vertex ranges are not validated)
-- compressed and floating-point texture levels
-- depth or stencil attachments without their captured clear values
+- sRGB targets, polygon offset, alpha test, logic operations, depth and stencil
+  testing in the Metal backend
 - culling in the Metal backend: no culling is implemented, so an enabled cull
   state is refused unless the workload is one for which rendering with culling
   disabled reproduces its captured observation exactly; the original cull mode
   remains unknown
-- sRGB targets, polygon offset, alpha test, logic operations, depth and stencil
-  testing in the Metal backend
 - seed images whose declared layout or origin a backend cannot represent
-- scissor rectangles outside the Metal target domain
+- scissor rectangles outside the Metal target domain (negative or clipped GL
+  scissor state remains valid input)
 - GL_CLAMP, sampled-texture settings the Metal backend ignores, constant blocks
   shorter than the reconstructed program's 96-byte prefix
 
@@ -104,6 +121,12 @@ Refused with a precise unsupported result, never approximated:
   repeats it as one descriptive field.
 - The OpenGL backend's depth and stencil seeds are the captured clear values,
   not arbitrary pre-draw contents; non-uniform observations remain unsupported.
+- Prepared backend resources are associated with the validated workload object
+  that produced them. Callers must keep that workload immutable until release;
+  preparation is not yet split into independently reusable attachments,
+  geometry, textures and pipelines.
+- Attachment contents can be seeded, cleared or reused from an existing backend
+  resource in the contract, but only the seeded form is executed.
 - Multi-operation workloads, resource-lifetime reuse and externally owned render
   targets are not implemented.
 - The general shader translator, native capture, live engine adapters,
