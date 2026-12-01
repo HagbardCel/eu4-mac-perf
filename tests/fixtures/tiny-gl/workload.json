@@ -1,0 +1,166 @@
+{
+  "attributes": [
+    {
+      "buffer": "vertex-buffer",
+      "components": 2,
+      "divisor": 0,
+      "enabled": true,
+      "gl_type": 5126,
+      "integer": false,
+      "location": 0,
+      "name": "in_POSITION",
+      "normalized": false,
+      "offset": 0,
+      "stride": 8
+    }
+  ],
+  "draw": {
+    "base_vertex": 0,
+    "count": 6,
+    "first": 0,
+    "indexed": false,
+    "instance_count": 1,
+    "mode": 4
+  },
+  "format_version": 1,
+  "program": {
+    "fragment": {
+      "source": "shader-pixel"
+    },
+    "vertex": {
+      "source": "shader-vertex"
+    }
+  },
+  "resources": [
+    {
+      "blob": "blobs/seed.bgra",
+      "bytes": 64,
+      "id": "pre-color",
+      "sha256": "f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b"
+    },
+    {
+      "blob": "blobs/vertex.bin",
+      "bytes": 48,
+      "id": "vertex-buffer",
+      "sha256": "5308451b42f27763950759933e4c238117d3da16cf6c1d149302db622f5e2968"
+    },
+    {
+      "blob": "blobs/shader.vert",
+      "bytes": 104,
+      "id": "shader-vertex",
+      "sha256": "61fb40a59abeff6122b88b64a4ea18b5159d21af8ed996d1fae5c5880e8cfa98"
+    },
+    {
+      "blob": "blobs/shader.frag",
+      "bytes": 74,
+      "id": "shader-pixel",
+      "sha256": "940e0dcf9b17a70c30e3070a1fef3d8f6273a0e4a6e94f08d2528ba6ce4c0063"
+    }
+  ],
+  "samplers": [],
+  "state": {
+    "blend": {
+      "dst_alpha": 0,
+      "dst_rgb": 0,
+      "enabled": false,
+      "eq_alpha": 32774,
+      "eq_rgb": 32774,
+      "src_alpha": 1,
+      "src_rgb": 1
+    },
+    "color_mask": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "cull": {
+      "enabled": false
+    },
+    "depth": {
+      "func": 515,
+      "test": false,
+      "write": false
+    },
+    "gl_state": {
+      "alpha_test": {
+        "enabled": false,
+        "func": 518,
+        "ref": 1.0
+      },
+      "cull": {
+        "front": 2305,
+        "mode": 1029
+      },
+      "depth": {
+        "far": 1.0,
+        "near": 0.0
+      },
+      "dither": false,
+      "framebuffer_srgb": false,
+      "logic_op": {
+        "enabled": false,
+        "mode": 0
+      },
+      "multisample": true,
+      "polygon": {
+        "mode": [
+          6914,
+          6914
+        ],
+        "offset_factor": 0.0,
+        "offset_fill": false,
+        "offset_units": 0.0
+      },
+      "stencil": {
+        "fail": 7680,
+        "func": 519,
+        "ref": 0,
+        "value_mask": 4294967295,
+        "write_mask": 4294967295,
+        "zfail": 7680,
+        "zpass": 7680
+      }
+    },
+    "scissor": {
+      "box": [
+        0,
+        0,
+        4,
+        4
+      ],
+      "enabled": false
+    },
+    "stencil": {
+      "test": false
+    },
+    "viewport": [
+      0,
+      0,
+      4,
+      4
+    ]
+  },
+  "target": {
+    "color_bits": [
+      8,
+      8,
+      8,
+      8
+    ],
+    "depth_bits": 0,
+    "height": 4,
+    "initial_color": {
+      "blob": "pre-color",
+      "layout": "BGRA8",
+      "origin": "lower_left"
+    },
+    "internal_format": 32856,
+    "samples": 1,
+    "srgb": false,
+    "stencil_bits": 0,
+    "width": 4
+  },
+  "textures": [],
+  "uniforms": []
+}

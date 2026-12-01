@@ -1,0 +1,248 @@
+#ifndef EU4_WORKLOAD_H
+#define EU4_WORKLOAD_H
+
+/* Typed rendering inputs shared by the OpenGL and Metal backends.
+ *
+ * The three layers (serialized workload, this typed state, backend-owned
+ * resources) and the rule that only this state is authoritative are described
+ * in docs/architecture.md. Coverage: one draw operation against one colour
+ * attachment, with the attributes, program, uniforms, constant block, textures
+ * and samplers it consumes; anything not representable is unsupported.
+ */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+    const uint8_t *data;
+    size_t size;
+} Eu4Bytes;
+
+typedef enum {
+    EU4_OK = 0,
+    EU4_UNSUPPORTED,
+    EU4_INVALID_INPUT,
+    EU4_EXECUTION_ERROR
+} Eu4Status;
+
+/* Byte order of an uploaded image, independent of the internal GPU format. */
+typedef enum {
+    EU4_LAYOUT_RGBA8 = 0,
+    EU4_LAYOUT_BGRA8
+} Eu4Layout;
+
+/* Row origin of an uploaded image. GL images are lower-left. */
+typedef enum {
+    EU4_ORIGIN_LOWER_LEFT = 0,
+    EU4_ORIGIN_TOP_LEFT
+} Eu4Origin;
+
+#define EU4_NAME_CAP 64
+#define EU4_HASH_CAP 65
+
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    uint32_t internal_format;   /* GL internal format of the colour attachment */
+    uint32_t samples;           /* normalized: 1 means a single-sample target */
+    uint32_t depth_bits;
+    uint32_t stencil_bits;
+    uint32_t color_bits[4];
+    bool srgb;
+    Eu4Layout initial_layout;
+    Eu4Origin initial_origin;
+    Eu4Bytes initial_color;     /* required target-sized seed image */
+    float initial_depth;        /* depth clear value; required when depth_bits > 0 */
+    uint8_t initial_stencil;    /* stencil clear value; required when stencil_bits > 0 */
+} Eu4Target;
+
+typedef struct {
+    uint32_t location;
+    char name[EU4_NAME_CAP];    /* GL attribute name; empty when unnamed */
+    bool enabled;
+    bool normalized;
+    bool integer;
+    uint32_t components;
+    uint32_t gl_type;
+    int32_t stride;
+    int32_t offset;
+    uint32_t divisor;
+    Eu4Bytes buffer;            /* vertex data this attribute reads */
+} Eu4Attribute;
+
+typedef struct {
+    char name[EU4_NAME_CAP];
+    uint32_t components;        /* float1/2/3/4 only */
+    uint32_t elements;
+    Eu4Bytes data;
+} Eu4Uniform;
+
+typedef struct {
+    uint32_t level;
+    uint32_t width;
+    uint32_t height;
+    uint32_t internal_format;
+    Eu4Layout layout;           /* byte order of the uploaded rows */
+    bool compressed;
+    uint32_t row_stride;
+    Eu4Bytes data;
+} Eu4TextureLevel;
+
+typedef struct {
+    uint32_t unit;
+    uint32_t target;            /* GL texture target; GL_TEXTURE_2D only */
+    Eu4TextureLevel *levels;
+    size_t level_count;
+    uint32_t min_filter;
+    uint32_t mag_filter;
+    uint32_t wrap_s;
+    uint32_t wrap_t;
+    uint32_t wrap_r;
+    float min_lod;
+    float max_lod;
+    float lod_bias;
+    int32_t base_level;
+    int32_t max_level;
+    uint32_t compare_mode;
+    uint32_t compare_func;
+    float anisotropy;
+    bool gl_sampler_captured;   /* the GL-only sampler extras were captured */
+} Eu4Texture;
+
+typedef struct {
+    char name[EU4_NAME_CAP];
+    uint32_t unit;
+} Eu4SamplerBinding;
+
+typedef struct {
+    Eu4Bytes vertex;                    /* original GLSL sources */
+    Eu4Bytes fragment;
+    char vertex_identity[EU4_HASH_CAP]; /* sha256 of `vertex` */
+    char fragment_identity[EU4_HASH_CAP];
+    Eu4Bytes constants;                 /* captured engine constant block, when consumed */
+    uint32_t constants_binding;         /* backend binding index for `constants` */
+    uint32_t constants_consumed;        /* prefix of `constants` actually read, in bytes */
+} Eu4Program;
+
+typedef struct {
+    bool blend;
+    uint32_t blend_src_rgb;
+    uint32_t blend_dst_rgb;
+    uint32_t blend_src_alpha;
+    uint32_t blend_dst_alpha;
+    uint32_t blend_eq_rgb;
+    uint32_t blend_eq_alpha;
+    uint8_t color_mask[4];
+    bool depth_test;
+    uint32_t depth_func;
+    bool depth_write;
+    float depth_range[2];
+    bool stencil_test;
+    uint32_t stencil_func;
+    int32_t stencil_ref;
+    uint32_t stencil_value_mask;
+    uint32_t stencil_fail;
+    uint32_t stencil_zfail;
+    uint32_t stencil_zpass;
+    uint32_t stencil_write_mask;
+    bool cull;
+    /* Set only for a pinned workload whose capture recorded culling as enabled
+       but never recorded its mode, and for which a qualified reference
+       established that rendering with culling disabled reproduces the captured
+       image exactly. The original mode stays unknown: this is a scoped
+       observation about one workload, not recovered state, and it establishes
+       nothing about changed geometry or state. A backend that implements no
+       culling must refuse an enabled cull state unless this is set. */
+    bool cull_effect_unobserved;
+    uint32_t cull_mode;
+    uint32_t front_face;
+    uint32_t polygon_mode_front;
+    uint32_t polygon_mode_back;
+    bool polygon_offset_fill;
+    float polygon_offset_factor;
+    float polygon_offset_units;
+    bool alpha_test;
+    uint32_t alpha_func;
+    float alpha_ref;
+    bool scissor;
+    int32_t scissor_box[4];
+    int32_t viewport[4];
+    bool dither;
+    bool multisample;
+    bool framebuffer_srgb;
+    bool logic_op;
+    uint32_t logic_mode;
+    bool gl_captured;           /* the GL-only render-state extras were captured */
+} Eu4State;
+
+typedef struct {
+    uint32_t mode;
+    int32_t first;
+    uint32_t count;
+    bool indexed;
+    int32_t base_vertex;
+    uint32_t instance_count;
+} Eu4Draw;
+
+typedef struct {
+    Eu4Target target;
+    Eu4Program program;
+    Eu4Attribute *attributes;
+    size_t attribute_count;
+    Eu4Uniform *uniforms;
+    size_t uniform_count;
+    Eu4Texture *textures;
+    size_t texture_count;
+    Eu4SamplerBinding *samplers;
+    size_t sampler_count;
+    Eu4State state;
+    Eu4Draw draw;
+    void *owner;                /* loader-owned backing store; see eu4_workload_release */
+} Eu4Workload;
+
+/* Load and validate one serialized workload from `input_dir`.
+ *
+ * The loader owns every byte it returns: `workload->owner` retains the
+ * backing blobs and `eu4_workload_release` frees all of it. Blobs are read
+ * once, verified against their declared size and sha256, and borrowed by the
+ * descriptor arrays.
+ *
+ * A workload constructed directly from engine state belongs to its producer:
+ * `eu4_workload_release` only frees loader-owned storage, so the producer keeps
+ * the descriptor arrays and byte views it supplied alive for the whole
+ * execution and frees them itself.
+ *
+ * Rejects, with EU4_INVALID_INPUT and a reason: missing or mistyped fields,
+ * unknown required enum values, absolute or escaping blob paths, duplicate
+ * resource, attribute and texture identities, blob hash and byte-count
+ * mismatches, inconsistent texture extents and row strides, malformed vertex
+ * attribute spans, and draw ranges outside their buffers. Returns
+ * EU4_UNSUPPORTED for operations this contract does not represent, including
+ * indexed draws and instanced draws, whose accessed vertex ranges are not
+ * checked.
+ */
+Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
+                            char *reason, size_t reason_size);
+
+/* Cross-field invariants of the typed workload, independent of how it was
+ * obtained, including that every supplied byte view has backing storage of the
+ * extent its descriptor requires. This is the authority for what the backends
+ * can render: the loader calls it after deserialization, and a directly
+ * constructed workload must pass it before execution. */
+Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
+                                size_t reason_size);
+
+/* Release loader-owned storage. A workload built directly by a producer has no
+ * loader owner, so this returns immediately and the producer remains
+ * responsible for its descriptor arrays and byte views. */
+void eu4_workload_release(Eu4Workload *workload);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
