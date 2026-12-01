@@ -22,7 +22,7 @@ HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
 
 def executable(backend: str) -> Path:
     configured = os.environ.get(f"EU4_{backend.upper()}_HOST")
-    return Path(configured) if configured else HOSTS[backend]
+    return (Path(configured).expanduser() if configured else HOSTS[backend]).resolve()
 
 
 def replay(backend: str, input_dir: Path, out_dir: Path,

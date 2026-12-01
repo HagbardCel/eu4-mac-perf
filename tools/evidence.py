@@ -41,8 +41,9 @@ def admit_output(path: Path | str) -> Path:
     directories and the qualification-results area are permitted.
     """
     resolved = Path(path).expanduser().resolve()
+    evidence = root()
     for name in PROTECTED_TREES:
-        protected = (root() / name).resolve()
+        protected = (evidence / name).resolve()
         if resolved == protected or protected in resolved.parents:
             raise EvidenceError(
                 f"output {resolved} is inside protected evidence {protected}")

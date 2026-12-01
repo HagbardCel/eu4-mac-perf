@@ -470,8 +470,9 @@ def check_native_status(status: dict, code: int, label: str) -> None:
     if (reported, code) == ("unsupported", 3):
         raise QualificationProblem("unsupported", f"{label}: {reason}")
     if (reported, code) == ("invalid_input", 2):
-        # Valid evidence refused by the candidate is a behavioural divergence.
-        raise QualificationProblem("different", f"{label}: {reason}")
+        # The workload loader is trusted validator code; its refusal of corrupted
+        # input is an execution failure, not a renderer divergence.
+        raise QualificationProblem("execution_error", f"{label}: invalid input: {reason}")
     raise QualificationProblem(
         "execution_error",
         f"{label} reported {reported!r} with exit {code}: {reason}")
@@ -521,9 +522,20 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
              "--mode", mode],
             writable=mode_dir, readable=(directory,), graphics="gl",
             translated=translated)
-        status = read_status(mode_dir)
-        check_native_status(status, completed.returncode, f"GL {mode}")
+        # Retain what the process produced before interpreting its status, so an
+        # observer failure keeps its diagnostic.
         (mode_dir / "observations.jsonl").write_text(completed.stdout)
+        if completed.stderr:
+            (mode_dir / "stderr.txt").write_text(completed.stderr)
+        try:
+            status = read_status(mode_dir)
+        except QualificationProblem as unreadable:
+            lines = completed.stderr.strip().splitlines()
+            raise QualificationProblem(
+                unreadable.status,
+                f"{unreadable} (exit {completed.returncode}"
+                + (f"; {lines[-1]}" if lines else "") + ")") from unreadable
+        check_native_status(status, completed.returncode, f"GL {mode}")
         rows = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
         if [(row.get("transition"), row.get("phase")) for row in rows] != [
                 (0, "restore"), (0, "post")]:
@@ -757,17 +769,7 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
         "cases": [],
     }
 
-    def ensure_toolchain() -> dict:
-        """Discover and record the toolchain only once, after admission."""
-        if "toolchain" not in report:
-            tools = toolchain()
-            report["toolchain"] = {key: tools[key] for key in
-                                   ("clang", "clangxx", "linker", "sdk",
-                                    "clang_sha256", "clangxx_sha256",
-                                    "linker_sha256", "sdk_version",
-                                    "sdk_settings_sha256")}
-            report["_tools"] = tools
-        return report["_tools"]
+    tools = None
 
     try:
         if not self_test:
@@ -824,7 +826,13 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                             {case["reference"]["sha256"], case["seed"]["sha256"]})
                         prepared = verified_case_inputs(case)
                     require_applicable(case)
-                    tools = ensure_toolchain()
+                    if tools is None:
+                        tools = toolchain()
+                        report["toolchain"] = {key: tools[key] for key in
+                                               ("clang", "clangxx", "linker", "sdk",
+                                                "clang_sha256", "clangxx_sha256",
+                                                "linker_sha256", "sdk_version",
+                                                "sdk_settings_sha256")}
                     build_dir = Path(temporary) / f"build-{name}"
                     build_dir.mkdir()
                     executable, recipe = COMPILERS[case["kind"]](
@@ -871,7 +879,6 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                                 "problems": [str(problem)], "statistics": {}})
         return write_report(report, output)
 
-    report.pop("_tools", None)
     report["mandatory"] = list(MANDATORY)
     report["focused"] = selected is not None
     report["verdict"] = verdict_for(report["cases"], selected, self_test)

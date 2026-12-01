@@ -112,7 +112,7 @@ int main(int argc, char **argv) {
         bad_texture.target = 0x0DE0u; /* GL_TEXTURE_1D */
 
         int failures = 0;
-#define CONTROL(label, expected, statement)                                    \
+#define CONTROL(label, expected, fragment, statement)                          \
     do {                                                                       \
         Eu4Attribute trial_attributes[1];                                      \
         memcpy(trial_attributes, attributes, sizeof(attributes));               \
@@ -121,34 +121,44 @@ int main(int argc, char **argv) {
         statement;                                                             \
         char detail[512] = {0};                                                \
         Eu4Status status = eu4_workload_validate(&trial, detail, sizeof(detail)); \
-        if (status != (expected)) {                                            \
-            fprintf(stderr, "control '%s': expected status %d, got %d (%s)\n", \
-                    label, (int)expected, (int)status, detail);               \
+        if (status != (expected) || strstr(detail, fragment) == NULL) {        \
+            fprintf(stderr, "control '%s': expected %d and '%s', got %d (%s)\n", \
+                    label, (int)expected, fragment, (int)status, detail);      \
             failures++;                                                        \
         }                                                                      \
     } while (0)
 
         CONTROL("target extent outside the signed GL domain", EU4_INVALID_INPUT,
+                "dimension domain",
                 trial.target.width = 1u << 31; trial.target.height = 1u << 31;
                 trial.target.initial_color.size = 0);
         CONTROL("correct seed size with null data pointer", EU4_INVALID_INPUT,
+                "initial colour",
                 trial.target.initial_color.data = NULL);
         CONTROL("shader bytes with null data pointer", EU4_INVALID_INPUT,
+                "shader source",
                 trial.program.vertex.data = NULL);
         CONTROL("mismatching shader identity", EU4_INVALID_INPUT,
+                "shader identity",
                 memset(trial.program.vertex_identity, '0',
                        sizeof(trial.program.vertex_identity) - 1));
         CONTROL("attribute count with null array", EU4_INVALID_INPUT,
+                "attribute descriptors",
                 trial.attributes = NULL);
         CONTROL("attribute buffer extent with null data pointer", EU4_INVALID_INPUT,
+                "backing storage",
                 trial.attributes[0].buffer.data = NULL);
         CONTROL("unsupported attribute divisor", EU4_UNSUPPORTED,
+                "instance-rate",
                 trial.attributes[0].divisor = 1);
         CONTROL("invalid uniform component count", EU4_INVALID_INPUT,
+                "invalid extent",
                 trial.uniforms = &bad_uniform; trial.uniform_count = 1);
         CONTROL("unsupported texture target", EU4_UNSUPPORTED,
+                "target 0xde0",
                 trial.textures = &bad_texture; trial.texture_count = 1);
         CONTROL("nonzero base vertex", EU4_UNSUPPORTED,
+                "rebased",
                 trial.draw.base_vertex = 1);
 #undef CONTROL
         if (failures != 0) return 4;

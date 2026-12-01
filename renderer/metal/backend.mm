@@ -257,6 +257,11 @@ static Eu4Status prepare_pipeline(const Eu4Workload *workload, id<MTLDevice> dev
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "attributes do not share one interleaved vertex stride");
         }
+        if (item->location > 30u) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "attribute location %u is outside the Metal attribute domain",
+                              item->location);
+        }
         descriptor.attributes[item->location].format = format;
         descriptor.attributes[item->location].offset = (NSUInteger)item->offset;
         descriptor.attributes[item->location].bufferIndex = 0;
@@ -354,15 +359,10 @@ static Eu4Status prepare_target(const Eu4Workload *workload, id<MTLDevice> devic
 static Eu4Status prepare_texture(const Eu4Workload *workload, id<MTLDevice> device,
                                  Eu4MetalResources *resources, char *reason,
                                  size_t reason_size) {
-    /* The only reconstructed program samples one texture; preparing without it
-       would bind nothing and sample an unbound resource. */
-    if (workload->texture_count == 0) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the reconstructed program requires a sampled texture");
-    }
+    /* The only reconstructed program samples exactly one texture. */
     if (workload->texture_count != 1) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the Metal backend binds one sampled texture");
+                          "the reconstructed program requires exactly one sampled texture");
     }
     const Eu4Texture *unit = &workload->textures[0];
     if (unit->unit != 0) {
@@ -472,8 +472,7 @@ static Eu4Status prepare_buffers(const Eu4Workload *workload, id<MTLDevice> devi
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the reconstructed program reads its constant block at buffer 1");
     }
-    if (program->constants.size < program->constants_consumed ||
-        program->constants_consumed < 96u) {
+    if (program->constants_consumed < 96u) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the captured constant block is too small for the program");
     }

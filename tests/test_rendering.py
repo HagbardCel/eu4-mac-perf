@@ -10,6 +10,7 @@ import unittest
 
 from tests import support
 from tools.compare import compare_pixels
+from tools.evidence import root, sha256_file
 from tools.replay import replay
 
 
@@ -36,22 +37,25 @@ class RenderingTests(unittest.TestCase):
         support.host(self, "metal")
         from validation import qualify
 
+        if not (root() / "workloads/sprite/input").is_dir():
+            self.skipTest("sprite evidence is absent")
         workload, _directory, reference, _seed, _identity = \
             qualify.verified_case_inputs(qualify.CASES["sprite"])
         width, height = workload["target"]["width"], workload["target"]["height"]
         directory, document = support.copy("sprite", support.scratch(self))
         texture = document["textures"][0]["levels"][0]
-        blob = directory / next(item["blob"] for item in document["resources"]
-                                if item["id"] == texture["data"])
+        resource = next(item for item in document["resources"]
+                        if item["id"] == texture["data"])
+        blob = directory / resource["blob"]
         body = bytearray(blob.read_bytes())
         for index in range(0, len(body), 4):
             body[index] ^= 0xFF
         blob.write_bytes(bytes(body))
-        support.recompute_resource_hashes(directory, document)
+        resource["sha256"] = sha256_file(blob)
         support.write_workload(directory, document)
         out = support.scratch(self)
         report = replay("metal", directory, out)
-        self.assertEqual(report["exit_code"], 0, report)
+        self.assertTrue(report["ok"], report)
         expected = qualify.CASES["sprite"]["reference"]
         statistics = compare_pixels(
             reference, (out / "result.bgra").read_bytes(), width=width,
@@ -63,11 +67,14 @@ class RenderingTests(unittest.TestCase):
 
     def test_metal_refuses_unsupported_state(self):
         support.host(self, "metal")
+        if not (root() / "workloads/sprite/input").is_dir():
+            self.skipTest("sprite evidence is absent")
         cases = {
             "depth testing": (lambda d: d["state"]["depth"].__setitem__("test", True), "depth"),
             "scissor beyond the target": (lambda d: d["state"].__setitem__("scissor", {"enabled": True, "box": [0, 0, 2000, 100]}), "scissor"),
             "sRGB target": (lambda d: d["target"].__setitem__("srgb", True), "srgb"),
             "culling without the assumption": (lambda d: d["state"]["cull"].pop("effect_unobserved"), "cull"),
+            "attribute location outside the domain": (lambda d: d["attributes"][0].__setitem__("location", 31), "attribute location"),
         }
         for name, (mutate, fragment) in cases.items():
             with self.subTest(case=name):

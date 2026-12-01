@@ -185,8 +185,6 @@ typedef struct {
     int32_t first;
     uint32_t count;
     bool indexed;
-    uint32_t index_type;
-    Eu4Bytes indices;
     int32_t base_vertex;
     uint32_t instance_count;
 } Eu4Draw;

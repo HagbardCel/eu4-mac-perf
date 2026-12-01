@@ -45,7 +45,7 @@ def copy(name: str, destination: Path) -> tuple[Path, dict]:
 
     source = (FIXTURES / "tiny-gl" if name == "tiny-gl"
               else root() / "workloads" / name / "input")
-    target = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=destination)) / "input"
+    target = destination / "input"
     shutil.copytree(source, target)
     return target, json.loads((target / "workload.json").read_text())
 
@@ -53,10 +53,3 @@ def copy(name: str, destination: Path) -> tuple[Path, dict]:
 def write_workload(directory: Path, document: dict) -> None:
     (directory / "workload.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n")
-
-
-def recompute_resource_hashes(directory: Path, document: dict) -> None:
-    for resource in document["resources"]:
-        path = directory / resource["blob"]
-        resource["bytes"] = path.stat().st_size
-        resource["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()

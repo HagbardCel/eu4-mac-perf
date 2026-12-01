@@ -90,25 +90,21 @@ def layout_failures(corpus: dict) -> list[str]:
     return failures
 
 
-def identity_failures(scenarios_data: bytes, reference_data: bytes,
-                      reference: dict | None = None) -> list[str]:
-    """Pinned identities of the two corpus files, and their binding once known."""
+def identity_failures(scenarios_data: bytes, reference_data: bytes) -> list[str]:
+    """Pinned identities of the two corpus files, verified from their bytes once."""
     failures = []
     scenarios_sha256 = sha256_bytes(scenarios_data)
-    reference_sha256 = sha256_bytes(reference_data)
     if scenarios_sha256 != PINNED_SCENARIOS_SHA256:
         failures.append(
             f"scenarios.json sha256 {scenarios_sha256} is not the pinned identity "
             f"{PINNED_SCENARIOS_SHA256}"
         )
+    reference_sha256 = sha256_bytes(reference_data)
     if reference_sha256 != PINNED_REFERENCE_SHA256:
         failures.append(
             f"reference.json sha256 {reference_sha256} is not the pinned identity "
             f"{PINNED_REFERENCE_SHA256}"
         )
-    if reference is not None and \
-            reference.get("canonical", {}).get("scenarios_sha256") != scenarios_sha256:
-        failures.append("the reference is not bound to this scenarios.json digest")
     return failures
 
 
@@ -282,7 +278,8 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
         return _refused(failures)
     corpus = json.loads(scenarios_data)
     reference = json.loads(reference_data)
-    failures = identity_failures(scenarios_data, reference_data, reference)
+    if reference.get("canonical", {}).get("scenarios_sha256") != PINNED_SCENARIOS_SHA256:
+        failures = ["the reference is not bound to the pinned scenarios.json digest"]
     failures += layout_failures(corpus)
     if failures:
         return _refused(failures)

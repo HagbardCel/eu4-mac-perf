@@ -15,11 +15,13 @@ identities and the native observations that were compared, so the result can be
 reviewed without re-running it.
 
 The qualified source closure is the candidate `ALLOWLIST` **plus** the trusted
-validator implementation: `validation/` (qualifier, case definitions, worker,
-function host and comparison), the shared native adapters `renderer/adapter_*`
-and the trusted observer `validation/gl_observer.c`. A change to trusted
-qualification behaviour therefore requires requalification exactly as a change
-to candidate rendering code does. Documentation-only commits leave the closure
+validator implementation: the workload contract and loader
+(`renderer/workload.h`, `renderer/workload.mm`), the native adapter headers and
+implementations (`renderer/adapter*.h`, `renderer/adapter_*.mm`), the trusted
+observer (`validation/gl_observer.c`), the validator implementation in
+`validation/`, and `tools/compare.py` with `tools/evidence.py`. The approved
+validator commit identifies these sources; a change to any of them requires
+requalification exactly as a change to candidate rendering code does. Documentation-only commits leave the closure
 byte-identical; any change to it requires a new run and a new row here.
 
 ## Acceptance workflow

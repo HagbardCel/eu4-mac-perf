@@ -66,9 +66,8 @@ class FunctionComparisonTests(unittest.TestCase):
     def test_unverified_reference_is_refused_before_execution(self):
         scenarios, reference = self.corpus()
         tampered = support.scratch(self) / "reference.json"
-        document = json.loads(reference.read_text())
-        document["canonical"]["results"][0]["slot"] = 99
-        tampered.write_text(json.dumps(document))
+        # Semantically identical JSON, different bytes: only the pinned identity differs.
+        tampered.write_bytes(reference.read_bytes() + b"\n")
 
         def forbidden(*_args, **_kwargs):
             raise AssertionError("the corpus must not be executed")
@@ -87,10 +86,14 @@ class FunctionComparisonTests(unittest.TestCase):
                 subprocess.CompletedProcess(command, 1, "", "host refused"),
             "non-object observation": lambda command, workdir, stdin_text=None:
                 subprocess.CompletedProcess(command, 0, "[1,2]", ""),
+            "mistyped context payload": lambda command, workdir, stdin_text=None:
+                subprocess.CompletedProcess(
+                    command, 0, json.dumps({"pre": "00", "post": 7}), ""),
         }
         for name, runner in runners.items():
             with self.subTest(case=name):
                 result = fc.run_corpus(host, scenarios, reference, runner=runner)
                 self.assertTrue(result["execution_errors"])
-                self.assertFalse(any(verdict["kind"] == "mismatch"
-                                     for verdict in result["verdicts"]))
+                self.assertEqual(
+                    [verdict["kind"] for verdict in result["verdicts"]],
+                    ["execution_error"] * len(result["verdicts"]))

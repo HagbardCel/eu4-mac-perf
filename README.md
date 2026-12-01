@@ -31,22 +31,23 @@ cmake --build .build/x86_64
 
 ## Replay and compare
 
-Development replay uses the same trusted hosts the qualifier compiles, so there
-is one execution path:
+`python3.14 -m tools.replay` is the public development replay interface. It
+selects the backend, enforces the shared output-admission policy, and invokes
+the compiled host, so every caller supplies an already admitted fresh output
+directory:
 
 ```
-.build/arm64/eu4-gl-host    --input <workload-input-dir> --out <new-dir> --mode draw
-.build/arm64/eu4-metal-host --input <workload-input-dir> --out <new-dir>
-
-# or, dispatching by backend:
-python3.14 -m tools.replay --backend gl --input <workload-input-dir> --out <new-dir>
+python3.14 -m tools.replay --backend gl|metal \
+  --input <workload-input-dir> --out <fresh-or-absent-dir>
 
 python3.14 -m tools.compare --reference <reference> --actual <result.bgra> \
   --width 864 --height 558 --reference-layout RGBA8 --reference-origin lower_left \
   --actual-layout BGRA8 --actual-origin lower_left
 ```
 
-The OpenGL host also writes the trusted observer's restoration and post-draw
+The compiled native hosts (`eu4-gl-host`, `eu4-metal-host`) are internal
+executors; invoking them directly bypasses the output-admission policy. The
+OpenGL path also writes the trusted observer's restoration and post-draw
 observations. Replay remains a development tool: its result is not independent
 qualification.
 
@@ -68,10 +69,19 @@ the workload loader, the native adapters/observer, the compiler invocation, the
 comparison and the verdict. Candidate sources are compiled and executed inside
 the worker fence.
 
-The qualified source closure is the candidate `ALLOWLIST` plus the trusted
-validator implementation (`validation/`, `renderer/adapter_*`,
-`validation/gl_observer.c`): changes to trusted qualification behaviour require
-requalification just like changes to candidate rendering code.
+The qualified source closure is:
+
+- the candidate `ALLOWLIST` in `validation/qualify.py`;
+- the trusted workload contract and loader (`renderer/workload.h`,
+  `renderer/workload.mm`);
+- the trusted native adapter headers and implementations (`renderer/adapter*.h`,
+  `renderer/adapter_*.mm`) and the trusted observer
+  (`validation/gl_observer.c`);
+- the validator implementation in `validation/`;
+- `tools/compare.py` and `tools/evidence.py`.
+
+The approved validator commit identifies exactly these sources. Changes to any
+of them require requalification, just like changes to candidate rendering code.
 
 ```
 python3.14 -m validation.qualify \
@@ -82,7 +92,8 @@ python3.14 -m validation.qualify \
 `--case <name>` gives a focused diagnostic result (`focused-exact` /
 `focused-fail`); a focused result never implies an aggregate pass.
 `--self-test` runs the same pipeline against the current checkout for
-development and always reports `fail`.
+development and never produces an aggregate pass. A focused diagnostic can still
+report `focused-exact`; that is not scientific acceptance.
 
 The output directory must be fresh. It retains the report, per-case build
 recipes, source and executable identities, and the native observations that

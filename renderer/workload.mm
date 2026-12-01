@@ -217,9 +217,6 @@ static Eu4Status load_target(Eu4Loader *loader, NSDictionary *object,
         field_u32_array(object, @"color_bits", target->color_bits, 4) == false) {
         return fail(reason, size, @"target is missing a required field");
     }
-    if (target->width == 0 || target->height == 0 || target->samples == 0) {
-        return fail(reason, size, @"target has a zero extent or sample count");
-    }
     /* Attachments are only representable together with the pre-draw contents
        that were actually observed. Asking for one without its seed would mean
        inventing it. */
@@ -647,6 +644,9 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
         return fail(reason, reason_size,
                     @"target extent exceeds the native GL dimension domain");
     }
+    if (target->samples == 0) {
+        return fail(reason, reason_size, @"target has a zero sample count");
+    }
     if (target->samples != 1) {
         return unsupported(reason, reason_size,
                            @"only single-sample targets are reconstructed");
@@ -983,7 +983,6 @@ void eu4_workload_release(Eu4Workload *workload) {
     free(workload->textures);
     free(workload->samplers);
     CFBridgingRelease(workload->owner);
-    workload->owner = NULL;
     memset(workload, 0, sizeof(*workload));
 }
 
