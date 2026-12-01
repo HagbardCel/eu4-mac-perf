@@ -4,9 +4,9 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `467a8bb4b43e17166c044af74b278ecbd4eedd70` |
-| Validator commit | `467a8bb4b43e17166c044af74b278ecbd4eedd70`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/static-research-467a8bb4/qualification.json` |
+| Candidate commit | `6e619893dd051e01d4b18d5a7ed1bbfe6bd4bfdf` |
+| Validator commit | `6e619893dd051e01d4b18d5a7ed1bbfe6bd4bfdf`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/static-research-6e619893/qualification.json` |
 | Verdict | `pass`, all four mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
@@ -172,33 +172,45 @@ ignored.
 
 ## Static research acceptance
 
-Executed 2026-12-01 against the persistent project recorded at
-`$HOME/GhidraEU4/<sha>-dsh/ghidra_project.json`, with
-`GHIDRA_INSTALL=/Users/fabian/ghidra_12.2_PUBLIC` and the pinned
-[docs/knowledge/target.json](knowledge/target.json). The project was opened with
-`-noanalysis -readOnly`; EU4 was not launched and the executable was not
-modified.
+Executed 2026-12-01 at source revision
+`6e619893dd051e01d4b18d5a7ed1bbfe6bd4bfdf` against the persistent `-dsh`
+project replica, with `GHIDRA_INSTALL=/Users/fabian/ghidra_12.2_PUBLIC` and the
+pinned [docs/knowledge/target.json](knowledge/target.json). The project was
+opened with `-noanalysis -readOnly`; EU4 was not launched and the executable was
+not modified.
 
 | Check | Result |
 | --- | --- |
-| Resolve `_GfxSetConstantBuffer` by name | `present`, RVA `0x15ec36a` |
-| Resolve `0x15ec36a` | same function |
-| Disassembly coverage | 21 instructions exactly tile `[0x15ec36a,0x15ec3b5)` |
+| Resolve `_GfxSetConstantBuffer` by name and RVA | `present`, both `0x15ec36a` |
+| Function inspection | body `[0x15ec36a,0x15ec3b5)`, ABI hypothesis returned |
+| Disassembly | 21 instructions exactly tile the pinned window |
 | Instruction-window digest | `8e5f94bf…32943`, matches `target.json` |
 | Decompilation | `success`, 570 characters |
-| Callers of `_GfxSetConstantBuffer` | 39 direct callers |
-| P-code at `0x15ec36a` | 3 operations with address space, offset and size |
-| Program identity | SHA-256 `b3d38876…141d`, image base `0x100000000`, program `eu4` |
-| `_GfxDraw` | `present` at `0x15ea789`, 23 callers |
-| Project mutation | no added/removed files; only `~index.dat`/`~index.bak` timestamps |
+| Callers | 39 distinct functions and 62 direct call sites; RVA set equals the retained census |
+| Callees of `_GfxDraw` | 11, including `_glDrawArrays` |
+| `_GfxDraw` disassembly | 106 instructions; 50/50/6 pages concatenate exactly |
+| Static address at entry | instruction start, initialized `static_image` |
+| Interior address `0x15ec36c` | containing instruction starts at `0x15ec36b` |
+| Cross-references to entry | 64 references, including 62 code calls from 39 callers and one external identity |
+| P-code at entry | 3 operations with address space, offset and size |
+| Nonexistent function | `absent`, empty match set |
+| Unmapped address `0x1000000000` | `unmapped`, no fabricated value |
+| Program identity | SHA-256 `b3d38876…141d`, image base `0x100000000`, program `eu4`, Ghidra `12.2` |
+| Project integrity | before/after content digests; no added, removed or changed files |
+
+Retained observations: `$EU4_EVIDENCE_ROOT/research/6e619893…/`, comprising 17
+`query.json` records and `summary.json`
+(SHA-256 `e2a17b19b34a11caf301a61faee443bfbf94595e1a91ce29ac3deaad24ce98f1`).
+The metadata recording is
+`$EU4_EVIDENCE_ROOT/original/ghidra_project.json`
+(SHA-256 `266fdf32159273e19fd5c5b1ece7734b0c620fe53d32bcd6b0c4ff62715fb578`).
 
 The on-demand Ghidra query returns 39 distinct calling functions and 62 direct
 internal call sites, matching the
 [caller census](knowledge/functions/_GfxSetConstantBuffer/caller-census.md)
-(39 distinct functions across 62 direct internal call sites). The caller RVA
-sets were compared during the final acceptance run and are equal. This count
-agreement does not establish completeness for indirect calls or equivalence of
-tail-transfer analysis.
+(39 distinct functions across 62 direct internal call sites); the RVA sets were
+compared and are equal. This does not establish completeness for indirect calls
+or equivalence of tail-transfer analysis.
 
 Limitations: decompiled C and recovered prototypes are Ghidra hypotheses, not
 original source; Ghidra's recorded digest does not authenticate every database
