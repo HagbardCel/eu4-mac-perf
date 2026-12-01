@@ -162,6 +162,10 @@ Refused with a precise unsupported result, never approximated:
 
 ## Known limitations
 
+- Translated Metal execution requires captured GL render state; a workload
+  without it is refused rather than defaulted. The identity-bound reconstructed
+  Sprite program keeps its separately qualified fixed contract, whose capture
+  predates the GL-only extras.
 - The trusted observer records raw context-local GL object names for resource observations; qualification replaces them with canonical sharing labels (zero explicit as unbound) before exact comparison, so native labels never become semantic identities. The trusted observer and the candidate backend share an address space. The
   worker fence and the distinct validator checkout establish practical
   independence, not protection against arbitrary malicious code.
