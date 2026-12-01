@@ -108,10 +108,14 @@ class RenderingTests(unittest.TestCase):
         cases = {
             "depth testing": (lambda d: d["state"]["depth"].__setitem__("test", True), "depth"),
             "scissor beyond the target": (lambda d: d["state"].__setitem__("scissor", {"enabled": True, "box": [0, 0, 2000, 100]}), "scissor"),
-            "sRGB target": (lambda d: d["target"].__setitem__("srgb", True), "srgb"),
+            "sRGB target": (lambda d: (d["target"].__setitem__("srgb", True),
+                                       d["target"].__setitem__("internal_format", 35907)),
+                            "srgb"),
             "culling without the assumption": (lambda d: d["state"]["cull"].pop("effect_unobserved"), "cull"),
             "texcoord interface mismatch": (lambda d: d["attributes"][1].__setitem__(
                 "offset", 8), "sprite shader"),
+            "position stride mismatch": (lambda d: d["attributes"][0].__setitem__(
+                "stride", 16), "stride-20"),
             "additional uniform binding": (lambda d: d["uniforms"].append(
                 {"name": "UNIFORM0[0]", "type": "float", "components": 4,
                  "elements": 7, "buffer": "constants"}), "individual uniform"),

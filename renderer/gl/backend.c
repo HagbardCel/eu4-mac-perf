@@ -41,9 +41,7 @@ struct Eu4GlResources {
     GLuint stencil_renderbuffer;
     GLuint program;
     GLuint *buffers;            /* one GL buffer per workload buffer resource */
-    size_t buffer_count;
-    GLuint *textures;           /* one GL texture per texture binding */
-    size_t texture_count;
+    GLuint *textures;           /* one GL texture per canonical texture resource */
 };
 
 /* One diagnostic formatter for this backend; status is explicit. */
@@ -87,7 +85,8 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
         return unsupported(reason, reason_size,
                            "only single-sample targets are reconstructed");
     }
-    if (target->internal_format != 0x8058u) {
+    if (target->internal_format != 0x8058u &&
+        target->internal_format != 0x8C43u) {
         return unsupported(reason, reason_size,
                            "target internal format 0x%x is not reconstructed",
                            target->internal_format);
@@ -234,20 +233,28 @@ static GLuint compile_shader(GLenum type, Eu4Bytes source, char *reason,
     return shader;
 }
 
-static Eu4Status prepare_target(const Eu4Workload *workload,
-                                Eu4GlResources *resources, char *reason,
-                                size_t reason_size) {
-    const Eu4Target *target = &workload->target;
-    GLenum color_internal = target->srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8;
-
-    glGenTextures(1, &resources->color_texture);
-    glBindTexture(GL_TEXTURE_2D, resources->color_texture);
+static void prepare_attachment_texture(GLuint *handle, GLint internal,
+                                       GLsizei width, GLsizei height,
+                                       GLenum format, GLenum type, bool depth) {
+    glGenTextures(1, handle);
+    glBindTexture(GL_TEXTURE_2D, *handle);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, (GLint)color_internal, (GLsizei)target->width,
-                 (GLsizei)target->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    if (depth) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+    glTexImage2D(GL_TEXTURE_2D, 0, internal, width, height, 0, format, type, NULL);
+}
+
+static Eu4Status prepare_target(const Eu4Workload *workload,
+                                Eu4GlResources *resources, char *reason,
+                                size_t reason_size) {
+    const Eu4Target *target = &workload->target;
+    GLenum color_internal = (GLenum)target->internal_format;
+
+    prepare_attachment_texture(&resources->color_texture, (GLint)color_internal,
+                               (GLsizei)target->width, (GLsizei)target->height,
+                               GL_RGBA, GL_UNSIGNED_BYTE, false);
 
     glGenFramebuffers(1, &resources->framebuffer);
     glBindFramebuffer(GL_FRAMEBUFFER, resources->framebuffer);
@@ -258,15 +265,9 @@ static Eu4Status prepare_target(const Eu4Workload *workload,
         GLenum internal = GL_DEPTH_COMPONENT24;
         if (target->depth_bits == 32) internal = GL_DEPTH_COMPONENT32;
         else if (target->depth_bits == 16) internal = GL_DEPTH_COMPONENT16;
-        glGenTextures(1, &resources->depth_texture);
-        glBindTexture(GL_TEXTURE_2D, resources->depth_texture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-        glTexImage2D(GL_TEXTURE_2D, 0, (GLint)internal, (GLsizei)target->width,
-                     (GLsizei)target->height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+        prepare_attachment_texture(&resources->depth_texture, (GLint)internal,
+                                   (GLsizei)target->width, (GLsizei)target->height,
+                                   GL_DEPTH_COMPONENT, GL_FLOAT, true);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
                                resources->depth_texture, 0);
     }
@@ -297,30 +298,29 @@ static Eu4Status prepare_target(const Eu4Workload *workload,
         GLenum parameter;
         GLint declared;
         bool present;
-    } precisions[2] = {
+    } precisions[] = {
         {GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE,
          (GLint)target->depth_bits, target->depth_bits > 0},
         {GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE,
          (GLint)target->stencil_bits, target->stencil_bits > 0},
+        {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE,
+         (GLint)target->color_bits[0], true},
+        {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE,
+         (GLint)target->color_bits[1], true},
+        {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE,
+         (GLint)target->color_bits[2], true},
+        {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE,
+         (GLint)target->color_bits[3], true},
     };
-    for (size_t i = 0; i < 2; i++) {
-        if (!precisions[i].present) continue;
-        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, precisions[i].attachment,
-                                              precisions[i].parameter, &actual);
-        if (actual != precisions[i].declared) {
+    for (size_t i = 0; i < sizeof(precisions) / sizeof(precisions[0]); i++) {
+        const struct { GLenum attachment; GLenum parameter; GLint declared;
+                       bool present; } *check = &precisions[i];
+        if (!check->present) continue;
+        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, check->attachment,
+                                              check->parameter, &actual);
+        if (actual != check->declared) {
             return unsupported(reason, reason_size,
                                "target attachment precision does not match the declaration");
-        }
-    }
-    const GLenum attachments[4] = {
-        GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE, GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE,
-        GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE, GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE};
-    for (int i = 0; i < 4; i++) {
-        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                              attachments[i], &actual);
-        if (actual != (GLint)target->color_bits[i]) {
-            return unsupported(reason, reason_size,
-                               "target colour precision does not match the declaration");
         }
     }
 
@@ -357,7 +357,6 @@ static Eu4Status prepare_textures(const Eu4Workload *workload,
     if (resources->textures == NULL) {
         return fail(reason, reason_size, "out of memory");
     }
-    resources->texture_count = workload->texture_count;
     for (size_t i = 0; i < workload->texture_binding_count; i++) {
         const Eu4TextureBinding *binding = &workload->texture_bindings[i];
         const Eu4Texture *texture = &workload->textures[binding->texture_index];
@@ -430,23 +429,22 @@ static Eu4Status prepare_program(const Eu4Workload *workload,
     glLinkProgram(resources->program);
     GLint linked = 0;
     glGetProgramiv(resources->program, GL_LINK_STATUS, &linked);
+    char log[4096] = {0};
+    GLsizei used = 0;
     if (!linked) {
-        char log[4096];
-        GLsizei used = 0;
         glGetProgramInfoLog(resources->program, sizeof(log), &used, log);
-        glDeleteShader(vertex);
-        glDeleteShader(fragment);
-        return fail(reason, reason_size, "program link failed: %.*s", (int)used, log);
     }
     glDeleteShader(vertex);
     glDeleteShader(fragment);
+    if (!linked) {
+        return fail(reason, reason_size, "program link failed: %.*s", (int)used, log);
+    }
     return EU4_OK;
 }
 
 static Eu4Status prepare_buffers(const Eu4Workload *workload,
                                  Eu4GlResources *resources, char *reason,
                                  size_t reason_size) {
-    resources->buffer_count = workload->buffer_count;
     if (workload->buffer_count > 0) {
         resources->buffers = calloc(workload->buffer_count, sizeof(GLuint));
         if (resources->buffers == NULL) {
@@ -686,18 +684,13 @@ Eu4Status gl_read_color(Eu4GlResources *resources, uint8_t *pixels,
 void gl_release(Eu4GlResources *resources) {
     if (resources == NULL) return;
     if (resources->program != 0) glDeleteProgram(resources->program);
+    const Eu4Workload *workload = resources->workload;
     if (resources->textures != NULL) {
-        for (size_t i = 0; i < resources->texture_count; i++) {
-            if (resources->textures[i] != 0) {
-                glDeleteTextures(1, &resources->textures[i]);
-            }
-        }
+        glDeleteTextures((GLsizei)workload->texture_count, resources->textures);
         free(resources->textures);
     }
     if (resources->buffers != NULL) {
-        for (size_t i = 0; i < resources->buffer_count; i++) {
-            glDeleteBuffers(1, &resources->buffers[i]);
-        }
+        glDeleteBuffers((GLsizei)workload->buffer_count, resources->buffers);
         free(resources->buffers);
     }
     if (resources->stencil_renderbuffer != 0) {

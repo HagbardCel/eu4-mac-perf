@@ -64,6 +64,26 @@ class QualificationTests(unittest.TestCase):
                 self.assertEqual(qualify.verdict_for(entries_, selected, self_test),
                                  expected)
 
+    def test_resource_label_canonicalization(self):
+        shared = {"in_POSITION": {"buffer": 7}, "in_TINT": {"buffer": 7}}
+        separate = {"in_POSITION": {"buffer": 7}, "in_TINT": {"buffer": 8}}
+        unbound = {"in_POSITION": {"buffer": 0}, "in_TINT": {"buffer": 0}}
+        self.assertEqual(qualify.observed_resource_labels(shared),
+                         {"in_POSITION": "in_POSITION", "in_TINT": "in_POSITION"})
+        self.assertNotEqual(qualify.observed_resource_labels(shared),
+                            qualify.observed_resource_labels(separate))
+        self.assertEqual(set(qualify.observed_resource_labels(unbound).values()),
+                         {"<unbound>"})
+        self.assertNotEqual(qualify.observed_resource_labels(shared),
+                            qualify.observed_resource_labels(unbound))
+        with self.assertRaises(ValueError):
+            qualify.observed_resource_labels({"in_POSITION": {}})
+        workload = {"attributes": [
+            {"name": "in_POSITION", "buffer": "vertex", "enabled": True},
+            {"name": "in_TINT", "buffer": "vertex", "enabled": True}]}
+        self.assertEqual(qualify.expected_resource_labels(workload),
+                         {"in_POSITION": "in_POSITION", "in_TINT": "in_POSITION"})
+
     def test_native_status_pairs(self):
         cases = [
             ({"execution": "completed"}, 0, None),

@@ -30,16 +30,6 @@ typedef struct {
     Eu4Buffer buffers[2];
 } Trial;
 
-static void trial_from(Trial *trial, const Eu4Workload *base,
-                       const Eu4Attribute attributes[2],
-                       const Eu4Buffer buffers[2]) {
-    trial->workload = *base;
-    memcpy(trial->attributes, attributes, 2 * sizeof(Eu4Attribute));
-    memcpy(trial->buffers, buffers, 2 * sizeof(Eu4Buffer));
-    trial->workload.attributes = trial->attributes;
-    trial->workload.buffers = trial->buffers;
-}
-
 static void expect_status(const char *label, const Eu4Workload *workload,
                           Eu4Status expected, const char *fragment,
                           int *failures) {
@@ -52,24 +42,6 @@ static void expect_status(const char *label, const Eu4Workload *workload,
     }
 }
 
-static void indexed_trial(Trial *trial, const Eu4Workload *base,
-                          const Eu4Attribute attributes[2],
-                          const uint8_t *vertex, size_t vertex_size,
-                          const uint8_t *indexes, size_t index_size) {
-    Eu4Buffer buffers[2] = {{vertex, vertex_size}, {indexes, index_size}};
-    trial_from(trial, base, attributes, buffers);
-    trial->workload.buffer_count = 2;
-    trial->attributes[0].components = 3;
-    trial->attributes[0].offset = 0;
-    trial->attributes[0].stride = 20;
-    trial->attributes[1].enabled = false;
-    trial->attributes[1].buffer_index = EU4_NO_BUFFER;
-    trial->workload.draw.indexed = true;
-    trial->workload.draw.index_type = 0x1403u;
-    trial->workload.draw.index_buffer = 1;
-    trial->workload.draw.index_offset = 0;
-    trial->workload.draw.base_vertex = 0;
-}
 
 int main(int argc, char **argv) {
     @autoreleasepool {
@@ -127,12 +99,21 @@ int main(int argc, char **argv) {
             .attributes = attributes,
             .attribute_count = 2,
             .state = {
+                .blend_src_rgb = 1, .blend_dst_rgb = 0,
+                .blend_src_alpha = 1, .blend_dst_alpha = 0,
+                .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
                 .color_mask = {1, 1, 1, 1},
                 .depth_func = 0x0203u,
+                .depth_range = {0.0f, 1.0f},
                 .stencil_func = 0x0207u,
                 .stencil_fail = 0x1E00u,
                 .stencil_zfail = 0x1E00u,
                 .stencil_zpass = 0x1E00u,
+                .stencil_value_mask = 0xFFFFFFFFu,
+                .stencil_write_mask = 0xFFFFFFFFu,
+                .cull_mode = 0x0405u, .front_face = 0x0901u,
+                .alpha_func = 0x0206u, .alpha_ref = 1.0f,
+                .scissor_box = {0, 0, 4, 4},
                 .polygon_mode_front = 0x1B02u,
                 .polygon_mode_back = 0x1B02u,
                 .viewport = {0, 0, 4, 4},
@@ -178,7 +159,15 @@ int main(int argc, char **argv) {
 
         int failures = 0;
         Trial trial;
-        auto reset = [&] { trial_from(&trial, &workload, attributes, buffers); };
+        auto reset = [&] {
+            trial.workload = workload;
+            trial.attributes[0] = attributes[0];
+            trial.attributes[1] = attributes[1];
+            trial.buffers[0] = buffers[0];
+            trial.buffers[1] = buffers[1];
+            trial.workload.attributes = trial.attributes;
+            trial.workload.buffers = trial.buffers;
+        };
         auto expect = [&](const char *label, Eu4Status status,
                           const char *fragment = nullptr) {
             expect_status(label, &trial.workload, status, fragment, &failures);
@@ -187,6 +176,13 @@ int main(int argc, char **argv) {
             reset();
             mutate(trial);
             expect(label, EU4_INVALID_INPUT, fragment);
+        };
+        auto extent_pair = [&](const char *label, size_t exact) {
+            trial.workload.buffers[0].bytes.size = exact;
+            expect(label, EU4_OK);
+            trial.workload.buffers[0].bytes.size = exact - 1;
+            expect(label, EU4_INVALID_INPUT, "span runs past");
+            trial.workload.buffers[0].bytes.size = exact;
         };
         auto extent_trial = [&](size_t vertex_size) {
             reset();
@@ -211,7 +207,7 @@ int main(int argc, char **argv) {
         trial.workload.target.initialization = EU4_ATTACHMENT_EXISTING;
         trial.workload.target.initial_color.data = nullptr;
         trial.workload.target.initial_color.size = 0;
-        expect("existing attachment without a CPU seed", EU4_OK, "");
+        expect("existing attachment without a CPU seed", EU4_OK);
         reject("shader with null data pointer", "shader source",
                [](Trial &t) { t.workload.program.vertex.data = nullptr; });
         reject("mismatching shader identity", "shader identity",
@@ -231,7 +227,7 @@ int main(int argc, char **argv) {
         reset();
         trial.workload.program.constants = constants;
         trial.workload.program.constant_count = 2;
-        expect("disjoint constant stages", EU4_OK, "");
+        expect("disjoint constant stages", EU4_OK);
         trial.workload.program.constants[1].stages = EU4_STAGE_VERTEX;
         expect("overlapping constant stages", EU4_INVALID_INPUT,
                "ambiguous stage scope");
@@ -241,7 +237,7 @@ int main(int argc, char **argv) {
         trial.workload.texture_count = 1;
         trial.workload.texture_bindings = &binding;
         trial.workload.texture_binding_count = 1;
-        expect("BC3 non-block-multiple image", EU4_OK, "");
+        expect("BC3 non-block-multiple image", EU4_OK);
         level.data.size = 63;
         expect("truncated BC3 payload", EU4_INVALID_INPUT, "payload is too small");
         level.data.size = 64;
@@ -257,7 +253,7 @@ int main(int argc, char **argv) {
         reset();
         trial.workload.uniforms = &uniform;
         trial.workload.uniform_count = 1;
-        expect("float matrix uniform", EU4_OK, "");
+        expect("float matrix uniform", EU4_OK);
         uniform.scalar = EU4_UNIFORM_INT;
         expect("integer matrix uniform", EU4_INVALID_INPUT, "representable matrix");
         uniform.scalar = EU4_UNIFORM_FLOAT;
@@ -294,7 +290,7 @@ int main(int argc, char **argv) {
         trial.workload.state.scissor_box[0] = -1;
         trial.workload.state.scissor_box[2] = 4;
         trial.workload.state.scissor_box[3] = 4;
-        expect("negative scissor origin", EU4_OK, "");
+        expect("negative scissor origin", EU4_OK);
         trial.workload.state.scissor_box[2] = -4;
         expect("negative scissor extent", EU4_INVALID_INPUT, "negative extent");
 
@@ -319,15 +315,16 @@ int main(int argc, char **argv) {
         }
 
         /* Indexed integration: 9+2 accesses byte 232. */
-        indexed_trial(&trial, &workload, attributes, vertex_storage,
-                      sizeof(vertex_storage), (const uint8_t *)indices16,
-                      sizeof(indices16));
-        trial.workload.buffers[0].bytes.size = 232;
+        extent_trial(232);
+        trial.workload.buffer_count = 2;
+        trial.buffers[1].bytes.data = (const uint8_t *)indices16;
+        trial.buffers[1].bytes.size = sizeof(indices16);
+        trial.workload.draw.indexed = true;
+        trial.workload.draw.index_type = 0x1403u;
+        trial.workload.draw.index_buffer = 1;
+        trial.workload.draw.index_offset = 0;
         trial.workload.draw.base_vertex = 2;
-        expect("indexed 232-byte boundary", EU4_OK, "");
-        trial.workload.buffers[0].bytes.size = 231;
-        expect("index above vertex capacity", EU4_INVALID_INPUT, "span runs past");
-        trial.workload.buffers[0].bytes.size = 232;
+        extent_pair("indexed extent", 232);
         trial.workload.draw.base_vertex = -5;
         expect("negative effective vertex", EU4_INVALID_INPUT, "out-of-domain");
         trial.workload.draw.base_vertex = 0;
@@ -336,21 +333,16 @@ int main(int argc, char **argv) {
         trial.workload.buffers[1].bytes.data = offset_indices;
         trial.workload.buffers[1].bytes.size = sizeof(offset_indices);
         trial.workload.draw.index_offset = 2;
-        expect("nonzero index byte offset", EU4_OK, "");
+        expect("nonzero index byte offset", EU4_OK);
 
         /* Instance-rate and ordinary extents share one single-attribute trial. */
         extent_trial(32);
         trial.attributes[0].divisor = 2;
         trial.workload.draw.instance_count = 4;
-        expect("instance-rate extent", EU4_OK, "");
-        trial.workload.buffers[0].bytes.size = 31;
-        expect("truncated instance-rate extent", EU4_INVALID_INPUT,
-               "span runs past");
+        extent_pair("instance-rate extent", 32);
 
         extent_trial(112);
-        expect("exact final-element extent", EU4_OK, "");
-        trial.workload.buffers[0].bytes.size = 111;
-        expect("one byte short", EU4_INVALID_INPUT, "span runs past");
+        extent_pair("attribute extent", 112);
         if (failures != 0) return 4;
 
         /* A producer-owned workload has no loader owner: release is a no-op. */

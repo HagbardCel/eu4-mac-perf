@@ -11,6 +11,7 @@
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>
 
+#include <limits>
 #include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -48,20 +49,25 @@ static bool is_json_number(id value) {
            CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID();
 }
 
-static bool decode_number(id value, uint32_t *out) {
+template <class T>
+static bool decode_integral(id value, T *out) {
     if (!is_json_number(value)) return false;
     double raw = [value doubleValue];
-    if (raw < 0.0 || raw > 4294967295.0 || raw != floor(raw)) return false;
-    *out = (uint32_t)raw;
+    if (raw != floor(raw) ||
+        raw < (double)std::numeric_limits<T>::min() ||
+        raw > (double)std::numeric_limits<T>::max()) {
+        return false;
+    }
+    *out = (T)raw;
     return true;
 }
 
+static bool decode_number(id value, uint32_t *out) {
+    return decode_integral(value, out);
+}
+
 static bool decode_number(id value, int32_t *out) {
-    if (!is_json_number(value)) return false;
-    double raw = [value doubleValue];
-    if (raw < -2147483648.0 || raw > 2147483647.0 || raw != floor(raw)) return false;
-    *out = (int32_t)raw;
-    return true;
+    return decode_integral(value, out);
 }
 
 static bool decode_number(id value, float *out) {
@@ -338,27 +344,6 @@ static Eu4Status load_target(Eu4Loader *loader, NSDictionary *object,
     return EU4_OK;
 }
 
-static Eu4Status decode_constant_binding(Eu4Loader *loader, NSDictionary *object,
-                                         Eu4ConstantBinding *binding, char *reason,
-                                         size_t size) {
-    if (![object isKindOfClass:NSDictionary.class]) {
-        return fail(reason, size, @"constant binding is not an object");
-    }
-    if (resource_bytes(loader, object, @"blob", &binding->data) == false) {
-        return fail(reason, size, @"constant binding references an undeclared blob");
-    }
-    if (field(object, @"binding", &binding->binding) == false ||
-        field(object, @"consumed_bytes", &binding->consumed_bytes) == false) {
-        return fail(reason, size, @"constant binding is incomplete");
-    }
-    binding->stages = 0;
-    if (object[@"stages"] != nil &&
-        field(object, @"stages", &binding->stages) == false) {
-        return fail(reason, size, @"constant binding stage mask is not a number");
-    }
-    return EU4_OK;
-}
-
 /* One collection decoder: array type, bounded allocation, record typing and
  * per-element decode. The callback owns only domain-specific decoding. */
 template <class T, class Decode>
@@ -368,11 +353,12 @@ static Eu4Status decode_records(NSArray *records, T **out, size_t *count,
     if (records == nil) {
         return fail(reason, size, @"%@ must be an array", kind);
     }
-    *count = records.count;
-    if (*count == 0) return EU4_OK;
-    T *items = (T *)calloc(*count, sizeof(T));
+    size_t total = records.count;
+    if (total == 0) return EU4_OK;
+    T *items = (T *)calloc(total, sizeof(T));
     if (items == NULL) return fail(reason, size, @"out of memory");
     *out = items;
+    *count = total;
     for (NSUInteger i = 0; i < records.count; i++) {
         NSDictionary *record = records[i];
         if (![record isKindOfClass:NSDictionary.class]) {
@@ -413,9 +399,25 @@ static Eu4Status load_program(Eu4Loader *loader, NSDictionary *object,
         records, &program->constants, &program->constant_count,
         @"constant binding",
         [&](NSDictionary *record, Eu4ConstantBinding &binding, NSUInteger i) {
-            return decode_constant_binding(loader, record, &binding, reason, size);
-        },
-        reason, size);
+            if (resource_bytes(loader, record, @"blob", &binding.data) == false) {
+                return fail(reason, size,
+                            @"constant binding %lu references an undeclared blob",
+                            (unsigned long)i);
+            }
+            if (field(record, @"binding", &binding.binding) == false ||
+                field(record, @"consumed_bytes", &binding.consumed_bytes) == false) {
+                return fail(reason, size, @"constant binding %lu is incomplete",
+                            (unsigned long)i);
+            }
+            binding.stages = 0;
+            if (record[@"stages"] != nil &&
+                field(record, @"stages", &binding.stages) == false) {
+                return fail(reason, size,
+                            @"constant binding %lu stage mask is not a number",
+                            (unsigned long)i);
+            }
+            return EU4_OK;
+        }, reason, size);
 }
 
 static Eu4Status load_attributes(Eu4Loader *loader, Eu4Workload *workload,
@@ -483,29 +485,19 @@ static Eu4Status load_uniforms(Eu4Loader *loader, Eu4Workload *workload,
                 return fail(reason, size, @"uniform %lu has an unknown type",
                             (unsigned long)i);
             }
-            bool has_rows = record[@"rows"] != nil;
-            bool has_columns = record[@"columns"] != nil;
-            bool has_components = record[@"components"] != nil;
-            if (has_rows) {
-                if (has_components || !has_columns) {
-                    return fail(reason, size,
-                                @"uniform %lu mixes or omits its dimensional "
-                                @"description", (unsigned long)i);
-                }
-                if (field(record, @"rows", &item.rows) == false ||
-                    field(record, @"columns", &item.columns) == false) {
-                    return fail(reason, size,
-                                @"uniform %lu has an incomplete matrix extent",
-                                (unsigned long)i);
-                }
-            } else {
-                if (has_columns ||
+            if (record[@"components"] != nil) {
+                if (record[@"rows"] != nil || record[@"columns"] != nil ||
                     field(record, @"components", &item.rows) == false) {
                     return fail(reason, size,
                                 @"uniform %lu mixes or omits its dimensional "
                                 @"description", (unsigned long)i);
                 }
                 item.columns = 1;
+            } else if (field(record, @"rows", &item.rows) == false ||
+                       field(record, @"columns", &item.columns) == false) {
+                return fail(reason, size,
+                            @"uniform %lu mixes or omits its dimensional description",
+                            (unsigned long)i);
             }
             if (resource_bytes(loader, record, @"buffer", &item.data) == false) {
                 return fail(reason, size,
@@ -550,6 +542,7 @@ static Eu4Status load_levels(Eu4Loader *loader, NSArray *records,
 
 static Eu4Status load_textures(Eu4Loader *loader, Eu4Workload *workload,
                                NSArray *records, char *reason, size_t size) {
+    if (records == nil) return fail(reason, size, @"textures must be an array");
     if (records.count == 0) return EU4_OK;
     Eu4Texture *textures = (Eu4Texture *)calloc(records.count, sizeof(Eu4Texture));
     Eu4TextureBinding *bindings =
@@ -790,14 +783,6 @@ static bool valid_bytes(Eu4Bytes bytes) {
     return bytes.size == 0 || bytes.data != NULL;
 }
 
-static Eu4Status require_descriptors(const void *items, size_t count,
-                                     const char *kind, char *reason, size_t size) {
-    if (count > 0 && items == NULL) {
-        return fail(reason, size, @"%s descriptors are missing", kind);
-    }
-    return EU4_OK;
-}
-
 static bool known_layout(Eu4Layout layout) {
     return layout == EU4_LAYOUT_RGBA8 || layout == EU4_LAYOUT_BGRA8;
 }
@@ -909,6 +894,10 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                @"target internal format 0x%x has no common seed layout",
                                target->internal_format);
         }
+        if (target->srgb != (target->internal_format == GL_SRGB8_ALPHA8)) {
+            return fail(reason, reason_size,
+                        @"target srgb declaration disagrees with its internal format");
+        }
         if (has_clear) {
             return fail(reason, reason_size,
                         @"a seeded target cannot also carry clear values");
@@ -975,10 +964,31 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
         return fail(reason, reason_size,
                     @"a supplied shader identity is missing or does not match the shader bytes");
     }
-    Eu4Status status = require_descriptors(workload->program.constants,
-                                           workload->program.constant_count,
-                                           "constant binding", reason, reason_size);
-    if (status != EU4_OK) return status;
+    const struct {
+        const void *items;
+        size_t count;
+        const char *name;
+    } collections[] = {
+        {workload->program.constants, workload->program.constant_count,
+         "constant binding"},
+        {workload->buffers, workload->buffer_count, "buffer"},
+        {workload->attributes, workload->attribute_count, "attribute"},
+        {workload->uniforms, workload->uniform_count, "uniform"},
+        {workload->textures, workload->texture_count, "texture"},
+        {workload->texture_bindings, workload->texture_binding_count,
+         "texture binding"},
+        {workload->samplers, workload->sampler_count, "sampler"},
+    };
+    for (const auto &collection : collections) {
+        if (collection.count > INT32_MAX) {
+            return fail(reason, reason_size, @"too many %s descriptors",
+                        collection.name);
+        }
+        if (collection.count > 0 && collection.items == NULL) {
+            return fail(reason, reason_size, @"%s descriptors are missing",
+                        collection.name);
+        }
+    }
     for (size_t i = 0; i < workload->program.constant_count; i++) {
         const Eu4ConstantBinding *binding = &workload->program.constants[i];
         if (binding->consumed_bytes > binding->data.size) {
@@ -1005,31 +1015,12 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
         }
     }
 
-    status = require_descriptors(workload->buffers, workload->buffer_count,
-                                 "buffer", reason, reason_size);
-    if (status != EU4_OK) return status;
     for (size_t i = 0; i < workload->buffer_count; i++) {
         if (!valid_bytes(workload->buffers[i].bytes)) {
             return fail(reason, reason_size,
                         @"buffer %zu has no backing storage", i);
         }
     }
-    status = require_descriptors(workload->attributes, workload->attribute_count,
-                                 "attribute", reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = require_descriptors(workload->uniforms, workload->uniform_count,
-                                 "uniform", reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = require_descriptors(workload->textures, workload->texture_count,
-                                 "texture", reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = require_descriptors(workload->texture_bindings,
-                                 workload->texture_binding_count,
-                                 "texture binding", reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = require_descriptors(workload->samplers, workload->sampler_count,
-                                 "sampler", reason, reason_size);
-    if (status != EU4_OK) return status;
     if (workload->attribute_count == 0) {
         return unsupported(reason, reason_size, @"the draw declares no vertex attributes");
     }
@@ -1165,8 +1156,9 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
         }
     }
 
-    status = validate_binding_names(workload->uniforms, workload->uniform_count,
-                                    "uniform", reason, reason_size);
+    Eu4Status status = validate_binding_names(workload->uniforms,
+                                              workload->uniform_count, "uniform",
+                                              reason, reason_size);
     if (status != EU4_OK) return status;
     for (size_t i = 0; i < workload->uniform_count; i++) {
         const Eu4Uniform *uniform = &workload->uniforms[i];

@@ -16,7 +16,8 @@ Blob paths are relative to `<input-dir>`, may not be absolute, may not traverse
 out of the directory, and may not resolve outside it through symlinks.
 
 `attributes`, `uniforms`, `textures` and `samplers` are required JSON arrays; an
-empty collection is `[]`, never a missing or wrongly typed field. The same
+empty collection is `[]`, never a missing or wrongly typed field. Each decoder
+enforces this at its own boundary. The same
 cross-field rules apply to a workload constructed directly in memory, where the
 producer must supply backing storage for every byte view it declares and keep it
 alive for the execution. A failed load returns a released, zeroed workload.
@@ -33,7 +34,7 @@ qualified inputs remain byte-identical.
 | `samples` | Normalized sample count: `1` means a single-sample target. |
 | `depth_bits`, `stencil_bits` | Attachment precision; `0` means absent. |
 | `color_bits` | `[r, g, b, a]` precision. |
-| `srgb` | Whether the attachment is sRGB. |
+| `srgb` | Declares whether the attachment stores sRGB-encoded colour. It must agree with `internal_format` (`SRGB8_ALPHA8` ⇔ true); framebuffer conversion remains separate render state. |
 | `initialization` | `seed` (default), `clear` or `existing`. |
 
 Configuration (extent, format, precision) is separate from initialization:

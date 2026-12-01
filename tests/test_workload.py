@@ -51,6 +51,13 @@ class WorkloadContractTests(unittest.TestCase):
         cases = {
             "mistyped uniforms collection": (lambda d: d.__setitem__("uniforms", {}),
                                              "invalid_input", "array"),
+            "missing textures collection": (lambda d: d.pop("textures"),
+                                            "invalid_input", "textures must be an array"),
+            "mistyped textures collection": (lambda d: d.__setitem__("textures", {}),
+                                             "invalid_input", "textures must be an array"),
+            "boolean supplied as a float": (
+                lambda d: d["state"]["gl_state"]["alpha_test"].__setitem__("ref", True),
+                "invalid_input", "alpha test state is incomplete"),
             "missing viewport": (lambda d: d["state"].pop("viewport"),
                                  "invalid_input", "viewport"),
             "incorrect resource digest": (

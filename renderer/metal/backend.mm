@@ -14,6 +14,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
+#include <new>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,13 +34,13 @@ static const char kSpriteFragmentGLSL[] =
     "117a1a697ece90d45ae072216e4a16d7a9f461ef8e25caa8ed5e1d73b8f5aa53";
 
 struct Eu4MetalResources {
-    const Eu4Workload *workload; /* prepared resources belong to this workload */
-    void *target;       /* id<MTLTexture> */
-    void *texture;      /* id<MTLTexture> */
-    void *vertices;     /* id<MTLBuffer> */
-    void *constants;    /* id<MTLBuffer> */
-    void *pipeline;     /* id<MTLRenderPipelineState> */
-    void *sampler;      /* id<MTLSamplerState> */
+    const Eu4Workload *workload = nullptr;
+    id<MTLTexture> target = nil;
+    id<MTLTexture> texture = nil;
+    id<MTLBuffer> vertices = nil;
+    id<MTLBuffer> constants = nil;
+    id<MTLRenderPipelineState> pipeline = nil;
+    id<MTLSamplerState> sampler = nil;
 };
 
 static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
@@ -51,21 +52,6 @@ static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
         va_end(args);
     }
     return status;
-}
-
-static inline void *retain_object(id value) {
-    return value != nil ? (void *)CFBridgingRetain(value) : NULL;
-}
-
-static inline id object(void *value) {
-    return value != NULL ? (__bridge id)value : nil;
-}
-
-static inline void release_object(void **slot) {
-    if (*slot != NULL) {
-        CFBridgingRelease(*slot);
-        *slot = NULL;
-    }
 }
 
 /* One canonical GL-to-Metal topology contract, shared with any future
@@ -184,14 +170,14 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "only single-sample Metal targets are reconstructed");
     }
+    if (target->srgb) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the Metal backend does not implement sRGB targets");
+    }
     if (target->internal_format != 0x8058u) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "target internal format 0x%x is not reconstructed",
                           target->internal_format);
-    }
-    if (target->srgb) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the Metal backend does not implement sRGB targets");
     }
     for (int i = 0; i < 4; i++) {
         if (target->color_bits[i] != 8) {
@@ -453,7 +439,7 @@ static Eu4Status prepare_pipeline(const Eu4Workload *workload, id<MTLDevice> dev
                           "the Metal pipeline could not be created: %s",
                           error.localizedDescription.UTF8String);
     }
-    resources->pipeline = retain_object(prepared);
+    resources->pipeline = prepared;
     return EU4_OK;
 }
 
@@ -485,7 +471,7 @@ static Eu4Status prepare_target(const Eu4Workload *workload, id<MTLDevice> devic
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "the seed image could not be uploaded");
     }
-    resources->target = retain_object(target);
+    resources->target = target;
     return EU4_OK;
 }
 
@@ -511,7 +497,7 @@ static Eu4Status prepare_texture(const Eu4Workload *workload, id<MTLDevice> devi
                         mipmapLevel:0
                           withBytes:level->data.data
                         bytesPerRow:level->row_stride];
-    resources->texture = retain_object(prepared_texture);
+    resources->texture = prepared_texture;
 
     id<MTLSamplerState> prepared_sampler =
         [device newSamplerStateWithDescriptor:sampler_descriptor];
@@ -519,7 +505,7 @@ static Eu4Status prepare_texture(const Eu4Workload *workload, id<MTLDevice> devi
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "the sampler state could not be created");
     }
-    resources->sampler = retain_object(prepared_sampler);
+    resources->sampler = prepared_sampler;
     return EU4_OK;
 }
 
@@ -534,7 +520,7 @@ static Eu4Status prepare_buffers(const Eu4Workload *workload, id<MTLDevice> devi
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "the vertex buffer could not be created");
     }
-    resources->vertices = retain_object(vertices);
+    resources->vertices = vertices;
 
     const Eu4ConstantBinding *constants = &workload->program.constants[0];
     /* Bind exactly the prefix the program reads; the captured block is 112
@@ -547,7 +533,7 @@ static Eu4Status prepare_buffers(const Eu4Workload *workload, id<MTLDevice> devi
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "the constant buffer could not be created");
     }
-    resources->constants = retain_object(prepared_constants);
+    resources->constants = prepared_constants;
     return EU4_OK;
 }
 
@@ -559,7 +545,7 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                           "no workload or Metal device was supplied");
     }
     *out = NULL;
-    Eu4MetalResources *resources = (Eu4MetalResources *)calloc(1, sizeof(Eu4MetalResources));
+    auto *resources = new (std::nothrow) Eu4MetalResources{};
     if (resources == NULL) {
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR, "out of memory");
     }
@@ -601,7 +587,7 @@ Eu4Status metal_draw(Eu4MetalResources *resources, id<MTLCommandBuffer> command,
     MTLPrimitiveType primitive = primitive_type(workload->draw.mode);
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     /* The target already holds the authenticated pre-draw image. */
-    pass.colorAttachments[0].texture = object(resources->target);
+    pass.colorAttachments[0].texture = resources->target;
     pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
@@ -609,7 +595,7 @@ Eu4Status metal_draw(Eu4MetalResources *resources, id<MTLCommandBuffer> command,
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "the Metal render encoder could not be created");
     }
-    [encoder setRenderPipelineState:object(resources->pipeline)];
+    [encoder setRenderPipelineState:resources->pipeline];
     [encoder setViewport:metal_viewport(workload->state.viewport,
                                         workload->target.height)];
     MTLScissorRect scissor = {0, 0, workload->target.width, workload->target.height};
@@ -618,14 +604,14 @@ Eu4Status metal_draw(Eu4MetalResources *resources, id<MTLCommandBuffer> command,
     }
     [encoder setScissorRect:scissor];
     [encoder setCullMode:MTLCullModeNone];
-    [encoder setVertexBuffer:object(resources->vertices) offset:0 atIndex:0];
+    [encoder setVertexBuffer:resources->vertices offset:0 atIndex:0];
     const uint32_t constants_binding = workload->program.constants[0].binding;
-    [encoder setVertexBuffer:object(resources->constants) offset:0
+    [encoder setVertexBuffer:resources->constants offset:0
                      atIndex:constants_binding];
-    [encoder setFragmentBuffer:object(resources->constants) offset:0
+    [encoder setFragmentBuffer:resources->constants offset:0
                        atIndex:constants_binding];
-    [encoder setFragmentTexture:object(resources->texture) atIndex:0];
-    [encoder setFragmentSamplerState:object(resources->sampler) atIndex:0];
+    [encoder setFragmentTexture:resources->texture atIndex:0];
+    [encoder setFragmentSamplerState:resources->sampler atIndex:0];
     [encoder drawPrimitives:primitive
                 vertexStart:(NSUInteger)workload->draw.first
                 vertexCount:workload->draw.count];
@@ -634,16 +620,9 @@ Eu4Status metal_draw(Eu4MetalResources *resources, id<MTLCommandBuffer> command,
 }
 
 id<MTLTexture> metal_target_texture(Eu4MetalResources *resources) {
-    return resources != NULL ? object(resources->target) : nil;
+    return resources != NULL ? resources->target : nil;
 }
 
 void metal_release(Eu4MetalResources *resources) {
-    if (resources == NULL) return;
-    release_object(&resources->pipeline);
-    release_object(&resources->sampler);
-    release_object(&resources->constants);
-    release_object(&resources->vertices);
-    release_object(&resources->texture);
-    release_object(&resources->target);
-    free(resources);
+    delete resources;
 }

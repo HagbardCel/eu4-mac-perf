@@ -392,14 +392,16 @@ def gl_expectations(workload: dict) -> dict:
                 gl_sampler["anisotropy"],
             ],
         }
+    labels = expected_resource_labels(workload)
     attributes = {
         item["name"]: {
             "location": item["location"], "components": item["components"],
             "type": item["gl_type"], "stride": item["stride"], "enabled": 1,
             "normalized": int(item["normalized"]), "offset": item["offset"],
             "sha256": resource_sha256(workload, item["buffer"]),
+            "resource": labels[item["name"]],
         }
-        for item in workload["attributes"]
+        for item in workload["attributes"] if item.get("enabled")
     }
     restored = {
         "mode": workload["draw"]["mode"], "first": workload["draw"]["first"],
@@ -433,7 +435,7 @@ def gl_expectations(workload: dict) -> dict:
         restored["attachments"] = {
             "color_type": 0x1702, "color_level": 0, "depth_type": 0,
             "stencil_type": 0,
-            "format": 0x8C43 if gl["framebuffer_srgb"] else 0x8058,
+            "format": target["internal_format"],
             "width": target["width"], "height": target["height"],
             "samples": 0 if target["samples"] <= 1 else target["samples"],
         }
@@ -441,32 +443,43 @@ def gl_expectations(workload: dict) -> dict:
             "post": {**restored, "submitted": 1}}
 
 
-def buffer_aliases(attributes: dict) -> list:
-    """Canonical sharing partition; native object names are context-local."""
-    groups = {}
-    for name, record in attributes.items():
-        groups.setdefault(record.get("buffer", 0), []).append(name)
-    return sorted(sorted(names) for names in groups.values())
+def observed_resource_labels(attributes: dict) -> dict:
+    """Canonical sharing labels from actual context-local GL object names."""
+    representatives = {}
+    labels = {}
+    for name in sorted(attributes):
+        if "buffer" not in attributes[name]:
+            raise ValueError(f"attribute {name} has no buffer observation")
+        value = attributes[name]["buffer"]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"attribute {name} has a malformed buffer observation")
+        labels[name] = "<unbound>" if value == 0 else representatives.setdefault(value, name)
+    return labels
 
 
-def expected_buffer_aliases(workload: dict) -> list:
-    groups = {}
-    for item in workload["attributes"]:
-        if item.get("enabled"):
-            groups.setdefault(item["buffer"], []).append(item["name"])
-    return sorted(sorted(names) for names in groups.values())
+def expected_resource_labels(workload: dict) -> dict:
+    representatives = {}
+    return {
+        item["name"]: representatives.setdefault(item["buffer"], item["name"])
+        for item in sorted(workload["attributes"], key=lambda item: item["name"])
+        if item.get("enabled")
+    }
 
 
-def without_buffer_labels(rows: list) -> list:
-    """Drop context-local native buffer names before exact state comparison."""
-    cleaned = []
+def canonical_rows(rows: list) -> list:
+    """Replace native labels with canonical sharing labels for comparison."""
+    canonical = []
     for row in rows:
         row = dict(row)
+        attributes = row.get("attributes", {})
+        labels = observed_resource_labels(attributes)
         row["attributes"] = {
-            name: {key: value for key, value in record.items() if key != "buffer"}
-            for name, record in row.get("attributes", {}).items()}
-        cleaned.append(row)
-    return cleaned
+            name: {**{key: value for key, value in record.items() if key != "buffer"},
+                   "resource": labels[name]}
+            for name, record in attributes.items()
+        }
+        canonical.append(row)
+    return canonical
 
 
 def gl_shader_identities(workload: dict) -> dict:
@@ -596,16 +609,15 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         }
 
     draw, omission = observations["draw"], observations["omit"]
-    comparison = {mode: without_buffer_labels(observation["rows"])
-                  for mode, observation in observations.items()}
-    expected_aliases = expected_buffer_aliases(workload)
+    try:
+        comparison = {mode: canonical_rows(observation["rows"])
+                      for mode, observation in observations.items()}
+    except (ValueError, TypeError) as malformed:
+        raise QualificationProblem(
+            "execution_error", f"malformed GL resource observation: {malformed}") from malformed
     for mode, observation in observations.items():
         check_environment(observation["environment"], case.get("environment"))
     problems = []
-    if any(buffer_aliases(observation["rows"][index]["attributes"]) != expected_aliases
-           for observation in observations.values() for index in (0, 1)):
-        problems.append("the observed native buffer-sharing relationship differs "
-                        "from the declared attribute resources")
     for phase in ("restore", "post"):
         index = 0 if phase == "restore" else 1
         for field, expected in expectations[phase].items():

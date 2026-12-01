@@ -44,21 +44,21 @@ with the deviation made explicit.
 
 | Responsibility | Allocation | Before | After | Net |
 | --- | --- | --- | --- | --- |
-| OpenGL backend | 1 250 | 631 | 766 | +135 |
-| Metal backend | 900 | 691 | 752 | +61 |
-| Workload and adapters | 750 | 1 516 | 2 150 | +634 |
+| OpenGL backend | 1 250 | 631 | 759 | +128 |
+| Metal backend | 900 | 691 | 731 | +40 |
+| Workload and adapters | 750 | 1 516 | 2 142 | +626 |
 | Engine reconstruction | 150 | 150 | 150 | 0 |
 | Trusted GL observation | 350 | 326 | 327 | +1 |
-| Independent qualification and function host | 1 330 | 1 693 | 1 734 | +41 |
+| Independent qualification and function host | 1 330 | 1 693 | 1 746 | +53 |
 | Evidence and CLI | 450 | 214 | 215 | +1 |
 | Migration utilities | 300 | 0 | 0 | 0 |
 | Build and configuration | 120 | 59 | 59 | 0 |
-| Tests | 850 | 785 | 1 091 | +306 |
-| **Total** | **6 450** | **6 065** | **7 244** | **+1 179** |
+| Tests | 850 | 785 | 1 114 | +329 |
+| **Total** | **6 450** | **6 065** | **7 243** | **+1 178** |
 
-The change is 494 lines (7.5 %) above the proposed 6,750 upper bound and 644
+The change is 493 lines (7.5 %) above the proposed 6,750 upper bound and 643
 above the preferred 6,600. The consolidation reduced test source from
-1,161 to 1,091 and consolidated the native control, but the added admission,
+1,161 to 1,114 and consolidated the native control, but the added admission,
 payload-encoding and initialization invariants offset most of the production
 savings. The remaining overage requires explicit approval; it is reported
 rather than hidden by deleting unique controls.
@@ -67,12 +67,12 @@ rather than hidden by deleting unique controls.
 
 | Area | Net | Content |
 | --- | --- | --- |
-| Workload contract | +634 | Canonical buffer table and identity resolution; indexed/instanced range mathematics shared from the recovered historical semantics; constant-binding array with stage scopes; uniform scalar/vector/matrix extents; texture resource/binding/sampler separation with RGBA8, RGBA16F and BC3 payload validation; attachment initialization modes and presence flags; separation of common validity from backend admission; loader failure cleanup; JSON integral fields reject booleans, and names are decoded and terminated explicitly. |
-| OpenGL backend | +135 | One GPU buffer per workload resource, per-binding texture preparation, the admission function, shared-resource sampler-conflict refusal, and prepared-workload ownership checks. |
-| Metal backend | +61 | Admission generalized to the whole workload, canonical buffer/binding lookups, stage-scoped constant selection, the reconstructed program's exact one-sampler (`MapSampler`) contract, and prepared-workload ownership checks. |
+| Workload contract | +626 | Canonical buffer table and identity resolution; indexed/instanced range mathematics shared from the recovered historical semantics; constant-binding array with stage scopes; uniform scalar/vector/matrix extents; texture resource/binding/sampler separation with RGBA8, RGBA16F and BC3 payload validation; attachment initialization modes and presence flags; separation of common validity from backend admission; loader failure cleanup; JSON integral fields reject booleans, and names are decoded and terminated explicitly. |
+| OpenGL backend | +128 | One GPU buffer per workload resource, per-binding texture preparation, the admission function, shared-resource sampler-conflict refusal, and prepared-workload ownership checks. |
+| Metal backend | +40 | Admission generalized to the whole workload, canonical buffer/binding lookups, stage-scoped constant selection, the reconstructed program's exact one-sampler (`MapSampler`) contract, and prepared-workload ownership checks. |
 | Trusted observer | +14 | Top-level `attribute_buffers` observation so two attributes sharing one interleaved resource can be shown to read one GL buffer without changing exact-state comparison. |
 | Qualification | +5 | Retained native diagnostics and one native-status helper; no new acceptance pipeline. |
-| Tests | +306 | Native structural controls (indexed widths and base vertex, truncation, offsets, instance-rate bounds, exact final-element extent, buffer identity, stage-scoped constants, BC3 extents, attachment initialization, duplicate levels/names, empty and unterminated names); the serialized refusal/success table distinguishing malformed representation from missing execution support, including boolean-as-integer and symlinked-directory confinement; the shared-buffer rendering observation and additional binding refusals. |
+| Tests | +329 | Native structural controls (indexed widths and base vertex, truncation, offsets, instance-rate bounds, exact final-element extent, buffer identity, stage-scoped constants, BC3 extents, attachment initialization, duplicate levels/names, empty and unterminated names); the serialized refusal/success table distinguishing malformed representation from missing execution support, including boolean-as-integer and symlinked-directory confinement; the shared-buffer rendering observation and additional binding refusals. |
 | Other | 0 | No engine, evidence, build or adapter changes beyond the interface above. |
 
 No new maintained subsystem, native host, execution pipeline, third-party
@@ -91,7 +91,9 @@ prepared-resource execution API, a single Metal Sprite descriptor, shared
 adapter readback, alias-partition comparison in the observer/qualifier, one host
 link recipe, and shared refusal controls. These reduced mechanical duplication
 but were largely offset by the requested correctness and missing-control
-additions; the net change from the prior revision is 51 lines. The 6,950
+additions; the net change from the prior revision is one line, and the
+correctness controls (textures, float rejection, stride, canonical labels)
+account for the test growth. The 6,950
 practical target was not reached, and the remaining distance is a scope decision
 (indexed/BC3/uniform-family representation) rather than another mechanical
 consolidation. The deviation requires explicit approval.
@@ -101,13 +103,13 @@ consolidation. The deviation requires explicit approval.
 | File | Lines | Purpose |
 | --- | --- | --- |
 | `tests/test_qualification.py` | 229 | verdict scope, native status pairs, admission, provenance, confinement, trusted interfaces, output policy |
-| `tests/direct_workload.mm` | 373 | direct native construction, structural status-and-reason controls, non-owning release, unchanged rendering |
-| `tests/test_rendering.py` | 157 | merged fixture execution and resource-identity observation, sampled-texture sensitivity, Metal binding/multisample refusals, comparator contract |
+| `tests/direct_workload.mm` | 366 | direct native construction, structural status-and-reason controls, non-owning release, unchanged rendering |
+| `tests/test_rendering.py` | 154 | merged fixture execution and resource-identity observation, sampled-texture sensitivity, Metal binding/multisample refusals, comparator contract |
 | `tests/test_function.py` | 99 | one genuine observation with three mutations, byte-identity refusal, execution-error classification |
-| `tests/test_workload.py` | 165 | serialized refusal table |
+| `tests/test_workload.py` | 159 | serialized refusal table |
 | `tests/support.py` | 55 | scratch directories, fixture copies, native host resolution |
 
-The preferred test size was approximately 875; 1,091 is reported. The growth is
+The preferred test size was approximately 875; 1,114 is reported. The growth is
 the native structural controls, corrected boundary pairs and the serialized
 distinction between invalid input and unsupported execution, not duplicate
 fixtures or another host.
