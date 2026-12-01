@@ -139,14 +139,12 @@ NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase
             @"sha256": digest(workload->buffers[attribute->buffer_index].bytes),
             @"buffer": @(attribute->buffer_index + 1)};
     }
-    return @{
+    NSMutableDictionary *record = [@{
         @"phase": label, @"transition": @(transition),
         @"mode": @(observation->draw.mode), @"first": @(observation->draw.first),
         @"count": @(observation->draw.count), @"index_type": @(index_type),
         @"submitted": @(submitted), @"gl_error": @0,
         @"framebuffer_status": @(witness->framebuffer_status),
-        @"draw_framebuffer": @(witness->draw_framebuffer),
-        @"read_framebuffer": @(witness->read_framebuffer),
         @"draw_buffer": @(witness->draw_buffer),
         @"read_buffer": @(witness->read_buffer),
         @"viewport": numbers(state->viewport, 4),
@@ -193,7 +191,6 @@ NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase
                          @(workload->target.color_bits[1]),
                          @(workload->target.color_bits[2]),
                          @(workload->target.color_bits[3])],
-        @"continuity": eu4_gl_continuity_record(observation, phase),
         @"buffer_sizes": buffer_sizes,
         @"texture_resources": texture_resources,
         @"texture_bindings": bindings,
@@ -206,5 +203,14 @@ NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase
             @"width": @(witness->width), @"height": @(witness->height),
             @"samples": @(witness->samples)},
         @"uniforms": uniforms, @"attributes": attributes,
-    };
+    } mutableCopy];
+    /* Native object numbers are process-local witnesses. Qualification rows
+     * omit them so an omission control in a separate process can be compared;
+     * a capture transaction retains them for its own continuity check. */
+    if (observation->scope == EU4_GL_SCOPE_CAPTURE) {
+        record[@"draw_framebuffer"] = @(witness->draw_framebuffer);
+        record[@"read_framebuffer"] = @(witness->read_framebuffer);
+        record[@"continuity"] = eu4_gl_continuity_record(observation, phase);
+    }
+    return record;
 }
