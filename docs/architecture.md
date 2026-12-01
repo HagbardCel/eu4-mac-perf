@@ -11,6 +11,9 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | Context, submission and readback     | `renderer/adapter_*.mm` |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
+| Native GL state and resource observation | `tools/capture/gl_observation.c` |
+| Original-process GL interception     | `tools/capture/gl_interpose.c` |
+| Capture preparation and verification | `tools/capture.py`   |
 | Evidence and offline execution       | `tools/`             |
 | Independent qualification            | `validation/`        |
 
@@ -21,6 +24,39 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 3. **Backend resources** — GL objects or Metal textures, buffers and pipelines, owned by the backend that created them.
 
 The serialized layer never becomes the renderer's execution interface. A future live adapter constructs typed state and supplies backend-owned resources directly; it does not serialize engine state to disk and does not reconstruct a fake process.
+
+## Observation and acquisition boundary
+
+There is one implementation of OpenGL state and resource observation:
+`tools/capture/gl_observation.c`. It reads the effective state immediately before
+a submission, retains the bytes the observed resources contain, reads the colour
+attachment, and serialises one record shape. It knows nothing about
+qualification cases, draw omission, expected images, evidence publication or
+which process it observes, and it never terminates the observed process.
+
+It has two consumers with separate responsibilities:
+
+- `validation/gl_observer.c` is the trusted qualification consumer. It owns
+  restore/post phase naming, transition numbering, draw omission and the
+  process exit contract. It compiles from the validator checkout whenever
+  independent qualification runs.
+- `tools/capture/gl_interpose.c` is the original-process consumer. It owns
+  Darwin interposition of one `glDrawArrays` import, bounded selection of one
+  draw, a process-wide one-shot claim, exactly-once forwarding and the
+  acquisition report. It never omits a draw.
+
+`tools/capture.py` owns operator-side preparation and verification: bounded
+request validation, target and library identity, fresh output admission, and
+validation of a completed acquisition directory. It does not launch an
+application.
+
+A raw capture directory is an acquisition artifact, not admitted evidence and
+not a rendering input. Rendering never consumes it; workloads remain the only
+maintained input representation. Because observation itself consumes GL errors
+through `glGetError()`, observation is not transparent to the observed process:
+a pre-existing error fails the observation, and the limitation is disclosed
+rather than hidden. Unselected submissions are forwarded without any diagnostic
+GL query.
 
 ## Boundaries
 

@@ -626,18 +626,23 @@ static void sink_format(Eu4GlSink sink, void *context, const char *format, ...) 
     sink(context, buffer, (size_t)length);
 }
 
-static void sink_digest(Eu4GlSink sink, void *context, const uint8_t *bytes,
-                        size_t size) {
-    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+static void sink_digest_hex(Eu4GlSink sink, void *context,
+                            const uint8_t digest[CC_SHA256_DIGEST_LENGTH]) {
     char text[CC_SHA256_DIGEST_LENGTH * 2 + 1];
-    CC_SHA256(bytes, (CC_LONG)size, hash);
-    for (size_t i = 0; i < sizeof(hash); i++) {
-        snprintf(text + i * 2, 3, "%02x", hash[i]);
+    for (size_t i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
+        snprintf(text + i * 2, 3, "%02x", digest[i]);
     }
-    text[sizeof(text) - 1] = 0;
+    text[CC_SHA256_DIGEST_LENGTH * 2] = 0;
     sink(context, "\"", 1);
     sink(context, text, CC_SHA256_DIGEST_LENGTH * 2);
     sink(context, "\"", 1);
+}
+
+static void sink_digest(Eu4GlSink sink, void *context, const uint8_t *bytes,
+                        size_t size) {
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(bytes, (CC_LONG)size, hash);
+    sink_digest_hex(sink, context, hash);
 }
 
 static void write_texture(Eu4GlSink sink, void *context,
@@ -685,9 +690,9 @@ static void write_phase(Eu4GlSink sink, void *context,
                 phase->color_mask[3], (int)phase->linked,
                 (int)phase->active_attributes, (int)phase->active_uniforms);
     sink_text(sink, context, ",\"shader_sha256\":{\"vertex\":");
-    sink_digest(sink, context, phase->vertex_digest, sizeof(phase->vertex_digest));
+    sink_digest_hex(sink, context, phase->vertex_digest);
     sink_text(sink, context, ",\"pixel\":");
-    sink_digest(sink, context, phase->fragment_digest, sizeof(phase->fragment_digest));
+    sink_digest_hex(sink, context, phase->fragment_digest);
     sink_text(sink, context, "}");
     sink_format(sink, context,
                 ",\"cull_mode\":%d,\"front_face\":%d,\"polygon_mode\":[%d,%d],"
