@@ -32,6 +32,24 @@
 - id: approval
   config:
     policy: never
+# One preset bundles the confined sandbox with non-interactive approval so the
+# composed defaults match a named preset instead of the derived `custom` state.
+- id: permission
+  config:
+    defaultPreset: autonomous
+    presets:
+      autonomous:
+        sandbox: workspace-write
+        approval: never
+      read-only:
+        sandbox: read-only
+        approval: ask
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+      danger-full-access:
+        sandbox: danger-full-access
+        approval: never
 - id: terminal-controller
   disabled: true
 - id: workspace-files

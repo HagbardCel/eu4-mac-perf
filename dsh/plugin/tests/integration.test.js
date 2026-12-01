@@ -71,7 +71,8 @@ function toolHarness({ stdout = '{}', exitCode = 0, lossy = false, signal } = {}
 }
 
 test('each scientific tool maps to one existing CLI contract and execution root', async () => {
-  process.env.EU4_EVIDENCE_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-evidence-'))
+  const evidence = fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-evidence-'))
+  process.env.EU4_EVIDENCE_ROOT = evidence
   try {
     const { registered, spawned } = toolHarness()
     const exec = { agent: {}, signal: new AbortController().signal }
@@ -126,6 +127,7 @@ test('each scientific tool maps to one existing CLI contract and execution root'
     assert.equal(spawned[3].env.JAVA_HOME, undefined)
   } finally {
     delete process.env.EU4_EVIDENCE_ROOT
+    fs.rmSync(evidence, { recursive: true, force: true })
   }
 })
 
@@ -179,7 +181,9 @@ function repository(t) {
 }
 
 function sessionHarness(t, { deadline = Date.now() / 1000 + 30 } = {}) {
-  process.env.EU4_EVIDENCE_ROOT ??= fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-evidence-'))
+  if (!process.env.EU4_EVIDENCE_ROOT) {
+    process.env.EU4_EVIDENCE_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-evidence-'))
+  }
   const { workspace, gitDir } = repository(t)
   const handlers = new Map()
   const guards = []

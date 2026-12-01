@@ -114,8 +114,8 @@ def bound(args) -> dict:
 def trusted_paths(bindings: dict) -> dict:
     home = Path(os.environ.get("EU4_DSH_HOME", "~/.local/share/eu4-dsh")).expanduser().resolve()
     profile = home / "profiles" / PROFILE
-    if nested(ROOT, bindings["candidate"]):
-        raise SystemExit("run: the trusted integration checkout must stay outside the candidate")
+    if bindings["candidate"] in ROOT.parents:
+        raise SystemExit("run: the candidate must not contain the trusted integration checkout")
     for name, path in (("candidate", bindings["candidate"]),
                        ("validator", bindings["validator"])):
         if nested(home, path) or path in home.parents:
@@ -172,6 +172,8 @@ def verify_profile(dump: str, environment: dict) -> None:
             raise SystemExit(f"run: unexpected EU4 plugin binding; missing {binding!r}")
     if "policy: never" not in rows.get("approval", ""):
         raise SystemExit("run: the bounded profile must not wait for interactive approval")
+    if "defaultPreset: autonomous" not in rows.get("permission", ""):
+        raise SystemExit("run: the bounded permission preset is not configured")
     preset = rows.get("preset-standard", "")
     for name in PRESET:
         if name not in preset:

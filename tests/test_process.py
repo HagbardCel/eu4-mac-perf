@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -53,6 +54,7 @@ def _wait_gone(pids: list[int], seconds: float = 15) -> None:
 class ProcessSupervision(unittest.TestCase):
     def supervise(self, timeout: float) -> tuple[subprocess.Popen, Path, Path]:
         scratch = Path(tempfile.mkdtemp(prefix="eu4-process-"))
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
         sleep_pid = scratch / "sleep.pid"
         child_pid = scratch / "child.pid"
         supervisor = subprocess.Popen(

@@ -12,8 +12,9 @@ Faithful reconstruction, OpenGL qualification and Metal migration of the Europa 
 
 ```
 renderer/       typed workload contract, faithful GL backend, Metal backend, engine semantics
-tools/          evidence, replay CLI and exact comparison
+tools/          evidence, replay CLI, exact comparison and static research
 validation/     independent qualification: trusted build, observation, verdict
+dsh/            bounded native DSH session, scientific tools and Git checkpoint
 tests/          behavioural tests for the maintained implementation
 docs/           architecture, budget, status, evidence and scientific knowledge
 ```
@@ -125,6 +126,21 @@ a fresh directory through `tools.evidence.admit_output()` and writes one
 Exploratory queries need no artifact. Provenance and limitations are in
 [docs/evidence.md](docs/evidence.md).
 
+## Native DSH session
+
+Autonomous offline development runs through native DSH: provision once with
+`./dsh/provision.sh`, then start one bounded session over a clean linked
+worktree and an approved validator checkout:
+
+```
+python3.14 dsh/run.py --workspace <linked-worktree> \
+  --validator <clean-validator> --validator-commit <approved-sha> \
+  --minutes 120 --port 0
+```
+
+DSH owns the model and `/goal` continuation; the plugin exposes four scientific
+tools and checkpoints changed rounds. Operational details, deadline and limits
+are in [dsh/README.md](dsh/README.md).
 
 ## Acceptance workflow
 

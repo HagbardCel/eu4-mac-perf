@@ -21,6 +21,12 @@
 | constant-buffer function | exact, 414 / 414 rows |
 | omission, observer and readback controls | pass |
 
+This run is the G.1 acceptance run: it exercises the generalized process
+supervisor and the machine-readable qualification summary through the trusted
+worker. It remains subject to the operator's approval of the merge revision;
+a different merge revision requires its own run exactly like any closure
+change.
+
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
 identities and the native observations that were compared, so the result can be
@@ -113,6 +119,7 @@ Two commands, in this order:
 | Original-process interception | `tools/capture/gl_interpose.mm` | One prepared request, bounded selection, one-shot claim, exactly-once forwarding, executable/library identity and one directory-descriptor writer. Exercised only by an injected x86-64 synthetic fixture; original caller identity and authentic acquisition remain unverified. |
 | Capture preparation and verification | `tools/capture.py` | Bounded request, identities, fresh admission, and canonical resource completeness/extent verification. Raw acquisition only; no qualification verdict. |
 | Static Ghidra research | `tools/research.py`, `tools/ghidra/QueryProgram.java` | Read-only on-demand queries against the persistent project for the pinned executable: exact symbol/RVA resolution, function identity and body ranges, decompilation, disassembly, callers, callees, static address inspection, xrefs and P-code. Ghidra records imported-program identity, not every database byte. |
+| Bounded native DSH integration | `dsh/` | One pinned DSH plugin exposes `eu4_research`, `eu4_replay`, `eu4_compare` and `eu4_qualify` over the existing Python CLIs; DSH owns model interaction, `/goal` continuation and sessions. The launcher binds one clean linked candidate, one approved validator revision, the evidence root and an absolute 1–120 minute deadline. Admission closes on expiry or cancellation, workers settle, and one changed round becomes one Git checkpoint. Qualification remains the approved validator's fixed, separate invocation. |
 
 ## Development observations of this revision
 
@@ -302,7 +309,18 @@ Refused with a precise unsupported result, never approximated:
 - Observation consumes pending GL errors through `glGetError()`; a pre-existing, draw-induced or observation-induced error invalidates the record. Universal transparency is not claimed.
 - No authentic original-EU4 acquisition with this implementation has been established. A raw capture directory is an acquisition artifact, not a workload or admitted evidence; materialisation, publication, full-frame, indexed/instanced and asynchronous capture remain unimplemented.
 - The general shader translator, native capture, live engine adapters,
-  multi-frame replay, profiling and native DSH integration are not implemented.
+  multi-frame replay and profiling are not implemented. Bounded native DSH
+  integration is implemented and its plugin activates; a model-driven
+  multi-round session, two-hour deadline expiry under load and operator
+  cancellation during an active scientific worker were not demonstrated in
+  this environment because it has no configured model-provider credential.
+  Process-group cancellation and deadline admission are covered by real
+  subprocess tests, and the full independent qualification above ran through
+  the integration's trusted closure.
+- The integration is offline only. It exposes no live capture, launch,
+  profiling, delegation or automatic promotion. `workspace-write` confines
+  writes, not reads, so it is practical containment for cooperative scientific
+  development rather than protection against arbitrary malicious code.
 
 ## Outstanding functionality
 
@@ -315,4 +333,4 @@ Refused with a precise unsupported result, never approximated:
 | Native observation and capture | not implemented (requires operator authorisation) |
 | Live engine adapters over this workload contract | not implemented |
 | Profiling and performance work | not implemented |
-| Native DSH integration and autonomous sessions | not implemented |
+| Bounded native autonomous development | integration, four scientific tools, fixed deadline, cancellation, Git checkpoints and qualification invocation implemented; a real multi-round model session requires a configured DSH provider credential and remains undemonstrated here |

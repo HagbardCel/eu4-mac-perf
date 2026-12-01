@@ -3,7 +3,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-DSH_HOME=${EU4_DSH_HOME:-${DSH_HOME:-$HOME/.local/share/eu4-dsh}}
+DSH_HOME=${EU4_DSH_HOME:-$HOME/.local/share/eu4-dsh}
 PROFILE=eu4
 export DSH_HOME
 

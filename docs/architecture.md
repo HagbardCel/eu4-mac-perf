@@ -124,6 +124,24 @@ and independently qualified; everything else is listed as unimplemented rather
 than approximated. New functionality is introduced because a demonstrated
 requirement needs it, not because the contract lists it.
 
+## Native agent integration
+
+DSH owns model interaction, goal continuation, session persistence and the
+standard tools. `dsh/` owns only the bounded session and the four scientific
+tool definitions; those definitions map arguments to the existing Python CLIs
+instead of reimplementing them. Scientific operations remain usable without
+DSH. The integration is not a second agent runtime, scheduler, campaign
+framework or tool dispatcher.
+
+One linked candidate worktree, one approved validator revision, the trusted
+integration checkout, the Python interpreter and the evidence root are bound at
+launch. An absolute deadline is fixed at the same point and cannot be refreshed
+by a round, retry, reconnect or tool call. Git owns checkpoints and recovery;
+the qualifier owns scientific acceptance, and an agent declaring its goal
+complete is not a qualification decision. Qualification is invoked from the
+approved clean validator checkout with a fresh trusted output directory; the
+candidate's workspace-write confinement never governs that fixed invocation.
+
 ## Qualification
 
 `validation/` is owned by the trusted qualifier. Qualification materialises only

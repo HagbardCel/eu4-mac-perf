@@ -9,6 +9,12 @@ Count every tracked authored source path once, including blank lines and comment
 Authored shader sources are executable rendering input and are counted wherever
 they live, including fixtures additionally to their test host.
 
+Authored operational configuration is counted too: maintained `.yml`/`.yaml`
+profile or execution overlays, and `package.json` manifests that decide which
+maintained plugin code loads. This is a narrow correction for the native DSH
+integration, not a general instruction to count every configuration or data
+format.
+
 Excluded: documentation (`*.md`, `docs/`), immutable evidence, generated outputs, and declarative test data.
 
 Executable logic must not be moved into JSON, Markdown, generated code or external scripts to avoid counting it.
@@ -252,3 +258,53 @@ still required.
 | `tests/test_qualification.py` | 314 | 390 |
 | Other tests | 1 382 | 1 413 |
 | **Total** | **2 056** | **2 829** |
+
+## Native agent integration addition (G.1)
+
+Measured against the rebased static-research base `d8045d75` (8,388 maintained
+LOC). The proposed G.1 allocation was 935 preferred / 950 / 1,100 maximum; it
+was explicitly an estimate, not an approved budget.
+
+| Responsibility | Proposed | Actual |
+| --- | --- | --- |
+| DSH plugin entry and package configuration | 30 | 47 |
+| Native scientific tools and invocation | 165 | 211 |
+| Session lifecycle and admission | 145 | 170 |
+| Git checkpointing | 65 | 121 |
+| Trusted launcher | 140 | 240 |
+| Provisioning and profile | 65 | 95 |
+| Shared process generalization, net | 30 | 52 |
+| Replay bounded execution, net | 0 | 5 |
+| Qualification summary CLI | 25 | 28 |
+| **Enabling infrastructure** | **665** | **969** |
+| Node integration tests | 180 | 310 |
+| Python process tests | 75 | 93 |
+| Qualification summary coverage | 15 | 23 |
+| **Tests** | **270** | **426** |
+| **Net addition** | **935** | **1,395** |
+| **Repository after this change** | — | **9,783** |
+
+The addition is 295 lines (27 %) above the proposed 1,100 maximum and 460 lines
+above the preferred estimate, so the operator must approve the deviation before
+merge. The overrun is concentrated in:
+
+- the launcher's startup admission (candidate/validator/profile/evidence
+  separation), 100 above its estimate;
+- the checkpoint (NUL status parsing, protected-path admission, conflict and
+  clean-worktree checks), 56 above;
+- behavioural tests that exercise real subprocess-group cancellation, real Git
+  worktree checkpointing and argument-binding refusals, 156 above.
+
+No scientific production path was added. The scientific source closure is
+unchanged except for the shared process supervisor and the replay timeout, both
+integrated rather than duplicated. The alternative to the process and checkpoint
+tests would be mocks, which cannot establish process-group termination or
+real commit sequencing; the acceptance checklist explicitly rejects that
+substitute. No formatting was compressed and no test was weakened to reach the
+proposed figures.
+
+### Accounting correction
+
+The prior definition predates executable DSH configuration. Counting it adds 81
+lines (65-line profile overlay and 16-line plugin manifest) that earlier figures
+did not include. The overall 29,500 target is unchanged.
