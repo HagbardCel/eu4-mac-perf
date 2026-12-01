@@ -4,9 +4,9 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `be6412daf171e270536f3c59beef09565a6837ff` |
-| Validator commit | `be6412daf171e270536f3c59beef09565a6837ff`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/workload-contract-be6412d/qualification.json` |
+| Candidate commit | `cb1d11bab4d551e0da1e72425b80de0e067c0e24` |
+| Validator commit | `cb1d11bab4d551e0da1e72425b80de0e067c0e24`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/workload-contract-cb1d11b/qualification.json` |
 | Verdict | `pass`, all four mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
@@ -111,7 +111,7 @@ Refused with a precise unsupported result, never approximated:
 
 ## Known limitations
 
-- The trusted observer records raw context-local GL object names for resource observations; qualification compares their alias partitions, not the labels, across processes. The trusted observer and the candidate backend share an address space. The
+- The trusted observer records raw context-local GL object names for resource observations; qualification replaces them with canonical sharing labels (zero explicit as unbound) before exact comparison, so native labels never become semantic identities. The trusted observer and the candidate backend share an address space. The
   worker fence and the distinct validator checkout establish practical
   independence, not protection against arbitrary malicious code.
 - For this pinned isolated Sprite workload, rendering with culling disabled
