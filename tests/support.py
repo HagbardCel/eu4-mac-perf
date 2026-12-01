@@ -7,7 +7,6 @@ EU4_GL_HOST / EU4_METAL_HOST are respected.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -71,4 +70,3 @@ def refused(test, fixture: str, backend: str, mutate, status: str, reason: str,
                      (status, {"invalid_input": 2, "unsupported": 3}[status]),
                      detail)
     test.assertIn(reason, detail)
-    return report

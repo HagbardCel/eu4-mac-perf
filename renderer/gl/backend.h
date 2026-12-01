@@ -29,9 +29,9 @@ typedef struct Eu4GlResources Eu4GlResources;
  * this implementation cannot execute faithfully return EU4_UNSUPPORTED.
  * Returns EU4_EXECUTION_ERROR when the driver refuses an operation.
  *
- * The returned resources belong to `workload`. The caller must keep that
- * workload and its descriptors immutable until gl_release(), and must not pass
- * a different workload to gl_draw() or gl_read_color(). */
+ * The returned resources belong to `workload` and are the execution handle;
+ * the caller must keep that workload and its descriptors immutable until
+ * gl_release(). */
 Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
                      char *reason, size_t reason_size);
 

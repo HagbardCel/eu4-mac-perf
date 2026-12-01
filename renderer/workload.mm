@@ -864,6 +864,12 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
     if (target->samples == 0) {
         return fail(reason, reason_size, @"target has a zero sample count");
     }
+    if ((target->internal_format == GL_RGBA8 ||
+         target->internal_format == GL_SRGB8_ALPHA8) &&
+        target->srgb != (target->internal_format == GL_SRGB8_ALPHA8)) {
+        return fail(reason, reason_size,
+                    @"target srgb declaration disagrees with its internal format");
+    }
 
     bool has_seed = target->initial_color.data != NULL ||
                     target->initial_color.size != 0;
@@ -893,10 +899,6 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
             return unsupported(reason, reason_size,
                                @"target internal format 0x%x has no common seed layout",
                                target->internal_format);
-        }
-        if (target->srgb != (target->internal_format == GL_SRGB8_ALPHA8)) {
-            return fail(reason, reason_size,
-                        @"target srgb declaration disagrees with its internal format");
         }
         if (has_clear) {
             return fail(reason, reason_size,

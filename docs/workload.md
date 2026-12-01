@@ -219,8 +219,7 @@ refuses rectangles outside its target); the original GL state remains valid.
 
 The single reconstructed Sprite program consumes exactly one sampler binding
 named `MapSampler` on texture unit 0, a texture on unit 0 with one mip level,
-and its constant block at buffer index 1 with at least the 96-byte prefix it
-reads. Additional or conflicting named bindings cannot be consumed by that
+and its constant block at buffer index 1 consuming exactly 96 bytes. Additional or conflicting named bindings cannot be consumed by that
 program and are refused rather than ignored; the backend rejects them instead of
 performing shader reflection.
 

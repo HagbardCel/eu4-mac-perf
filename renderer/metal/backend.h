@@ -31,9 +31,9 @@ typedef struct Eu4MetalResources Eu4MetalResources;
  * before any Metal object is allocated and refuses valid operations this
  * implementation cannot execute faithfully.
  *
- * The returned resources belong to `workload`. The caller must keep that
- * workload and its descriptors immutable until metal_release(), and must not
- * pass a different workload to metal_draw(). */
+ * The returned resources belong to `workload` and are the execution handle;
+ * the caller must keep that workload and its descriptors immutable until
+ * metal_release(). */
 Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                         Eu4MetalResources **out, char *reason,
                         size_t reason_size);

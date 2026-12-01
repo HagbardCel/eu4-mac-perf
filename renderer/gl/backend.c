@@ -313,12 +313,11 @@ static Eu4Status prepare_target(const Eu4Workload *workload,
          (GLint)target->color_bits[3], true},
     };
     for (size_t i = 0; i < sizeof(precisions) / sizeof(precisions[0]); i++) {
-        const struct { GLenum attachment; GLenum parameter; GLint declared;
-                       bool present; } *check = &precisions[i];
-        if (!check->present) continue;
-        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, check->attachment,
-                                              check->parameter, &actual);
-        if (actual != check->declared) {
+        if (!precisions[i].present) continue;
+        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER,
+                                              precisions[i].attachment,
+                                              precisions[i].parameter, &actual);
+        if (actual != precisions[i].declared) {
             return unsupported(reason, reason_size,
                                "target attachment precision does not match the declaration");
         }
@@ -429,14 +428,12 @@ static Eu4Status prepare_program(const Eu4Workload *workload,
     glLinkProgram(resources->program);
     GLint linked = 0;
     glGetProgramiv(resources->program, GL_LINK_STATUS, &linked);
-    char log[4096] = {0};
-    GLsizei used = 0;
-    if (!linked) {
-        glGetProgramInfoLog(resources->program, sizeof(log), &used, log);
-    }
     glDeleteShader(vertex);
     glDeleteShader(fragment);
     if (!linked) {
+        char log[4096] = {0};
+        GLsizei used = 0;
+        glGetProgramInfoLog(resources->program, sizeof(log), &used, log);
         return fail(reason, reason_size, "program link failed: %.*s", (int)used, log);
     }
     return EU4_OK;

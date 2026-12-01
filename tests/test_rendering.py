@@ -69,6 +69,15 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(len(identities), 2, distinct["attributes"])
         self.assertNotIn(0, identities)
 
+        # Attachment storage format and framebuffer conversion are independent.
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        document["target"]["srgb"] = True
+        document["target"]["internal_format"] = 0x8C43
+        support.write_workload(directory, document)
+        srgb = execute(directory, support.scratch(self))
+        self.assertEqual(srgb["attachments"]["format"], 0x8C43)
+        self.assertEqual(srgb["framebuffer_srgb"], 0)
+
     def test_corrupted_sampled_texture_is_detected(self):
         support.host(self, "metal")
         from validation import qualify
@@ -116,6 +125,9 @@ class RenderingTests(unittest.TestCase):
                 "offset", 8), "sprite shader"),
             "position stride mismatch": (lambda d: d["attributes"][0].__setitem__(
                 "stride", 16), "stride-20"),
+            "unsupported blend factor": (
+                lambda d: d["state"]["blend"].__setitem__("src_rgb", 0x8001),
+                "blend state"),
             "additional uniform binding": (lambda d: d["uniforms"].append(
                 {"name": "UNIFORM0[0]", "type": "float", "components": 4,
                  "elements": 7, "buffer": "constants"}), "individual uniform"),

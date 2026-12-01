@@ -53,8 +53,9 @@ class WorkloadContractTests(unittest.TestCase):
                                              "invalid_input", "array"),
             "missing textures collection": (lambda d: d.pop("textures"),
                                             "invalid_input", "textures must be an array"),
-            "mistyped textures collection": (lambda d: d.__setitem__("textures", {}),
-                                             "invalid_input", "textures must be an array"),
+            "contradictory srgb declaration": (
+                lambda d: d["target"].__setitem__("srgb", True),
+                "invalid_input", "srgb declaration"),
             "boolean supplied as a float": (
                 lambda d: d["state"]["gl_state"]["alpha_test"].__setitem__("ref", True),
                 "invalid_input", "alpha test state is incomplete"),

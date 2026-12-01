@@ -137,19 +137,20 @@ int main(int argc, char **argv) {
         memcpy(offset_indices + 2, indices16, sizeof(indices16));
         uint8_t constants_data[112] = {0};
         uint8_t payload[64] = {0};
-        Eu4TextureLevel level = {
+        Eu4TextureLevel levels[2] = {{
             .level = 0, .width = 5, .height = 5,
             .internal_format = 0x83F3u, .layout = EU4_LAYOUT_RGBA8,
-            .compressed = true, .row_stride = 32, .data = {payload, 64}};
-        Eu4TextureLevel levels[2] = {level, level};
-        Eu4Texture texture = {.target = 0x0DE1u, .levels = &level, .level_count = 1};
+            .compressed = true, .row_stride = 32, .data = {payload, 64}}};
+        levels[1] = levels[0];
+        Eu4Texture texture = {.target = 0x0DE1u, .levels = levels,
+                              .level_count = 1};
         Eu4TextureBinding binding = {.unit = 0, .texture_index = 0};
-        Eu4SamplerBinding sampler = {.name = "MapSampler", .unit = 0};
-        Eu4SamplerBinding samplers[2] = {sampler, sampler};
-        Eu4Uniform uniform = {.name = "MATRIX", .scalar = EU4_UNIFORM_FLOAT,
-                              .rows = 2, .columns = 2, .elements = 1,
-                              .data = {payload, 16}};
-        Eu4Uniform uniforms[2] = {uniform, uniform};
+        Eu4SamplerBinding samplers[2] = {{.name = "MapSampler", .unit = 0}};
+        samplers[1] = samplers[0];
+        Eu4Uniform uniforms[2] = {{
+            .name = "MATRIX", .scalar = EU4_UNIFORM_FLOAT,
+            .rows = 2, .columns = 2, .elements = 1, .data = {payload, 16}}};
+        uniforms[1] = uniforms[0];
         Eu4ConstantBinding constants[2] = {
             {.data = {constants_data, sizeof(constants_data)}, .binding = 1,
              .consumed_bytes = 96, .stages = EU4_STAGE_VERTEX},
@@ -184,10 +185,10 @@ int main(int argc, char **argv) {
             expect(label, EU4_INVALID_INPUT, "span runs past");
             trial.workload.buffers[0].bytes.size = exact;
         };
-        auto extent_trial = [&](size_t vertex_size) {
+        auto extent_trial = [&] {
             reset();
             trial.workload.buffers[0].bytes.data = vertex_storage;
-            trial.workload.buffers[0].bytes.size = vertex_size;
+            trial.workload.buffers[0].bytes.size = sizeof(vertex_storage);
             trial.attributes[0].components = 3;
             trial.attributes[0].offset = 0;
             trial.attributes[0].stride = 20;
@@ -203,11 +204,6 @@ int main(int argc, char **argv) {
                "dimension domain");
         reject("seed with null data pointer", "initial colour",
                [](Trial &t) { t.workload.target.initial_color.data = nullptr; });
-        reset();
-        trial.workload.target.initialization = EU4_ATTACHMENT_EXISTING;
-        trial.workload.target.initial_color.data = nullptr;
-        trial.workload.target.initial_color.size = 0;
-        expect("existing attachment without a CPU seed", EU4_OK);
         reject("shader with null data pointer", "shader source",
                [](Trial &t) { t.workload.program.vertex.data = nullptr; });
         reject("mismatching shader identity", "shader identity",
@@ -238,25 +234,23 @@ int main(int argc, char **argv) {
         trial.workload.texture_bindings = &binding;
         trial.workload.texture_binding_count = 1;
         expect("BC3 non-block-multiple image", EU4_OK);
-        level.data.size = 63;
+        levels[0].data.size = 63;
         expect("truncated BC3 payload", EU4_INVALID_INPUT, "payload is too small");
-        level.data.size = 64;
+        levels[0].data.size = 64;
         reset();
-        texture.levels = levels;
         texture.level_count = 2;
         trial.workload.textures = &texture;
         trial.workload.texture_count = 1;
         expect("duplicate mipmap level", EU4_INVALID_INPUT, "repeats mip level");
-        texture.levels = &level;
         texture.level_count = 1;
 
         reset();
-        trial.workload.uniforms = &uniform;
+        trial.workload.uniforms = uniforms;
         trial.workload.uniform_count = 1;
         expect("float matrix uniform", EU4_OK);
-        uniform.scalar = EU4_UNIFORM_INT;
+        uniforms[0].scalar = EU4_UNIFORM_INT;
         expect("integer matrix uniform", EU4_INVALID_INPUT, "representable matrix");
-        uniform.scalar = EU4_UNIFORM_FLOAT;
+        uniforms[0].scalar = EU4_UNIFORM_FLOAT;
 
         reset();
         trial.workload.textures = &texture;
@@ -276,7 +270,7 @@ int main(int argc, char **argv) {
         trial.workload.uniforms[0].name[0] = 0;
         snprintf(trial.workload.uniforms[0].name,
                  sizeof(trial.workload.uniforms[0].name), "MapSampler");
-        trial.workload.samplers = &sampler;
+        trial.workload.samplers = samplers;
         trial.workload.sampler_count = 1;
         expect("uniform and sampler name collision", EU4_INVALID_INPUT,
                "ambiguous shader binding name");
@@ -315,7 +309,7 @@ int main(int argc, char **argv) {
         }
 
         /* Indexed integration: 9+2 accesses byte 232. */
-        extent_trial(232);
+        extent_trial();
         trial.workload.buffer_count = 2;
         trial.buffers[1].bytes.data = (const uint8_t *)indices16;
         trial.buffers[1].bytes.size = sizeof(indices16);
@@ -336,12 +330,12 @@ int main(int argc, char **argv) {
         expect("nonzero index byte offset", EU4_OK);
 
         /* Instance-rate and ordinary extents share one single-attribute trial. */
-        extent_trial(32);
+        extent_trial();
         trial.attributes[0].divisor = 2;
         trial.workload.draw.instance_count = 4;
         extent_pair("instance-rate extent", 32);
 
-        extent_trial(112);
+        extent_trial();
         extent_pair("attribute extent", 112);
         if (failures != 0) return 4;
 

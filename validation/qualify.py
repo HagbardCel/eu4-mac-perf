@@ -392,7 +392,10 @@ def gl_expectations(workload: dict) -> dict:
                 gl_sampler["anisotropy"],
             ],
         }
-    labels = expected_resource_labels(workload)
+    labels = resource_labels({
+        item["name"]: item["buffer"]
+        for item in workload["attributes"] if item.get("enabled")
+    })
     attributes = {
         item["name"]: {
             "location": item["location"], "components": item["components"],
@@ -443,26 +446,13 @@ def gl_expectations(workload: dict) -> dict:
             "post": {**restored, "submitted": 1}}
 
 
-def observed_resource_labels(attributes: dict) -> dict:
-    """Canonical sharing labels from actual context-local GL object names."""
-    representatives = {}
-    labels = {}
-    for name in sorted(attributes):
-        if "buffer" not in attributes[name]:
-            raise ValueError(f"attribute {name} has no buffer observation")
-        value = attributes[name]["buffer"]
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            raise ValueError(f"attribute {name} has a malformed buffer observation")
-        labels[name] = "<unbound>" if value == 0 else representatives.setdefault(value, name)
-    return labels
-
-
-def expected_resource_labels(workload: dict) -> dict:
+def resource_labels(bindings: dict) -> dict:
+    """Pure canonicalization: first name per identity, None stays unbound."""
     representatives = {}
     return {
-        item["name"]: representatives.setdefault(item["buffer"], item["name"])
-        for item in sorted(workload["attributes"], key=lambda item: item["name"])
-        if item.get("enabled")
+        name: (None if identity is None
+               else representatives.setdefault(identity, name))
+        for name, identity in sorted(bindings.items())
     }
 
 
@@ -471,8 +461,19 @@ def canonical_rows(rows: list) -> list:
     canonical = []
     for row in rows:
         row = dict(row)
-        attributes = row.get("attributes", {})
-        labels = observed_resource_labels(attributes)
+        attributes = row.get("attributes")
+        if not isinstance(attributes, dict):
+            raise ValueError("row has no attribute observation")
+        bindings = {}
+        for name in sorted(attributes):
+            record = attributes[name]
+            if "buffer" not in record:
+                raise ValueError(f"attribute {name} has no buffer observation")
+            value = record["buffer"]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"attribute {name} has a malformed buffer observation")
+            bindings[name] = None if value == 0 else value
+        labels = resource_labels(bindings)
         row["attributes"] = {
             name: {**{key: value for key, value in record.items() if key != "buffer"},
                    "resource": labels[name]}

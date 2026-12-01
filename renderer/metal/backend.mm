@@ -370,27 +370,8 @@ static Eu4Status prepare_pipeline(const Eu4Workload *workload, id<MTLDevice> dev
                                   Eu4MetalResources *resources, char *reason,
                                   size_t reason_size) {
     const Eu4State *state = &workload->state;
-    NSError *error = nil;
-    id<MTLLibrary> library =
-        [device newLibraryWithSource:[NSString stringWithUTF8String:kSpriteShaderSource]
-                             options:nil
-                               error:&error];
-    if (library == nil) {
-        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                          "the reconstructed Metal shader did not compile: %s",
-                          error.localizedDescription.UTF8String);
-    }
-    id<MTLFunction> vertex = [library newFunctionWithName:@"sprite_vs"];
-    id<MTLFunction> fragment = [library newFunctionWithName:@"sprite_fs"];
-    if (vertex == nil || fragment == nil) {
-        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                          "the reconstructed Metal shader has no program entry points");
-    }
-
     MTLRenderPipelineDescriptor *pipeline =
         [[MTLRenderPipelineDescriptor alloc] init];
-    pipeline.vertexFunction = vertex;
-    pipeline.fragmentFunction = fragment;
     MTLVertexDescriptor *vertex_descriptor = [[MTLVertexDescriptor alloc] init];
     vertex_descriptor.attributes[0].format = MTLVertexFormatFloat3;
     vertex_descriptor.attributes[0].offset = 0;
@@ -432,6 +413,24 @@ static Eu4Status prepare_pipeline(const Eu4Workload *workload, id<MTLDevice> dev
     attachment.writeMask =
         (MTLColorWriteMask)eu4_gfx_color_write_mask(state->color_mask);
 
+    NSError *error = nil;
+    id<MTLLibrary> library =
+        [device newLibraryWithSource:[NSString stringWithUTF8String:kSpriteShaderSource]
+                             options:nil
+                               error:&error];
+    if (library == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the reconstructed Metal shader did not compile: %s",
+                          error.localizedDescription.UTF8String);
+    }
+    id<MTLFunction> vertex = [library newFunctionWithName:@"sprite_vs"];
+    id<MTLFunction> fragment = [library newFunctionWithName:@"sprite_fs"];
+    if (vertex == nil || fragment == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the reconstructed Metal shader has no program entry points");
+    }
+    pipeline.vertexFunction = vertex;
+    pipeline.fragmentFunction = fragment;
     id<MTLRenderPipelineState> prepared =
         [device newRenderPipelineStateWithDescriptor:pipeline error:&error];
     if (prepared == nil) {
@@ -556,6 +555,9 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                                                 &sampler_descriptor, reason,
                                                 reason_size);
     if (status == EU4_OK) {
+        status = prepare_pipeline(workload, device, resources, reason, reason_size);
+    }
+    if (status == EU4_OK) {
         status = prepare_target(workload, device, resources, reason, reason_size);
     }
     if (status == EU4_OK) {
@@ -565,9 +567,6 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     if (status == EU4_OK) {
         status = prepare_buffers(workload, device, resources, vertex_buffer,
                                  reason, reason_size);
-    }
-    if (status == EU4_OK) {
-        status = prepare_pipeline(workload, device, resources, reason, reason_size);
     }
     if (status != EU4_OK) {
         metal_release(resources);
