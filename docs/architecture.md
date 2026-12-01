@@ -83,7 +83,12 @@ Two consumers share it:
 
 `tools/capture/gl_serialize.mm` projects the one canonical observation into the
 retained record; qualification consumes the established row fields and capture
-also consumes the canonical raster state and target precision.
+also consumes the canonical raster state, target precision, resource extents,
+texture resources, bindings and the continuity witness. Process-local GL object
+numbers are included only for capture and are never compared across separate
+qualification processes. The acquisition places one retained texture resource
+per native texture object, one binding per used unit and one sampler name per
+binding, so aliases survive acquisition.
 
 The operator prepares the request and fresh output directory
 (`tools/capture.py`), which retains the executable and library digests, the

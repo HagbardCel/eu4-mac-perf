@@ -131,15 +131,18 @@ writer refuses an existing destination file and writes the completion report
 only after the required payloads.
 
 `tools.capture.verify` is raw-acquisition verification, not qualification. It
-derives the required resource set from the observed pre-submission state
-(program sources, every attribute's buffer resource, every sampler's texture,
-every float uniform, both images and the context record), requires exactly
-those relative paths, re-hashes them, checks image extents, compares before and
-after attachment/framebuffer identity, verifies the observed draw against the
-request selection, recomputes the executable and library digests, and derives
-the evidence tier from the canonical target digest. A report bound to a
-different request, a missing or altered payload, a truncated image, or a
-synthetic executable relabelled as the original is refused.
+requires the observation counts to match the recorded active attribute and
+uniform counts, requires every shader, buffer, texture and uniform reference to
+carry a valid digest, derives the required payload set and each semantic extent
+from the observed descriptors, requires exactly those relative paths, re-hashes
+them, compares the complete before/after continuity witness (including the
+attachment object identity), verifies the observed draw against the request
+selection, recomputes the executable and library digests, and derives the
+evidence tier from the canonical target digest. A missing resource, a missing or
+altered digest, a consistently rehashed payload of the wrong extent, a changed
+attachment identity, a report bound to a different request, or a synthetic
+executable relabelled as the original is refused. The retained process record
+also includes the macOS build.
 
 Observation consumes pending GL errors through `glGetError()`, so it is not
 claimed to be universally transparent. No authentic original-EU4 acquisition

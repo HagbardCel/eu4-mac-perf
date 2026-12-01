@@ -144,13 +144,23 @@ Refused with a precise unsupported result, never approximated:
 - Observation consumes pending GL errors through `glGetError()`. A pre-existing
   error, an error produced by the observed draw, and an observation-induced error
   all invalidate the record; universal transparency is not claimed.
-- Native capture is limited to one non-indexed `glDrawArrays`, one
-  texture-backed single-sample RGBA8 colour attachment without depth or
-  stencil, the recorded legacy CGL profile, one level per 2D RGBA8 sampled
-  texture, float-vector uniforms and buffer-backed float attributes. Constant
-  vertex attributes, integer attributes, instanced divisors, sampler-object
-  overrides, non-float uniforms and mipmapped sampling are refused with a
-  precise reason.
+- Native capture requires the recorded legacy CGL profile and is limited to one
+  non-indexed `glDrawArrays` of triangles, strips or fans, filled polygons, one
+  texture-backed single-sample RGBA8 colour attachment at level 0 without depth
+  or stencil, 2D RGBA8 sampled textures at level 0 with default border colour,
+  float-vector uniforms, buffer-backed float attributes and default pixel
+  transfer scale/bias. Enabled clip planes, polygon smoothing or stippling,
+  constant vertex attributes, integer attributes, instanced divisors,
+  sampler-object overrides, non-float uniforms, mipmapped sampling, constant
+  blend factors and any other unsupported attachment or target are refused with
+  a precise reason.
+- One retained `Eu4Texture` describes each sampled native texture object, with
+  one binding per used unit and one sampler name per shader-visible binding;
+  aliases across units therefore remain visible in the acquisition record.
+- The retained continuity witness includes the context witness, framebuffer and
+  buffer selections, and the attachment object identity, type, level, format,
+  extent, sample count, depth/stencil presence and completeness. It is compared
+  inside one transaction only, not across processes.
 - The maintained interceptor has been exercised only through an injected
   x86-64 synthetic fixture. Its original-process caller identity, its
   applicability to the pinned EU4 executable and any authentic original
