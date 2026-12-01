@@ -318,6 +318,25 @@ An unavailable collection does not authorize fabricating evidence or producing
 a replacement through a live capture; the dependent scientific scope is
 blocked instead.
 
+## Shader translation artifacts
+
+`tools/shader_translate.py` writes a fresh derived artifact directory: the
+compiler artifacts it actually produced (`vertex.glsl`, `vertex.spv`,
+`vertex.metal` and the fragment equivalents) and one `program.json` that is both
+the executable description and the translation report. The report retains, per
+stage, the original source SHA-256, the effective compiler-input SHA-256, the
+generated GLSL, SPIR-V and MSL SHA-256, the Metal entry point, the captured
+attribute locations, the program-wide varying assignment, the captured sampler
+name/unit to Metal index mapping, and the resolved compiler paths, versions,
+digests and argument vectors. It does not copy or amend the workload.
+
+These artifacts are candidate-produced observations, not protected evidence.
+They establish what was compiled and with which tools; they do not establish
+semantic equivalence, and they are not a qualification result. The original
+source bytes are never rewritten: the effective compiler input is a separate
+artifact with its own identity. No translation output is retained under the
+protected evidence subtrees.
+
 ## Import records
 
 Every converted workload carries one `import/<workload>.json` record: source revision, evidence tier, source manifest hash, source members, derived members, transformations and verification state. Records are produced outside the candidate; a candidate writing `"verified": true` establishes nothing.

@@ -134,4 +134,43 @@ omitted authored shader sources and before the final correction:
 | Final pilot correction | 6 217 | binding invariants, GL buffer reuse, unified native diagnostics, expanded controls |
 | Source correction | 6 224 | bounded name parsing, attribute-name termination, consolidated native status, refined controls |
 
-The 6 224 figure is the authoritative maintained-source count for this revision.
+The 6 224 figure is the authoritative count for the source-correction revision;
+the shader-translation capability below is measured on top of it.
+
+## Metal program preparation and bounded shader translation
+
+Measured against the actual base revision `fa0dee05` (6 224 maintained lines,
+not the plan's `71674c5` estimate of 6 031):
+
+| Responsibility | Added | Removed | Net |
+| --- | --- | --- | --- |
+| Metal program description (`renderer/metal/program.h`, scientific) | 65 | 0 | +65 |
+| Metal backend generalization (`renderer/metal/backend.mm`, scientific) | 594 | 193 | +401 |
+| Bounded translation and CLI (`tools/shader_translate.py`, enabling) | 434 | 0 | +434 |
+| Derived-program transport (`renderer/adapter.h`, `renderer/adapter_metal.mm`, `validation/host.mm`, `tools/replay.py`, enabling) | 274 | 10 | +264 |
+| Qualification allowlist (`validation/qualify.py`) | 1 | 0 | +1 |
+| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/support.py`) | 531 | 6 | +525 |
+| **Total** | **1 899** | **209** | **+1 690** |
+
+Measured maintained source is 7 914 lines (from 6 224): +1 690, 27.2 %. The
+split is 699 enabling, 466 scientific production and 525 test lines.
+
+The plan proposed a +890 preferred and +1 100 maximum increase. The actual
+increase exceeds the maximum by 590 lines, and the repository exceeds the
+7 000-line pilot review threshold. This needs operator reconciliation with the
+parallel redevelopment programme; it is not silently accepted.
+
+Deviations:
+
+| Area | Plan | Actual | Cause |
+| --- | --- | --- | --- |
+| Metal backend and program description | 290 | 466 | One typed program description, distinct-view vertex grouping, sampler/texture binding resolution, RGBA/lower-left seed conversion and one prepared-binding owner replace the Sprite-only path. The removed 45 lines are the superseded hardcoded binding sequence. |
+| Translator and CLI | 300 | 434 | The normalization grammar, sampler-unit linkage, clip-space conversion, tool identity/version capture, per-stage artifact retention and refusal diagnostics are all in the one module. |
+| Execution integration | 65 | 264 | The plan estimated only a minimal replay change. The derived artifact is a separate candidate file, so the native adapter must parse it and carry typed program data; the estimate omitted that transport entirely. |
+| Tests | 160 | 525 | Eight end-to-end differential controls and the translator failure table run the real compilers and both GPU backends. Each control is a distinct failure mechanism required by `docs/status.md`; they are not metadata assertions. |
+| Qualification | 75 | 1 | The interface work is deferred to the trusted-validation owner. Only the new candidate header is added to the materialized allowlist. |
+
+No scientific or regression coverage was removed to offset the increase. The
+four mandatory qualification cases were not rerun: this revision changes
+candidate rendering code and the materialized source closure, so the recorded
+`329b45ff` qualification no longer applies.

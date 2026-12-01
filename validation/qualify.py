@@ -30,6 +30,7 @@ ALLOWLIST = (
     "renderer/gl/backend.h",
     "renderer/metal/backend.mm",
     "renderer/metal/backend.h",
+    "renderer/metal/program.h",
     "renderer/metal/shaders.metal",
     "renderer/draw_semantics.h",
 )

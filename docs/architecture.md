@@ -8,9 +8,12 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | ------------------------------------ | -------------------- |
 | Reconstructed EU4 function semantics | `renderer/engine/`   |
 | Rendering input representation       | `renderer/workload.*`|
+| Derived Metal program description    | `renderer/metal/program.h` |
+| Metal pipeline construction and draw encoding | `renderer/metal/backend.mm` |
 | Context, submission and readback     | `renderer/adapter_*.mm` |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
+| Offline shader translation           | `tools/shader_translate.py` |
 | Evidence and offline execution       | `tools/`             |
 | Independent qualification            | `validation/`        |
 
@@ -25,6 +28,17 @@ The serialized layer never becomes the renderer's execution interface. A future 
 ## Boundaries
 
 - The backend consumes typed rendering state. It does not read workload files, evidence layouts, expected outputs, comparison code or qualification policy.
+- Captured original rendering state belongs to `Eu4Workload`. A derived executable
+  implementation (Metal sources, entry points and Metal binding indices) belongs
+  to `renderer/metal/program.h`. The two are distinct: translated MSL is
+  candidate-produced data and never becomes part of the workload or immutable
+  evidence. The native adapter parses the derived artifact and hands the backend
+  typed program data; the backend never opens it, invokes a compiler or discovers
+  artifacts.
+- Offline translation is preparation, not a draw step. It rewrites only the
+  documented legacy GLSL constructs, delegates compilation to glslang and
+  SPIRV-Cross, and refuses anything outside the bounded subset instead of
+  substituting a different program.
 - Rendering behaviour follows verified engine state, shader semantics and resource state. It never branches on a case identity, caller RVA, scene name, historical milestone or expected image.
 - Context creation, presentation, synchronization and observation are adapter responsibilities, not `draw` responsibilities. `renderer/adapter_*.mm` is the single implementation of that orchestration; the trusted qualifier compiles the same files from its own revision and links them with the candidate backend.
 - `prepare` uploads resources; `draw` issues rendering with an already-prepared state. Live execution cannot re-upload every buffer per draw.
