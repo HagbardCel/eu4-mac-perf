@@ -4,9 +4,9 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `2e9b3b889f93200fc0d1f3ed51f62f61180c1e86` |
-| Validator commit | `2e9b3b889f93200fc0d1f3ed51f62f61180c1e86`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/workload-contract-2e9b3b8/qualification.json` |
+| Candidate commit | `be6412daf171e270536f3c59beef09565a6837ff` |
+| Validator commit | `be6412daf171e270536f3c59beef09565a6837ff`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/workload-contract-be6412d/qualification.json` |
 | Verdict | `pass`, all four mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
@@ -44,7 +44,7 @@ Two commands, in this order:
 | Context, submission, readback | `renderer/adapter_gl.mm`, `renderer/adapter_metal.mm` | One implementation shared by development replay, the trusted hosts and the direct-native control; qualification compiles it from the validator revision. |
 | Development replay | `validation/host.mm` (one source, one backend per build) | The development hosts are the trusted hosts, so there is one execution path; the OpenGL host always runs the trusted observer. |
 | Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's structural controls on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
-| Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Preparation uploads one GL buffer per workload buffer resource and one GL texture per canonical texture resource. Admission refuses indexed and instanced draws, integer and instance-rate attributes, consumed constant bindings without an implemented submission path, non-float/non-vector uniforms, compressed or floating-point sampled textures, non-seeded attachments and seed images whose origin it cannot represent. |
+| Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Preparation uploads one GL buffer per workload buffer resource and one GL texture per canonical texture resource. Draw and readback take the prepared resources as the execution handle. Admission refuses indexed and instanced draws, integer and instance-rate attributes, consumed constant bindings without an implemented submission path, non-float/non-vector uniforms, compressed or floating-point sampled textures, non-seeded attachments and seed images whose origin it cannot represent. |
 | Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only; colour-only, single-sample, non-indexed, one interleaved stride-20 vertex stream matching the shader's float3/float2 interface, one sampled texture, one sampler binding named `MapSampler` on unit 0, and one constant binding of exactly 96 consumed bytes. Admission refuses multisample targets and any target format other than RGBA8, validates the fixed float3/float2 stride-20 interface, and builds its vertex descriptor once. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
@@ -111,7 +111,7 @@ Refused with a precise unsupported result, never approximated:
 
 ## Known limitations
 
-- The trusted observer and the candidate backend share an address space. The
+- The trusted observer records raw context-local GL object names for resource observations; qualification compares their alias partitions, not the labels, across processes. The trusted observer and the candidate backend share an address space. The
   worker fence and the distinct validator checkout establish practical
   independence, not protection against arbitrary malicious code.
 - For this pinned isolated Sprite workload, rendering with culling disabled
