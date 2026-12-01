@@ -36,7 +36,7 @@ The budget is a design constraint, not a quota. Never compress formatting, drop 
 
 `git ls-files` over the extension set above, counting physical lines. No census framework is maintained.
 
-## Allocation and measured size (canonical workload contract)
+## Allocation and measured size (B.1 workload contract, historical)
 
 The original pilot allocation is 6,450; B.1 was planned at a 6,600 preferred and
 6,750 upper size. Two baselines are reported because the target branch advanced
@@ -128,3 +128,72 @@ commit that introduced them; documentation-only commits do not change them.
 Earlier figures in this repository were measured with an extension set that
 omitted authored shader sources and before the final correction, so they are not
 directly comparable.
+
+## Allocation and measured size (native observation foundation, current)
+
+This table is the one authoritative current measurement. The B.1 figures above
+are retained as the historical baseline for the approved workload-contract
+change; the B.1 operator approval was a ceiling of 7,250 lines for PR #317 and
+does not authorize this change.
+
+| Metric | LOC |
+| --- | --- |
+| Merged redevelopment baseline (B.1, `2a1b5b7d`) | 7 246 |
+| Current implementation | 9 904 |
+| Net change | **+2 658** |
+| Net enabling growth | +2 037 |
+| Net test growth | +621 |
+
+| Responsibility | B.1 | Current | Net |
+| --- | --- | --- | --- |
+| Shared observation, serialisation and qualification consumer | 327 | 1 354 | +1 027 |
+| Original-process interception | 0 | 638 | +638 |
+| Capture preparation and verification | 0 | 338 | +338 |
+| Qualification and build, excluding observation | 1 806 | 1 840 | +34 |
+| Evidence and tooling, unchanged | 215 | 215 | 0 |
+| Tests | 1 120 | 1 741 | +621 |
+| Renderer, unchanged | 3 778 | 3 778 | 0 |
+| **Total** | **7 246** | **9 904** | **+2 658** |
+
+The change is 1 558 lines above the preferred +1 100 net target and 1 358 above
+the proposed +1 300 upper threshold in the review. It is enabling and test
+growth only; no scientific renderer implementation changed.
+
+### Test source by file
+
+| File | B.1 | Current | Purpose |
+| --- | --- | --- | --- |
+| `tests/direct_workload.mm` | 360 | 703 | B.1 structural controls plus the injected interception scene and native state round-trip assertions |
+| `tests/test_capture.py` | 0 | 258 | selection/forwarding/retained payloads, observation failure table, acquisition-verification mutations, preparation bounds |
+| `tests/test_qualification.py` | 250 | 259 | existing controls and the capture admission integration |
+| `tests/support.py` | 72 | 83 | existing helpers plus architecture-specific host and capture-library resolution |
+| Other test files | 438 | 438 | unchanged |
+| **Total** | **1 120** | **1 741** | |
+
+### Deviation and remaining consolidation
+
+The revised estimate did not allocate the serialisation layer that Foundation
+report construction requires (185 lines), the request/identity binding and
+descriptor-bound output writer (part of the 638-line interceptor), or the
+completeness verifier that derives every required payload from the observation
+(part of the 338-line CLI). Those are mandated by the review, not optional.
+
+The measured growth remains above the preferred target. Remaining consolidation
+opportunities, in order of value:
+
+- The qualification row is a second JSON projection of the canonical state. A
+  small Python adapter could translate a canonical-only record, removing the
+  legacy projection from `gl_serialize.mm`.
+- The native test scene re-implements context, framebuffer, program and buffer
+  setup because the backend exposes no bind-only execution handle. A shared
+  prepared-resource handle would remove most of the 343-line test-host growth.
+- The verifier repeats containment and digest checks that a writer-produced
+  manifest could state once, although the review specifically required the
+  required set to be derived from the observation.
+- The observation's allocation registry duplicates the ownership style already
+  established by the loader; a producer-owned workload could borrow one
+  workspace instead.
+
+These are design changes, not missing checks. The implementation therefore
+needs operator approval for the source growth described above before merge, and
+the four-case independent qualification remains the separate scientific gate.

@@ -108,6 +108,44 @@ performed. The maintained evidence archive remains the consumed authority, and a
 new live capture requires explicit operator authorization for an identified
 evidence gap.
 
+## Raw acquisition artifacts
+
+A native capture writes one **raw acquisition directory**:
+
+```
+<fresh-capture-directory>/
+    request.json               prepared selection, executable and library digests
+    observation.json           acquisition report bound to the request digest
+    observed-0-restore.bgra    attachment before the selected submission
+    observed-0-post.bgra       attachment after the selected submission
+    observed-context.txt       GL vendor, renderer, version and profile
+    blobs/                     program sources, buffers, texture level 0,
+                               float-vector uniform values
+```
+
+The directory is an acquisition artifact, not admitted evidence and not a
+rendering input; nothing in `tools.replay` or either backend consumes it. Raw
+captures are never written into `workloads/`, `import/` or `original/`:
+`tools.capture.prepare` uses the existing admission policy, and the native
+writer refuses an existing destination file and writes the completion report
+only after the required payloads.
+
+`tools.capture.verify` is raw-acquisition verification, not qualification. It
+derives the required resource set from the observed pre-submission state
+(program sources, every attribute's buffer resource, every sampler's texture,
+every float uniform, both images and the context record), requires exactly
+those relative paths, re-hashes them, checks image extents, compares before and
+after attachment/framebuffer identity, verifies the observed draw against the
+request selection, recomputes the executable and library digests, and derives
+the evidence tier from the canonical target digest. A report bound to a
+different request, a missing or altered payload, a truncated image, or a
+synthetic executable relabelled as the original is refused.
+
+Observation consumes pending GL errors through `glGetError()`, so it is not
+claimed to be universally transparent. No authentic original-EU4 acquisition
+with this implementation has been performed; a live capture requires explicit
+operator authorization for an identified evidence gap.
+
 ## Identity sources
 
 | Artifact           | Identity                                                           |

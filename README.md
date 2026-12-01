@@ -43,17 +43,22 @@ acquisition. It does not launch an application.
 python3.14 -m tools.capture prepare --out <fresh-dir> \
   --executable <resolved executable> \
   --library .build/x86_64/libeu4-gl-capture.dylib \
-  --caller-rva 0xed7ba9 --mode 5 --first 0 --count 4 --width 864 --height 558
+  --caller-rva 0xed7ba9 --mode 5 --first 0 --count 4 \
+  --expected-width 864 --expected-height 558
 
 python3.14 -m tools.capture verify --out <dir>
 ```
 
-`prepare` validates the bounded selection, verifies the interception library,
-resolves the executable, compares its digest with the canonical identity in
-[docs/knowledge/target.json](docs/knowledge/target.json), admits a fresh output
-destination through the shared evidence policy, and writes `request.json`. The
-injected library receives the runtime configuration through its subprocess
-environment; no launcher exists in this phase.
+`prepare` validates the bounded selection, computes the executable and
+interception-library digests, admits a fresh output destination through the
+shared evidence policy, creates the payload directory, and writes
+`request.json`. The injected library receives only the request path through
+`EU4_GL_CAPTURE_REQUEST` (with `DYLD_INSERT_LIBRARIES` as the injection
+mechanism); no launcher exists in this phase. `verify` derives the required
+resource set from the observed state, re-hashes every payload, checks the
+request, draw, attachment extents and continuity, and derives the evidence tier
+from the canonical target digest in
+[docs/knowledge/target.json](docs/knowledge/target.json).
 
 The resulting directory is a **raw acquisition artifact**, not a workload and not
 admitted evidence. Only the serialized workload format is renderable input.
@@ -108,9 +113,10 @@ The qualified source closure is:
 - the trusted workload contract and loader (`renderer/workload.h`,
   `renderer/workload.mm`);
 - the trusted native adapter headers and implementations (`renderer/adapter*.h`,
-  `renderer/adapter_*.mm`), the trusted observer (`validation/gl_observer.c`) and
-  the shared observation primitives it compiles
-  (`tools/capture/gl_observation.c`, `tools/capture/gl_observation.h`);
+  `renderer/adapter_*.mm`), the trusted observer (`validation/gl_observer.mm`)
+  and the shared observation and serialisation it compiles
+  (`tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` and their
+  headers);
 - the validator implementation in `validation/`;
 - `tools/compare.py` and `tools/evidence.py`.
 

@@ -11,6 +11,10 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | Context, submission and readback     | `renderer/adapter_*.mm` |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
+| Native GL state and resource observation | `tools/capture/gl_observation.c` |
+| Original-process GL interception     | `tools/capture/gl_interpose.mm` |
+| Observation serialisation            | `tools/capture/gl_serialize.mm` |
+| Capture preparation and verification | `tools/capture.py`   |
 | Evidence and offline execution       | `tools/`             |
 | Independent qualification            | `validation/`        |
 
@@ -53,6 +57,46 @@ vertex descriptor once; it does not maintain a generic vertex-format layer for
 a single shader. `EU4_ATTACHMENT_EXISTING`
 records initialization intent only until the resource-lifecycle work provides an
 identity for an external attachment.
+
+## Observation and acquisition boundary
+
+There is one implementation of OpenGL state and resource observation:
+`tools/capture/gl_observation.c`. It constructs the canonical typed workload
+from the effective GL state immediately before a submission, so the workload
+contract remains the single authority for what the state means and whether it
+is representable. The observation adds only what the contract cannot carry:
+process-local GL object identities, context identity, before/after attachment
+continuity and transaction-owned retained storage. It never terminates the
+observed process.
+
+Two consumers share it:
+
+- `validation/gl_observer.mm` is the trusted qualification consumer. It owns
+  restore/post phases, transition numbering, draw omission and the process
+  failure contract, observing the complete input state before and after.
+- `tools/capture/gl_interpose.mm` is the original-process consumer. It owns one
+  prepared request, bounded selection, a process-wide one-shot claim,
+  exactly-once forwarding, the acquisition report and exclusive artifact
+  writing. It records the complete input state before submission and only
+  attachment continuity afterwards, because reacquiring unchanged inputs would
+  add readbacks without establishing anything new. It never omits a draw.
+
+`tools/capture/gl_serialize.mm` projects the one canonical observation into the
+retained record; qualification consumes the established row fields and capture
+also consumes the canonical raster state and target precision.
+
+The operator prepares the request and fresh output directory
+(`tools/capture.py`), which retains the executable and library digests, the
+bounded selection and the expected attachment properties. The injected library
+receives only the request path. It verifies its own executable and loaded
+library against that request, binds its report to the request digest, and
+writes only through the admitted directory descriptor with exclusive creation
+and no symlink following. Python admission remains the canonical protected-
+evidence policy; bypassing the preparation interface is unsupported.
+
+A raw capture directory is an acquisition artifact, not admitted evidence and
+not a rendering input. Rendering never consumes it; workloads remain the only
+maintained input representation.
 
 ## Boundaries
 
