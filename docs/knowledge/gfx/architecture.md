@@ -23,7 +23,7 @@ flowchart TD
 
 `_GfxGetGraphicsSettings` runs as its own GL probe. It is not a step inside `_GfxInit`. It must still produce the settings object, because callers use those fields, and it calls `_glewInit` on a window it then destroys.
 
-`_GfxInit` then builds the master described in [types.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/types.md) and returns it. `_GfxGetMasterContext` returns that pointer. `_GfxGetImmediateContext` and the deferred-context pair do not create a second device. `_GfxBeginScene` rebinds the default blend state. Draws consume the master. `_GfxPresent` swaps the SDL window stored on the master. `_GfxShutdown` deletes the GL context and the master.
+`_GfxInit` then builds the master described in [types.md](types.md) and returns it. `_GfxGetMasterContext` returns that pointer. `_GfxGetImmediateContext` and the deferred-context pair do not create a second device. `_GfxBeginScene` rebinds the default blend state. Draws consume the master. `_GfxPresent` swaps the SDL window stored on the master. `_GfxShutdown` deletes the GL context and the master.
 
 `_GfxEndScene`, the lock functions, gamma, used-memory, and device-check are constants or empty. They are not a frame boundary.
 
@@ -45,11 +45,11 @@ Blend, depth-stencil, and rasterizer objects are created from descriptions and a
 
 ## Outside this cut
 
-The 92 are not the whole backend. Shader linking, texture upload format conversion, GLSL construction, and the actual sampler bind sit in `SShaderOpenGL`, `BuildGLSL`, `GetOpenGL*`, and `InternalSetTextureAndSamplerState`. Those names are listed in [dependencies.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/dependencies.md). Replacing a draw without those helpers leaves the bind path unfinished.
+The 92 are not the whole backend. Shader linking, texture upload format conversion, GLSL construction, and the actual sampler bind sit in `SShaderOpenGL`, `BuildGLSL`, `GetOpenGL*`, and `InternalSetTextureAndSamplerState`. Those names are listed in [dependencies.md](dependencies.md). Replacing a draw without those helpers leaves the bind path unfinished.
 
 ## What Metal `_GfxInit` has to leave behind
 
-Metal init follows [metal-init-interface.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/metal-init-interface.md). The bullets below are what the original body stores. Where that contract and this list disagree, the contract wins. This includes the success byte, `+0x180`, the capability span, the settings probe, and the default objects.
+Metal init follows [metal-init-interface.md](metal-init-interface.md). The bullets below are what the original body stores. Where that contract and this list disagree, the contract wins. This includes the success byte, `+0x180`, the capability span, the settings probe, and the default objects.
 
 Established, from the init body and the handoff:
 

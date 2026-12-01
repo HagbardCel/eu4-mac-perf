@@ -1,38 +1,37 @@
 # Renderer knowledge
 
-Start with [project status](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/status.md) for current capabilities, the
-[permanent architecture](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/architecture.md) for the capability contract,
-[harness operations](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/harness.md) for commands, and
-[protected evidence](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/evidence-retention.md#protected-collections-and-recovery-status)
-for recovery status.
+Start with [project status](../../status.md) for current capabilities, the
+[permanent architecture](../../architecture.md) for the capability contract, and
+[protected evidence](../../evidence.md) for identities and recovery status.
 
 ## Components and backends
 
-- [Original EU4 renderer](../../../../eu4-mac-perf-redevelopment/docs/knowledge/renderer/eu4_renderer.md) covers original OpenGL observation, draw and resource lifecycles, and the limits of static and captured evidence.
+- [Original EU4 renderer](eu4_renderer.md) covers original OpenGL observation, draw and resource lifecycles, and the limits of static and captured evidence.
 - **Faithful OpenGL** independently qualifies one captured-state 864×558
   offscreen RGBA8 draw, including actual submission, exact attachment bytes
   and a paired draw omission. The verified scope uses x86-64 legacy CGL on
   the recorded macOS and Apple GL implementation. [Qualification interface,
-  scope and limitations](../../../../eu4-mac-perf-redevelopment/docs/knowledge/renderer/metal.md#selected-draw-opengl-control) ·
-  [Native executor](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/gl/eu4_gfx_draw_control.c)
-- [Faithful Metal](../../../../eu4-mac-perf-redevelopment/docs/knowledge/renderer/metal.md) covers captured-state replay and exact attachment comparison.
-- [Optimized Metal](../../../../eu4-mac-perf-redevelopment/docs/knowledge/renderer/metal_optimized.md) records the proposed workload, measurement and qualification requirements.
+  scope and limitations](metal.md#selected-draw-opengl-control) ·
+  [OpenGL backend](../../../renderer/gl/backend.c) ·
+  [Historical executor (pinned)](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/gl/eu4_gfx_draw_control.c)
+- [Faithful Metal](metal.md) covers captured-state replay and exact attachment comparison.
+- [Optimized Metal](metal_optimized.md) records the proposed workload, measurement and qualification requirements.
 
 ## Functions
 
-Use the [pinned GOG EU IV executable identity](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/reverse_engineering/target.json),
+Use the [original executable identity](../target.json),
 the [static RE index and queries](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/reverse_engineering/README.md), and the
-[semantic dossier inventory](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/inventory.md).
+[semantic dossier inventory](../gfx/inventory.md).
 The six dossier families describe 92 functions at the static semantic level.
 
-| Family | Maintained implementation and evidence |
+| Family | Historical implementation and evidence |
 | --- | --- |
-| [Init, context and presentation](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/init) | [Native lifecycle hooks](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/integration/eu4_gfx_init.mm) · [Entry registry](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/integration/eu4_gfx_entries.def) · [Integration tests](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/tests/test_gfx_init.py) |
-| [Buffers](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/buffers) | [Native buffer code](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/metal/eu4_gfx_buffers.mm) |
-| [Shaders and uniforms](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/shaders) | [Shader lifecycle](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/metal/eu4_gfx_shader.mm) · [Translation](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/automation/gfx_shader_translate.py) |
-| [Textures, targets and resolves](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/textures) | [Native texture code](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/metal/eu4_gfx_texture.mm) |
-| [Render state](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/state) | [Faithful replay state](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/metal/eu4_gfx_frame_replay.mm) |
-| [Draw and submission](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/draw) | [Metal encoder](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/metal/eu4_gfx_draw_encode.mm) · [Independent replay](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/automation/gfx_independent_replay.py) |
+| [Init, context and presentation](../gfx/init) | [Native lifecycle hooks](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/integration/eu4_gfx_init.mm) · [Entry registry](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/integration/eu4_gfx_entries.def) · [Integration tests](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/tests/test_gfx_init.py) |
+| [Buffers](../gfx/buffers) | [Native buffer code](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/metal/eu4_gfx_buffers.mm) |
+| [Shaders and uniforms](../gfx/shaders) | [Shader lifecycle](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/metal/eu4_gfx_shader.mm) · [Translation](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/automation/gfx_shader_translate.py) |
+| [Textures, targets and resolves](../gfx/textures) | [Native texture code](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/metal/eu4_gfx_texture.mm) |
+| [Render state](../gfx/state) | [Faithful replay state](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/metal/eu4_gfx_frame_replay.mm) |
+| [Draw and submission](../gfx/draw) | [Metal encoder](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/metal/eu4_gfx_draw_encode.mm) · [Independent replay](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/automation/gfx_independent_replay.py) |
 
 ### Initial function entries
 
@@ -47,35 +46,36 @@ The six dossier families describe 92 functions at the static semantic level.
   the bounded fall-through audit found no consumption before overwrite or
   an intervening call. Indirect callers, untaken paths and the declared return
   type remain open. All 62 recovered direct calls pass slot 0–3.
-  [Static caller census](../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/caller-census.md)
+  [Static caller census](../functions/_GfxSetConstantBuffer/caller-census.md)
   The C++ reconstruction and the 414-case P-code differential cover slots 0–5.
   The separate recorded-original certificate reports 64/64 matches for
   `gfx-live-20261025T155406Z`, with scoped qualification. It observed slots
   0–2, lacked slots 3–5 and zero input, and measured 10 distinct behaviors
   against a floor of 12.
-  [Static ABI](../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/contract.md) ·
-  [C++ source](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/engine/gfx_set_constant_buffer.cpp) ·
-  [Native and ABI tests](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/tests/test_reconstruction_faithful.py) ·
-  [P-code differential](../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/differential/README.md) ·
+  [Static ABI](../functions/_GfxSetConstantBuffer/contract.md) ·
+  [C++ source](../../../renderer/engine/gfx_set_constant_buffer.cpp) ·
+  [Function tests](../../../tests/test_function.py) ·
+  [Trusted function host](../../../validation/function_host.cpp) ·
+  [P-code differential](../functions/_GfxSetConstantBuffer/differential/README.md) ·
   [Recorded-original certificate](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/results/20261025T155406Z-gfx-live-cert/tier1-certificate.json) ·
   [Coverage audit](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/results/20261025T155406Z-gfx-live-analysis/e1-coverage-audit.md)
 
   All 64 raw transcripts remain outstanding from operator archive
   `pr-d-gfx-live-20261025T155406Z`.
-  [Recovery status](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/evidence-retention.md#protected-collections-and-recovery-status) ·
+  [Recovery status](../../evidence.md#retained-original-collections) ·
   [Archive identity](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/results/20261025T155406Z-gfx-live-publication/publication-summary.md#operator-archive)
 
   The revision validator's `constant-buffer` case builds the selected Git
   implementation and compares its memory and return-register effects over
   414 frozen P-code inputs. This is emulated-original qualification.
-  [Validator interface](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/agent-tools.md#eu4_qualify)
+  [Validator interface](../../../validation/qualify.py)
 
 - **`_GfxForceWireframe` · RVA `0x15ed175`.** The static contract establishes
   the single store of `SIL` to `[RDI + 0x194]` and preservation of `RAX`.
   Caller liveness remains open. The implementation handoff is prospective,
   and qualification is static-only.
-  [Pinned static contract](../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/contract.md) ·
-  [Implementation handoff](../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/package.md)
+  [Pinned static contract](../functions/_GfxForceWireframe/contract.md) ·
+  [Implementation handoff](../functions/_GfxForceWireframe/package.md)
 
 ## Findings
 

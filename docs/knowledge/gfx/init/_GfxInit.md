@@ -15,7 +15,7 @@ From the [gfx-init-handoff](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8
 
 ## Fields
 
-The handoff names these objects on the normal path before that return: the SDL window, an OpenGL context, GLEW flags, blend, rasterizer, depth-stencil, and the 4×4 texture. Their offsets are in [architecture.md](../../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/architecture.md). That list also includes init-body readings the handoff does not establish. A matching displacement in another function is not an alias.
+The handoff names these objects on the normal path before that return: the SDL window, an OpenGL context, GLEW flags, blend, rasterizer, depth-stencil, and the 4×4 texture. Their offsets are in [architecture.md](../architecture.md). That list also includes init-body readings the handoff does not establish. A matching displacement in another function is not an alias.
 
 ## Dependencies
 

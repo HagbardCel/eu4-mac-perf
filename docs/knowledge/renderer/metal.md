@@ -127,7 +127,7 @@ transaction. Broader `_GfxDraw` engine behavior, general drawable equivalence,
 lossless D32 and stencil reconstruction, and other attachment contracts
 remain outside the qualified scope.
 
-[Function dossier](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/draw/_GfxDraw.md) ·
+[Function dossier](../gfx/draw/_GfxDraw.md) ·
 [Revision qualifier](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/automation/gfx_revision.py) ·
 [Native executor](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/gl/eu4_gfx_draw_control.c) ·
 [Authenticated original and receipts](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/evidence-retention.md#r3-authentic-opengl-selected-draw)

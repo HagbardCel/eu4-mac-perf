@@ -42,5 +42,5 @@ and the receipt schema. It may not reuse a faithful result as proof that an
 optimized variant is correct; the optimized variant needs its own exact
 comparison and its own protected control.
 
-See [Metal backend](../../../../eu4-mac-perf-redevelopment/docs/knowledge/renderer/metal.md), [status](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/status.md) and the
+See [Metal backend](metal.md), [status](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/status.md) and the
 [rendering strategy](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/eu4_recommended_strategy.md).

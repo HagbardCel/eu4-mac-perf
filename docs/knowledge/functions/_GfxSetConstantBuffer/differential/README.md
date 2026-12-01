@@ -5,7 +5,7 @@ record: [`reference.json`](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b
 `reverse_engineering/reconstruction_diff.py`; guards: `tests/test_reconstruction_differential.py`;
 runner and emulator script: RE0's, extended only with the pinned code-window check (see
 [The two qualification modes](#the-two-qualification-modes))
-([`pilot.md`](../../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/pilot/pilot.md), `reverse_engineering/reconstruction_pilot.py`,
+([`pilot.md`](../pilot/pilot.md), `reverse_engineering/reconstruction_pilot.py`,
 `reverse_engineering/ghidra/EmulateGfxSetConstantBuffer.java`).
 
 **Scope:** offline only. Nothing here launches EU IV, opens a game process or attaches to a binary.
@@ -19,7 +19,7 @@ Two descriptions of the same 21 original instructions (entry RVA `0x15ec36a`, pi
 | Side | What it is | How it is driven |
 | --- | --- | --- |
 | **Original** | RE0's P-code emulator executing the pinned binary's own decoded instructions under constructed state | `scenarios.json` row → `reference.json` row |
-| **Reconstruction** | RE1's C++20 reimplementation ([`../reconstruction/`](../../../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/reconstruction/README.md)) | `harness scenario <slot> <selector> <dword\|absent>`, pre-state on stdin |
+| **Reconstruction** | RE1's C++20 reimplementation ([`../reconstruction/`](../reconstruction/README.md)) | `harness scenario <slot> <selector> <dword\|absent>`, pre-state on stdin |
 
 The reference record is the emulator's own observation of the original on these inputs, two
 independent runs byte-identical (canonical SHA-256 `e46855dc…`). The reconstruction is compiled

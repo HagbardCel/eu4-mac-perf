@@ -27,13 +27,13 @@ No direct GL call is not proof of GL independence.
 
 ## Map
 
-- [inventory.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/inventory.md) counts the three statuses.
-- [architecture.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/architecture.md) is the synthesis, including what `_GfxInit` must leave behind.
-- [types.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/types.md) is partial layouts only.
-- [dependencies.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/dependencies.md) is the callee list outside the 92.
-- [unknowns.md](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/unknowns.md) splits blockers from the rest.
+- [inventory.md](inventory.md) counts the three statuses.
+- [architecture.md](architecture.md) is the synthesis, including what `_GfxInit` must leave behind.
+- [types.md](types.md) is partial layouts only.
+- [dependencies.md](dependencies.md) is the callee list outside the 92.
+- [unknowns.md](unknowns.md) splits blockers from the rest.
 
-The existing [_GfxSetConstantBuffer](../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxSetConstantBuffer/contract.md) contract and [_GfxForceWireframe](../../../../eu4-mac-perf-redevelopment/docs/knowledge/functions/_GfxForceWireframe/contract.md) contract stay the reviewed ABI for those two functions.
+The existing [_GfxSetConstantBuffer](../functions/_GfxSetConstantBuffer/contract.md) contract and [_GfxForceWireframe](../functions/_GfxForceWireframe/contract.md) contract stay the reviewed ABI for those two functions.
 
 ## Acceptance
 
@@ -43,9 +43,9 @@ The mechanical test checks identity against the frozen TSV, one dossier per RVA,
 
 | Directory | Functions |
 | --- | --- |
-| [init](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/init) | 27 |
-| [buffers](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/buffers) | 14 |
-| [shaders](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/shaders) | 12 |
-| [textures](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/textures) | 19 |
-| [state](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/state) | 15 |
-| [draw](../../../../eu4-mac-perf-redevelopment/docs/knowledge/gfx/draw) | 5 |
+| [init](init) | 27 |
+| [buffers](buffers) | 14 |
+| [shaders](shaders) | 12 |
+| [textures](textures) | 19 |
+| [state](state) | 15 |
+| [draw](draw) | 5 |
