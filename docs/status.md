@@ -316,7 +316,11 @@ Refused with a precise unsupported result, never approximated:
   this environment because it has no configured model-provider credential.
   Process-group cancellation and deadline admission are covered by real
   subprocess tests, and the full independent qualification above ran through
-  the integration's trusted closure.
+  the integration's trusted closure. The dedicated profile was booted against a
+  clean candidate and validator, and a five-minute window wrote its stop marker
+  at the fixed deadline with admission closed. Static research reports
+  `status: unavailable` when the host has no Java runtime; that is a capability
+  result, not a tool crash.
 - The integration is offline only. It exposes no live capture, launch,
   profiling, delegation or automatic promotion. `workspace-write` confines
   writes, not reads, so it is practical containment for cooperative scientific

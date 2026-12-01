@@ -180,11 +180,12 @@ function repository(t) {
   return { repo, workspace, gitDir: git(workspace, 'rev-parse', '--absolute-git-dir') }
 }
 
-function sessionHarness(t, { deadline = Date.now() / 1000 + 30 } = {}) {
+function sessionHarness(t, { seconds = 30 } = {}) {
   if (!process.env.EU4_EVIDENCE_ROOT) {
     process.env.EU4_EVIDENCE_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-evidence-'))
   }
   const { workspace, gitDir } = repository(t)
+  const deadline = Date.now() / 1000 + seconds
   const handlers = new Map()
   const guards = []
   const disposers = []
@@ -297,7 +298,7 @@ test('admission, writer settlement and checkpointing sequence one changed round'
 })
 
 test('the fixed deadline cancels the owner and closes admission', async t => {
-  const harness = sessionHarness(t, { deadline: Date.now() / 1000 + 0.08 })
+  const harness = sessionHarness(t, { seconds: 0.08 })
   const agent = agentFor(harness.workspace)
   let cancelled = 0
   agent.cancel = () => { cancelled += 1 }
