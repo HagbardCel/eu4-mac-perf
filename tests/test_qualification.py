@@ -314,6 +314,29 @@ except PermissionError: print('child-denied')
             qualify.materialise(candidate, commit, support.scratch(self))
         self.assertIn("trusted interface", str(refused.exception))
 
+    def test_json_summary_preserves_the_existing_verdict(self):
+        def document(verdict: str, focused: bool) -> dict:
+            status = "exact" if verdict in ("pass", "focused-exact") else "different"
+            entry = {"id": "synthetic-gl", "status": status}
+            if status != "exact":
+                entry["problems"] = ["3 of 16 pixels differ"]
+            return {"candidate_commit": "c" * 40, "validator_commit": "v" * 40,
+                    "independent": True, "focused": focused, "verdict": verdict,
+                    "cases": [entry]}
+
+        for verdict, focused in (("pass", False), ("fail", False),
+                                 ("focused-exact", True), ("focused-fail", True)):
+            with self.subTest(verdict=verdict):
+                source = document(verdict, focused)
+                summary = qualify.summary(source)
+                self.assertEqual(summary["verdict"], verdict)
+                self.assertEqual(summary["focused"], focused)
+                self.assertEqual(summary["candidate_commit"], "c" * 40)
+                self.assertEqual(summary["cases"][0],
+                                 {key: source["cases"][0][key]
+                                  for key in ("id", "status", "problems")
+                                  if key in source["cases"][0]})
+
     def test_output_policy(self):
         evidence = support.scratch(self, prefix="evidence-root-")
         for name in ("workloads", "import", "original"):
