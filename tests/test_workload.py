@@ -88,6 +88,11 @@ class WorkloadContractTests(unittest.TestCase):
             "invalid image layout": (
                 lambda d: d["target"]["initial_color"].__setitem__("layout", "RGB565"),
                 "invalid_input", "layout"),
+            "inconsistent uniform payload size": (
+                lambda d: d["uniforms"].append(
+                    {"name": "COLOR", "type": "float", "components": 4,
+                     "elements": 2, "buffer": "vertex-buffer"}),
+                "invalid_input", "payload size"),
             "unknown uniform type": (
                 lambda d: d["uniforms"].append(
                     {"name": "COLOR", "type": "vec4", "components": 4,
