@@ -197,6 +197,7 @@ class ResearchTests(unittest.TestCase):
                 ["resolve", "f", "--out", str(self.root / "retained")]), 0)
         stored = json.loads((self.root / "retained/query.json").read_text())
         self.assertEqual(stored["query"], {"kind": "name", "value": "f"})
+        self.assertEqual(stored["result"], {"matches": []})
         evidence_root = self.root / "evidence"
         (evidence_root / "original").mkdir(parents=True)
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(evidence_root)}), \
