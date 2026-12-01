@@ -30,8 +30,10 @@ import subprocess
 from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
                             sha256_file, workload_resource)
 
-# Metal's vertex attribute and user-varying index domain is 0..30.
+# Metal's vertex attribute, buffer and varying index domain is 0..30; its
+# direct sampler argument table is 0..15.
 MAX_LOCATION = 30
+MAX_SAMPLER_UNIT = 15
 TIMEOUT_SECONDS = 60.0
 _TYPES = ("float", "vec2", "vec3", "vec4")
 _TYPE_COMPONENTS = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4}
@@ -50,6 +52,8 @@ _UNSUPPORTED_SAMPLING = re.compile(
     r"texture3D\w*|texelFetch\w*)\b")
 _FRAGMENT_COLOR = re.compile(r"\bgl_FragColor\b")
 _TEXTURE2D = re.compile(r"\btexture2D\s*\(")
+_DERIVATIVE = re.compile(r"\b(?:dFdx|dFdy|fwidth)(?:Fine|Coarse)?\s*\(")
+_COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 _BUILTIN = re.compile(r"\bgl_[A-Za-z_]\w*")
 _ALLOWED_BUILTINS = {"gl_Position", "gl_FragColor"}
 
@@ -67,32 +71,19 @@ def _decode(source: bytes, stage: str) -> str:
 
 
 def _without_comments(source: str) -> str:
-    """Remove comments while keeping token separation and line count.
+    """Replace comments with whitespace while retaining line count.
 
-    A block comment becomes whitespace, never nothing: `a+/**/+b` must stay two
-    `+` tokens. A line comment ends at its newline, which is retained.
+    A block comment becomes a space, never nothing: `a+/**/+b` must stay two
+    `+` tokens. Line comments are removed and their newline is retained.
     """
-    result = []
-    index = 0
-    while index < len(source):
-        if source.startswith("//", index):
-            newline = source.find("\n", index)
-            if newline < 0:
-                break
-            result.append("\n")
-            index = newline + 1
-        elif source.startswith("/*", index):
-            end = source.find("*/", index + 2)
-            if end < 0:
-                raise TranslationError(
-                    "the shader contains an unterminated comment")
-            result.append("\n" * source.count("\n", index, end))
-            result.append(" ")
-            index = end + 2
-        else:
-            result.append(source[index])
-            index += 1
-    return "".join(result)
+    if source.count("/*") != source.count("*/"):
+        raise TranslationError("the shader contains an unterminated comment")
+    def replacement(match):
+        text = match.group()
+        if text.startswith("/*"):
+            return " " + "\n" * text.count("\n")
+        return ""
+    return _COMMENTS.sub(replacement, source)
 
 
 def _scan(code: str, stage: str) -> tuple[list[tuple[str, str]],
@@ -112,6 +103,11 @@ def _scan(code: str, stage: str) -> tuple[list[tuple[str, str]],
         raise TranslationError(
             f"the {stage} stage uses a sampling operation outside the "
             "supported subset")
+    derivative = _DERIVATIVE.search(code)
+    if derivative:
+        raise TranslationError(
+            f"the {stage} stage uses {derivative.group(0).split('(')[0]}, whose "
+            "orientation semantics are not established")
     builtins = set(_BUILTIN.findall(code)) - _ALLOWED_BUILTINS
     if builtins:
         raise TranslationError(
@@ -166,8 +162,8 @@ def _scan(code: str, stage: str) -> tuple[list[tuple[str, str]],
     return attributes, varyings, samplers, records
 
 
-def _link_names(declared: list[str], observed: dict[str, int],
-                what: str) -> dict[str, int]:
+def _link_names(declared: list[str], observed: dict[str, int], what: str,
+                limit: int = MAX_LOCATION) -> dict[str, int]:
     """Require exactly the observed name-to-index mapping."""
     missing = sorted(set(declared) - set(observed))
     extra = sorted(set(observed) - set(declared))
@@ -178,9 +174,9 @@ def _link_names(declared: list[str], observed: dict[str, int],
             + (f"; unexpected {extra}" if extra else ""))
     for name, index in observed.items():
         if (not isinstance(index, int) or isinstance(index, bool) or
-                not 0 <= index <= MAX_LOCATION):
+                not 0 <= index <= limit):
             raise TranslationError(
-                f"{what[:-1]} {name} has an index outside 0..{MAX_LOCATION}")
+                f"{what[:-1]} {name} has an index outside 0..{limit}")
     if len(set(observed.values())) != len(observed):
         raise TranslationError(f"two {what} share one index")
     return dict(observed)
@@ -289,7 +285,7 @@ def _samplers(declared: list[str], units: dict[str, int]) -> dict[str, int]:
     if len(declared) > 1:
         raise TranslationError(
             "more than one sampled texture is outside the translated subset")
-    return _link_names(declared, units, "sampler bindings")
+    return _link_names(declared, units, "sampler bindings", MAX_SAMPLER_UNIT)
 
 
 def translate_program(vertex: bytes, fragment: bytes,
@@ -326,10 +322,13 @@ def translate_program(vertex: bytes, fragment: bytes,
     }
     original_paths["vertex"].write_bytes(vertex)
     original_paths["fragment"].write_bytes(fragment)
+    original_commands = []
     for stage, path in original_paths.items():
-        _run([tools["glslangValidator"]["path"], "-S",
-              "vert" if stage == "vertex" else "frag", str(path)],
-             f"glslangValidator (original {stage})")
+        arguments = [tools["glslangValidator"]["path"], "-S",
+                     "vert" if stage == "vertex" else "frag", str(path)]
+        _run(arguments, f"glslangValidator (original {stage})")
+        original_commands.append(
+            {"stage": stage, "tool": "glslangValidator", "arguments": arguments})
 
     effective = {
         "vertex": _rewrite(vertex_code, "vertex", vertex_records, attributes,
@@ -339,8 +338,9 @@ def translate_program(vertex: bytes, fragment: bytes,
     }
     report = {
         "format_version": 1,
-        "attributes": dict(sorted(attributes.items())),
-        "attribute_components": dict(sorted(components.items())),
+        "attributes": {
+            name: {"location": location, "components": components[name]}
+            for name, location in sorted(attributes.items())},
         "varyings": dict(sorted(varyings.items())),
         "samplers": [{"name": name, "unit": unit, "index": unit}
                      for name, unit in sorted(samplers.items())],
@@ -348,7 +348,7 @@ def translate_program(vertex: bytes, fragment: bytes,
         "fragment_output": {"name": fragment_output, "location": 0},
         "stages": {},
         "tools": tools,
-        "commands": [],
+        "commands": original_commands,
     }
     for stage, entry_point in (("vertex", "vertex_main"),
                                ("fragment", "fragment_main")):

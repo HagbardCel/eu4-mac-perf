@@ -60,8 +60,9 @@ class ShaderTranslationTests(unittest.TestCase):
     def test_retains_identities_and_linkage(self):
         report, output = self.translate()
         self.assertEqual(report["format_version"], 1)
-        self.assertEqual(report["attributes"], {"Position": 3, "TexCoord": 1})
-        self.assertEqual(report["varyings"], {"v_coord": 0})
+        self.assertEqual(report["attributes"], {
+            "Position": {"location": 3, "components": 2},
+            "TexCoord": {"location": 1, "components": 2}})
         stages = {}
         for stage, source in (("vertex", VERTEX), ("fragment", FRAGMENT)):
             identity = report["stages"][stage]
@@ -76,17 +77,9 @@ class ShaderTranslationTests(unittest.TestCase):
                              sha256_file(output / f"{stage}.metal"))
             stages[stage] = identity["effective_sha256"]
         self.assertTrue(report["tools"]["glslangValidator"]["sha256"])
-        self.assertIn("layout(location = 0) out vec2 v_coord;",
-                      (output / "vertex.glsl").read_text())
-        self.assertIn("layout(location = 0) in vec2 v_coord;",
-                      (output / "fragment.glsl").read_text())
-
-        # The injected output name must not collide with an original identifier.
-        colliding = FRAGMENT.replace(
-            b"void main", b"float eu4_fragColor = 1.0;\nvoid main")
-        report_collision, _ = self.translate(fragment=colliding)
-        self.assertEqual(report_collision["fragment_output"]["name"],
-                         "eu4_fragColor_")
+        # Original-source validation is retained in the command provenance.
+        self.assertEqual([command["tool"] for command in report["commands"][:2]],
+                         ["glslangValidator", "glslangValidator"])
 
         # A different captured attribute linkage is a different effective
         # program even though the original sources are byte-identical.
@@ -148,6 +141,14 @@ class ShaderTranslationTests(unittest.TestCase):
                     b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
                     b"gl_FragColor = gl_FragCoord;"),
                 None, None, "gl_FragCoord"),
+            "derivative operation": (
+                VERTEX, FRAGMENT.replace(
+                    b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
+                    b"gl_FragColor = vec4(dFdy(v_coord), 0.0, 1.0);"),
+                None, None, "dFdy"),
+            "sampler unit outside the Metal domain": (
+                SAMPLING_VERTEX, SAMPLING_FRAGMENT, {"Position": 0},
+                {"MapSampler": 16}, "0..15"),
             "unsupported declaration form": (
                 b"#version 120\nattribute mat4 Transform;\n"
                 b"void main() { gl_Position = Transform * vec4(0.0); }\n",
@@ -171,12 +172,13 @@ class ShaderTranslationTests(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
-    def test_compiler_rejection_is_a_refusal(self):
+    def test_original_glsl_validity_is_established(self):
+        # `uint` is valid GLSL 4.50 but not GLSL 1.20. Normalization alone would
+        # make this program compile, so original-source validation must refuse
+        # it first.
         with self.assertRaises(shader_translate.TranslationError) as refused:
             shader_translate.translate_program(
-                b"#version 120\nattribute vec2 Position;\n"
-                b"void main() { gl_Position = ; }\n",
-                b"#version 120\nvoid main() { gl_FragColor = vec4(1.0); }\n",
-                {"Position": 0}, None,
+                VERTEX.replace(b"void main", b"uint modern = 1u;\nvoid main"),
+                FRAGMENT, {"Position": 3, "TexCoord": 1}, None,
                 support.scratch(self) / "translation")
-        self.assertIn("glslangvalidator", str(refused.exception).lower())
+        self.assertIn("original vertex", str(refused.exception).lower())

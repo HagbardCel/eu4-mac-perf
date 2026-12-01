@@ -132,46 +132,43 @@ directly comparable.
 ## Metal program preparation and bounded shader translation
 
 Measured on top of the approved B.1 revision `2a1b5b7d` (7 248 maintained
-lines), after the review remediation:
+lines), after the second remediation pass:
 
 | Responsibility | Net |
 | --- | ---: |
-| Metal program interface and backend (`renderer/metal/backend.h`, `renderer/metal/backend.mm`, scientific) | +490 |
-| Faithful OpenGL attribute-linkage admission (`renderer/gl/backend.c`, scientific) | +12 |
-| Bounded translation (`tools/shader_translate.py`, enabling) | +443 |
-| Shared input boundary and derived-program transport (`renderer/workload.mm`, `renderer/workload_io.h`, `renderer/adapter*.{h,mm}`, `validation/host.mm`, `tools/replay.py`, `tools/evidence.py`, `validation/qualify.py`, enabling) | +337 |
-| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/support.py`) | +580 |
-| **Total measured** | **+1 862** |
+| Metal program interface, backend and executable admission (scientific) | +566 |
+| Faithful OpenGL active-attribute admission (scientific) | +31 |
+| Bounded translation (enabling) | +443 |
+| Shared input boundary and derived-program transport (enabling) | +329 |
+| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/support.py`) | +572 |
+| **Total measured** | **+1 941** |
 
-The corresponding diff adds 2 433 lines and removes 572. Measured maintained
-source is 9 110 lines (from 7 248): +1 862, 25.7 %. The split is 780 enabling,
-502 scientific production and 580 test lines.
+Measured maintained source is 9 189 lines (from 7 248): +1 941, 26.8 %. The
+split is 772 enabling, 597 scientific production and 572 test lines.
 
-The review proposed a +1 250 preferred increase and a +1 400 review ceiling.
-This revision exceeds the ceiling by 462 lines, and the B.1 base's approved
-7 250-line phase ceiling by 1 860. Operator approval is therefore required; the
-excess is reported, not silently accepted.
+The review proposed a +1 450 preferred increase and a +1 600 ceiling. This
+revision exceeds the ceiling by 341 lines and the B.1 7 250-line phase ceiling
+by 1 939, so operator approval is required. The excess is reported, not
+silently accepted.
 
-The review's consolidation targets were applied: the separate program header is
-gone (typed description in `renderer/metal/backend.h`), resource ownership is
-ARC-managed with fixed arrays, multi-sampler machinery is removed, the Metal
-preparation and adapter interfaces are single functions, shared JSON/name/hash/
-path primitives moved to `renderer/workload_io.h`, duplicate admission checks
-were removed, the Sprite layout restriction was removed, and the test suite was
-consolidated from 544 to 580 added lines while adding the required identity,
-reflection and culling controls. Those changes displaced roughly 250 lines.
-Implementing the review's required integrity and executable-interface checks,
-original-GLSL validation and the asymmetric texture control added roughly 300,
-leaving the net increase 56 lines above the rejected revision.
+This pass applied the review's concrete consolidation targets: the program
+representation now carries one attribute record per location instead of a mask
+plus parallel arrays; the artifact uses that one record set instead of two
+dictionaries; single-resource lookups were removed; the file-admission and name
+policies have one implementation in `renderer/workload_io.h`; derivative and
+sampler-domain admission were added; the reflection logic distinguishes
+explicit arguments from implicit vertex fetch; and the test suite was
+consolidated (the geometry control now uses two genuinely discriminating
+attribute streams and an exact texture image). Those reductions were offset by
+the required executable-interface type/extent checks, original-source command
+provenance and the additional admission controls.
 
-Remaining deviations from the plan's +890 / +1 100 estimate:
-
-| Area | Cause |
-| --- | --- |
-| Metal interface and backend | One typed description with original identities, named attribute linkage and widths, program-selected constant/texture bindings, captured-buffer grouping, pipeline reflection, RGBA/lower-left seed conversion and ARC ownership. |
-| Translator | Original GLSL 1.20 validation, comment-safe normalization, collision-free output naming, builtin refusal, sampler-unit linkage, clip-space conversion and full provenance in one module. |
-| Transport and shared input | The adapter admits and verifies the artifact (format, identities, digests, linkage) and keeps strong NSData owners; `renderer/workload_io.h` is the extracted one implementation of JSON number, name and path policies now shared by both readers. |
-| Tests | Nine rendering differential controls, the artifact-admission controls and the translator refusal table, all running real compilers and both GPU backends. |
+The review's test-code target was approximately +300–350 incremental lines;
+the actual test growth is +572. Further reduction would mean deleting distinct
+required controls (cross-program identity, explicit-argument reflection,
+texture-type reflection, sampler-domain and derivative admission, interleaved
+layout equivalence, exact seed and texture images). The implementation keeps
+them and reports the resulting overrun instead.
 
 No scientific or regression coverage was removed to meet the target. The four
 mandatory qualification cases were not rerun: this revision changes candidate

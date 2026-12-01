@@ -17,6 +17,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "workload.h"
@@ -91,15 +92,21 @@ static inline NSString *eu4_io_string(NSDictionary *object, NSString *key) {
     return [value isKindOfClass:NSString.class] ? (NSString *)value : nil;
 }
 
-static inline bool eu4_io_name(NSDictionary *object, NSString *key, char *out,
-                               size_t size) {
-    NSString *value = eu4_io_string(object, key);
-    if (value == nil) return false;
+/* Copy one bounded, NUL-free UTF-8 name from an Objective-C value. */
+static inline bool eu4_io_copy_name(id value, char *out, size_t size) {
+    if (![value isKindOfClass:NSString.class]) return false;
     NSUInteger length = [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
-    const char *text = value.UTF8String;
-    if (text == NULL || length >= size || strlen(text) != length) return false;
+    const char *text = ((NSString *)value).UTF8String;
+    if (text == NULL || length == 0 || length >= size || strlen(text) != length) {
+        return false;
+    }
     memcpy(out, text, length + 1);
     return true;
+}
+
+static inline bool eu4_io_name(NSDictionary *object, NSString *key, char *out,
+                               size_t size) {
+    return eu4_io_copy_name(object[key], out, size);
 }
 
 static inline void eu4_io_sha256(const uint8_t *data, size_t size, char *out,
@@ -120,18 +127,14 @@ static inline void eu4_io_sha256(const uint8_t *data, size_t size, char *out,
 
 /* Resolve a relative reference inside `directory`. Rejects absolute paths,
  * traversal, symlinks and anything that resolves outside the directory. */
-static inline bool eu4_io_relative(NSString *relative) {
-    if (relative.length == 0 || [relative isAbsolutePath]) return false;
-    for (NSString *component in relative.pathComponents) {
-        if ([component isEqualToString:@".."]) return false;
-    }
-    return true;
-}
-
 static inline NSString *eu4_io_confined(NSString *directory,
                                         NSString *relative) {
-    if (directory.length == 0 || eu4_io_relative(relative) == false) {
+    if (directory.length == 0 || relative.length == 0 ||
+        [relative isAbsolutePath]) {
         return nil;
+    }
+    for (NSString *component in relative.pathComponents) {
+        if ([component isEqualToString:@".."]) return nil;
     }
     NSString *path = [directory stringByAppendingPathComponent:relative];
     NSDictionary *attributes =
@@ -147,6 +150,49 @@ static inline NSString *eu4_io_confined(NSString *directory,
         return nil;
     }
     return path;
+}
+
+/* One file-admission policy for every referenced native input: confined path,
+ * regular non-symlink file, declared extent, declared SHA-256, and a 32-bit
+ * hashing domain. Returns the retained file bytes through `out`. */
+static inline Eu4Status eu4_io_read_file(NSString *directory, NSString *relative,
+                                         NSUInteger expected_size,
+                                         NSString *digest, NSData **out,
+                                         char *reason, size_t reason_size) {
+    if (out != NULL) *out = nil;
+    NSString *path = eu4_io_confined(directory, relative);
+    if (path == nil) {
+        snprintf(reason, reason_size,
+                 "a referenced file is unconfined or resolves outside its directory");
+        return EU4_INVALID_INPUT;
+    }
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (data == nil) {
+        snprintf(reason, reason_size, "a referenced file is unreadable");
+        return EU4_INVALID_INPUT;
+    }
+    if (expected_size != NSNotFound && data.length != expected_size) {
+        snprintf(reason, reason_size, "a referenced file is %lu bytes, declared %lu",
+                 (unsigned long)data.length, (unsigned long)expected_size);
+        return EU4_INVALID_INPUT;
+    }
+    if (data.length > UINT32_MAX) {
+        snprintf(reason, reason_size, "a referenced file exceeds the hashing domain");
+        return EU4_INVALID_INPUT;
+    }
+    if (digest != nil) {
+        char calculated[EU4_HASH_CAP];
+        eu4_io_sha256((const uint8_t *)data.bytes, data.length, calculated,
+                      sizeof(calculated));
+        if ([digest caseInsensitiveCompare:
+                [NSString stringWithUTF8String:calculated]] != NSOrderedSame) {
+            snprintf(reason, reason_size,
+                     "a referenced file does not match its declared sha256");
+            return EU4_INVALID_INPUT;
+        }
+    }
+    if (out != NULL) *out = data;
+    return EU4_OK;
 }
 
 #endif

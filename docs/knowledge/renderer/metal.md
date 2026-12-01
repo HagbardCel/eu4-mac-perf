@@ -17,16 +17,21 @@ Established semantics:
   derived artifact records the same original identities, and the adapter
   refuses it unless they equal the validated workload's identities; it also
   verifies the generated MSL digest before execution.
-- **Bindings.** The typed description carries the named attribute locations and
-  widths, an optional constant binding and consumed prefix, and an optional
-  single sampled texture. Captured textures resolve by sampler name and
-  captured texture unit; units are never inferred from declaration order, so
-  non-contiguous units are preserved. Workload and program linkage are compared
-  by name, location and width, not by a location set alone.
-- **Executable interface.** After pipeline construction, Metal reflection
-  verifies every active vertex buffer, fragment buffer, texture and sampler
-  binding against the prepared resources; a compiled function that reads an
-  unprepared binding is refused.
+- **Bindings.** The typed description carries one record per required
+  attribute (name, captured location and width), a Sprite-only constant binding
+  and consumed prefix, and at most one sampled texture at a captured unit in
+  the Metal sampler domain 0–15. Captured textures resolve by sampler name and
+  captured texture unit; units are never inferred from declaration order.
+  Workload and program linkage are compared by name, location and width.
+- **Executable interface.** The compiled vertex function's active attributes
+  must be declared float inputs of the admitted width. After pipeline
+  construction, Metal reflection distinguishes implicit vertex-fetch bindings
+  from explicit shader arguments: translated programs accept only implicit
+  vertex fetch; the Sprite path accepts its known constant argument and checks
+  the reflected required extent against the prepared block. Fragment textures
+  must be one read-only, non-depth, non-array `texture2d<float>` at the admitted
+  index, with a matching read-only sampler. Unsupported explicit arguments,
+  resource types or unprepared bindings are refused.
 - **Vertex data.** Enabled attributes are grouped by captured buffer identity and
   effective stride; each distinct captured buffer is uploaded once and assigned
   a Metal vertex-buffer index that avoids the program's constant binding.
@@ -53,9 +58,10 @@ OpenGL execution with the Metal execution of the same workload: the generic
 sparse attribute locations, two varyings declared in different orders, split
 and interleaved vertex layouts, an OpenGL-visible `z = -0.5` vertex, all four
 seed layout/origin combinations with a partially painted target, a four-texel
-texture sampled through captured unit 3, cross-supplied artifacts, tampered
-digests, linkage mismatches, an unprepared reflected binding, and the
-Sprite-only culling exception. The authenticated Sprite result remains at its
+texture sampled through captured unit 3 with an exact expected image,
+cross-supplied artifacts, tampered digests, linkage mismatches, explicit
+buffers at prepared and unprepared indices, an unsupported texture element type,
+the sampler-domain limit, and the Sprite-only culling exception. The authenticated Sprite result remains at its
 recorded qualified revision; see [docs/status.md](../../status.md).
 
 Limitations: no depth/stencil, culling, sRGB, polygon offset, alpha test, logic

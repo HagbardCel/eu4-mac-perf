@@ -436,16 +436,35 @@ static Eu4Status prepare_program(const Eu4Workload *workload,
         glGetProgramInfoLog(resources->program, sizeof(log), &used, log);
         return fail(reason, reason_size, "program link failed: %.*s", (int)used, log);
     }
-    /* The captured location must be the linked location: binding an array at a
-       different index would render some other attribute's data. */
-    for (size_t i = 0; i < workload->attribute_count; i++) {
-        const Eu4Attribute *item = &workload->attributes[i];
-        if (item->enabled == false) continue;
-        GLint linked_at = glGetAttribLocation(resources->program, item->name);
-        if (linked_at != (GLint)item->location) {
+    /* Every active shader input must be a captured enabled attribute at its
+       captured location. Enabled but inactive arrays are valid GL state and
+       are left alone. */
+    GLint active = 0;
+    glGetProgramiv(resources->program, GL_ACTIVE_ATTRIBUTES, &active);
+    for (GLint i = 0; i < active; i++) {
+        char name[EU4_NAME_CAP] = {0};
+        GLsizei length = 0;
+        GLint size = 0;
+        GLenum type = 0;
+        glGetActiveAttrib(resources->program, (GLuint)i, sizeof(name), &length,
+                          &size, &type, name);
+        const Eu4Attribute *captured = NULL;
+        for (size_t j = 0; j < workload->attribute_count; j++) {
+            const Eu4Attribute *item = &workload->attributes[j];
+            if (item->enabled && strcmp(item->name, name) == 0) {
+                captured = item;
+                break;
+            }
+        }
+        if (captured == NULL) {
+            return unsupported(reason, reason_size,
+                               "attribute %s is active but was not captured", name);
+        }
+        GLint linked_at = glGetAttribLocation(resources->program, name);
+        if (linked_at != (GLint)captured->location) {
             return fail(reason, reason_size,
-                        "attribute %s linked at %d, captured at %u", item->name,
-                        (int)linked_at, item->location);
+                        "attribute %s linked at %d, captured at %u", name,
+                        (int)linked_at, captured->location);
         }
     }
     return EU4_OK;

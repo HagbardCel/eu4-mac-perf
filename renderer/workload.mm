@@ -80,7 +80,7 @@ typedef struct {
     size_t buffer_capacity;
 } Eu4Loader;
 
-/* Load one declared resource, verifying confinement, size and digest. */
+/* Load one declared resource through the shared file-admission policy. */
 static Eu4Status load_resource(Eu4Loader *loader, NSDictionary *record,
                                char *reason, size_t size) {
     NSString *identity = eu4_io_string(record, @"id");
@@ -93,39 +93,15 @@ static Eu4Status load_resource(Eu4Loader *loader, NSDictionary *record,
     if (eu4_io_field(record, @"bytes", &bytes) == false) {
         return fail(reason, size, @"resource %@ has no byte count", identity);
     }
-    if (eu4_io_relative(blob) == false) {
-        return fail(reason, size, @"resource %@ has an unconfined blob path", identity);
-    }
     if (loader->by_id[identity] != nil) {
         return fail(reason, size, @"duplicate resource identity %@", identity);
     }
-    NSString *path = [loader->directory stringByAppendingPathComponent:blob];
-    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
-    if (attributes == nil) {
-        return fail(reason, size, @"resource %@ is unreadable: %@", identity, blob);
-    }
-    if ([attributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
-        return fail(reason, size, @"resource %@ is a symlink", identity);
-    }
-    NSString *resolved_directory = loader->directory.stringByResolvingSymlinksInPath;
-    NSString *resolved_path = path.stringByResolvingSymlinksInPath;
-    if ([resolved_path isEqualToString:resolved_directory] ||
-        [resolved_path hasPrefix:[resolved_directory stringByAppendingString:@"/"]] == NO) {
-        return fail(reason, size, @"resource %@ resolves outside the input directory",
-                    identity);
-    }
-    NSData *data = [NSData dataWithContentsOfFile:path];
-    if (data == nil) {
-        return fail(reason, size, @"resource %@ is unreadable: %@", identity, blob);
-    }
-    if (data.length != bytes) {
-        return fail(reason, size, @"resource %@ is %lu bytes, declared %u",
-                    identity, (unsigned long)data.length, bytes);
-    }
-    char calculated[EU4_HASH_CAP];
-    eu4_io_sha256((const uint8_t *)data.bytes, data.length, calculated, sizeof(calculated));
-    if ([digest caseInsensitiveCompare:[NSString stringWithUTF8String:calculated]] != NSOrderedSame) {
-        return fail(reason, size, @"resource %@ does not match its declared sha256", identity);
+    NSData *data = nil;
+    char detail[256] = {0};
+    Eu4Status status = eu4_io_read_file(loader->directory, blob, bytes, digest,
+                                        &data, detail, sizeof(detail));
+    if (status != EU4_OK) {
+        return fail(reason, size, @"resource %@ %s", identity, detail);
     }
     loader->by_id[identity] = data;
     return EU4_OK;

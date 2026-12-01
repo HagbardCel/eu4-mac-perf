@@ -28,9 +28,20 @@ extern "C" {
 
 #include "workload.h"
 
-/* Metal's vertex attribute and resource index domain is 0..30. */
-#define EU4_METAL_MAX_LOCATION 30u
+/* Metal's vertex-attribute and buffer index domain is 0..30; its direct
+ * sampler argument table is 0..15. */
+#define EU4_METAL_MAX_BUFFER_INDEX 30u
+#define EU4_METAL_MAX_SAMPLER_INDEX 15u
 #define EU4_METAL_NO_BINDING UINT32_MAX
+
+/* One required vertex input at its captured location. `components == 0` means
+ * the location is absent. The manually reconstructed Sprite program uses
+ * location-only linkage (empty name); a supplied program must name every
+ * required attribute so its linkage is verifiable against the workload. */
+typedef struct {
+    char name[EU4_NAME_CAP];
+    uint8_t components;
+} Eu4MetalAttribute;
 
 typedef struct {
     /* Metal Shading Language bytes for each stage. */
@@ -41,18 +52,13 @@ typedef struct {
     /* SHA-256 of the original GLSL sources this implementation belongs to. */
     char vertex_identity[EU4_HASH_CAP];
     char fragment_identity[EU4_HASH_CAP];
-    /* Required vertex interface: one bit and one component count per captured
-     * attribute location. An empty name means location-only linkage (the
-     * manually reconstructed Sprite program); a nonempty name must equal the
-     * captured attribute name at that location. */
-    uint32_t attribute_mask;
-    char attribute_names[EU4_METAL_MAX_LOCATION + 1][EU4_NAME_CAP];
-    uint8_t attribute_components[EU4_METAL_MAX_LOCATION + 1];
-    /* One optional captured constant block and one optional sampled texture.
-     * `constants_binding` is EU4_METAL_NO_BINDING when unused. Sampling state
-     * is captured on the workload's texture binding record. */
+    Eu4MetalAttribute attributes[EU4_METAL_MAX_BUFFER_INDEX + 1];
+    /* The reconstructed Sprite program's captured constant block. A supplied
+     * translated program consumes no constant block; `constants_binding` is
+     * EU4_METAL_NO_BINDING for it. */
     uint32_t constants_binding;
     uint32_t constants_consumed;
+    /* At most one sampled texture at a captured unit and matching Metal index. */
     bool has_sampler;
     char sampler_name[EU4_NAME_CAP];
     uint32_t sampler_unit;
@@ -62,9 +68,13 @@ typedef struct {
 typedef struct Eu4MetalResources Eu4MetalResources;
 
 /* Prepare resources from an already validated workload. A NULL `program`
- * selects the manually reconstructed implementation. Backend admission runs
- * before any Metal object is allocated and refuses valid operations this
- * implementation cannot execute faithfully. */
+ * selects the manually reconstructed implementation.
+ *
+ * Structural program admission runs before any Metal object is allocated.
+ * Compilation, resource creation and executable-interface admission necessarily
+ * follow, and can still refuse the operation before any draw is encoded. The
+ * caller must keep `workload` and the program's borrowed bytes immutable and
+ * alive until metal_release(). */
 Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                         const Eu4MetalProgram *program,
                         Eu4MetalResources **out, char *reason,

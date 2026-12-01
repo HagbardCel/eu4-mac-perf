@@ -61,7 +61,7 @@ struct Eu4MetalResources {
     uint32_t constants_binding = EU4_METAL_NO_BINDING;
     MTLPrimitiveType primitive = MTLPrimitiveTypeTriangle;
 
-    std::array<Eu4MetalLayout, EU4_METAL_MAX_LOCATION + 1> layouts;
+    std::array<Eu4MetalLayout, EU4_METAL_MAX_BUFFER_INDEX + 1> layouts;
     size_t layout_count = 0;
 
     __strong id<MTLTexture> sampled_texture = nil;
@@ -278,7 +278,8 @@ static bool valid_identity(const char *identity) {
 
 /* Reject a program description that could not be executed, before any GPU
  * resource exists. */
-static Eu4Status validate_program(const Eu4MetalProgram *program, char *reason,
+static Eu4Status validate_program(const Eu4MetalProgram *program,
+                                  bool reconstructed, char *reason,
                                   size_t reason_size) {
     if (program->vertex.data == NULL || program->vertex.size == 0 ||
         program->fragment.data == NULL || program->fragment.size == 0) {
@@ -295,25 +296,26 @@ static Eu4Status validate_program(const Eu4MetalProgram *program, char *reason,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the Metal program has no original source identity");
     }
-    if ((program->attribute_mask & 0x80000000u) != 0) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "a required vertex attribute location is outside the Metal domain");
-    }
-    for (uint32_t location = 0; location <= EU4_METAL_MAX_LOCATION; location++) {
-        if ((program->attribute_mask & (1u << location)) == 0) continue;
-        if (program->attribute_components[location] < 1 ||
-            program->attribute_components[location] > 4) {
+    for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX;
+         location++) {
+        const Eu4MetalAttribute *attribute = &program->attributes[location];
+        if (attribute->components == 0) continue;
+        if (attribute->components > 4) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "a required vertex attribute has no component count");
         }
-        if (program->attribute_names[location][0] != 0 &&
-            !valid_name(program->attribute_names[location])) {
+        if (attribute->name[0] != 0) {
+            if (!valid_name(attribute->name)) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "a required vertex attribute name is invalid");
+            }
+        } else if (reconstructed == false) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a required vertex attribute name is invalid");
+                              "a supplied program requires named attribute linkage");
         }
     }
     if (program->constants_binding != EU4_METAL_NO_BINDING) {
-        if (program->constants_binding > EU4_METAL_MAX_LOCATION ||
+        if (program->constants_binding > EU4_METAL_MAX_BUFFER_INDEX ||
             program->constants_consumed == 0) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "the Metal program declares an invalid constant binding");
@@ -324,7 +326,8 @@ static Eu4Status validate_program(const Eu4MetalProgram *program, char *reason,
     }
     if (program->has_sampler) {
         if (!valid_name(program->sampler_name) ||
-            program->sampler_index > EU4_METAL_MAX_LOCATION) {
+            program->sampler_unit > EU4_METAL_MAX_SAMPLER_INDEX ||
+            program->sampler_index > EU4_METAL_MAX_SAMPLER_INDEX) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "the Metal program declares an invalid sampler binding");
         }
@@ -341,7 +344,7 @@ static Eu4Status resolve_program(const Eu4Workload *workload,
     *reconstructed = supplied == NULL;
     if (supplied != NULL) {
         *program = *supplied;
-        return validate_program(program, reason, reason_size);
+        return validate_program(program, false, reason, reason_size);
     }
     const Eu4Program *source = &workload->program;
     if (strcmp(source->vertex_identity, kSpriteVertexGLSL) != 0 ||
@@ -361,9 +364,8 @@ static Eu4Status resolve_program(const Eu4Workload *workload,
              source->vertex_identity);
     snprintf(program->fragment_identity, sizeof(program->fragment_identity), "%s",
              source->fragment_identity);
-    program->attribute_mask = (1u << 0) | (1u << 1);
-    program->attribute_components[0] = 3;
-    program->attribute_components[1] = 2;
+    program->attributes[0].components = 3;
+    program->attributes[1].components = 2;
     program->constants_binding = 1u;
     program->constants_consumed = 96u;
     program->has_sampler = true;
@@ -371,7 +373,7 @@ static Eu4Status resolve_program(const Eu4Workload *workload,
              kSpriteSamplerName);
     program->sampler_unit = 0;
     program->sampler_index = 0;
-    return validate_program(program, reason, reason_size);
+    return validate_program(program, true, reason, reason_size);
 }
 
 static const Eu4Attribute *enabled_attribute(const Eu4Workload *workload,
@@ -379,26 +381,6 @@ static const Eu4Attribute *enabled_attribute(const Eu4Workload *workload,
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *item = &workload->attributes[i];
         if (item->enabled && item->location == location) return item;
-    }
-    return NULL;
-}
-
-static const Eu4SamplerBinding *sampler_named(const Eu4Workload *workload,
-                                              const char *name) {
-    for (size_t i = 0; i < workload->sampler_count; i++) {
-        if (strcmp(workload->samplers[i].name, name) == 0) {
-            return &workload->samplers[i];
-        }
-    }
-    return NULL;
-}
-
-static const Eu4TextureBinding *binding_at_unit(const Eu4Workload *workload,
-                                                uint32_t unit) {
-    for (size_t i = 0; i < workload->texture_binding_count; i++) {
-        if (workload->texture_bindings[i].unit == unit) {
-            return &workload->texture_bindings[i];
-        }
     }
     return NULL;
 }
@@ -421,6 +403,11 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the Metal program belongs to different original shader sources");
     }
+    if (reconstructed == false &&
+        program->constants_binding != EU4_METAL_NO_BINDING) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "translated programs consume no constant block");
+    }
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *item = &workload->attributes[i];
         if (item->enabled == false) continue;
@@ -432,27 +419,29 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
             return set_reason(reason, reason_size, mismatch,
                               "instance-rate vertex attributes are not reconstructed");
         }
-        if (item->location > EU4_METAL_MAX_LOCATION) {
+        if (item->location > EU4_METAL_MAX_BUFFER_INDEX) {
             return set_reason(reason, reason_size, mismatch,
                               "attribute location %u is outside the Metal "
                               "attribute domain", item->location);
         }
     }
-    for (uint32_t location = 0; location <= EU4_METAL_MAX_LOCATION; location++) {
-        if ((program->attribute_mask & (1u << location)) == 0) continue;
+    for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX;
+         location++) {
+        const Eu4MetalAttribute *required = &program->attributes[location];
+        if (required->components == 0) continue;
         const Eu4Attribute *attribute = enabled_attribute(workload, location);
         if (attribute == NULL) {
             return set_reason(reason, reason_size, mismatch,
                               "the program requires attribute location %u, which "
                               "the workload does not provide", location);
         }
-        if (program->attribute_names[location][0] != 0 &&
-            strcmp(program->attribute_names[location], attribute->name) != 0) {
+        if (required->name[0] != 0 &&
+            strcmp(required->name, attribute->name) != 0) {
             return set_reason(reason, reason_size, mismatch,
                               "the program's attribute name at location %u does "
                               "not match the captured linkage", location);
         }
-        if (program->attribute_components[location] != attribute->components) {
+        if (required->components != attribute->components) {
             return set_reason(reason, reason_size, mismatch,
                               "the program's attribute width at location %u does "
                               "not match the captured linkage", location);
@@ -499,22 +488,21 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
             return set_reason(reason, reason_size, mismatch,
                               "the program consumes exactly one sampler binding");
         }
-        const Eu4SamplerBinding *sampler =
-            sampler_named(workload, program->sampler_name);
-        if (sampler == NULL || sampler->unit != program->sampler_unit) {
+        const Eu4SamplerBinding *sampler = &workload->samplers[0];
+        if (strcmp(sampler->name, program->sampler_name) != 0 ||
+            sampler->unit != program->sampler_unit) {
             return set_reason(reason, reason_size, mismatch,
                               "the program samples %s on unit %u, which the "
                               "workload does not provide", program->sampler_name,
                               program->sampler_unit);
         }
-        const Eu4TextureBinding *binding =
-            binding_at_unit(workload, program->sampler_unit);
-        if (workload->texture_binding_count != 1 || binding == NULL) {
+        if (workload->texture_binding_count != 1 ||
+            workload->texture_bindings[0].unit != program->sampler_unit) {
             return set_reason(reason, reason_size, mismatch,
                               "the program samples unit %u, which has no "
                               "captured texture", program->sampler_unit);
         }
-        *texture_binding = binding;
+        *texture_binding = &workload->texture_bindings[0];
     } else if (workload->sampler_count != 0 ||
                workload->texture_binding_count != 0) {
         return set_reason(reason, reason_size, mismatch,
@@ -600,13 +588,65 @@ static const Eu4MetalLayout *layout_for(const Eu4MetalResources *resources,
     return NULL;
 }
 
+static bool layout_prepared(const Eu4MetalResources *resources,
+                            NSUInteger binding) {
+    for (size_t i = 0; i < resources->layout_count; i++) {
+        if (resources->layouts[i].binding == binding) return true;
+    }
+    return false;
+}
+
+static MTLDataType float_attribute_type(uint8_t components) {
+    switch (components) {
+        case 1: return MTLDataTypeFloat;
+        case 2: return MTLDataTypeFloat2;
+        case 3: return MTLDataTypeFloat3;
+        default: return MTLDataTypeFloat4;
+    }
+}
+
+/* The compiled vertex function's active inputs are part of the executable
+ * interface: every active input must be a declared float attribute of the
+ * admitted width at its captured location. */
+static Eu4Status check_vertex_attributes(id<MTLFunction> function,
+                                         const Eu4MetalProgram *program,
+                                         char *reason, size_t reason_size) {
+    for (MTLVertexAttribute *attribute in function.vertexAttributes) {
+        if (attribute.isActive == NO) continue;
+        NSUInteger index = attribute.attributeIndex;
+        if (index > EU4_METAL_MAX_BUFFER_INDEX ||
+            program->attributes[index].components == 0) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "the compiled vertex function reads an undeclared "
+                              "attribute location");
+        }
+        if (attribute.attributeType !=
+            float_attribute_type(program->attributes[index].components)) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "the compiled vertex attribute type does not match "
+                              "the admitted interface");
+        }
+    }
+    return EU4_OK;
+}
+
 /* Verify the compiled program's active resource interface against what was
- * prepared. A successful library compile or pipeline creation does not by
+ * prepared, distinguishing explicit shader arguments from implicit vertex
+ * fetches. A successful library compile or pipeline creation does not by
  * itself establish that every runtime resource the executable reads was
  * supplied by the typed description. */
+static bool constant_extent_fits(id<MTLBinding> binding,
+                                 const Eu4MetalResources *resources) {
+    id<MTLBufferBinding> buffer = (id<MTLBufferBinding>)binding;
+    return resources->constants != nil &&
+           buffer.bufferDataSize <= resources->constants.length;
+}
+
 static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
                                   const Eu4MetalResources *resources,
-                                  char *reason, size_t reason_size) {
+                                  const Eu4MetalProgram *program,
+                                  bool reconstructed, char *reason,
+                                  size_t reason_size) {
     if (reflection == nil) {
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "the Metal pipeline produced no reflection");
@@ -617,38 +657,61 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "the compiled vertex function uses an unsupported resource");
         }
-        if (binding.index != resources->constants_binding) {
-            bool found = false;
-            for (size_t i = 0; i < resources->layout_count; i++) {
-                if (resources->layouts[i].binding == binding.index) {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
+        if (binding.isArgument) {
+            if (!reconstructed || binding.index != resources->constants_binding) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                  "the compiled vertex function reads an "
-                                  "unprepared buffer binding");
+                                  "the compiled vertex function declares an "
+                                  "explicit buffer argument");
             }
+            if (constant_extent_fits(binding, resources) == false) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "the compiled program reads beyond the "
+                                  "prepared constant block");
+            }
+        } else if (!layout_prepared(resources, binding.index)) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "the compiled vertex function reads an unprepared "
+                              "vertex fetch binding");
         }
     }
     for (id<MTLBinding> binding in reflection.fragmentBindings) {
         if (binding.used == false) continue;
         switch (binding.type) {
-            case MTLBindingTypeBuffer:
-                if (binding.index != resources->constants_binding) {
+            case MTLBindingTypeBuffer: {
+                if (!reconstructed || !binding.isArgument ||
+                    binding.index != resources->constants_binding) {
                     return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                      "the compiled fragment function reads an "
-                                      "unprepared buffer binding");
+                                      "the compiled fragment function declares "
+                                      "an unsupported buffer argument");
+                }
+                if (constant_extent_fits(binding, resources) == false) {
+                    return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                      "the compiled program reads beyond the "
+                                      "prepared constant block");
                 }
                 break;
-            case MTLBindingTypeTexture:
-            case MTLBindingTypeSampler:
+            }
+            case MTLBindingTypeTexture: {
+                id<MTLTextureBinding> texture = (id<MTLTextureBinding>)binding;
                 if (resources->has_sampled_texture == false ||
-                    binding.index != resources->sampled_binding) {
+                    binding.index != resources->sampled_binding ||
+                    texture.textureType != MTLTextureType2D ||
+                    texture.textureDataType != MTLDataTypeFloat ||
+                    texture.arrayLength != 1 || texture.depthTexture ||
+                    binding.access != MTLBindingAccessReadOnly) {
                     return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                       "the compiled fragment function samples an "
-                                      "unprepared texture binding");
+                                      "unsupported texture interface");
+                }
+                break;
+            }
+            case MTLBindingTypeSampler:
+                if (resources->has_sampled_texture == false ||
+                    binding.index != resources->sampled_binding ||
+                    binding.access != MTLBindingAccessReadOnly) {
+                    return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                      "the compiled fragment function uses an "
+                                      "unsupported sampler interface");
                 }
                 break;
             default:
@@ -661,7 +724,7 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
 
 static Eu4Status prepare_pipeline(const Eu4Workload *workload,
                                   const Eu4MetalProgram *program,
-                                  id<MTLDevice> device,
+                                  bool reconstructed, id<MTLDevice> device,
                                   Eu4MetalResources *resources, char *reason,
                                   size_t reason_size) {
     const Eu4State *state = &workload->state;
@@ -669,6 +732,8 @@ static Eu4Status prepare_pipeline(const Eu4Workload *workload,
     id<MTLFunction> fragment = nil;
     Eu4Status status = compile_functions(device, program, &vertex, &fragment,
                                          reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = check_vertex_attributes(vertex, program, reason, reason_size);
     if (status != EU4_OK) return status;
 
     MTLVertexDescriptor *descriptor = [[MTLVertexDescriptor alloc] init];
@@ -742,7 +807,8 @@ static Eu4Status prepare_pipeline(const Eu4Workload *workload,
                           "the Metal pipeline could not be created: %s",
                           error.localizedDescription.UTF8String);
     }
-    status = check_reflection(reflection, resources, reason, reason_size);
+    status = check_reflection(reflection, resources, program, reconstructed,
+                              reason, reason_size);
     if (status != EU4_OK) return status;
     resources->pipeline = prepared;
     return EU4_OK;
@@ -897,7 +963,7 @@ static Eu4Status prepare_buffers(const Eu4Workload *workload,
                next_binding == program->constants_binding) {
             next_binding++;
         }
-        if (next_binding > EU4_METAL_MAX_LOCATION) {
+        if (next_binding > EU4_METAL_MAX_BUFFER_INDEX) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "no Metal vertex-buffer index remains");
         }
@@ -1016,8 +1082,8 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                                  reason_size);
     }
     if (status == EU4_OK) {
-        status = prepare_pipeline(workload, &resolved, device, resources,
-                                  reason, reason_size);
+        status = prepare_pipeline(workload, &resolved, reconstructed, device,
+                                  resources, reason, reason_size);
     }
     if (status != EU4_OK) {
         metal_release(resources);

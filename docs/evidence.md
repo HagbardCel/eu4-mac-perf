@@ -325,11 +325,12 @@ validated original sources (`original.vert`, `original.frag`), the effective
 GLSL, SPIR-V and MSL for each stage, and one `program.json` that is both the
 executable description and the translation report. The report retains, per
 stage, the original source SHA-256, the effective compiler-input SHA-256, the
-generated GLSL, SPIR-V and MSL SHA-256, the Metal entry point, the named
-attribute locations and widths, the program-wide varying assignment, the
-collision-free fragment-output name, zero or one captured sampler name/unit to
-Metal index mapping, and the resolved compiler paths, versions, digests and
-argument vectors. It does not copy or amend the workload.
+generated GLSL, SPIR-V and MSL SHA-256, the Metal entry point, one named
+attribute record per location (width included), the program-wide varying
+assignment, the collision-free fragment-output name, zero or one captured
+sampler name/unit to Metal index mapping (unit 0–15), and the resolved compiler
+paths, versions, digests and argument vectors, including the original-source
+validation invocations. It does not copy or amend the workload.
 
 The adapter admits an artifact only after verifying its format version, original
 stage identities against the validated workload, generated MSL digests against

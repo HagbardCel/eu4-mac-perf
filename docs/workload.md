@@ -267,8 +267,8 @@ varyings, one `gl_FragColor` output, one `sampler2D` on a captured unit, and no
 preprocessor transformation. Any other preprocessor directive, uniform
 declaration, stage-interface form, sampling builtin or output is refused with
 the construct named, as is any coordinate- or orientation-dependent built-in
-(`gl_FragCoord`, `gl_FrontFacing`, derivatives and similar) whose translation
-semantics have not been established. Refusal is deliberate: silently selecting
+(`gl_FragCoord`, `gl_FrontFacing` and similar) or derivative operation
+(`dFdx`/`dFdy`/`fwidth`) whose translation semantics have not been established. Refusal is deliberate: silently selecting
 a different preprocessor branch would not translate the original program.
 
 OpenGL clip space is `[-w, w]` in depth while Metal's is `[0, w]`. The
@@ -283,8 +283,7 @@ the workload:
 ```json
 {
   "format_version": 1,
-  "attributes": {"in_POSITION": 0},
-  "attribute_components": {"in_POSITION": 2},
+  "attributes": {"in_POSITION": {"location": 0, "components": 2}},
   "varyings": {},
   "samplers": [{"name": "MapSampler", "unit": 3, "index": 3}],
   "constants": null,
@@ -305,16 +304,20 @@ the workload:
 Each stage retains the original source, effective compiler input, GLSL, SPIR-V
 and MSL identities; the validated original sources are also written as
 `original.vert` and `original.frag`. `attributes` is the authoritative named
-attribute-location mapping and `attribute_components` its width; `constants` is
-`null` for the supported translated subset; `samplers` contains zero or one
-captured name/unit to Metal index mapping. `format_version` must be `1`.
+attribute record set (location and width); `constants` is `null` for the
+supported translated subset; `samplers` contains zero or one captured name/unit
+to Metal index mapping, and the captured unit must be in the Metal sampler
+domain 0–15. `format_version` must be `1`.
 
 Admission verifies the format version, each stage's original identity against
 the validated workload, the generated MSL digest against the bytes read, the
 digest and entry point, and the named attribute linkage and widths. The backend
 additionally verifies the typed description's identities and linkage against
-the workload, then verifies the compiled program's active resource bindings
-through Metal pipeline reflection.
+the workload. It then verifies the compiled vertex function's active attributes
+and, through Metal pipeline reflection, distinguishes implicit vertex-fetch
+bindings from explicit shader arguments, checks the required constant extent,
+and checks the fragment texture's type, element type, array length, depth and
+read access.
 
 The native adapter converts this artifact into typed program data and passes it
 to the Metal backend; the backend never reads the artifact, the workload
