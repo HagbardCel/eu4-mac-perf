@@ -1,8 +1,12 @@
 """Bounded subprocess execution with process-group cleanup.
 
-One owner for process creation, timeout handling, process-group termination and
-reaping. Callers construct their own command, environment and policy; nothing
-qualification-specific or research-specific belongs here.
+One owner for process creation, timeout handling and process-group termination.
+Callers own their command, environment and policy.
+
+Ordinary descendants that remain in the process group are terminated when
+execution completes, times out or raises an exception inside the supervising
+process. A descendant that deliberately detaches into another session is not
+covered.
 """
 
 from __future__ import annotations
@@ -14,11 +18,7 @@ import subprocess
 
 def run(command, *, timeout: float, cwd=None, env=None,
         stdin_text: str | None = None) -> subprocess.CompletedProcess:
-    """Run one command in its own process group and always clean it up.
-
-    A timeout or cancellation kills the whole group, so descendants of the
-    launcher cannot survive it. Raises TimeoutError on the deadline.
-    """
+    """Run one command in its own process group and clean up ordinary children."""
     command = [str(argument) for argument in command]
     with subprocess.Popen(
             command, cwd=cwd, env=env,
@@ -28,8 +28,6 @@ def run(command, *, timeout: float, cwd=None, env=None,
         try:
             stdout, stderr = child.communicate(input=stdin_text, timeout=timeout)
         except subprocess.TimeoutExpired as expired:
-            _terminate_group(child)
-            child.wait()
             raise TimeoutError(f"process exceeded {timeout}s") from expired
         finally:
             _terminate_group(child)

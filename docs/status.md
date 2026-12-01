@@ -192,11 +192,13 @@ modified.
 | `_GfxDraw` | `present` at `0x15ea789`, 23 callers |
 | Project mutation | no added/removed files; only `~index.dat`/`~index.bak` timestamps |
 
-The caller count is Ghidra's direct-reference set; the corpus-selected
+The on-demand Ghidra query returns 39 distinct calling functions and 62 direct
+internal call sites, matching the
 [caller census](knowledge/functions/_GfxSetConstantBuffer/caller-census.md)
-counts 37 direct callers for the same function. The difference is selection
-scope, not a contradiction. Neither representation is complete for indirect
-calls or unresolved tail transfers.
+(39 distinct functions across 62 direct internal call sites). The caller RVA
+sets were compared during the final acceptance run and are equal. This count
+agreement does not establish completeness for indirect calls or equivalence of
+tail-transfer analysis.
 
 Limitations: decompiled C and recovered prototypes are Ghidra hypotheses, not
 original source; Ghidra's recorded digest does not authenticate every database

@@ -5,6 +5,7 @@
 import com.google.gson.*;
 import ghidra.app.decompiler.*;
 import ghidra.app.script.GhidraScript;
+import ghidra.framework.Application;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;
 import ghidra.program.model.mem.*;
@@ -16,8 +17,15 @@ import java.util.*;
 
 public class QueryProgram extends GhidraScript {
 
+    private static final Set<String> FUNCTION_OPS = Set.of(
+            "function", "decompile", "disassemble", "callers", "callees");
+    private static final Set<String> ADDRESS_OPS = Set.of("address", "xrefs", "pcode");
+
     private long imageBase;
     private AddressSpace space;
+    private int requestOffset;
+    private int requestLimit;
+    private int decompileTimeout;
 
     @Override
     public void run() throws Exception {
@@ -30,21 +38,47 @@ public class QueryProgram extends GhidraScript {
                 Files.readString(Path.of(args[0]))).getAsJsonObject();
         imageBase = currentProgram.getImageBase().getOffset();
         space = currentProgram.getAddressFactory().getDefaultAddressSpace();
+        requestOffset = request.get("offset").getAsInt();
+        requestLimit = request.get("limit").getAsInt();
+        decompileTimeout = request.get("decompile_timeout").getAsInt();
+        String op = request.get("op").getAsString();
         JsonObject out = identity();
         try {
-            switch (request.get("op").getAsString()) {
-                case "resolve" -> resolveOp(request, out);
-                case "function" -> functionOp(request, out);
-                case "decompile" -> decompileOp(request, out);
-                case "disassemble" -> disassembleOp(request, out);
-                case "callers" -> edgesOp(request, out, false);
-                case "callees" -> edgesOp(request, out, true);
-                case "address" -> addressOp(request, out);
-                case "xrefs" -> xrefsOp(request, out);
-                case "pcode" -> pcodeOp(request, out);
-                default -> unavailable(out, "unsupported operation");
+            if (requestOffset < 0 || requestLimit <= 0 || decompileTimeout <= 0) {
+                throw new IllegalArgumentException("invalid request bounds");
             }
-            if (!out.has("status")) {
+            JsonObject result = null;
+            if ("resolve".equals(op)) {
+                result = resolveOp(request, out);
+            } else if (FUNCTION_OPS.contains(op)) {
+                Function function = singleFunction(request, out);
+                if (function != null) {
+                    result = switch (op) {
+                        case "function" -> functionResult(function);
+                        case "decompile" -> decompileResult(function, out);
+                        case "disassemble" -> disassembleResult(function, out);
+                        case "callers" -> edgesResult(function, false, out);
+                        case "callees" -> edgesResult(function, true, out);
+                        default -> null;
+                    };
+                }
+            } else if (ADDRESS_OPS.contains(op)) {
+                Address address = mappedAddress(request, out);
+                if (address != null) {
+                    result = switch (op) {
+                        case "address" -> addressResult(address);
+                        case "xrefs" -> xrefsResult(address, out);
+                        case "pcode" -> pcodeResult(address, out);
+                        default -> null;
+                    };
+                }
+            } else {
+                unavailable(out, "unsupported operation");
+            }
+            if (result != null) {
+                out.addProperty("status", "present");
+                out.add("result", result);
+            } else if (!out.has("status")) {
                 unavailable(out, "operation produced no result");
             }
         } catch (Exception exception) {
@@ -56,206 +90,35 @@ public class QueryProgram extends GhidraScript {
     private JsonObject identity() {
         return obj("program_name", currentProgram.getName(),
                 "image_base", imageBase,
-                "executable_sha256", currentProgram.getExecutableSHA256());
+                "executable_sha256", currentProgram.getExecutableSHA256(),
+                "ghidra_version", Application.getApplicationVersion());
     }
 
-    private void resolveOp(JsonObject request, JsonObject out) {
+    private JsonObject resolveOp(JsonObject request, JsonObject out) {
         List<Function> matches = resolve(request);
-        matchesOut(out, matches.isEmpty() ? "absent"
-                : matches.size() > 1 ? "ambiguous" : "present", request, matches);
-    }
-
-    private void functionOp(JsonObject request, JsonObject out) {
-        Function function = singleFunction(request, out);
-        if (function == null) return;
-        JsonArray body = new JsonArray();
-        for (AddressRange range : function.getBody()) {
-            body.add(obj("start_rva", rva(range.getMinAddress()),
-                    "end_rva", rva(next(range.getMaxAddress()))));
-        }
-        JsonObject result = obj("entry_rva", rva(function.getEntryPoint()),
-                "name", function.getName(), "thunk", function.isThunk(),
-                "no_body", function.getBody().isEmpty());
-        result.add("body", body);
-        hypothesis(function, result);
-        out.addProperty("status", "present");
+        String status = matches.isEmpty() ? "absent"
+                : matches.size() > 1 ? "ambiguous" : "present";
+        JsonArray page = page(out, matches, this::functionIdentity);
+        if (page == null) return null;
+        JsonObject result = new JsonObject();
+        result.add("matches", page);
+        if ("present".equals(status)) return result;
+        out.addProperty("status", status);
         out.add("result", result);
-    }
-
-    private void decompileOp(JsonObject request, JsonObject out) {
-        Function function = singleFunction(request, out);
-        if (function == null) return;
-        String text = "";
-        DecompInterface decompiler = new DecompInterface();
-        try {
-            if (!decompiler.openProgram(currentProgram)) {
-                unavailable(out, "decompiler could not open the program");
-                return;
-            }
-            DecompileResults results = decompiler.decompileFunction(
-                    function, decompileTimeout(request), monitor);
-            if (results != null && results.decompileCompleted()
-                    && results.getDecompiledFunction() != null) {
-                text = results.getDecompiledFunction().getC();
-                text = text == null ? "" : text;
-            } else if (results != null && results.isTimedOut()) {
-                out.addProperty("status", "timeout");
-                out.addProperty("detail", "decompiler timed out");
-                writeDecompile(out, function, "failed", "");
-                return;
-            } else {
-                String error = results == null || results.getErrorMessage() == null
-                        || results.getErrorMessage().isBlank()
-                        ? "decompilation failed" : results.getErrorMessage();
-                unavailable(out, error);
-                writeDecompile(out, function, "failed", "");
-                return;
-            }
-        } finally {
-            decompiler.dispose();
-        }
-        int total = text.length();
-        int start = Math.min(Math.max(offset(request), 0), total);
-        int end = Math.min(total, start + limit(request));
-        out.addProperty("status", "present");
-        out.addProperty("total", total);
-        out.addProperty("returned", end - start);
-        writeDecompile(out, function, "success", text.substring(start, end));
-    }
-
-    private void writeDecompile(JsonObject out, Function function, String status,
-                                String text) {
-        JsonObject result = obj("entry_rva", rva(function.getEntryPoint()),
-                "name", function.getName(), "decompile_status", status,
-                "pseudocode", text);
-        out.add("result", result);
-    }
-
-    private void disassembleOp(JsonObject request, JsonObject out) {
-        Function function = singleFunction(request, out);
-        if (function == null) return;
-        List<JsonObject> rows = new ArrayList<>();
-        for (Instruction instruction : currentProgram.getListing()
-                .getInstructions(function.getBody(), true)) {
-            rows.add(instructionRow(instruction));
-        }
-        JsonObject result = obj("entry_rva", rva(function.getEntryPoint()),
-                "name", function.getName());
-        result.add("instructions", page(out, request, rows, row -> row));
-        out.addProperty("status", "present");
-        out.add("result", result);
-    }
-
-    private void edgesOp(JsonObject request, JsonObject out, boolean called) {
-        Function function = singleFunction(request, out);
-        if (function == null) return;
-        List<Function> rows = new ArrayList<>(called
-                ? function.getCalledFunctions(monitor)
-                : function.getCallingFunctions(monitor));
-        rows.sort(Comparator
-                .comparingLong((Function edge) -> edge.getEntryPoint().getOffset())
-                .thenComparing((Function edge) -> edge.getName()));
-        JsonObject result = obj("entry_rva", rva(function.getEntryPoint()),
-                "name", function.getName());
-        result.add("functions", page(out, request, rows, this::edgeRow));
-        out.addProperty("status", "present");
-        out.add("result", result);
-    }
-
-    private void addressOp(JsonObject request, JsonObject out) {
-        Address address = addressOf(query(request));
-        if (address == null) { unavailable(out, "invalid address"); return; }
-        MemoryBlock block = currentProgram.getMemory().getBlock(address);
-        if (block == null) { out.addProperty("status", "unmapped"); return; }
-        Listing listing = currentProgram.getListing();
-        Instruction instruction = listing.getInstructionAt(address);
-        Instruction containing = instruction == null
-                ? listing.getInstructionContaining(address) : null;
-        Data defined = definedData(listing, address);
-        JsonObject result = obj("rva", rva(address), "block", block.getName(),
-                "initialized", block.isInitialized(),
-                "defined", instruction != null || containing != null
-                        || defined != null);
-        if (instruction != null) {
-            result.addProperty("defined_kind", "instruction");
-        } else if (containing != null) {
-            result.addProperty("defined_kind", "instruction");
-            result.addProperty("instruction_start_rva", rva(containing.getAddress()));
-        } else if (defined != null) {
-            result.addProperty("defined_kind", "data");
-            if (!defined.getAddress().equals(address)) {
-                result.addProperty("defined_at_rva", rva(defined.getAddress()));
-            }
-        } else {
-            result.addProperty("defined_kind", "undefined");
-        }
-        if (defined != null && defined.getDataType() != null) {
-            result.addProperty("data_type", defined.getDataType().getDisplayName());
-        }
-        Symbol symbol = currentProgram.getSymbolTable().getPrimarySymbol(address);
-        if (symbol != null) {
-            result.addProperty("symbol", symbol.getName());
-        }
-        if (!block.isInitialized()) {
-            result.addProperty("value_kind", "uninitialized");
-        } else {
-            String bytes = readBytes(address, block);
-            result.addProperty("value_kind", bytes == null
-                    ? "unreadable" : "static_image");
-            result.addProperty("static_bytes", bytes);
-        }
-        out.addProperty("status", "present");
-        out.add("result", result);
-    }
-
-    private void xrefsOp(JsonObject request, JsonObject out) {
-        Address address = addressOf(query(request));
-        if (address == null) { unavailable(out, "invalid address"); return; }
-        if (currentProgram.getMemory().getBlock(address) == null) {
-            out.addProperty("status", "unmapped"); return;
-        }
-        List<JsonObject> rows = new ArrayList<>();
-        ReferenceIterator references = currentProgram.getReferenceManager()
-                .getReferencesTo(address);
-        while (references.hasNext()) {
-            rows.add(referenceRow(references.next(), address));
-        }
-        rows.sort(Comparator.comparing(QueryProgram::fromKey)
-                .thenComparing(row -> row.get("type").getAsString()));
-        JsonObject result = obj("rva", rva(address));
-        result.add("references", page(out, request, rows, row -> row));
-        out.addProperty("status", "present");
-        out.add("result", result);
-    }
-
-    private void pcodeOp(JsonObject request, JsonObject out) {
-        Address address = addressOf(query(request));
-        if (address == null) { unavailable(out, "invalid address"); return; }
-        if (currentProgram.getMemory().getBlock(address) == null) {
-            out.addProperty("status", "unmapped"); return;
-        }
-        Instruction instruction = currentProgram.getListing()
-                .getInstructionAt(address);
-        if (instruction == null) {
-            unavailable(out, "no instruction starts at the requested address");
-            return;
-        }
-        JsonObject result = obj("rva", rva(address),
-                "mnemonic", instruction.getMnemonicString(),
-                "text", instruction.toString());
-        result.add("pcode", page(out, request, pcodeRows(instruction), row -> row));
-        out.addProperty("status", "present");
-        out.add("result", result);
+        return null;
     }
 
     private Function singleFunction(JsonObject request, JsonObject out) {
         List<Function> matches = resolve(request);
-        if (matches.isEmpty() || matches.size() > 1) {
-            matchesOut(out, matches.isEmpty() ? "absent" : "ambiguous",
-                    request, matches);
-            return null;
+        if (matches.size() == 1) return matches.get(0);
+        JsonArray page = page(out, matches, this::functionIdentity);
+        if (page != null) {
+            JsonObject result = new JsonObject();
+            result.add("matches", page);
+            out.addProperty("status", matches.isEmpty() ? "absent" : "ambiguous");
+            out.add("result", result);
         }
-        return matches.get(0);
+        return null;
     }
 
     private List<Function> resolve(JsonObject request) {
@@ -266,30 +129,21 @@ public class QueryProgram extends GhidraScript {
             Address entry = addressOf(value);
             Function candidate = entry == null ? null
                     : currentProgram.getFunctionManager().getFunctionAt(entry);
-            if (candidate != null) {
-                matches.add(candidate);
-            }
+            if (candidate != null) matches.add(candidate);
             return matches;
         }
         String base = value;
         int split = value.lastIndexOf("::");
-        if (split >= 0 && split + 2 < value.length()) {
-            base = value.substring(split + 2);
-        }
+        if (split >= 0 && split + 2 < value.length()) base = value.substring(split + 2);
         Map<Long, Function> found = new LinkedHashMap<>();
         SymbolIterator symbols = currentProgram.getSymbolTable().getSymbols(base);
         while (symbols.hasNext()) {
             Symbol symbol = symbols.next();
             if (symbol.getSymbolType() != SymbolType.FUNCTION
-                    || !(symbol.getObject() instanceof Function candidate)
-                    || candidate.isExternal()) {
-                continue;
-            }
-            if (!value.equals(symbol.getName())
-                    && !value.equals(symbol.getName(true))) {
-                continue;
-            }
-            found.putIfAbsent(candidate.getEntryPoint().getOffset(), candidate);
+                    || !(symbol.getObject() instanceof Function function)
+                    || function.isExternal()) continue;
+            if (!value.equals(symbol.getName()) && !value.equals(symbol.getName(true))) continue;
+            found.putIfAbsent(function.getEntryPoint().getOffset(), function);
         }
         matches.addAll(found.values());
         matches.sort(Comparator.comparingLong(
@@ -297,63 +151,195 @@ public class QueryProgram extends GhidraScript {
         return matches;
     }
 
-    private void matchesOut(JsonObject out, String status, JsonObject request,
-                            List<Function> matches) {
-        JsonObject result = new JsonObject();
-        result.add("matches", page(out, request, matches, this::matchRow));
-        out.addProperty("status", status);
-        out.add("result", result);
+    private JsonObject functionResult(Function function) {
+        JsonObject result = functionIdentity(function);
+        result.addProperty("thunk", function.isThunk());
+        result.addProperty("no_body", function.getBody().isEmpty());
+        JsonArray body = new JsonArray();
+        for (AddressRange range : function.getBody()) {
+            body.add(obj("start_rva", rva(range.getMinAddress()),
+                    "end_rva", rva(range.getMaxAddress().add(1))));
+        }
+        result.add("body", body);
+        hypothesis(function, result);
+        return result;
+    }
+
+    private JsonObject decompileResult(Function function, JsonObject out) {
+        String text;
+        DecompInterface decompiler = new DecompInterface();
+        try {
+            if (!decompiler.openProgram(currentProgram)) {
+                unavailable(out, "decompiler could not open the program");
+                return null;
+            }
+            DecompileResults results = decompiler.decompileFunction(
+                    function, decompileTimeout, monitor);
+            if (results == null || !results.decompileCompleted()
+                    || results.getDecompiledFunction() == null) {
+                if (results != null && results.isTimedOut()) out.addProperty("status", "timeout");
+                else unavailable(out, results == null || results.getErrorMessage() == null
+                        || results.getErrorMessage().isBlank()
+                        ? "decompilation failed" : results.getErrorMessage());
+                return null;
+            }
+            text = results.getDecompiledFunction().getC();
+            if (text == null) text = "";
+        } finally {
+            decompiler.dispose();
+        }
+        int total = text.codePointCount(0, text.length());
+        if (requestOffset > total) {
+            unavailable(out, "offset exceeds result size");
+            return null;
+        }
+        int end = requestOffset + Math.min(requestLimit, total - requestOffset);
+        out.addProperty("total", total);
+        out.addProperty("returned", end - requestOffset);
+        JsonObject result = functionIdentity(function);
+        result.addProperty("decompile_status", "success");
+        result.addProperty("pseudocode", text.substring(
+                text.offsetByCodePoints(0, requestOffset),
+                text.offsetByCodePoints(0, end)));
+        return result;
+    }
+
+    private JsonObject disassembleResult(Function function, JsonObject out) {
+        List<Instruction> rows = new ArrayList<>();
+        for (Instruction instruction : currentProgram.getListing()
+                .getInstructions(function.getBody(), true)) rows.add(instruction);
+        JsonArray page = page(out, rows, this::instructionRow);
+        if (page == null) return null;
+        JsonObject result = functionIdentity(function);
+        result.add("instructions", page);
+        return result;
+    }
+
+    private JsonObject edgesResult(Function function, boolean called, JsonObject out) {
+        List<Function> rows = new ArrayList<>(called
+                ? function.getCalledFunctions(monitor)
+                : function.getCallingFunctions(monitor));
+        rows.sort(Comparator
+                .comparingLong((Function edge) -> edge.getEntryPoint().getOffset())
+                .thenComparing((Function edge) -> edge.getName(true)));
+        JsonArray page = page(out, rows, this::functionIdentity);
+        if (page == null) return null;
+        JsonObject result = functionIdentity(function);
+        result.add("functions", page);
+        return result;
+    }
+
+    private JsonObject addressResult(Address address) {
+        MemoryBlock block = currentProgram.getMemory().getBlock(address);
+        Listing listing = currentProgram.getListing();
+        Instruction at = listing.getInstructionAt(address);
+        Instruction within = at == null ? listing.getInstructionContaining(address) : null;
+        Data data = definedData(listing, address);
+        JsonObject result = obj("rva", rva(address), "block", block.getName(),
+                "initialized", block.isInitialized(),
+                "defined", at != null || within != null || data != null,
+                "defined_kind", at != null || within != null ? "instruction"
+                        : data != null ? "data" : "undefined");
+        if (within != null) result.addProperty("instruction_start_rva", rva(within.getAddress()));
+        if (data != null) {
+            if (!data.getAddress().equals(address)) {
+                result.addProperty("defined_at_rva", rva(data.getAddress()));
+            }
+            if (data.getDataType() != null) {
+                result.addProperty("data_type", data.getDataType().getDisplayName());
+            }
+        }
+        Symbol symbol = currentProgram.getSymbolTable().getPrimarySymbol(address);
+        if (symbol != null) result.addProperty("symbol", symbol.getName());
+        if (!block.isInitialized()) result.addProperty("value_kind", "uninitialized");
+        else {
+            String bytes = readBytes(address, block);
+            result.addProperty("value_kind", bytes == null ? "unreadable" : "static_image");
+            result.addProperty("static_bytes", bytes);
+        }
+        return result;
+    }
+
+    private JsonObject xrefsResult(Address address, JsonObject out) {
+        List<Reference> rows = new ArrayList<>();
+        ReferenceIterator references = currentProgram.getReferenceManager()
+                .getReferencesTo(address);
+        while (references.hasNext()) rows.add(references.next());
+        JsonArray page = page(out, sortedReferences(rows), this::reference);
+        if (page == null) return null;
+        JsonObject result = obj("rva", rva(address));
+        result.add("references", page);
+        return result;
+    }
+
+    private JsonObject pcodeResult(Address address, JsonObject out) {
+        Instruction instruction = currentProgram.getListing().getInstructionAt(address);
+        if (instruction == null) {
+            unavailable(out, "no instruction starts at the requested address");
+            return null;
+        }
+        JsonArray page = page(out, pcodeRows(instruction), row -> row);
+        if (page == null) return null;
+        JsonObject result = obj("rva", rva(address),
+                "mnemonic", instruction.getMnemonicString(),
+                "text", instruction.toString());
+        result.add("pcode", page);
+        return result;
+    }
+
+    private JsonObject functionIdentity(Function function) {
+        JsonObject row = obj("name", function.getName(),
+                "external", function.isExternal());
+        if (function.isExternal()) row.addProperty("qualified_name", function.getName(true));
+        else row.addProperty("entry_rva", rva(function.getEntryPoint()));
+        return row;
     }
 
     private JsonObject instructionRow(Instruction instruction) {
         String bytes = null;
         try {
-            bytes = hex(instruction.getBytes());
+            bytes = HexFormat.of().formatHex(instruction.getBytes());
         } catch (MemoryAccessException exception) {
             bytes = null;
         }
-        JsonObject row = obj("rva", rva(instruction.getAddress()),
-                "bytes", bytes, "mnemonic", instruction.getMnemonicString(),
+        JsonObject row = obj("rva", rva(instruction.getAddress()), "bytes", bytes,
+                "mnemonic", instruction.getMnemonicString(),
                 "text", instruction.toString());
-        row.add("references", referencesFrom(instruction));
+        Reference[] raw = instruction.getReferencesFrom();
+        row.add("references", referenceArray(raw == null ? List.of() : Arrays.asList(raw)));
         return row;
     }
 
-    private JsonArray referencesFrom(Instruction instruction) {
-        JsonArray rows = new JsonArray();
-        Reference[] references = instruction.getReferencesFrom();
-        if (references == null) {
-            return rows;
-        }
-        for (Reference reference : references) {
-            if (reference == null) {
-                continue;
-            }
-            Address to = reference.getToAddress();
-            String target = rva(to);
-            rows.add(obj("type", reference.getReferenceType().getName(),
-                    target != null ? "target_rva" : "target_external",
-                    target != null ? target : to == null ? null : to.toString()));
-        }
+    private JsonArray referenceArray(Collection<Reference> references) {
+        JsonArray array = new JsonArray();
+        for (Reference reference : sortedReferences(references)) array.add(reference(reference));
+        return array;
+    }
+
+    private List<Reference> sortedReferences(Collection<Reference> references) {
+        List<Reference> rows = new ArrayList<>();
+        for (Reference reference : references) if (reference != null) rows.add(reference);
+        rows.sort(Comparator
+                .comparingLong((Reference ref) -> ref.getFromAddress().getOffset())
+                .thenComparing((Reference ref) -> ref.getReferenceType().getName())
+                .thenComparingInt(Reference::getOperandIndex));
         return rows;
     }
 
-    private JsonObject referenceRow(Reference reference, Address target) {
+    private JsonObject reference(Reference reference) {
         RefType type = reference.getReferenceType();
-        Address from = reference.getFromAddress();
+        Address from = reference.getFromAddress(), to = reference.getToAddress();
+        JsonObject row = obj("type", type.getName(),
+                "kind", type.isData() ? "data" : "code",
+                "operand_index", reference.getOperandIndex());
         String fromRva = rva(from);
-        Function caller = currentProgram.getFunctionManager()
-                .getFunctionContaining(from);
-        boolean unresolved = type.isCall() || type.isComputed() || type.isIndirect()
-                ? currentProgram.getFunctionManager()
-                        .getFunctionContaining(target) == null
-                : type.isData() && definedData(currentProgram.getListing(),
-                        target) == null;
-        JsonObject row = obj("kind", type.isData() ? "data" : "code",
-                "type", type.getName(),
-                fromRva != null ? "from_rva" : "from_external",
-                fromRva != null ? fromRva : from.toString(),
-                "unresolved", unresolved);
+        String toRva = rva(to);
+        if (fromRva != null) row.addProperty("from_rva", fromRva);
+        else if (from != null) row.addProperty("from_external", from.toString());
+        if (toRva != null) row.addProperty("to_rva", toRva);
+        else if (to != null) row.addProperty("to_external", to.toString());
+        Function caller = from == null ? null
+                : currentProgram.getFunctionManager().getFunctionContaining(from);
         if (caller != null && !caller.isExternal()) {
             row.addProperty("from_function_rva", rva(caller.getEntryPoint()));
             row.addProperty("from_function", caller.getName());
@@ -361,37 +347,19 @@ public class QueryProgram extends GhidraScript {
         return row;
     }
 
-    private JsonObject edgeRow(Function function) {
-        JsonObject row = obj("name", function.getName(),
-                "external", function.isExternal());
-        if (!function.isExternal()) row.addProperty("entry_rva", rva(function.getEntryPoint()));
-        return row;
-    }
-
-    private JsonObject matchRow(Function function) {
-        return obj("entry_rva", rva(function.getEntryPoint()),
-                "name", function.getName());
-    }
-
     private List<JsonObject> pcodeRows(Instruction instruction) {
-        List<JsonObject> rows = new ArrayList<>();
+        List<JsonObject> out = new ArrayList<>();
         PcodeOp[] operations = instruction.getPcode();
-        if (operations == null) {
-            return rows;
-        }
+        if (operations == null) return out;
         for (PcodeOp operation : operations) {
             JsonObject row = obj("mnemonic", operation.getMnemonic());
-            if (operation.getOutput() != null) {
-                row.add("output", varnode(operation.getOutput()));
-            }
+            if (operation.getOutput() != null) row.add("output", varnode(operation.getOutput()));
             JsonArray inputs = new JsonArray();
-            for (Varnode input : operation.getInputs()) {
-                inputs.add(varnode(input));
-            }
+            for (Varnode input : operation.getInputs()) inputs.add(varnode(input));
             row.add("inputs", inputs);
-            rows.add(row);
+            out.add(row);
         }
-        return rows;
+        return out;
     }
 
     private JsonObject varnode(Varnode node) {
@@ -399,9 +367,7 @@ public class QueryProgram extends GhidraScript {
         JsonObject row = obj("space", address.getAddressSpace().getName(),
                 "offset", address.getOffset(), "size", node.getSize());
         String asRva = rva(address);
-        if (node.isAddress() && asRva != null) {
-            row.addProperty("rva", asRva);
-        }
+        if (node.isAddress() && asRva != null) row.addProperty("rva", asRva);
         return row;
     }
 
@@ -415,8 +381,18 @@ public class QueryProgram extends GhidraScript {
         result.add("hypothesis", obj("source", "ghidra",
                 "calling_convention", function.getCallingConventionName(),
                 "return_type", function.getReturnType() == null ? null
-                        : function.getReturnType().getDisplayName(),
-                "parameters", parameters));
+                        : function.getReturnType().getDisplayName(), "parameters", parameters));
+    }
+
+    private Address mappedAddress(JsonObject request, JsonObject out) {
+        Address address = addressOf(request.getAsJsonObject("query")
+                .get("value").getAsString());
+        if (address == null) { unavailable(out, "invalid address"); return null; }
+        if (currentProgram.getMemory().getBlock(address) == null) {
+            out.addProperty("status", "unmapped");
+            return null;
+        }
+        return address;
     }
 
     private Address addressOf(String text) {
@@ -431,78 +407,43 @@ public class QueryProgram extends GhidraScript {
 
     private String rva(Address address) {
         if (address == null || !address.isMemoryAddress()
-                || !address.getAddressSpace().equals(space)) {
-            return null;
-        }
+                || !address.getAddressSpace().equals(space)) return null;
         long offset = address.getOffset() - imageBase;
         return offset < 0 ? null : String.format("0x%x", offset);
     }
 
-    private Address next(Address address) {
-        try {
-            return address.add(1);
-        } catch (AddressOutOfBoundsException exception) {
-            return address;
-        }
-    }
-
     private Data definedData(Listing listing, Address address) {
         Data at = listing.getDefinedDataAt(address);
-        if (at != null) {
-            return at;
-        }
+        if (at != null) return at;
         Data containing = listing.getDataContaining(address);
-        return containing == null ? null
-                : listing.getDefinedDataAt(containing.getAddress());
+        return containing == null ? null : listing.getDefinedDataAt(containing.getAddress());
     }
 
     private String readBytes(Address address, MemoryBlock block) {
-        int count = (int) Math.min(16,
-                Math.max(block.getEnd().subtract(address) + 1, 0));
-        if (count == 0) {
-            return null;
-        }
+        int count = (int) Math.min(16, Math.max(block.getEnd().subtract(address) + 1, 0));
+        if (count == 0) return null;
         byte[] buffer = new byte[count];
         try {
-            currentProgram.getMemory().getBytes(address, buffer);
+            int read = currentProgram.getMemory().getBytes(address, buffer);
+            return read == count ? HexFormat.of().formatHex(buffer) : null;
         } catch (MemoryAccessException exception) {
             return null;
         }
-        return hex(buffer);
     }
 
-    private static String hex(byte[] raw) {
-        if (raw == null) {
+    private <T> JsonArray page(JsonObject out, List<T> rows,
+                               java.util.function.Function<T, JsonObject> mapper) {
+        int total = rows.size();
+        if (requestOffset > total) {
+            unavailable(out, "offset exceeds result size");
             return null;
         }
-        StringBuilder builder = new StringBuilder(raw.length * 2);
-        for (byte value : raw) {
-            builder.append(String.format("%02x", value & 0xff));
-        }
-        return builder.toString();
-    }
-
-    private static String fromKey(JsonObject row) {
-        return row.has("from_rva")
-                ? String.format("%016x", Long.parseLong(
-                        row.get("from_rva").getAsString().substring(2), 16))
-                : row.get("from_external").getAsString();
-    }
-
-    private interface Row<T> {
-        JsonObject of(T value);
-    }
-
-    private <T> JsonArray page(JsonObject out, JsonObject request, List<T> rows,
-                               Row<T> mapper) {
-        int start = offset(request);
-        List<T> page = start >= rows.size() ? List.of()
-                : rows.subList(start, Math.min(rows.size(), start + limit(request)));
-        out.addProperty("total", rows.size());
-        out.addProperty("returned", page.size());
+        int count = Math.min(requestLimit, total - requestOffset);
+        out.addProperty("total", total);
+        out.addProperty("returned", count);
         JsonArray array = new JsonArray();
-        for (T row : page) {
-            array.add(mapper.of(row));
+        for (int index = requestOffset; index < requestOffset + count; index++) {
+            array.add(mapper.apply(rows.get(index)));
         }
         return array;
     }
@@ -512,39 +453,13 @@ public class QueryProgram extends GhidraScript {
         for (int index = 0; index < pairs.length; index += 2) {
             String key = (String) pairs[index];
             Object value = pairs[index + 1];
-            if (value == null) {
-                out.add(key, JsonNull.INSTANCE);
-            } else if (value instanceof JsonElement element) {
-                out.add(key, element);
-            } else if (value instanceof Number number) {
-                out.addProperty(key, number);
-            } else if (value instanceof Boolean bool) {
-                out.addProperty(key, bool);
-            } else {
-                out.addProperty(key, value.toString());
-            }
+            if (value == null) out.add(key, JsonNull.INSTANCE);
+            else if (value instanceof JsonElement element) out.add(key, element);
+            else if (value instanceof Number number) out.addProperty(key, number);
+            else if (value instanceof Boolean bool) out.addProperty(key, bool);
+            else out.addProperty(key, value.toString());
         }
         return out;
-    }
-
-    private static String query(JsonObject request) {
-        return request.getAsJsonObject("query").get("value").getAsString();
-    }
-
-    private static int number(JsonObject request, String key, int fallback) {
-        return request.has(key) ? request.get(key).getAsInt() : fallback;
-    }
-
-    private static int offset(JsonObject request) {
-        return number(request, "offset", 0);
-    }
-
-    private static int limit(JsonObject request) {
-        return number(request, "limit", 100);
-    }
-
-    private static int decompileTimeout(JsonObject request) {
-        return number(request, "decompile_timeout", 60);
     }
 
     private static void unavailable(JsonObject out, String detail) {

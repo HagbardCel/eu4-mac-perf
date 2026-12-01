@@ -71,19 +71,30 @@ its `.gpr`/`.rep` members must already exist; they are never copied into the
 repository or the evidence root.
 
 A query opens that project with `-noanalysis -readOnly` and reports the program
-name, image base and executable SHA-256 recorded by Ghidra. Its `evidence_tier`
-is `static-analysis`. Ghidra's digest identifies the binary imported into the
-project; it does not independently authenticate every byte of a subsequently
-modified database. Independent machine-byte verification against the original
-Mach-O is a stronger requirement and is introduced only when a function
-qualification needs it.
+name, image base, executable SHA-256 and Ghidra version. Its `evidence_tier` is
+`static-analysis`. Every admitted response also carries the normalized query,
+the requested offset and limit for a paginated operation, and the SHA-256 of the
+metadata bytes consumed; the metadata path remains a useful locator but not an
+identity. Ghidra's digest identifies the binary imported into the project; it
+does not independently authenticate every byte of a subsequently modified
+database. Independent machine-byte verification against the original Mach-O is
+a stronger requirement and is introduced only when a function qualification
+needs it.
+
+Request bounds are part of the contract: collections allow 1–256 rows (default
+100), decompilation allows 1–16 384 Unicode characters (default 8 000), and an
+offset may equal the result size but not exceed it. A serialized response above
+256 KiB is refused with a request for a smaller page. `decompile` offsets and
+limits count Unicode code points.
 
 Exploratory queries produce no retained artifact. `--out <fresh-dir>` admits a
 fresh output directory through `tools.evidence.admit_output()` and writes one
-`query.json`; the protected trees are never writable. Established findings
-belong in `docs/knowledge/`, not in a query-artifact store. Opening the project
-rewrites Ghidra's transient `~index.dat`/`~index.bak` metadata; no program
-content is changed.
+`query.json`; the protected trees are never writable. Significant acceptance
+observations are retained under `$EU4_EVIDENCE_ROOT/research/`, outside the
+protected `original/` subtree. Established findings belong in
+`docs/knowledge/`, not in a query-artifact store. Opening the project rewrites
+Ghidra's transient `~index.dat`/`~index.bak` metadata; no program content is
+changed.
 
 ## Identity sources
 
