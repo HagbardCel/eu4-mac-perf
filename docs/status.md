@@ -20,7 +20,8 @@ primitives and draw semantics (`renderer/workload.h`, `renderer/workload.mm`,
 `renderer/workload_io.h`, `renderer/draw_semantics.h`), the native adapter headers and implementations
 (`renderer/adapter*.h`, `renderer/adapter_*.mm`), the trusted observer
 (`validation/gl_observer.c`), the validator implementation in `validation/`,
-and `tools/compare.py` with `tools/evidence.py`. The approved validator commit
+`tools/process.py` (the shared process-group supervisor used by the
+validator) and `tools/compare.py` with `tools/evidence.py`. The approved validator commit
 identifies these sources; a change to any of them requires requalification
 exactly as a change to candidate rendering code does. Documentation-only commits
 leave the closure byte-identical; any change to it requires a new run and a new
