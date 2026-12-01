@@ -1,24 +1,26 @@
 /* Original-process interception of one OpenGL draw submission.
  *
- * This adapter owns interception policy only: one admitted request, bounded
+ * This adapter owns interception policy only: one prepared request, bounded
  * selection, a process-wide one-shot claim, exactly-once forwarding, and the
  * acquisition report. Every GL observation primitive is the shared
  * tools/capture/gl_observation.c implementation, and the portable meaning of
  * the observed state is the workload contract.
  *
- * The replacement is installed through Darwin's native interposition section.
- * Its own direct glDrawArrays import binds to the unwrapped implementation, so
- * the real draw is forwarded by an ordinary call; no dlsym resolution, no
- * executable patching and no symbol registry are involved.
+ * Darwin's interposition section installs the replacement. Its own direct
+ * glDrawArrays import binds to the unwrapped implementation, so the real draw
+ * is forwarded by an ordinary call; no dlsym resolution or executable patching
+ * is involved.
  *
- * The operator prepares the request and the fresh output directory. Native
- * writes use the admitted directory descriptor with exclusive creation and
- * never follow a substituted payload-directory symlink.
+ * The operator prepares the request directory and `blobs/`. One selected
+ * transaction opens that directory once, reads `request.json` relative to it,
+ * and writes every payload and the completion report through the same
+ * descriptors with exclusive creation and no symlink following.
  */
 #define GL_SILENCE_DEPRECATION
 #import <Foundation/Foundation.h>
 
 #include <CommonCrypto/CommonDigest.h>
+#include <CoreFoundation/CFNumber.h>
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
 #include <dlfcn.h>
@@ -32,6 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 #include "capture/gl_observation.h"
@@ -50,9 +53,9 @@
 typedef struct {
     int enabled;
     char directory[EU4_PATH_CAP];
+    char request_sha256[65];
     char executable_sha256[65];
     char library_sha256[65];
-    char request_sha256[65];
     int has_caller;
     uint64_t caller_rva;
     uint64_t caller_base;
@@ -88,23 +91,22 @@ static NSString *text(const char *value) {
     return [NSString stringWithUTF8String:value != NULL ? value : ""];
 }
 
-static int is_sha256(const char *text) {
-    if (text == NULL || strlen(text) != 64) return 0;
-    for (size_t i = 0; i < 64; i++) {
-        char c = text[i];
+static int is_sha256(NSString *value) {
+    if (![value isKindOfClass:NSString.class] || value.length != 64) return 0;
+    for (NSUInteger i = 0; i < 64; i++) {
+        unichar c = [value characterAtIndex:i];
         if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
     }
     return 1;
 }
 
-static int hash_bytes(const void *bytes, size_t size, char hex[65]) {
+static void hash_bytes(const void *bytes, size_t size, char hex[65]) {
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(bytes, (CC_LONG)size, digest);
     for (size_t i = 0; i < sizeof(digest); i++) {
         snprintf(hex + i * 2, 3, "%02x", digest[i]);
     }
     hex[64] = 0;
-    return 1;
 }
 
 static int hash_file(const char *path, char hex[65]) {
@@ -163,90 +165,126 @@ static int main_image_base(const char *executable, uint64_t *base) {
     return 0;
 }
 
-static uint64_t json_integer(NSDictionary *dictionary, NSString *key, int *present) {
-    id value = dictionary[key];
-    *present = value != nil;
-    if (![value isKindOfClass:NSNumber.class]) return 0;
-    return [value unsignedLongLongValue];
+static int read_selector(NSDictionary *selection, NSString *key,
+                         unsigned long long low, unsigned long long high,
+                         int *present, unsigned long long *value) {
+    id item = selection[key];
+    *present = item != nil;
+    if (item == nil) return 1;
+    if (![item isKindOfClass:NSNumber.class]) return 0;
+    if (CFGetTypeID((__bridge CFTypeRef)item) == CFBooleanGetTypeID()) return 0;
+    long long number = [item longLongValue];
+    if (number < 0 || (unsigned long long)number < low ||
+        (unsigned long long)number > high) {
+        return 0;
+    }
+    *value = (unsigned long long)number;
+    return 1;
 }
 
 static void initialise(void) {
     const char *request_path = getenv("EU4_GL_CAPTURE_REQUEST");
     if (request_path == NULL || request_path[0] == 0) return;
-    NSData *request = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:request_path]];
-    if (request == nil) {
-        fprintf(stderr, "eu4 gl capture: cannot read the prepared request\n");
+    NSString *path = [NSString stringWithUTF8String:request_path];
+    NSString *directory = [path stringByDeletingLastPathComponent];
+    if (directory.length == 0 ||
+        snprintf(g_config.directory, sizeof(g_config.directory), "%s",
+                 directory.UTF8String) >= (int)sizeof(g_config.directory)) {
         return;
     }
-    NSDictionary *document = [NSJSONSerialization JSONObjectWithData:request
-                                                             options:0
-                                                               error:NULL];
+    NSData *request = [NSData dataWithContentsOfFile:path];
+    NSDictionary *document = request == nil ? nil :
+        [NSJSONSerialization JSONObjectWithData:request options:0 error:NULL];
     if (![document isKindOfClass:NSDictionary.class]) {
-        fprintf(stderr, "eu4 gl capture: the prepared request is not an object\n");
+        fprintf(stderr, "eu4 gl capture: the prepared request is unreadable\n");
         return;
     }
-    NSString *directory = document[@"directory"];
+    id format = document[@"format"];
+    if (![format isKindOfClass:NSNumber.class] || [format intValue] != 1) {
+        fprintf(stderr, "eu4 gl capture: unsupported request format\n");
+        return;
+    }
     NSDictionary *executable = document[@"executable"];
     NSDictionary *library = document[@"library"];
     NSDictionary *selection = document[@"selection"];
-    if (![directory isKindOfClass:NSString.class] ||
-        ![executable isKindOfClass:NSDictionary.class] ||
+    if (![executable isKindOfClass:NSDictionary.class] ||
         ![library isKindOfClass:NSDictionary.class] ||
         ![selection isKindOfClass:NSDictionary.class]) {
         fprintf(stderr, "eu4 gl capture: the prepared request is incomplete\n");
         return;
     }
-    if (!is_sha256([executable[@"sha256"] UTF8String]) ||
-        !is_sha256([library[@"sha256"] UTF8String])) {
+    NSString *executable_sha = executable[@"sha256"];
+    NSString *library_sha = library[@"sha256"];
+    if (!is_sha256(executable_sha) || !is_sha256(library_sha)) {
         fprintf(stderr, "eu4 gl capture: the prepared identity is malformed\n");
         return;
     }
-    if (snprintf(g_config.directory, sizeof(g_config.directory), "%s",
-                 directory.UTF8String) >= (int)sizeof(g_config.directory)) {
-        fprintf(stderr, "eu4 gl capture: the capture directory is too long\n");
-        return;
-    }
     snprintf(g_config.executable_sha256, sizeof(g_config.executable_sha256), "%s",
-             [executable[@"sha256"] UTF8String]);
+             executable_sha.UTF8String);
     snprintf(g_config.library_sha256, sizeof(g_config.library_sha256), "%s",
-             [library[@"sha256"] UTF8String]);
+             library_sha.UTF8String);
     hash_bytes(request.bytes, request.length, g_config.request_sha256);
+    unsigned long long value = 0;
     int present = 0;
-    g_config.caller_rva = json_integer(selection, @"caller_rva", &present);
+    if (!read_selector(selection, @"caller_rva", 0, UINT64_MAX, &present, &value)) {
+        goto invalid;
+    }
     g_config.has_caller = present;
-    uint64_t value = json_integer(selection, @"mode", &present);
-    if (present && value > 0xFFFFu) return;
+    g_config.caller_rva = value;
+    if (!read_selector(selection, @"mode", 0, 0xFFFF, &present, &value)) goto invalid;
     g_config.has_mode = present;
     g_config.mode = (uint32_t)value;
-    value = json_integer(selection, @"first", &present);
-    if (present && value > (uint64_t)INT32_MAX) return;
+    if (!read_selector(selection, @"first", 0, INT32_MAX, &present, &value)) goto invalid;
     g_config.has_first = present;
     g_config.first = (int32_t)value;
-    value = json_integer(selection, @"count", &present);
-    if (present && (value == 0 || value > (uint64_t)INT32_MAX)) return;
+    if (!read_selector(selection, @"count", 1, INT32_MAX, &present, &value)) goto invalid;
     g_config.has_count = present;
     g_config.count = (uint32_t)value;
-    value = json_integer(selection, @"expected_width", &present);
-    if (present && (value == 0 || value > 8192)) return;
+    if (!read_selector(selection, @"expected_width", 1, 8192, &present, &value)) {
+        goto invalid;
+    }
     g_config.has_expected_width = present;
     g_config.expected_width = (int32_t)value;
-    value = json_integer(selection, @"expected_height", &present);
-    if (present && (value == 0 || value > 8192)) return;
+    if (!read_selector(selection, @"expected_height", 1, 8192, &present, &value)) {
+        goto invalid;
+    }
     g_config.has_expected_height = present;
     g_config.expected_height = (int32_t)value;
     if (g_config.has_caller) {
         char executable_path[EU4_PATH_CAP];
         if (!current_executable(executable_path, sizeof(executable_path)) ||
             !main_image_base(executable_path, &g_config.caller_base)) {
-            fprintf(stderr, "eu4 gl capture: the main executable image is unavailable\n");
+            fprintf(stderr, "eu4 gl capture: the main image is unavailable\n");
             return;
         }
     }
     g_config.enabled = 1;
+    return;
+invalid:
+    fprintf(stderr, "eu4 gl capture: a request field is outside its supported domain\n");
+}
+
+static int select_draw(GLenum mode, GLint first, GLsizei count, void *caller) {
+    pthread_once(&g_once, initialise);
+    if (!g_config.enabled || g_recursing) return 0;
+    if (g_config.has_mode && (uint32_t)mode != g_config.mode) return 0;
+    if (g_config.has_first && (int32_t)first != g_config.first) return 0;
+    if (g_config.has_count && (uint32_t)count != g_config.count) return 0;
+    if (g_config.has_caller) {
+        uint64_t address = (uint64_t)(uintptr_t)caller;
+        if (g_config.caller_base == 0 || address < g_config.caller_base ||
+            address - g_config.caller_base != g_config.caller_rva) {
+            return 0;
+        }
+    }
+    int expected = 0;
+    return atomic_compare_exchange_strong(&g_claimed, &expected, 1);
 }
 
 static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
                                            GLsizei count);
+static ssize_t read_fully(int descriptor, uint8_t *cursor, size_t remaining);
+static NSData *read_relative(int directory, NSString *name);
 
 static int identity_collect(Identity *identity, NSString **reason) {
     if (!current_executable(identity->executable, sizeof(identity->executable)) ||
@@ -276,52 +314,26 @@ static int identity_collect(Identity *identity, NSString **reason) {
     return 1;
 }
 
-static int select_draw(GLenum mode, GLint first, GLsizei count, void *caller) {
-    pthread_once(&g_once, initialise);
-    if (!g_config.enabled || g_recursing) return 0;
-    if (g_config.has_mode && (uint32_t)mode != g_config.mode) return 0;
-    if (g_config.has_first && (int32_t)first != g_config.first) return 0;
-    if (g_config.has_count && (uint32_t)count != g_config.count) return 0;
-    if (g_config.has_caller) {
-        uint64_t address = (uint64_t)(uintptr_t)caller;
-        if (g_config.caller_base == 0 || address < g_config.caller_base ||
-            address - g_config.caller_base != g_config.caller_rva) {
-            return 0;
-        }
-    }
-    int expected = 0;
-    return atomic_compare_exchange_strong(&g_claimed, &expected, 1);
-}
-
 static NSDictionary *process_record(const Identity *identity) {
+    char build[64] = {0};
+    size_t length = sizeof(build);
+    if (sysctlbyname("kern.osversion", build, &length, NULL, 0) != 0) build[0] = 0;
     NSMutableDictionary *process = [@{
         @"architecture": @(EU4_PROCESS_ARCHITECTURE),
+        @"macos_build": text(build),
         @"executable": text(identity->executable),
         @"sha256": text(identity->executable_sha256),
         @"library": text(identity->library),
         @"library_sha256": text(identity->library_sha256),
         @"image_base": [NSString stringWithFormat:@"0x%llx",
                         (unsigned long long)identity->image_base],
-        @"main_image_matched": @(identity->image_matched),
+        @"main_image_matched": @(identity->image_matched ? YES : NO),
     } mutableCopy];
     if (identity->caller_known) {
         process[@"caller_rva"] = [NSString stringWithFormat:@"0x%llx",
                                   (unsigned long long)identity->caller_rva];
     }
     return process;
-}
-
-static NSDictionary *attachments_record(const Eu4GlContinuity *witness) {
-    return @{
-        @"color_type": @(witness->attachment_type),
-        @"color_level": @(witness->attachment_level),
-        @"depth_type": @(witness->depth_type),
-        @"stencil_type": @(witness->stencil_type),
-        @"format": @(witness->internal_format),
-        @"width": @(witness->width),
-        @"height": @(witness->height),
-        @"samples": @(witness->samples),
-    };
 }
 
 static NSString *continuity_result(const Eu4GlObservation *observation) {
@@ -346,18 +358,9 @@ static NSString *continuity_result(const Eu4GlObservation *observation) {
     return nil;
 }
 
-/* Acquisition limits that are not workload-validity questions. */
+/* Acquisition limits not already enforced by the shared observation scope. */
 static NSString *acquisition_problem(const Eu4GlObservation *observation) {
     const Eu4Workload *workload = &observation->state[0];
-    if (observation->context_profile != (int32_t)kCGLOGLPVersion_Legacy) {
-        return @"unsupported_context_profile";
-    }
-    if (workload->target.internal_format != GL_RGBA8) {
-        return @"unsupported_target_format";
-    }
-    if (workload->target.samples > 1) return @"multisample_target";
-    if (workload->target.depth_bits != 0) return @"depth_attachment_present";
-    if (workload->target.stencil_bits != 0) return @"stencil_attachment_present";
     if (workload->state.blend) {
         const uint32_t factors[4] = {
             workload->state.blend_src_rgb, workload->state.blend_dst_rgb,
@@ -368,18 +371,49 @@ static NSString *acquisition_problem(const Eu4GlObservation *observation) {
             }
         }
     }
-    if (!workload->state.gl_captured) return @"state_not_captured";
     for (size_t i = 0; i < workload->attribute_count; i++) {
         if (workload->attributes[i].divisor != 0) {
             return @"instance_rate_attribute";
         }
     }
-    return nil;
+    return workload->state.gl_captured ? nil : @"state_not_captured";
 }
 
-static BOOL write_blob(int directory, int blobs, NSString *relative,
-                       const void *bytes, NSUInteger size,
-                       NSMutableArray *artifacts) {
+static NSData *read_relative(int directory, NSString *name) {
+    int descriptor = openat(directory, name.UTF8String, O_RDONLY | O_NOFOLLOW);
+    if (descriptor < 0) return nil;
+    struct stat status;
+    if (fstat(descriptor, &status) != 0 || status.st_size <= 0 ||
+        status.st_size > (1 << 20)) {
+        close(descriptor);
+        return nil;
+    }
+    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)status.st_size];
+    ssize_t received = 0;
+    size_t total = 0;
+    while (total < data.length &&
+           (received = read_fully(descriptor,
+                                  (uint8_t *)data.mutableBytes + total,
+                                  data.length - total)) > 0) {
+        total += (size_t)received;
+    }
+    close(descriptor);
+    return total == data.length ? data : nil;
+}
+
+static ssize_t read_fully(int descriptor, uint8_t *cursor, size_t remaining) {
+    size_t total = 0;
+    while (total < remaining) {
+        ssize_t received = read(descriptor, cursor + total, remaining - total);
+        if (received <= 0) break;
+        total += (size_t)received;
+    }
+    return (ssize_t)total;
+}
+
+/* One exclusive writer for payloads and the completion report. */
+static BOOL write_exclusive(int directory, int blobs, NSString *relative,
+                            NSData *data, NSMutableArray *artifacts) {
     BOOL nested = [relative hasPrefix:@"blobs/"];
     NSString *name = nested ? [relative substringFromIndex:6] : relative;
     int parent = nested ? blobs : directory;
@@ -387,8 +421,8 @@ static BOOL write_blob(int directory, int blobs, NSString *relative,
     int descriptor = openat(parent, name.UTF8String,
                             O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
     if (descriptor < 0) return NO;
-    const uint8_t *cursor = (const uint8_t *)bytes;
-    NSUInteger remaining = size;
+    const uint8_t *cursor = (const uint8_t *)data.bytes;
+    NSUInteger remaining = data.length;
     while (remaining > 0) {
         ssize_t written = write(descriptor, cursor, remaining);
         if (written <= 0) break;
@@ -401,11 +435,17 @@ static BOOL write_blob(int directory, int blobs, NSString *relative,
         unlinkat(parent, name.UTF8String, 0);
         return NO;
     }
-    char digest[65];
-    hash_bytes(bytes, size, digest);
-    [artifacts addObject:@{
-        @"path": relative, @"bytes": @(size), @"sha256": text(digest)}];
+    if (artifacts != nil) {
+        char digest[65];
+        hash_bytes(data.bytes, data.length, digest);
+        [artifacts addObject:@{@"path": relative, @"bytes": @(data.length),
+                               @"sha256": text(digest)}];
+    }
     return YES;
+}
+
+static NSData *bytes_data(Eu4Bytes bytes) {
+    return [NSData dataWithBytes:bytes.data length:bytes.size];
 }
 
 static BOOL write_payloads(int directory, const Eu4GlObservation *observation,
@@ -414,72 +454,43 @@ static BOOL write_payloads(int directory, const Eu4GlObservation *observation,
     if (blobs < 0) return NO;
     const Eu4Workload *workload = &observation->state[0];
     BOOL ok = YES;
-    ok = ok && write_blob(directory, blobs, @"observed-0-restore.bgra",
-                          observation->image[0], observation->image_bytes[0],
-                          artifacts);
-    ok = ok && write_blob(directory, blobs, @"observed-0-post.bgra",
-                          observation->image[1], observation->image_bytes[1],
-                          artifacts);
+    ok = ok && write_exclusive(directory, blobs, @"observed-0-restore.bgra",
+                               [NSData dataWithBytesNoCopy:(void *)observation->image[0]
+                                                    length:observation->image_bytes[0]
+                                              freeWhenDone:NO], artifacts);
+    ok = ok && write_exclusive(directory, blobs, @"observed-0-post.bgra",
+                               [NSData dataWithBytesNoCopy:(void *)observation->image[1]
+                                                    length:observation->image_bytes[1]
+                                              freeWhenDone:NO], artifacts);
     NSString *context = [NSString stringWithFormat:@"%s\n%s\n%s\n%d\n",
                          observation->vendor, observation->renderer,
-                         observation->version,
-                         (int)observation->context_profile];
-    NSData *context_data = [context dataUsingEncoding:NSUTF8StringEncoding];
-    ok = ok && write_blob(directory, blobs, @"observed-context.txt",
-                          context_data.bytes, context_data.length, artifacts);
-    ok = ok && write_blob(directory, blobs, @"blobs/shader-vertex.bin",
-                          workload->program.vertex.data,
-                          workload->program.vertex.size, artifacts);
-    ok = ok && write_blob(directory, blobs, @"blobs/shader-fragment.bin",
-                          workload->program.fragment.data,
-                          workload->program.fragment.size, artifacts);
+                         observation->version, (int)observation->context_profile];
+    ok = ok && write_exclusive(directory, blobs, @"observed-context.txt",
+                               [context dataUsingEncoding:NSUTF8StringEncoding],
+                               artifacts);
+    ok = ok && write_exclusive(directory, blobs, @"blobs/shader-vertex.bin",
+                               bytes_data(workload->program.vertex), artifacts);
+    ok = ok && write_exclusive(directory, blobs, @"blobs/shader-fragment.bin",
+                               bytes_data(workload->program.fragment), artifacts);
     for (size_t i = 0; ok && i < workload->buffer_count; i++) {
         NSString *relative = [NSString stringWithFormat:@"blobs/buffer-%zu.bin", i];
-        ok = write_blob(directory, blobs, relative, workload->buffers[i].bytes.data,
-                        workload->buffers[i].bytes.size, artifacts);
+        ok = write_exclusive(directory, blobs, relative,
+                             bytes_data(workload->buffers[i].bytes), artifacts);
     }
-    for (size_t i = 0; ok && i < workload->texture_binding_count; i++) {
-        const Eu4TextureBinding *binding = &workload->texture_bindings[i];
-        NSString *relative = [NSString stringWithFormat:@"blobs/texture-%u.bin",
-                              binding->unit];
-        ok = write_blob(directory, blobs, relative,
-                        workload->textures[binding->texture_index].levels[0].data.data,
-                        workload->textures[binding->texture_index].levels[0].data.size,
-                        artifacts);
+    for (size_t i = 0; ok && i < workload->texture_count; i++) {
+        NSString *relative = [NSString stringWithFormat:@"blobs/texture-%zu.bin", i];
+        ok = write_exclusive(directory, blobs, relative,
+                             bytes_data(workload->textures[i].levels[0].data),
+                             artifacts);
     }
     for (size_t i = 0; ok && i < workload->uniform_count; i++) {
         NSString *relative = [NSString stringWithFormat:@"blobs/uniform-%s.bin",
                               workload->uniforms[i].name];
-        ok = write_blob(directory, blobs, relative, workload->uniforms[i].data.data,
-                        workload->uniforms[i].data.size, artifacts);
+        ok = write_exclusive(directory, blobs, relative,
+                             bytes_data(workload->uniforms[i].data), artifacts);
     }
     close(blobs);
     return ok;
-}
-
-static void write_report(int directory, NSDictionary *report, NSString *status,
-                         NSString *reason) {
-    NSMutableDictionary *body = [report mutableCopy];
-    body[@"status"] = status;
-    body[@"reason"] = reason ?: @"";
-    NSData *data = [NSJSONSerialization dataWithJSONObject:body
-                                                   options:NSJSONWritingPrettyPrinted |
-                                                           NSJSONWritingSortedKeys
-                                                     error:NULL];
-    if (data == nil) return;
-    int descriptor = openat(directory, "observation.json",
-                            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
-    if (descriptor < 0) return;
-    const uint8_t *cursor = (const uint8_t *)data.bytes;
-    NSUInteger remaining = data.length;
-    while (remaining > 0) {
-        ssize_t written = write(descriptor, cursor, remaining);
-        if (written <= 0) break;
-        cursor += written;
-        remaining -= (NSUInteger)written;
-    }
-    if (remaining != 0) unlinkat(directory, "observation.json", 0);
-    close(descriptor);
 }
 
 static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
@@ -492,9 +503,11 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
     g_recursing = 1;
     @autoreleasepool {
         Eu4GlObservation observation = {0};
+        eu4_gl_observation_scope(&observation, EU4_GL_SCOPE_CAPTURE);
         Identity identity = {};
         NSString *failure = nil;
         NSString *failure_status = @"failed";
+        NSMutableArray *artifacts = [NSMutableArray array];
         NSMutableDictionary *report = [@{
             @"request_sha256": text(g_config.request_sha256),
             @"draw": @{@"mode": @(mode), @"first": @(first), @"count": @(count)},
@@ -502,10 +515,22 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
             @"continuity": @{@"established": @NO, @"reason": @""},
         } mutableCopy];
         char reason[512] = {0};
-
-        if (!identity_collect(&identity, &failure)) {
-            failure_status = @"failed";
+        int directory = open(g_config.directory,
+                             O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+        NSData *request = directory >= 0 ? read_relative(directory, @"request.json")
+                                         : nil;
+        if (directory < 0 || request == nil) {
+            failure = @"request_unavailable";
         } else {
+            char digest[65];
+            hash_bytes(request.bytes, request.length, digest);
+            if (strcmp(digest, g_config.request_sha256) != 0) {
+                failure = @"request_identity_mismatch";
+            }
+        }
+        if (failure == nil && !identity_collect(&identity, &failure)) {
+            failure_status = @"failed";
+        } else if (failure == nil) {
             report[@"process"] = process_record(&identity);
             if (g_config.has_caller && identity.image_matched) {
                 uint64_t address = (uint64_t)(uintptr_t)caller;
@@ -523,14 +548,10 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
                 failure = @"library_identity_mismatch";
             }
         }
-
         if (failure == nil) {
-            Eu4Draw draw = {.mode = (uint32_t)mode,
-                            .first = (int32_t)first,
-                            .count = (uint32_t)count,
-                            .indexed = false,
-                            .index_buffer = EU4_NO_BUFFER,
-                            .instance_count = 1};
+            Eu4Draw draw = {.mode = (uint32_t)mode, .first = (int32_t)first,
+                            .count = (uint32_t)count, .indexed = false,
+                            .index_buffer = EU4_NO_BUFFER, .instance_count = 1};
             Eu4Status status = eu4_gl_observe_before(&observation, &draw, reason,
                                                      sizeof(reason));
             if (status != EU4_OK) {
@@ -569,7 +590,6 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
         glDrawArrays(mode, first, count);
         report[@"submission_count"] = @1;
 
-        NSMutableArray *artifacts = [NSMutableArray array];
         if (failure == nil) {
             Eu4Status status = eu4_gl_observe_continuity(&observation, reason,
                                                          sizeof(reason));
@@ -581,55 +601,34 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
                 NSString *continuity = continuity_result(&observation);
                 report[@"continuity"] = @{
                     @"established": @(continuity == nil),
-                    @"reason": continuity ?: @"",
-                };
+                    @"reason": continuity ?: @""};
                 if (continuity != nil) {
                     failure = continuity;
-                } else {
-                    int directory = open(g_config.directory,
-                                         O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-                    if (directory < 0 ||
-                        !write_payloads(directory, &observation, artifacts)) {
-                        failure = @"payload_write_failed";
-                    }
-                    if (directory >= 0) close(directory);
+                } else if (!write_payloads(directory, &observation, artifacts)) {
+                    failure = @"payload_write_failed";
                 }
             }
         }
 
         report[@"context"] = eu4_gl_context_record(&observation);
-        if (observation.state_present[0]) {
-            report[@"before"] = eu4_gl_phase_record(&observation, 0, @"before",
-                                                    0, 0, 0);
-        } else {
-            report[@"before"] = [NSNull null];
-        }
-        if (observation.continuity_present[1]) {
-            report[@"after"] = @{
-                @"attachments":
-                    attachments_record(&observation.continuity[1]),
-                @"framebuffer_status":
-                    @(observation.continuity[1].framebuffer_status),
-                @"draw_framebuffer":
-                    @(observation.continuity[1].draw_framebuffer),
-                @"read_framebuffer":
-                    @(observation.continuity[1].read_framebuffer),
-                @"draw_buffer": @(observation.continuity[1].draw_buffer),
-                @"read_buffer": @(observation.continuity[1].read_buffer),
-            };
-        } else {
-            report[@"after"] = [NSNull null];
-        }
+        report[@"before"] = observation.state_present[0]
+            ? eu4_gl_phase_record(&observation, 0, @"before", 0, 0, 0)
+            : [NSNull null];
+        report[@"after"] = observation.continuity_present[1]
+            ? eu4_gl_continuity_record(&observation, 1) : [NSNull null];
         report[@"artifacts"] = artifacts;
-        NSString *status = failure == nil ? @"complete" : failure_status;
-        int directory = open(g_config.directory,
-                             O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-        if (directory >= 0) {
-            write_report(directory, report, status, failure);
-            close(directory);
+        report[@"status"] = failure == nil ? @"complete" : failure_status;
+        report[@"reason"] = failure ?: @"";
+        NSData *data = [NSJSONSerialization dataWithJSONObject:report
+                                                       options:NSJSONWritingPrettyPrinted |
+                                                               NSJSONWritingSortedKeys
+                                                         error:NULL];
+        if (directory >= 0 && data != nil) {
+            write_exclusive(directory, -1, @"observation.json", data, nil);
         } else {
-            fprintf(stderr, "eu4 gl capture: cannot open the capture directory\n");
+            fprintf(stderr, "eu4 gl capture: cannot write the report\n");
         }
+        if (directory >= 0) close(directory);
         eu4_gl_observation_release(&observation);
     }
     g_recursing = 0;

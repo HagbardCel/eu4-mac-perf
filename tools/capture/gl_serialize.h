@@ -23,6 +23,8 @@ NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase
                                   NSString *label, unsigned transition,
                                   uint32_t index_type, int submitted);
 NSDictionary *eu4_gl_context_record(const Eu4GlObservation *observation);
+NSDictionary *eu4_gl_continuity_record(const Eu4GlObservation *observation,
+                                       int phase);
 
 
 #ifdef __cplusplus

@@ -73,9 +73,9 @@ typedef struct {
 } CaptureState;
 
 static const char *const kStateNames[] = {
-    "active texture", "texture binding", "array buffer", "pixel pack buffer",
-    "pack alignment", "pack row length", "pack skip pixels", "pack skip rows",
-    "pack swap bytes", "read buffer", "draw buffer", "program",
+    "active texture", "texture binding", "unit 0 binding", "array buffer",
+    "pixel pack buffer", "pack alignment", "pack row length", "pack skip pixels",
+    "pack skip rows", "pack swap bytes", "read buffer", "draw buffer", "program",
     "draw framebuffer", "read framebuffer",
 };
 
@@ -154,6 +154,9 @@ static int read_target(const char *path, int width, int height) {
     glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack_buffer);
     glReadBuffer((GLenum)read_buffer);
     NSData *data = [NSData dataWithBytes:pixels length:bytes];
+    if (error != GL_NO_ERROR) {
+        fprintf(stderr, "capture control readback GL error 0x%x\n", error);
+    }
     int ok = error == GL_NO_ERROR &&
              [data writeToFile:[NSString stringWithUTF8String:path] atomically:NO];
     free(pixels);
@@ -179,8 +182,12 @@ static GLuint control_shader(GLenum type, const char *source) {
 static int run_capture_control(NSString *input, NSString *output, int depth,
                                int rgb_texture) {
     NSData *vertices = read_blob(input, "blobs/vertex.bin");
-    if (vertices.length != 120) {
-        fprintf(stderr, "capture control needs a 120-byte vertex fixture\n");
+    NSData *texture = read_blob(input, "blobs/capture-texture.rgba");
+    NSData *vertex_source = read_blob(input, "blobs/capture.vert");
+    NSData *fragment_source = read_blob(input, "blobs/capture.frag");
+    if (vertices.length != 120 || texture.length != 16 ||
+        vertex_source.length == 0 || fragment_source.length == 0) {
+        fprintf(stderr, "capture control fixture inputs are incomplete\n");
         return 4;
     }
     CGLPixelFormatAttribute attributes[] = {
@@ -236,7 +243,6 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
-    const uint8_t white[4] = {255, 255, 255, 255};
     glGenTextures(1, &sampler);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, sampler);
@@ -244,36 +250,21 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    if (rgb_texture) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE,
-                     white);
-    } else {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA,
-                     GL_UNSIGNED_BYTE, white);
-    }
+    glTexImage2D(GL_TEXTURE_2D, 0, rgb_texture ? GL_RGB8 : GL_RGBA8, 2, 2, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, texture.bytes);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, sampler);
     glGenTextures(1, &scratch_texture);
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, scratch_texture);
 
-    static const char *vertex_source =
-        "#version 120\n"
-        "attribute vec2 in_POSITION;\n"
-        "attribute vec3 in_TINT;\n"
-        "uniform float u_Scale;\n"
-        "varying vec2 v_uv;\n"
-        "varying vec3 v_tint;\n"
-        "void main() { v_uv = in_POSITION * 0.5 + 0.5; v_tint = in_TINT;"
-        " gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
-    static const char *fragment_source =
-        "#version 120\n"
-        "uniform sampler2D MapSampler;\n"
-        "uniform float u_Scale;\n"
-        "varying vec2 v_uv;\n"
-        "varying vec3 v_tint;\n"
-        "void main() { gl_FragColor = vec4(v_tint * "
-        "texture2D(MapSampler, v_uv).rgb * u_Scale, 0.0); }\n";
-    GLuint vertex_shader = control_shader(GL_VERTEX_SHADER, vertex_source);
-    GLuint fragment_shader = control_shader(GL_FRAGMENT_SHADER, fragment_source);
+    NSString *vertex_text = [[NSString alloc] initWithData:vertex_source
+                                                  encoding:NSUTF8StringEncoding];
+    NSString *fragment_text = [[NSString alloc] initWithData:fragment_source
+                                                    encoding:NSUTF8StringEncoding];
+    GLuint vertex_shader = control_shader(GL_VERTEX_SHADER, vertex_text.UTF8String);
+    GLuint fragment_shader = control_shader(GL_FRAGMENT_SHADER,
+                                            fragment_text.UTF8String);
     if (vertex_shader == 0 || fragment_shader == 0) {
         failures++;
     } else {
@@ -283,12 +274,16 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
         glLinkProgram(program);
         GLint linked = 0;
         glGetProgramiv(program, GL_LINK_STATUS, &linked);
-        if (!linked) failures++;
+        if (!linked) {
+            fprintf(stderr, "capture control: program link failed\n");
+            failures++;
+        }
         glDeleteShader(vertex_shader);
         glDeleteShader(fragment_shader);
     }
     glUseProgram(program);
     glUniform1i(glGetUniformLocation(program, "MapSampler"), 0);
+    glUniform1i(glGetUniformLocation(program, "OtherSampler"), 1);
     glUniform1f(glGetUniformLocation(program, "u_Scale"), 0.1f);
 
     glGenBuffers(1, &vertex_buffer);
@@ -322,7 +317,10 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     char path[4096];
     snprintf(path, sizeof(path), "%s/unselected.bgra", directory);
     glDrawArrays(GL_TRIANGLES, 0, 6);
-    if (!read_target(path, 4, 4)) failures++;
+    if (!read_target(path, 4, 4)) {
+        fprintf(stderr, "capture control: unselected readback failed\n");
+        failures++;
+    }
 
     CaptureState before;
     snapshot_state(&before);
@@ -331,13 +329,19 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     CaptureState after;
     snapshot_state(&after);
     if (!same_state(&before, &after, "the selected submission")) failures++;
-    if (!read_target(path, 4, 4)) failures++;
+    if (!read_target(path, 4, 4)) {
+        fprintf(stderr, "capture control: selected readback failed\n");
+        failures++;
+    }
 
     snprintf(path, sizeof(path), "%s/final.bgra", directory);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     snapshot_state(&after);
     if (!same_state(&before, &after, "the subsequent submission")) failures++;
-    if (!read_target(path, 4, 4)) failures++;
+    if (!read_target(path, 4, 4)) {
+        fprintf(stderr, "capture control: final readback failed\n");
+        failures++;
+    }
 
     glUseProgram(0);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);

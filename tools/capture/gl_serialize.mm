@@ -37,6 +37,30 @@ NSDictionary *eu4_gl_context_record(const Eu4GlObservation *observation) {
              @"profile": @(observation->context_profile)};
 }
 
+NSDictionary *eu4_gl_continuity_record(const Eu4GlObservation *observation,
+                                       int phase) {
+    const Eu4GlContinuity *witness = &observation->continuity[phase];
+    return @{
+        @"phase": phase == 0 ? @"before" : @"after",
+        @"context": [NSString stringWithFormat:@"0x%llx",
+                     (unsigned long long)(uintptr_t)witness->context],
+        @"draw_framebuffer": @(witness->draw_framebuffer),
+        @"read_framebuffer": @(witness->read_framebuffer),
+        @"draw_buffer": @(witness->draw_buffer),
+        @"read_buffer": @(witness->read_buffer),
+        @"attachment_type": @(witness->attachment_type),
+        @"attachment_level": @(witness->attachment_level),
+        @"attachment_name": @(witness->attachment_name),
+        @"format": @(witness->internal_format),
+        @"width": @(witness->width),
+        @"height": @(witness->height),
+        @"samples": @(witness->samples),
+        @"depth_type": @(witness->depth_type),
+        @"stencil_type": @(witness->stencil_type),
+        @"framebuffer_status": @(witness->framebuffer_status),
+    };
+}
+
 NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase,
                                   NSString *label, unsigned transition,
                                   uint32_t index_type, int submitted) {
@@ -45,19 +69,49 @@ NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase
     const Eu4State *state = &workload->state;
 
     NSMutableDictionary *uniforms = [NSMutableDictionary dictionary];
-    NSMutableDictionary *wrap_r = [NSMutableDictionary dictionary];
+    NSMutableArray *bindings = [NSMutableArray array];
+    NSMutableArray *texture_resources = [NSMutableArray array];
+    NSMutableDictionary *buffer_sizes = [NSMutableDictionary dictionary];
+    for (size_t i = 0; i < workload->buffer_count; i++) {
+        buffer_sizes[@(i).stringValue] = @(workload->buffers[i].bytes.size);
+    }
+    for (size_t i = 0; i < workload->texture_count; i++) {
+        const Eu4Texture *texture = &workload->textures[i];
+        const Eu4TextureLevel *level = &texture->levels[0];
+        [texture_resources addObject:@{
+            @"index": @(i), @"target": @(texture->target),
+            @"base_level": @(texture->base_level),
+            @"max_level": @(texture->max_level),
+            @"level": @0, @"width": @(level->width),
+            @"height": @(level->height),
+            @"internal_format": @(level->internal_format),
+            @"row_stride": @(level->row_stride),
+            @"sha256": digest(level->data)}];
+    }
     for (size_t i = 0; i < workload->texture_binding_count; i++) {
         const Eu4TextureBinding *binding = &workload->texture_bindings[i];
+        const Eu4SamplerState *sampler = &binding->sampler;
         const Eu4Texture *texture = &workload->textures[binding->texture_index];
         const Eu4TextureLevel *level = &texture->levels[0];
-        const Eu4SamplerState *sampler = &binding->sampler;
-        wrap_r[@(binding->unit).stringValue] = @(sampler->wrap_r);
         NSArray *legacy = @[@(sampler->min_filter), @(sampler->mag_filter),
                             @(sampler->wrap_s), @(sampler->wrap_t),
                             @(texture->base_level), @(texture->max_level),
                             @(sampler->compare_mode), @(sampler->compare_func),
                             @(sampler->min_lod), @(sampler->max_lod),
                             @(sampler->lod_bias), @(sampler->anisotropy)];
+        [bindings addObject:@{
+            @"unit": @(binding->unit),
+            @"texture_index": @(binding->texture_index),
+            @"sampler": @{
+                @"min_filter": @(sampler->min_filter),
+                @"mag_filter": @(sampler->mag_filter),
+                @"wrap_s": @(sampler->wrap_s), @"wrap_t": @(sampler->wrap_t),
+                @"wrap_r": @(sampler->wrap_r),
+                @"min_lod": @(sampler->min_lod), @"max_lod": @(sampler->max_lod),
+                @"lod_bias": @(sampler->lod_bias),
+                @"compare_mode": @(sampler->compare_mode),
+                @"compare_func": @(sampler->compare_func),
+                @"anisotropy": @(sampler->anisotropy)}}];
         for (size_t j = 0; j < workload->sampler_count; j++) {
             const Eu4SamplerBinding *name = &workload->samplers[j];
             if (name->unit != binding->unit) continue;
@@ -139,7 +193,10 @@ NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase
                          @(workload->target.color_bits[1]),
                          @(workload->target.color_bits[2]),
                          @(workload->target.color_bits[3])],
-        @"texture_wrap_r": wrap_r,
+        @"continuity": eu4_gl_continuity_record(observation, phase),
+        @"buffer_sizes": buffer_sizes,
+        @"texture_resources": texture_resources,
+        @"texture_bindings": bindings,
         @"attachments": @{
             @"color_type": @(witness->attachment_type),
             @"color_level": @(witness->attachment_level),

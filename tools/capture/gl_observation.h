@@ -56,12 +56,18 @@ typedef struct {
     uint32_t framebuffer_status;
 } Eu4GlContinuity;
 
+typedef enum {
+    EU4_GL_SCOPE_FULL = 0,      /* qualification: observe every supported input */
+    EU4_GL_SCOPE_CAPTURE        /* original acquisition: narrow supported subset */
+} Eu4GlScope;
+
 typedef struct {
     void **allocations;
     size_t allocation_count;
     size_t allocation_capacity;
 
     Eu4Draw draw;
+    Eu4GlScope scope;
 
     const void *context;
     int32_t context_profile;
@@ -82,6 +88,9 @@ typedef struct {
     size_t image_bytes[2];
     bool image_present[2];
 } Eu4GlObservation;
+
+/* Select the observation scope before the first observation. */
+void eu4_gl_observation_scope(Eu4GlObservation *observation, Eu4GlScope scope);
 
 /* Observe the complete effective input state before the consumer submits
  * `draw`. Returns EU4_UNSUPPORTED for GL state outside the observation scope,
