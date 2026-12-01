@@ -51,6 +51,38 @@ OpenGL path also writes the trusted observer's restoration and post-draw
 observations. Replay remains a development tool: its result is not independent
 qualification.
 
+## Translate a shader program
+
+`python3.14 -m tools.shader_translate` translates one workload's original GLSL
+program to Metal Shading Language into a fresh derived artifact directory. It
+requires `glslang` and `spirv-cross` (`brew install glslang spirv-cross`):
+
+```
+python3.14 -m tools.shader_translate \
+  --input <workload-input-dir> --out <fresh-artifact-dir>
+```
+
+The artifact holds the effective GLSL, SPIR-V and MSL for each stage plus
+`program.json`, which records the original, effective compiler-input, SPIR-V and
+MSL identities, the entry points, captured attribute locations, the program-wide
+varying assignment, captured sampler name/unit to Metal index mappings, and the
+resolved compiler identities and arguments. It does not copy or amend the
+workload: captured original state and a candidate executable stay distinct.
+Replay the original workload on OpenGL and the same workload with the translated
+program on Metal:
+
+```
+python3.14 -m tools.replay --backend gl --input <workload-input-dir> --out <fresh-dir>
+python3.14 -m tools.replay --backend metal --input <workload-input-dir> \
+  --program <artifact-dir>/program.json --out <fresh-dir>
+```
+
+Only the documented subset is accepted (see [docs/workload.md](docs/workload.md));
+unsupported programs are refused with the construct named rather than
+translated differently. Translation is a development tool: the exact synthetic
+OpenGL–Metal comparison is not independent qualification, and no
+translated-shader qualification case exists.
+
 ## Acceptance workflow
 
 Two commands, in this order:

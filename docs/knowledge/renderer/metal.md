@@ -1,5 +1,63 @@
 # Faithful Metal backend
 
+## Maintained redevelopment backend
+
+The maintained backend executes one typed draw from `Eu4Workload` with a typed
+executable description from `renderer/metal/program.h`. Two producers resolve
+into that one description: the manually reconstructed Sprite program, admitted
+by the verified original GLSL identities, and a translated implementation
+supplied by the native adapter from a derived artifact. One shared Metal
+compilation path, one pipeline constructor, one prepared-resource owner and one
+draw encoder serve both; there is no second renderer path.
+
+Established semantics:
+
+- **Source identity.** The Sprite program is selected by the SHA-256 of its
+  original vertex and fragment GLSL, never by case name, extent or caller.
+- **Bindings.** The program description carries its required vertex attribute
+  locations, its constant buffer index and consumed prefix, and its sampled
+  texture/sampler indices. Captured textures resolve by sampler name and
+  captured texture unit; units are never inferred from declaration order, so
+  non-contiguous units are preserved.
+- **Vertex data.** Enabled attributes are grouped by captured buffer identity and
+  effective stride; each distinct captured buffer is uploaded once and assigned
+  a Metal vertex-buffer index that avoids the program's constant binding.
+- **Seed images.** Captured RGBA8/BGRA8 seeds with either row origin are
+  accepted. A single traversal reverses rows where needed and exchanges red and
+  blue for RGBA8 input, preserving alpha; the target remains
+  `MTLPixelFormatBGRA8Unorm`.
+- **Clip space.** OpenGL depth clip space is `[-w, w]`; Metal's is `[0, w]`.
+  SPIRV-Cross applies the conversion once in the translated vertex executable.
+  The manually reconstructed Sprite shader is left unchanged because its
+  emitted position is the reconstructed one.
+- **Linkage.** Captured attribute locations and one program-wide varying
+  assignment are applied to both stages before compilation.
+- **Fail-closed.** State the pipeline does not implement (depth, stencil, alpha
+  test, logic ops, sRGB, polygon offset, non-fill polygon modes) is refused.
+  The pinned Sprite cull exception remains scoped to its recorded diagnostic
+  assumption. A program or workload binding that does not match is refused
+  rather than ignored.
+
+Development controls (not independent qualification) compare the reconstructed
+OpenGL execution with the Metal execution of the same workload: the generic
+`tiny-gl` fixture, a changed fragment source, an asymmetric triangle with a
+varying, an OpenGL-visible `z = -0.5` vertex, two distinct vertex-buffer views,
+all four seed layout/origin combinations, and one symmetric sampled texture.
+The authenticated Sprite result remains at its recorded qualified revision; see
+[docs/status.md](../../status.md).
+
+Limitations: no depth/stencil, culling, sRGB, polygon offset, alpha test, logic
+operations or presentation; one colour attachment; single-level uncompressed
+2D textures; no transformed sampled-texture row-orientation reconstruction; no
+multiple render targets, vertex-stage sampling, individual uniforms, matrices,
+cube/array textures, geometry or compute stages.
+
+## Historical reconstruction context
+
+The sections below record the historical frame-replay implementation and its
+evidence. They are retained as scientific and provenance references; the
+maintained execution path is the one described above.
+
 The correctness backend executes captured OpenGL work through Metal and
 compares it with the original sealed frame. Qualification covers the named
 workload or checkpoint prefix.

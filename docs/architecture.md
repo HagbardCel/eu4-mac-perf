@@ -8,9 +8,12 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | ------------------------------------ | -------------------- |
 | Reconstructed EU4 function semantics | `renderer/engine/`   |
 | Rendering input representation       | `renderer/workload.*`|
+| Derived Metal program description    | `renderer/metal/program.h` |
+| Metal pipeline construction and draw encoding | `renderer/metal/backend.mm` |
 | Context, submission and readback     | `renderer/adapter_*.mm` |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
+| Offline shader translation           | `tools/shader_translate.py` |
 | Evidence and offline execution       | `tools/`             |
 | Independent qualification            | `validation/`        |
 
@@ -31,6 +34,14 @@ Three questions have three owners:
 | What can the contract represent? | `renderer/workload.h`, and the deserialization rules in `renderer/workload.mm` |
 | Is the represented operation structurally and semantically valid? | `eu4_workload_validate()` in `renderer/workload.mm` |
 | Can this backend execute it faithfully? | `check_supported_workload()` in each backend |
+
+Captured original rendering state belongs to `Eu4Workload`. A derived executable
+implementation (Metal sources, entry points and Metal binding indices) belongs
+to `renderer/metal/program.h`; it is not part of the workload and never becomes
+immutable evidence. The native adapter parses the derived artifact and hands
+the backend typed program data, so the backend never opens it, invokes a
+compiler or discovers artifacts. Offline translation is preparation, not a draw
+step.
 
 The common validator does not encode current backend limitations. A valid
 indexed draw therefore reaches the backend, which refuses it with
