@@ -4,9 +4,9 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `478c6743fa097ffce8bca18213662a6582f5d641` |
-| Validator commit | `478c6743fa097ffce8bca18213662a6582f5d641`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/workload-contract-478c674/qualification.json` |
+| Candidate commit | `b0fd2ad608c2433ab45b9f965d4ee4077951321b` |
+| Validator commit | `b0fd2ad608c2433ab45b9f965d4ee4077951321b`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/workload-contract-b0fd2ad/qualification.json` |
 | Verdict | `pass`, all four mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
@@ -44,8 +44,8 @@ Two commands, in this order:
 | Context, submission, readback | `renderer/adapter_gl.mm`, `renderer/adapter_metal.mm` | One implementation shared by development replay, the trusted hosts and the direct-native control; qualification compiles it from the validator revision. |
 | Development replay | `validation/host.mm` (one source, one backend per build) | The development hosts are the trusted hosts, so there is one execution path; the OpenGL host always runs the trusted observer. |
 | Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's structural controls on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
-| Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Preparation uploads one GL buffer per workload buffer resource and one GL texture per binding. Admission refuses indexed and instanced draws, integer and instance-rate attributes, compressed or floating-point sampled textures, non-seeded attachments and seed images whose origin it cannot represent. |
-| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only; colour-only, single-sample, non-indexed, one interleaved vertex stream, one sampled texture, one sampler binding named `MapSampler` on unit 0, and one constant binding. |
+| Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Preparation uploads one GL buffer per workload buffer resource and one GL texture per canonical texture resource. Admission refuses indexed and instanced draws, integer and instance-rate attributes, non-path constant bindings, non-float/non-vector uniforms, compressed or floating-point sampled textures, non-seeded attachments and seed images whose origin it cannot represent. |
+| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only; colour-only, single-sample, non-indexed, one interleaved stride-20 vertex stream matching the shader's float3/float2 interface, one sampled texture, one sampler binding named `MapSampler` on unit 0, and one constant binding of exactly 96 consumed bytes. Admission refuses multisample targets and any target format other than RGBA8. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
 | Independent qualification | `validation/` | The four mandatory cases, confined compilation and execution, retained observations. |
@@ -88,8 +88,8 @@ ignored.
 | Instanced draws | `instance_count`, divisors, instance-rate attribute extents | Both backends refuse |
 | Integer attributes | `integer` flag and GL integer types | Both backends refuse |
 | Compressed BC3 / RGBA16F sampled textures | Levels, block/row extents and payload sizes validated | Both backends refuse |
-| Clear and existing attachment initialization | Explicit clear values or a backend-owned resource reference | Both backends refuse; `existing` must later reuse the actual backend resource, never a CPU round trip |
-| Non-float and matrix uniforms | Scalar family, rows, columns, elements and one extent calculation | OpenGL refuses at submission; Metal has no uniform inputs |
+| Clear and existing attachment initialization | Explicit finite clear values, or initialization intent with no CPU bytes | Both backends refuse; `existing` has no resource identity yet and must later reuse the actual backend resource, never a CPU round trip |
+| Non-float and matrix uniforms | Scalar family, rows, columns, elements and one extent calculation; matrices are float-only with at least two rows | OpenGL refuses at admission; Metal consumes no individual uniform inputs |
 | Multiple vertex streams | Per-attribute buffer identities and strides | OpenGL supports; Metal refuses beyond one interleaved stream |
 | Multiple constant bindings | Stage-scoped binding array | Metal refuses beyond the reconstructed Sprite binding |
 
