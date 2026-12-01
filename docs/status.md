@@ -4,9 +4,9 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `685dee015bfad705772e5010e451a259037390ac` |
-| Validator commit | `685dee015bfad705772e5010e451a259037390ac`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/final-acceptance-685dee01/qualification.json` |
+| Candidate commit | `e9f8cbff2d495f09843f758efe27eb79f801ee75` |
+| Validator commit | `e9f8cbff2d495f09843f758efe27eb79f801ee75`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/final-acceptance-e9f8cbff/qualification.json` |
 | Verdict | `pass`, all four mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
