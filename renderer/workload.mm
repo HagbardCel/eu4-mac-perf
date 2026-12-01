@@ -89,8 +89,11 @@ static NSString *field_string(NSDictionary *object, NSString *key) {
 
 static bool field_name(NSDictionary *object, NSString *key, char *out, size_t size) {
     NSString *value = field_string(object, key);
-    if (value == nil || value.length >= size) return false;
-    snprintf(out, size, "%s", value.UTF8String);
+    if (value == nil) return false;
+    NSUInteger length = [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    const char *text = value.UTF8String;
+    if (text == NULL || length >= size || strlen(text) != length) return false;
+    memcpy(out, text, length + 1);
     return true;
 }
 
@@ -316,7 +319,12 @@ static Eu4Status load_attributes(Eu4Loader *loader, NSArray *records,
             return fail(reason, size, @"attribute %lu is missing a required field",
                         (unsigned long)i);
         }
-        field_name(record, @"name", item->name, sizeof(item->name));
+        if (record[@"name"] != nil &&
+            field_name(record, @"name", item->name, sizeof(item->name)) == false) {
+            free(items);
+            return fail(reason, size, @"attribute %lu has an invalid name",
+                        (unsigned long)i);
+        }
         if (resource_bytes(loader, record, @"buffer", &item->buffer) == false) {
             free(items);
             return fail(reason, size, @"attribute %lu references an undeclared buffer",
@@ -448,14 +456,10 @@ static Eu4Status load_textures(Eu4Loader *loader, NSArray *records,
             item->gl_sampler_captured = true;
         }
         target = field_string(record, @"target_name");
-        if (item->target == GL_TEXTURE_2D) {
-            if (target != nil && [target isEqualToString:@"2D"] == NO) {
-                    return fail(reason, size, @"texture %lu target disagrees with target_name",
-                            (unsigned long)i);
-            }
-        } else {
-            return unsupported(reason, size, @"texture %lu target 0x%x is not supported",
-                               (unsigned long)i, item->target);
+        if (item->target == GL_TEXTURE_2D && target != nil &&
+            [target isEqualToString:@"2D"] == NO) {
+            return fail(reason, size, @"texture %lu target disagrees with target_name",
+                        (unsigned long)i);
         }
         status = load_levels(loader, field_array(record, @"levels"), &item->levels,
                              &item->level_count, reason, size);
@@ -758,6 +762,10 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                 return fail(reason, reason_size,
                             @"duplicate attribute location %u", item->location);
             }
+        }
+        if (memchr(item->name, 0, sizeof(item->name)) == NULL) {
+            return fail(reason, reason_size,
+                        @"attribute %zu name is not terminated", i);
         }
         if (item->components < 1 || item->components > 4) {
             return fail(reason, reason_size,

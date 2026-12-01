@@ -32,11 +32,8 @@ class WorkloadContractTests(unittest.TestCase):
         external = support.scratch(self, prefix="outside-") / "seed-copy.bgra"
         external.write_bytes((support.FIXTURES / "tiny-gl/blobs/seed.bgra").read_bytes())
 
-        def symlinked_resource(directory):
-            external = support.scratch(self, prefix="external-") / "seed.bgra"
-            external.write_bytes(
-                (support.FIXTURES / "tiny-gl/blobs/seed.bgra").read_bytes())
-            (directory / "blobs/link.bgra").symlink_to(external)
+        def symlinked_directory(directory):
+            (directory / "linkdir").symlink_to(external.parent)
 
         def texture(document, internal_format, compressed=False):
             document["textures"] = [{
@@ -98,9 +95,10 @@ class WorkloadContractTests(unittest.TestCase):
             "boolean supplied as an integer field": (
                 lambda d: d["target"].__setitem__("width", True),
                 "invalid_input", "required field"),
-            "resource reached through a symlink": (
-                lambda d: d["resources"][0].__setitem__("blob", "blobs/link.bgra"),
-                "invalid_input", "symlink", symlinked_resource),
+            "resource reached through a symlinked directory": (
+                lambda d: d["resources"][0].__setitem__(
+                    "blob", f"linkdir/{external.name}"),
+                "invalid_input", "resolves outside", symlinked_directory),
             "unsupported uniform type": (
                 lambda d: d["uniforms"].append(
                     {"name": "COLOR", "type": "vec4", "components": 4,

@@ -78,6 +78,10 @@ class RenderingTests(unittest.TestCase):
             "additional uniform binding": (lambda d: d["uniforms"].append(
                 {"name": "UNIFORM0[0]", "type": "float", "components": 4,
                  "elements": 7, "buffer": "constants"}), "individual uniform"),
+            "additional named sampler": (lambda d: d["samplers"].append(
+                {"name": "ExtraSampler", "unit": 0}), "exactly one sampler"),
+            "incorrect sampler name": (lambda d: d["samplers"][0].__setitem__(
+                "name", "OtherSampler"), "samples mapsampler"),
         }
         for name, (mutate, fragment) in cases.items():
             with self.subTest(case=name):

@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 from tests import support
-from tools.evidence import EvidenceError, PROTECTED_TREES, admit_output, root
+from tools.evidence import EvidenceError, admit_output, root
 from tools.replay import replay
 from validation import qualify
 from validation import worker
@@ -185,7 +185,6 @@ class QualificationTests(unittest.TestCase):
                       "renderer/gl/backend.h", "renderer/metal/backend.h")
         self.assertTrue(set(interfaces) <= set(qualify.TRUSTED_ABI))
         candidate = self.worktree()
-        original = qualify.git(support.REPO_ROOT, "rev-parse", "HEAD").strip()
         header = interfaces[0]
         path = candidate / header
         path.write_text(path.read_text() + "\n/* candidate redefinition */\n")
@@ -196,14 +195,14 @@ class QualificationTests(unittest.TestCase):
         with self.assertRaises(qualify.QualificationProblem) as refused:
             qualify.materialise(candidate, commit, support.scratch(self))
         self.assertIn("trusted interface", str(refused.exception))
-        qualify.git(candidate, "reset", "--hard", original)
 
     def test_output_policy(self):
         evidence = support.scratch(self, prefix="evidence-root-")
-        for name in PROTECTED_TREES:
+        for name in ("workloads", "import", "original"):
             (evidence / name).mkdir()
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(evidence)}):
-            for destination in (evidence / "workloads",
+            for destination in (evidence / "workloads", evidence / "import",
+                                evidence / "original",
                                 evidence / "workloads/future/out"):
                 with self.subTest(case=destination.relative_to(evidence).as_posix()):
                     with self.assertRaises(EvidenceError) as refused:

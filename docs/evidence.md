@@ -12,8 +12,9 @@ $EU4_EVIDENCE_ROOT/
 └── import/                   one import record per workload: source revision, hashes, transformations
 ```
 
-A qualification run writes into its own fresh output directory; it never writes
-into the evidence root.
+A qualification run writes into its own fresh output directory. It never writes
+into the protected evidence subtrees; the `qualification/` results area beneath
+the evidence root is explicitly writable.
 
 Candidate execution receives only the explicitly allowed `input/` directory and a fresh output directory. Protected `reference/` outputs are never mounted into candidate execution.
 

@@ -111,34 +111,28 @@ int main(int argc, char **argv) {
         Eu4Texture bad_texture = {};
         bad_texture.target = 0x0DE0u; /* GL_TEXTURE_1D */
         uint8_t payload[16] = {0};
-        Eu4TextureLevel duplicate_levels[2] = {
-            {.level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
-             .layout = EU4_LAYOUT_RGBA8, .row_stride = 8,
-             .data = {payload, sizeof(payload)}},
-            {.level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
-             .layout = EU4_LAYOUT_RGBA8, .row_stride = 8,
-             .data = {payload, sizeof(payload)}},
-        };
-        Eu4Texture duplicate_texture = {.unit = 0, .target = 0x0DE1u,
-                                        .levels = duplicate_levels,
-                                        .level_count = 2};
+        Eu4TextureLevel base_level = {.level = 0, .width = 2, .height = 2,
+                                      .internal_format = 0x8058u,
+                                      .layout = EU4_LAYOUT_RGBA8,
+                                      .row_stride = 8,
+                                      .data = {payload, sizeof(payload)}};
         Eu4Texture safe_texture = {.unit = 0, .target = 0x0DE1u,
-                                   .levels = duplicate_levels, .level_count = 1};
-        Eu4Uniform duplicate_uniforms[2] = {
-            {.name = "COLOR", .components = 4, .elements = 1,
-             .data = {payload, sizeof(payload)}},
-            {.name = "COLOR", .components = 4, .elements = 1,
-             .data = {payload, sizeof(payload)}},
-        };
-        Eu4SamplerBinding duplicate_samplers[2] = {
-            {.name = "MapSampler", .unit = 0},
-            {.name = "MapSampler", .unit = 0},
-        };
-        Eu4Uniform conflicting_uniform = {.name = "MapSampler", .components = 4,
-                                          .elements = 1,
-                                          .data = {payload, sizeof(payload)}};
-        Eu4SamplerBinding conflicting_sampler = {.name = "MapSampler", .unit = 0};
-        Eu4SamplerBinding empty_sampler = {.name = "", .unit = 0};
+                                   .levels = &base_level, .level_count = 1};
+        Eu4TextureLevel duplicate_levels[2] = {base_level, base_level};
+        Eu4Texture duplicate_texture = safe_texture;
+        duplicate_texture.levels = duplicate_levels;
+        duplicate_texture.level_count = 2;
+        Eu4Uniform base_uniform = {.name = "COLOR", .components = 4, .elements = 1,
+                                   .data = {payload, sizeof(payload)}};
+        Eu4Uniform duplicate_uniforms[2] = {base_uniform, base_uniform};
+        Eu4SamplerBinding base_sampler = {.name = "MapSampler", .unit = 0};
+        Eu4SamplerBinding duplicate_samplers[2] = {base_sampler, base_sampler};
+        Eu4Uniform conflicting_uniform = base_uniform;
+        snprintf(conflicting_uniform.name, sizeof(conflicting_uniform.name),
+                 "MapSampler");
+        Eu4SamplerBinding conflicting_sampler = base_sampler;
+        Eu4SamplerBinding empty_sampler = base_sampler;
+        empty_sampler.name[0] = 0;
 
         int failures = 0;
 #define CONTROL(label, expected, fragment, statement)                          \
@@ -206,6 +200,10 @@ int main(int argc, char **argv) {
         CONTROL("empty sampler name", EU4_INVALID_INPUT,
                 "empty or unterminated name",
                 trial.samplers = &empty_sampler; trial.sampler_count = 1);
+        CONTROL("unterminated attribute name", EU4_INVALID_INPUT,
+                "name is not terminated",
+                memset(trial_attributes[0].name, 'A',
+                       sizeof(trial_attributes[0].name)));
 #undef CONTROL
         if (failures != 0) return 4;
 
