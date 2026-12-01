@@ -9,10 +9,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
+from tools import process
 from tools.evidence import EvidenceError, admit_output
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -26,8 +26,9 @@ def executable(backend: str) -> Path:
 
 
 def replay(backend: str, input_dir: Path, out_dir: Path,
-           binary: Path | None = None, program: Path | None = None) -> dict:
-    """Run one fresh execution and return its report with the process status."""
+           binary: Path | None = None, program: Path | None = None,
+           *, timeout: float = 120) -> dict:
+    """Run one fresh bounded execution and return its report with the status."""
     out_dir = admit_output(out_dir)
     binary = binary or executable(backend)
     if not binary.is_file():
@@ -40,7 +41,7 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
         command += ["--program", str(program)]
     if backend == "gl":
         command += ["--mode", "draw"]
-    completed = subprocess.run(command, capture_output=True, text=True)
+    completed = process.run(command, timeout=timeout)
     report_path = out_dir / "execution.json"
     report = json.loads(report_path.read_text()) if report_path.is_file() else {}
     report["exit_code"] = completed.returncode
@@ -57,13 +58,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--program", type=Path,
                         help="derived program artifact for the Metal backend")
+    parser.add_argument("--timeout", type=float, default=120)
     arguments = parser.parse_args(argv)
     try:
         report = replay(arguments.backend, arguments.input, arguments.out,
-                        program=arguments.program)
+                        program=arguments.program, timeout=arguments.timeout)
     except EvidenceError as refused:
         print(refused, file=sys.stderr)
         return 2
+    except TimeoutError as expired:
+        print(f"replay: {expired}", file=sys.stderr)
+        return 1
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["ok"] else 1
 
