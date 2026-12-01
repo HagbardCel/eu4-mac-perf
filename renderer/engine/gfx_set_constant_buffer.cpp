@@ -1,4 +1,4 @@
-// RE1: implementation of `_GfxSetConstantBuffer`. See the header for provenance and for the
+// Implementation of `_GfxSetConstantBuffer`. See the header for provenance and for the
 // instruction-level reading of each expression.
 
 #include "gfx_set_constant_buffer.hpp"

@@ -1,87 +1,126 @@
-# Current project status
+# Status
 
-The production target is a native Metal renderer behind the Clausewitz/Gfx
-boundary. Original EU4 observations are authoritative. A reconstructed OpenGL
-result becomes a reference only within the conditions independently exercised.
-[Permanent architecture](architecture.md) · [Architecture budget](architecture-budget.md) ·
-[Near-term strategy](eu4_recommended_strategy.md) · [Renderer knowledge](renderer/README.md)
+## Qualified revision
 
-## Workstreams
-
-| Workstream | Established scope and next gap |
+| Record | Value |
 | --- | --- |
-| Faithful OpenGL | An independently executed selected draw at caller `0xed7ba9` exactly reproduced an original 864 × 558 RGBA8 offscreen attachment with x86-64 legacy Apple GL. A paired omission preserved initialization, issued no draw and differed at all 482,112 pixels. Extend evidence scope to other selected draws and target contracts as applicable. [Original observation and qualification](../plans/repository-refactor/r3-capture-preparation.md#authenticated-selected-draw-qualification) |
-| Faithful Metal | The retained Metal replay and original observations support the specific M4, M5, M6 and M7 scopes below. Neither general OpenGL equivalence nor the complete upstream terrain re-render is established. [Metal renderer and boundary](renderer/metal.md) |
-| Metal optimization | Measure a controlled workload against its qualified Metal revision. The documented optimization strategy supplies measurement and feature targets. A general policy for independently qualifying optimizations has yet to be established. [Workload and measurement scope](renderer/metal_optimized.md) |
+| Candidate commit | `329b45ff3271e2d2fc143a43eeec9d61254b3eec` |
+| Validator commit | `329b45ff3271e2d2fc143a43eeec9d61254b3eec`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/final-acceptance-329b45ff/qualification.json` |
+| Verdict | `pass`, all four mandatory cases `exact` |
 
-The native goal text chooses the workstream. The trusted deployment selects
-references and required observations. Refuse an inapplicable case and preserve
-its reason. Case inspection and successful focused execution can inform a
-candidate without advancing its qualified reference.
+The report retains the per-case build recipes, candidate source digests,
+compiler and SDK identities, executable digests, evidence and import-record
+identities and the native observations that were compared, so the result can be
+reviewed without re-running it.
 
-## Supported operations
+The qualified source closure is the candidate `ALLOWLIST` **plus** the trusted
+validator implementation: the workload contract and loader
+(`renderer/workload.h`, `renderer/workload.mm`), the native adapter headers and
+implementations (`renderer/adapter*.h`, `renderer/adapter_*.mm`), the trusted
+observer (`validation/gl_observer.c`), the validator implementation in
+`validation/`, and `tools/compare.py` with `tools/evidence.py`. The approved
+validator commit identifies these sources; a change to any of them requires
+requalification exactly as a change to candidate rendering code does. Documentation-only commits leave the closure
+byte-identical; any change to it requires a new run and a new row here.
 
-1. Provision a trusted DSH checkout and independent qualification deployment.
-2. Run `./dsh/scripts/run.sh --workspace <linked-worktree>`. The native Web
-   session has a 120-minute default and keeps its original deadline on reconnect.
-3. Start the goal in the assigned workspace. DSH owns continuation and Git
-   checkpoints recover changed rounds. Review the worktree and release the
-   session marker after shutdown.
-4. Request `eu4_qualify` for a completed immutable checkpoint. The
-   independent qualifier publishes keyless decisions to protected storage.
-   An applicable, successful mandatory run can advance the protected ref.
-   Focused results are diagnostic.
+## Acceptance workflow
 
-[Launcher, recovery and credential handling](../dsh/README.md#bounded-native-reconstruction) ·
-[CLI and native tools](agent-tools.md) ·
-[Historical campaign recovery](dsh-native-goal.md)
+Two commands, in this order:
 
-Live EU4 capture requires explicit operator authorization and a concrete
-evidence gap. Routine reconstruction and qualification use retained evidence.
-Use [profiler and benchmark operations](reference/profiler-and-benchmark-operations.md)
-for reproducible performance measurements.
+1. `python3.14 -m unittest discover -s tests` — the development behavioural
+   regression suite. It does not run the four-case qualification.
+2. One full independent qualification from a clean candidate checkout and a
+   distinct, clean, explicitly approved validator checkout (see README). This is
+   the only authoritative scientific acceptance run.
 
-## Scientific evidence in current use
+## Implemented capabilities
 
-| Evidence | Scope |
+| Capability | Implementation | Qualification scope |
+| --- | --- | --- |
+| Typed rendering workload | `renderer/workload.h`, `renderer/workload.mm` | One non-indexed, single-instance draw against one colour attachment. `eu4_workload_validate()` is the authoritative contract for both serialized and directly constructed state; the format is documented in [docs/workload.md](workload.md). |
+| Context, submission, readback | `renderer/adapter_gl.mm`, `renderer/adapter_metal.mm` | One implementation shared by development replay, the trusted hosts and the direct-native control; qualification compiles it from the validator revision. |
+| Development replay | `validation/host.mm` (one source, one backend per build) | The development hosts are the trusted hosts, so there is one execution path; the OpenGL host always runs the trusted observer. |
+| Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's refusal paths on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
+| Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Refuses instancing, indexed draws, float or compressed texture layouts, and seed images whose origin it cannot represent. |
+| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/shaders.metal` | The reconstructed Sprite program only; colour-only, single-sample, non-indexed. Its binding contract is explicit: one `MapSampler` sampler on unit 0, one single-level texture on unit 0, and the constant block at buffer 1; additional or conflicting named bindings are refused. |
+| Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
+| Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
+| Independent qualification | `validation/` | The four mandatory cases, confined compilation and execution, retained observations. |
+
+## Scientific results of the qualified revision
+
+| Case | Evidence tier | Result |
+| --- | --- | --- |
+| synthetic OpenGL draw | synthetic fixture | exact, 0 / 16 pixels differ |
+| authentic selected OpenGL draw | original-eu4 | exact, 0 / 482 112 pixels differ, alpha included |
+| OpenGL omission control | original-eu4 | seed restored exactly, omission preserves it, omission differs from the observation at exactly the draw's 482 112-pixel contribution, zero submitted draws |
+| GL readback agreement | original-eu4 | the candidate's own readback equals the trusted observer's post-draw attachment bytes for normal and omission execution |
+| authentic Sprite draw (Metal) | original-eu4 | exact, 0 / 1 930 176 pixels differ, alpha included; contribution 157 254 pixels; two independent executions byte-identical |
+| `_GfxSetConstantBuffer` | emulated-original | 414 / 414 rows |
+
+Applicable scope:
+
+- The authentic OpenGL claim covers the observed attachment only (texture 447
+  level 0, RGBA8, 864 × 558, no depth or stencil attachment), the recorded legacy
+  CGL profile, the recorded macOS build and exactly one submitted draw.
+- The Metal claim covers the seeded isolated Sprite draw on the captured
+  pre-draw image; it is not live-frame equivalence.
+- The engine-function claim is emulated-original, not 414 native EU4
+  executions; the historical capture-time reference validator was not
+  reimplemented.
+- The reconstructed initial colour keeps its recorded RGBA8 byte order; the
+  historical candidate compared against a red/blue-swapped copy of the
+  reference instead. Rendered colours are identical and the original
+  observation identity is preserved.
+
+## Supported and unsupported behaviour
+
+Refused with a precise unsupported result, never approximated:
+
+- indexed draws and instancing (their accessed vertex ranges are not validated)
+- compressed and floating-point texture levels
+- depth or stencil attachments without their captured clear values
+- culling in the Metal backend: no culling is implemented, so an enabled cull
+  state is refused unless the workload carries the recorded diagnostic
+  assumption that rendering with culling disabled reproduces its captured
+  observation exactly; the original cull mode remains unknown and rendering
+  never selects behaviour by workload identity
+- sRGB targets, polygon offset, alpha test, logic operations, depth and stencil
+  testing in the Metal backend
+- duplicate texture units, duplicate mipmap levels, duplicate or empty binding
+  names, and a sampler sharing a uniform's name (authoritative workload validation)
+- seed images whose declared layout or origin a backend cannot represent
+- scissor rectangles outside the Metal target domain
+- GL_CLAMP, sampled-texture settings the Metal backend ignores, constant blocks
+  shorter than the reconstructed program's 96-byte prefix
+
+## Known limitations
+
+- The trusted observer and the candidate backend share an address space. The
+  worker fence and the distinct validator checkout establish practical
+  independence, not protection against arbitrary malicious code.
+- For this pinned isolated Sprite workload, rendering with culling disabled
+  reproduces the captured reference exactly. The original cull mode remains
+  unknown. Equivalence is not established for changed geometry or state. The
+  workload records this assumption explicitly and the qualification report
+  repeats it as one descriptive field.
+- The OpenGL backend's depth and stencil seeds are the captured clear values,
+  not arbitrary pre-draw contents; non-uniform observations remain unsupported.
+- Multi-operation workloads, resource-lifetime reuse and externally owned render
+  targets are not implemented.
+- The general shader translator, native capture, live engine adapters,
+  multi-frame replay, profiling and native DSH integration are not implemented.
+
+## Outstanding functionality
+
+| Capability | State |
 | --- | --- |
-| R2b synthetic OpenGL | The archived native executor reproduced all 16 default-framebuffer pixels. The original signed result is verifiable at `07453ebc`. [Retention and recovery](evidence-retention.md#r2b-opengl-authority) |
-| Authentic default drawable `90825686…` | Draw 18 → checkpoint 19 at `fb:0` lacks drawable equivalence and lossless D32 prestate. The 347-pixel historical comparison is diagnostic. [Evidence](../analysis/m7/gl-control-qualification-90825686.md) |
-| R3 protected qualification | The archived signed mandatory decision binds nine cases. The keyless qualifier preserves those case rules, including the 414-input emulated-original constant-buffer differential, the synthetic OpenGL control, the authentic offscreen OpenGL case and the scoped Metal regressions. [Protected record](evidence-retention.md#r3-authentic-opengl-selected-draw) |
-| M4 Simple draw and M5 composition | M4 matched the fixed logical M4 OpenGL/Metal comparison with separately observed window presentation. M5 retains the scoped sprite-rendering and composition observations. [M4](../analysis/m4/qualification-report.md) · [Metal findings](renderer/metal.md) |
-| M6 `menu-occ300` | Captured-state replay encoded 326 events and matched all 1,930,176 pixels including alpha. It uses captured inputs at the replay boundary. [M6 scope](../analysis/m6/qualification-report.md#offline-captured-state-replay) |
-| M7 `47590918…` | The trusted R0 prefix matches event 0. Event 1 differs at 23 RGB pixels (max channel error 1) on `tex:433`. The separately built historical 20-pixel candidate falsified one-pixel axial displacement under its matched-null test. Sparse seal `1efc8880…` measured D32, refused a 24-bit depth control and found no matched UV2 fragments. [M7 event-1 dossier](../analysis/m7/event1-investigation.md) |
-| M7 same-frame localization | Retained authentic observations from presents 616 and 904 bound the earliest observed difference to events 14–15. The previously observed 615 interval is 14–17; its payload is missing. [M7 evidence](../analysis/m7/m7-readiness.md) |
-| `_GfxSetConstantBuffer` | Static audit of 62 direct sites in 39 callers found no fall-through read of the returned `RAX` value before an overwrite or intervening call. The pinned body overwrites incoming `RDX` before reading the scratch register and never reads `R8`. These observations leave the declared return type, indirect callers and dynamic behavior open. [Function contract and audit](../analysis/reconstruction/_GfxSetConstantBuffer/contract.md#abi) |
-| L3.2b draw packets | The v1 and v2 campaign checkers, the completion and contract campaigns, the versioned contract registry and the provisional-checkpoint/ledger machinery are retired from maintained main; recover the corrected original verification environment at `8f154e4a` and the completion/contract manifests and implementations at `b633b9ad`. `automation/gfx_packet_validation.py` is the surviving independent packet validator; it still distinguishes validated, provisional, missing and invalid fields and never promotes a packet to qualified renderer behavior. `packet_ready=false` and the private producer holds are unchanged. [Packet recovery](evidence-retention.md#protected-collections-and-recovery-status) |
-
-## Recovery and open gaps
-
-- The 64 original function-oracle transcripts from
-  `gfx-live-20261025T155406Z` are missing. The Git manifest and certificate
-  survive. The P-code differential uses separate emulated inputs.
-  [Function-oracle recovery](evidence-retention.md#protected-collections-and-recovery-status)
-- M7 present 615 remains missing. Preserve its published seal, stream and
-  reference identities for recovery.
-  [M7 retention](evidence-retention.md#protected-collections-and-recovery-status)
-- The November 14 raw pair remains an approved diagnostic. The original
-  complete-manifest bytes are missing.
-  [Retention disposition](../plans/repository-refactor/r3-consolidation.md#november-14-approved-retention-disposition)
-- Authentic default-drawable equivalence, M7 event-1 fragment correspondence
-  and broader faithful renderer coverage remain open.
-  [OpenGL and Metal verification boundary](renderer/metal.md#current-verification-boundary)
-- R2b and L3.2b retain producer holds for archive dependencies. Follow
-  the [existing retention records](evidence-retention.md) for independent
-  restore status.
-
-## History and next work
-
-Proceed with the R6 operating-model proof and the contraction work packages in
-the [architecture budget](architecture-budget.md). R5a, R5b and R5d have merged.
-R5c1, R5c2 and R5e are partially complete; their residual scope is proposed for transfer
-to the contraction owners and requires operator review. The R5 programme is not
-claimed complete. The
-[agent recovery record](dsh-native-goal.md) links retired workflows to their
-pinned source and evidence. The dated status history through R4 remains
-available at its
-[pinned revision](https://github.com/HagbardCel/eu4-mac-perf/blob/804d74996f60c64d0336e45252ee0b603ad8949d/docs/status.md).
+| Ghidra / offline RE tooling | not implemented |
+| General shader translation | not implemented |
+| Multi-operation rendering and resource lifetimes | not implemented |
+| Complete menu-frame replay | not implemented |
+| Native observation and capture | not implemented (requires operator authorisation) |
+| Live engine adapters over this workload contract | not implemented |
+| Profiling and performance work | not implemented |
+| Native DSH integration and autonomous sessions | not implemented |

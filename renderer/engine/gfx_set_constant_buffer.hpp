@@ -1,14 +1,16 @@
-// RE1: handwritten functional reimplementation of `_GfxSetConstantBuffer`
+// Handwritten functional reimplementation of `_GfxSetConstantBuffer`
 // (entry RVA 0x15ec36a, pinned image sha256 b3d38876...141d).
 //
-// Written from the documented contract (`../contract.md`) and the reviewed instruction
-// inventory (`../instructions.json`): offsets, widths, the two arithmetic paths and the
-// three writes. No decompiler output was copied; the field names are the contract's
-// hypotheses. The instruction-level encoding of each expression is quoted in a comment.
+// Written from the documented contract
+// (`docs/knowledge/functions/_GfxSetConstantBuffer/contract.md`) and the reviewed instruction
+// inventory (`docs/knowledge/functions/_GfxSetConstantBuffer/instructions.json`): offsets,
+// widths, the two arithmetic paths and the three writes. No decompiler output was copied; the
+// field names are the contract's hypotheses. The instruction-level encoding of each expression
+// is quoted in a comment.
 //
 // What this is: a faithful semantic model of the decoded instructions on the declared
 // observable domain, `slot in [0, 6)`. What it is not: a claim that it compiles to the
-// original bytes, or that its incidental register traffic matches (see README.md).
+// original bytes, or that its incidental register traffic matches.
 
 #ifndef EU4_RE_RECONSTRUCTION_GFX_SET_CONSTANT_BUFFER_HPP
 #define EU4_RE_RECONSTRUCTION_GFX_SET_CONSTANT_BUFFER_HPP
