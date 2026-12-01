@@ -38,81 +38,63 @@ The budget is a design constraint, not a quota. Never compress formatting, drop 
 
 ## Allocation and measured size (canonical workload contract)
 
-The allocation is the approved pilot budget. This change was planned at a
-6,600 preferred and 6,750 upper size; the measured result is reported below
-with the deviation made explicit.
+The original pilot allocation is 6,450; B.1 was planned at a 6,600 preferred and
+6,750 upper size. Two baselines are reported because the target branch advanced
+during the phase:
 
-| Responsibility | Allocation | Before | After | Net |
-| --- | --- | --- | --- | --- |
-| OpenGL backend | 1 250 | 631 | 756 | +125 |
-| Metal backend | 900 | 691 | 730 | +39 |
-| Workload and adapters | 750 | 1 516 | 2 144 | +628 |
-| Engine reconstruction | 150 | 150 | 150 | 0 |
-| Trusted GL observation | 350 | 326 | 327 | +1 |
-| Independent qualification and function host | 1 330 | 1 693 | 1 747 | +54 |
-| Evidence and CLI | 450 | 214 | 215 | +1 |
-| Migration utilities | 300 | 0 | 0 | 0 |
-| Build and configuration | 120 | 59 | 59 | 0 |
-| Tests | 850 | 785 | 1 120 | +335 |
-| **Total** | **6 450** | **6 065** | **7 248** | **+1 183** |
+| Metric | LOC |
+| --- | --- |
+| Historical redevelopment baseline | 6 065 |
+| Actual PR target-branch baseline | 6 224 |
+| Final B.1 implementation | 7 248 |
+| Net PR growth against the target branch | **+1 024** |
+| Net PR test growth | +271 |
+| Net PR non-test growth | +753 |
+| Deviation above the 6,750 upper budget | **+498** |
+| Deviation above the 7,000 review threshold | +248 |
 
-The change is 498 lines (7.4 %) above the proposed 6,750 upper bound and 648
-above the preferred 6,600. The consolidation reduced test source from
-1,161 to 1,114 and consolidated the native control, but the added admission,
-payload-encoding and initialization invariants offset most of the production
-savings. The remaining overage requires explicit approval; it is reported
-rather than hidden by deleting unique controls.
+The PR growth is distributed as follows (target → B.1):
 
-### Where the growth came from
+| Responsibility | Target | B.1 | Net |
+| --- | --- | --- | --- |
+| Workload and adapters | 1 510 | 2 144 | +634 |
+| OpenGL backend | 649 | 756 | +107 |
+| Metal backend | 769 | 730 | **−39** |
+| Independent qualification and function host | 1 698 | 1 747 | +49 |
+| Trusted GL observation | 326 | 327 | +1 |
+| Tests | 849 | 1 120 | +271 |
+| Other (engine, tools, build) | 423 | 424 | +1 |
+| **Total** | **6 224** | **7 248** | **+1 024** |
 
-| Area | Net | Content |
-| --- | --- | --- |
-| Workload contract | +628 | Canonical buffer table and identity resolution; indexed/instanced range mathematics shared from the recovered historical semantics; constant-binding array with stage scopes; uniform scalar/vector/matrix extents; texture resource/binding/sampler separation with RGBA8, RGBA16F and BC3 payload validation; attachment initialization modes and presence flags; separation of common validity from backend admission; loader failure cleanup; JSON integral fields reject booleans, and names are decoded and terminated explicitly. |
-| OpenGL backend | +125 | One GPU buffer per workload resource, per-binding texture preparation, the admission function, shared-resource sampler-conflict refusal, and prepared-workload ownership checks. |
-| Metal backend | +39 | Admission generalized to the whole workload, canonical buffer/binding lookups, stage-scoped constant selection, the reconstructed program's exact one-sampler (`MapSampler`) contract, and prepared-workload ownership checks. |
-| Trusted observer | +1 | Buffer identity folded into each attribute observation; qualification canonicalizes sharing labels. |
-| Qualification | +54 | Native diagnostics, canonical resource-label comparison and its controls; no new acceptance pipeline. |
-| Tests | +335 | Native structural controls (indexed widths and base vertex, truncation, offsets, instance-rate bounds, exact final-element extent, buffer identity, stage-scoped constants, BC3 extents, attachment initialization, duplicate levels/names, empty and unterminated names); the serialized refusal/success table distinguishing malformed representation from missing execution support, including boolean-as-integer and symlinked-directory confinement; the shared-buffer rendering observation and additional binding refusals. |
-| Other | 0 | No engine, evidence, build or adapter changes beyond the interface above. |
+The Metal backend is smaller than the target branch despite the generalized
+interface. The net enabling growth is the workload contract, qualification
+comparison and the deliberately retained negative controls; no new subsystem,
+native host, execution pipeline, schema layer, dependency or resource registry
+was introduced.
 
-No new maintained subsystem, native host, execution pipeline, third-party
-dependency, schema layer or resource registry was introduced.
-
-The corrective review's consolidation was applied: one native assertion helper,
-one indexed-range authority, one texture-extent calculation, canonical
-per-resource GL texture allocation, per-call Metal preparation plan, corrected
-boundary fixtures and the merged rendering control. Reaching 6,750 would still
-require deleting unique validation or controls (BC3/RGBA16F representation,
-instance-rate boundaries, constant stage scope, duplicate-binding and name
-checks, attachment initialization invariants, or the shared-buffer/distinct-
-identity observation). The final consolidation introduced one typed numeric/collection decoder, a
-preallocated buffer table, shared descriptor/name/texture helpers, a
-prepared-resource execution API, a single Metal Sprite descriptor, shared
-adapter readback, alias-partition comparison in the observer/qualifier, one host
-link recipe, and shared refusal controls. These reduced mechanical duplication
-but were largely offset by the requested correctness and missing-control
-additions; the net change from the prior revision is five lines; the
-correctness controls (textures, float rejection, stride, canonical labels, sRGB
-state separation and blend refusal) account for the test growth. The 6,950
-practical target was not reached, and the remaining distance is a scope decision
-(indexed/BC3/uniform-family representation) rather than another mechanical
-consolidation. The deviation requires explicit approval.
+The final corrections were approximately neutral: strict texture decoding,
+target-format authority, canonical resource labels, ARC-managed Metal resources,
+native GL limits/deletion and corrected tests. The remaining 498-line deviation
+requires explicit operator approval; it is not resolved by deleting represented
+capabilities or unique scientific controls. The recommended phase ceiling is
+7,250 LOC, without changing the 29,500 overall target or the growth policy.
 
 ### Test source by file
 
 | File | Lines | Purpose |
 | --- | --- | --- |
-| `tests/test_qualification.py` | 250 | verdict scope, native status pairs, admission, provenance, confinement, trusted interfaces, output policy |
 | `tests/direct_workload.mm` | 360 | direct native construction, structural status-and-reason controls, non-owning release, unchanged rendering |
-| `tests/test_rendering.py` | 166 | merged fixture execution and resource-identity observation, sampled-texture sensitivity, Metal binding/multisample refusals, comparator contract |
-| `tests/test_function.py` | 99 | one genuine observation with three mutations, byte-identity refusal, execution-error classification |
+| `tests/test_qualification.py` | 250 | verdict scope, native status pairs, admission, provenance, confinement, trusted interfaces, canonical resource-label comparison, output policy |
+| `tests/test_rendering.py` | 166 | merged fixture execution and resource identity, sRGB state separation, sampled-texture sensitivity, Metal refusals, comparator contract |
 | `tests/test_workload.py` | 160 | serialized refusal table |
-| `tests/support.py` | 72 | scratch directories, fixture copies, native host resolution |
+| `tests/test_function.py` | 99 | function observation sensitivity, identity refusal, execution-error classification |
+| `tests/support.py` | 72 | scratch directories, fixture copies, host resolution, shared refusal execution |
+| Fixture shaders | 13 | mini-GL vertex/fragment sources |
 
-The preferred test size was approximately 875; 1,120 is reported. The growth is
-the native structural controls, corrected boundary pairs and the serialized
-distinction between invalid input and unsupported execution, not duplicate
-fixtures or another host.
+Test source totals 1,120, approximately 42% above the 785-line pre-B.1 baseline
+and above the ~875 preferred size. The growth is the native structural controls,
+serialized admission distinctions and qualification comparison controls, not a
+second host or duplicate acceptance pipeline.
 
 ### Overlapping implementations removed or avoided
 
