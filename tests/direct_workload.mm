@@ -2,10 +2,21 @@
  * loader, no JSON), exercises the native validator's refusal paths on shallow
  * copies, and renders through the ordinary validator and adapter. The test
  * suite compares the rendered bytes with the serialized execution of the same
- * fixture. This is a test host, not a maintained execution mode. */
+ * fixture. This is a test host, not a maintained execution mode.
+ *
+ * The optional --capture control exercises the injected interception library:
+ * it issues one unselected, one selected and one subsequent submission against
+ * a fixed target, retains the image after each submission, and asserts that the
+ * observation restored every state value it touched. Nothing here is a
+ * maintained rendering path. */
+#define GL_SILENCE_DEPRECATION
 #import <Foundation/Foundation.h>
+#include <OpenGL/OpenGL.h>
+#include <OpenGL/gl.h>
+#include <OpenGL/glext.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "adapter.h"
@@ -23,24 +34,336 @@ static NSData *read_blob(NSString *directory, const char *name) {
     return data.length > 0 ? data : nil;
 }
 
+static int write_bytes(const char *path, const void *bytes, size_t size) {
+    NSData *body = [NSData dataWithBytes:bytes length:size];
+    return [body writeToFile:[NSString stringWithUTF8String:path] atomically:NO];
+}
+
+/* The injected interception control. The draw sequence distinguishes zero, one
+ * and two submissions of the selected draw through a deliberately non-idempotent
+ * additive blend: draw 1 contributes one triangle, draw 2 the selected one, and
+ * draw 3 repeats the selected arguments after the one-shot claim is spent. */
+typedef struct {
+    GLint active_texture;
+    GLint binding_active;
+    GLint binding_unit0;
+    GLint array_buffer;
+    GLint pixel_pack_buffer;
+    GLint pack_alignment;
+    GLint pack_row_length;
+    GLint pack_skip_pixels;
+    GLint pack_skip_rows;
+    GLint pack_swap_bytes;
+    GLint read_buffer;
+    GLint draw_buffer;
+    GLint program;
+    GLint draw_framebuffer;
+    GLint read_framebuffer;
+} CaptureState;
+
+static void capture_state(CaptureState *state) {
+    memset(state, 0, sizeof(*state));
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &state->active_texture);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &state->binding_active);
+    GLint active = state->active_texture;
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &state->binding_unit0);
+    glActiveTexture((GLenum)active);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &state->array_buffer);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &state->pixel_pack_buffer);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &state->pack_alignment);
+    glGetIntegerv(GL_PACK_ROW_LENGTH, &state->pack_row_length);
+    glGetIntegerv(GL_PACK_SKIP_PIXELS, &state->pack_skip_pixels);
+    glGetIntegerv(GL_PACK_SKIP_ROWS, &state->pack_skip_rows);
+    glGetIntegerv(GL_PACK_SWAP_BYTES, &state->pack_swap_bytes);
+    glGetIntegerv(GL_READ_BUFFER, &state->read_buffer);
+    glGetIntegerv(GL_DRAW_BUFFER, &state->draw_buffer);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &state->program);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &state->draw_framebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &state->read_framebuffer);
+}
+
+static int capture_state_unchanged(const CaptureState *before,
+                                   const char *when) {
+    CaptureState after;
+    capture_state(&after);
+    if (memcmp(before, &after, sizeof(*before)) == 0) return 1;
+    fprintf(stderr,
+            "capture state changed at %s: active %d/%d binding %d/%d unit0 %d/%d "
+            "array %d/%d pbo %d/%d align %d/%d row %d/%d skip %d/%d rows %d/%d "
+            "swap %d/%d read %d/%d draw %d/%d program %d/%d fb %d/%d readfb %d/%d\n",
+            when, (int)before->active_texture, (int)after.active_texture,
+            (int)before->binding_active, (int)after.binding_active,
+            (int)before->binding_unit0, (int)after.binding_unit0,
+            (int)before->array_buffer, (int)after.array_buffer,
+            (int)before->pixel_pack_buffer, (int)after.pixel_pack_buffer,
+            (int)before->pack_alignment, (int)after.pack_alignment,
+            (int)before->pack_row_length, (int)after.pack_row_length,
+            (int)before->pack_skip_pixels, (int)after.pack_skip_pixels,
+            (int)before->pack_skip_rows, (int)after.pack_skip_rows,
+            (int)before->pack_swap_bytes, (int)after.pack_swap_bytes,
+            (int)before->read_buffer, (int)after.read_buffer,
+            (int)before->draw_buffer, (int)after.draw_buffer,
+            (int)before->program, (int)after.program,
+            (int)before->draw_framebuffer, (int)after.draw_framebuffer,
+            (int)before->read_framebuffer, (int)after.read_framebuffer);
+    return 0;
+}
+
+/* Readback that restores every pixel-store value it changes. */
+static int read_target(const char *path, int width, int height) {
+    GLint read_buffer = 0, alignment = 0, row_length = 0, skip_pixels = 0;
+    GLint skip_rows = 0, swap_bytes = 0, pack_buffer = 0;
+    glGetIntegerv(GL_READ_BUFFER, &read_buffer);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+    glGetIntegerv(GL_PACK_ROW_LENGTH, &row_length);
+    glGetIntegerv(GL_PACK_SKIP_PIXELS, &skip_pixels);
+    glGetIntegerv(GL_PACK_SKIP_ROWS, &skip_rows);
+    glGetIntegerv(GL_PACK_SWAP_BYTES, &swap_bytes);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack_buffer);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_PACK_SWAP_BYTES, 0);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    size_t bytes = (size_t)width * (size_t)height * 4u;
+    uint8_t *pixels = (uint8_t *)malloc(bytes);
+    if (pixels == NULL) return 0;
+    glReadPixels(0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+    GLenum error = glGetError();
+    glPixelStorei(GL_PACK_ALIGNMENT, alignment);
+    glPixelStorei(GL_PACK_ROW_LENGTH, row_length);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, skip_pixels);
+    glPixelStorei(GL_PACK_SKIP_ROWS, skip_rows);
+    glPixelStorei(GL_PACK_SWAP_BYTES, swap_bytes);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack_buffer);
+    glReadBuffer((GLenum)read_buffer);
+    int ok = error == GL_NO_ERROR && write_bytes(path, pixels, bytes);
+    free(pixels);
+    return ok;
+}
+
+static GLuint compile_control_shader(GLenum type, const char *source) {
+    GLuint shader = glCreateShader(type);
+    glShaderSource(shader, 1, &source, NULL);
+    glCompileShader(shader);
+    GLint compiled = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+    if (!compiled) {
+        char log[1024] = {0};
+        glGetShaderInfoLog(shader, sizeof(log), NULL, log);
+        fprintf(stderr, "capture control shader failed: %s\n", log);
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+static int run_capture_control(NSString *output, int depth) {
+    CGLPixelFormatAttribute attributes[] = {
+        kCGLPFAOpenGLProfile, (CGLPixelFormatAttribute)kCGLOGLPVersion_Legacy,
+        kCGLPFAAccelerated,
+        kCGLPFAColorSize, (CGLPixelFormatAttribute)24,
+        kCGLPFAAlphaSize, (CGLPixelFormatAttribute)8,
+        kCGLPFADepthSize, (CGLPixelFormatAttribute)24,
+        kCGLPFAStencilSize, (CGLPixelFormatAttribute)8,
+        (CGLPixelFormatAttribute)0};
+    CGLPixelFormatObj format = NULL;
+    GLint format_count = 0;
+    CGLContextObj context = NULL;
+    if (CGLChoosePixelFormat(attributes, &format, &format_count) != kCGLNoError ||
+        format == NULL ||
+        CGLCreateContext(format, NULL, &context) != kCGLNoError || context == NULL) {
+        fprintf(stderr, "capture control: no legacy OpenGL context\n");
+        if (format != NULL) CGLDestroyPixelFormat(format);
+        return 4;
+    }
+    CGLSetCurrentContext(context);
+    const char *directory = output.UTF8String;
+    int failures = 0;
+
+    GLuint color_texture = 0, framebuffer = 0, depth_texture = 0, sampler = 0;
+    GLuint scratch_texture = 0, vertex_buffer = 0, scratch_buffer = 0;
+    GLuint pack_buffer = 0, program = 0;
+    glGenTextures(1, &color_texture);
+    glBindTexture(GL_TEXTURE_2D, color_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           color_texture, 0);
+    if (depth) {
+        glGenTextures(1, &depth_texture);
+        glBindTexture(GL_TEXTURE_2D, depth_texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 4, 4, 0,
+                     GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+                               depth_texture, 0);
+    }
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        fprintf(stderr, "capture control: framebuffer incomplete\n");
+        failures++;
+    }
+    glViewport(0, 0, 4, 4);
+    glDisable(GL_DITHER);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    const uint8_t white[4] = {255, 255, 255, 255};
+    glGenTextures(1, &sampler);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, sampler);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 white);
+    glGenTextures(1, &scratch_texture);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, scratch_texture);
+
+    static const char *vertex_source =
+        "#version 120\n"
+        "attribute vec2 in_POSITION;\n"
+        "varying vec2 v_uv;\n"
+        "void main() { v_uv = in_POSITION * 0.5 + 0.5;"
+        " gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
+    static const char *fragment_source =
+        "#version 120\n"
+        "uniform sampler2D MapSampler;\n"
+        "varying vec2 v_uv;\n"
+        "void main() { gl_FragColor = texture2D(MapSampler, v_uv) * 0.1; }\n";
+    GLuint vertex_shader = compile_control_shader(GL_VERTEX_SHADER, vertex_source);
+    GLuint fragment_shader = compile_control_shader(GL_FRAGMENT_SHADER, fragment_source);
+    if (vertex_shader == 0 || fragment_shader == 0) {
+        failures++;
+    } else {
+        program = glCreateProgram();
+        glAttachShader(program, vertex_shader);
+        glAttachShader(program, fragment_shader);
+        glLinkProgram(program);
+        GLint linked = 0;
+        glGetProgramiv(program, GL_LINK_STATUS, &linked);
+        if (!linked) failures++;
+        glDeleteShader(vertex_shader);
+        glDeleteShader(fragment_shader);
+    }
+    glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program, "MapSampler"), 0);
+
+    /* The first three vertices form a full-screen triangle; the last three are
+     * degenerate, so a six-vertex draw contributes exactly one triangle. */
+    const float vertices[12] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f,
+                                -1.0f, -1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
+    glGenBuffers(1, &vertex_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+    GLint position = glGetAttribLocation(program, "in_POSITION");
+    glEnableVertexAttribArray((GLuint)position);
+    glVertexAttribPointer((GLuint)position, 2, GL_FLOAT, GL_FALSE, 8,
+                          (const void *)0);
+    glGenBuffers(1, &scratch_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, scratch_buffer);
+    glBufferData(GL_ARRAY_BUFFER, 16, NULL, GL_STATIC_DRAW);
+    glGenBuffers(1, &pack_buffer);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, pack_buffer);
+    glBufferData(GL_PIXEL_PACK_BUFFER, 64, NULL, GL_STATIC_DRAW);
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+    glBlendEquation(GL_FUNC_ADD);
+    glReadBuffer(GL_NONE);
+    glPixelStorei(GL_PACK_ALIGNMENT, 8);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 2);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 1);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 1);
+    glPixelStorei(GL_PACK_SWAP_BYTES, 1);
+
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/unselected.bgra", directory);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    if (!read_target(path, 4, 4)) failures++;
+
+    CaptureState before;
+    capture_state(&before);
+    snprintf(path, sizeof(path), "%s/selected.bgra", directory);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (!capture_state_unchanged(&before, "the selected submission")) failures++;
+    if (!read_target(path, 4, 4)) failures++;
+
+    snprintf(path, sizeof(path), "%s/final.bgra", directory);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (!capture_state_unchanged(&before, "the subsequent submission")) failures++;
+    if (!read_target(path, 4, 4)) failures++;
+
+    glUseProgram(0);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glDeleteBuffers(1, &pack_buffer);
+    glDeleteBuffers(1, &scratch_buffer);
+    glDeleteBuffers(1, &vertex_buffer);
+    glDeleteProgram(program);
+    glDeleteTextures(1, &scratch_texture);
+    glDeleteTextures(1, &sampler);
+    if (depth_texture != 0) glDeleteTextures(1, &depth_texture);
+    glDeleteTextures(1, &color_texture);
+    glDeleteFramebuffers(1, &framebuffer);
+    CGLSetCurrentContext(NULL);
+    CGLDestroyContext(context);
+    CGLDestroyPixelFormat(format);
+    return failures == 0 ? 0 : 4;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
-        for (int i = 1; i + 1 < argc; i += 2) {
+        bool capture = false;
+        bool depth = false;
+        for (int i = 1; i < argc; i++) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
-            NSString *value = [NSString stringWithUTF8String:argv[i + 1]];
+            if ([flag isEqualToString:@"--capture"]) {
+                capture = true;
+                continue;
+            }
+            if ([flag isEqualToString:@"--depth"]) {
+                depth = true;
+                continue;
+            }
+            if (i + 1 >= argc) {
+                fprintf(stderr, "missing value for %s\n", argv[i]);
+                return 2;
+            }
+            NSString *value = [NSString stringWithUTF8String:argv[++i]];
             if ([flag isEqualToString:@"--input"]) input = value;
             else if ([flag isEqualToString:@"--out"]) output = value;
         }
-        if (input == nil || output == nil) {
-            fprintf(stderr, "usage: %s --input <fixture-dir> --out <dir>\n", argv[0]);
+        if (output == nil || (input == nil && !capture)) {
+            fprintf(stderr,
+                    "usage: %s --input <fixture-dir> --out <dir>\n"
+                    "       %s --capture [--depth] --out <dir>\n",
+                    argv[0], argv[0]);
             return 2;
         }
         [[NSFileManager defaultManager] createDirectoryAtPath:output
                                   withIntermediateDirectories:YES
                                                    attributes:nil
                                                         error:NULL];
+        if (capture) return run_capture_control(output, depth ? 1 : 0);
         /* The borrowed byte views are only valid while these objects live. */
         NSData *seed __attribute__((objc_precise_lifetime)) =
             read_blob(input, "blobs/seed.bgra");

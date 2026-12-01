@@ -18,8 +18,18 @@ target_compile_definitions(eu4-gl-observed PRIVATE
   glDrawElements=eu4_observed_draw_elements)
 target_compile_options(eu4-gl-observed PRIVATE -Wno-deprecated-declarations)
 
-add_library(eu4-gl-observer OBJECT validation/gl_observer.c)
+add_library(eu4-gl-observer OBJECT validation/gl_observer.c
+  tools/capture/gl_observation.c)
+target_include_directories(eu4-gl-observer PRIVATE renderer tools)
 target_compile_options(eu4-gl-observer PRIVATE -Wno-deprecated-declarations)
+
+# Native original-process interception. It compiles the same observation source
+# as the trusted observer; only the control adapter differs.
+add_library(eu4-gl-capture SHARED tools/capture/gl_observation.c
+  tools/capture/gl_interpose.c)
+target_include_directories(eu4-gl-capture PRIVATE renderer tools)
+target_compile_options(eu4-gl-capture PRIVATE -Wno-deprecated-declarations -Wall)
+target_link_libraries(eu4-gl-capture PRIVATE "-framework OpenGL")
 
 # One execution path: the development hosts are the trusted hosts, linked with
 # the same observer and adapters the independent qualifier compiles.

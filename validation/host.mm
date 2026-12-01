@@ -22,8 +22,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-void eu4_observer_configure(const char *output_dir, unsigned target_width,
-                            unsigned target_height, int omit);
+void eu4_observer_configure(const char *output_dir, int omit);
 #ifdef __cplusplus
 }
 #endif
@@ -71,6 +70,7 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--out"]) output = value;
             else if ([flag isEqualToString:@"--mode"]) mode = value;
         }
+        (void)mode;
         if (input == nil || output == nil) {
 #ifdef EU4_HOST_GL
             fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit\n",
@@ -80,8 +80,8 @@ int main(int argc, char **argv) {
 #endif
             return 2;
         }
-        int omit = [mode isEqualToString:@"omit"] ? 1 : 0;
 #ifdef EU4_HOST_GL
+        int omit = [mode isEqualToString:@"omit"] ? 1 : 0;
         if (omit == 0 && [mode isEqualToString:@"draw"] == NO) {
             fprintf(stderr, "unknown mode\n");
             return 2;
@@ -102,8 +102,7 @@ int main(int argc, char **argv) {
         }
         NSDictionary *detail = nil;
 #ifdef EU4_HOST_GL
-        eu4_observer_configure(output.UTF8String, workload.target.width,
-                               workload.target.height, omit);
+        eu4_observer_configure(output.UTF8String, omit);
         Eu4GlIdentity identity = {};
         status = eu4_replay_gl(&workload, output.UTF8String, &identity, reason,
                                sizeof(reason));
