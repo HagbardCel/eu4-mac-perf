@@ -433,11 +433,14 @@ static BOOL write_payloads(int directory, const Eu4GlObservation *observation,
         ok = write_blob(directory, blobs, relative, workload->buffers[i].bytes.data,
                         workload->buffers[i].bytes.size, artifacts);
     }
-    for (size_t i = 0; ok && i < workload->texture_count; i++) {
-        NSString *relative = [NSString stringWithFormat:@"blobs/texture-%zu.bin", i];
+    for (size_t i = 0; ok && i < workload->texture_binding_count; i++) {
+        const Eu4TextureBinding *binding = &workload->texture_bindings[i];
+        NSString *relative = [NSString stringWithFormat:@"blobs/texture-%u.bin",
+                              binding->unit];
         ok = write_blob(directory, blobs, relative,
-                        workload->textures[i].levels[0].data.data,
-                        workload->textures[i].levels[0].data.size, artifacts);
+                        workload->textures[binding->texture_index].levels[0].data.data,
+                        workload->textures[binding->texture_index].levels[0].data.size,
+                        artifacts);
     }
     for (size_t i = 0; ok && i < workload->uniform_count; i++) {
         NSString *relative = [NSString stringWithFormat:@"blobs/uniform-%s.bin",

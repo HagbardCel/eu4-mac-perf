@@ -131,24 +131,16 @@ def _required_artifacts(before: dict, problems: list[str]) -> dict[str, str]:
             continue
         required[f"blobs/buffer-{buffer - 1}.bin"] = record.get("sha256")
     uniforms = _expect_mapping(before.get("uniforms"), "uniforms", problems)
-    textures = before.get("textures")
-    if not isinstance(textures, list):
-        _problem(problems, "textures are missing or malformed")
-        textures = []
-    by_unit = {item.get("unit"): item for item in textures
-               if isinstance(item, dict) and isinstance(item.get("unit"), int)}
     for name, record in uniforms.items():
         if not isinstance(record, dict):
             _problem(problems, f"uniform {name} is malformed")
             continue
         if "unit" in record:
             unit = record.get("unit")
-            texture = by_unit.get(unit)
-            if texture is None or not isinstance(texture.get("texture_index"), int):
-                _problem(problems, f"sampler {name} has no texture resource")
+            if not isinstance(unit, int):
+                _problem(problems, f"sampler {name} has no unit")
                 continue
-            required[f"blobs/texture-{texture['texture_index']}.bin"] = \
-                record.get("sha256")
+            required[f"blobs/texture-{unit}.bin"] = record.get("sha256")
         else:
             required[f"blobs/uniform-{name}.bin"] = record.get("sha256")
     return {path: digest for path, digest in required.items()}
@@ -232,6 +224,28 @@ def verify(directory: Path | str) -> dict:
     if not isinstance(observation.get("continuity"), dict) or \
             not observation["continuity"].get("established"):
         _problem(problems, "attachment continuity was not established")
+    state_fields = ("blend_src_rgb", "blend_dst_rgb", "blend_src_alpha",
+                    "blend_dst_alpha", "blend_eq_rgb", "blend_eq_alpha",
+                    "depth_func", "depth_write", "stencil_func", "stencil_ref",
+                    "stencil_value_mask", "stencil_fail", "stencil_zfail",
+                    "stencil_zpass", "stencil_write_mask",
+                    "polygon_offset_factor", "polygon_offset_units",
+                    "alpha_func", "alpha_ref")
+    for field in state_fields:
+        if not isinstance(before.get(field), (int, float)):
+            _problem(problems, f"the effective state has no {field}")
+    color_bits = before.get("color_bits")
+    if not isinstance(color_bits, list) or len(color_bits) != 4:
+        _problem(problems, "the attachment colour precision is missing")
+    wrap_r = before.get("texture_wrap_r")
+    if not isinstance(wrap_r, dict):
+        _problem(problems, "texture wrap state is missing")
+        wrap_r = {}
+    for name, record in _expect_mapping(before.get("uniforms"), "uniforms",
+                                        problems).items():
+        if isinstance(record, dict) and "unit" in record:
+            if str(record["unit"]) not in wrap_r:
+                _problem(problems, f"sampler {name} has no wrap_r observation")
 
     required = _required_artifacts(before, problems)
     artifacts = observation.get("artifacts")

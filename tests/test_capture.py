@@ -82,18 +82,18 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(summary["evidence_tier"], "synthetic")
 
         before = report["before"]
-        self.assertEqual(before["state"]["blend"], True)
-        self.assertEqual(before["state"]["blend_src_rgb"], GL_ONE)
-        self.assertEqual(before["state"]["blend_dst_rgb"], GL_ONE)
-        self.assertEqual(before["state"]["blend_eq_rgb"], GL_FUNC_ADD)
-        self.assertEqual(before["state"]["blend_src_alpha"], GL_ONE)
-        self.assertEqual(before["state"]["blend_dst_alpha"], GL_ONE)
-        self.assertEqual(before["state"]["blend_eq_alpha"], GL_FUNC_ADD)
-        self.assertEqual(before["target"]["color_bits"], [8, 8, 8, 8])
-        self.assertEqual(before["textures"][0]["sampler"]["wrap_r"], GL_REPEAT)
-        self.assertEqual(before["textures"][0]["sampler"]["wrap_s"],
+        self.assertEqual(before["blend"], True)
+        self.assertEqual(before["blend_src_rgb"], GL_ONE)
+        self.assertEqual(before["blend_dst_rgb"], GL_ONE)
+        self.assertEqual(before["blend_eq_rgb"], GL_FUNC_ADD)
+        self.assertEqual(before["blend_src_alpha"], GL_ONE)
+        self.assertEqual(before["blend_dst_alpha"], GL_ONE)
+        self.assertEqual(before["blend_eq_alpha"], GL_FUNC_ADD)
+        self.assertEqual(before["color_bits"], [8, 8, 8, 8])
+        self.assertEqual(before["texture_wrap_r"]["0"], GL_REPEAT)
+        self.assertEqual(before["uniforms"]["MapSampler"]["sampler"][2],
                          GL_CLAMP_TO_EDGE)
-        self.assertEqual(before["draw_full"]["indexed"], False)
+        self.assertEqual(before["index_type"], 0)
 
         # Both active attributes name the same retained buffer resource.
         buffers = {record["buffer"] for record in before["attributes"].values()}

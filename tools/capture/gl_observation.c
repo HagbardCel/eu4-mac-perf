@@ -520,29 +520,6 @@ static Eu4Status collect_buffers_and_attributes(Eu4GlObservation *observation,
     return check_gl_error("attribute_restore", reason, reason_size);
 }
 
-static uint32_t uniform_shape(GLenum type, Eu4UniformScalar *scalar,
-                              uint32_t *rows, uint32_t *columns) {
-    *columns = 1;
-    switch (type) {
-        case GL_FLOAT: *scalar = EU4_UNIFORM_FLOAT; *rows = 1; return 1;
-        case GL_FLOAT_VEC2: *scalar = EU4_UNIFORM_FLOAT; *rows = 2; return 1;
-        case GL_FLOAT_VEC3: *scalar = EU4_UNIFORM_FLOAT; *rows = 3; return 1;
-        case GL_FLOAT_VEC4: *scalar = EU4_UNIFORM_FLOAT; *rows = 4; return 1;
-        case GL_INT: *scalar = EU4_UNIFORM_INT; *rows = 1; return 1;
-        case GL_INT_VEC2: *scalar = EU4_UNIFORM_INT; *rows = 2; return 1;
-        case GL_INT_VEC3: *scalar = EU4_UNIFORM_INT; *rows = 3; return 1;
-        case GL_INT_VEC4: *scalar = EU4_UNIFORM_INT; *rows = 4; return 1;
-        case GL_BOOL: *scalar = EU4_UNIFORM_BOOL; *rows = 1; return 1;
-        case GL_BOOL_VEC2: *scalar = EU4_UNIFORM_BOOL; *rows = 2; return 1;
-        case GL_BOOL_VEC3: *scalar = EU4_UNIFORM_BOOL; *rows = 3; return 1;
-        case GL_BOOL_VEC4: *scalar = EU4_UNIFORM_BOOL; *rows = 4; return 1;
-        case GL_FLOAT_MAT2: *scalar = EU4_UNIFORM_FLOAT; *rows = 2; *columns = 2; return 1;
-        case GL_FLOAT_MAT3: *scalar = EU4_UNIFORM_FLOAT; *rows = 3; *columns = 3; return 1;
-        case GL_FLOAT_MAT4: *scalar = EU4_UNIFORM_FLOAT; *rows = 4; *columns = 4; return 1;
-        default: return 0;
-    }
-}
-
 /* Effective sampling state and level-0 content for one texture unit. The
  * texture must stay selected on the unit until its content is read; the
  * readback uses tight packing and no pixel-pack buffer, and restores both. */
@@ -746,10 +723,12 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
             workload->sampler_count++;
             continue;
         }
-        Eu4UniformScalar scalar = EU4_UNIFORM_FLOAT;
-        uint32_t rows = 0, columns = 0;
-        if (!uniform_shape(type, &scalar, &rows, &columns) || array_size < 1 ||
-            array_size > 512) {
+        uint32_t rows = type == GL_FLOAT ? 1
+                      : type == GL_FLOAT_VEC2 ? 2
+                      : type == GL_FLOAT_VEC3 ? 3
+                      : type == GL_FLOAT_VEC4 ? 4
+                                              : 0;
+        if (rows == 0 || array_size < 1 || array_size > 512) {
             return unsupported(reason, reason_size, "unsupported_uniform_type %s",
                                name);
         }
@@ -760,11 +739,11 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
         }
         Eu4Uniform *uniform = &workload->uniforms[workload->uniform_count];
         snprintf(uniform->name, sizeof(uniform->name), "%s", name);
-        uniform->scalar = scalar;
+        uniform->scalar = EU4_UNIFORM_FLOAT;
         uniform->rows = rows;
-        uniform->columns = columns;
+        uniform->columns = 1;
         uniform->elements = (uint32_t)array_size;
-        size_t extent = (size_t)rows * columns * (size_t)array_size * 4u;
+        size_t extent = (size_t)rows * (size_t)array_size * 4u;
         uint8_t *values = take(observation, extent);
         if (values == NULL) return execution(reason, reason_size, "out_of_memory");
         uniform->data = (Eu4Bytes){values, extent};
@@ -781,13 +760,8 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                 return unsupported(reason, reason_size,
                                    "uniform_location_missing %s", element_name);
             }
-            float *slot = (float *)(values +
-                                    (size_t)element * rows * columns * 4u);
-            if (scalar == EU4_UNIFORM_FLOAT) {
-                glGetUniformfv(program, location, slot);
-            } else {
-                glGetUniformiv(program, location, (GLint *)slot);
-            }
+            glGetUniformfv(program, location,
+                           (float *)(values + (size_t)element * rows * 4u));
         }
         workload->uniform_count++;
     }
