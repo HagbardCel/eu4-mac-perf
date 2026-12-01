@@ -27,14 +27,21 @@ extern "C" {
 
 typedef struct Eu4MetalResources Eu4MetalResources;
 
+/* Prepare resources from an already validated workload. Backend admission runs
+ * before any Metal object is allocated and refuses valid operations this
+ * implementation cannot execute faithfully.
+ *
+ * The returned resources belong to `workload` and are the execution handle;
+ * the caller must keep that workload and its descriptors immutable until
+ * metal_release(). */
 Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                         Eu4MetalResources **out, char *reason,
                         size_t reason_size);
 
-/* Encode the draw into `command`. The caller commits and waits. */
-Eu4Status metal_draw(const Eu4Workload *workload, Eu4MetalResources *resources,
-                     id<MTLCommandBuffer> command, char *reason,
-                     size_t reason_size);
+/* Encode the draw into `command`. The caller commits and waits. The prepared
+ * resources are the execution handle and identify their workload. */
+Eu4Status metal_draw(Eu4MetalResources *resources, id<MTLCommandBuffer> command,
+                     char *reason, size_t reason_size);
 
 /* The actual render target, so the calling adapter reads what was rendered
  * instead of trusting a backend-provided copy. Rows are top-left. */

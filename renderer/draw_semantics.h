@@ -1,18 +1,21 @@
 #ifndef EU4_DRAW_SEMANTICS_H
 #define EU4_DRAW_SEMANTICS_H
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 /* Small, header-only contracts shared by the native backends and the workload
    validator. They encode original OpenGL behaviour established from the Ghidra
    decompilation and the differential reference; they never select behaviour by
    caller, scene or case identity.
 
-   The indexed-range, capture-range and replay-index helpers that the
-   historical capture and replay modules also used were removed with those
-   modules: indexed and instanced operations are not implemented here, and
-   preserving unused transferred code is not a reason to keep it. Their
-   findings remain in docs/knowledge/. */
+   The indexed-range helpers were recovered from the historical
+   eu4_gfx_draw_semantics.h and generalized to a bounded byte view with an
+   explicit index width. The capture-capacity and replay-index rules are not
+   restored: they described the historical recorder, not the rendering
+   contract. */
 
 /* MTLPrimitiveType numeric values (Metal/Metal.h). -1 means unsupported. */
 static inline int eu4_gfx_metal_topology(uint32_t gl_mode) {
@@ -47,6 +50,85 @@ static inline int eu4_gfx_gl_type_size(uint32_t gl_type) {
         default:
             return 0;
     }
+}
+
+/* Width in bytes of one represented GL index value, or 0 when the type is not
+   part of the common representation. */
+static inline uint32_t eu4_gfx_index_width(uint32_t gl_index_type) {
+    switch (gl_index_type) {
+        case 0x1401: return 1; /* GL_UNSIGNED_BYTE */
+        case 0x1403: return 2; /* GL_UNSIGNED_SHORT */
+        case 0x1405: return 4; /* GL_UNSIGNED_INT */
+        default: return 0;
+    }
+}
+
+/* Decode one index from a bounded byte view without assuming natural
+   alignment. The caller has already verified that offset + width <= size. */
+static inline uint64_t eu4_gfx_index_value(const uint8_t *bytes, size_t offset,
+                                           uint32_t width) {
+    switch (width) {
+        case 1: return bytes[offset];
+        case 2: {
+            uint16_t value = 0;
+            memcpy(&value, bytes + offset, sizeof(value));
+            return value;
+        }
+        default: {
+            uint32_t value = 0;
+            memcpy(&value, bytes + offset, sizeof(value));
+            return value;
+        }
+    }
+}
+
+typedef enum {
+    EU4_INDEX_RANGE_OK = 0,
+    EU4_INDEX_RANGE_INVALID_VIEW,
+    EU4_INDEX_RANGE_INVALID_VERTEX
+} Eu4IndexRangeStatus;
+
+/* The effective vertex range accessed by an indexed draw. This is the one
+ * authority for index-view bounds and signed base-vertex addition.
+ *
+ * bytes/offset/width/count describe the bounded index view and base_vertex is
+ * added to every decoded index. `vmax` receives the inclusive highest effective
+ * vertex. The view must contain every index, and each effective index must lie
+ * in the documented [0, INT32_MAX] domain. */
+static inline Eu4IndexRangeStatus eu4_gfx_indexed_range(
+    const uint8_t *bytes, size_t size, size_t offset, uint32_t width,
+    uint32_t count, int32_t base_vertex, int64_t *vmax) {
+    if (bytes == NULL || count == 0 || (width != 1 && width != 2 && width != 4)) {
+        return EU4_INDEX_RANGE_INVALID_VIEW;
+    }
+    if (offset > size || width > size - offset ||
+        (size_t)count > (size - offset) / width) {
+        return EU4_INDEX_RANGE_INVALID_VIEW;
+    }
+    int64_t highest = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint64_t index = eu4_gfx_index_value(bytes, offset + (size_t)i * width, width);
+        int64_t effective = (int64_t)index + (int64_t)base_vertex;
+        if (effective < 0 || effective > INT32_MAX) {
+            return EU4_INDEX_RANGE_INVALID_VERTEX;
+        }
+        if (i == 0 || effective > highest) highest = effective;
+    }
+    *vmax = highest;
+    return EU4_INDEX_RANGE_OK;
+}
+
+/* Exclusive end of the bytes an attribute accesses:
+ * offset + amax * stride + element_width. Checked multiplication and addition;
+ * no complete trailing stride is required after the final element. */
+static inline bool eu4_gfx_attribute_end(int64_t amax, int32_t stride, int32_t offset,
+                                         uint64_t element_width, uint64_t *end) {
+    if (amax < 0 || stride <= 0 || offset < 0 || element_width == 0) return false;
+    uint64_t span = (uint64_t)stride;
+    uint64_t count = (uint64_t)amax;
+    if (count > (UINT64_MAX - (uint64_t)offset - element_width) / span) return false;
+    *end = (uint64_t)offset + count * span + element_width;
+    return true;
 }
 
 /* The four engine colour-mask bytes (GL order R,G,B,A) to MTLColorWriteMask

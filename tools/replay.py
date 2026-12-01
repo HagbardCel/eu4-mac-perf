@@ -40,6 +40,7 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     report_path = out_dir / "execution.json"
     report = json.loads(report_path.read_text()) if report_path.is_file() else {}
     report["exit_code"] = completed.returncode
+    report["stdout"] = completed.stdout
     report["stderr"] = completed.stderr.strip()
     report["ok"] = completed.returncode == 0 and report.get("execution") == "completed"
     return report

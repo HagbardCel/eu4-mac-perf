@@ -202,6 +202,24 @@ def build(command: list[str], *, directory: Path, readable=(), linker: Path) -> 
     return {"command": [str(argument) for argument in command]}
 
 
+def compile_host(candidate_sources: Path, build_dir: Path, architecture: str,
+                 tools: dict, name: str, define: str, sources: list[str],
+                 framework: str) -> tuple:
+    """Link the trusted host/loader/adapter with backend-specific inputs."""
+    readable = compiler_inputs(candidate_sources, tools)
+    executable = build_dir / name
+    recipe = build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
+                    "-fobjc-arc",
+                    "-I", str(REPO_ROOT / "renderer"),
+                    "-I", str(candidate_sources / "renderer"),
+                    *sources, "-D" + define,
+                    "-framework", framework, "-framework", "Foundation",
+                    "-o", str(executable)],
+                   directory=build_dir, readable=readable,
+                   linker=Path(tools["linker"]))
+    return executable, recipe
+
+
 def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
                tools: dict) -> tuple:
     readable = compiler_inputs(candidate_sources, tools)
@@ -222,39 +240,24 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
                          "-o", str(observer)],
                         directory=build_dir, readable=readable,
                         linker=Path(tools["linker"])))
-    executable = build_dir / "gl-host"
-    recipe.append(build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
-                         "-fobjc-arc",
-                         "-I", str(REPO_ROOT / "renderer"),
-                         "-I", str(candidate_sources / "renderer"),
-                         str(observer), str(REPO_ROOT / "validation/host.mm"),
-           "-DEU4_HOST_GL",
-                         str(REPO_ROOT / "renderer/adapter_gl.mm"),
-                         str(REPO_ROOT / "renderer/workload.mm"), str(object_path),
-                         "-framework", "OpenGL", "-framework", "Foundation",
-                         "-o", str(executable)],
-                        directory=build_dir, readable=readable,
-                        linker=Path(tools["linker"])))
+    executable, link = compile_host(
+        candidate_sources, build_dir, architecture, tools, "gl-host", "EU4_HOST_GL",
+        [str(observer), str(REPO_ROOT / "validation/host.mm"),
+         str(REPO_ROOT / "renderer/adapter_gl.mm"),
+         str(REPO_ROOT / "renderer/workload.mm"), str(object_path)], "OpenGL")
+    recipe.append(link)
     return executable, recipe
 
 
 def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str,
                   tools: dict) -> tuple:
-    readable = compiler_inputs(candidate_sources, tools)
-    executable = build_dir / "metal-host"
-    recipe = build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
-                    "-fobjc-arc",
-                    "-I", str(REPO_ROOT / "renderer"),
-                    "-I", str(candidate_sources / "renderer"),
-                    str(REPO_ROOT / "validation/host.mm"),
-                    "-DEU4_HOST_METAL",
-                    str(REPO_ROOT / "renderer/adapter_metal.mm"),
-                    str(candidate_sources / "renderer/metal/backend.mm"),
-                    str(REPO_ROOT / "renderer/workload.mm"),
-                    "-framework", "Metal", "-framework", "Foundation",
-                    "-o", str(executable)],
-                   directory=build_dir, readable=readable,
-                   linker=Path(tools["linker"]))
+    executable, recipe = compile_host(
+        candidate_sources, build_dir, architecture, tools, "metal-host",
+        "EU4_HOST_METAL",
+        [str(REPO_ROOT / "validation/host.mm"),
+         str(REPO_ROOT / "renderer/adapter_metal.mm"),
+         str(candidate_sources / "renderer/metal/backend.mm"),
+         str(REPO_ROOT / "renderer/workload.mm")], "Metal")
     return executable, [recipe]
 
 
@@ -389,14 +392,19 @@ def gl_expectations(workload: dict) -> dict:
                 gl_sampler["anisotropy"],
             ],
         }
+    labels = resource_labels({
+        item["name"]: item["buffer"]
+        for item in workload["attributes"] if item.get("enabled")
+    })
     attributes = {
         item["name"]: {
             "location": item["location"], "components": item["components"],
             "type": item["gl_type"], "stride": item["stride"], "enabled": 1,
             "normalized": int(item["normalized"]), "offset": item["offset"],
             "sha256": resource_sha256(workload, item["buffer"]),
+            "resource": labels[item["name"]],
         }
-        for item in workload["attributes"]
+        for item in workload["attributes"] if item.get("enabled")
     }
     restored = {
         "mode": workload["draw"]["mode"], "first": workload["draw"]["first"],
@@ -430,12 +438,49 @@ def gl_expectations(workload: dict) -> dict:
         restored["attachments"] = {
             "color_type": 0x1702, "color_level": 0, "depth_type": 0,
             "stencil_type": 0,
-            "format": 0x8C43 if gl["framebuffer_srgb"] else 0x8058,
+            "format": target["internal_format"],
             "width": target["width"], "height": target["height"],
             "samples": 0 if target["samples"] <= 1 else target["samples"],
         }
     return {"restore": {**restored, "submitted": 0},
             "post": {**restored, "submitted": 1}}
+
+
+def resource_labels(bindings: dict) -> dict:
+    """Pure canonicalization: first name per identity, None stays unbound."""
+    representatives = {}
+    return {
+        name: (None if identity is None
+               else representatives.setdefault(identity, name))
+        for name, identity in sorted(bindings.items())
+    }
+
+
+def canonical_rows(rows: list) -> list:
+    """Replace native labels with canonical sharing labels for comparison."""
+    canonical = []
+    for row in rows:
+        row = dict(row)
+        attributes = row.get("attributes")
+        if not isinstance(attributes, dict):
+            raise ValueError("row has no attribute observation")
+        bindings = {}
+        for name in sorted(attributes):
+            record = attributes[name]
+            if "buffer" not in record:
+                raise ValueError(f"attribute {name} has no buffer observation")
+            value = record["buffer"]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"attribute {name} has a malformed buffer observation")
+            bindings[name] = None if value == 0 else value
+        labels = resource_labels(bindings)
+        row["attributes"] = {
+            name: {**{key: value for key, value in record.items() if key != "buffer"},
+                   "resource": labels[name]}
+            for name, record in attributes.items()
+        }
+        canonical.append(row)
+    return canonical
 
 
 def gl_shader_identities(workload: dict) -> dict:
@@ -565,23 +610,28 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         }
 
     draw, omission = observations["draw"], observations["omit"]
+    try:
+        comparison = {mode: canonical_rows(observation["rows"])
+                      for mode, observation in observations.items()}
+    except (ValueError, TypeError) as malformed:
+        raise QualificationProblem(
+            "execution_error", f"malformed GL resource observation: {malformed}") from malformed
     for mode, observation in observations.items():
         check_environment(observation["environment"], case.get("environment"))
-
     problems = []
     for phase in ("restore", "post"):
         index = 0 if phase == "restore" else 1
         for field, expected in expectations[phase].items():
-            actual = draw["rows"][index].get(field)
+            actual = comparison["draw"][index].get(field)
             if actual != expected:
                 problems.append(f"{phase}.{field} differs: expected {expected!r} "
                                 f"observed {actual!r}")
-        if phase == "post" and draw["rows"][1].get("submitted") != 1:
+        if phase == "post" and comparison["draw"][1].get("submitted") != 1:
             problems.append("the normal control did not submit exactly one draw")
-        if omission["rows"][index].get("submitted") != 0:
+        if comparison["omit"][index].get("submitted") != 0:
             problems.append("the omission control submitted a draw")
-    if omission["rows"] != [{**draw["rows"][0], "submitted": 0},
-                            {**draw["rows"][1], "submitted": 0}]:
+    if comparison["omit"] != [{**comparison["draw"][0], "submitted": 0},
+                              {**comparison["draw"][1], "submitted": 0}]:
         problems.append("the omission control observed restored state that the "
                         "normal control did not")
 
@@ -607,13 +657,12 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                                                     case, width, height,
                                                     "lower_left"),
     }
-    seed_canonical = canonical_pixels(
-        seed, width=width, height=height, layout=seed_declaration["layout"],
-        origin=seed_declaration["origin"])
-    reference_canonical = canonical_pixels(
-        reference, width=width, height=height, layout=case["reference"]["layout"],
-        origin=case["reference"]["origin"])
-    changed = int((seed_canonical != reference_canonical).any(axis=2).sum())
+    changed = compare_pixels(
+        seed, reference, width=width, height=height,
+        reference_layout=seed_declaration["layout"],
+        reference_origin=seed_declaration["origin"],
+        actual_layout=case["reference"]["layout"],
+        actual_origin=case["reference"]["origin"])["mismatched_pixels"]
     statistics["draw_changes"] = changed
     if statistics["restore_vs_seed"]["exact"] is False:
         problems.append("the seeded attachment was not restored exactly")

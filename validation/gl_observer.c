@@ -150,9 +150,10 @@ static void observe_inputs(GLuint program, GLint uniforms, GLint attributes) {
         void *pointer = NULL;
         glGetVertexAttribPointerv(index, GL_VERTEX_ATTRIB_ARRAY_POINTER, &pointer);
         printf("%s\"%s\":{\"location\":%d,\"enabled\":%d,\"components\":%d,"
-               "\"type\":%d,\"stride\":%d,\"normalized\":%d,\"offset\":%zu",
+               "\"type\":%d,\"stride\":%d,\"normalized\":%d,\"offset\":%zu,"
+               "\"buffer\":%d",
                i ? "," : "", name, location, enabled, count, type, stride, normalized,
-               (size_t)(uintptr_t)pointer);
+               (size_t)(uintptr_t)pointer, binding);
         if (binding) {
             glBindBuffer(GL_ARRAY_BUFFER, (GLuint)binding);
             GLint length = 0;

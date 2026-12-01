@@ -49,23 +49,18 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
     Eu4GlResources *resources = NULL;
     Eu4Status status = gl_prepare(workload, &resources, reason, reason_size);
     if (status == EU4_OK) {
-        status = gl_draw(workload, resources, reason, reason_size);
-    }
-    size_t bytes = (size_t)workload->target.width * workload->target.height * 4u;
-    uint8_t *pixels = status == EU4_OK ? (uint8_t *)calloc(bytes, 1) : NULL;
-    if (status == EU4_OK && pixels == NULL) {
-        snprintf(reason, reason_size, "out of memory for readback");
-        status = EU4_EXECUTION_ERROR;
+        status = gl_draw(resources, reason, reason_size);
     }
     if (status == EU4_OK) {
-        /* Synchronous glReadPixels establishes completion here; the trusted
-           observer synchronises its own post-draw observation. */
-        status = gl_read_color(workload, resources, pixels, reason, reason_size);
+        status = readback_result(
+            workload, out_dir,
+            [&](uint8_t *pixels) {
+                /* Synchronous glReadPixels establishes completion here; the
+                   trusted observer synchronises its own post-draw observation. */
+                return gl_read_color(resources, pixels, reason, reason_size);
+            },
+            reason, reason_size);
     }
-    if (status == EU4_OK) {
-        status = write_result(out_dir, pixels, bytes, reason, reason_size);
-    }
-    free(pixels);
     gl_release(resources);
     CGLSetCurrentContext(NULL);
     CGLDestroyContext(context);

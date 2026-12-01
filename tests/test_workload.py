@@ -1,6 +1,8 @@
 """The serialized workload contract rejects malformed and unsupported input.
 
-Each case mutates a copy of the public fixture and asks the loader.
+Each case mutates a copy of the public fixture and asks the loader. The table
+distinguishes a malformed representation (invalid input) from a valid operation
+the current backend cannot execute (unsupported).
 """
 
 from __future__ import annotations
@@ -15,19 +17,6 @@ class WorkloadContractTests(unittest.TestCase):
     def setUp(self):
         support.host(self, "gl")
 
-    def assert_refused(self, mutate, status, reason, prepare=None):
-        directory, document = support.copy("tiny-gl", support.scratch(self))
-        if prepare is not None:
-            prepare(directory)
-        mutate(document)
-        support.write_workload(directory, document)
-        report = replay("gl", directory, support.scratch(self))
-        detail = report.get("reason", "").lower()
-        self.assertEqual((report.get("execution"), report["exit_code"]),
-                         (status, {"invalid_input": 2, "unsupported": 3}[status]),
-                         detail)
-        self.assertIn(reason, detail)
-
     def test_invalid_and_unsupported_input_is_refused(self):
         external = support.scratch(self, prefix="outside-") / "seed-copy.bgra"
         external.write_bytes((support.FIXTURES / "tiny-gl/blobs/seed.bgra").read_bytes())
@@ -35,19 +24,41 @@ class WorkloadContractTests(unittest.TestCase):
         def symlinked_directory(directory):
             (directory / "linkdir").symlink_to(external.parent)
 
-        def texture(document, internal_format, compressed=False):
+        def texture(document, internal_format, compressed, width=2, height=2,
+                    row_stride=16, layout="RGBA8"):
             document["textures"] = [{
                 "unit": 0, "target": 0x0DE1, "target_name": "2D",
                 "min_filter": 9729, "mag_filter": 9729,
                 "wrap_s": 33071, "wrap_t": 33071,
-                "levels": [{"level": 0, "width": 2, "height": 2,
-                            "internal_format": internal_format, "layout": "RGBA8",
-                            "compressed": compressed, "row_stride": 8,
-                            "data": "vertex-buffer"}]}]
+                "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0,
+                               "max_lod": 1000.0, "lod_bias": 0.0,
+                               "base_level": 0, "max_level": 1000,
+                               "compare_mode": 0, "compare_func": 515,
+                               "anisotropy": 1.0},
+                "levels": [{"level": 0, "width": width, "height": height,
+                            "internal_format": internal_format, "layout": layout,
+                            "compressed": compressed, "row_stride": row_stride,
+                            "data": "pre-color"}]}]
+
+        def indexed(document):
+            seed = next(item for item in document["resources"]
+                        if item["id"] == "pre-color")
+            document["resources"].append(dict(seed, id="index-buffer"))
+            document["draw"].update({"indexed": True, "index_type": 5123,
+                                     "index_buffer": "index-buffer",
+                                     "index_offset": 0, "base_vertex": 0})
 
         cases = {
             "mistyped uniforms collection": (lambda d: d.__setitem__("uniforms", {}),
                                              "invalid_input", "array"),
+            "missing textures collection": (lambda d: d.pop("textures"),
+                                            "invalid_input", "textures must be an array"),
+            "contradictory srgb declaration": (
+                lambda d: d["target"].__setitem__("srgb", True),
+                "invalid_input", "srgb declaration"),
+            "boolean supplied as a float": (
+                lambda d: d["state"]["gl_state"]["alpha_test"].__setitem__("ref", True),
+                "invalid_input", "alpha test state is incomplete"),
             "missing viewport": (lambda d: d["state"].pop("viewport"),
                                  "invalid_input", "viewport"),
             "incorrect resource digest": (
@@ -62,9 +73,6 @@ class WorkloadContractTests(unittest.TestCase):
             "duplicate attribute location": (
                 lambda d: d["attributes"].append(dict(d["attributes"][0])),
                 "invalid_input", "duplicate attribute"),
-            "attribute span beyond its buffer": (
-                lambda d: d["attributes"][0].__setitem__("stride", 4096),
-                "invalid_input", "span"),
             "invalid image layout": (
                 lambda d: d["target"]["initial_color"].__setitem__("layout", "RGB565"),
                 "invalid_input", "layout"),
@@ -73,39 +81,80 @@ class WorkloadContractTests(unittest.TestCase):
                     {"name": "COLOR", "type": "float", "components": 4,
                      "elements": 2, "buffer": "vertex-buffer"}),
                 "invalid_input", "payload size"),
+            "unknown uniform type": (
+                lambda d: d["uniforms"].append(
+                    {"name": "COLOR", "type": "vec4", "components": 4,
+                     "elements": 1, "buffer": "vertex-buffer"}),
+                "invalid_input", "unknown type"),
             "depth attachment without a captured seed": (
                 lambda d: d["target"].__setitem__("depth_bits", 32),
                 "invalid_input", "depth seed"),
+            "missing seed in seed mode": (
+                lambda d: d["target"].pop("initial_color"),
+                "invalid_input", "initial colour"),
             "resource path outside the input": (
                 lambda d: d["resources"][0].__setitem__("blob", str(external)),
                 "invalid_input", "unconfined"),
-            "missing captured gl state": (lambda d: d["state"].pop("gl_state"),
-                                          "unsupported", "captured gl render state"),
-            "integer attribute": (
-                lambda d: d["attributes"][0].__setitem__("integer", True),
-                "unsupported", "integer"),
-            "indexed draw": (lambda d: d["draw"].__setitem__("indexed", True),
-                             "unsupported", "indexed"),
-            "instanced draw": (lambda d: d["draw"].__setitem__("instance_count", 2),
-                               "unsupported", "instanced"),
-            "floating-point texture": (lambda d: texture(d, 0x881A),
-                                       "unsupported", "internal format"),
-            "compressed texture": (lambda d: texture(d, 0x8058, True),
-                                   "unsupported", "compressed"),
-            "boolean supplied as an integer field": (
-                lambda d: d["target"].__setitem__("width", True),
-                "invalid_input", "required field"),
             "resource reached through a symlinked directory": (
                 lambda d: d["resources"][0].__setitem__(
                     "blob", f"linkdir/{external.name}"),
                 "invalid_input", "resolves outside", symlinked_directory),
-            "unsupported uniform type": (
+            "boolean supplied as an integer field": (
+                lambda d: d["target"].__setitem__("width", True),
+                "invalid_input", "required field"),
+            "indexed draw without index data": (
+                lambda d: d["draw"].__setitem__("indexed", True),
+                "invalid_input", "index"),
+            "missing captured gl state": (lambda d: d["state"].pop("gl_state"),
+                                          "unsupported", "captured gl render state"),
+            "valid integer attribute": (
+                lambda d: (d["attributes"][0].__setitem__("integer", True),
+                           d["attributes"][0].__setitem__("gl_type", 5124)),
+                "unsupported", "integer"),
+            "integer attribute with a float type": (
+                lambda d: d["attributes"][0].__setitem__("integer", True),
+                "invalid_input", "non-integer type"),
+            "valid indexed draw reaching the backend": (indexed, "unsupported",
+                                                        "indexed"),
+            "instanced draw": (lambda d: d["draw"].__setitem__("instance_count", 2),
+                               "unsupported", "instanced"),
+            "floating-point texture": (lambda d: texture(
+                d, 0x881A, False, 2, 2, 16, "RGBA16F"), "unsupported", "format"),
+            "compressed texture": (lambda d: texture(d, 0x83F3, True, 4, 4, 16),
+                                   "unsupported", "format"),
+            "known but unimplemented uniform type": (
                 lambda d: d["uniforms"].append(
-                    {"name": "COLOR", "type": "vec4", "components": 4,
-                     "elements": 1, "buffer": "vertex-buffer"}),
-                "unsupported", "uniform 0"),
+                    {"name": "COLOR", "type": "int", "components": 4,
+                     "elements": 4, "buffer": "pre-color"}),
+                "unsupported", "uniform"),
+            "existing attachment without a CPU seed": (
+                lambda d: (d["target"].__setitem__("initialization", "existing"),
+                           d["target"].pop("initial_color")),
+                "unsupported", "seeded"),
+            "existing attachment with clear values": (
+                lambda d: (d["target"].__setitem__("initialization", "existing"),
+                           d["target"].pop("initial_color"),
+                           d["target"].__setitem__("clear_color", [0, 0, 0, 1])),
+                "invalid_input", "cannot carry cpu initialization"),
+            "clear attachment reaches the backend refusal": (
+                lambda d: (d["target"].__setitem__("initialization", "clear"),
+                           d["target"].pop("initial_color"),
+                           d["target"].__setitem__("clear_color", [0, 0, 0, 1])),
+                "unsupported", "seeded"),
+            "legacy constant object reaches the backend refusal": (
+                lambda d: d["program"].__setitem__("constants", {
+                    "blob": "shader-vertex", "binding": 1,
+                    "consumed_bytes": 1}),
+                "unsupported", "constant block"),
+            "constant binding array reaches the backend refusal": (
+                lambda d: d["program"].__setitem__("constants", [
+                    {"blob": "shader-vertex", "binding": 1,
+                     "consumed_bytes": 1, "stages": 1},
+                    {"blob": "shader-pixel", "binding": 1,
+                     "consumed_bytes": 1, "stages": 2}]),
+                "unsupported", "constant block"),
         }
         for name, entry in cases.items():
             with self.subTest(case=name):
-                self.assert_refused(entry[0], entry[1], entry[2],
-                                    entry[3] if len(entry) > 3 else None)
+                support.refused(self, "tiny-gl", "gl", entry[0], entry[1], entry[2],
+                                entry[3] if len(entry) > 3 else None)

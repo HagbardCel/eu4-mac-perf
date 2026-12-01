@@ -27,7 +27,7 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *out_dir,
     Eu4Status status = metal_prepare(device, workload, &resources, reason, reason_size);
     if (status == EU4_OK) {
         id<MTLCommandBuffer> command = [queue commandBuffer];
-        status = metal_draw(workload, resources, command, reason, reason_size);
+        status = metal_draw(resources, command, reason, reason_size);
         if (status == EU4_OK) {
             [command commit];
             [command waitUntilCompleted];
@@ -42,31 +42,26 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *out_dir,
             }
         }
     }
-    size_t bytes = (size_t)workload->target.width * workload->target.height * 4u;
-    uint8_t *pixels = status == EU4_OK ? (uint8_t *)calloc(bytes, 1) : NULL;
-    if (status == EU4_OK && pixels == NULL) {
-        snprintf(reason, reason_size, "out of memory for readback");
-        status = EU4_EXECUTION_ERROR;
-    }
     if (status == EU4_OK) {
-        /* Read the actual render target, not a candidate-provided copy. */
-        id<MTLTexture> target = metal_target_texture(resources);
-        if (target == nil || target.storageMode != MTLStorageModeShared) {
-            snprintf(reason, reason_size,
-                     "the colour target is not directly readable");
-            status = EU4_UNSUPPORTED;
-        } else {
-            [target getBytes:pixels
-                 bytesPerRow:(NSUInteger)workload->target.width * 4u
-                  fromRegion:MTLRegionMake2D(0, 0, workload->target.width,
-                                             workload->target.height)
-                 mipmapLevel:0];
-        }
+        status = readback_result(
+            workload, out_dir,
+            [&](uint8_t *pixels) {
+                /* Read the actual render target, not a candidate-provided copy. */
+                id<MTLTexture> target = metal_target_texture(resources);
+                if (target == nil || target.storageMode != MTLStorageModeShared) {
+                    snprintf(reason, reason_size,
+                             "the colour target is not directly readable");
+                    return EU4_UNSUPPORTED;
+                }
+                [target getBytes:pixels
+                     bytesPerRow:(NSUInteger)workload->target.width * 4u
+                      fromRegion:MTLRegionMake2D(0, 0, workload->target.width,
+                                                 workload->target.height)
+                     mipmapLevel:0];
+                return EU4_OK;
+            },
+            reason, reason_size);
     }
-    if (status == EU4_OK) {
-        status = write_result(out_dir, pixels, bytes, reason, reason_size);
-    }
-    free(pixels);
     metal_release(resources);
     return status;
 }
