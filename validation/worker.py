@@ -14,9 +14,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import signal
 import subprocess
-import time
+
+from tools import process
 
 RESOURCE_FENCES = [
     '(allow process-exec-interpreter (literal "/usr/lib/dyld"))',
@@ -112,24 +112,10 @@ def run(command, *, writable: Path, readable=(), graphics: str | None = None,
     policy = profile(readable, writable, executables=admitted,
                      graphics=graphics or "none", translated=translated,
                      tools=tools, interpreted=interpreted)
-    with subprocess.Popen(
+    return process.run(
             ["/usr/bin/sandbox-exec", "-p", policy, *command],
-            cwd=writable, env=child_environment,
-            stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            start_new_session=True, text=True) as child:
-        try:
-            stdout, stderr = child.communicate(input=stdin_text, timeout=timeout)
-        except subprocess.TimeoutExpired as expired:
-            os.killpg(child.pid, signal.SIGKILL)
-            child.wait()
-            raise TimeoutError(f"qualification worker exceeded {timeout}s") from expired
-        finally:
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+            cwd=writable, env=child_environment, timeout=timeout,
+            stdin_text=stdin_text)
 
 
 def compile(command, *, readable=(), writable: Path, timeout: float = 240,

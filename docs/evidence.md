@@ -59,6 +59,32 @@ such invocations must respect the operator's protected-evidence policy.
 
 No additional sandboxing or authorization machinery is involved.
 
+## Static-research provenance
+
+The pinned executable's Ghidra project is an external research dependency. Its
+recording defaults to `$EU4_EVIDENCE_ROOT/original/ghidra_project.json`;
+`python3.14 -m tools.research --project-metadata <path>` selects another
+recording, such as existing historical metadata. The metadata names
+`project_dir`, `project_name`, `program_name` and `image_base`, and must agree
+with [knowledge/target.json](knowledge/target.json). The project directory and
+its `.gpr`/`.rep` members must already exist; they are never copied into the
+repository or the evidence root.
+
+A query opens that project with `-noanalysis -readOnly` and reports the program
+name, image base and executable SHA-256 recorded by Ghidra. Its `evidence_tier`
+is `static-analysis`. Ghidra's digest identifies the binary imported into the
+project; it does not independently authenticate every byte of a subsequently
+modified database. Independent machine-byte verification against the original
+Mach-O is a stronger requirement and is introduced only when a function
+qualification needs it.
+
+Exploratory queries produce no retained artifact. `--out <fresh-dir>` admits a
+fresh output directory through `tools.evidence.admit_output()` and writes one
+`query.json`; the protected trees are never writable. Established findings
+belong in `docs/knowledge/`, not in a query-artifact store. Opening the project
+rewrites Ghidra's transient `~index.dat`/`~index.bak` metadata; no program
+content is changed.
+
 ## Identity sources
 
 | Artifact           | Identity                                                           |

@@ -4,7 +4,7 @@
 
 Count every tracked authored source path once, including blank lines and comments:
 
-`.c .cpp .h .hpp .m .mm .metal .vert .frag .glsl .msl .py .js .sh .S .def .cmake`, plus `CMakeLists.txt`.
+`.c .cpp .h .hpp .m .mm .metal .vert .frag .glsl .msl .java .py .js .sh .S .def .cmake`, plus `CMakeLists.txt`.
 
 Authored shader sources are executable rendering input and are counted wherever
 they live, including fixtures additionally to their test host.
@@ -156,3 +156,32 @@ overall 29,500-line repository objective is unchanged.
 The five-case run at the corrected revision is recorded in [status.md](status.md).
 Its report supersedes earlier reports without overwriting them.
 
+## Static research addition
+
+Measured against the rebased integration base `2a1b5b7d` (7 248 maintained
+LOC; the canonical workload-contract budget above records the B.1 approval at a
+7 250 ceiling).
+
+| Responsibility | Preferred | Practical target | Actual |
+| --- | --- | --- | --- |
+| Python query interface (`tools/research.py`) | 210 | 270–290 | 365 |
+| Ghidra script (`tools/ghidra/QueryProgram.java`) | 330 | 410–430 | 479 |
+| Behavioural tests (`tests/test_research.py`) | 170 | 180–200 | 264 |
+| Shared process supervision (`tools/process.py`) | 40 | 41 | 41 |
+| Net shared changes (`tools/evidence.py`, `validation/worker.py`) | 0 | −13 | −13 |
+| **Net addition** | **750** | **900** | **1 136** |
+| **Repository after this change** | **7 998** | **8 148** | **8 384** |
+
+The implementation remains 186 above the practical 950 upper bound and 136
+above the original 1 000 escalation threshold. The base revision is already
+7 248 against an approved B.1 ceiling of 7 250, so this change raises the
+repository to 8 384. Operator approval is required before merge.
+
+This correction pass added the reviewed target binding, resolve-only candidate
+enumeration, exact metadata-byte hashing, native reference identity and
+ordering, exclusive retained-output publication, and independent `.rep`,
+pagination and oversized-response controls. Those changes increased the count
+relative to the reviewed `1 086`; no correctness check or required negative
+control was removed. The remaining savings are in the Python admission envelope
+and the test fixture; further compression would remove required provenance or
+failure controls rather than duplicate machinery.

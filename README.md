@@ -83,6 +83,47 @@ translated differently. The synthetic translated-geometry workload is a
 mandatory independent qualification case; development replay alone is not
 qualification.
 
+## Static research
+
+`python3.14 -m tools.research` answers one read-only query at a time against the
+persistent Ghidra project for the pinned executable. It never launches EU4,
+modifies the executable or re-analyses the program.
+
+```
+export GHIDRA_INSTALL=/path/to/ghidra
+python3.14 -m tools.research resolve _GfxDraw
+python3.14 -m tools.research function _GfxDraw
+python3.14 -m tools.research decompile _GfxSetConstantBuffer --limit 4000
+python3.14 -m tools.research disassemble 0x15ec36a --offset 10 --limit 5
+python3.14 -m tools.research callers _GfxDraw
+python3.14 -m tools.research xrefs 0x15ec36a
+python3.14 -m tools.research address 0x15ec36a
+python3.14 -m tools.research pcode 0x15ec36a
+```
+
+Targets are exact symbol names or RVAs into the pinned
+[docs/knowledge/target.json](docs/knowledge/target.json). `address`, `xrefs` and
+`pcode` require an RVA; the other operations accept a symbol or a function entry
+RVA. For `decompile`, `--offset` and `--limit` are Unicode character offsets
+into the pseudocode; every other paginated operation pages its result list.
+Collections default to 100 rows and allow at most 256; decompilation defaults to
+8,000 characters and allows at most 16,384. A response above 256 KiB is refused
+with a request for a smaller page, and an offset beyond the result set is a
+precise diagnostic. `resolve` is the only operation that enumerates candidate
+functions. Other function operations require exactly one match: none returns
+`absent`, several returns `ambiguous` with `match_count` and no operation
+payload. Resolve the exact RVA and repeat the query. The 256 KiB ceiling applies
+to the raw Java response consumed by Python; stdout and retained pretty-printed
+JSON may differ in size. Project metadata defaults to
+`$EU4_EVIDENCE_ROOT/original/ghidra_project.json`; `--project-metadata` reuses
+another recording. Every result carries the queried program identity, Ghidra
+version, normalized query and metadata-byte digest. `--out <fresh-dir>` admits
+a fresh directory through `tools.evidence.admit_output()` and writes one
+`query.json` with exclusive creation; an existing artifact is never overwritten.
+Exploratory queries need no artifact. Provenance and limitations are in
+[docs/evidence.md](docs/evidence.md).
+
+
 ## Acceptance workflow
 
 Two commands, in this order:

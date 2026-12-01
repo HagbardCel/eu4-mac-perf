@@ -94,6 +94,7 @@ Two commands, in this order:
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
 | Independent qualification | `validation/` | The four mandatory cases, confined compilation and execution, retained observations. |
+| Static Ghidra research | `tools/research.py`, `tools/ghidra/QueryProgram.java` | Read-only on-demand queries against the persistent project for the pinned executable: exact symbol/RVA resolution, function identity and body ranges, decompilation, disassembly, callers, callees, static address inspection, xrefs and P-code. Ghidra records imported-program identity, not every database byte. |
 
 ## Development observations of this revision
 
@@ -168,6 +169,41 @@ ignored.
 | Multiple vertex streams | Per-attribute buffer identities and strides | OpenGL and Metal both support; Metal uploads each captured buffer resource once and binds a layout per effective stride |
 | Multiple constant bindings | Stage-scoped binding array | Metal refuses beyond the reconstructed Sprite binding |
 
+## Static research acceptance
+
+Executed 2026-12-01 against the persistent project recorded at
+`$HOME/GhidraEU4/<sha>-dsh/ghidra_project.json`, with
+`GHIDRA_INSTALL=/Users/fabian/ghidra_12.2_PUBLIC` and the pinned
+[docs/knowledge/target.json](knowledge/target.json). The project was opened with
+`-noanalysis -readOnly`; EU4 was not launched and the executable was not
+modified.
+
+| Check | Result |
+| --- | --- |
+| Resolve `_GfxSetConstantBuffer` by name | `present`, RVA `0x15ec36a` |
+| Resolve `0x15ec36a` | same function |
+| Disassembly coverage | 21 instructions exactly tile `[0x15ec36a,0x15ec3b5)` |
+| Instruction-window digest | `8e5f94bf…32943`, matches `target.json` |
+| Decompilation | `success`, 570 characters |
+| Callers of `_GfxSetConstantBuffer` | 39 direct callers |
+| P-code at `0x15ec36a` | 3 operations with address space, offset and size |
+| Program identity | SHA-256 `b3d38876…141d`, image base `0x100000000`, program `eu4` |
+| `_GfxDraw` | `present` at `0x15ea789`, 23 callers |
+| Project mutation | no added/removed files; only `~index.dat`/`~index.bak` timestamps |
+
+The caller count is Ghidra's direct-reference set; the corpus-selected
+[caller census](knowledge/functions/_GfxSetConstantBuffer/caller-census.md)
+counts 37 direct callers for the same function. The difference is selection
+scope, not a contradiction. Neither representation is complete for indirect
+calls or unresolved tail transfers.
+
+Limitations: decompiled C and recovered prototypes are Ghidra hypotheses, not
+original source; Ghidra's recorded digest does not authenticate every database
+byte; the caller and callee sets omit indirect control flow; and static
+inspection cannot recover pointers populated at runtime. The decompiled
+`_GfxSetConstantBuffer` body agrees with the reviewed contract (21 instructions,
+three writes relative to `*RDI`, `R9D == -1` length path).
+
 ## Backend-specific refusals
 
 Refused with a precise unsupported result, never approximated:
@@ -232,7 +268,7 @@ Refused with a precise unsupported result, never approximated:
 
 | Capability | State |
 | --- | --- |
-| Ghidra / offline RE tooling | not implemented |
+| Static Ghidra research | implemented for the read-only query scope above; corpus export, custom databases, graph analysis and whole-program decompilation remain unimplemented |
 | General shader translation | bounded subset implemented and exactly compared in development; general translation and independent qualification not established |
 | Multi-operation rendering and resource lifetimes | not implemented |
 | Complete menu-frame replay | not implemented |
