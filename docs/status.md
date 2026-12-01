@@ -172,8 +172,8 @@ ignored.
 
 ## Static research acceptance
 
-Executed 2026-12-01 at source revision
-`6e619893dd051e01d4b18d5a7ed1bbfe6bd4bfdf` against the persistent `-dsh`
+Executed 2026-12-01 at research revision
+`0f3bdcd05821b5519fd425f98b03e03e9993411b` against the persistent `-dsh`
 project replica, with `GHIDRA_INSTALL=/Users/fabian/ghidra_12.2_PUBLIC` and the
 pinned [docs/knowledge/target.json](knowledge/target.json). The project was
 opened with `-noanalysis -readOnly`; EU4 was not launched and the executable was
@@ -191,18 +191,20 @@ not modified.
 | `_GfxDraw` disassembly | 106 instructions; 50/50/6 pages concatenate exactly |
 | Static address at entry | instruction start, initialized `static_image`; first 16 bytes `554889e5…4141` match the window |
 | Interior address `0x15ec36c` | containing instruction starts at `0x15ec36b` |
-| Cross-references to entry | 64 references, including 62 code calls from 39 callers and one external identity |
+| Cross-references to entry | 64 references, including 62 code calls from 39 callers |
 | P-code at entry | 3 operations with address space, offset and size |
-| Nonexistent function | `absent`, empty match set |
+| Ambiguous function `Render` | `ambiguous`, `match_count` 33, no operation payload |
+| Nonexistent function | `absent`, no match payload |
 | Unmapped address `0x1000000000` | `unmapped`, no fabricated value |
 | Program identity | SHA-256 `b3d38876…141d`, image base `0x100000000`, program `eu4`, Ghidra `12.2` |
 | Project integrity | before/after content digests; no added, removed or changed files |
 
-Retained observations: `$EU4_EVIDENCE_ROOT/research/6e619893…/`, comprising 17
-`query.json` records and `summary.json`
-(SHA-256 `e2a17b19b34a11caf301a61faee443bfbf94595e1a91ce29ac3deaad24ce98f1`).
-The metadata recording is
-`$EU4_EVIDENCE_ROOT/original/ghidra_project.json`
+Retained observations:
+`$EU4_EVIDENCE_ROOT/research/0f3bdcd05821b5519fd425f98b03e03e9993411b/` —
+19 `query.json` records plus `summary.json`
+(SHA-256 `307e722a593eb85da0156beb1d185fab7fe33f191a43099f15d0c7516e33a8f5`).
+The summary carries the SHA-256 of every retained query artifact. The metadata
+recording is `$EU4_EVIDENCE_ROOT/original/ghidra_project.json`
 (SHA-256 `266fdf32159273e19fd5c5b1ece7734b0c620fe53d32bcd6b0c4ff62715fb578`).
 
 The on-demand Ghidra query returns 39 distinct calling functions and 62 direct
@@ -218,6 +220,11 @@ byte; the caller and callee sets omit indirect control flow; and static
 inspection cannot recover pointers populated at runtime. The decompiled
 `_GfxSetConstantBuffer` body agrees with the reviewed contract (21 instructions,
 three writes relative to `*RDI`, `R9D == -1` length path).
+
+The trusted source closure is unchanged by these research-only corrections.
+The independent qualification recorded above at `6e619893` remains
+authoritative for that closure; only the research acceptance was repeated at
+`0f3bdcd0`.
 
 ## Backend-specific refusals
 

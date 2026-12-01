@@ -73,9 +73,9 @@ repository or the evidence root.
 A query opens that project with `-noanalysis -readOnly` and reports the program
 name, image base, executable SHA-256 and Ghidra version. Its `evidence_tier` is
 `static-analysis`. Every admitted response also carries the normalized query,
-the requested offset and limit for a paginated operation, and the SHA-256 of the
-metadata bytes consumed; the metadata path remains a useful locator but not an
-identity. Ghidra's digest identifies the binary imported into the project; it
+the requested offset and limit for a paginated operation, and the SHA-256 of
+the exact metadata bytes parsed; the metadata path remains a useful locator but
+not an identity. Ghidra's digest identifies the binary imported into the project; it
 does not independently authenticate every byte of a subsequently modified
 database. Independent machine-byte verification against the original Mach-O is
 a stronger requirement and is introduced only when a function qualification
@@ -83,9 +83,12 @@ needs it.
 
 Request bounds are part of the contract: collections allow 1–256 rows (default
 100), decompilation allows 1–16 384 Unicode characters (default 8 000), and an
-offset may equal the result size but not exceed it. A serialized response above
-256 KiB is refused with a request for a smaller page. `decompile` offsets and
-limits count Unicode code points.
+offset may equal the result size but not exceed it. A raw Java response above
+256 KiB is refused with a request for a smaller page; stdout and retained
+pretty-printed JSON may differ in size. `decompile` offsets and limits count
+Unicode code points. `resolve` is the only candidate-enumeration operation;
+other function operations return `absent` or `ambiguous` with `match_count` and
+no operation payload, and the caller resolves the exact RVA before repeating.
 
 Exploratory queries produce no retained artifact. `--out <fresh-dir>` admits a
 fresh output directory through `tools.evidence.admit_output()` and writes one
