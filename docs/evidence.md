@@ -53,6 +53,10 @@ boundary, and each execution path provides a different level of confinement:
   operator-owned files on the evidence root; read-only protection is policy,
   not an OS guarantee.
 
+The protected-output admission policy is enforced by the maintained replay and
+qualification entry points. Direct invocation of a native host bypasses it;
+such invocations must respect the operator's protected-evidence policy.
+
 No additional sandboxing or authorization machinery is involved.
 
 ## Identity sources
@@ -163,11 +167,11 @@ identities and procedures, never payloads.
 | Collection | Retained relative location | Authoritative identity | `verification.json` SHA-256 |
 | --- | --- | --- | --- |
 | simple-draw | `rendering/simple-draw/` | `analysis/m4/evidence-manifest.json` `2036dcffa5ca70b6c6bb6da77009bb7c7abbefcc609e8892312cda8786de2d2c` | `b08e093471bb7e884b9d234e28d479a7d84521743c74d61f5bea7e5c7760ac60` |
-| sprite | `rendering/sprite/` | `analysis/m5/evidence-manifest.json` `dd06ffbd28c2d5a6ff498f476fd60713a902945633773f2ad89ac790ce6ade57` | `2d8bcdb34edbdacdd6ff120e6b67324d3f6523cc852f9a5cef4ed726170a961c` |
+| sprite | `rendering/sprite/` | `analysis/m5/evidence-manifest.json` `dd06ffbd28c2d5a6ff498f476fd60713a902945633773f2ad89ac790ce6ade57` | `3add609f78fee37638790f0aadb4115148e90e0092844029201a9fd113138f3c` |
 | menu-frame | `rendering/menu-frame/` | `analysis/m6/menu-frame-evidence.json` `73c32a9d3d63c558cab149bdff9ec87fdaade1ca910e1bc029a903e07a1949dc` | `55a3eae4c4dd43e81d3f4e314787fa1e1515233ec261033a46b559d0c3a8c64c` |
 | offscreen | `rendering/offscreen/` | case `trusted-evidence.json` `2c8af5db28b51900628e7030c965041f8b152d8c3e64c788dd597823a45a8c99`; locator `1c088aef7b82b359dba2fcb885b9f99f802472d861d9d550400c52bfe7041f6a` | `8e7eb9b9f974288368d2957def7369263f575c2620cdd40889684f0766329164` |
 | first-divergence | `rendering/first-divergence/` | Git `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`: `plans/repository-refactor/r1b-verification.json` (R0 root `b3e3d7b5d1e4cefe814f460c99a19c32011242d100a8b0c5bdd97aa9e485756c`) | `8ccafbf4274a19788f9a05f0f66cb28c25eb75251063fc739a827046789c8845` |
-| _GfxSetConstantBuffer | `functions/_GfxSetConstantBuffer/` | Git `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`: `differential/scenarios.json` `c67f45ab6ec0116094673798175cc361833eed3b7f7131d838c8bbc95971dd88`, `differential/reference.json` `34b273977eddbbc658399d4515794887515dbf2d4957c148e9b29feb6d0df24e` | `5750c3474f61267329fff407f08657bde40c10ce2e588ea6a173463eb488c668` |
+| _GfxSetConstantBuffer | `functions/_GfxSetConstantBuffer/` | Git `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`: `analysis/reconstruction/_GfxSetConstantBuffer/` (14 package files), `differential/scenarios.json` `c67f45ab6ec0116094673798175cc361833eed3b7f7131d838c8bbc95971dd88`, `differential/reference.json` `34b273977eddbbc658399d4515794887515dbf2d4957c148e9b29feb6d0df24e` | `3aa835747988c80a1d19206a9e5db15953ffa27a54bb3893a90eb2c477928946` |
 | _GfxForceWireframe | `functions/_GfxForceWireframe/` | Git `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`: `analysis/reconstruction/_GfxForceWireframe/` (no pinned digest) | `5921bb2f2145ad7285049b0273b15d4cbf3fc6644c2bddef12955f6b11fcd448` |
 
 ### Executed verification
@@ -204,7 +208,7 @@ report artifacts that carry them:
 - Authoritative manifest: `analysis/m4/evidence-manifest.json`, `2036dcff…`; retained with the collection.
 - Retained location: `original/rendering/simple-draw/`.
 - Verification revision: `23e8b99c…`.
-- Executed: byte identity of all 32 declared artifacts and the comparison policy (size and SHA-256); manifest structure (descriptor target 1728 × 1117, caller RVA `0xedfcd1`, pre-draw `137637b6…`, post-draw `69d41a88…`, policy digest). The M4 comparison and presentation outcomes are recorded in the retained manifest and R1b record, both byte-identified; neither gate was re-executed.
+- Executed: byte identity of all 32 declared artifact entries (30 distinct artifact paths; two entries recur in the candidate and presentation sections) and the comparison policy (size and SHA-256); manifest structure (descriptor target 1728 × 1117, caller RVA `0xedfcd1`, pre-draw `137637b6…`, post-draw `69d41a88…`, policy digest). The M4 comparison and presentation outcomes are recorded in the retained manifest and R1b record, both byte-identified; neither gate was re-executed.
 - Scientific scope: original OpenGL Simple draw observation with descriptor, pre- and post-draw BGRA, vertex input, operation records, shader-input digest, the recorded Metal candidate and window-presentation evidence.
 - Known limitations: the recorded candidate is candidate output, not an original observation; window visibility is separate from attachment equality.
 - Normalized workload: not yet implemented.
@@ -216,8 +220,8 @@ report artifacts that carry them:
 - Authoritative manifest: `analysis/m5/evidence-manifest.json`, `dd06ffbd…`; retained with the collection.
 - Retained location: `original/rendering/sprite/`.
 - Verification revision: `23e8b99c…`.
-- Executed: byte identity of all 12 declared artifacts and the comparison policy; manifest structure (draw, target, shader, texture, sampler and pack fields).
-- Scientific scope: isolated original Sprite draw with captured vertex stream, 112-byte constant block, BGRA texture, both shader sources, pre-draw image, recorded Metal replay and comparison.
+- Executed: byte identity of all 12 declared artifacts, the comparison policy, and the GL vertex sidecar `gl-reference-vertex.json` (`fd863f12…`) with its live dump `gl-reference-vertex-live.bin`; manifest structure (draw, target, shader, texture, sampler and pack fields). The sidecar is not one of the manifest's 12 artifacts and was retained separately from the verified producer run; it declares `gl-reference-vertex.bin` `7f631749…`, the retained vertex payload.
+- Scientific scope: isolated original Sprite draw with captured vertex stream and its GL vertex sidecar, 112-byte constant block, BGRA texture, both shader sources, pre-draw image, recorded Metal replay and comparison.
 - Known limitations: the live prefix cannot reproduce the loading-screen background producer, so recorded live composed pixel equivalence is false; the seeded replay is the pixel qualification, and the original cull mode was never captured.
 - Normalized workload: existing (`sprite`).
 
@@ -268,7 +272,7 @@ report artifacts that carry them:
 - Original source: `analysis/reconstruction/_GfxSetConstantBuffer/` at `23e8b99c…`.
 - Retained location: `original/functions/_GfxSetConstantBuffer/`.
 - Verification revision: `23e8b99c…`.
-- Executed: byte identity of the 15 retained package files; the corpus and reference identities above; package structure. No differential or native execution was re-run.
+- Executed: byte identity of the 14 retained package files, which match the pinned revision byte for byte; the corpus and reference identities above. No differential or native execution was re-run.
 - Scientific scope: the recovered contract, caller census inputs, instruction window, frozen corpus, pilot observations and C++ reconstruction sources.
 - Known limitations: the 414-row differential is emulated-original and cannot replace the 64 recorded-original transcripts, which remain unavailable; original-session replay is blocked.
 - Normalized workload: existing (`constant-buffer` scenario format).
@@ -296,7 +300,7 @@ at the pinned revision. Do not repeat live capture for any of them.
 | --- | --- | --- |
 | M1 coexistence, M2 strategy and profiler, Phase C | Private held-out/profiler inputs remain at their producer roots. Phase C is the tracked capsule `results/20261003T210202Z-intrusive-diagnostic`: at `10afc9ab…` its verifier returned `passed` with all 14 declared files and 269 semantic power samples; the retired implementation is recovered from that revision. | [M1/M2 dispositions](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/plans/repository-refactor/r0-evidence.md#protected-evidence) · [Phase C capsule](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/results/20261003T210202Z-intrusive-diagnostic/raw_evidence.json) |
 | M3 Simple draw, `0xedfcd1` | Producer hold on `.local/gfx-experiments/simple-{02/draw-03,03/clear-02,04/after-draw-01}`. Final BGRA, JSON and PNG matched their three recorded digests in scratch. CPU sample and GPU-completion scope retained. | [M3 live evidence](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/reconstruction/simple-loading-draw/live-evidence.md) |
-| M5 live Sprite evidence | Git-recoverable live-engine record; isolated equivalence is the qualified scope and live composed equivalence was false. | [M5 live evidence](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/m5/live-evidence.json) |
+| M5 live Sprite evidence | **Producer hold** on `.local/m5/experiments/metal-live-final-02/` for the original private live artifacts. The live-engine report is Git-recoverable at `analysis/m5/live-evidence.json`; the producer-held artifacts themselves are not retained. Isolated equivalence is the qualified scope; live composed pixel qualification was false. | [M5 live evidence](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/m5/live-evidence.json) · [retention record](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/evidence-retention.md#protected-collections-and-recovery-status) |
 | M6 settled live starts | Producer hold on `.local/m6/live-start{3,4,5}`. Three digest-bound settled starts were accepted historically; the retained collection covers the captured frame, not these live starts. | [M6 live receipt](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/m6/live-acceptance.json) |
 | M7 present 615, `2564021f-…` | Unavailable: no retained copy or authorized archive in the M7 producer, campaign or R0 roots. Recover by the published manifest, stream and reference digests; hold from replay, retirement and any new qualification claim. | [M7 readiness](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/m7/m7-readiness.md) |
 | M7 presents 616 and 904 | Producer hold on `.local/m7/goal-round1/{capture,capture-c}` and the 904 A/B inputs. Both frames were verified from producer scratch; checkpoint scopes stay separate. The derived compressed-texture analysis in `analysis/harness-remediation/evidence/` is untracked derived output, not original evidence. | [616/904 audit](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/harness-remediation/audit-20261120.md) · [904 A/B](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/harness-remediation/compressed-904.md) |
@@ -333,8 +337,13 @@ repository-pinned identity:
    [Repository-pinned identities](#repository-pinned-identities).
 2. Load the record and check `authoritative_manifest` against
    `authoritative_manifest_sha256`, or the pinned `authoritative_identity`.
-3. Check every `verified_inventory.files` entry for byte size and SHA-256, and
-   the inventory root digest. A mismatch or missing member fails closed.
+3. Check every `verified_inventory.files` entry for byte size and SHA-256. Each
+   record also carries `verified_inventory.root_sha256` and the `root_scheme`
+   that defined it (the historical trusted-evidence scheme over sorted
+   `path\0bytes\0sha256\n` lines); the aggregate is authoritative where the
+   record also cites a historical root identity (for example the R0 root
+   `b3e3d7b5…`), and otherwise the per-file checks are the operative
+   verification. A mismatch or missing member fails closed.
 
 If the retained copy is missing or fails, follow the historical procedure at the
 pinned revision — discovery, inventory, restore trial and restore verification
