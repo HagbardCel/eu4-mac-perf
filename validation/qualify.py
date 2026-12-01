@@ -189,7 +189,7 @@ def compiler_flags(tools: dict, architecture: str) -> list[str]:
 def compiler_inputs(candidate_sources: Path, tools: dict) -> tuple[Path, ...]:
     """Everything the trusted compiler may read besides its own build directory."""
     return (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
-            Path(tools["sdk"]), Path(tools["resource"]),
+            REPO_ROOT / "tools", Path(tools["sdk"]), Path(tools["resource"]),
             Path(tools["clang"]).resolve().parent.parent)
 
 
@@ -234,15 +234,36 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
                      "-o", str(object_path)],
                     directory=build_dir, readable=readable,
                     linker=Path(tools["linker"]))]
+    observation = build_dir / "observation.o"
+    recipe.append(build([*compiler_flags(tools, architecture),
+                         "-I", str(REPO_ROOT / "renderer"),
+                         "-I", str(REPO_ROOT / "tools"), "-c",
+                         str(REPO_ROOT / "tools/capture/gl_observation.c"),
+                         "-o", str(observation)],
+                        directory=build_dir, readable=readable,
+                        linker=Path(tools["linker"])))
     observer = build_dir / "observer.o"
-    recipe.append(build([*compiler_flags(tools, architecture), "-c",
-                         str(REPO_ROOT / "validation/gl_observer.c"),
+    recipe.append(build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
+                         "-fobjc-arc",
+                         "-I", str(REPO_ROOT / "renderer"),
+                         "-I", str(REPO_ROOT / "tools"), "-c",
+                         str(REPO_ROOT / "validation/gl_observer.mm"),
                          "-o", str(observer)],
+                        directory=build_dir, readable=readable,
+                        linker=Path(tools["linker"])))
+    serializer = build_dir / "serializer.o"
+    recipe.append(build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
+                         "-fobjc-arc",
+                         "-I", str(REPO_ROOT / "renderer"),
+                         "-I", str(REPO_ROOT / "tools"), "-c",
+                         str(REPO_ROOT / "tools/capture/gl_serialize.mm"),
+                         "-o", str(serializer)],
                         directory=build_dir, readable=readable,
                         linker=Path(tools["linker"])))
     executable, link = compile_host(
         candidate_sources, build_dir, architecture, tools, "gl-host", "EU4_HOST_GL",
-        [str(observer), str(REPO_ROOT / "validation/host.mm"),
+        [str(observation), str(observer), str(serializer),
+         str(REPO_ROOT / "validation/host.mm"),
          str(REPO_ROOT / "renderer/adapter_gl.mm"),
          str(REPO_ROOT / "renderer/workload.mm"), str(object_path)], "OpenGL")
     recipe.append(link)

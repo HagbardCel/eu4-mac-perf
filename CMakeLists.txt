@@ -18,18 +18,22 @@ target_compile_definitions(eu4-gl-observed PRIVATE
   glDrawElements=eu4_observed_draw_elements)
 target_compile_options(eu4-gl-observed PRIVATE -Wno-deprecated-declarations)
 
-add_library(eu4-gl-observer OBJECT validation/gl_observer.c
-  tools/capture/gl_observation.c)
+add_library(eu4-gl-observer OBJECT validation/gl_observer.mm
+  tools/capture/gl_observation.c tools/capture/gl_serialize.mm)
 target_include_directories(eu4-gl-observer PRIVATE renderer tools)
-target_compile_options(eu4-gl-observer PRIVATE -Wno-deprecated-declarations)
+target_compile_options(eu4-gl-observer PRIVATE -Wno-deprecated-declarations
+  $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
 
 # Native original-process interception. It compiles the same observation source
-# as the trusted observer; only the control adapter differs.
+# and the workload-validity authority; only the control adapter differs.
 add_library(eu4-gl-capture SHARED tools/capture/gl_observation.c
-  tools/capture/gl_interpose.c)
+  tools/capture/gl_serialize.mm tools/capture/gl_interpose.mm
+  renderer/workload.mm)
 target_include_directories(eu4-gl-capture PRIVATE renderer tools)
-target_compile_options(eu4-gl-capture PRIVATE -Wno-deprecated-declarations -Wall)
-target_link_libraries(eu4-gl-capture PRIVATE "-framework OpenGL")
+target_compile_options(eu4-gl-capture PRIVATE -Wno-deprecated-declarations
+  -Wall $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+target_link_libraries(eu4-gl-capture PRIVATE "-framework OpenGL"
+  "-framework Foundation")
 
 # One execution path: the development hosts are the trusted hosts, linked with
 # the same observer and adapters the independent qualifier compiles.
