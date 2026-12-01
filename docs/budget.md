@@ -131,49 +131,54 @@ directly comparable.
 
 ## Metal program preparation and bounded shader translation
 
-Measured on top of the approved B.1 revision `2a1b5b7d` (7 248 maintained
-lines), after the review remediation:
+Measured against the current redevelopment base `2a1b5b7d` (7 248 maintained
+lines):
 
-| Responsibility | Net |
-| --- | ---: |
-| Metal program interface and backend (`renderer/metal/backend.h`, `renderer/metal/backend.mm`, scientific) | +490 |
-| Faithful OpenGL attribute-linkage admission (`renderer/gl/backend.c`, scientific) | +12 |
-| Bounded translation (`tools/shader_translate.py`, enabling) | +443 |
-| Shared input boundary and derived-program transport (`renderer/workload.mm`, `renderer/workload_io.h`, `renderer/adapter*.{h,mm}`, `validation/host.mm`, `tools/replay.py`, `tools/evidence.py`, `validation/qualify.py`, enabling) | +337 |
-| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/support.py`) | +580 |
-| **Total measured** | **+1 862** |
+| Responsibility | Added | Removed | Net |
+| --- | --- | --- | --- |
+| Metal program description, backend and GL linkage check (scientific) | 893 | 311 | +582 |
+| Bounded translation and CLI (enabling) | 446 | 0 | +446 |
+| Derived-program transport (enabling) | 272 | 12 | +260 |
+| Shared workload I/O and resource consolidation (enabling) | 386 | 261 | +125 |
+| Tests | 556 | 14 | +542 |
+| **Total** | **2 553** | **598** | **+1 955** |
 
-The corresponding diff adds 2 433 lines and removes 572. Measured maintained
-source is 9 110 lines (from 7 248): +1 862, 25.7 %. The split is 780 enabling,
-502 scientific production and 580 test lines.
+Measured maintained source is 9 212 lines (from 7 248): +1 964 (21.5 %). The
+split is approximately 786 enabling, 582 scientific production and 542 test
+lines (bounds/rounding account for the difference).
 
-The review proposed a +1 250 preferred increase and a +1 400 review ceiling.
-This revision exceeds the ceiling by 462 lines, and the B.1 base's approved
-7 250-line phase ceiling by 1 860. Operator approval is therefore required; the
-excess is reported, not silently accepted.
+This exceeds the 7 000-line pilot review threshold by 2 212 lines, the revised
+C.1 maximum by ~564 and the preferred allocation by ~714. It therefore requires
+operator approval; the deviation is not silently accepted.
 
-The review's consolidation targets were applied: the separate program header is
-gone (typed description in `renderer/metal/backend.h`), resource ownership is
-ARC-managed with fixed arrays, multi-sampler machinery is removed, the Metal
-preparation and adapter interfaces are single functions, shared JSON/name/hash/
-path primitives moved to `renderer/workload_io.h`, duplicate admission checks
-were removed, the Sprite layout restriction was removed, and the test suite was
-consolidated from 544 to 580 added lines while adding the required identity,
-reflection and culling controls. Those changes displaced roughly 250 lines.
-Implementing the review's required integrity and executable-interface checks,
-original-GLSL validation and the asymmetric texture control added roughly 300,
-leaving the net increase 56 lines above the rejected revision.
+Corrections relative to the reviewed revision `5ec11319`:
 
-Remaining deviations from the plan's +890 / +1 100 estimate:
+- the translated program is admitted through one semantic boundary: supplied
+  programs require named linkage, refuse a constant block and cannot inherit the
+  reconstructed-program culling assumption;
+- compiled buffer extents, texture dimensionality/access and explicit buffer
+  bindings are checked through pipeline reflection;
+- the GL backend distinguishes enabled arrays from active shader inputs;
+- derivative builtins are refused, and original-language validation is part of
+  the recorded compiler history;
+- one confined read primitive serves workload resources and generated MSL, and
+  one name conversion serves both readers;
+- the artifact carries one canonical attribute declaration per attribute;
+- the duplicate shader-identity positive test was removed and its stale-artifact
+  control folded into artifact admission.
 
-| Area | Cause |
-| --- | --- |
-| Metal interface and backend | One typed description with original identities, named attribute linkage and widths, program-selected constant/texture bindings, captured-buffer grouping, pipeline reflection, RGBA/lower-left seed conversion and ARC ownership. |
-| Translator | Original GLSL 1.20 validation, comment-safe normalization, collision-free output naming, builtin refusal, sampler-unit linkage, clip-space conversion and full provenance in one module. |
-| Transport and shared input | The adapter admits and verifies the artifact (format, identities, digests, linkage) and keeps strong NSData owners; `renderer/workload_io.h` is the extracted one implementation of JSON number, name and path policies now shared by both readers. |
-| Tests | Nine rendering differential controls, the artifact-admission controls and the translator refusal table, all running real compilers and both GPU backends. |
+Reconciliation against the reviewer's estimates:
 
-No scientific or regression coverage was removed to meet the target. The four
-mandatory qualification cases were not rerun: this revision changes candidate
-rendering code and the trusted source closure, so the recorded `4ac42452`
-qualification no longer applies.
+| Area | Estimated saving | Actual |
+| --- | --- | --- |
+| Native input parsing/verification | 45–75 | shared primitive added 125 net including the deleted loader path |
+| Metal admission/representation | 60–100 | +62 net for reflection and typed admission |
+| Artifact representation/transport | 25–45 | canonical attributes, +2 net transport |
+| Translator consolidation | 50–90 | +3 net after provenance and refusals |
+| Test consolidation | 180–275 | −45 net against `5ec11319` |
+
+The correctness requirements consumed most of the estimated savings; the test
+implementation remains the largest avoidable margin. The four mandatory
+qualification cases were not rerun: the trusted adapter, host and shared input
+boundary changed, and no translated acceptance case with an admitted synthetic
+reference exists.

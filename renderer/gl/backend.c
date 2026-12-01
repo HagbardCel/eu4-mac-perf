@@ -436,16 +436,42 @@ static Eu4Status prepare_program(const Eu4Workload *workload,
         glGetProgramInfoLog(resources->program, sizeof(log), &used, log);
         return fail(reason, reason_size, "program link failed: %.*s", (int)used, log);
     }
-    /* The captured location must be the linked location: binding an array at a
-       different index would render some other attribute's data. */
+    /* Enabled arrays and active shader inputs are distinct sets. An optimizer
+       may eliminate an enabled but unused input; that is not an execution
+       failure. Every input the linked program actually consumes, however, must
+       have the captured binding or the draw would read other data. */
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *item = &workload->attributes[i];
         if (item->enabled == false) continue;
         GLint linked_at = glGetAttribLocation(resources->program, item->name);
-        if (linked_at != (GLint)item->location) {
+        if (linked_at >= 0 && linked_at != (GLint)item->location) {
             return fail(reason, reason_size,
                         "attribute %s linked at %d, captured at %u", item->name,
                         (int)linked_at, item->location);
+        }
+    }
+    GLint active = 0;
+    glGetProgramiv(resources->program, GL_ACTIVE_ATTRIBUTES, &active);
+    for (GLint i = 0; i < active; i++) {
+        char name[EU4_NAME_CAP] = {0};
+        GLsizei used = 0;
+        GLint size = 0;
+        GLenum type = 0;
+        glGetActiveAttrib(resources->program, (GLuint)i, sizeof(name), &used,
+                          &size, &type, name);
+        GLint linked_at = glGetAttribLocation(resources->program, name);
+        bool supplied = false;
+        for (size_t j = 0; j < workload->attribute_count; j++) {
+            const Eu4Attribute *item = &workload->attributes[j];
+            if (item->enabled && item->location == (uint32_t)linked_at &&
+                strcmp(item->name, name) == 0) {
+                supplied = true;
+                break;
+            }
+        }
+        if (supplied == false) {
+            return fail(reason, reason_size,
+                        "active shader input %s has no captured binding", name);
         }
     }
     return EU4_OK;

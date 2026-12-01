@@ -48,6 +48,9 @@ _UNSUPPORTED_OUTPUT = re.compile(r"\bgl_FragData\b|\bgl_FragDepth\b")
 _UNSUPPORTED_SAMPLING = re.compile(
     r"\b(?:texture2D(?:Lod|Proj|ProjLod|Grad)|shadow2D\w*|textureCube\w*|"
     r"texture3D\w*|texelFetch\w*)\b")
+# Derivatives differ between lower-left OpenGL and upper-left Metal window
+# coordinates; no equivalent semantics are established for the subset.
+_UNSUPPORTED_DERIVATIVE = re.compile(r"\b(?:dFdx|dFdy|fwidth)\w*\b")
 _FRAGMENT_COLOR = re.compile(r"\bgl_FragColor\b")
 _TEXTURE2D = re.compile(r"\btexture2D\s*\(")
 _BUILTIN = re.compile(r"\bgl_[A-Za-z_]\w*")
@@ -112,6 +115,10 @@ def _scan(code: str, stage: str) -> tuple[list[tuple[str, str]],
         raise TranslationError(
             f"the {stage} stage uses a sampling operation outside the "
             "supported subset")
+    if _UNSUPPORTED_DERIVATIVE.search(code):
+        raise TranslationError(
+            f"the {stage} stage uses a derivative whose coordinate semantics "
+            "are not established")
     builtins = set(_BUILTIN.findall(code)) - _ALLOWED_BUILTINS
     if builtins:
         raise TranslationError(
@@ -285,13 +292,6 @@ def _run(arguments: list[str], label: str) -> None:
         raise TranslationError(f"{label} failed: {diagnostics[-2000:]}")
 
 
-def _samplers(declared: list[str], units: dict[str, int]) -> dict[str, int]:
-    if len(declared) > 1:
-        raise TranslationError(
-            "more than one sampled texture is outside the translated subset")
-    return _link_names(declared, units, "sampler bindings")
-
-
 def translate_program(vertex: bytes, fragment: bytes,
                       attribute_locations: dict[str, int],
                       sampler_units: dict[str, int] | None,
@@ -311,26 +311,17 @@ def translate_program(vertex: bytes, fragment: bytes,
     components = dict((name, _TYPE_COMPONENTS[type_name])
                       for type_name, name in vertex_attributes)
     varyings = _link_varyings(vertex_varyings, fragment_varyings)
-    samplers = _samplers(fragment_samplers, sampler_units or {})
+    if len(fragment_samplers) > 1:
+        raise TranslationError(
+            "more than one sampled texture is outside the translated subset")
+    samplers = _link_names(fragment_samplers, sampler_units or {},
+                           "sampler bindings")
     fragment_output = _output_name(fragment_code)
     # Compiler resolution follows source admission: an invalid program is
     # refused without depending on an installed toolchain.
     tools = _resolve_tools()
 
     output.mkdir(parents=True, exist_ok=True)
-    # Validate the original program as GLSL 1.20 before rewriting it. A source
-    # that only becomes valid after normalization is not the original program.
-    original_paths = {
-        "vertex": output / "original.vert",
-        "fragment": output / "original.frag",
-    }
-    original_paths["vertex"].write_bytes(vertex)
-    original_paths["fragment"].write_bytes(fragment)
-    for stage, path in original_paths.items():
-        _run([tools["glslangValidator"]["path"], "-S",
-              "vert" if stage == "vertex" else "frag", str(path)],
-             f"glslangValidator (original {stage})")
-
     effective = {
         "vertex": _rewrite(vertex_code, "vertex", vertex_records, attributes,
                            varyings, samplers, fragment_output),
@@ -339,8 +330,10 @@ def translate_program(vertex: bytes, fragment: bytes,
     }
     report = {
         "format_version": 1,
-        "attributes": dict(sorted(attributes.items())),
-        "attribute_components": dict(sorted(components.items())),
+        "attributes": [
+            {"name": name, "location": attributes[name],
+             "components": components[name]}
+            for name in sorted(attributes)],
         "varyings": dict(sorted(varyings.items())),
         "samplers": [{"name": name, "unit": unit, "index": unit}
                      for name, unit in sorted(samplers.items())],
@@ -352,6 +345,12 @@ def translate_program(vertex: bytes, fragment: bytes,
     }
     for stage, entry_point in (("vertex", "vertex_main"),
                                ("fragment", "fragment_main")):
+        original_path = output / f"original.{'vert' if stage == 'vertex' else 'frag'}"
+        original_path.write_bytes(vertex if stage == "vertex" else fragment)
+        validation = [tools["glslangValidator"]["path"], "-S",
+                      "vert" if stage == "vertex" else "frag",
+                      str(original_path)]
+        _run(validation, f"glslangValidator (original {stage})")
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective[stage].encode("utf-8"))
         spirv_path = output / f"{stage}.spv"
@@ -387,8 +386,12 @@ def translate_program(vertex: bytes, fragment: bytes,
             "msl_sha256": sha256_file(metal_path),
         }
         report["commands"].extend([
-            {"stage": stage, "tool": "glslangValidator", "arguments": glslang},
-            {"stage": stage, "tool": "spirv-cross", "arguments": cross},
+            {"stage": stage, "tool": "glslangValidator", "kind": "original",
+             "arguments": validation},
+            {"stage": stage, "tool": "glslangValidator", "kind": "spirv",
+             "arguments": glslang},
+            {"stage": stage, "tool": "spirv-cross", "kind": "msl",
+             "arguments": cross},
         ])
     (output / "program.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n")

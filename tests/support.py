@@ -57,21 +57,26 @@ def write_workload(directory: Path, document: dict) -> None:
 
 
 def refused(test, fixture: str, backend: str, mutate, status: str, reason: str,
-            prepare=None) -> dict:
-    """Run one mutated workload and require a discriminating refusal."""
+            prepare=None, *, directory=None, program=None) -> dict:
+    """Require one discriminating refusal for a workload or derived artifact."""
     from tools.replay import replay
 
-    directory, document = copy(fixture, scratch(test))
+    if directory is None:
+        directory, document = copy(fixture, scratch(test))
+    else:
+        document = json.loads((directory / "workload.json").read_text())
     if prepare is not None:
         prepare(directory)
-    mutate(document)
-    write_workload(directory, document)
-    report = replay(backend, directory, scratch(test))
+    if mutate is not None:
+        mutate(document)
+        write_workload(directory, document)
+    report = replay(backend, directory, scratch(test), program=program)
     detail = report.get("reason", "").lower()
     test.assertEqual((report.get("execution"), report["exit_code"]),
                      (status, {"invalid_input": 2, "unsupported": 3}[status]),
                      detail)
     test.assertIn(reason, detail)
+    return report
 
 
 def translate(test, directory: Path) -> Path:

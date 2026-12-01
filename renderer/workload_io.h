@@ -91,15 +91,22 @@ static inline NSString *eu4_io_string(NSDictionary *object, NSString *key) {
     return [value isKindOfClass:NSString.class] ? (NSString *)value : nil;
 }
 
-static inline bool eu4_io_name(NSDictionary *object, NSString *key, char *out,
-                               size_t size) {
-    NSString *value = eu4_io_string(object, key);
-    if (value == nil) return false;
+/* Copy one bounded, NUL-free UTF-8 value into a fixed-size name buffer. */
+static inline bool eu4_io_text(NSString *value, char *out, size_t size) {
+    if (![value isKindOfClass:NSString.class]) return false;
     NSUInteger length = [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
     const char *text = value.UTF8String;
-    if (text == NULL || length >= size || strlen(text) != length) return false;
+    if (text == NULL || length == 0 || length >= size ||
+        strlen(text) != length) {
+        return false;
+    }
     memcpy(out, text, length + 1);
     return true;
+}
+
+static inline bool eu4_io_name(NSDictionary *object, NSString *key, char *out,
+                               size_t size) {
+    return eu4_io_text(eu4_io_string(object, key), out, size);
 }
 
 static inline void eu4_io_sha256(const uint8_t *data, size_t size, char *out,
@@ -108,6 +115,11 @@ static inline void eu4_io_sha256(const uint8_t *data, size_t size, char *out,
     static const char hex[] = "0123456789abcdef";
     if (capacity < EU4_HASH_CAP) {
         if (capacity > 0) out[0] = 0;
+        return;
+    }
+    /* CC_SHA256 takes a 32-bit length; never hash a silently truncated view. */
+    if (size > UINT32_MAX) {
+        out[0] = 0;
         return;
     }
     CC_SHA256(data, (CC_LONG)size, digest);
@@ -128,25 +140,70 @@ static inline bool eu4_io_relative(NSString *relative) {
     return true;
 }
 
-static inline NSString *eu4_io_confined(NSString *directory,
-                                        NSString *relative) {
+typedef enum {
+    EU4_IO_OK = 0,
+    EU4_IO_UNCONFINED,
+    EU4_IO_MISSING,
+    EU4_IO_SIZE,
+    EU4_IO_DIGEST
+} Eu4IoStatus;
+
+/* Confined path resolution with a discriminator, so readers keep their
+ * diagnostic distinctions instead of inventing their own checks. */
+static inline Eu4IoStatus eu4_io_path(NSString *directory, NSString *relative,
+                                      NSString **path) {
     if (directory.length == 0 || eu4_io_relative(relative) == false) {
-        return nil;
+        return EU4_IO_UNCONFINED;
     }
-    NSString *path = [directory stringByAppendingPathComponent:relative];
-    NSDictionary *attributes =
-        [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
-    if (attributes == nil) return nil;
+    NSString *candidate = [directory stringByAppendingPathComponent:relative];
+    NSDictionary *attributes = [NSFileManager.defaultManager
+        attributesOfItemAtPath:candidate error:NULL];
+    if (attributes == nil) return EU4_IO_MISSING;
     if ([attributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
-        return nil;
+        return EU4_IO_UNCONFINED;
     }
     NSString *root = directory.stringByResolvingSymlinksInPath;
-    NSString *resolved = path.stringByResolvingSymlinksInPath;
+    NSString *resolved = candidate.stringByResolvingSymlinksInPath;
     if ([resolved isEqualToString:root] ||
         [resolved hasPrefix:[root stringByAppendingString:@"/"]] == NO) {
-        return nil;
+        return EU4_IO_UNCONFINED;
     }
-    return path;
+    *path = candidate;
+    return EU4_IO_OK;
+}
+
+static inline NSString *eu4_io_confined(NSString *directory,
+                                        NSString *relative) {
+    NSString *path = nil;
+    return eu4_io_path(directory, relative, &path) == EU4_IO_OK ? path : nil;
+}
+
+/* One confined read primitive with optional size and digest verification.
+ * `expected_bytes == 0` skips the size check; a nil digest skips it. */
+static inline Eu4IoStatus eu4_io_read(NSString *directory, NSString *relative,
+                                      NSString *expected_sha256,
+                                      uint32_t expected_bytes, NSData **out) {
+    if (out != NULL) *out = nil;
+    NSString *path = nil;
+    Eu4IoStatus status = eu4_io_path(directory, relative, &path);
+    if (status != EU4_IO_OK) return status;
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (data == nil || data.length == 0) return EU4_IO_MISSING;
+    if (expected_bytes != 0 && data.length != expected_bytes) {
+        return EU4_IO_SIZE;
+    }
+    if (expected_sha256 != nil) {
+        if (expected_sha256.length != EU4_HASH_CAP - 1) return EU4_IO_DIGEST;
+        char calculated[EU4_HASH_CAP];
+        eu4_io_sha256((const uint8_t *)data.bytes, data.length, calculated,
+                      sizeof(calculated));
+        if ([expected_sha256 caseInsensitiveCompare:
+                [NSString stringWithUTF8String:calculated]] != NSOrderedSame) {
+            return EU4_IO_DIGEST;
+        }
+    }
+    if (out != NULL) *out = data;
+    return EU4_IO_OK;
 }
 
 #endif

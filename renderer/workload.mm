@@ -99,33 +99,24 @@ static Eu4Status load_resource(Eu4Loader *loader, NSDictionary *record,
     if (loader->by_id[identity] != nil) {
         return fail(reason, size, @"duplicate resource identity %@", identity);
     }
-    NSString *path = [loader->directory stringByAppendingPathComponent:blob];
-    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
-    if (attributes == nil) {
-        return fail(reason, size, @"resource %@ is unreadable: %@", identity, blob);
-    }
-    if ([attributes[NSFileType] isEqualToString:NSFileTypeSymbolicLink]) {
-        return fail(reason, size, @"resource %@ is a symlink", identity);
-    }
-    NSString *resolved_directory = loader->directory.stringByResolvingSymlinksInPath;
-    NSString *resolved_path = path.stringByResolvingSymlinksInPath;
-    if ([resolved_path isEqualToString:resolved_directory] ||
-        [resolved_path hasPrefix:[resolved_directory stringByAppendingString:@"/"]] == NO) {
-        return fail(reason, size, @"resource %@ resolves outside the input directory",
-                    identity);
-    }
-    NSData *data = [NSData dataWithContentsOfFile:path];
-    if (data == nil) {
-        return fail(reason, size, @"resource %@ is unreadable: %@", identity, blob);
-    }
-    if (data.length != bytes) {
-        return fail(reason, size, @"resource %@ is %lu bytes, declared %u",
-                    identity, (unsigned long)data.length, bytes);
-    }
-    char calculated[EU4_HASH_CAP];
-    eu4_io_sha256((const uint8_t *)data.bytes, data.length, calculated, sizeof(calculated));
-    if ([digest caseInsensitiveCompare:[NSString stringWithUTF8String:calculated]] != NSOrderedSame) {
-        return fail(reason, size, @"resource %@ does not match its declared sha256", identity);
+    NSData *data = nil;
+    switch (eu4_io_read(loader->directory, blob, digest, bytes, &data)) {
+        case EU4_IO_OK:
+            break;
+        case EU4_IO_UNCONFINED:
+            return fail(reason, size,
+                        @"resource %@ resolves outside the input directory",
+                        identity);
+        case EU4_IO_MISSING:
+            return fail(reason, size, @"resource %@ is unreadable: %@", identity,
+                        blob);
+        case EU4_IO_SIZE:
+            return fail(reason, size,
+                        @"resource %@ does not match its declared bytes",
+                        identity);
+        case EU4_IO_DIGEST:
+            return fail(reason, size,
+                        @"resource %@ does not match its declared sha256", identity);
     }
     loader->by_id[identity] = data;
     return EU4_OK;

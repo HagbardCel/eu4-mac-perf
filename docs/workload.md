@@ -283,8 +283,9 @@ the workload:
 ```json
 {
   "format_version": 1,
-  "attributes": {"in_POSITION": 0},
-  "attribute_components": {"in_POSITION": 2},
+  "attributes": [
+    {"name": "in_POSITION", "location": 0, "components": 2}
+  ],
   "varyings": {},
   "samplers": [{"name": "MapSampler", "unit": 3, "index": 3}],
   "constants": null,
@@ -302,12 +303,13 @@ the workload:
 ```
 
 `program.json` is both the executable description and the translation report.
-Each stage retains the original source, effective compiler input, GLSL, SPIR-V
-and MSL identities; the validated original sources are also written as
-`original.vert` and `original.frag`. `attributes` is the authoritative named
-attribute-location mapping and `attribute_components` its width; `constants` is
-`null` for the supported translated subset; `samplers` contains zero or one
-captured name/unit to Metal index mapping. `format_version` must be `1`.
+Each stage retains the original source, effective compiler input, SPIR-V and MSL
+identities; the validated original sources are also written as `original.vert`
+and `original.frag`. `attributes` is the one canonical declaration per captured
+attribute (name, location and width); `constants` is `null` for the supported
+translated subset; `samplers` contains zero or one captured name/unit to Metal
+index mapping. `format_version` must be `1`. Every compiler invocation is
+retained in `commands`, including the original-language validation.
 
 Admission verifies the format version, each stage's original identity against
 the validated workload, the generated MSL digest against the bytes read, the

@@ -325,15 +325,17 @@ validated original sources (`original.vert`, `original.frag`), the effective
 GLSL, SPIR-V and MSL for each stage, and one `program.json` that is both the
 executable description and the translation report. The report retains, per
 stage, the original source SHA-256, the effective compiler-input SHA-256, the
-generated GLSL, SPIR-V and MSL SHA-256, the Metal entry point, the named
-attribute locations and widths, the program-wide varying assignment, the
+SPIR-V and MSL SHA-256, the Metal entry point, the canonical named
+attribute declarations (location and width), the program-wide varying assignment, the
 collision-free fragment-output name, zero or one captured sampler name/unit to
 Metal index mapping, and the resolved compiler paths, versions, digests and
 argument vectors. It does not copy or amend the workload.
 
 The adapter admits an artifact only after verifying its format version, original
 stage identities against the validated workload, generated MSL digests against
-the bytes read, and its named attribute linkage. These checks establish
+the bytes read, and its named attribute linkage and widths. The backend then
+verifies the typed description and the compiled resource interface, and refuses
+a translated constant block or unnamed linkage. These checks establish
 consistency between the artifact and its declared inputs; they do not establish
 that the translated program is semantically equivalent.
 
