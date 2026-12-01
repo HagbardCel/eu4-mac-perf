@@ -15,9 +15,9 @@ identities and the native observations that were compared, so the result can be
 reviewed without re-running it.
 
 The qualified source closure is the candidate `ALLOWLIST` **plus** the trusted
-validator implementation: the workload contract, loader and shared draw
-semantics (`renderer/workload.h`, `renderer/workload.mm`,
-`renderer/draw_semantics.h`), the native adapter headers and implementations
+validator implementation: the workload contract, loader, shared input
+primitives and draw semantics (`renderer/workload.h`, `renderer/workload.mm`,
+`renderer/workload_io.h`, `renderer/draw_semantics.h`), the native adapter headers and implementations
 (`renderer/adapter*.h`, `renderer/adapter_*.mm`), the trusted observer
 (`validation/gl_observer.c`), the validator implementation in `validation/`,
 and `tools/compare.py` with `tools/evidence.py`. The approved validator commit
@@ -74,8 +74,8 @@ reference is the reconstructed OpenGL execution of the same workload.
 | Control | Result |
 | --- | --- |
 | generic translated `tiny-gl` program | exact OpenGL–Metal, including the two-attribute varying interface |
-| changed original fragment source | exact after translation; output changes to the changed program |
-| asymmetric geometry with one varying | exact; at least three distinct colours |
+| changed original fragment source with a comment-separated expression | exact; correct token separation and a collision-free output name both observable |
+| asymmetric geometry with two varying streams declared in different order | exact; at least three distinct colours |
 | OpenGL `z = -0.5` vertex | exact; only the translated clip-space conversion makes Metal admit it |
 | two distinct vertex-buffer views | exact |
 | four seed layouts/origins (RGBA8/BGRA8 × lower/upper) | exact against the canonical reference, including a partially painted target |
@@ -88,7 +88,6 @@ reference is the reconstructed OpenGL execution of the same workload.
 | unsupported texture element type at a valid index | refused by pipeline reflection |
 | translated sampler unit 16 | refused by translator admission |
 | translated program with the recorded cull assumption | refused; the exception is Sprite-only |
-| broken translated varying location | observable changes or execution is refused |
 
 The authenticated Sprite workload remains the only Metal workload with original
 EU4 authority. Its recorded 1 930 176-pixel exactness was established at

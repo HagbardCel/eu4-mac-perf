@@ -275,6 +275,12 @@ OpenGL clip space is `[-w, w]` in depth while Metal's is `[0, w]`. The
 translator applies that conversion once to the generated vertex executable. It
 is not applied to the already qualified manually reconstructed Sprite program.
 
+Translated execution also requires captured GL render state; a workload without
+it is refused rather than defaulting the unobserved properties. The OpenGL
+execution path admits one active scalar/vector float input per captured
+attribute and refuses active matrix or array inputs, whose additional occupied
+locations the submission model does not represent.
+
 ## Derived program artifact
 
 The translator writes one fresh artifact directory and does not copy or amend
@@ -311,7 +317,10 @@ in the Metal sampler domain 0–15. `format_version` must be `1`.
 
 Admission verifies the format version, each stage's original identity against
 the validated workload, the generated MSL digest against the bytes read, the
-digest and entry point, and the named attribute linkage and widths. The backend
+digest and entry point, and the named attribute linkage and widths. Stage
+sources must be regular, non-symlink files confined to the artifact directory,
+and their bytes must match the recorded digest; the reader rejects an extent
+outside its hashing domain before loading the file. The backend
 additionally verifies the typed description's identities and linkage against
 the workload. It then verifies the compiled vertex function's active attributes
 and, through Metal pipeline reflection, distinguishes implicit vertex-fetch

@@ -139,16 +139,18 @@ lines), after the third remediation pass:
 | Metal interface, backend and executable admission (scientific) | +557 |
 | Faithful OpenGL active-attribute admission (scientific) | +31 |
 | Bounded translation (enabling) | +415 |
-| Shared input boundary and derived-program transport (enabling) | +340 |
-| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/test_workload.py`, `tests/support.py`) | +577 |
-| **Total measured** | **+1 920** |
+| Shared input boundary and derived-program transport (enabling) | +349 |
+| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/test_workload.py`, `tests/support.py`) | +582 |
+| **Total measured** | **+1 934** |
 
-Measured maintained source is 9 168 lines (from 7 248): +1 920, 26.5 %. The
-split is 755 enabling, 588 scientific production and 577 test lines.
+Measured maintained source is 9 182 lines (from 7 248): +1 934, 26.7 %. The
+split is approximately 764 enabling, 588 scientific production and 582 test
+lines.
 
 The review proposed a +1 450 preferred increase and a +1 600 ceiling. This
-revision exceeds the ceiling by 320 lines and the B.1 7 250-line phase ceiling
-by 1 918, so operator approval is required. The excess is reported.
+revision exceeds the ceiling by 334 lines and the B.1 7 250-line phase ceiling
+by 1 932, so explicit operator approval is required. The excess is reported,
+not accepted.
 
 This pass applied the review's local consolidation targets: the static Sprite
 descriptor is one frozen value, the adapter no longer duplicates original
@@ -163,10 +165,18 @@ translated-program culling refusal, active-but-uncaptured GL attribute refusal,
 empty-name consistency controls, and the additional artifact-admission
 mutations.
 
-The net change from the preceding revision is −21 lines. Further reduction would
-require deleting distinct required controls rather than duplicating them. The
-review's projected +1 650–1 780 outcome was not reached; the measured result is
-reported for operator decision rather than compressed artificially.
+The net change from the preceding revision is +14 lines. The final pass added
+the regular-file and pre-read extent checks, centralized the hash extent,
+aligned Python resource admission, removed the comment-delimiter count, refused
+composite GL active attributes, required captured state for translated programs,
+normalized the artifact path, and consolidated the duplicated baseline
+rendering test. Those additions were partly offset by the removed duplicate
+method; the review's projected +1 650–1 780 outcome was not reached.
+
+Remaining consolidation opportunities are understood but not free: the
+translator is 415 lines against a 390–410 target, and the test suite remains
+582 lines above base. The measured result is reported for explicit operator
+decision rather than compressed by deleting distinct controls.
 
 No scientific or regression coverage was removed to meet the target. The four
 mandatory qualification cases were not rerun: this revision changes candidate
