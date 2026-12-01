@@ -6,8 +6,16 @@
  * The three layers (serialized workload, this typed state, backend-owned
  * resources) and the rule that only this state is authoritative are described
  * in docs/architecture.md. Coverage: one draw operation against one colour
- * attachment, with the attributes, program, uniforms, constant block, textures
- * and samplers it consumes; anything not representable is unsupported.
+ * attachment, with the buffers, attributes, program, uniforms, constant
+ * bindings, texture resources, texture bindings, samplers and render state it
+ * consumes.
+ *
+ * Representation, common validity and backend capability are separate:
+ *   - this header and eu4_workload_validate() define what can be represented
+ *     and what is structurally and semantically valid;
+ *   - each backend decides which valid operations it can faithfully execute.
+ * A valid operation that a backend cannot execute is EU4_UNSUPPORTED; a
+ * malformed or contradictory one is EU4_INVALID_INPUT.
  */
 
 #ifdef __cplusplus
@@ -22,6 +30,15 @@ typedef struct {
     const uint8_t *data;
     size_t size;
 } Eu4Bytes;
+
+/* A workload-local buffer resource. Indices into the workload's buffer table
+ * are local identities: they are not GL names, Metal handles, engine pointers
+ * or persistent global identifiers. */
+typedef struct {
+    Eu4Bytes bytes;
+} Eu4Buffer;
+
+#define EU4_NO_BUFFER UINT32_MAX
 
 typedef enum {
     EU4_OK = 0,
@@ -42,6 +59,15 @@ typedef enum {
     EU4_ORIGIN_TOP_LEFT
 } Eu4Origin;
 
+/* How an attachment obtains its contents before the draw. Configuration
+ * (dimensions, format, sample count, precision) stays in Eu4Target; this enum
+ * distinguishes the initialization and ownership of its contents. */
+typedef enum {
+    EU4_ATTACHMENT_SEED = 0,   /* explicitly supplied pre-draw image */
+    EU4_ATTACHMENT_CLEAR,      /* explicit clear values */
+    EU4_ATTACHMENT_EXISTING    /* contents retained in a backend resource */
+} Eu4AttachmentInit;
+
 #define EU4_NAME_CAP 64
 #define EU4_HASH_CAP 65
 
@@ -54,11 +80,16 @@ typedef struct {
     uint32_t stencil_bits;
     uint32_t color_bits[4];
     bool srgb;
+    Eu4AttachmentInit initialization;
     Eu4Layout initial_layout;
     Eu4Origin initial_origin;
-    Eu4Bytes initial_color;     /* required target-sized seed image */
-    float initial_depth;        /* depth clear value; required when depth_bits > 0 */
-    uint8_t initial_stencil;    /* stencil clear value; required when stencil_bits > 0 */
+    Eu4Bytes initial_color;     /* SEED: required target-sized image */
+    bool initial_color_clear_present; /* CLEAR: explicit colour clear values */
+    float initial_color_clear[4];
+    bool initial_depth_present; /* required for depth when not EXISTING */
+    float initial_depth;
+    bool initial_stencil_present;
+    uint8_t initial_stencil;
 } Eu4Target;
 
 typedef struct {
@@ -72,12 +103,24 @@ typedef struct {
     int32_t stride;
     int32_t offset;
     uint32_t divisor;
-    Eu4Bytes buffer;            /* vertex data this attribute reads */
+    uint32_t buffer_index;      /* EU4_NO_BUFFER when a disabled attribute reads nothing */
 } Eu4Attribute;
+
+/* Scalar family of a uniform payload. The serialized "type": "float" form and
+ * the vector representation are the single-column case; matrices carry their
+ * explicit row and column dimensions. */
+typedef enum {
+    EU4_UNIFORM_FLOAT = 0,
+    EU4_UNIFORM_INT,
+    EU4_UNIFORM_UINT,
+    EU4_UNIFORM_BOOL
+} Eu4UniformScalar;
 
 typedef struct {
     char name[EU4_NAME_CAP];
-    uint32_t components;        /* float1/2/3/4 only */
+    Eu4UniformScalar scalar;
+    uint32_t rows;              /* 1..4; vector width, or matrix rows */
+    uint32_t columns;           /* 1 for scalars and vectors */
     uint32_t elements;
     Eu4Bytes data;
 } Eu4Uniform;
@@ -87,17 +130,13 @@ typedef struct {
     uint32_t width;
     uint32_t height;
     uint32_t internal_format;
-    Eu4Layout layout;           /* byte order of the uploaded rows */
+    Eu4Layout layout;           /* byte order of uncompressed uploaded rows */
     bool compressed;
     uint32_t row_stride;
     Eu4Bytes data;
 } Eu4TextureLevel;
 
 typedef struct {
-    uint32_t unit;
-    uint32_t target;            /* GL texture target; GL_TEXTURE_2D only */
-    Eu4TextureLevel *levels;
-    size_t level_count;
     uint32_t min_filter;
     uint32_t mag_filter;
     uint32_t wrap_s;
@@ -106,27 +145,57 @@ typedef struct {
     float min_lod;
     float max_lod;
     float lod_bias;
-    int32_t base_level;
-    int32_t max_level;
     uint32_t compare_mode;
     uint32_t compare_func;
     float anisotropy;
     bool gl_sampler_captured;   /* the GL-only sampler extras were captured */
+} Eu4SamplerState;
+
+/* The image resource. Base/max level are texture-object state. */
+typedef struct {
+    uint32_t target;            /* GL texture target; GL_TEXTURE_2D */
+    int32_t base_level;
+    int32_t max_level;
+    Eu4TextureLevel *levels;
+    size_t level_count;
 } Eu4Texture;
 
+/* One resource and its effective sampling state bound to a unit. Distinct
+ * records in the frozen serialized format allocate distinct resources. */
+typedef struct {
+    uint32_t unit;
+    uint32_t texture_index;
+    Eu4SamplerState sampler;
+} Eu4TextureBinding;
+
+/* Associates a shader-visible sampler name with a bound texture unit. */
 typedef struct {
     char name[EU4_NAME_CAP];
     uint32_t unit;
 } Eu4SamplerBinding;
+
+enum {
+    EU4_STAGE_VERTEX = 1u,
+    EU4_STAGE_FRAGMENT = 2u
+};
+
+/* One captured constant-block binding. `stages == 0` records imported evidence
+ * that did not observe the stage scope; a generic backend must not interpret it
+ * as an arbitrary stage selection. Complete captures identify their stages. */
+typedef struct {
+    Eu4Bytes data;
+    uint32_t binding;
+    uint32_t consumed_bytes;
+    uint32_t stages;
+} Eu4ConstantBinding;
 
 typedef struct {
     Eu4Bytes vertex;                    /* original GLSL sources */
     Eu4Bytes fragment;
     char vertex_identity[EU4_HASH_CAP]; /* sha256 of `vertex` */
     char fragment_identity[EU4_HASH_CAP];
-    Eu4Bytes constants;                 /* captured engine constant block, when consumed */
-    uint32_t constants_binding;         /* backend binding index for `constants` */
-    uint32_t constants_consumed;        /* prefix of `constants` actually read, in bytes */
+    Eu4ConstantBinding *constants;
+    size_t constant_count;
 } Eu4Program;
 
 typedef struct {
@@ -185,19 +254,26 @@ typedef struct {
     int32_t first;
     uint32_t count;
     bool indexed;
-    int32_t base_vertex;
+    uint32_t index_type;        /* GL index enum; 0 for a non-indexed draw */
+    uint32_t index_buffer;      /* EU4_NO_BUFFER for a non-indexed draw */
+    size_t index_offset;        /* first index byte within the index resource */
+    int32_t base_vertex;        /* added to each decoded index */
     uint32_t instance_count;
 } Eu4Draw;
 
 typedef struct {
     Eu4Target target;
     Eu4Program program;
+    Eu4Buffer *buffers;
+    size_t buffer_count;
     Eu4Attribute *attributes;
     size_t attribute_count;
     Eu4Uniform *uniforms;
     size_t uniform_count;
     Eu4Texture *textures;
     size_t texture_count;
+    Eu4TextureBinding *texture_bindings;
+    size_t texture_binding_count;
     Eu4SamplerBinding *samplers;
     size_t sampler_count;
     Eu4State state;
@@ -205,35 +281,35 @@ typedef struct {
     void *owner;                /* loader-owned backing store; see eu4_workload_release */
 } Eu4Workload;
 
+/* Fill the program's shader identity fields from its source bytes, using the
+ * one SHA-256 implementation. The loader uses it, and a native producer must
+ * call it before a workload is admitted so that backend shader selection never
+ * hashes sources per draw. */
+void eu4_workload_set_shader_identities(Eu4Program *program);
+
 /* Load and validate one serialized workload from `input_dir`.
  *
  * The loader owns every byte it returns: `workload->owner` retains the
  * backing blobs and `eu4_workload_release` frees all of it. Blobs are read
  * once, verified against their declared size and sha256, and borrowed by the
- * descriptor arrays.
+ * descriptor arrays. A failed load returns a released, zeroed workload.
  *
  * A workload constructed directly from engine state belongs to its producer:
  * `eu4_workload_release` only frees loader-owned storage, so the producer keeps
  * the descriptor arrays and byte views it supplied alive for the whole
  * execution and frees them itself.
- *
- * Rejects, with EU4_INVALID_INPUT and a reason: missing or mistyped fields,
- * unknown required enum values, absolute or escaping blob paths, duplicate
- * resource, attribute and texture identities, blob hash and byte-count
- * mismatches, inconsistent texture extents and row strides, malformed vertex
- * attribute spans, and draw ranges outside their buffers. Returns
- * EU4_UNSUPPORTED for operations this contract does not represent, including
- * indexed draws and instanced draws, whose accessed vertex ranges are not
- * checked.
  */
 Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
                             char *reason, size_t reason_size);
 
-/* Cross-field invariants of the typed workload, independent of how it was
- * obtained, including that every supplied byte view has backing storage of the
- * extent its descriptor requires. This is the authority for what the backends
- * can render: the loader calls it after deserialization, and a directly
- * constructed workload must pass it before execution. */
+/* Cross-field invariants of the represented typed workload, independent of how
+ * it was obtained: resource references, buffer extents, draw ranges, bindings,
+ * attachment initialization and payload extents. This is the authority for
+ * what the contract represents and for what is valid. It does not decide what a
+ * particular backend can execute.
+ *
+ * Returns EU4_UNSUPPORTED only where a resource representation's byte layout
+ * cannot be established well enough to validate it safely. */
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                 size_t reason_size);
 

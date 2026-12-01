@@ -22,13 +22,40 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 
 The serialized layer never becomes the renderer's execution interface. A future live adapter constructs typed state and supplies backend-owned resources directly; it does not serialize engine state to disk and does not reconstruct a fake process.
 
+## Representation, validity and capability
+
+Three questions have three owners:
+
+| Question | Owner |
+| --- | --- |
+| What can the contract represent? | `renderer/workload.h`, and the deserialization rules in `renderer/workload.mm` |
+| Is the represented operation structurally and semantically valid? | `eu4_workload_validate()` in `renderer/workload.mm` |
+| Can this backend execute it faithfully? | `check_supported_workload()` in each backend |
+
+The common validator does not encode current backend limitations. A valid
+indexed draw therefore reaches the backend, which refuses it with
+`EU4_UNSUPPORTED` until its submission path exists. A malformed or contradictory
+one is `EU4_INVALID_INPUT` before any backend sees it. Backend admission runs
+before allocating GPU resources.
+
+Buffer identity is explicit: attributes and the draw reference workload-local
+buffer-table indices, not embedded byte views. One declared resource is uploaded
+once even when several attributes consume it at different offsets and strides;
+two declared identities stay distinct even when their payloads match.
+
+Texture images, texture bindings and sampler state are separate descriptors;
+`Eu4SamplerBinding` only associates a shader-visible sampler name with a bound
+unit.
+
 ## Boundaries
 
 - The backend consumes typed rendering state. It does not read workload files, evidence layouts, expected outputs, comparison code or qualification policy.
 - Rendering behaviour follows verified engine state, shader semantics and resource state. It never branches on a case identity, caller RVA, scene name, historical milestone or expected image.
 - Context creation, presentation, synchronization and observation are adapter responsibilities, not `draw` responsibilities. `renderer/adapter_*.mm` is the single implementation of that orchestration; the trusted qualifier compiles the same files from its own revision and links them with the candidate backend.
 - `prepare` uploads resources; `draw` issues rendering with an already-prepared state. Live execution cannot re-upload every buffer per draw.
+- Prepared resources belong to the validated workload object that produced them. Callers keep that workload and the descriptors it references immutable until release, and a backend rejects execution with a different workload object. Preparation is not yet split into independently reusable attachments, geometry, textures and pipelines; the live-resource work will extract those pieces from the existing functions rather than add a parallel path.
 - One OpenGL backend, one Metal backend. No generic backend class, factory or virtual dispatch layer.
+- Shared mathematical draw semantics live in `renderer/draw_semantics.h`: index decoding, signed base-vertex addition, accessed-vertex and attribute ranges, topology mapping and colour-write masks. There are no separate capture, GL, Metal and replay variants.
 - Shared helpers live with their natural functional owner. There is no `common/`, `core/`, `utils/` or `framework/` layer.
 
 ## Capability contract
@@ -51,9 +78,12 @@ requirement needs it, not because the contract lists it.
 
 `validation/` is owned by the trusted qualifier. Qualification materialises only
 the candidate sources it lists, compiles them with its own invocation, and uses
-its own copy of the workload loader and the comparison code. The candidate's
-build files, replay adapter, tests and comparison are never part of a
-qualification build.
+its own copy of the workload contract and loader (`renderer/workload.h`,
+`renderer/workload.mm`), the adapters, the observer and the comparison code. The
+candidate's build files, replay adapter, tests and comparison are never part of a
+qualification build. A change to the trusted workload contract requires a
+reviewed validator revision and requalification exactly like a candidate
+rendering change.
 
 ## Evidence tiers
 

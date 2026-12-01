@@ -34,14 +34,15 @@
 #endif
 
 struct Eu4GlResources {
+    const Eu4Workload *workload; /* prepared resources belong to this workload */
     GLuint color_texture;
     GLuint framebuffer;
     GLuint depth_texture;
     GLuint stencil_renderbuffer;
     GLuint program;
-    GLuint *attribute_buffers;
-    size_t attribute_buffer_count;
-    GLuint *textures;
+    GLuint *buffers;            /* one GL buffer per workload buffer resource */
+    size_t buffer_count;
+    GLuint *textures;           /* one GL texture per texture binding */
     size_t texture_count;
 };
 
@@ -60,6 +61,136 @@ static Eu4Status report(Eu4Status status, char *reason, size_t size,
 #define set_reason(reason, size, status, ...) report(status, reason, size, __VA_ARGS__)
 #define fail(reason, size, ...) report(EU4_EXECUTION_ERROR, reason, size, __VA_ARGS__)
 #define unsupported(reason, size, ...) report(EU4_UNSUPPORTED, reason, size, __VA_ARGS__)
+
+/* Ordinary backend admission: the valid operations this OpenGL implementation
+ * can execute faithfully. Common structural validation already ran; these are
+ * capability limits only, checked before any GPU object is allocated. */
+static bool same_sampler_state(const Eu4SamplerState *a, const Eu4SamplerState *b) {
+    return a->min_filter == b->min_filter && a->mag_filter == b->mag_filter &&
+           a->wrap_s == b->wrap_s && a->wrap_t == b->wrap_t &&
+           a->wrap_r == b->wrap_r && a->min_lod == b->min_lod &&
+           a->max_lod == b->max_lod && a->lod_bias == b->lod_bias &&
+           a->compare_mode == b->compare_mode &&
+           a->compare_func == b->compare_func && a->anisotropy == b->anisotropy &&
+           a->gl_sampler_captured == b->gl_sampler_captured;
+}
+
+static Eu4Status check_supported_workload(const Eu4Workload *workload, char *reason,
+                                          size_t reason_size) {
+    const Eu4Target *target = &workload->target;
+    const Eu4State *state = &workload->state;
+    if (target->initialization != EU4_ATTACHMENT_SEED) {
+        return unsupported(reason, reason_size,
+                           "the OpenGL backend reconstructs seeded attachments only");
+    }
+    if (target->samples != 1) {
+        return unsupported(reason, reason_size,
+                           "only single-sample targets are reconstructed");
+    }
+    if (target->internal_format != 0x8058u) {
+        return unsupported(reason, reason_size,
+                           "target internal format 0x%x is not reconstructed",
+                           target->internal_format);
+    }
+    if (target->initial_origin != EU4_ORIGIN_LOWER_LEFT) {
+        return unsupported(reason, reason_size,
+                           "the OpenGL backend uploads lower-left seed images only");
+    }
+    if (state->gl_captured == false) {
+        return unsupported(reason, reason_size,
+                           "the workload does not carry the captured GL render state");
+    }
+    if (workload->draw.indexed) {
+        return unsupported(reason, reason_size, "indexed draws are not implemented");
+    }
+    if (workload->draw.instance_count != 1) {
+        return unsupported(reason, reason_size, "instanced draws are not implemented");
+    }
+    if (workload->draw.mode > 6u) {
+        return unsupported(reason, reason_size, "draw mode %u is not reconstructed",
+                           workload->draw.mode);
+    }
+    for (size_t i = 0; i < workload->attribute_count; i++) {
+        const Eu4Attribute *item = &workload->attributes[i];
+        if (item->integer) {
+            return unsupported(reason, reason_size,
+                               "integer vertex attributes are not implemented");
+        }
+        if (item->divisor != 0) {
+            return unsupported(reason, reason_size,
+                               "instance-rate vertex attributes are not implemented");
+        }
+        if (item->enabled && item->name[0] == 0) {
+            return unsupported(reason, reason_size,
+                               "an enabled attribute has no GLSL name");
+        }
+    }
+    for (size_t i = 0; i < workload->texture_binding_count; i++) {
+        const Eu4TextureBinding *binding = &workload->texture_bindings[i];
+        const Eu4Texture *texture = &workload->textures[binding->texture_index];
+        if (binding->sampler.gl_sampler_captured == false) {
+            return unsupported(reason, reason_size,
+                               "texture unit %u does not carry captured sampler state",
+                               binding->unit);
+        }
+        for (size_t j = 0; j < texture->level_count; j++) {
+            const Eu4TextureLevel *level = &texture->levels[j];
+            if (level->compressed ||
+                (level->internal_format != 0x8058u &&
+                 level->internal_format != 0x8C43u)) {
+                return unsupported(reason, reason_size,
+                                   "texture unit %u level %u format is not reconstructed",
+                                   binding->unit, level->level);
+            }
+            if (level->layout != EU4_LAYOUT_RGBA8) {
+                return unsupported(reason, reason_size,
+                                   "texture unit %u level %u is not RGBA8-ordered",
+                                   binding->unit, level->level);
+            }
+        }
+        for (size_t j = 0; j < i; j++) {
+            const Eu4TextureBinding *other = &workload->texture_bindings[j];
+            if (other->texture_index != binding->texture_index) continue;
+            if (!same_sampler_state(&other->sampler, &binding->sampler) ||
+                workload->textures[other->texture_index].base_level !=
+                    texture->base_level ||
+                workload->textures[other->texture_index].max_level !=
+                    texture->max_level) {
+                return unsupported(reason, reason_size,
+                                   "one texture resource is bound with incompatible "
+                                   "per-unit sampler state");
+            }
+        }
+    }
+    if (state->blend) {
+        const uint32_t factors[4] = {state->blend_src_rgb, state->blend_dst_rgb,
+                                     state->blend_src_alpha, state->blend_dst_alpha};
+        for (int i = 0; i < 4; i++) {
+            if (factors[i] >= 0x8001u && factors[i] <= 0x8004u) {
+                return unsupported(reason, reason_size,
+                                   "a constant blend colour was not captured");
+            }
+        }
+    }
+    if (state->polygon_mode_front < GL_POINT || state->polygon_mode_front > GL_FILL ||
+        state->polygon_mode_back < GL_POINT || state->polygon_mode_back > GL_FILL) {
+        return unsupported(reason, reason_size, "an unsupported polygon mode was captured");
+    }
+    return EU4_OK;
+}
+
+static Eu4Status check_owner(const Eu4Workload *workload, Eu4GlResources *resources,
+                             char *reason, size_t reason_size) {
+    if (workload == NULL || resources == NULL) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "no prepared workload was supplied");
+    }
+    if (resources->workload != workload) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the prepared resources belong to a different workload");
+    }
+    return EU4_OK;
+}
 
 static GLuint compile_shader(GLenum type, Eu4Bytes source, char *reason,
                              size_t reason_size) {
@@ -173,23 +304,17 @@ static Eu4Status prepare_target(const Eu4Workload *workload,
         }
     }
 
-    /* Authorised seed image. */
+    /* Authorised seed image; admission already restricted it to lower-left. */
     glBindFramebuffer(GL_FRAMEBUFFER, resources->framebuffer);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     glViewport(0, 0, (GLsizei)target->width, (GLsizei)target->height);
-    {
-        if (target->initial_origin != EU4_ORIGIN_LOWER_LEFT) {
-            return unsupported(reason, reason_size,
-                               "the OpenGL backend uploads lower-left seed images only");
-        }
-        glBindTexture(GL_TEXTURE_2D, resources->color_texture);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)target->width,
-                        (GLsizei)target->height,
-                        target->initial_layout == EU4_LAYOUT_BGRA8 ? GL_BGRA : GL_RGBA,
-                        GL_UNSIGNED_BYTE, target->initial_color.data);
-    }
+    glBindTexture(GL_TEXTURE_2D, resources->color_texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)target->width,
+                    (GLsizei)target->height,
+                    target->initial_layout == EU4_LAYOUT_BGRA8 ? GL_BGRA : GL_RGBA,
+                    GL_UNSIGNED_BYTE, target->initial_color.data);
     if (target->depth_bits > 0) {
         glClearDepth((GLdouble)target->initial_depth);
         glClear(GL_DEPTH_BUFFER_BIT);
@@ -207,54 +332,51 @@ static Eu4Status prepare_target(const Eu4Workload *workload,
 static Eu4Status prepare_textures(const Eu4Workload *workload,
                                   Eu4GlResources *resources, char *reason,
                                   size_t reason_size) {
-    if (workload->texture_count == 0) return EU4_OK;
-    resources->textures = calloc(workload->texture_count, sizeof(GLuint));
+    if (workload->texture_binding_count == 0) return EU4_OK;
+    resources->textures = calloc(workload->texture_binding_count, sizeof(GLuint));
     if (resources->textures == NULL) {
         return fail(reason, reason_size, "out of memory");
     }
-    resources->texture_count = workload->texture_count;
-    for (size_t i = 0; i < workload->texture_count; i++) {
-        const Eu4Texture *unit = &workload->textures[i];
-        if (unit->gl_sampler_captured == false) {
-            return unsupported(reason, reason_size,
-                               "texture unit %u does not carry captured sampler state",
-                               unit->unit);
-        }
-        glActiveTexture(GL_TEXTURE0 + unit->unit);
+    resources->texture_count = workload->texture_binding_count;
+    for (size_t i = 0; i < workload->texture_binding_count; i++) {
+        const Eu4TextureBinding *binding = &workload->texture_bindings[i];
+        const Eu4Texture *texture = &workload->textures[binding->texture_index];
+        const Eu4SamplerState *sampler = &binding->sampler;
+        glActiveTexture(GL_TEXTURE0 + binding->unit);
         glGenTextures(1, &resources->textures[i]);
         glBindTexture(GL_TEXTURE_2D, resources->textures[i]);
-        for (size_t j = 0; j < unit->level_count; j++) {
-            const Eu4TextureLevel *level = &unit->levels[j];
-            if (level->layout != EU4_LAYOUT_RGBA8) {
-                return unsupported(reason, reason_size,
-                                   "texture unit %u level %u is not RGBA8-ordered",
-                                   unit->unit, level->level);
-            }
+        for (size_t j = 0; j < texture->level_count; j++) {
+            const Eu4TextureLevel *level = &texture->levels[j];
             /* The recorder always read levels as RGBA8, so the upload layout is
-               RGBA whatever the internal format. */
+               RGBA whatever the internal format. Admission already restricted
+               the represented formats to the uncompressed RGBA8 pair. */
             glTexImage2D(GL_TEXTURE_2D, (GLint)level->level,
                          (GLint)level->internal_format, (GLsizei)level->width,
                          (GLsizei)level->height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                          level->data.data);
         }
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, (GLint)unit->base_level);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)unit->max_level);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (GLint)unit->min_filter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, (GLint)unit->mag_filter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, (GLint)unit->wrap_s);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, (GLint)unit->wrap_t);
-        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_LOD, unit->min_lod);
-        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, unit->max_lod);
-        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, unit->lod_bias);
-        if (unit->compare_mode != 0) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL,
+                        (GLint)texture->base_level);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL,
+                        (GLint)texture->max_level);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                        (GLint)sampler->min_filter);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
+                        (GLint)sampler->mag_filter);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, (GLint)sampler->wrap_s);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, (GLint)sampler->wrap_t);
+        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_LOD, sampler->min_lod);
+        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, sampler->max_lod);
+        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, sampler->lod_bias);
+        if (sampler->compare_mode != 0) {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE,
-                            (GLint)unit->compare_mode);
+                            (GLint)sampler->compare_mode);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC,
-                            (GLint)unit->compare_func);
+                            (GLint)sampler->compare_func);
         }
-        if (unit->anisotropy > 1.0f) {
+        if (sampler->anisotropy > 1.0f) {
             glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
-                            unit->anisotropy);
+                            sampler->anisotropy);
         }
     }
     if (glGetError() != GL_NO_ERROR) {
@@ -281,12 +403,6 @@ static Eu4Status prepare_program(const Eu4Workload *workload,
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *item = &workload->attributes[i];
         if (item->enabled == false) continue;
-        if (item->name[0] == 0) {
-            glDeleteShader(vertex);
-            glDeleteShader(fragment);
-            return unsupported(reason, reason_size,
-                               "an enabled attribute has no GLSL name");
-        }
         glBindAttribLocation(resources->program, item->location, item->name);
     }
     glLinkProgram(resources->program);
@@ -308,18 +424,20 @@ static Eu4Status prepare_program(const Eu4Workload *workload,
 static Eu4Status prepare_buffers(const Eu4Workload *workload,
                                  Eu4GlResources *resources, char *reason,
                                  size_t reason_size) {
-    resources->attribute_buffer_count = workload->attribute_count;
-    if (workload->attribute_count > 0) {
-        resources->attribute_buffers = calloc(workload->attribute_count, sizeof(GLuint));
-        if (resources->attribute_buffers == NULL) {
+    resources->buffer_count = workload->buffer_count;
+    if (workload->buffer_count > 0) {
+        resources->buffers = calloc(workload->buffer_count, sizeof(GLuint));
+        if (resources->buffers == NULL) {
             return fail(reason, reason_size, "out of memory");
         }
     }
-    for (size_t i = 0; i < workload->attribute_count; i++) {
-        const Eu4Attribute *item = &workload->attributes[i];
-        glGenBuffers(1, &resources->attribute_buffers[i]);
-        glBindBuffer(GL_ARRAY_BUFFER, resources->attribute_buffers[i]);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)item->buffer.size, item->buffer.data,
+    /* One GPU buffer per workload buffer resource, uploaded exactly once even
+       when several attributes consume it at different offsets and strides. */
+    for (size_t i = 0; i < workload->buffer_count; i++) {
+        const Eu4Bytes bytes = workload->buffers[i].bytes;
+        glGenBuffers(1, &resources->buffers[i]);
+        glBindBuffer(GL_ARRAY_BUFFER, resources->buffers[i]);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes.size, bytes.data,
                      GL_STATIC_DRAW);
     }
     if (glGetError() != GL_NO_ERROR) {
@@ -335,9 +453,12 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
                           "no workload was supplied");
     }
     *out = NULL;
+    Eu4Status status = check_supported_workload(workload, reason, reason_size);
+    if (status != EU4_OK) return status;
     Eu4GlResources *resources = calloc(1, sizeof(Eu4GlResources));
     if (resources == NULL) return fail(reason, reason_size, "out of memory");
-    Eu4Status status = prepare_target(workload, resources, reason, reason_size);
+    resources->workload = workload;
+    status = prepare_target(workload, resources, reason, reason_size);
     if (status == EU4_OK) {
         status = prepare_textures(workload, resources, reason, reason_size);
     }
@@ -358,19 +479,9 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
 static Eu4Status apply_state(const Eu4Workload *workload, char *reason,
                              size_t reason_size) {
     const Eu4State *state = &workload->state;
-    if (state->gl_captured == false) {
-        return unsupported(reason, reason_size,
-                           "the workload does not carry the captured GL render state");
-    }
+    (void)reason;
+    (void)reason_size;
     if (state->blend) {
-        const uint32_t factors[4] = {state->blend_src_rgb, state->blend_dst_rgb,
-                                     state->blend_src_alpha, state->blend_dst_alpha};
-        for (int i = 0; i < 4; i++) {
-            if (factors[i] >= 0x8001u && factors[i] <= 0x8004u) {
-                return unsupported(reason, reason_size,
-                                   "a constant blend colour was not captured");
-            }
-        }
         glEnable(GL_BLEND);
         glBlendFuncSeparate((GLenum)state->blend_src_rgb, (GLenum)state->blend_dst_rgb,
                             (GLenum)state->blend_src_alpha,
@@ -401,12 +512,9 @@ static Eu4Status apply_state(const Eu4Workload *workload, char *reason,
     } else {
         glDisable(GL_CULL_FACE);
     }
-    if (state->polygon_mode_front < GL_POINT || state->polygon_mode_front > GL_FILL ||
-        state->polygon_mode_back < GL_POINT || state->polygon_mode_back > GL_FILL) {
-        return unsupported(reason, reason_size, "an unsupported polygon mode was captured");
-    }
     /* Front and back modes are distinct captured state: applying one value to
-       GL_FRONT_AND_BACK would silently fill back-facing wireframe geometry. */
+       GL_FRONT_AND_BACK would silently fill back-facing wireframe geometry.
+       Admission already refused modes outside GL_POINT..GL_FILL. */
     glPolygonMode(GL_FRONT, (GLenum)state->polygon_mode_front);
     glPolygonMode(GL_BACK, (GLenum)state->polygon_mode_back);
     if (state->polygon_offset_fill) {
@@ -464,9 +572,14 @@ static Eu4Status bind_uniforms(const Eu4Workload *workload, Eu4GlResources *reso
                                "captured uniform %s is not active in the program",
                                item->name);
         }
+        if (item->scalar != EU4_UNIFORM_FLOAT || item->columns != 1) {
+            return unsupported(reason, reason_size,
+                               "uniform %s type has no OpenGL submission yet",
+                               item->name);
+        }
         const GLfloat *values = (const GLfloat *)item->data.data;
         GLsizei elements = (GLsizei)item->elements;
-        switch (item->components) {
+        switch (item->rows) {
             case 1: glUniform1fv(location, elements, values); break;
             case 2: glUniform2fv(location, elements, values); break;
             case 3: glUniform3fv(location, elements, values); break;
@@ -491,11 +604,12 @@ static Eu4Status bind_attributes(const Eu4Workload *workload,
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *item = &workload->attributes[i];
         GLuint index = (GLuint)item->location;
-        glBindBuffer(GL_ARRAY_BUFFER, resources->attribute_buffers[i]);
         if (item->enabled == false) {
+            /* A disabled attribute reads no resource, so nothing is bound. */
             glDisableVertexAttribArray(index);
             continue;
         }
+        glBindBuffer(GL_ARRAY_BUFFER, resources->buffers[item->buffer_index]);
         glEnableVertexAttribArray(index);
         glVertexAttribPointer(index, (GLint)item->components, (GLenum)item->gl_type,
                               (GLboolean)(item->normalized ? GL_TRUE : GL_FALSE),
@@ -506,10 +620,8 @@ static Eu4Status bind_attributes(const Eu4Workload *workload,
 
 Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
                   char *reason, size_t reason_size) {
-    if (workload == NULL || resources == NULL) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "no prepared workload was supplied");
-    }
+    Eu4Status owner = check_owner(workload, resources, reason, reason_size);
+    if (owner != EU4_OK) return owner;
     glBindFramebuffer(GL_FRAMEBUFFER, resources->framebuffer);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
@@ -517,8 +629,8 @@ Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
     if (status != EU4_OK) return status;
 
     glUseProgram(resources->program);
-    for (size_t i = 0; i < workload->texture_count; i++) {
-        glActiveTexture(GL_TEXTURE0 + workload->textures[i].unit);
+    for (size_t i = 0; i < workload->texture_binding_count; i++) {
+        glActiveTexture(GL_TEXTURE0 + workload->texture_bindings[i].unit);
         glBindTexture(GL_TEXTURE_2D, resources->textures[i]);
     }
     status = bind_uniforms(workload, resources, reason, reason_size);
@@ -542,7 +654,9 @@ Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
 
 Eu4Status gl_read_color(const Eu4Workload *workload, Eu4GlResources *resources,
                         uint8_t *pixels, char *reason, size_t reason_size) {
-    if (workload == NULL || resources == NULL || pixels == NULL) {
+    Eu4Status owner = check_owner(workload, resources, reason, reason_size);
+    if (owner != EU4_OK) return owner;
+    if (pixels == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT, "no readback target");
     }
     glBindFramebuffer(GL_FRAMEBUFFER, resources->framebuffer);
@@ -565,11 +679,11 @@ void gl_release(Eu4GlResources *resources) {
         }
         free(resources->textures);
     }
-    if (resources->attribute_buffers != NULL) {
-        for (size_t i = 0; i < resources->attribute_buffer_count; i++) {
-            glDeleteBuffers(1, &resources->attribute_buffers[i]);
+    if (resources->buffers != NULL) {
+        for (size_t i = 0; i < resources->buffer_count; i++) {
+            glDeleteBuffers(1, &resources->buffers[i]);
         }
-        free(resources->attribute_buffers);
+        free(resources->buffers);
     }
     if (resources->stencil_renderbuffer != 0) {
         glDeleteRenderbuffers(1, &resources->stencil_renderbuffer);

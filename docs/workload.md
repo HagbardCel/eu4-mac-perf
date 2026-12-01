@@ -19,36 +19,53 @@ out of the directory, and may not resolve outside it through symlinks.
 empty collection is `[]`, never a missing or wrongly typed field. The same
 cross-field rules apply to a workload constructed directly in memory, where the
 producer must supply backing storage for every byte view it declares and keep it
-alive for the execution.
+alive for the execution. A failed load returns a released, zeroed workload.
 
-`format_version` must be `1`.
+`format_version` must be `1`. New capabilities are additive: the frozen
+qualified inputs remain byte-identical.
 
 ## target
 
 | Field | Meaning |
 | --- | --- |
 | `width`, `height` | Colour attachment extent in pixels: positive, and within the signed GL dimension domain. |
-| `internal_format` | GL internal format of the attachment; only `32856` (RGBA8) is accepted. |
+| `internal_format` | GL internal format of the attachment; a seeded attachment currently requires RGBA8. |
 | `samples` | Normalized sample count: `1` means a single-sample target. |
 | `depth_bits`, `stencil_bits` | Attachment precision; `0` means absent. |
 | `color_bits` | `[r, g, b, a]` precision. |
 | `srgb` | Whether the attachment is sRGB. |
-| `initial_color` | `{blob, layout, origin}`: the authorised pre-draw image, exactly `width × height × 4` bytes with backing storage. `layout` is `RGBA8` or `BGRA8`, `origin` is `lower_left` or `top_left`. Required. |
-| `initial_depth` | Depth clear value. Required whenever `depth_bits > 0`; never defaulted. |
-| `initial_stencil` | Stencil clear value, `0..255`. Required whenever `stencil_bits > 0`. |
+| `initialization` | `seed` (default), `clear` or `existing`. |
 
-The seed image must be exactly `width × height × 4` bytes. Layout and origin are
-independent properties; a backend that cannot represent the declared
-combination refuses the workload with a reason.
+Configuration (extent, format, precision) is separate from initialization:
 
-## resources
+| Mode | Required initialization data |
+| --- | --- |
+| `seed` | `initial_color` `{blob, layout, origin}`, exactly `width × height × 4` bytes. `layout` is `RGBA8` or `BGRA8`, `origin` is `lower_left` or `top_left`. |
+| `clear` | `clear_color` `[r, g, b, a]`. No seed image. |
+| `existing` | Neither; the attachment must resolve to an existing backend-owned resource. CPU bytes are not accepted. |
+
+`initial_depth` is required whenever `depth_bits > 0` and the attachment is not
+`existing`, and must be in `[0, 1]`. `initial_stencil` is required in the same
+cases and must be `0..255`. Missing observations are never interpreted as
+zeroes.
+
+The current backends reconstruct `seed` only and refuse `clear` and `existing`
+rather than inventing or round-tripping attachment contents.
+
+## resources and buffers
 
 ```json
-{"id": "vertex-buffer", "blob": "blobs/vertex.bin", "bytes": 48, "sha256": "…"}
+{"id": "vertex-buffer", "blob": "blobs/vertex.bin", "bytes": 120, "sha256": "…"}
 ```
 
 `id` is unique and is what descriptors reference. `bytes` and `sha256` are
 verified when the file is read.
+
+A resource referenced by an attribute `buffer` or a draw `index_buffer` becomes
+an entry in the workload's canonical buffer table. Repeated references to one
+declared identity resolve to one buffer index; two declared identities remain
+distinct even when their payloads are identical. The table is local to this
+workload, not a GPU name, engine pointer or persistent identifier.
 
 ## program
 
@@ -61,12 +78,16 @@ verified when the file is read.
 ```
 
 `vertex.source` and `fragment.source` name resources holding the original GLSL
-source bytes. Their SHA-256 identities are derived from those bytes and are what
-a backend may use to select a reconstructed implementation; if a directly
-constructed workload supplies an identity it must match those bytes.
-`constants` is optional and describes a captured engine constant block:
-`binding` is the backend binding index, `consumed_bytes` the prefix the program
-reads, and it may not exceed the supplied block.
+source bytes. Their SHA-256 identities are derived from those bytes and select a
+reconstructed backend implementation; an admitted program must carry identities
+matching its sources.
+
+`constants` is optional. It is either one binding object (the frozen form) or an
+array of bindings. Every binding has `blob`, `binding`, `consumed_bytes` and an
+optional `stages` mask (`1` vertex, `2` fragment). `stages == 0` records imported
+evidence whose stage scope was not observed; backends must not treat it as an
+arbitrary stage choice. Bindings may share a numeric index only when their stage
+scopes are disjoint.
 
 ## attributes
 
@@ -76,8 +97,12 @@ reads, and it may not exceed the supplied block.
  "stride": 20, "offset": 0, "divisor": 0, "buffer": "vertex-buffer"}
 ```
 
-One entry per captured vertex attribute. `gl_type` is the GL type enum. Integer
-attributes and non-zero divisors are refused.
+One entry per captured vertex attribute. `buffer` names a declared resource; a
+disabled attribute may omit it, in which case it reads nothing. The accessed
+byte range is `offset + a_max × stride + components × typeWidth`, where `a_max`
+is the last vertex index for ordinary attributes and
+`floor((instance_count − 1) / divisor)` for instance-rate attributes. The final
+element does not require a complete trailing stride.
 
 ## uniforms
 
@@ -86,10 +111,13 @@ attributes and non-zero divisors are refused.
  "buffer": "uniform-color"}
 ```
 
-Float vector arrays only. The payload length must equal
-`components × elements × 4`.
+`type` is `float`, `int`, `uint` or `bool`. `components` is the legacy vector
+width and means one column; matrices use explicit `rows` and `columns` (each
+`1..4`). `elements` is the array length. The payload length must equal
+`rows × columns × elements × 4`. Backends refuse newly represented scalar and
+matrix forms until they submit them natively.
 
-## textures and samplers
+## textures, bindings and samplers
 
 ```json
 {"unit": 0, "target": 3553, "target_name": "2D",
@@ -102,19 +130,33 @@ Float vector arrays only. The payload length must equal
                 "compare_mode": 0, "compare_func": 515, "anisotropy": 1.0}}
 ```
 
-`target` must be `3553` (`GL_TEXTURE_2D`); no other target is reconstructed.
-`levels` is required. Only uncompressed, 8-bit RGBA levels are accepted, with
-`row_stride == width × 4`; float and compressed layouts are refused rather than
-guessed. `gl_sampler` carries the GL-only sampler extras and is optional: a
-workload without it is complete for a backend whose sampling subset needs only
-the filter and wrap modes, and the OpenGL backend refuses it.
+Each record defines one texture resource and one binding to its `unit`; distinct
+records are distinct resources even when their images match. The typed contract
+separates the image (`levels`, `target`, base/max level), the binding
+(`unit`, `texture_index`) and the sampling state (filters, wrap, LOD, compare,
+anisotropy). The serialized form does not yet reference one resource from
+multiple units.
+
+`target` must be `3553` (`GL_TEXTURE_2D`); no other target is represented.
+Supported structural representations are uncompressed RGBA8, RGBA16F and BC3
+(DXT5):
+
+| Format | Row extent | Payload |
+| --- | --- | --- |
+| RGBA8 / BGRA8 | `width × 4` | `row_stride × height` |
+| RGBA16F | `width × 8` | `row_stride × height` |
+| BC3 | `16 × ceil(width / 4)` | `row_stride × ceil(height / 4)` |
+
+The compression flag must agree with the format. Level identities are unique
+within a resource. The current backends execute uncompressed RGBA8 sampling
+only; compressed and floating-point resources are represented and validated but
+refused by both backends.
 
 ```json
 "samplers": [{"name": "MapSampler", "unit": 0}]
 ```
 
-Each sampler binding names an active sampler uniform and a texture unit that has
-a texture descriptor.
+Each sampler binding names an active sampler uniform and a bound texture unit.
 
 ## state
 
@@ -127,7 +169,7 @@ Required by every backend:
 | `depth` | `{test, func, write}`. |
 | `stencil` | `{test}`. |
 | `cull` | `{enabled}`, plus the optional `effect_unobserved`. |
-| `scissor` | `{enabled, box}`. |
+| `scissor` | `{enabled, box}`, original GL coordinates; a negative origin is valid GL state. |
 | `viewport` | `[x, y, width, height]`, lower-left. |
 | `gl_state` | Optional GL-only restore extras (see below). |
 
@@ -145,6 +187,9 @@ original mode stays unknown; the record is a scoped observation about one pinned
 workload and establishes nothing about changed geometry or state. A backend
 without culling refuses an enabled cull state unless it is recorded.
 
+A backend may clip or refuse a scissor rectangle it cannot represent (Metal
+refuses rectangles outside its target); the original GL state remains valid.
+
 ## draw
 
 ```json
@@ -152,6 +197,34 @@ without culling refuses an enabled cull state unless it is recorded.
  "base_vertex": 0, "instance_count": 1}
 ```
 
-`mode` is the GL primitive enum. `indexed` and `instance_count != 1` are refused:
-neither operation is implemented and neither accessed vertex range is validated,
-so admitting one would render something other than the captured draw.
+An indexed draw additionally requires `index_type` (`5121`, `5123` or `5125`),
+`index_buffer` and `index_offset`:
+
+```json
+{"mode": 4, "first": 0, "count": 6, "indexed": true,
+ "index_type": 5123, "index_buffer": "index-buffer", "index_offset": 2,
+ "base_vertex": 4, "instance_count": 1}
+```
+
+For a non-indexed draw no index binding may be present and `base_vertex` must be
+zero. For an indexed draw the index view must fit its resource, every effective
+index (`index + base_vertex`) must be nonnegative and within the signed 32-bit
+vertex domain, and the draw's accessed vertex range is validated once against
+every enabled attribute. Zero-count draws, primitive restart and base-instance
+semantics are not represented.
+
+Indexed and instanced draws, and nonzero divisors, are structurally validated
+but currently refused by both backends, which have not implemented their
+submission paths.
+
+## Validation and backend admission
+
+`eu4_workload_validate()` is the common authority for pointer and reference
+validity, buffer extents, draw ranges, bindings, attachment initialization and
+payload extents. It returns `EU4_UNSUPPORTED` only when a represented format's
+byte layout cannot be established.
+
+Each backend has one admission function that decides whether a valid operation
+is executable by that backend. It runs before any GPU object is allocated;
+refusals are `EU4_UNSUPPORTED`. Compilation, linking and driver failures during
+execution are `EU4_EXECUTION_ERROR`.
