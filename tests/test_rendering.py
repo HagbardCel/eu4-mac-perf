@@ -17,18 +17,16 @@ from tools.replay import replay
 
 class RenderingTests(unittest.TestCase):
     def test_public_fixture_rendering_contract(self):
-        host = support.host(self, "gl")
+        support.host(self, "gl")
         direct = support.direct(self)
         fixture = support.REPO_ROOT / "tests/fixtures/tiny-gl"
         expected = bytes([255, 255, 0, 255]) * 16
         digest = sha256_file(fixture / "blobs/vertex.bin")
 
         def execute(input_dir, out):
-            completed = subprocess.run(
-                [str(host), "--input", str(input_dir), "--out", str(out),
-                 "--mode", "draw"], capture_output=True, text=True)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            rows = [json.loads(line) for line in completed.stdout.splitlines()
+            report = replay("gl", input_dir, out)
+            self.assertEqual(report["exit_code"], 0, report)
+            rows = [json.loads(line) for line in report["stdout"].splitlines()
                     if line.strip()]
             post = [row for row in rows
                     if row["phase"] == "post" and row["transition"] == 0]
@@ -44,8 +42,8 @@ class RenderingTests(unittest.TestCase):
         for record in attributes.values():
             self.assertEqual(record["sha256"], digest)
         # Interleaved attributes over one declared resource share one GL buffer.
-        shared = set(post["attribute_buffers"].values())
-        self.assertEqual(len(shared), 1, post["attribute_buffers"])
+        shared = {record["buffer"] for record in attributes.values()}
+        self.assertEqual(len(shared), 1, attributes)
         self.assertNotEqual(shared.pop(), 0)
 
         # The direct-native host must produce the same bytes.
@@ -66,8 +64,9 @@ class RenderingTests(unittest.TestCase):
         distinct_dir = support.scratch(self)
         distinct = execute(directory, distinct_dir)
         self.assertEqual((distinct_dir / "result.bgra").read_bytes(), expected)
-        identities = set(distinct["attribute_buffers"].values())
-        self.assertEqual(len(identities), 2, distinct["attribute_buffers"])
+        identities = {record["buffer"]
+                      for record in distinct["attributes"].values()}
+        self.assertEqual(len(identities), 2, distinct["attributes"])
         self.assertNotIn(0, identities)
 
     def test_corrupted_sampled_texture_is_detected(self):
@@ -125,14 +124,8 @@ class RenderingTests(unittest.TestCase):
         }
         for name, (mutate, fragment) in cases.items():
             with self.subTest(case=name):
-                directory, document = support.copy(
-                    "sprite", support.scratch(self))
-                mutate(document)
-                support.write_workload(directory, document)
-                report = replay("metal", directory, support.scratch(self))
-                self.assertEqual(report["exit_code"], 3, report)
-                self.assertEqual(report["execution"], "unsupported", report)
-                self.assertIn(fragment, report.get("reason", "").lower())
+                support.refused(self, "sprite", "metal", mutate, "unsupported",
+                                fragment)
 
     def test_comparator_is_exact_and_preserves_alpha(self):
         rgba = bytes([10, 20, 30, 40, 50, 60, 70, 80,

@@ -17,19 +17,6 @@ class WorkloadContractTests(unittest.TestCase):
     def setUp(self):
         support.host(self, "gl")
 
-    def assert_refused(self, mutate, status, reason, prepare=None):
-        directory, document = support.copy("tiny-gl", support.scratch(self))
-        if prepare is not None:
-            prepare(directory)
-        mutate(document)
-        support.write_workload(directory, document)
-        report = replay("gl", directory, support.scratch(self))
-        detail = report.get("reason", "").lower()
-        self.assertEqual((report.get("execution"), report["exit_code"]),
-                         (status, {"invalid_input": 2, "unsupported": 3}[status]),
-                         detail)
-        self.assertIn(reason, detail)
-
     def test_invalid_and_unsupported_input_is_refused(self):
         external = support.scratch(self, prefix="outside-") / "seed-copy.bgra"
         external.write_bytes((support.FIXTURES / "tiny-gl/blobs/seed.bgra").read_bytes())
@@ -161,5 +148,5 @@ class WorkloadContractTests(unittest.TestCase):
         }
         for name, entry in cases.items():
             with self.subTest(case=name):
-                self.assert_refused(entry[0], entry[1], entry[2],
-                                    entry[3] if len(entry) > 3 else None)
+                support.refused(self, "tiny-gl", "gl", entry[0], entry[1], entry[2],
+                                entry[3] if len(entry) > 3 else None)

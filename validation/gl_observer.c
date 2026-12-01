@@ -133,9 +133,6 @@ static void observe_inputs(GLuint program, GLint uniforms, GLint attributes) {
     }
     GLint previous_buffer = 0;
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previous_buffer);
-    char buffer_names[64][256];
-    GLint buffer_bindings[64];
-    GLint recorded = 0;
     printf("},\"attributes\":{");
     for (GLint i = 0; i < attributes; i++) {
         char name[256];
@@ -152,13 +149,11 @@ static void observe_inputs(GLuint program, GLint uniforms, GLint attributes) {
         glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &binding);
         void *pointer = NULL;
         glGetVertexAttribPointerv(index, GL_VERTEX_ATTRIB_ARRAY_POINTER, &pointer);
-        if (recorded >= 64) exit(7);
-        snprintf(buffer_names[recorded], sizeof(buffer_names[recorded]), "%s", name);
-        buffer_bindings[recorded++] = binding;
         printf("%s\"%s\":{\"location\":%d,\"enabled\":%d,\"components\":%d,"
-               "\"type\":%d,\"stride\":%d,\"normalized\":%d,\"offset\":%zu",
+               "\"type\":%d,\"stride\":%d,\"normalized\":%d,\"offset\":%zu,"
+               "\"buffer\":%d",
                i ? "," : "", name, location, enabled, count, type, stride, normalized,
-               (size_t)(uintptr_t)pointer);
+               (size_t)(uintptr_t)pointer, binding);
         if (binding) {
             glBindBuffer(GL_ARRAY_BUFFER, (GLuint)binding);
             GLint length = 0;
@@ -174,14 +169,6 @@ static void observe_inputs(GLuint program, GLint uniforms, GLint attributes) {
         putchar('}');
     }
     glBindBuffer(GL_ARRAY_BUFFER, (GLuint)previous_buffer);
-    putchar('}');
-    /* Which GL buffer each active attribute actually reads. Stakeholders
-       sharing one resource must share one buffer object; this is a top-level
-       observation so the exact-state comparison is unaffected. */
-    printf(",\"attribute_buffers\":{");
-    for (GLint i = 0; i < recorded; i++) {
-        printf("%s\"%s\":%d", i ? "," : "", buffer_names[i], buffer_bindings[i]);
-    }
     putchar('}');
 }
 

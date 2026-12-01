@@ -40,9 +40,6 @@ struct Eu4MetalResources {
     void *constants;    /* id<MTLBuffer> */
     void *pipeline;     /* id<MTLRenderPipelineState> */
     void *sampler;      /* id<MTLSamplerState> */
-    void *vertex_descriptor; /* id<MTLVertexDescriptor>, fixed by the Sprite interface */
-    uint32_t vertex_buffer;
-    int32_t vertex_stride;
 };
 
 static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
@@ -168,7 +165,7 @@ static BOOL upload_target_image(id<MTLTexture> target, const Eu4Target *definiti
  * can execute faithfully. Common structural validation already ran; these are
  * capability limits only, checked before any Metal object is allocated. */
 static Eu4Status check_supported_workload(const Eu4Workload *workload,
-                                          Eu4MetalResources *resources,
+                                          uint32_t *vertex_buffer_out,
                                           MTLSamplerDescriptor * __strong *sampler_out,
                                           char *reason, size_t reason_size) {
     const Eu4State *state = &workload->state;
@@ -269,13 +266,10 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload,
                           "draw mode %u has no Metal primitive", workload->draw.mode);
     }
     uint32_t first_buffer = EU4_NO_BUFFER;
-    size_t enabled_count = 0;
-    bool has_position = false;
-    bool has_texcoord = false;
+    unsigned interface = 0;
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *item = &workload->attributes[i];
         if (item->enabled == false) continue;
-        enabled_count++;
         if (item->integer) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "integer vertex attributes are not reconstructed");
@@ -284,37 +278,29 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload,
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "instance-rate vertex attributes are not reconstructed");
         }
-        if (first_buffer == EU4_NO_BUFFER) {
-            first_buffer = item->buffer_index;
-        } else if (item->buffer_index != first_buffer || item->stride != 20) {
+        if (item->stride != 20 ||
+            (first_buffer != EU4_NO_BUFFER && item->buffer_index != first_buffer)) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "the reconstructed Sprite interface uses one stride-20 stream");
         }
+        first_buffer = item->buffer_index;
         if (item->gl_type == 0x1406u && item->location == 0 &&
             item->components == 3 && item->offset == 0) {
-            has_position = true;
+            interface |= 1u;
         } else if (item->gl_type == 0x1406u && item->location == 1 &&
                    item->components == 2 && item->offset == 12) {
-            has_texcoord = true;
+            interface |= 2u;
+        } else {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "the reconstructed Sprite shader expects float3 at "
+                              "location 0 and float2 at location 1");
         }
     }
-    if (enabled_count != 2 || has_position == false || has_texcoord == false) {
+    if (interface != 3u) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the reconstructed Sprite shader expects float3 at location 0 "
-                          "and float2 at location 1 on one stride-20 stream");
+                          "the reconstructed Sprite shader inputs are incomplete");
     }
-    resources->vertex_buffer = first_buffer;
-    resources->vertex_stride = 20;
-    MTLVertexDescriptor *descriptor = [[MTLVertexDescriptor alloc] init];
-    descriptor.attributes[0].format = MTLVertexFormatFloat3;
-    descriptor.attributes[0].offset = 0;
-    descriptor.attributes[0].bufferIndex = 0;
-    descriptor.attributes[1].format = MTLVertexFormatFloat2;
-    descriptor.attributes[1].offset = 12;
-    descriptor.attributes[1].bufferIndex = 0;
-    descriptor.layouts[0].stride = 20;
-    descriptor.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
-    resources->vertex_descriptor = retain_object(descriptor);
+    *vertex_buffer_out = first_buffer;
     if (workload->sampler_count != 1) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the reconstructed program consumes exactly one sampler binding");
@@ -394,19 +380,6 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload,
     return EU4_OK;
 }
 
-static Eu4Status check_owner(const Eu4Workload *workload, Eu4MetalResources *resources,
-                             char *reason, size_t reason_size) {
-    if (workload == NULL || resources == NULL) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "no prepared workload was supplied");
-    }
-    if (resources->workload != workload) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the prepared resources belong to a different workload");
-    }
-    return EU4_OK;
-}
-
 static Eu4Status prepare_pipeline(const Eu4Workload *workload, id<MTLDevice> device,
                                   Eu4MetalResources *resources, char *reason,
                                   size_t reason_size) {
@@ -432,8 +405,16 @@ static Eu4Status prepare_pipeline(const Eu4Workload *workload, id<MTLDevice> dev
         [[MTLRenderPipelineDescriptor alloc] init];
     pipeline.vertexFunction = vertex;
     pipeline.fragmentFunction = fragment;
-    pipeline.vertexDescriptor =
-        (__bridge MTLVertexDescriptor *)resources->vertex_descriptor;
+    MTLVertexDescriptor *vertex_descriptor = [[MTLVertexDescriptor alloc] init];
+    vertex_descriptor.attributes[0].format = MTLVertexFormatFloat3;
+    vertex_descriptor.attributes[0].offset = 0;
+    vertex_descriptor.attributes[0].bufferIndex = 0;
+    vertex_descriptor.attributes[1].format = MTLVertexFormatFloat2;
+    vertex_descriptor.attributes[1].offset = 12;
+    vertex_descriptor.attributes[1].bufferIndex = 0;
+    vertex_descriptor.layouts[0].stride = 20;
+    vertex_descriptor.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+    pipeline.vertexDescriptor = vertex_descriptor;
     pipeline.rasterSampleCount = 1;
     MTLRenderPipelineColorAttachmentDescriptor *attachment =
         pipeline.colorAttachments[0];
@@ -476,18 +457,26 @@ static Eu4Status prepare_pipeline(const Eu4Workload *workload, id<MTLDevice> dev
     return EU4_OK;
 }
 
+static id<MTLTexture> new_shared_texture(id<MTLDevice> device,
+                                             MTLPixelFormat format,
+                                             NSUInteger width, NSUInteger height,
+                                             MTLTextureUsage usage) {
+    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:format width:width height:height
+                                 mipmapped:NO];
+    descriptor.usage = usage;
+    descriptor.storageMode = MTLStorageModeShared;
+    return [device newTextureWithDescriptor:descriptor];
+}
+
 static Eu4Status prepare_target(const Eu4Workload *workload, id<MTLDevice> device,
                                 Eu4MetalResources *resources, char *reason,
                                 size_t reason_size) {
     const Eu4Target *definition = &workload->target;
-    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-                                     width:definition->width
-                                    height:definition->height
-                                 mipmapped:NO];
-    descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-    descriptor.storageMode = MTLStorageModeShared;
-    id<MTLTexture> target = [device newTextureWithDescriptor:descriptor];
+    id<MTLTexture> target =
+        new_shared_texture(device, MTLPixelFormatBGRA8Unorm, definition->width,
+                           definition->height,
+                           MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
     if (target == nil) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "no shared-storage colour target is available");
@@ -511,14 +500,9 @@ static Eu4Status prepare_texture(const Eu4Workload *workload, id<MTLDevice> devi
     MTLPixelFormat format = level->layout == EU4_LAYOUT_BGRA8
                                 ? MTLPixelFormatBGRA8Unorm
                                 : MTLPixelFormatRGBA8Unorm;
-    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:format
-                                     width:level->width
-                                    height:level->height
-                                 mipmapped:NO];
-    descriptor.usage = MTLTextureUsageShaderRead;
-    descriptor.storageMode = MTLStorageModeShared;
-    id<MTLTexture> prepared_texture = [device newTextureWithDescriptor:descriptor];
+    id<MTLTexture> prepared_texture =
+        new_shared_texture(device, format, level->width, level->height,
+                           MTLTextureUsageShaderRead);
     if (prepared_texture == nil) {
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "the sampled texture could not be created");
@@ -540,11 +524,9 @@ static Eu4Status prepare_texture(const Eu4Workload *workload, id<MTLDevice> devi
 }
 
 static Eu4Status prepare_buffers(const Eu4Workload *workload, id<MTLDevice> device,
-                                 Eu4MetalResources *resources, char *reason,
-                                 size_t reason_size) {
-    /* Admission selected the single interleaved stream. */
-    const Eu4Bytes vertices_bytes =
-        workload->buffers[resources->vertex_buffer].bytes;
+                                 Eu4MetalResources *resources, uint32_t vertex_buffer,
+                                 char *reason, size_t reason_size) {
+    const Eu4Bytes vertices_bytes = workload->buffers[vertex_buffer].bytes;
     id<MTLBuffer> vertices = [device newBufferWithBytes:vertices_bytes.data
                                                  length:vertices_bytes.size
                                                 options:MTLResourceStorageModeShared];
@@ -583,7 +565,8 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     }
     resources->workload = workload;
     MTLSamplerDescriptor *sampler_descriptor = nil;
-    Eu4Status status = check_supported_workload(workload, resources,
+    uint32_t vertex_buffer = EU4_NO_BUFFER;
+    Eu4Status status = check_supported_workload(workload, &vertex_buffer,
                                                 &sampler_descriptor, reason,
                                                 reason_size);
     if (status == EU4_OK) {
@@ -594,7 +577,8 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                                  reason, reason_size);
     }
     if (status == EU4_OK) {
-        status = prepare_buffers(workload, device, resources, reason, reason_size);
+        status = prepare_buffers(workload, device, resources, vertex_buffer,
+                                 reason, reason_size);
     }
     if (status == EU4_OK) {
         status = prepare_pipeline(workload, device, resources, reason, reason_size);
@@ -607,15 +591,13 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     return EU4_OK;
 }
 
-Eu4Status metal_draw(const Eu4Workload *workload, Eu4MetalResources *resources,
-                     id<MTLCommandBuffer> command, char *reason,
-                     size_t reason_size) {
-    Eu4Status owner = check_owner(workload, resources, reason, reason_size);
-    if (owner != EU4_OK) return owner;
-    if (command == nil) {
+Eu4Status metal_draw(Eu4MetalResources *resources, id<MTLCommandBuffer> command,
+                     char *reason, size_t reason_size) {
+    if (resources == NULL || command == nil) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no command buffer was supplied");
     }
+    const Eu4Workload *workload = resources->workload;
     MTLPrimitiveType primitive = primitive_type(workload->draw.mode);
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     /* The target already holds the authenticated pre-draw image. */
@@ -659,7 +641,6 @@ void metal_release(Eu4MetalResources *resources) {
     if (resources == NULL) return;
     release_object(&resources->pipeline);
     release_object(&resources->sampler);
-    release_object(&resources->vertex_descriptor);
     release_object(&resources->constants);
     release_object(&resources->vertices);
     release_object(&resources->texture);

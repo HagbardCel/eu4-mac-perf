@@ -53,3 +53,22 @@ def copy(name: str, destination: Path) -> tuple[Path, dict]:
 def write_workload(directory: Path, document: dict) -> None:
     (directory / "workload.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n")
+
+
+def refused(test, fixture: str, backend: str, mutate, status: str, reason: str,
+            prepare=None) -> dict:
+    """Run one mutated workload and require a discriminating refusal."""
+    from tools.replay import replay
+
+    directory, document = copy(fixture, scratch(test))
+    if prepare is not None:
+        prepare(directory)
+    mutate(document)
+    write_workload(directory, document)
+    report = replay(backend, directory, scratch(test))
+    detail = report.get("reason", "").lower()
+    test.assertEqual((report.get("execution"), report["exit_code"]),
+                     (status, {"invalid_input": 2, "unsupported": 3}[status]),
+                     detail)
+    test.assertIn(reason, detail)
+    return report

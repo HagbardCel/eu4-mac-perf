@@ -132,7 +132,7 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
             return unsupported(reason, reason_size,
                                "an enabled attribute has no GLSL name");
         }
-        if (item->enabled && item->location >= (uint32_t)max_attributes) {
+        if (item->location >= (uint32_t)max_attributes) {
             return unsupported(reason, reason_size,
                                "attribute location %u exceeds the native domain",
                                item->location);
@@ -209,19 +209,6 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
     if (state->polygon_mode_front < GL_POINT || state->polygon_mode_front > GL_FILL ||
         state->polygon_mode_back < GL_POINT || state->polygon_mode_back > GL_FILL) {
         return unsupported(reason, reason_size, "an unsupported polygon mode was captured");
-    }
-    return EU4_OK;
-}
-
-static Eu4Status check_owner(const Eu4Workload *workload, Eu4GlResources *resources,
-                             char *reason, size_t reason_size) {
-    if (workload == NULL || resources == NULL) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "no prepared workload was supplied");
-    }
-    if (resources->workload != workload) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the prepared resources belong to a different workload");
     }
     return EU4_OK;
 }
@@ -305,26 +292,25 @@ static Eu4Status prepare_target(const Eu4Workload *workload,
                            "target sample count is %d, declared %d", (int)actual,
                            (int)expected_samples);
     }
-    GLint depth_bits = 0;
-    GLint stencil_bits = 0;
-    if (target->depth_bits > 0) {
-        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
-                                              GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE,
-                                              &actual);
-        depth_bits = actual;
-    }
-    if (target->stencil_bits > 0) {
-        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
-                                              GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE,
-                                              &actual);
-        stencil_bits = actual;
-    }
-    if (depth_bits != (GLint)target->depth_bits ||
-        stencil_bits != (GLint)target->stencil_bits) {
-        return unsupported(reason, reason_size,
-                           "target depth/stencil precision is %d/%d, declared %u/%u",
-                           (int)depth_bits, (int)stencil_bits, target->depth_bits,
-                           target->stencil_bits);
+    const struct {
+        GLenum attachment;
+        GLenum parameter;
+        GLint declared;
+        bool present;
+    } precisions[2] = {
+        {GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE,
+         (GLint)target->depth_bits, target->depth_bits > 0},
+        {GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE,
+         (GLint)target->stencil_bits, target->stencil_bits > 0},
+    };
+    for (size_t i = 0; i < 2; i++) {
+        if (!precisions[i].present) continue;
+        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, precisions[i].attachment,
+                                              precisions[i].parameter, &actual);
+        if (actual != precisions[i].declared) {
+            return unsupported(reason, reason_size,
+                               "target attachment precision does not match the declaration");
+        }
     }
     const GLenum attachments[4] = {
         GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE, GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE,
@@ -644,10 +630,12 @@ static void bind_attributes(const Eu4Workload *workload,
     }
 }
 
-Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
-                  char *reason, size_t reason_size) {
-    Eu4Status owner = check_owner(workload, resources, reason, reason_size);
-    if (owner != EU4_OK) return owner;
+Eu4Status gl_draw(Eu4GlResources *resources, char *reason, size_t reason_size) {
+    if (resources == NULL) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "no prepared workload was supplied");
+    }
+    const Eu4Workload *workload = resources->workload;
     glBindFramebuffer(GL_FRAMEBUFFER, resources->framebuffer);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
@@ -678,13 +666,12 @@ Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
     return EU4_OK;
 }
 
-Eu4Status gl_read_color(const Eu4Workload *workload, Eu4GlResources *resources,
-                        uint8_t *pixels, char *reason, size_t reason_size) {
-    Eu4Status owner = check_owner(workload, resources, reason, reason_size);
-    if (owner != EU4_OK) return owner;
-    if (pixels == NULL) {
+Eu4Status gl_read_color(Eu4GlResources *resources, uint8_t *pixels,
+                        char *reason, size_t reason_size) {
+    if (resources == NULL || pixels == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT, "no readback target");
     }
+    const Eu4Workload *workload = resources->workload;
     glBindFramebuffer(GL_FRAMEBUFFER, resources->framebuffer);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);

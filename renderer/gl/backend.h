@@ -38,14 +38,13 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
 /* Restore state, bind the prepared resources, submit the draw, and check the
  * resulting GL error. Exactly one submission is issued; a caller that needs a
  * draw-omission control intercepts `glDrawArrays`/`glDrawElements` instead of
- * asking this function to skip work. `resources` must have been prepared from
- * this same `workload` object. */
-Eu4Status gl_draw(const Eu4Workload *workload, Eu4GlResources *resources,
-                  char *reason, size_t reason_size);
+ * asking this function to skip work. The prepared resources are the execution
+ * handle and identify their workload. */
+Eu4Status gl_draw(Eu4GlResources *resources, char *reason, size_t reason_size);
 
 /* Read the colour attachment back as lower-left BGRA8 rows. */
-Eu4Status gl_read_color(const Eu4Workload *workload, Eu4GlResources *resources,
-                        uint8_t *pixels, char *reason, size_t reason_size);
+Eu4Status gl_read_color(Eu4GlResources *resources, uint8_t *pixels,
+                        char *reason, size_t reason_size);
 
 /* Release every GL object prepared above. Safe after partially failed
  * preparation. */

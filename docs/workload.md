@@ -110,7 +110,9 @@ One entry per captured vertex attribute. `buffer` names a declared resource; a
 disabled attribute may omit it, in which case it reads nothing. An `integer`
 attribute must declare an integer component type (signed/unsigned byte, short
 or int); `GL_FLOAT` and the other floating-point types are contradictory with
-integer submission. `normalized` requires an integer component type. The accessed
+integer submission. `normalized` requires an integer component type and cannot
+be combined with `integer` (integer submission and normalized conversion are
+different semantics). The accessed
 byte range is `offset + a_max × stride + components × typeWidth`, where `a_max`
 is the last vertex index for ordinary attributes and
 `floor((instance_count − 1) / divisor)` for instance-rate attributes. The final
