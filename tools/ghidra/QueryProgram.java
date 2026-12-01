@@ -111,13 +111,9 @@ public class QueryProgram extends GhidraScript {
     private Function singleFunction(JsonObject request, JsonObject out) {
         List<Function> matches = resolve(request);
         if (matches.size() == 1) return matches.get(0);
-        JsonArray page = page(out, matches, this::functionIdentity);
-        if (page != null) {
-            JsonObject result = new JsonObject();
-            result.add("matches", page);
-            out.addProperty("status", matches.isEmpty() ? "absent" : "ambiguous");
-            out.add("result", result);
-        }
+        out.addProperty("status", matches.isEmpty() ? "absent" : "ambiguous");
+        out.addProperty("match_count", matches.size());
+        if (!matches.isEmpty()) out.addProperty("detail", "Use resolve to enumerate matching functions.");
         return null;
     }
 
@@ -193,7 +189,7 @@ public class QueryProgram extends GhidraScript {
             unavailable(out, "offset exceeds result size");
             return null;
         }
-        int end = requestOffset + Math.min(requestLimit, total - requestOffset);
+        int end = pageEnd(total);
         out.addProperty("total", total);
         out.addProperty("returned", end - requestOffset);
         JsonObject result = functionIdentity(function);
@@ -278,7 +274,10 @@ public class QueryProgram extends GhidraScript {
             unavailable(out, "no instruction starts at the requested address");
             return null;
         }
-        JsonArray page = page(out, pcodeRows(instruction), row -> row);
+        List<PcodeOp> rows = new ArrayList<>();
+        PcodeOp[] operations = instruction.getPcode();
+        if (operations != null) rows.addAll(Arrays.asList(operations));
+        JsonArray page = page(out, rows, this::pcodeRow);
         if (page == null) return null;
         JsonObject result = obj("rva", rva(address),
                 "mnemonic", instruction.getMnemonicString(),
@@ -320,24 +319,23 @@ public class QueryProgram extends GhidraScript {
         List<Reference> rows = new ArrayList<>();
         for (Reference reference : references) if (reference != null) rows.add(reference);
         rows.sort(Comparator
-                .comparingLong((Reference ref) -> ref.getFromAddress().getOffset())
+                .comparing((Reference ref) -> ref.getFromAddress().getAddressSpace().getName())
+                .thenComparingLong(ref -> ref.getFromAddress().getOffset())
                 .thenComparing((Reference ref) -> ref.getReferenceType().getName())
-                .thenComparingInt(Reference::getOperandIndex));
+                .thenComparingInt(Reference::getOperandIndex)
+                .thenComparing((Reference ref) -> ref.getToAddress() == null ? ""
+                        : ref.getToAddress().getAddressSpace().getName())
+                .thenComparingLong(ref -> ref.getToAddress() == null
+                        ? Long.MIN_VALUE : ref.getToAddress().getOffset()));
         return rows;
     }
 
     private JsonObject reference(Reference reference) {
-        RefType type = reference.getReferenceType();
-        Address from = reference.getFromAddress(), to = reference.getToAddress();
-        JsonObject row = obj("type", type.getName(),
-                "kind", type.isData() ? "data" : "code",
+        JsonObject row = obj("type", reference.getReferenceType().getName(),
                 "operand_index", reference.getOperandIndex());
-        String fromRva = rva(from);
-        String toRva = rva(to);
-        if (fromRva != null) row.addProperty("from_rva", fromRva);
-        else if (from != null) row.addProperty("from_external", from.toString());
-        if (toRva != null) row.addProperty("to_rva", toRva);
-        else if (to != null) row.addProperty("to_external", to.toString());
+        Address from = reference.getFromAddress();
+        putAddress(row, "from", from);
+        putAddress(row, "to", reference.getToAddress());
         Function caller = from == null ? null
                 : currentProgram.getFunctionManager().getFunctionContaining(from);
         if (caller != null && !caller.isExternal()) {
@@ -347,19 +345,22 @@ public class QueryProgram extends GhidraScript {
         return row;
     }
 
-    private List<JsonObject> pcodeRows(Instruction instruction) {
-        List<JsonObject> out = new ArrayList<>();
-        PcodeOp[] operations = instruction.getPcode();
-        if (operations == null) return out;
-        for (PcodeOp operation : operations) {
-            JsonObject row = obj("mnemonic", operation.getMnemonic());
-            if (operation.getOutput() != null) row.add("output", varnode(operation.getOutput()));
-            JsonArray inputs = new JsonArray();
-            for (Varnode input : operation.getInputs()) inputs.add(varnode(input));
-            row.add("inputs", inputs);
-            out.add(row);
+    private void putAddress(JsonObject row, String prefix, Address address) {
+        String asRva = rva(address);
+        if (asRva != null) row.addProperty(prefix + "_rva", asRva);
+        else if (address != null) {
+            row.addProperty(prefix + "_address", address.getOffset());
+            row.addProperty(prefix + "_space", address.getAddressSpace().getName());
         }
-        return out;
+    }
+
+    private JsonObject pcodeRow(PcodeOp operation) {
+        JsonObject row = obj("mnemonic", operation.getMnemonic());
+        if (operation.getOutput() != null) row.add("output", varnode(operation.getOutput()));
+        JsonArray inputs = new JsonArray();
+        for (Varnode input : operation.getInputs()) inputs.add(varnode(input));
+        row.add("inputs", inputs);
+        return row;
     }
 
     private JsonObject varnode(Varnode node) {
@@ -397,9 +398,9 @@ public class QueryProgram extends GhidraScript {
 
     private Address addressOf(String text) {
         try {
-            long rva = Long.parseUnsignedLong(text.startsWith("0x")
-                    || text.startsWith("0X") ? text.substring(2) : text, 16);
-            return space.getAddress(Math.addExact(imageBase, rva));
+            if (!text.startsWith("0x")) return null;
+            return space.getAddress(Math.addExact(
+                    imageBase, Long.parseUnsignedLong(text.substring(2), 16)));
         } catch (RuntimeException exception) {
             return null;
         }
@@ -438,7 +439,7 @@ public class QueryProgram extends GhidraScript {
             unavailable(out, "offset exceeds result size");
             return null;
         }
-        int count = Math.min(requestLimit, total - requestOffset);
+        int count = pageEnd(total) - requestOffset;
         out.addProperty("total", total);
         out.addProperty("returned", count);
         JsonArray array = new JsonArray();
@@ -446,6 +447,10 @@ public class QueryProgram extends GhidraScript {
             array.add(mapper.apply(rows.get(index)));
         }
         return array;
+    }
+
+    private int pageEnd(int total) {
+        return requestOffset + Math.min(requestLimit, total - requestOffset);
     }
 
     private static JsonObject obj(Object... pairs) {

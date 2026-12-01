@@ -21,24 +21,13 @@ from tools import evidence, process
 
 MAX_OFFSET, MAX_ROWS, MAX_TEXT_CHARS = 2**31 - 1, 256, 16_384
 MAX_RESPONSE_BYTES, COLLECTION_LIMIT, DECOMPILE_LIMIT = 256 * 1024, 100, 8_000
-OPERATIONS = ("resolve", "function", "decompile", "disassemble", "callers",
-              "callees", "address", "xrefs", "pcode")
+PAGE_FIELDS = {"resolve": "matches", "decompile": "pseudocode",
+               "disassemble": "instructions", "callers": "functions",
+               "callees": "functions", "xrefs": "references", "pcode": "pcode"}
 ADDRESS_OPS = ("address", "xrefs", "pcode")
 FUNCTION_OPS = ("resolve", "function", "decompile", "disassemble", "callers", "callees")
-COLLECTIONS = {"resolve": "matches", "disassemble": "instructions",
-               "callers": "functions", "callees": "functions",
-               "xrefs": "references", "pcode": "pcode"}
-PRESENT = {"function": {"entry_rva": str, "name": str},
-           "address": {"rva": str},
-           "resolve": {"matches": list},
-           "decompile": {"entry_rva": str, "name": str, "pseudocode": str},
-           "disassemble": {"entry_rva": str, "name": str, "instructions": list},
-           "callers": {"entry_rva": str, "name": str, "functions": list},
-           "callees": {"entry_rva": str, "name": str, "functions": list},
-           "xrefs": {"rva": str, "references": list},
-           "pcode": {"rva": str, "pcode": list}}
-STATUSES = {"present", "absent", "ambiguous", "unmapped", "unavailable",
-            "identity_mismatch", "timeout"}
+OPERATIONS = tuple(PAGE_FIELDS) + ("function", "address")
+INCOMING = {"present", "absent", "ambiguous", "unmapped", "unavailable", "timeout"}
 TARGET_PATH = Path(__file__).resolve().parent.parent / "docs/knowledge/target.json"
 SCRIPT_DIR = Path(__file__).resolve().parent / "ghidra"
 SCRIPT = "QueryProgram.java"
@@ -81,9 +70,10 @@ def _name(metadata: dict, key: str) -> str:
 def _load_project(path: Path, target: dict) -> dict:
     if not path.is_file():
         raise ResearchError(f"missing Ghidra project metadata: {path}")
+    metadata_bytes = path.read_bytes()
     try:
-        metadata = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        metadata = json.loads(metadata_bytes)
+    except json.JSONDecodeError as exc:
         raise ResearchError(f"malformed Ghidra project metadata: {path}") from exc
     if not isinstance(metadata, dict):
         raise ResearchError("Ghidra project metadata must be an object")
@@ -91,7 +81,8 @@ def _load_project(path: Path, target: dict) -> dict:
     if (isinstance(image_base, bool) or not isinstance(image_base, int)
             or image_base != int(target["image_base"])):
         raise ResearchError("Ghidra image base does not match the pinned target")
-    project_name, program_name = _name(metadata, "project_name"), _name(metadata, "program_name")
+    project_name = _name(metadata, "project_name")
+    program_name = _name(metadata, "program_name")
     project = metadata.get("project_dir")
     if not isinstance(project, str) or not project.strip():
         raise ResearchError("Ghidra project metadata missing project_dir")
@@ -101,15 +92,12 @@ def _load_project(path: Path, target: dict) -> dict:
     project = project.resolve()
     if any(part.startswith(".") for part in project.parts):
         raise ResearchError(f"Ghidra project path has a dot component: {project}")
-    if not project.is_dir():
-        raise ResearchError(f"recorded Ghidra project is missing: {project}")
     if not (project / f"{project_name}.gpr").is_file():
         raise ResearchError(f"missing {project_name}.gpr in {project}")
     if not (project / f"{project_name}.rep").is_dir():
         raise ResearchError(f"missing {project_name}.rep in {project}")
     return {"dir": project, "name": project_name, "program": program_name,
-            "image_base": image_base, "metadata": path,
-            "metadata_sha256": evidence.sha256_file(path)}
+            "metadata": path, "metadata_sha256": evidence.sha256_bytes(metadata_bytes)}
 
 
 def _headless() -> Path:
@@ -142,7 +130,7 @@ def _invoke(project: dict, headless: Path, request: dict, timeout: float) -> dic
             raise ResearchError(f"Ghidra response exceeds {MAX_RESPONSE_BYTES} bytes; request a smaller page")
         try:
             raw = json.loads(answer.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except json.JSONDecodeError as exc:
             raise ResearchError("malformed Ghidra response") from exc
     if not isinstance(raw, dict):
         raise ResearchError("malformed Ghidra response")
@@ -156,7 +144,7 @@ def _verified_identity(raw: dict, target: dict, project: dict) -> dict:
     if not isinstance(digest, str) or digest.lower() != target["sha256"].lower():
         raise ResearchError("executable_sha256 mismatch")
     if (isinstance(base, bool) or not isinstance(base, int)
-            or base != project["image_base"] or base != int(target["image_base"])):
+            or base != int(target["image_base"])):
         raise ResearchError("image_base mismatch")
     if identity["program_name"] != project["program"]:
         raise ResearchError("program_name mismatch")
@@ -165,24 +153,9 @@ def _verified_identity(raw: dict, target: dict, project: dict) -> dict:
     return identity
 
 
-def _document(operation: str, query: dict, status: str, *, identity=None,
-              result=None, offset=None, limit=None, returned=None, total=None,
-              detail=None, project=None, metadata_path=None) -> dict:
-    document = {"operation": operation, "query": query, "status": status,
-                "evidence_tier": "static-analysis", "identity": identity,
-                "result": result}
-    if offset is not None:
-        document.update(offset=offset, limit=limit, returned=returned, total=total,
-                        next_offset=(offset + returned
-                                     if offset + returned < total else None))
-    if detail:
-        document["detail"] = detail
-    if project is not None:
-        document["project_metadata"] = str(project["metadata"])
-        document["project_metadata_sha256"] = project["metadata_sha256"]
-    elif metadata_path is not None:
-        document["project_metadata"] = str(metadata_path)
-    return document
+def _envelope(operation: str, query: dict) -> dict:
+    return {"operation": operation, "query": query, "status": "unavailable",
+            "evidence_tier": "static-analysis", "identity": None, "result": None}
 
 
 def _paginated(raw: dict, value, offset: int, limit: int) -> tuple[int, int] | None:
@@ -196,59 +169,93 @@ def _paginated(raw: dict, value, offset: int, limit: int) -> tuple[int, int] | N
     return total, returned
 
 
-def _page(operation: str, query: dict, raw: dict, target: dict, project: dict,
-          offset: int, limit: int) -> dict:
-    def fail(status: str, detail: str, identity=None) -> dict:
-        return _document(operation, query, status, identity=identity,
-                         detail=detail, project=project)
+def _set_page(document: dict, offset: int, limit: int, total: int, returned: int) -> None:
+    document.update(offset=offset, limit=limit, returned=returned, total=total,
+                    next_offset=(offset + returned if offset + returned < total else None))
 
-    try:
-        identity = _verified_identity(raw, target, project)
-    except ResearchError as exc:
-        return fail("identity_mismatch", f"Ghidra identity does not match: {exc}")
+
+def _admit(document: dict, raw: dict, offset: int, limit: int) -> dict:
+    def fail(detail: str) -> dict:
+        document.update(status="unavailable", detail=detail, result=None)
+        return document
+
     state = raw.get("status")
-    if not isinstance(state, str) or state not in STATUSES:
-        return fail("unavailable", "malformed Ghidra status", identity)
+    if not isinstance(state, str) or state not in INCOMING:
+        return fail("malformed Ghidra status")
     if state in ("timeout", "unavailable"):
-        return _document(operation, query, state, identity=identity,
-                         detail=raw.get("detail") or state, project=project)
+        document.update(status=state, detail=raw.get("detail") or state)
+        return document
+    operation, query = document["operation"], document["query"]
+    value = query["value"]
     result = raw.get("result")
     if state == "unmapped":
-        if operation not in ADDRESS_OPS:
-            return fail("unavailable", "unmapped result for non-address operation", identity)
-        return _document(operation, query, state, identity=identity, project=project)
-    if not isinstance(result, dict):
-        return fail("unavailable", "malformed Ghidra result", identity)
+        if query["kind"] != "rva" or operation not in ADDRESS_OPS:
+            return fail("unmapped result for non-address operation")
+        document["status"] = "unmapped"
+        return document
     if state in ("absent", "ambiguous"):
-        matches = result.get("matches")
-        if operation not in FUNCTION_OPS or not isinstance(matches, list):
-            return fail("unavailable", "malformed match result", identity)
-        bounds = _paginated(raw, matches, offset, limit)
-        if bounds is None:
-            return fail("unavailable", "malformed Ghidra pagination", identity)
-        if (state == "absent" and bounds[0] != 0) or (state == "ambiguous" and bounds[0] <= 1):
-            return fail("unavailable", "inconsistent negative result", identity)
-        return _document(operation, query, state, identity=identity, result=result,
-                         offset=offset, limit=limit, returned=bounds[1], total=bounds[0],
-                         project=project)
-    expected = PRESENT.get(operation)
-    if expected is None or not all(
-            key in result and isinstance(result[key], kind)
-            for key, kind in expected.items()):
-        return fail("unavailable", "malformed Ghidra result", identity)
+        if operation not in FUNCTION_OPS:
+            return fail("negative result for non-function operation")
+        if operation == "resolve":
+            matches = result.get("matches") if isinstance(result, dict) else None
+            if not isinstance(matches, list):
+                return fail("malformed match result")
+            bounds = _paginated(raw, matches, offset, limit)
+            if bounds is None:
+                return fail("malformed Ghidra pagination")
+            total, returned = bounds
+            expected = "absent" if total == 0 else "present" if total == 1 else "ambiguous"
+            if state != expected:
+                return fail("inconsistent resolution status")
+            document.update(status=state, result=result)
+            _set_page(document, offset, limit, total, returned)
+            return document
+        count = raw.get("match_count")
+        if (isinstance(count, bool) or not isinstance(count, int) or count < 0):
+            return fail("malformed match count")
+        if (state == "absent" and count != 0) or (state == "ambiguous" and count <= 1):
+            return fail("inconsistent resolution status")
+        document.update(status=state, match_count=count)
+        if state == "ambiguous":
+            document["detail"] = "Use resolve to enumerate matching functions."
+        return document
+    if state != "present" or not isinstance(result, dict):
+        return fail("malformed Ghidra result")
+    if operation == "function":
+        fields = ("entry_rva", "name")
+    elif operation == "address":
+        fields = ("rva",)
+    elif operation in ADDRESS_OPS:
+        fields = ("rva", PAGE_FIELDS[operation])
+    elif operation == "resolve":
+        fields = (PAGE_FIELDS[operation],)
+    else:
+        fields = ("entry_rva", "name", PAGE_FIELDS[operation])
+    for field in fields:
+        expected = str if field in ("entry_rva", "name", "rva", "pseudocode") else list
+        if field not in result or not isinstance(result[field], expected):
+            return fail("malformed Ghidra result")
     if operation == "decompile" and result.get("decompile_status") != "success":
-        return fail("unavailable", "malformed Ghidra result", identity)
-    key = COLLECTIONS.get(operation)
-    if key is None and operation != "decompile":
-        return _document(operation, query, "present", identity=identity, result=result,
-                         project=project)
-    value = result["pseudocode"] if operation == "decompile" else result[key]
-    bounds = _paginated(raw, value, offset, limit)
-    if bounds is None:
-        return fail("unavailable", "malformed Ghidra pagination", identity)
-    return _document(operation, query, "present", identity=identity, result=result,
-                     offset=offset, limit=limit, returned=bounds[1], total=bounds[0],
-                     project=project)
+        return fail("malformed Ghidra result")
+    field = PAGE_FIELDS.get(operation)
+    if field:
+        bounds = _paginated(raw, result[field], offset, limit)
+        if bounds is None:
+            return fail("malformed Ghidra pagination")
+        total, returned = bounds
+        if operation == "resolve" and total != 1:
+            return fail("inconsistent resolution status")
+        _set_page(document, offset, limit, total, returned)
+    if query["kind"] == "rva":
+        if operation in ADDRESS_OPS and result.get("rva") != value:
+            return fail("Ghidra result does not answer the requested RVA")
+        if operation == "resolve":
+            if any(row.get("entry_rva") != value for row in result["matches"]):
+                return fail("Ghidra match does not answer the requested RVA")
+        elif operation not in ADDRESS_OPS and result.get("entry_rva") != value:
+            return fail("Ghidra result does not answer the requested RVA")
+    document.update(status="present", result=result)
+    return document
 
 
 def query(operation: str, target: str, *, project_metadata: Path | None = None,
@@ -270,35 +277,45 @@ def query(operation: str, target: str, *, project_metadata: Path | None = None,
         target_document = load_target()
         image_base = int(target_document["image_base"])
     except (OSError, KeyError, json.JSONDecodeError, TypeError, ValueError) as exc:
-        return _document(operation, {"kind": "raw", "value": str(target)},
-                         "unavailable", detail=str(exc))
+        document = _envelope(operation, {"kind": "raw", "value": str(target)})
+        document.update(detail=str(exc))
+        return document
     kind, normalized = _normalize(target, image_base)
     query_document = {"kind": kind, "value": normalized}
     if operation in ADDRESS_OPS and kind != "rva":
         raise ResearchError(f"{operation} requires an RVA")
+    document = _envelope(operation, query_document)
     metadata = (Path(project_metadata).expanduser().resolve() if project_metadata
                 else evidence.root() / "original" / "ghidra_project.json")
     try:
         project = _load_project(metadata, target_document)
     except (OSError, KeyError, ValueError, ResearchError) as exc:
-        return _document(operation, query_document, "unavailable", detail=str(exc),
-                         metadata_path=metadata)
+        document.update(detail=str(exc), project_metadata=str(metadata))
+        return document
+    document["project_metadata"] = str(project["metadata"])
+    document["project_metadata_sha256"] = project["metadata_sha256"]
     try:
         headless = _headless()
     except ResearchError as exc:
-        return _document(operation, query_document, "unavailable", detail=str(exc),
-                         project=project)
+        document["detail"] = str(exc)
+        return document
     request = {"op": operation, "query": query_document, "offset": offset,
                "limit": limit, "decompile_timeout": max(1, min(60, int(timeout)))}
     try:
         raw = _invoke(project, headless, request, timeout)
     except TimeoutError:
-        return _document(operation, query_document, "timeout",
-                         detail=f"Ghidra exceeded {timeout}s", project=project)
+        document.update(status="timeout", detail=f"Ghidra exceeded {timeout}s")
+        return document
     except (OSError, ResearchError) as exc:
-        return _document(operation, query_document, "unavailable", detail=str(exc),
-                         project=project)
-    return _page(operation, query_document, raw, target_document, project, offset, limit)
+        document["detail"] = str(exc)
+        return document
+    try:
+        document["identity"] = _verified_identity(raw, target_document, project)
+    except ResearchError as exc:
+        document.update(status="identity_mismatch",
+                        detail=f"Ghidra identity does not match: {exc}")
+        return document
+    return _admit(document, raw, offset, limit)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -332,8 +349,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if destination is not None:
         destination.mkdir(parents=True, exist_ok=True)
-        (destination / "query.json").write_text(
-            json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        try:
+            evidence.admit_output(destination)
+            with (destination / "query.json").open("x", encoding="utf-8") as file:
+                json.dump(document, file, indent=2, sort_keys=True)
+                file.write("\n")
+        except (evidence.EvidenceError, FileExistsError) as exc:
+            print(f"research: retained output is no longer fresh: {exc}", file=sys.stderr)
+            return 2
     sys.stdout.write(json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n")
     return 0
 

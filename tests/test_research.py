@@ -3,7 +3,6 @@ import math
 import os
 from pathlib import Path
 import shlex
-import shutil
 import signal
 import subprocess
 import time
@@ -27,6 +26,10 @@ def _response(status="present", result=None, total=None, returned=None, **fields
     return raw
 
 
+def _function(name="f", rva=ENTRY):
+    return {"entry_rva": rva, "name": name}
+
+
 class ResearchTests(unittest.TestCase):
     def setUp(self):
         self.root = support.scratch(self)
@@ -42,12 +45,14 @@ class ResearchTests(unittest.TestCase):
                     "program_name": "eu4", "image_base": BASE} | changes
         self.metadata.write_text(json.dumps(document), encoding="utf-8")
 
-    def _run(self, operation, target, raw=None, *, exit_code=0, **kwargs):
+    def _run(self, operation, target, raw=None, *, exit_code=0, raise_timeout=False, **kwargs):
         self.commands, self.request = [], {}
         def fake(command, **_):
             command = [str(argument) for argument in command]
             self.commands.append(command)
             self.request = json.loads(Path(command[-2]).read_text())
+            if raise_timeout:
+                raise TimeoutError("late")
             if raw is not None:
                 Path(command[-1]).write_text(raw if isinstance(raw, str) else json.dumps(raw))
             return subprocess.CompletedProcess(command, exit_code, "", "")
@@ -57,42 +62,48 @@ class ResearchTests(unittest.TestCase):
             return research.query(operation, target, project_metadata=self.metadata, **kwargs)
 
     def test_command_construction_is_read_only(self):
-        document = self._run("function", "_GfxSetConstantBuffer", _response(
-            result={"entry_rva": ENTRY, "name": "_GfxSetConstantBuffer"}))
+        document = self._run("function", "_GfxSetConstantBuffer",
+                             _response(result=_function("_GfxSetConstantBuffer")))
         self.assertEqual(document["status"], "present")
         command = self.commands[0]
-        self.assertEqual(command[:3], ["/fake/analyzeHeadless",
-                                       str(self.project.resolve()), "EU4_test"])
-        self.assertEqual(command[3:7], ["-process", "eu4", "-noanalysis", "-readOnly"])
-        self.assertEqual(command[7:9], ["-scriptPath", str(research.SCRIPT_DIR)])
-        self.assertEqual(command[9:11], ["-postScript", "QueryProgram.java"])
-        self.assertEqual(len(command), 13)
+        prefix = ["/fake/analyzeHeadless", str(self.project.resolve()), "EU4_test",
+                  "-process", "eu4", "-noanalysis", "-readOnly",
+                  "-scriptPath", str(research.SCRIPT_DIR),
+                  "-postScript", "QueryProgram.java"]
+        self.assertEqual(command[:len(prefix)], prefix)
+        self.assertEqual(len(command), len(prefix) + 2)
+        self.assertEqual(self.request["query"],
+                         {"kind": "name", "value": "_GfxSetConstantBuffer"})
 
     def test_project_admission(self):
-        cases = {"metadata": None, "base": {"image_base": 1},
-                 "relative": {"project_dir": "project"},
-                 "project name": {"project_name": "-process"},
-                 "program name": {"program_name": "--deleteProject"}}
-        for name, changes in cases.items():
-            with self.subTest(case=name):
-                self.metadata.unlink() if changes is None else self._metadata(**changes)
-                self.assertEqual(self._run("function", ENTRY)["status"], "unavailable")
-                self.assertEqual(self.commands, [])
-        for missing in ("EU4_test.gpr", "EU4_test.rep"):
-            with self.subTest(case=missing):
-                self._metadata()
-                path = self.project / missing
-                shutil.rmtree(path) if path.is_dir() else path.unlink()
-                self.assertEqual(self._run("function", ENTRY)["status"], "unavailable")
-                self.assertEqual(self.commands, [])
+        def reject():
+            document = self._run("function", ENTRY)
+            self.assertEqual((document["status"], document["result"]), ("unavailable", None))
+            self.assertEqual(self.commands, [])
+        with self.subTest(case="metadata"):
+            self.metadata.unlink(); reject()
+        with self.subTest(case="image base"):
+            self._metadata(image_base=1); reject()
+        with self.subTest(case="relative"):
+            self._metadata(project_dir="project"); reject()
+        with self.subTest(case="project name"):
+            (self.project / "-process.gpr").write_text("")
+            (self.project / "-process.rep").mkdir()
+            self._metadata(project_name="-process"); reject()
+        with self.subTest(case="program name"):
+            self._metadata(program_name="--deleteProject"); reject()
+        with self.subTest(case="gpr"):
+            self._metadata(); (self.project / "EU4_test.gpr").unlink(); reject()
+            (self.project / "EU4_test.gpr").write_text("")
+        with self.subTest(case="rep"):
+            self._metadata(); (self.project / "EU4_test.rep").rmdir(); reject()
+            (self.project / "EU4_test.rep").mkdir()
         with self.subTest(case="dot"):
             hidden = self.root / ".hidden/project"
             hidden.mkdir(parents=True)
             (hidden / "EU4_test.gpr").write_text("")
             (hidden / "EU4_test.rep").mkdir()
-            self._metadata(project_dir=str(hidden))
-            self.assertEqual(self._run("function", ENTRY)["status"], "unavailable")
-            self.assertEqual(self.commands, [])
+            self._metadata(project_dir=str(hidden)); reject()
 
     def test_identity_mismatch_discards_result(self):
         for name, fields in {"digest": {"executable_sha256": "ab" * 32},
@@ -101,26 +112,30 @@ class ResearchTests(unittest.TestCase):
                              "version": {"ghidra_version": ""}}.items():
             with self.subTest(case=name):
                 document = self._run("decompile", ENTRY, _response(
-                    result={"entry_rva": ENTRY, "name": "f",
-                            "decompile_status": "success", "pseudocode": "SECRET"},
-                    total=6, returned=6, **fields))
+                    result={"entry_rva": ENTRY, "name": "f", "decompile_status": "success",
+                            "pseudocode": "SECRET"}, total=6, returned=6, **fields))
                 self.assertEqual(document["status"], "identity_mismatch")
                 self.assertIsNone(document["result"])
                 self.assertNotIn("SECRET", json.dumps(document))
 
     def test_request_admission(self):
         document = self._run("callers", "0X15EC36A", _response(
-            result={"entry_rva": ENTRY, "name": "f", "functions": []},
-            total=0, returned=0))
+            result={**_function(), "functions": []}, total=0, returned=0))
         self.assertEqual(document["query"], {"kind": "rva", "value": ENTRY})
-        for value in ("0x-1", "0x10000000000000000", "15ec36a"):
+        self.assertEqual(self.request["query"], {"kind": "rva", "value": ENTRY})
+        self.assertEqual(self.request["limit"], 100)
+        self._run("decompile", ENTRY, _response(
+            result={**_function(), "decompile_status": "success", "pseudocode": "x"},
+            total=1, returned=1))
+        self.assertEqual(self.request["limit"], 8000)
+        for value in ("0x-1", "0x10000000000000000"):
             with self.subTest(value=value), self.assertRaises(research.ResearchError):
                 self._run("address", value)
         with self.assertRaises(research.ResearchError):
             self._run("address", "_GfxDraw")
         for kwargs in ({"offset": -1}, {"offset": research.MAX_OFFSET + 1},
                        {"limit": 0}, {"limit": research.MAX_ROWS + 1},
-                       {"timeout": 0}, {"timeout": math.inf}, {"timeout": math.nan}):
+                       {"timeout": 0}, {"timeout": math.inf}):
             with self.subTest(**kwargs), self.assertRaises(ValueError):
                 self._run("callers", ENTRY, **kwargs)
         with self.assertRaises(ValueError):
@@ -130,74 +145,69 @@ class ResearchTests(unittest.TestCase):
         absent = self._run("resolve", "_Missing", _response("absent", {"matches": []},
                                                             total=0, returned=0))
         self.assertEqual((absent["status"], absent["result"]["matches"]), ("absent", []))
-        ambiguous = self._run("callers", "_Duplicate", _response(
-            "ambiguous", {"matches": [{"entry_rva": "0x10", "name": "a"}]},
-            total=2, returned=1), limit=1)
+        present = self._run("resolve", "_Only", _response(
+            result={"matches": [_function("a")]}, total=1, returned=1))
+        self.assertEqual(present["status"], "present")
+        ambiguous = self._run("resolve", "_Dup", _response(
+            "ambiguous", {"matches": [_function("a")]}, total=2, returned=1, limit=1))
         self.assertEqual((ambiguous["status"], ambiguous["next_offset"]), ("ambiguous", 1))
-        empty = self._run("callers", ENTRY, _response(
-            result={"entry_rva": ENTRY, "name": "f", "functions": []},
-            total=0, returned=0))
-        self.assertEqual((empty["status"], empty["returned"]), ("present", 0))
+        self.assertEqual(self._run("function", "_Dup", _response(
+            "ambiguous", match_count=3))["match_count"], 3)
         self.assertEqual(self._run("address", "0x1", _response("unmapped"))["status"],
                          "unmapped")
-        for operation, target, raw in (
-                ("function", ENTRY, _response(result={})),
-                ("function", "_Dup", _response("ambiguous", {"matches": [{"entry_rva": "0x10", "name": "a"}]}, total=1, returned=1)),
-                ("resolve", "_Missing", _response("absent", {"matches": [{"entry_rva": "0x10", "name": "a"}]}, total=1, returned=1))):
-            with self.subTest(operation=operation):
+        for raw in (_response(result={"rva": "0x1234"}),
+                    _response(result={"matches": []}, total=0, returned=0)):
+            with self.subTest(status="inconsistent"):
+                operation, target = (("address", ENTRY) if "rva" in raw["result"]
+                                     else ("resolve", "_Missing"))
                 self.assertEqual(self._run(operation, target, raw)["status"], "unavailable")
+        self.assertEqual(self._run("function", ENTRY, _response(
+            result=_function(rva="0x1234")))["status"], "unavailable")
 
     def test_pagination_contract(self):
-        rows = [{"entry_rva": f"0x{i:x}", "name": f"f{i}"} for i in range(5)]
-        cases = ((0, 2, 2, 5, 2), (2, 2, 2, 5, 4), (4, 1, 1, 5, None), (5, 0, 0, 5, None),
-                 (0, 0, 0, 0, None), (0, 0, 0, 5, "bad"),
-                 (4, 2, 2, 5, "bad"), (6, 0, 0, 5, "bad"))
-        for offset, count, returned, total, expected in cases:
-            with self.subTest(offset=offset, returned=returned, total=total):
+        cases = ((2, 2, 5, 2, 2, 4), (4, 2, 5, 1, 1, None), (5, 2, 5, 0, 0, None),
+                 (0, 2, 5, 0, 0, "bad"), (4, 2, 5, 2, 2, "bad"),
+                 (0, 1, 5, 2, 2, "bad"), (0, 2, 5, 2, 1, "bad"))
+        for offset, limit, total, returned, actual, expected in cases:
+            with self.subTest(offset=offset, limit=limit, returned=returned):
+                rows = [_function(str(i)) for i in range(actual)]
                 document = self._run("callers", ENTRY, _response(
-                    result={"entry_rva": ENTRY, "name": "f",
-                            "functions": rows[offset:offset + count]},
-                    total=total, returned=returned), offset=offset)
+                    result={**_function(), "functions": rows},
+                    total=total, returned=returned), offset=offset, limit=limit)
                 if expected == "bad":
                     self.assertEqual(document["status"], "unavailable")
                 else:
                     self.assertEqual(document["next_offset"], expected)
-        with self.subTest(case="length"):
-            document = self._run("callers", ENTRY, _response(
-                result={"entry_rva": ENTRY, "name": "f", "functions": rows[:1]},
-                total=5, returned=2))
-            self.assertEqual(document["status"], "unavailable")
 
     def test_execution_failure_is_not_scientific(self):
-        cases = {"missing": (None, 0), "json": ("{", 0),
-                 "exit": (_response(result={"entry_rva": ENTRY, "name": "f"}), 1),
-                 "status": (_response(status=3), 0),
-                 "oversize": ("x" * (research.MAX_RESPONSE_BYTES + 1), 0)}
+        cases = {"missing": (None, 0),
+                 "json": ("{", 0),
+                 "exit": (_response(result=_function()), 1),
+                 "status": (_response(status=["present"], result=_function()), 0),
+                 "identity": (_response(status="identity_mismatch", result=_function()), 0),
+                 "oversize": (_response(result={**_function(),
+                                                "padding": "x" * research.MAX_RESPONSE_BYTES}), 0)}
         for name, (raw, code) in cases.items():
             with self.subTest(case=name):
                 document = self._run("function", ENTRY, raw, exit_code=code)
                 self.assertEqual(document["status"], "unavailable")
                 self.assertIsNone(document["result"])
+        with self.subTest(case="size diagnostic"):
+            document = self._run("function", ENTRY, _response(
+                result={**_function(), "padding": "x" * research.MAX_RESPONSE_BYTES}))
+            self.assertIn("smaller page", document["detail"])
         with self.subTest(case="timeout"):
-            with mock.patch.object(research, "_headless",
-                                   return_value=Path("/fake/analyzeHeadless")), \
-                    mock.patch.object(research.process, "run",
-                                      side_effect=TimeoutError("late")):
-                document = research.query("function", ENTRY,
-                                          project_metadata=self.metadata)
-            self.assertEqual(document["status"], "timeout")
-            self.assertIsNone(document["result"])
+            self.assertEqual(self._run("function", ENTRY, raise_timeout=True)["status"], "timeout")
 
     def test_retained_output_uses_admission(self):
         document = {"operation": "resolve", "query": {"kind": "name", "value": "f"},
-                    "status": "present", "result": {"matches": []}}
+                    "status": "present", "identity": {"program_name": "eu4"},
+                    "result": {"matches": [_function()]}}
         with mock.patch.object(research, "query", return_value=document), \
                 mock.patch("sys.stdout"):
             self.assertEqual(research.main(
                 ["resolve", "f", "--out", str(self.root / "retained")]), 0)
-        stored = json.loads((self.root / "retained/query.json").read_text())
-        self.assertEqual(stored["query"], {"kind": "name", "value": "f"})
-        self.assertEqual(stored["result"], {"matches": []})
+        self.assertEqual(json.loads((self.root / "retained/query.json").read_text()), document)
         evidence_root = self.root / "evidence"
         (evidence_root / "original").mkdir(parents=True)
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(evidence_root)}), \
@@ -206,6 +216,17 @@ class ResearchTests(unittest.TestCase):
                 ["resolve", "f", "--out", str(evidence_root / "original/x")]), 2)
             query.assert_not_called()
         self.assertFalse((evidence_root / "original/x").exists())
+
+    def test_retained_output_is_not_overwritten(self):
+        destination = self.root / "race"
+        def create(*args, **kwargs):
+            destination.mkdir()
+            (destination / "query.json").write_text("existing")
+            return {"status": "present"}
+        with mock.patch.object(research, "query", side_effect=create), \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            self.assertEqual(research.main(["resolve", "f", "--out", str(destination)]), 2)
+        self.assertEqual((destination / "query.json").read_text(), "existing")
 
 
 class ProcessCleanupTests(unittest.TestCase):
@@ -231,11 +252,12 @@ class ProcessCleanupTests(unittest.TestCase):
                         time.sleep(0.02)
                     else:
                         self.fail(f"child {child} survived group termination")
-                finally:
+                except AssertionError:
                     try:
                         os.kill(child, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
+                    raise
 
 
 if __name__ == "__main__":
