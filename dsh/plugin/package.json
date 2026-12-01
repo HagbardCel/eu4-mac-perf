@@ -1,0 +1,16 @@
+{
+  "name": "@eu4/dsh",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Bounded native DSH session for EU4 scientific development",
+  "type": "module",
+  "main": "index.js",
+  "files": ["index.js", "tools.js", "session.js"],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test tests/"
+  },
+  "license": "MIT"
+}
