@@ -149,7 +149,7 @@ class ResearchTests(unittest.TestCase):
 
     def test_pagination_contract(self):
         rows = [{"entry_rva": f"0x{i:x}", "name": f"f{i}"} for i in range(5)]
-        cases = ((0, 2, 2, 5, 2), (2, 2, 2, 5, 4), (4, 1, 1, 5, None),
+        cases = ((0, 2, 2, 5, 2), (2, 2, 2, 5, 4), (4, 1, 1, 5, None), (5, 0, 0, 5, None),
                  (0, 0, 0, 0, None), (0, 0, 0, 5, "bad"),
                  (4, 2, 2, 5, "bad"), (6, 0, 0, 5, "bad"))
         for offset, count, returned, total, expected in cases:

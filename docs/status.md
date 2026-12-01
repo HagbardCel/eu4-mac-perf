@@ -189,7 +189,7 @@ not modified.
 | Callers | 39 distinct functions and 62 direct call sites; RVA set equals the retained census |
 | Callees of `_GfxDraw` | 11, including `_glDrawArrays` |
 | `_GfxDraw` disassembly | 106 instructions; 50/50/6 pages concatenate exactly |
-| Static address at entry | instruction start, initialized `static_image` |
+| Static address at entry | instruction start, initialized `static_image`; first 16 bytes `554889e5…4141` match the window |
 | Interior address `0x15ec36c` | containing instruction starts at `0x15ec36b` |
 | Cross-references to entry | 64 references, including 62 code calls from 39 callers and one external identity |
 | P-code at entry | 3 operations with address space, offset and size |
