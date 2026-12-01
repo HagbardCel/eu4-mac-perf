@@ -136,8 +136,13 @@ def trusted_paths(bindings: dict) -> dict:
 
 
 def evidence_root(python: str) -> Path:
-    output = run_once([python, "-c", "from tools.evidence import root; print(root())"],
-                      cwd=ROOT, env=os.environ.copy()).strip()
+    environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                   "HOME": os.environ.get("HOME", "/tmp")}
+    if "EU4_EVIDENCE_ROOT" in os.environ:
+        environment["EU4_EVIDENCE_ROOT"] = os.environ["EU4_EVIDENCE_ROOT"]
+    output = run_once([python, "-E", "-s", "-c",
+                       "from tools.evidence import root; print(root())"],
+                      cwd=ROOT, env=environment).strip()
     return Path(output).resolve(strict=True)
 
 
@@ -149,7 +154,7 @@ def composed_profile(environment: dict) -> str:
     return completed.stdout
 
 
-def verify_profile(dump: str, environment: dict) -> None:
+def verify_profile(dump: str) -> None:
     rows = dict(re.findall(r"(?ms)^- id: ([^\n]+)\n(.*?)(?=^- id: |\Z)", dump))
     for name in REQUIRED:
         row = rows.get(name, "")
@@ -202,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     if subprocess.run([python, "-c", "import numpy"], capture_output=True).returncode:
         raise SystemExit(f"run: {python} cannot import numpy; launch with python3.14")
     evidence = evidence_root(python)
-    if nested(evidence, bindings["candidate"]) or bindings["candidate"] in evidence.parents:
+    if nested(evidence, bindings["candidate"]):
         raise SystemExit("run: candidate and the evidence root must not overlap")
     if nested(evidence, bindings["validator"]):
         raise SystemExit("run: validator and the evidence root must not overlap")
@@ -224,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         "EU4_NATIVE_VALIDATOR": str(bindings["validator"]),
         "EU4_NATIVE_VALIDATOR_COMMIT": args.validator_commit,
     }
-    verify_profile(composed_profile(environment), environment)
+    verify_profile(composed_profile(environment))
     register_workspace(paths["home"], bindings["candidate"])
     print(f"Native candidate {bindings['head']} on {bindings['branch']}\n"
           f"Worktree {bindings['candidate']}\n"
