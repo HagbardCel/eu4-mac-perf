@@ -369,6 +369,11 @@ static NSString *acquisition_problem(const Eu4GlObservation *observation) {
         }
     }
     if (!workload->state.gl_captured) return @"state_not_captured";
+    for (size_t i = 0; i < workload->attribute_count; i++) {
+        if (workload->attributes[i].divisor != 0) {
+            return @"instance_rate_attribute";
+        }
+    }
     return nil;
 }
 

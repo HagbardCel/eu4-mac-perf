@@ -135,14 +135,13 @@ extern "C" void eu4_observed_draw_arrays(GLenum mode, GLint first, GLsizei count
 
 extern "C" void eu4_observed_draw_elements(GLenum mode, GLsizei count, GLenum type,
                                             const void *indices) {
-    Eu4Draw draw = {.mode = (uint32_t)mode,
-                    .first = 0,
-                    .count = (uint32_t)count,
-                    .indexed = true,
-                    .index_buffer = EU4_NO_BUFFER,
-                    .instance_count = 1};
-    Submit call = {.mode = mode, .count = count, .type = type, .indices = indices};
-    boundary(draw, (uint32_t)type, &call);
+    (void)mode;
+    (void)count;
+    (void)type;
+    (void)indices;
+    /* The shared observation retains submission state, not index payloads.
+     * Refuse explicitly rather than allow an unobserved indexed submission. */
+    die_observation("indexed_draw_observation_unsupported");
 }
 
 extern "C" void eu4_observer_configure(const char *output_dir, int omit) {
