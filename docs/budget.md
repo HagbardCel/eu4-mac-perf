@@ -74,10 +74,9 @@ was introduced.
 
 The final corrections were approximately neutral: strict texture decoding,
 target-format authority, canonical resource labels, ARC-managed Metal resources,
-native GL limits/deletion and corrected tests. The remaining 498-line deviation
-requires explicit operator approval; it is not resolved by deleting represented
-capabilities or unique scientific controls. The recommended phase ceiling is
-7,250 LOC, without changing the 29,500 overall target or the growth policy.
+native GL limits/deletion and corrected tests. The 498-line deviation and a
+phase ceiling of 7,250 LOC were approved by the operator on 2026-12-01 for
+PR #317; this does not change the 29,500 overall target or the growth policy.
 
 ### Test source by file
 
