@@ -39,7 +39,8 @@ static void die_observation(const char *reason) {
             reason[0] != 0 ? reason : "unspecified");
     /* Preserve the established distinction between a consumed GL error and
        every other observation failure. */
-    exit(strncmp(reason, "preexisting_gl_error", 20) == 0 ? 9 : 7);
+    exit(strncmp(reason, "preexisting_gl_error", 20) == 0 ||
+                 strncmp(reason, "draw_gl_error", 13) == 0 ? 9 : 7);
 }
 
 static void sink(void *context, const char *bytes, size_t size) {

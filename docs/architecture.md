@@ -58,6 +58,12 @@ a pre-existing error fails the observation, and the limitation is disclosed
 rather than hidden. Unselected submissions are forwarded without any diagnostic
 GL query.
 
+Context-dependent queries are gated on actual capabilities. No sampler-object
+binding is queried, because the recorded legacy profile has no sampler objects;
+the attribute divisor is read only when `GL_ARB_instanced_arrays` is advertised.
+A successful query on a modern profile is never treated as evidence that the
+original legacy profile supports the same operation.
+
 ## Boundaries
 
 - The backend consumes typed rendering state. It does not read workload files, evidence layouts, expected outputs, comparison code or qualification policy.

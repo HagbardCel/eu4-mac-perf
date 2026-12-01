@@ -523,7 +523,11 @@ static Eu4Status observe(Eu4GlObservation *observation, int which, char *reason,
     phase->attachment_level = -1;
     GLenum error = glGetError();
     if (error != GL_NO_ERROR) {
-        return execution(reason, reason_size, "preexisting_gl_error 0x%x",
+        /* Before the submission this is a pre-existing error; after it, the
+           error belongs to the observed draw. Both invalidate the record. */
+        return execution(reason, reason_size,
+                         which == 0 ? "preexisting_gl_error 0x%x"
+                                    : "draw_gl_error 0x%x",
                          (unsigned)error);
     }
     Eu4Status status = collect_state(observation, phase, reason, reason_size);
