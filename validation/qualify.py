@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,7 @@ ALLOWLIST = (
     "renderer/metal/backend.h",
     "renderer/metal/shaders.metal",
     "renderer/draw_semantics.h",
+    "tools/shader_translate.py",
 )
 
 # The engine declaration is a trusted ABI: a candidate may implement it but may
@@ -91,6 +93,20 @@ CASES = {
                        "culling disabled reproduces the captured reference exactly. "
                        "The original cull mode remains unknown. Equivalence is not "
                        "established for changed geometry or state."),
+    },
+    "translated-geometry": {
+        "kind": "metal-draw",
+        "workload": "translated-geometry",
+        "translated": True,
+        "input_sha256": "04964cdff689cdcb0530c4390b99c8fefd394229ad093488c6a4454eac1c50c0",
+        "architecture": "arm64",
+        "reference": {"member": "expected.rgba", "layout": "RGBA8",
+                      "origin": "top_left",
+                      "sha256": "9f09b27a66d95deca3651b6ad18ff9e6759bbe0535831ab153c7adf7849952dd"},
+        "seed": {"sha256": "f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b",
+                 "layout": "BGRA8", "origin": "lower_left"},
+        "pixels": 16,
+        "contribution": 8,
     },
     "constant-buffer": {
         "kind": "function",
@@ -690,19 +706,78 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             "environment": draw["environment"]}
 
 
+def translator_toolchain() -> dict:
+    """Resolve the narrowly required translator executables once per run."""
+    toolchain = {"python": sys.executable}
+    for name in ("glslangValidator", "spirv-cross"):
+        path = shutil.which(name)
+        if path is None:
+            raise QualificationProblem(
+                "missing_toolchain", f"{name} is not installed for qualification")
+        toolchain[name] = path
+    return toolchain
+
+
+def prepare_translator_sources(sources: Path) -> None:
+    """Materialize the candidate translator with trusted shared helpers."""
+    tools = sources / "tools"
+    tools.mkdir(parents=True, exist_ok=True)
+    (tools / "__init__.py").write_text("")
+    (tools / "evidence.py").write_bytes((REPO_ROOT / "tools/evidence.py").read_bytes())
+
+
+def translate_case(workload_dir: Path, workdir: Path, sources: Path,
+                   toolchain: dict) -> tuple[Path, dict]:
+    """Run the candidate translator in confinement and return its artifact."""
+    artifact = workdir / "artifact"
+    artifact.mkdir()
+    command = [
+        toolchain["python"], "-m", "tools.shader_translate",
+        "--input", str(workload_dir), "--out", str(artifact),
+        "--glslang-path", toolchain["glslangValidator"],
+        "--spirv-cross-path", toolchain["spirv-cross"]]
+    completed = worker.run(
+        command, writable=artifact, readable=(workload_dir, sources, Path("/opt/homebrew")),
+        environment={"PYTHONPATH": str(sources)},
+        executables=(Path(toolchain["python"]),
+                     Path(toolchain["glslangValidator"]),
+                     Path(toolchain["spirv-cross"])),
+        tools=True, timeout=180)
+    if completed.returncode != 0:
+        raise QualificationProblem(
+            "execution_error",
+            "candidate translation failed: "
+            + (completed.stderr or completed.stdout).strip()[-3000:])
+    program = artifact / "program.json"
+    if not program.is_file():
+        raise QualificationProblem("execution_error",
+                                   "candidate translation produced no artifact")
+    return program, json.loads(program.read_text())
+
+
 def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
              prepared: tuple) -> dict:
     workload, directory, reference, seed, _evidence = prepared
     width, height = workload["target"]["width"], workload["target"]["height"]
+    translated = case.get("translated", False)
+    program = None
+    translation = None
+    if translated:
+        program, translation = translate_case(
+            directory, workdir, constants["translator"]["sources"],
+            constants["translator"]["toolchain"])
+    readable = (directory, program.parent) if program is not None else (directory,)
 
     results = []
     environment = {}
     for run in range(2):
         run_dir = workdir / f"run-{run}"
         run_dir.mkdir()
-        completed = worker.run(
-            [str(executable), "--input", str(directory), "--out", str(run_dir)],
-            writable=run_dir, readable=(directory,), graphics="metal")
+        command = [str(executable), "--input", str(directory), "--out", str(run_dir)]
+        if program is not None:
+            command += ["--program", str(program)]
+        completed = worker.run(command, writable=run_dir, readable=readable,
+                               graphics="metal")
         status = native_status(run_dir, completed, "Metal", jsonl=False)
         environment = status.get("gpu", {})
         if environment.get("completed") is not True:
@@ -731,7 +806,11 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
     if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
         problems.append("the compared extent differs from the pinned case")
     statistics["pixels"] = statistics["post_vs_reference"]["pixels"]
-    return {"problems": problems, "statistics": statistics, "environment": environment}
+    outcome = {"problems": problems, "statistics": statistics,
+               "environment": environment}
+    if translation is not None:
+        outcome["translation"] = translation
+    return outcome
 
 
 def run_function(case: dict, executable: Path, workdir: Path, constants: dict,
@@ -862,9 +941,10 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
             for name in names:
                 case = CASES[name]
                 entry = {"id": name, "kind": case["kind"],
-                         "evidence_tier": "synthetic" if name == "synthetic-gl"
-                         else "emulated-original" if name == "constant-buffer"
-                         else "original-eu4"}
+                         "evidence_tier": "synthetic"
+                         if name in ("synthetic-gl", "translated-geometry")
+                         else "emulated-original"
+                         if name == "constant-buffer" else "original-eu4"}
                 if "assumption" in case:
                     entry["assumption"] = case["assumption"]
                 workdir = output / name
@@ -901,14 +981,29 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                                                  if "reference" in case else
                                                  case["reference_sha256"])
                     workdir.mkdir(parents=True, exist_ok=True)
+                    translator = None
+                    if case.get("translated"):
+                        prepare_translator_sources(sources)
+                        translator = {"sources": sources,
+                                      "toolchain": translator_toolchain()}
+                        report["translator"] = {
+                            "source_sha256": sha256_file(
+                                sources / "tools/shader_translate.py"),
+                            "toolchain": {
+                                name: {"path": path,
+                                       "sha256": sha256_file(Path(path))}
+                                for name, path in translator["toolchain"].items()}}
                     outcome = RUNNERS[case["kind"]](
                         case, executable, workdir,
-                        {"toolchain": tools, "sanitizer": tools["sanitizer"]}, prepared)
+                        {"toolchain": tools, "sanitizer": tools["sanitizer"],
+                         "translator": translator}, prepared)
                     entry.update(
                         status="exact" if not outcome["problems"] else "different",
                         statistics=outcome["statistics"],
                         environment=outcome["environment"],
                         problems=outcome["problems"])
+                    if "translation" in outcome:
+                        entry["translation"] = outcome["translation"]
                 except QualificationProblem as problem:
                     entry.update(status=problem.status, problems=[str(problem)],
                                  statistics={})

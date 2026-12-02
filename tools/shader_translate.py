@@ -238,10 +238,12 @@ def _tool_identity(path: Path) -> dict[str, str]:
     return identity
 
 
-def _resolve_tools() -> dict[str, dict[str, str]]:
+def _resolve_tools(glslang: str | None = None,
+                   spirv_cross: str | None = None) -> dict[str, dict[str, str]]:
     resolved = {}
+    explicit = {"glslangValidator": glslang, "spirv-cross": spirv_cross}
     for name in ("glslangValidator", "spirv-cross"):
-        path = shutil.which(name)
+        path = explicit[name] or shutil.which(name)
         if path is None:
             raise TranslationError(
                 f"{name} is required for shader translation but was not found "
@@ -273,7 +275,7 @@ def _samplers(declared: list[str], units: dict[str, int]) -> dict[str, int]:
 def translate_program(vertex: bytes, fragment: bytes,
                       attribute_locations: dict[str, int],
                       sampler_units: dict[str, int] | None,
-                      output: Path) -> dict:
+                      output: Path, compilers: dict[str, str] | None = None) -> dict:
     """Translate one original program and retain the artifact and its report."""
     output = admit_output(output)
     vertex_code = _without_comments(_decode(vertex, "vertex"))
@@ -299,7 +301,9 @@ def translate_program(vertex: bytes, fragment: bytes,
     fragment_output = _output_name(fragment_code)
     # Compiler resolution follows source admission: an invalid program is
     # refused without depending on an installed toolchain.
-    tools = _resolve_tools()
+    compilers = compilers or {}
+    tools = _resolve_tools(compilers.get("glslangValidator"),
+                           compilers.get("spirv-cross"))
 
     output.mkdir(parents=True, exist_ok=True)
     report = {
@@ -388,7 +392,9 @@ def _prepare(arguments: argparse.Namespace) -> dict:
     fragment = workload_resource(document, source, program["fragment"]["source"])
     return translate_program(
         vertex, fragment, _observed(document["attributes"], "location"),
-        _observed(document["samplers"], "unit"), destination)
+        _observed(document["samplers"], "unit"), destination,
+        {"glslangValidator": arguments.glslang,
+         "spirv-cross": arguments.spirv_cross})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -400,6 +406,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="workload input directory")
     parser.add_argument("--out", required=True, type=Path,
                         help="fresh output directory for the artifact")
+    parser.add_argument("--glslang-path", dest="glslang", type=str,
+                        help="explicit glslangValidator executable")
+    parser.add_argument("--spirv-cross-path", dest="spirv_cross", type=str,
+                        help="explicit spirv-cross executable")
     arguments = parser.parse_args(argv)
     try:
         report = _prepare(arguments)

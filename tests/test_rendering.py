@@ -201,13 +201,10 @@ class RenderingTests(unittest.TestCase):
             origin="top_left").tobytes(), expected_changed)
 
         # An artifact belongs to its original program; there is no fallback.
-        outcome = replay("metal", baseline, support.scratch(self),
-                         program=changed_program)
-        self.assertEqual(outcome["exit_code"], 2, outcome)
-        self.assertIn("identities", outcome["reason"].lower())
-        outcome = replay("metal", baseline, support.scratch(self))
-        self.assertEqual(outcome["exit_code"], 3, outcome)
-        self.assertIn("no metal program matches", outcome["reason"].lower())
+        support.assert_refusal(self, "metal", baseline, changed_program,
+                               "invalid_input", "identities")
+        support.assert_refusal(self, "metal", baseline, None, "unsupported",
+                               "no metal program matches")
 
     def test_translated_geometry_and_bindings(self):
         support.host(self, "gl")
@@ -296,15 +293,6 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(pixels.tobytes(), expected)
 
         # The reflected texture interface is part of executable admission.
-        def edit(stage, transform, refresh=True):
-            def mutation(directory, document):
-                path = directory / document["stages"][stage]["source"]
-                body = transform(path.read_bytes())
-                path.write_bytes(body)
-                if refresh:
-                    document["stages"][stage]["msl_sha256"] = sha256_bytes(body)
-            return mutation
-
         unsupported_texture = (
             b"#include <metal_stdlib>\nusing namespace metal;\n"
             b"struct fin { float2 uv [[user(locn0)]]; };\n"
@@ -313,18 +301,16 @@ class RenderingTests(unittest.TestCase):
             b"    return float4(tex.sample(s, in.uv).x);\n}\n")
         support.assert_refusal(
             self, "metal", directory,
-            self.mutate(program, edit("fragment",
-                                      lambda body: unsupported_texture)),
+            self.mutate(program, self.stage_mutation("fragment",
+                                            lambda body: unsupported_texture)),
             "unsupported", "texture interface")
 
         # A translated sampled texture cannot use unobserved sampler state.
-        missing_sampler, _ = self.sampled_workload()
-        sampler_document = json.loads(
-            (missing_sampler / "workload.json").read_text())
+        sampler_document = json.loads((directory / "workload.json").read_text())
         for record in sampler_document["textures"]:
             record.pop("gl_sampler", None)
-        support.write_workload(missing_sampler, sampler_document)
-        support.assert_refusal(self, "metal", missing_sampler, program,
+        support.write_workload(directory, sampler_document)
+        support.assert_refusal(self, "metal", directory, program,
                                "unsupported", "captured gl sampler")
 
     def test_seed_layout_and_origin_conversion(self):
@@ -377,15 +363,6 @@ class RenderingTests(unittest.TestCase):
         directory, _ = support.copy("tiny-gl", support.scratch(self))
         program = support.translate(self, directory)
 
-        def edit(stage, transform, refresh=True):
-            def mutation(directory, document):
-                path = directory / document["stages"][stage]["source"]
-                body = transform(path.read_bytes())
-                path.write_bytes(body)
-                if refresh:
-                    document["stages"][stage]["msl_sha256"] = sha256_bytes(body)
-            return mutation
-
         def set_constants(directory, document):
             document["constants"] = {"binding": 1, "consumed_bytes": 4}
 
@@ -402,14 +379,15 @@ class RenderingTests(unittest.TestCase):
 
         cases = {
             "tampered generated source": (
-                edit("fragment", lambda body: body + b"\n// altered\n",
-                     refresh=False), 2, "digest"),
+                self.stage_mutation("fragment",
+                                           lambda body: body + b"\n// altered\n",
+                                           refresh=False), 2, "digest"),
             "different named linkage": (bad_linkage, 2, "linkage"),
             "fractional attribute location": (fractional_location, 2, "linkage"),
             "translated constant block": (set_constants, 2, "constant block"),
             "invalid entry-point type": (bad_entry, 2, "entry point"),
             "explicit buffer at prepared vertex index": (
-                edit("vertex", lambda body: self.explicit_buffer_vertex(0)),
+                self.stage_mutation("vertex", lambda body: self.explicit_buffer_vertex(0)),
                 3, "explicit buffer argument"),
         }
         for name, (mutation, code, reason) in cases.items():
@@ -532,6 +510,16 @@ vertex vout vertex_main(vin in [[stage_in]],
             record["bytes"] = len(body)
             record["sha256"] = sha256_bytes(body)
         support.write_workload(directory, document)
+
+    def stage_mutation(self, stage: str, transform, refresh=True):
+        """Mutate one generated stage and optionally refresh its recorded digest."""
+        def mutation(directory, document):
+            path = directory / document["stages"][stage]["source"]
+            body = transform(path.read_bytes())
+            path.write_bytes(body)
+            if refresh:
+                document["stages"][stage]["msl_sha256"] = sha256_bytes(body)
+        return mutation
 
     def mutate(self, program: Path, mutation) -> Path:
         """Copy an artifact and apply one manifest/source mutation."""

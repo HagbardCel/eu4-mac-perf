@@ -166,6 +166,8 @@ class WorkloadContractTests(unittest.TestCase):
                 support.refused(self, "tiny-gl", "gl", entry[0], entry[1], entry[2],
                                 entry[3] if len(entry) > 3 else None)
 
+
+class ResourceResolutionTests(unittest.TestCase):
     def test_python_resource_resolution_rejects_duplicate_identity(self):
         directory, document = support.copy("tiny-gl", support.scratch(self))
         document["resources"].append(dict(document["resources"][0]))
