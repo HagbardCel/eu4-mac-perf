@@ -28,7 +28,7 @@ RESOURCE_FENCES = [
 
 def profile(readable: tuple[Path, ...], writable: Path, *,
             executables: tuple[Path, ...], graphics: str, translated: bool,
-            tools: bool = False) -> str:
+            tools: bool = False, interpreted: bool = False) -> str:
     entries = [
         "(version 3)",
         "(deny default)",
@@ -48,6 +48,9 @@ def profile(readable: tuple[Path, ...], writable: Path, *,
             f"(allow file-read* file-map-executable ({rule} {json.dumps(str(path))}))")
     if tools:
         entries.append("(allow process-fork)")
+    if interpreted:
+        # CPython performs descriptor control through fcntl during startup.
+        entries.append("(allow system-fcntl)")
     if translated:
         entries.extend([
             '(allow system-fcntl (fcntl-command 104))',  # Rosetta AOT signatures.
@@ -87,6 +90,7 @@ def profile(readable: tuple[Path, ...], writable: Path, *,
 def run(command, *, writable: Path, readable=(), graphics: str | None = None,
         translated: bool = False, tools: bool = False, timeout: float = 120,
         executables: tuple[Path, ...] = (), environment: dict | None = None,
+        interpreted: bool = False,
         stdin_text: str | None = None) -> subprocess.CompletedProcess:
     """Supervise one confined execution and always clean up its process group."""
     command = [str(argument) for argument in command]
@@ -107,7 +111,7 @@ def run(command, *, writable: Path, readable=(), graphics: str | None = None,
     admitted = tuple(dict.fromkeys((program, *executables)))
     policy = profile(readable, writable, executables=admitted,
                      graphics=graphics or "none", translated=translated,
-                     tools=tools)
+                     tools=tools, interpreted=interpreted)
     with subprocess.Popen(
             ["/usr/bin/sandbox-exec", "-p", policy, *command],
             cwd=writable, env=child_environment,

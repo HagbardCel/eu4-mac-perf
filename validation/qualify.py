@@ -706,6 +706,17 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             "environment": draw["environment"]}
 
 
+def python_executables() -> tuple[Path, ...]:
+    """The interpreter and the framework launcher it re-executes through."""
+    resolved = Path(sys.executable).resolve()
+    paths = [Path(sys.executable), resolved]
+    launcher = (resolved.parent.parent /
+                "Resources/Python.app/Contents/MacOS/Python")
+    if launcher.is_file():
+        paths.append(launcher)
+    return tuple(paths)
+
+
 def translator_toolchain() -> dict:
     """Resolve the narrowly required translator executables once per run."""
     toolchain = {"python": sys.executable}
@@ -739,10 +750,10 @@ def translate_case(workload_dir: Path, workdir: Path, sources: Path,
     completed = worker.run(
         command, writable=artifact, readable=(workload_dir, sources, Path("/opt/homebrew")),
         environment={"PYTHONPATH": str(sources)},
-        executables=(Path(toolchain["python"]),
+        executables=(*python_executables(),
                      Path(toolchain["glslangValidator"]),
                      Path(toolchain["spirv-cross"])),
-        tools=True, timeout=180)
+        tools=True, interpreted=True, timeout=180)
     if completed.returncode != 0:
         raise QualificationProblem(
             "execution_error",
