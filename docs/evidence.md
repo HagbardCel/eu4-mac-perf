@@ -106,6 +106,26 @@ Historical source: `.local/m5/experiments/sprite-gl-ref-09/` in the primary chec
 | vertex GLSL               | `ec699d5ff0c9a9cd8b512dccd0ed8b3c5e4eb88130e53a03dd2e21eedeb5485f` |
 | pixel GLSL                | `117a1a697ece90d45ae072216e4a16d7a9f461ef8e25caa8ed5e1d73b8f5aa53` |
 
+### translated-geometry
+
+- Evidence tier: synthetic.
+- Original source: the maintained asymmetric geometry differential (two captured
+  attributes at locations 0 and 3, two varying streams declared in opposite
+  order, original vertex depth −0.5).
+- Normalized workload: `workloads/translated-geometry/input/workload.json`,
+  constructed from the fixture's captured state with a 4 × 4 BGRA8 lower-left
+  seed.
+- Protected reference: `reference/expected.rgba`, RGBA8 top-left, 64 bytes. It is
+  the mathematically specified result (eight changed pixels: green, black, blue
+  and magenta classes) and was corroborated by an exact OpenGL execution of the
+  same workload before admission.
+- Identity: pinned in `validation/qualify.py`; bound by
+  `import/translated-geometry.json`.
+- Scope: synthetic translated Metal execution only. It establishes that the
+  bounded translator, the verified artifact transport and the generalized Metal
+  pipeline reproduce one independently specified synthetic image exactly; it
+  establishes nothing about authentic EU4 shader equivalence.
+
 ### constant-buffer
 
 Historical source: `analysis/reconstruction/_GfxSetConstantBuffer/` at the pinned revision.

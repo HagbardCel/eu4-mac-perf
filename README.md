@@ -103,7 +103,8 @@ the worker fence.
 
 The qualified source closure is:
 
-- the candidate `ALLOWLIST` in `validation/qualify.py`;
+- the candidate `ALLOWLIST` in `validation/qualify.py`, including the bounded
+  translator (`tools/shader_translate.py`);
 - the trusted workload contract and loader (`renderer/workload.h`,
   `renderer/workload.mm`);
 - the trusted native adapter headers and implementations (`renderer/adapter*.h`,

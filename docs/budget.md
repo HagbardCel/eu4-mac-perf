@@ -132,34 +132,33 @@ directly comparable.
 ## Metal program preparation and bounded shader translation
 
 Measured on top of the approved B.1 revision `2a1b5b7d` (7 248 maintained
-lines), after the final localized correction pass:
+lines). The trusted-validation extension is accounted separately from the C.1
+rendering implementation.
 
 | Responsibility | Net |
 | --- | ---: |
 | Metal interface, backend and executable admission (scientific) | +563 |
 | Faithful OpenGL active-attribute admission (scientific) | +31 |
-| Bounded translation (enabling) | +415 |
+| Bounded translation (enabling) | +425 |
 | Shared input boundary and derived-program transport (enabling) | +349 |
-| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/test_workload.py`, `tests/support.py`) | +601 |
-| **Total measured** | **+1 959** |
+| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/test_workload.py`, `tests/test_qualification.py`, `tests/support.py`) | +592 |
+| **C.1 implementation subtotal** | **+1 960** |
+| Independent-qualification extension (`validation/qualify.py`, `validation/worker.py`) | +112 |
+| **Total maintained change** | **+2 072** |
 
-Measured maintained source is 9 213 lines (from 7 248): +1 965 including
-documentation-adjacent rounding; the source split is approximately 608
-scientific production, 755 enabling infrastructure and 601 test lines.
+Measured maintained source is 9 326 lines (from 7 248), +2 078 after
+category rounding: approximately 608 scientific production, ~760 enabling
+infrastructure, 592 tests and the 112-line trusted-validation extension.
 
-The latest documented C.1 ceiling is +1 600, so this revision exceeds it by
-365 lines and the B.1 7 250-line phase ceiling by 1 965. The measured result is
-reported for explicit operator approval; it is not accepted here.
+The C.1 implementation exceeds the +1 600 ceiling by ~360 lines; including the
+separately accounted trusted-validation extension, the total is +2 072. Both
+figures are reported for explicit operator approval and are not self-approved.
+The overall 29,500-line repository objective is unchanged.
 
-This pass added the two remaining admission corrections (Python duplicate
-resource identities, captured sampler state for translated sampled workloads)
-with their focused controls, removed the repeated baseline translated rendering
-and the repeated interleaved OpenGL execution, reused the sampled workload for
-the incompatible-texture mutation, and verified the six retained compiler
-invocations explicitly. The review's projected savings of 44–74 test lines were
-largely offset by the two new required controls.
+This revision also changes the trusted validator closure: the candidate
+allowlist gains `tools/shader_translate.py`, and `validation/qualify.py` plus
+`validation/worker.py` gain the confined translation path. The five-case
+independent run at `dea82dd5` passed; its report is listed in
+[status.md](status.md). Documentation-only commits do not change the qualified
+closure.
 
-The four mandatory qualification cases were not rerun as independent
-qualification: this revision changes the trusted source closure, no translated
-synthetic reference has been admitted, and no approved validator revision
-exists for it.

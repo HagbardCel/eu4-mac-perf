@@ -40,6 +40,33 @@ cases and reported `exact` for each (synthetic 16 / 16 pixels, offscreen
 function 414 / 414 rows); a self-test never yields an aggregate pass and is not
 independent qualification.
 
+## C.1 qualification run
+
+| Record | Value |
+| --- | --- |
+| Qualified source revision | `dea82dd5c4f1235cb21b6561a323cd244534134c` |
+| Validator revision | `dea82dd5c4f1235cb21b6561a323cd244534134c`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/c1-final-dea82dd5-full/qualification.json` |
+| Verdict | `pass`; `synthetic-gl`, `offscreen`, `sprite`, `translated-geometry` and `constant-buffer` all `exact` |
+
+The translated case executes the materialized candidate translator under the
+existing worker fence with explicit Python and compiler executables, admits its
+artifact through the reviewed adapter, and compares the candidate Metal readback
+exactly against the protected synthetic reference. The report retains the
+translator source identity and hash, the six compiler invocations and arguments,
+the generated artifact identities and the native observations.
+
+The source closure of this run adds `tools/shader_translate.py` to the candidate
+allowlist and extends `validation/qualify.py` and `validation/worker.py`. Those
+trusted-validation additions are accounted separately from the C.1
+implementation budget. Documentation-only commits after the run leave the
+closure byte-identical.
+
+Operator approval of the validator revision and of the final maintained-LOC
+deviation remains outstanding. Until that explicit approval is recorded, this
+table reports the executed run; it is not restated as an independent
+qualification claim.
+
 ## Acceptance workflow
 
 Two commands, in this order:
