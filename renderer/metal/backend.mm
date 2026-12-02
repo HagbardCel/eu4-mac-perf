@@ -507,6 +507,12 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
                               "the program samples unit %u, which has no "
                               "captured texture", program->sampler_unit);
         }
+        if (reconstructed == false &&
+            workload->texture_bindings[0].sampler.gl_sampler_captured == false) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "a translated sampled texture requires captured "
+                              "GL sampler state");
+        }
         *texture_binding = &workload->texture_bindings[0];
     } else if (workload->sampler_count != 0 ||
                workload->texture_binding_count != 0) {

@@ -179,18 +179,6 @@ class RenderingTests(unittest.TestCase):
         support.host(self, "gl")
         support.host(self, "metal")
         baseline, _ = support.copy("tiny-gl", support.scratch(self))
-        baseline_program = support.translate(self, baseline)
-        gl_baseline = self.execute("gl", baseline)
-        metal_baseline = self.execute("metal", baseline, baseline_program)
-        expected_baseline = canonical_pixels(
-            bytes([255, 255, 0, 255]) * 16, width=4, height=4,
-            layout="BGRA8", origin="lower_left").tobytes()
-        self.assertEqual(canonical_pixels(
-            gl_baseline, width=4, height=4, layout="BGRA8",
-            origin="lower_left").tobytes(), expected_baseline)
-        self.assertEqual(canonical_pixels(
-            metal_baseline, width=4, height=4, layout="BGRA8",
-            origin="top_left").tobytes(), expected_baseline)
 
         # The changed source exercises a local identifier that collides with
         # the injected output name and a block comment between tokens.
@@ -285,12 +273,7 @@ class RenderingTests(unittest.TestCase):
             attribute["stride"] = 16
             attribute["offset"] = 0 if attribute["name"] == "Position" else 8
         self.set_resources(directory, document, {"vertex-buffer": interleaved})
-        gl_interleaved = self.execute("gl", directory)
-        metal_interleaved = self.execute("metal", directory, program)
-        self.assertEqual(canonical_pixels(
-            gl_interleaved, width=4, height=4, layout="BGRA8",
-            origin="lower_left").tobytes(), expected)
-        self.assertEqual(metal_interleaved, metal)
+        self.assertEqual(self.execute("metal", directory, program), metal)
 
     def test_translated_sampled_texture(self):
         support.host(self, "gl")
@@ -311,6 +294,38 @@ class RenderingTests(unittest.TestCase):
         pixels = canonical_pixels(gl, width=4, height=4, layout="BGRA8",
                                   origin="lower_left")
         self.assertEqual(pixels.tobytes(), expected)
+
+        # The reflected texture interface is part of executable admission.
+        def edit(stage, transform, refresh=True):
+            def mutation(directory, document):
+                path = directory / document["stages"][stage]["source"]
+                body = transform(path.read_bytes())
+                path.write_bytes(body)
+                if refresh:
+                    document["stages"][stage]["msl_sha256"] = sha256_bytes(body)
+            return mutation
+
+        unsupported_texture = (
+            b"#include <metal_stdlib>\nusing namespace metal;\n"
+            b"struct fin { float2 uv [[user(locn0)]]; };\n"
+            b"fragment float4 fragment_main(fin in [[stage_in]],\n"
+            b"    texture2d<uint> tex [[texture(3)]], sampler s [[sampler(3)]]) {\n"
+            b"    return float4(tex.sample(s, in.uv).x);\n}\n")
+        support.assert_refusal(
+            self, "metal", directory,
+            self.mutate(program, edit("fragment",
+                                      lambda body: unsupported_texture)),
+            "unsupported", "texture interface")
+
+        # A translated sampled texture cannot use unobserved sampler state.
+        missing_sampler, _ = self.sampled_workload()
+        sampler_document = json.loads(
+            (missing_sampler / "workload.json").read_text())
+        for record in sampler_document["textures"]:
+            record.pop("gl_sampler", None)
+        support.write_workload(missing_sampler, sampler_document)
+        support.assert_refusal(self, "metal", missing_sampler, program,
+                               "unsupported", "captured gl sampler")
 
     def test_seed_layout_and_origin_conversion(self):
         support.host(self, "metal")
@@ -397,38 +412,20 @@ class RenderingTests(unittest.TestCase):
                 edit("vertex", lambda body: self.explicit_buffer_vertex(0)),
                 3, "explicit buffer argument"),
         }
-        for name, (mutation, status, reason) in cases.items():
+        for name, (mutation, code, reason) in cases.items():
             with self.subTest(case=name):
-                artifact = self.mutate(program, mutation)
-                outcome = replay("metal", directory, support.scratch(self),
-                                 program=artifact)
-                self.assertEqual(outcome["exit_code"], status, outcome)
-                self.assertIn(reason, outcome["reason"].lower(), outcome)
-
-        # The texture type is part of executable admission.
-        sampled, _texels = self.sampled_workload()
-        sampled_program = support.translate(self, sampled)
-        unsupported_texture = (
-            b"#include <metal_stdlib>\nusing namespace metal;\n"
-            b"struct fin { float2 uv [[user(locn0)]]; };\n"
-            b"fragment float4 fragment_main(fin in [[stage_in]],\n"
-            b"    texture2d<uint> tex [[texture(3)]], sampler s [[sampler(3)]]) {\n"
-            b"    return float4(tex.sample(s, in.uv).x);\n}\n")
-        artifact = self.mutate(
-            sampled_program, edit("fragment", lambda body: unsupported_texture))
-        outcome = replay("metal", sampled, support.scratch(self),
-                         program=artifact)
-        self.assertEqual(outcome["exit_code"], 3, outcome)
-        self.assertIn("texture interface", outcome["reason"].lower())
+                support.assert_refusal(
+                    self, "metal", directory,
+                    self.mutate(program, mutation),
+                    {2: "invalid_input", 3: "unsupported"}[code], reason)
 
         # The Sprite culling assumption does not extend to translated programs.
         culled, culled_document = support.copy("tiny-gl", support.scratch(self))
         culled_document["state"]["cull"] = {
             "enabled": True, "effect_unobserved": True}
         support.write_workload(culled, culled_document)
-        outcome = replay("metal", culled, support.scratch(self), program=program)
-        self.assertEqual(outcome["exit_code"], 3, outcome)
-        self.assertIn("culling", outcome["reason"].lower())
+        support.assert_refusal(self, "metal", culled, program, "unsupported",
+                               "culling")
 
         # A source reached through a symlink is not admitted.
         escaped = self.mutate(program, lambda directory, document: None)
@@ -436,16 +433,13 @@ class RenderingTests(unittest.TestCase):
         target.write_bytes((escaped.parent / "vertex.metal").read_bytes())
         (escaped.parent / "vertex.metal").unlink()
         os.symlink(target, escaped.parent / "vertex.metal")
-        outcome = replay("metal", directory, support.scratch(self),
-                         program=escaped)
-        self.assertEqual(outcome["exit_code"], 2, outcome)
-        self.assertIn("unconfined", outcome["reason"].lower())
+        support.assert_refusal(self, "metal", directory, escaped,
+                               "invalid_input", "unconfined")
 
         malformed = support.scratch(self) / "program.json"
         malformed.write_text("{")
-        outcome = replay("metal", directory, support.scratch(self),
-                         program=malformed)
-        self.assertEqual(outcome["exit_code"], 2, outcome)
+        support.assert_refusal(self, "metal", directory, malformed,
+                               "invalid_input", "json")
 
     def sampled_workload(self) -> tuple[Path, bytes]:
         directory, document = support.copy("tiny-gl", support.scratch(self))

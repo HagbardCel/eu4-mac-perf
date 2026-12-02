@@ -79,14 +79,15 @@ reference is the reconstructed OpenGL execution of the same workload.
 | OpenGL `z = -0.5` vertex | exact; only the translated clip-space conversion makes Metal admit it |
 | two distinct vertex-buffer views | exact |
 | four seed layouts/origins (RGBA8/BGRA8 × lower/upper) | exact against the canonical reference, including a partially painted target |
-| 2 × 2 sampled texture at captured unit 3 | exact expected image; each texel forms one uniform 2 × 2 quadrant |
-| split and interleaved vertex layouts | exact and byte-identical between layouts |
+| 2 × 2 sampled texture at captured unit 3 | exact expected image; each texel forms one uniform 2 × 2 quadrant; incompatible element type and missing captured sampler state refused |
+| split and interleaved vertex layouts | one GL reference; both Metal layouts exact and byte-identical |
 | cross-supplied program artifacts | refused before execution |
 | tampered MSL digest or attribute linkage | refused before execution |
 | compiled function reading an unprepared buffer | refused by pipeline reflection |
 | explicit shader buffer at a prepared vertex index | refused as an explicit argument |
 | unsupported texture element type at a valid index | refused by pipeline reflection |
 | translated sampler unit 16 | refused by translator admission |
+| duplicate Python resource identity | refused by the shared Python resource reader |
 | translated program with the recorded cull assumption | refused; the exception is Sprite-only |
 
 The authenticated Sprite workload remains the only Metal workload with original

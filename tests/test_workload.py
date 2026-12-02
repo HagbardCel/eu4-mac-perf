@@ -10,6 +10,7 @@ from __future__ import annotations
 import unittest
 
 from tests import support
+from tools.evidence import EvidenceError, workload_resource
 from tools.replay import replay
 
 
@@ -164,3 +165,11 @@ class WorkloadContractTests(unittest.TestCase):
             with self.subTest(case=name):
                 support.refused(self, "tiny-gl", "gl", entry[0], entry[1], entry[2],
                                 entry[3] if len(entry) > 3 else None)
+
+    def test_python_resource_resolution_rejects_duplicate_identity(self):
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        document["resources"].append(dict(document["resources"][0]))
+        identity = document["resources"][0]["id"]
+        with self.assertRaises(EvidenceError) as refused:
+            workload_resource(document, directory, identity)
+        self.assertIn("exactly one", str(refused.exception))

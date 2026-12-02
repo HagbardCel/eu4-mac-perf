@@ -40,28 +40,29 @@ def workload_resource(document: dict, directory: Path, identity: str) -> bytes:
     The native loader keeps its own implementation because directly constructed
     native workloads cannot depend on Python.
     """
-    for record in document["resources"]:
-        if record["id"] != identity:
-            continue
-        relative = Path(record["blob"])
-        if relative.is_absolute() or ".." in relative.parts:
-            raise EvidenceError(f"resource {identity} has an unconfined path")
-        path = directory / relative
-        resolved = path.resolve()
-        root = directory.resolve()
-        if path.is_symlink() or not resolved.is_file():
-            raise EvidenceError(
-                f"resource {identity} is not a regular non-symlink file")
-        if resolved == root or root not in resolved.parents:
-            raise EvidenceError(
-                f"resource {identity} resolves outside the workload directory")
-        data = resolved.read_bytes()
-        if len(data) != record["bytes"] or sha256_bytes(data) != record["sha256"]:
-            raise EvidenceError(
-                f"resource {identity} does not match its declared identity")
-        return data
-    raise EvidenceError(f"the workload has no resource {identity}")
-
+    matches = [record for record in document["resources"]
+               if record["id"] == identity]
+    if len(matches) != 1:
+        raise EvidenceError(
+            f"expected exactly one resource {identity}, found {len(matches)}")
+    record = matches[0]
+    relative = Path(record["blob"])
+    if relative.is_absolute() or ".." in relative.parts:
+        raise EvidenceError(f"resource {identity} has an unconfined path")
+    path = directory / relative
+    resolved = path.resolve()
+    root = directory.resolve()
+    if path.is_symlink() or not resolved.is_file():
+        raise EvidenceError(
+            f"resource {identity} is not a regular non-symlink file")
+    if resolved == root or root not in resolved.parents:
+        raise EvidenceError(
+            f"resource {identity} resolves outside the workload directory")
+    data = resolved.read_bytes()
+    if len(data) != record["bytes"] or sha256_bytes(data) != record["sha256"]:
+        raise EvidenceError(
+            f"resource {identity} does not match its declared identity")
+    return data
 
 def admit_output(path: Path | str) -> Path:
     """Validate a fresh output destination and return its absolute path.

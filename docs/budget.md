@@ -132,53 +132,34 @@ directly comparable.
 ## Metal program preparation and bounded shader translation
 
 Measured on top of the approved B.1 revision `2a1b5b7d` (7 248 maintained
-lines), after the third remediation pass:
+lines), after the final localized correction pass:
 
 | Responsibility | Net |
 | --- | ---: |
-| Metal interface, backend and executable admission (scientific) | +557 |
+| Metal interface, backend and executable admission (scientific) | +563 |
 | Faithful OpenGL active-attribute admission (scientific) | +31 |
 | Bounded translation (enabling) | +415 |
 | Shared input boundary and derived-program transport (enabling) | +349 |
-| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/test_workload.py`, `tests/support.py`) | +582 |
-| **Total measured** | **+1 934** |
+| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/test_workload.py`, `tests/support.py`) | +601 |
+| **Total measured** | **+1 959** |
 
-Measured maintained source is 9 182 lines (from 7 248): +1 934, 26.7 %. The
-split is approximately 764 enabling, 588 scientific production and 582 test
-lines.
+Measured maintained source is 9 213 lines (from 7 248): +1 965 including
+documentation-adjacent rounding; the source split is approximately 608
+scientific production, 755 enabling infrastructure and 601 test lines.
 
-The review proposed a +1 450 preferred increase and a +1 600 ceiling. This
-revision exceeds the ceiling by 334 lines and the B.1 7 250-line phase ceiling
-by 1 932, so explicit operator approval is required. The excess is reported,
-not accepted.
+The latest documented C.1 ceiling is +1 600, so this revision exceeds it by
+365 lines and the B.1 7 250-line phase ceiling by 1 965. The measured result is
+reported for explicit operator approval; it is not accepted here.
 
-This pass applied the review's local consolidation targets: the static Sprite
-descriptor is one frozen value, the adapter no longer duplicates original
-identity comparison, the sampler index field and artifact index were removed,
-the shared name decoder no longer rejects optional empty names, file admission
-requires a regular file, the translator derives declarations from one record
-map and validates/compiles in one per-stage loop, the unused reflection argument
-and duplicated constant predicate were removed, and tests were reorganized
-around exact expected images and reused workloads. Those reductions were
-offset by the required controls that were missing or had to be restored:
-translated-program culling refusal, active-but-uncaptured GL attribute refusal,
-empty-name consistency controls, and the additional artifact-admission
-mutations.
+This pass added the two remaining admission corrections (Python duplicate
+resource identities, captured sampler state for translated sampled workloads)
+with their focused controls, removed the repeated baseline translated rendering
+and the repeated interleaved OpenGL execution, reused the sampled workload for
+the incompatible-texture mutation, and verified the six retained compiler
+invocations explicitly. The review's projected savings of 44–74 test lines were
+largely offset by the two new required controls.
 
-The net change from the preceding revision is +14 lines. The final pass added
-the regular-file and pre-read extent checks, centralized the hash extent,
-aligned Python resource admission, removed the comment-delimiter count, refused
-composite GL active attributes, required captured state for translated programs,
-normalized the artifact path, and consolidated the duplicated baseline
-rendering test. Those additions were partly offset by the removed duplicate
-method; the review's projected +1 650–1 780 outcome was not reached.
-
-Remaining consolidation opportunities are understood but not free: the
-translator is 415 lines against a 390–410 target, and the test suite remains
-582 lines above base. The measured result is reported for explicit operator
-decision rather than compressed by deleting distinct controls.
-
-No scientific or regression coverage was removed to meet the target. The four
-mandatory qualification cases were not rerun: this revision changes candidate
-rendering code and the trusted source closure, so the recorded `4ac42452`
-qualification no longer applies.
+The four mandatory qualification cases were not rerun as independent
+qualification: this revision changes the trusted source closure, no translated
+synthetic reference has been admitted, and no approved validator revision
+exists for it.

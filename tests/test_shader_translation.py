@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import shutil
 import unittest
+from pathlib import Path
 
 from tests import support
 from tools import shader_translate
@@ -74,10 +75,17 @@ class ShaderTranslationTests(unittest.TestCase):
                              sha256_file(output / f"{stage}.spv"))
             self.assertEqual(identity["msl_sha256"],
                              sha256_file(output / f"{stage}.metal"))
-        tool = report["tools"]["glslangValidator"]
-        self.assertEqual(tool["sha256"], sha256_file(__import__("pathlib").Path(tool["path"])))
-        self.assertEqual([command["tool"] for command in report["commands"][:2]],
-                         ["glslangValidator", "glslangValidator"])
+        for name in ("glslangValidator", "spirv-cross"):
+            tool = report["tools"][name]
+            self.assertEqual(tool["sha256"], sha256_file(Path(tool["path"])))
+        commands = report["commands"]
+        self.assertEqual(len(commands), 6)
+        for offset, suffix in ((0, "vert"), (3, "frag")):
+            command = commands[offset]
+            self.assertEqual(command["tool"], "glslangValidator")
+            self.assertEqual(command["arguments"][1:],
+                             ["-S", suffix,
+                              str(output.resolve() / f"original.{suffix}")])
 
     def test_refuses_unsupported_programs(self):
         cases = {
