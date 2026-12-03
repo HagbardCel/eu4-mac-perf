@@ -126,11 +126,11 @@ OpenGL observation before the package was admitted.
 | Record | Value |
 | --- | --- |
 | Manifest SHA-256 | `1d4893d2607e1b9c79c2a5d62e04da5cde9bd87a21e3e5281cbb539e51030327` |
-| Import record SHA-256 | `8bc8e9f5914c1ebffbbd8d6be0d67cda471753b25f9f90a99935f14b99e831a4` |
+| Import record SHA-256 | `47e2c0f0d28e74387e67ba5470933fa158e90cb59fcf6b724d6d96ed8ac828dc` |
 | Final reference SHA-256 | `4be79574ea81347fc89d5e842974ce72dd659b760e7e6f10e39fde8de0aedb8e` |
 | Omission reference SHA-256 | `577c18e7087501cba4e970698977f9f1ec6bca15aa3b0b31e64f35bd725e3e5f` |
 | Evidence tier | `synthetic` |
-| Imported source revision | `44f99887` |
+| Imported source revision | `81cce9e8` |
 
 The two qualification cases `ordered-gl` and `ordered-metal` reference this one
 protected input. The GL runner compares every restore/post image, the effective
