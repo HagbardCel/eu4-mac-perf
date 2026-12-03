@@ -18,6 +18,7 @@ import unittest
 from unittest import mock
 
 from tests import support
+from tools import capture
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root)
 from tools.replay import replay
@@ -68,25 +69,92 @@ class QualificationTests(unittest.TestCase):
                                  expected)
 
     def test_resource_label_canonicalization(self):
-        def view(position, texcoord):
-            return qualify.canonical_rows([{
+        def record(position, texcoord):
+            return {
+                "resources": {
+                    "buffer-0": {"sha256": "a", "bytes": 120},
+                    "buffer-1": {"sha256": "a", "bytes": 120},
+                },
                 "attributes": {
-                    "in_POSITION": {"buffer": position, "location": 0},
-                    "in_TINT": {"buffer": texcoord, "location": 1}}}])
+                    "in_POSITION": {
+                        "buffer": position, "location": 0, "enabled": 1,
+                        "components": 2, "gl_type": 5126, "stride": 20,
+                        "offset": 0, "normalized": 0, "integer": 0,
+                        "divisor": 0},
+                    "in_TINT": {
+                        "buffer": texcoord, "location": 1, "enabled": 1,
+                        "components": 3, "gl_type": 5126, "stride": 20,
+                        "offset": 8, "normalized": 0, "integer": 0,
+                        "divisor": 0},
+                },
+            }
 
-        self.assertEqual(view(7, 7), view(19, 19))
-        self.assertNotEqual(view(7, 7), view(7, 8))
-        self.assertNotEqual(view(7, 7), view(0, 0))
-        self.assertEqual(qualify.resource_labels({"a": "x", "b": "x"}),
-                         {"a": "a", "b": "a"})
-        raw = [{"attributes": {"in_POSITION": {"buffer": 7}}}]
-        qualify.canonical_rows(raw)
-        self.assertEqual(raw[0]["attributes"]["in_POSITION"]["buffer"], 7)
+        shared = qualify.normalized_attributes(
+            record("buffer-0", "buffer-0"))
+        self.assertEqual(shared["in_POSITION"]["resource"],
+                         shared["in_TINT"]["resource"])
+        self.assertEqual(shared, qualify.normalized_attributes(
+            record("buffer-1", "buffer-1")))
+        # Identical bytes under distinct resource identities stay distinct.
+        separate = qualify.normalized_attributes(
+            record("buffer-0", "buffer-1"))
+        self.assertNotEqual(separate["in_POSITION"]["resource"],
+                            separate["in_TINT"]["resource"])
         with self.assertRaises(ValueError):
-            qualify.canonical_rows([{"attributes": {"in_POSITION": {}}}])
-        with self.assertRaises(ValueError):
-            qualify.canonical_rows([{"attributes": {
-                "in_POSITION": {"buffer": True}}}])
+            qualify.normalized_attributes({
+                **record("buffer-0", "buffer-0"),
+                "attributes": {"in_POSITION": {"buffer": "missing"}}})
+
+
+    def test_expected_subset_and_omission_state(self):
+        def rows(state=None, attributes=None, attachment=None,
+                 submitted=(0, 1)):
+            base = {
+                "state": state if state is not None else {"blend": True},
+                "attributes": attributes if attributes is not None else
+                    {"position": {"location": 0}},
+                "attachment": attachment if attachment is not None else
+                    {"depth_type": 0},
+            }
+            return ([dict(base, submitted=submitted[0]),
+                     dict(base, submitted=submitted[1])],
+                    [dict(base, submitted=0), dict(base, submitted=0)])
+
+        expectations = {
+            "restore": {"state": {"blend": True},
+                        "attributes": {"position": {"location": 0}},
+                        "attachment": {"depth_type": 0}, "submitted": 0},
+            "post": {"state": {"blend": True},
+                     "attributes": {"position": {"location": 0}},
+                     "attachment": {"depth_type": 0}, "submitted": 1},
+        }
+        draw, omit = rows(state={"blend": True, "blend_src_rgb": 1})
+        self.assertEqual(qualify.compare_gl_rows(
+            {"draw": draw, "omit": omit}, expectations), [])
+        draw, omit = rows(attachment={"depth_type": 1})
+        problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},
+                                           expectations)
+        self.assertTrue(any("attachment" in item for item in problems))
+        draw, omit = rows(attributes={})
+        problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},
+                                           expectations)
+        self.assertTrue(any("attributes" in item for item in problems))
+        extra = {"position": {"location": 0}, "unexpected": {"location": 2}}
+        draw, omit = rows(attributes=extra)
+        problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},
+                                           expectations)
+        self.assertTrue(any("attributes" in item for item in problems))
+        draw, omit = rows(state={"blend": True, "blend_src_rgb": 1})
+        omit[0]["state"] = {"blend": True, "blend_src_rgb": 0}
+        omit[1]["state"] = {"blend": True, "blend_src_rgb": 0}
+        problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},
+                                           expectations)
+        self.assertTrue(any("omission control" in item for item in problems))
+        draw, omit = rows()
+        omit[1]["submitted"] = 1
+        problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},
+                                           expectations)
+        self.assertTrue(any("omission control" in item for item in problems))
 
     def test_native_status_pairs(self):
         cases = [
@@ -267,6 +335,14 @@ except PermissionError: print('child-denied')
             self.assertIn("protected evidence", str(refused.exception))
             with self.assertRaises(EvidenceError) as refused:
                 replay("gl", support.FIXTURES / "tiny-gl", evidence / "import/out")
+            self.assertIn("protected evidence", str(refused.exception))
+            executable = support.scratch(self) / "executable"
+            executable.write_bytes(b"executable")
+            library = support.scratch(self) / "library"
+            library.write_bytes(b"library")
+            with self.assertRaises(EvidenceError) as refused:
+                capture.prepare(evidence / "original/out", executable=executable,
+                                library=library)
             self.assertIn("protected evidence", str(refused.exception))
         sentinel = support.scratch(self, prefix="occupied-")
         (sentinel / "sentinel.txt").write_text("keep\n")

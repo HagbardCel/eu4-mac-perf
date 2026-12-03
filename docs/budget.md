@@ -214,3 +214,41 @@ requested. The overall 29,500-line objective is unchanged. The small test
 increase is the translated missing-render-state control and the six-command
 provenance assertions; the duplicated Python resource-identity control was
 removed.
+
+## Native observation foundation (current measurement)
+
+Physical census includes `.java` and authored shaders. Candidate-minus-base
+equals the maintained-source Git diff and the responsibility-level allocation.
+
+| Metric | LOC |
+| --- | --- |
+| Exact redevelopment baseline (`bf71a7d8`) | 10 577 |
+| Final implementation | 14 004 |
+| Net change | **+3 427** |
+| Net enabling growth | +2 654 |
+| Net test growth | +773 |
+
+| Responsibility | Net |
+| --- | --- |
+| Shared observation, serialisation and qualification consumer | +1 304 |
+| Original-process interception | +617 |
+| Capture preparation and verification | +533 |
+| Renderer reuse, qualification adaptation and build | +200 |
+| Tests | +773 |
+| **Total** | **+3 427** |
+
+The final formatting correction restored readable multiline mutation
+declarations and a named Boolean sample-count mutation. The result is 17 lines
+above the ~3,410 recommended allocation, within the stated tolerance for
+readable formatting; explicit operator approval of the final measured growth is
+still required.
+
+### Test source by file
+
+| File | Baseline | Current |
+| --- | --- | --- |
+| `tests/direct_workload.mm` | 360 | 634 |
+| `tests/test_capture.py` | 0 | 392 |
+| `tests/test_qualification.py` | 314 | 390 |
+| Other tests | 1 382 | 1 413 |
+| **Total** | **2 056** | **2 829** |

@@ -3,13 +3,20 @@
  * and renders through the ordinary validator and adapter. The test suite
  * compares the rendered bytes with the serialized execution of the fixture.
  * This is a test host, not a maintained execution mode. */
+#define GL_SILENCE_DEPRECATION
 #import <Foundation/Foundation.h>
 
+#include <OpenGL/OpenGL.h>
+#include <OpenGL/gl.h>
+#include <OpenGL/glext.h>
+
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "adapter.h"
 #include "draw_semantics.h"
+#include "gl/backend.h"
 #include "workload.h"
 
 static Eu4Bytes borrowed(NSData *data) {
@@ -22,6 +29,50 @@ static NSData *read_blob(NSString *directory, const char *name) {
                     [directory stringByAppendingPathComponent:
                      [NSString stringWithUTF8String:name]]];
     return data.length > 0 ? data : nil;
+}
+
+/* The shared typed fixture: target, seed, one vertex buffer, its interleaved
+ * attributes, default render state and the draw descriptor. Capture extends it
+ * with program, texture, sampler and uniform descriptors. */
+static void fill_shared_workload(Eu4Workload *workload, NSData *seed,
+                                 NSData *vertices, Eu4Buffer *buffers,
+                                 Eu4Attribute *attributes) {
+    buffers[0] = (Eu4Buffer){.bytes = borrowed(vertices)};
+    attributes[0] = (Eu4Attribute){
+        .location = 0, .name = "in_POSITION", .enabled = true, .components = 2,
+        .gl_type = 0x1406u, .stride = 20, .buffer_index = 0};
+    attributes[1] = (Eu4Attribute){
+        .location = 1, .name = "in_TINT", .enabled = true, .components = 3,
+        .gl_type = 0x1406u, .stride = 20, .offset = 8, .buffer_index = 0};
+    *workload = (Eu4Workload){
+        .target = {
+            .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
+            .color_bits = {8, 8, 8, 8},
+            .initialization = EU4_ATTACHMENT_SEED,
+            .initial_layout = EU4_LAYOUT_BGRA8,
+            .initial_origin = EU4_ORIGIN_LOWER_LEFT,
+            .initial_color = borrowed(seed),
+        },
+        .buffers = buffers, .buffer_count = 1,
+        .attributes = attributes, .attribute_count = 2,
+        .state = {
+            .blend_src_rgb = 1, .blend_dst_rgb = 0,
+            .blend_src_alpha = 1, .blend_dst_alpha = 0,
+            .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
+            .color_mask = {1, 1, 1, 1},
+            .depth_func = 0x0203u, .depth_range = {0.0f, 1.0f},
+            .stencil_func = 0x0207u, .stencil_fail = 0x1E00u,
+            .stencil_zfail = 0x1E00u, .stencil_zpass = 0x1E00u,
+            .stencil_value_mask = 0xFFFFFFFFu, .stencil_write_mask = 0xFFFFFFFFu,
+            .cull_mode = 0x0405u, .front_face = 0x0901u,
+            .polygon_mode_front = 0x1B02u, .polygon_mode_back = 0x1B02u,
+            .alpha_func = 0x0206u, .alpha_ref = 1.0f,
+            .scissor_box = {0, 0, 4, 4}, .viewport = {0, 0, 4, 4},
+            .multisample = true, .gl_captured = true,
+        },
+        .draw = {.mode = 4, .count = 6, .index_buffer = EU4_NO_BUFFER,
+                 .instance_count = 1},
+    };
 }
 
 typedef struct {
@@ -43,24 +94,288 @@ static void expect_status(const char *label, const Eu4Workload *workload,
 }
 
 
+
+/* Injected-interception control. The capture workload is built as canonical
+ * typed state and prepared through the ordinary backend; only the three direct
+ * submissions and the scratch binding state around them are test-local. */
+static const GLenum kStateKeys[] = {
+    GL_ACTIVE_TEXTURE, GL_TEXTURE_BINDING_2D, GL_ARRAY_BUFFER_BINDING,
+    GL_PIXEL_PACK_BUFFER_BINDING, GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH,
+    GL_PACK_SKIP_PIXELS, GL_PACK_SKIP_ROWS, GL_PACK_SWAP_BYTES, GL_READ_BUFFER,
+    GL_DRAW_BUFFER, GL_CURRENT_PROGRAM, GL_DRAW_FRAMEBUFFER_BINDING,
+    GL_READ_FRAMEBUFFER_BINDING,
+};
+static const char *const kStateNames[] = {
+    "active texture", "texture binding", "array buffer", "pixel pack buffer",
+    "pack alignment", "pack row length", "pack skip pixels", "pack skip rows",
+    "pack swap bytes", "read buffer", "draw buffer", "program",
+    "draw framebuffer", "read framebuffer",
+};
+#define STATE_COUNT (sizeof(kStateKeys) / sizeof(kStateKeys[0]))
+
+static void snapshot_state(GLint *values, GLint *unit0, GLint *unit1) {
+    for (size_t i = 0; i < STATE_COUNT; i++) glGetIntegerv(kStateKeys[i], &values[i]);
+    GLint active = values[0];
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, unit0);
+    glActiveTexture(GL_TEXTURE1);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, unit1);
+    glActiveTexture((GLenum)active);
+}
+
+static int same_state(const GLint *before, const GLint *after, GLint before0,
+                      GLint after0, GLint before1, GLint after1,
+                      const char *when) {
+    for (size_t i = 0; i < STATE_COUNT; i++) {
+        if (before[i] == after[i]) continue;
+        fprintf(stderr, "capture state %s changed at %s: %d -> %d\n",
+                kStateNames[i], when, (int)before[i], (int)after[i]);
+        return 0;
+    }
+    if (before0 != after0 || before1 != after1) {
+        fprintf(stderr, "capture state sampled texture binding changed at %s: "
+                "%d/%d -> %d/%d\n", when, (int)before0, (int)before1,
+                (int)after0, (int)after1);
+        return 0;
+    }
+    return 1;
+}
+
+static void establish_scratch(GLuint scratch_texture, GLuint scratch_buffer,
+                              GLuint pack_buffer) {
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, scratch_texture);
+    glBindBuffer(GL_ARRAY_BUFFER, scratch_buffer);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, pack_buffer);
+    glReadBuffer(GL_NONE);
+    glPixelStorei(GL_PACK_ALIGNMENT, 8);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 2);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 1);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 1);
+    glPixelStorei(GL_PACK_SWAP_BYTES, 1);
+}
+
+/* Controlled reference readback through the ordinary backend operation. The
+ * fixture controls its own context, so it need not preserve the non-default
+ * state; the caller re-establishes it before the next observation. */
+static int read_target(Eu4GlResources *resources, const char *path) {
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_PACK_SWAP_BYTES, 0);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    uint8_t pixels[64];
+    char reason[256] = {0};
+    if (gl_read_color(resources, pixels, reason, sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "capture control readback failed: %s\n", reason);
+        return 0;
+    }
+    NSData *data = [NSData dataWithBytes:pixels length:sizeof(pixels)];
+    return [data writeToFile:[NSString stringWithUTF8String:path] atomically:NO];
+}
+
+static int run_capture_control(NSString *input, NSString *output, int depth,
+                               int rgb_texture) {
+    NSData *seed __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/seed.bgra");
+    NSData *vertices __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/vertex.bin");
+    NSData *texture __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/capture-texture.rgba");
+    NSData *vertex_source __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/capture.vert");
+    NSData *fragment_source __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/capture.frag");
+    if (seed.length != 64 || vertices.length != 120 || texture.length != 16 ||
+        vertex_source.length == 0 || fragment_source.length == 0) {
+        fprintf(stderr, "capture control fixture inputs are incomplete\n");
+        return 4;
+    }
+    void *context = NULL, *pixel_format = NULL;
+    char reason[512] = {0};
+    if (eu4_gl_context_open(&context, &pixel_format, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fprintf(stderr, "capture control: %s\n", reason);
+        return 4;
+    }
+    CGLSetCurrentContext((CGLContextObj)context);
+
+    Eu4Buffer buffers[2];
+    Eu4Attribute attributes[2];
+    Eu4TextureLevel level = {
+        .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
+        .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
+        .data = borrowed(texture),
+    };
+    Eu4Texture textures[1] = {{.target = 0x0DE1u, .base_level = 0,
+                               .max_level = 0, .levels = &level,
+                               .level_count = 1}};
+    Eu4SamplerState sampler = {
+        .min_filter = 0x2600u, .mag_filter = 0x2600u, .wrap_s = 0x812Fu,
+        .wrap_t = 0x812Fu, .wrap_r = 0x812Fu, .min_lod = -1000.0f,
+        .max_lod = 1000.0f, .lod_bias = 0.0f, .compare_mode = 0,
+        .compare_func = 0x0203u, .anisotropy = 1.0f, .gl_sampler_captured = true,
+    };
+    Eu4TextureBinding bindings[2] = {
+        {.unit = 0, .texture_index = 0, .sampler = sampler},
+        {.unit = 1, .texture_index = 0, .sampler = sampler},
+    };
+    Eu4SamplerBinding samplers[2] = {{.name = "MapSampler", .unit = 0},
+                                     {.name = "OtherSampler", .unit = 1}};
+    float scale = 0.1f;
+    Eu4Uniform uniforms[1] = {
+        {.name = "u_Scale", .scalar = EU4_UNIFORM_FLOAT, .rows = 1,
+         .columns = 1, .elements = 1,
+         .data = {(const uint8_t *)&scale, sizeof(scale)}},
+    };
+    Eu4Workload workload;
+    fill_shared_workload(&workload, seed, vertices, buffers, attributes);
+    workload.program = (Eu4Program){.vertex = borrowed(vertex_source),
+                                    .fragment = borrowed(fragment_source)};
+    workload.uniforms = uniforms;
+    workload.uniform_count = 1;
+    workload.textures = textures;
+    workload.texture_count = 1;
+    workload.texture_bindings = bindings;
+    workload.texture_binding_count = 2;
+    workload.samplers = samplers;
+    workload.sampler_count = 2;
+    workload.state.blend = true;
+    workload.state.blend_src_rgb = 1;
+    workload.state.blend_dst_rgb = 1;
+    workload.state.blend_src_alpha = 1;
+    workload.state.blend_dst_alpha = 1;
+    if (depth) {
+        workload.target.depth_bits = 32;
+        workload.target.initial_depth_present = true;
+        workload.target.initial_depth = 1.0f;
+    }
+    eu4_workload_set_shader_identities(&workload.program);
+    if (eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "capture control workload invalid: %s\n", reason);
+        eu4_gl_context_close(context, pixel_format);
+        return 4;
+    }
+    Eu4GlResources *resources = NULL;
+    if (gl_prepare(&workload, &resources, reason, sizeof(reason)) != EU4_OK ||
+        gl_bind(resources, reason, sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "capture control preparation failed: %s\n", reason);
+        gl_release(resources);
+        eu4_gl_context_close(context, pixel_format);
+        return 4;
+    }
+
+    GLuint scratch_texture = 0, scratch_buffer = 0, pack_buffer = 0;
+    GLuint rgb = 0;
+    glGenTextures(1, &scratch_texture);
+    glGenBuffers(1, &scratch_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, scratch_buffer);
+    glBufferData(GL_ARRAY_BUFFER, 16, NULL, GL_STATIC_DRAW);
+    glGenBuffers(1, &pack_buffer);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, pack_buffer);
+    glBufferData(GL_PIXEL_PACK_BUFFER, 64, NULL, GL_STATIC_DRAW);
+    if (rgb_texture) {
+        glGenTextures(1, &rgb);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, rgb);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 2, 2, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, texture.bytes);
+        glActiveTexture(GL_TEXTURE3);
+    }
+
+    const char *directory = output.UTF8String;
+    char path[4096];
+    int failures = 0;
+    establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
+    snprintf(path, sizeof(path), "%s/unselected.bgra", directory);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    if (!read_target(resources, path)) failures++;
+
+    establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
+    GLint before[STATE_COUNT] = {0}, after[STATE_COUNT] = {0};
+    GLint before0 = 0, after0 = 0, before1 = 0, after1 = 0;
+    snapshot_state(before, &before0, &before1);
+    snprintf(path, sizeof(path), "%s/selected.bgra", directory);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    snapshot_state(after, &after0, &after1);
+    if (!same_state(before, after, before0, after0, before1, after1,
+                    "the selected submission")) {
+        failures++;
+    }
+    if (!read_target(resources, path)) failures++;
+
+    establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
+    snprintf(path, sizeof(path), "%s/final.bgra", directory);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    snapshot_state(after, &after0, &after1);
+    if (!same_state(before, after, before0, after0, before1, after1,
+                    "the subsequent submission")) {
+        failures++;
+    }
+    if (!read_target(resources, path)) failures++;
+
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glDeleteBuffers(1, &pack_buffer);
+    glDeleteBuffers(1, &scratch_buffer);
+    glDeleteTextures(1, &scratch_texture);
+    if (rgb != 0) glDeleteTextures(1, &rgb);
+    gl_release(resources);
+    eu4_gl_context_close(context, pixel_format);
+    return failures == 0 ? 0 : 4;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
-        for (int i = 1; i + 1 < argc; i += 2) {
+        bool capture = false, depth = false, rgb_texture = false;
+        for (int i = 1; i < argc; i++) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
-            NSString *value = [NSString stringWithUTF8String:argv[i + 1]];
+            if ([flag isEqualToString:@"--capture"]) {
+                capture = true;
+                continue;
+            }
+            if ([flag isEqualToString:@"--depth"]) {
+                depth = true;
+                continue;
+            }
+            if ([flag isEqualToString:@"--rgb-texture"]) {
+                rgb_texture = true;
+                continue;
+            }
+            if (i + 1 >= argc) {
+                fprintf(stderr, "missing value for %s\n", argv[i]);
+                return 2;
+            }
+            NSString *value = [NSString stringWithUTF8String:argv[++i]];
             if ([flag isEqualToString:@"--input"]) input = value;
             else if ([flag isEqualToString:@"--out"]) output = value;
         }
         if (input == nil || output == nil) {
-            fprintf(stderr, "usage: %s --input <fixture-dir> --out <dir>\n", argv[0]);
+            fprintf(stderr,
+                    "usage: %s --input <fixture-dir> --out <dir>\n"
+                    "       %s --capture [--depth] [--rgb-texture] "
+                    "--input <fixture-dir> --out <dir>\n",
+                    argv[0], argv[0]);
             return 2;
         }
         [[NSFileManager defaultManager] createDirectoryAtPath:output
                                   withIntermediateDirectories:YES
                                                    attributes:nil
                                                         error:NULL];
+        if (capture) {
+            return run_capture_control(input, output, depth ? 1 : 0,
+                                       rgb_texture ? 1 : 0);
+        }
         /* The borrowed byte views are only valid while these objects live. */
         NSData *seed __attribute__((objc_precise_lifetime)) =
             read_blob(input, "blobs/seed.bgra");
@@ -76,53 +391,12 @@ int main(int argc, char **argv) {
             return 2;
         }
 
-        Eu4Buffer buffers[2] = {{borrowed(vertices)}, {{NULL, 0}}};
-        Eu4Attribute attributes[2] = {
-            {.location = 0, .name = "in_POSITION", .enabled = true,
-             .components = 2, .gl_type = 0x1406u, .stride = 20},
-            {.location = 1, .name = "in_TINT", .enabled = true,
-             .components = 3, .gl_type = 0x1406u, .stride = 20, .offset = 8},
-        };
-        Eu4Workload workload = {
-            .target = {
-                .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
-                .color_bits = {8, 8, 8, 8},
-                .initialization = EU4_ATTACHMENT_SEED,
-                .initial_layout = EU4_LAYOUT_BGRA8,
-                .initial_origin = EU4_ORIGIN_LOWER_LEFT,
-                .initial_color = borrowed(seed),
-            },
-            .program = {.vertex = borrowed(vertex_shader),
-                        .fragment = borrowed(fragment_shader)},
-            .buffers = buffers,
-            .buffer_count = 1,
-            .attributes = attributes,
-            .attribute_count = 2,
-            .state = {
-                .blend_src_rgb = 1, .blend_dst_rgb = 0,
-                .blend_src_alpha = 1, .blend_dst_alpha = 0,
-                .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
-                .color_mask = {1, 1, 1, 1},
-                .depth_func = 0x0203u,
-                .depth_range = {0.0f, 1.0f},
-                .stencil_func = 0x0207u,
-                .stencil_fail = 0x1E00u,
-                .stencil_zfail = 0x1E00u,
-                .stencil_zpass = 0x1E00u,
-                .stencil_value_mask = 0xFFFFFFFFu,
-                .stencil_write_mask = 0xFFFFFFFFu,
-                .cull_mode = 0x0405u, .front_face = 0x0901u,
-                .alpha_func = 0x0206u, .alpha_ref = 1.0f,
-                .scissor_box = {0, 0, 4, 4},
-                .polygon_mode_front = 0x1B02u,
-                .polygon_mode_back = 0x1B02u,
-                .viewport = {0, 0, 4, 4},
-                .multisample = true,
-                .gl_captured = true,
-            },
-            .draw = {.mode = 4, .count = 6, .index_buffer = EU4_NO_BUFFER,
-                     .instance_count = 1},
-        };
+        Eu4Buffer buffers[2];
+        Eu4Attribute attributes[2];
+        Eu4Workload workload;
+        fill_shared_workload(&workload, seed, vertices, buffers, attributes);
+        workload.program = (Eu4Program){.vertex = borrowed(vertex_shader),
+                                        .fragment = borrowed(fragment_shader)};
         eu4_workload_set_shader_identities(&workload.program);
         char reason[512] = {0};
         if (eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK) {

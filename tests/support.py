@@ -18,7 +18,10 @@ from tools.replay import executable
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-DIRECT = REPO_ROOT / ".build/arm64/eu4-direct-workload"
+
+
+def build(architecture: str = "arm64") -> Path:
+    return REPO_ROOT / f".build/{architecture}"
 
 
 def scratch(test, prefix: str = "eu4-test-") -> Path:
@@ -34,10 +37,18 @@ def host(test, backend: str) -> Path:
     return path
 
 
-def direct(test) -> Path:
-    if not DIRECT.is_file():
-        test.skipTest(f"direct-workload control is not built: {DIRECT}")
-    return DIRECT
+def direct(test, architecture: str = "arm64") -> Path:
+    path = build(architecture) / "eu4-direct-workload"
+    if not path.is_file():
+        test.skipTest(f"direct-workload control is not built: {path}")
+    return path
+
+
+def capture_library(test, architecture: str = "x86_64") -> Path:
+    path = build(architecture) / "libeu4-gl-capture.dylib"
+    if not path.is_file():
+        test.skipTest(f"capture library is not built: {path}")
+    return path
 
 
 def copy(name: str, destination: Path) -> tuple[Path, dict]:

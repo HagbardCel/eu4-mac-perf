@@ -51,6 +51,12 @@ Indirect call instructions in the body: 2. An indirect site is not a resolved ca
   check returned `GL_INVALID_ENUM` in both runs. The qualifying continuity
   witness remains incomplete, including after correction of two invalid
   resolve-observer queries. [Original run identities and limits](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/plans/repository-refactor/r3-capture-preparation.md#authoritative-capture-with-submission-diagnostics)
+- The maintained redevelopment implementation interposes one `glDrawArrays`
+  import through Darwin's `__DATA,__interpose` section, forwards the real call
+  exactly once and preserves the GL state it observes. An injected x86-64
+  synthetic fixture establishes that dispatch and forwarding form, not the
+  original caller identity: selecting the known `_GfxDraw` return site and any
+  authentic acquisition remain unverified.
 - The independently qualified original transaction at caller `0xed7ba9`
   uses one nonindexed `glDrawArrays(5, 0, 4)` on a single 864×558 RGBA8
   texture attachment. The immutable candidate matched required linked

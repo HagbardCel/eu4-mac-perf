@@ -228,7 +228,7 @@ def compiler_flags(tools: dict, architecture: str) -> list[str]:
 def compiler_inputs(candidate_sources: Path, tools: dict) -> tuple[Path, ...]:
     """Everything the trusted compiler may read besides its own build directory."""
     return (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
-            Path(tools["sdk"]), Path(tools["resource"]),
+            REPO_ROOT / "tools", Path(tools["sdk"]), Path(tools["resource"]),
             Path(tools["clang"]).resolve().parent.parent)
 
 
@@ -273,15 +273,36 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
                      "-o", str(object_path)],
                     directory=build_dir, readable=readable,
                     linker=Path(tools["linker"]))]
+    observation = build_dir / "observation.o"
+    recipe.append(build([*compiler_flags(tools, architecture),
+                         "-I", str(REPO_ROOT / "renderer"),
+                         "-I", str(REPO_ROOT / "tools"), "-c",
+                         str(REPO_ROOT / "tools/capture/gl_observation.c"),
+                         "-o", str(observation)],
+                        directory=build_dir, readable=readable,
+                        linker=Path(tools["linker"])))
     observer = build_dir / "observer.o"
-    recipe.append(build([*compiler_flags(tools, architecture), "-c",
-                         str(REPO_ROOT / "validation/gl_observer.c"),
+    recipe.append(build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
+                         "-fobjc-arc",
+                         "-I", str(REPO_ROOT / "renderer"),
+                         "-I", str(REPO_ROOT / "tools"), "-c",
+                         str(REPO_ROOT / "validation/gl_observer.mm"),
                          "-o", str(observer)],
+                        directory=build_dir, readable=readable,
+                        linker=Path(tools["linker"])))
+    serializer = build_dir / "serializer.o"
+    recipe.append(build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
+                         "-fobjc-arc",
+                         "-I", str(REPO_ROOT / "renderer"),
+                         "-I", str(REPO_ROOT / "tools"), "-c",
+                         str(REPO_ROOT / "tools/capture/gl_serialize.mm"),
+                         "-o", str(serializer)],
                         directory=build_dir, readable=readable,
                         linker=Path(tools["linker"])))
     executable, link = compile_host(
         candidate_sources, build_dir, architecture, tools, "gl-host", "EU4_HOST_GL",
-        [str(observer), str(REPO_ROOT / "validation/host.mm"),
+        [str(observation), str(observer), str(serializer),
+         str(REPO_ROOT / "validation/host.mm"),
          str(REPO_ROOT / "renderer/adapter_gl.mm"),
          str(REPO_ROOT / "renderer/workload.mm"), str(object_path)], "OpenGL")
     recipe.append(link)
@@ -403,86 +424,135 @@ def compare_native(reference: bytes, actual: bytes, case: dict, width: int,
                           actual_layout="BGRA8", actual_origin=actual_origin)
 
 
-def gl_expectations(workload: dict) -> dict:
-    """The restored-state contract, derived from the verified typed input."""
-    target = workload["target"]
+def _expected_state(workload: dict) -> dict:
     state = workload["state"]
     gl = state["gl_state"]
-    uniforms = {}
-    for item in workload["uniforms"]:
-        uniforms[item["name"]] = {
-            "components": item["components"], "elements": item["elements"],
+    expected = {
+        "blend": bool(state["blend"]["enabled"]),
+        "depth_test": bool(state["depth"]["test"]),
+        "stencil_test": bool(state["stencil"]["test"]),
+        "cull": bool(state["cull"]["enabled"]),
+        "dither": bool(gl["dither"]),
+        "scissor": bool(state["scissor"]["enabled"]),
+        "color_mask": state["color_mask"],
+        "viewport": state["viewport"],
+        "polygon_mode": gl["polygon"]["mode"],
+        "polygon_offset_fill": bool(gl["polygon"]["offset_fill"]),
+        "logic_op": bool(gl["logic_op"]["enabled"]),
+        "multisample": bool(gl["multisample"]),
+        "framebuffer_srgb": bool(gl["framebuffer_srgb"]),
+        "alpha_test": bool(gl["alpha_test"]["enabled"]),
+    }
+    if expected["scissor"]:
+        expected["scissor_box"] = state["scissor"]["box"]
+    if expected["cull"]:
+        expected["cull_mode"] = gl["cull"]["mode"]
+        expected["front_face"] = gl["cull"]["front"]
+    if expected["logic_op"]:
+        expected["logic_mode"] = gl["logic_op"]["mode"]
+    return expected
+
+
+def gl_expectations(workload: dict) -> dict:
+    """The canonical restored-state contract derived from typed input."""
+    target = workload["target"]
+    attributes = {}
+    buffer_labels = resource_labels({
+        item["name"]: item["buffer"]
+        for item in workload["attributes"] if item.get("enabled")})
+    for item in workload["attributes"]:
+        if not item.get("enabled"):
+            continue
+        attributes[item["name"]] = {
+            "location": item["location"],
+            "enabled": 1,
+            "components": item["components"],
+            "type": item["gl_type"],
+            "stride": item["stride"],
+            "offset": item["offset"],
+            "normalized": int(item["normalized"]),
+            "integer": int(item.get("integer", 0)),
+            "divisor": item.get("divisor", 0),
+            "resource": buffer_labels[item["name"]],
             "sha256": resource_sha256(workload, item["buffer"]),
         }
-    for sampler in workload["samplers"]:
-        texture = next(item for item in workload["textures"]
-                       if item["unit"] == sampler["unit"])
+    uniforms = {
+        item["name"]: {
+            "components": item["components"],
+            "elements": item["elements"],
+            "sha256": resource_sha256(workload, item["buffer"]),
+        }
+        for item in workload["uniforms"]
+    }
+    samplers = {item["name"]: item["unit"] for item in workload["samplers"]}
+    textures = {}
+    bindings = {}
+    for texture in workload["textures"]:
         level = texture["levels"][0]
         gl_sampler = texture["gl_sampler"]
-        uniforms[sampler["name"]] = {
-            "unit": sampler["unit"], "format": level["internal_format"],
-            "width": level["width"], "height": level["height"],
+        label = f"texture-at-{texture['unit']}"
+        textures[label] = {
+            "target": texture["target"],
+            "base_level": gl_sampler["base_level"],
+            "max_level": gl_sampler["max_level"],
+            "level": level["level"],
+            "width": level["width"],
+            "height": level["height"],
+            "internal_format": level["internal_format"],
+            "row_stride": level["row_stride"],
             "sha256": resource_sha256(workload, level["data"]),
-            "sampler": [
-                texture["min_filter"], texture["mag_filter"], texture["wrap_s"],
-                texture["wrap_t"], gl_sampler["base_level"], gl_sampler["max_level"],
-                gl_sampler["compare_mode"], gl_sampler["compare_func"],
-                gl_sampler["min_lod"], gl_sampler["max_lod"], gl_sampler["lod_bias"],
-                gl_sampler["anisotropy"],
-            ],
         }
-    labels = resource_labels({
-        item["name"]: item["buffer"]
-        for item in workload["attributes"] if item.get("enabled")
-    })
-    attributes = {
-        item["name"]: {
-            "location": item["location"], "components": item["components"],
-            "type": item["gl_type"], "stride": item["stride"], "enabled": 1,
-            "normalized": int(item["normalized"]), "offset": item["offset"],
-            "sha256": resource_sha256(workload, item["buffer"]),
-            "resource": labels[item["name"]],
+        bindings[str(texture["unit"])] = {
+            "texture": label,
+            "sampler": {
+                "min_filter": texture["min_filter"],
+                "mag_filter": texture["mag_filter"],
+                "wrap_s": texture["wrap_s"],
+                "wrap_t": texture["wrap_t"],
+                "wrap_r": gl_sampler["wrap_r"],
+                "min_lod": gl_sampler["min_lod"],
+                "max_lod": gl_sampler["max_lod"],
+                "lod_bias": gl_sampler["lod_bias"],
+                "compare_mode": gl_sampler["compare_mode"],
+                "compare_func": gl_sampler["compare_func"],
+                "anisotropy": gl_sampler["anisotropy"],
+            },
         }
-        for item in workload["attributes"] if item.get("enabled")
+    base = {
+        "draw": {"mode": workload["draw"]["mode"],
+                 "first": workload["draw"]["first"],
+                 "count": workload["draw"]["count"]},
+        "state": _expected_state(workload),
+        "target": {
+            "width": target["width"], "height": target["height"],
+            "internal_format": target["internal_format"],
+            "samples": target["samples"], "srgb": bool(target.get("srgb", False)),
+            "color_bits": target["color_bits"],
+        },
+        "counts": {"attributes": len(attributes),
+                   "uniforms": len(uniforms) + len(samplers)},
+        "attributes": attributes,
+        "uniforms": uniforms,
+        "samplers": samplers,
+        "textures": textures,
+        "texture_bindings": bindings,
+        "framebuffer_status": 0x8CD5,
+        "draw_buffer": 0x8CE0,
+        "linked": 1,
+        "gl_error": 0,
+        "shaders": gl_shader_identities(workload),
     }
-    restored = {
-        "mode": workload["draw"]["mode"], "first": workload["draw"]["first"],
-        "count": workload["draw"]["count"], "linked": 1, "gl_error": 0,
-        "framebuffer_status": 0x8CD5, "draw_buffer": 0x8CE0,
-        "viewport": state["viewport"],
-        "scissor_enabled": int(state["scissor"]["enabled"]),
-        "blend": int(state["blend"]["enabled"]),
-        "depth_test": int(state["depth"]["test"]),
-        "stencil_test": int(state["stencil"]["test"]),
-        "cull": int(state["cull"]["enabled"]),
-        "dither": int(gl["dither"]), "color_mask": state["color_mask"],
-        "active_uniforms": len(uniforms), "active_attributes": len(attributes),
-        "uniforms": uniforms, "attributes": attributes,
-        "polygon_mode": gl["polygon"]["mode"],
-        "polygon_offset": int(gl["polygon"]["offset_fill"]),
-        "logic_enabled": int(gl["logic_op"]["enabled"]),
-        "multisample": int(gl["multisample"]),
-        "framebuffer_srgb": int(gl["framebuffer_srgb"]),
-        "alpha_test": int(gl["alpha_test"]["enabled"]),
-    }
-    if state["scissor"]["enabled"]:
-        restored["scissor"] = state["scissor"]["box"]
-    if state["cull"]["enabled"]:
-        restored["cull_mode"] = gl["cull"]["mode"]
-        restored["front_face"] = gl["cull"]["front"]
-    if gl["logic_op"]["enabled"]:
-        restored["logic_mode"] = gl["logic_op"]["mode"]
     if target["depth_bits"] == 0 and target["stencil_bits"] == 0:
-        restored["read_buffer"] = 0x8CE0
-        restored["attachments"] = {
-            "color_type": 0x1702, "color_level": 0, "depth_type": 0,
-            "stencil_type": 0,
+        base["read_buffer"] = 0x8CE0
+        base["attachment"] = {
+            "color_type": 0x1702, "color_level": 0,
+            "depth_type": 0, "stencil_type": 0,
             "format": target["internal_format"],
             "width": target["width"], "height": target["height"],
             "samples": 0 if target["samples"] <= 1 else target["samples"],
         }
-    return {"restore": {**restored, "submitted": 0},
-            "post": {**restored, "submitted": 1}}
+    return {"restore": {**base, "submitted": 0},
+            "post": {**base, "submitted": 1}}
 
 
 def resource_labels(bindings: dict) -> dict:
@@ -495,30 +565,132 @@ def resource_labels(bindings: dict) -> dict:
     }
 
 
-def canonical_rows(rows: list) -> list:
-    """Replace native labels with canonical sharing labels for comparison."""
-    canonical = []
-    for row in rows:
-        row = dict(row)
-        attributes = row.get("attributes")
-        if not isinstance(attributes, dict):
-            raise ValueError("row has no attribute observation")
-        bindings = {}
-        for name in sorted(attributes):
-            record = attributes[name]
-            if "buffer" not in record:
-                raise ValueError(f"attribute {name} has no buffer observation")
-            value = record["buffer"]
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise ValueError(f"attribute {name} has a malformed buffer observation")
-            bindings[name] = None if value == 0 else value
-        labels = resource_labels(bindings)
-        row["attributes"] = {
-            name: {**{key: value for key, value in record.items() if key != "buffer"},
-                   "resource": labels[name]}
-            for name, record in attributes.items()
+def compare_gl_rows(comparison: dict, expectations: dict) -> list[str]:
+    """Compare restored/post rows and complete omission agreement."""
+    problems = []
+    draw = comparison["draw"]
+    for phase in ("restore", "post"):
+        index = 0 if phase == "restore" else 1
+        for field, expected in expectations[phase].items():
+            actual = draw[index].get(field)
+            if field == "state":
+                observed = actual if isinstance(actual, dict) else {}
+                if any(observed.get(key) != value
+                       for key, value in expected.items()):
+                    problems.append(f"{phase}.state differs: expected {expected!r} "
+                                    f"observed {actual!r}")
+            elif actual != expected:
+                problems.append(f"{phase}.{field} differs: expected {expected!r} "
+                                f"observed {actual!r}")
+    if comparison["omit"] != [{**draw[0], "submitted": 0},
+                              {**draw[1], "submitted": 0}]:
+        problems.append("the omission control observed restored state that the "
+                        "normal control did not")
+    return problems
+
+
+def normalized_attributes(record: dict) -> dict:
+    """Normalize one record's native attribute buffer identities."""
+    resources = record.get("resources")
+    attributes = record.get("attributes")
+    if not isinstance(resources, dict) or not isinstance(attributes, dict):
+        raise ValueError("record has no attribute or resource observation")
+    labels = resource_labels({
+        name: attribute["buffer"] for name, attribute in attributes.items()})
+    normalized = {}
+    for name, attribute in attributes.items():
+        identity = attribute.get("buffer")
+        if not isinstance(identity, str) or identity not in resources:
+            raise ValueError(f"attribute {name} has a malformed buffer identity")
+        normalized[name] = {
+            "location": attribute["location"],
+            "enabled": attribute["enabled"],
+            "components": attribute["components"],
+            "type": attribute["gl_type"],
+            "stride": attribute["stride"],
+            "offset": attribute["offset"],
+            "normalized": int(attribute["normalized"]),
+            "integer": int(attribute["integer"]),
+            "divisor": attribute["divisor"],
+            "resource": labels[name],
+            "sha256": resources[identity]["sha256"],
         }
-        canonical.append(row)
+    return normalized
+
+
+def canonical_rows(rows: list) -> list:
+    """Normalize native identifiers into the canonical comparison record.
+
+    Native buffer, texture and uniform names are transaction-local. They are
+    replaced by sharing labels or resource digests so draw and omission rows can
+    be compared exactly, including across separate processes.
+    """
+    canonical = []
+    for record in rows:
+        resources = record["resources"]
+        attributes = normalized_attributes(record)
+        uniforms = {
+            name: {"components": uniform["components"],
+                   "elements": uniform["elements"],
+                   "sha256": resources[uniform["resource"]]["sha256"]}
+            for name, uniform in record["uniforms"].items()
+        }
+        texture_labels = {}
+        bindings = {}
+        for unit in sorted(record["texture_bindings"], key=int):
+            binding = record["texture_bindings"][unit]
+            label = texture_labels.setdefault(
+                binding["texture"], f"texture-at-{unit}")
+            bindings[unit] = {
+                "texture": label,
+                "sampler": {
+                    field: binding["sampler"][field] for field in
+                    ("min_filter", "mag_filter", "wrap_s", "wrap_t", "wrap_r",
+                     "min_lod", "max_lod", "lod_bias", "compare_mode",
+                     "compare_func", "anisotropy")},
+            }
+        textures = {}
+        for identity, texture in record["textures"].items():
+            label = texture_labels.setdefault(identity, f"texture-at-{identity}")
+            textures[label] = {
+                field: texture[field] for field in
+                ("target", "base_level", "max_level", "level", "width",
+                 "height", "internal_format", "row_stride")}
+            textures[label]["sha256"] = resources[identity]["sha256"]
+        continuity = record["continuity"]
+        canonical.append({
+            "draw": {"mode": record["draw"]["mode"],
+                     "first": record["draw"]["first"],
+                     "count": record["draw"]["count"]},
+            "state": record["state"],
+            "target": record["target"],
+            "counts": record["counts"],
+            "attributes": attributes,
+            "uniforms": uniforms,
+            "samplers": record["samplers"],
+            "textures": textures,
+            "texture_bindings": bindings,
+            "framebuffer_status": continuity["framebuffer_status"],
+            "draw_buffer": continuity["draw_buffer"],
+            "read_buffer": continuity["read_buffer"],
+            "attachment": {
+                "color_type": continuity["attachment_type"],
+                "color_level": continuity["attachment_level"],
+                "depth_type": continuity["depth_type"],
+                "stencil_type": continuity["stencil_type"],
+                "format": continuity["format"],
+                "width": continuity["width"],
+                "height": continuity["height"],
+                "samples": continuity["samples"],
+            },
+            "linked": record["linked"],
+            "gl_error": record["gl_error"],
+            "submitted": record["submitted"],
+            "shaders": {
+                "vertex": resources["shader-vertex"]["sha256"],
+                "pixel": resources["shader-fragment"]["sha256"],
+            },
+        })
     return canonical
 
 
@@ -620,9 +792,6 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
            prepared: tuple) -> dict:
     workload, directory, reference, seed, _evidence = prepared
     expectations = gl_expectations(workload)
-    shaders = gl_shader_identities(workload)
-    for phase in expectations.values():
-        phase["shader_sha256"] = shaders
     width, height = workload["target"]["width"], workload["target"]["height"]
     seed_declaration = workload["target"]["initial_color"]
     translated = case["architecture"] == "x86_64"
@@ -637,7 +806,15 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             writable=mode_dir, readable=(directory,), graphics="gl",
             translated=translated)
         status = native_status(mode_dir, completed, f"GL {mode}", jsonl=True)
-        rows = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+        try:
+            rows = [json.loads(line)
+                    for line in completed.stdout.splitlines() if line.strip()]
+            if not all(isinstance(row, dict) for row in rows):
+                raise ValueError("observation rows are not objects")
+        except (ValueError, KeyError, TypeError) as malformed:
+            raise QualificationProblem(
+                "execution_error",
+                f"malformed GL observation record: {malformed}") from malformed
         if [(row.get("transition"), row.get("phase")) for row in rows] != [
                 (0, "restore"), (0, "post")]:
             raise QualificationProblem(
@@ -667,27 +844,12 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     try:
         comparison = {mode: canonical_rows(observation["rows"])
                       for mode, observation in observations.items()}
-    except (ValueError, TypeError) as malformed:
+    except (ValueError, KeyError, TypeError) as malformed:
         raise QualificationProblem(
             "execution_error", f"malformed GL resource observation: {malformed}") from malformed
     for mode, observation in observations.items():
         check_environment(observation["environment"], case.get("environment"))
-    problems = []
-    for phase in ("restore", "post"):
-        index = 0 if phase == "restore" else 1
-        for field, expected in expectations[phase].items():
-            actual = comparison["draw"][index].get(field)
-            if actual != expected:
-                problems.append(f"{phase}.{field} differs: expected {expected!r} "
-                                f"observed {actual!r}")
-        if phase == "post" and comparison["draw"][1].get("submitted") != 1:
-            problems.append("the normal control did not submit exactly one draw")
-        if comparison["omit"][index].get("submitted") != 0:
-            problems.append("the omission control submitted a draw")
-    if comparison["omit"] != [{**comparison["draw"][0], "submitted": 0},
-                              {**comparison["draw"][1], "submitted": 0}]:
-        problems.append("the omission control observed restored state that the "
-                        "normal control did not")
+    problems = compare_gl_rows(comparison, expectations)
 
     statistics = {
         "restore_vs_seed": compare_pixels(

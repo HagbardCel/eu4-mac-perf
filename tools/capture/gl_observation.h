@@ -1,0 +1,117 @@
+#ifndef EU4_GL_OBSERVATION_H
+#define EU4_GL_OBSERVATION_H
+
+/* One native implementation of OpenGL state and resource observation.
+ *
+ * Observation constructs the canonical typed workload descriptors
+ * (renderer/workload.h) from the effective GL state immediately before a
+ * submission. The workload contract remains the single authority for what the
+ * state means and whether it is representable; this file adds only the native
+ * witnesses that contract cannot carry: process-local GL object identities,
+ * context identity, before/after attachment continuity and retained
+ * acquisition storage.
+ *
+ * Two consumers share it: the trusted qualification observer
+ * (validation/gl_observer.mm) and the original-process capture adapter
+ * (tools/capture/gl_interpose.mm). It knows nothing about qualification cases,
+ * draw omission, expected images, evidence publication or which process it
+ * observes, and it never terminates the observed process.
+ *
+ * Observation reads GL state and consumes pending GL errors, so it is not
+ * transparent to the observed process. Every unsuccessful observation returns
+ * a concise reason; acquisition never reports success for state it did not
+ * acquire.
+ *
+ * The observation is stack-allocated. Retained storage lives in one
+ * transaction-owned collection released by eu4_gl_observation_release.
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "workload.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Process-local attachment and framebuffer witnesses. They establish
+ * continuity inside one process; they are not portable resource identifiers. */
+typedef struct {
+    const void *context;
+    int32_t draw_framebuffer;
+    int32_t read_framebuffer;
+    int32_t draw_buffer;
+    int32_t read_buffer;
+    int32_t attachment_type;
+    int32_t attachment_level;
+    uint32_t attachment_name;
+    int32_t internal_format;
+    int32_t width;
+    int32_t height;
+    int32_t samples;
+    int32_t depth_type;
+    int32_t stencil_type;
+    uint32_t framebuffer_status;
+} Eu4GlContinuity;
+
+typedef enum {
+    EU4_GL_SCOPE_FULL = 0,      /* qualification: observe every supported input */
+    EU4_GL_SCOPE_CAPTURE        /* original acquisition: narrow supported subset */
+} Eu4GlScope;
+
+typedef struct {
+    void **allocations;
+    size_t allocation_count;
+    size_t allocation_capacity;
+
+    Eu4Draw draw;
+    Eu4GlScope scope;
+
+    const void *context;
+    int32_t context_profile;
+    char vendor[256];
+    char renderer[256];
+    char version[256];
+
+    /* Effective input state. `state[0]` is the pre-submission observation; a
+     * full post-submission observation (qualification) records `state[1]`.
+     * The capture adapter records only attachment continuity afterwards. */
+    Eu4Workload state[2];
+    bool state_present[2];
+
+    Eu4GlContinuity continuity[2];
+    bool continuity_present[2];
+
+    const uint8_t *image[2];        /* BGRA8, lower-left rows */
+    size_t image_bytes[2];
+} Eu4GlObservation;
+
+/* Observe the complete effective input state before the consumer submits
+ * `draw`. Returns EU4_UNSUPPORTED for GL state outside the observation scope,
+ * EU4_INVALID_INPUT for a malformed argument, and EU4_EXECUTION_ERROR for a
+ * driver, allocation or readback failure. */
+Eu4Status eu4_gl_observe_before(Eu4GlObservation *observation,
+                                const Eu4Draw *draw, char *reason,
+                                size_t reason_size);
+
+/* Observe the complete effective input state again (qualification contract). */
+Eu4Status eu4_gl_observe_after(Eu4GlObservation *observation, char *reason,
+                               size_t reason_size);
+
+/* Observe attachment and framebuffer continuity only. This is the capture
+ * post-submission scope: the input resources have not changed and acquiring
+ * them again would add readbacks without establishing anything new. */
+Eu4Status eu4_gl_observe_continuity(Eu4GlObservation *observation, char *reason,
+                                    size_t reason_size);
+
+/* Free every allocation held by the observation. */
+void eu4_gl_observation_release(Eu4GlObservation *observation);
+
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

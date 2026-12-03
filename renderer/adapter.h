@@ -24,6 +24,12 @@ typedef struct {
     char version[256];
 } Eu4GlIdentity;
 
+/* Create the legacy CGL context both development replay and the native test
+ * control use. The returned handles are owned by the caller. */
+Eu4Status eu4_gl_context_open(void **context, void **pixel_format, char *reason,
+                              size_t reason_size);
+void eu4_gl_context_close(void *context, void *pixel_format);
+
 Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
                         Eu4GlIdentity *identity, char *reason, size_t reason_size);
 

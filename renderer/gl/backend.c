@@ -666,7 +666,7 @@ static void bind_attributes(const Eu4Workload *workload,
     }
 }
 
-Eu4Status gl_draw(Eu4GlResources *resources, char *reason, size_t reason_size) {
+Eu4Status gl_bind(Eu4GlResources *resources, char *reason, size_t reason_size) {
     if (resources == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no prepared workload was supplied");
@@ -689,7 +689,13 @@ Eu4Status gl_draw(Eu4GlResources *resources, char *reason, size_t reason_size) {
     if (glGetError() != GL_NO_ERROR) {
         return fail(reason, reason_size, "state restoration produced a GL error");
     }
+    return EU4_OK;
+}
 
+Eu4Status gl_draw(Eu4GlResources *resources, char *reason, size_t reason_size) {
+    Eu4Status status = gl_bind(resources, reason, reason_size);
+    if (status != EU4_OK) return status;
+    const Eu4Workload *workload = resources->workload;
     glDrawArrays((GLenum)workload->draw.mode, workload->draw.first,
                  (GLsizei)workload->draw.count);
     /* Completion and readback belong to the calling adapter: live execution
