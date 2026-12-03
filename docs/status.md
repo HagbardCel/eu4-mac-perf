@@ -222,7 +222,7 @@ reference is the reconstructed OpenGL execution of the same workload.
 | same translated artifact with only `Alpha` changed from 0.5 to 0.25 | exact; only alpha bytes change, no retranslation |
 | same translated artifact with unit 7 rebound to the unit 3 texture identity | exact; one image identity is shared and each unit keeps its sampler state |
 | shifted uniform offset, duplicate member, zero stage mask, changed sampler unit, or a different explicit MSL buffer binding with a refreshed digest | refused before execution |
-| uniform metadata stage scope inconsistent with the compiled vertex executable` | refused by reflection admission |
+| uniform metadata stage scope inconsistent with the compiled vertex executable | refused by reflection admission |
 | rehashed MSL with a changed reflected uniform type | refused by reflection admission |
 | rehashed MSL with an unexpected `_mExtra_pad` floating-point member | refused; only validated byte-array padding is admitted |
 | rehashed fragment MSL that no longer samples the second declared unit | refused; declared sampler completeness is checked in both directions |

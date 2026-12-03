@@ -86,24 +86,36 @@ workload format; the only new artifact field is additive within
 
 | Responsibility | Consolidated | Current | Net |
 | --- | ---: | ---: | ---: |
-| Shader translation | 425 | 545 | +120 |
-| Metal backend | 1,258 | 1,637 | +379 |
-| Acquisition and replay | 2,931 | 2,998 | +67 |
-| Independent qualification | 2,126 | 2,152 | +26 |
-| **Implementation and enabling** | **11,760** | **12,352** | **+592** |
-| Tests | 3,100 | 3,319 | +219 |
-| **Total** | **14,860** | **15,671** | **+811** |
+| Shader translation | 425 | 547 | +122 |
+| Metal backend | 1,258 | 1,630 | +372 |
+| Acquisition and replay | 2,931 | 2,996 | +65 |
+| Independent qualification | 2,126 | 2,153 | +27 |
+| **Implementation and enabling** | **11,760** | **12,346** | **+586** |
+| Tests | 3,100 | 3,349 | +249 |
+| **Total** | **14,860** | **15,695** | **+835** |
 
-The Metal-backend growth is `renderer/metal/backend.h` (+18),
-`renderer/metal/backend.mm` (+361) and the unchanged Sprite shader; acquisition
-and replay growth is `renderer/adapter_metal.mm` (+67). The derived program
-description and its artifact decoding are therefore +85 together. Test growth is
-`tests/test_rendering.py` (+146) and `tests/test_shader_translation.py` (+73);
-the new combined differential, the mutation controls and the translator refusal
-controls protect the new interface without adding a test method per feature.
+The Metal-backend growth is `renderer/metal/backend.h` (+21) and
+`renderer/metal/backend.mm` (+351), with the Sprite shader unchanged;
+acquisition and replay growth is `renderer/adapter_metal.mm` (+65). Test growth
+is `tests/test_rendering.py` (+187) and `tests/test_shader_translation.py`
+(+62); no test method was removed and the Python method count remains 43.
 
-Net growth is +811 physical LOC against the proposed ceiling of +900, and it is
-above the standing +500 approval threshold. The operator authorised this
-implementation explicitly; no additional scientific capability outside the
-approved scope was added. The post-change repository total is 15,671 of the
-29,500 maintained physical LOC target, leaving 13,829.
+Measured net growth is +835, which is within the original proposed ceiling of
++900 but **31 over the remediation target of +700** and 141 above the original
++650 target. The remediation pass consolidated the translator, sampler and
+uniform admission, reflection traversal, stage-mask use, artifact decoding and
+buffer preparation; the remaining difference is the mandated fail-closed
+padding, extent, read-only, stage-scope and reverse-sampler admission controls
+(about +70 lines including their comments) and their regression controls. No
+further reduction was made by deleting unique coverage, comments or by moving
+logic out of the census: those would trade the review's correctness requirements
+for the numeric target. The operator must decide whether the +835 result is
+acceptable or whether coverage or the proposed target should change.
+
+Net growth remains above the standing +500 approval threshold, and the
+consolidated baseline ceilings of 14,950 total LOC and 3,100 test LOC are both
+exceeded. No separately recorded operator approval of the revised allocation
+exists: the work was requested directly, but the budget increase remains an
+explicit operator decision and is reported as outstanding rather than assumed.
+The post-change repository total is 15,695 of the 29,500 maintained physical
+LOC target, leaving 13,805.
