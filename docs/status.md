@@ -4,15 +4,15 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `c55b20714f4f89599497d10760d215db3d3ae878`, clean candidate checkout |
-| Approved validator commit | `c55b20714f4f89599497d10760d215db3d3ae878`, clean, distinct validator checkout |
-| Operator approval | 2026-12-03, exact integrated validator revision and trusted source closure; +898 net maintained LOC against `2f2a5b16` |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/integrated-c55b2071/qualification.json` |
-| Report SHA-256 | `e44db3e06222010d4a7fc037eefd218eb876c89d45d46efb5f1fe410d320a25f` |
-| Verdict | Independent `pass`, all six mandatory cases `exact` |
+| Candidate commit | `0038b59a580fb7e264febf05bc5a0d57a0862133`, clean candidate checkout |
+| Approved validator commit | `0038b59a580fb7e264febf05bc5a0d57a0862133`, clean, distinct validator checkout |
+| Operator approval | 2026-12-03, exact D2 validator revision, protected publication and final case registration |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/d2-isolated-20261203T220837Z/qualification.json` |
+| Report SHA-256 | `245cf5e6a911b82fd55311e4e9c27bc5400872f8e04b20f922b5840eb564f5e6` |
+| Verdict | Independent `pass`, all seven mandatory cases `exact` |
 | Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
-| Protected evidence integrity | All 3,835 protected paths accounted for: 3,819 previously recorded paths plus 16 authorized additions. All admitted identities were preserved. |
-| Final source census | 18,043 physical LOC, including 13,908 implementation and enabling LOC and 4,135 test LOC. [Accounting](budget.md) |
+| Protected evidence integrity | All 3,769 protected paths accounted for: 3,750 previously recorded paths plus 19 authorized additions. Existing paths were unchanged and none were removed. |
+| Final source census | 18,414 physical LOC, including 14,125 implementation and enabling LOC and 4,289 test LOC. [Accounting](budget.md) |
 
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
@@ -316,28 +316,29 @@ above. The translated-geometry case is a synthetic differential observation
 against the mathematically specified pinned reference corroborated by
 reconstructed OpenGL execution, not an EU4 capture.
 
-### Authentic acquisition with the maintained recorder
+### Authentic acquisitions with the maintained recorder
 
-One bounded, operator-authorized run on 2026-12-03 executed the pinned x86-64
-original under Rosetta and produced a complete acquisition through the
-maintained interposer and shared observer. The witness records the pinned
-executable digest, architecture `x86_64`, macOS build `26A434`, the prepared
-library digest, `main_image_matched`, image base `0x100000000`, caller RVA
-`0xed7ba9`, one submission, attachment continuity and legacy profile `4096`.
-The selected attachment is texture 447 level 0, RGBA8, 864 × 558, no depth or
-stencil. Development replay of the staged workload is exact against the
-authentic post-draw image (0/482,112 pixels, alpha included; the trusted
-observer's post-draw image is byte-identical), and the draw contribution is
-482,112 pixels. The focused, non-independent diagnostic of the candidate case
-is `focused-exact`, including draw restoration, one submission, exact post
-image, zero submissions for omission and seed-preserving omission.
+Two bounded, operator-authorized runs on 2026-12-03 executed the pinned x86-64
+original under Rosetta through the maintained interposer and shared observer.
 
-This is development evidence, not independent qualification: the staged package
-is awaiting operator admission and the case has not been added to the mandatory
-set or run from an approved validator revision. The launch used no BetterDisplay
-isolation, so display isolation is unverified for this acquisition; future
-authorized launches must use the documented background procedure. No synthetic
-record was relabelled as authentic.
+The first run (acquisition revision `0147cbdf`) used a direct launch, not the
+BetterDisplay background procedure; display isolation is unverified for it. It
+remains retained development evidence and was revalidated exactly against the
+integrated implementation after the rebase.
+
+The second run (acquisition revision `f8854040`) used the prepared BetterDisplay
+procedure: `EU4 Test` display, explicit focus guard, inherited launch lease,
+continuous placement/activation monitoring and identity-checked cleanup. It
+completed in 19.89 s, placed the window within `EU4 Test`, observed no
+activation, terminated cleanly, and left settings unchanged. Its canonical
+workload (`4ca5a49d…`), seed (`e139eeac…`) and authentic reference
+(`c1ea2b48…`) were admitted as `original-eu4`; replay is exact at
+0/482,112 pixels including alpha, with a 482,112-pixel draw contribution. This
+acquisition is independently qualified as the `offscreen-isolated-capture` case.
+
+Both runs selected texture 447 level 0, RGBA8, 864 × 558, without depth or
+stencil, at caller `0xed7ba9` with one `glDrawArrays(5, 0, 4)` submission and
+legacy profile `4096`. No synthetic record was relabelled as authentic.
 
 ## Scientific results of the qualified revision
 
@@ -347,7 +348,8 @@ record was relabelled as authentic.
 | EU4 offscreen OpenGL | Original EU4 | 864 × 558 | 0 / 482,112 pixels differ | 482,112 pixels |
 | EU4 Sprite Metal | Original EU4 | 1728 × 1117 | 0 / 1,930,176 pixels differ | 157,254 pixels |
 | Translated Metal geometry | Synthetic fixture | 4 × 4 | 0 / 16 pixels differ | 8 pixels |
-| Translated Metal bindings | Synthetic fixture | 4 × 4 | pending independent qualification | 16 pixels |
+| Translated Metal bindings | Synthetic fixture | 4 × 4 | 0 / 16 pixels differ | 16 pixels |
+| EU4 isolated offscreen OpenGL | Original EU4 | 864 × 558 | 0 / 482,112 pixels differ | 482,112 pixels |
 | `_GfxSetConstantBuffer` | Emulated original | 414 rows | 414 match, 0 failures | |
 
 Each OpenGL draw submitted once and each omission submitted zero times.

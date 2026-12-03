@@ -67,9 +67,19 @@ Indirect call instructions in the body: 2. An indirect site is not a resolved ca
   (`106b8cd4…`) differs, as its contents are process- and time-dependent.
   Replaying the acquired workload through the existing OpenGL host reproduced
   the authentic post-draw image exactly (0/482,112 pixels, alpha included),
-  and the trusted observer's post-draw image was byte-identical. The pair
-  remains staged outside protected evidence pending operator admission; it is
-  not yet an independently qualified case. [Status](../../../status.md)
+  and the trusted observer's post-draw image was byte-identical. The direct
+  launch remains retained development evidence with unverified display
+  isolation. [Status](../../../status.md)
+- `qualified` (2026-12-03): a second acquisition used the prepared BetterDisplay
+  background procedure on the existing `EU4 Test` display with the explicit
+  focus guard, inherited launch lease and continuous placement/activation
+  monitoring. The run completed in 19.89 s with no observed activation, clean
+  termination and unchanged settings. Its canonical workload `4ca5a49d…`,
+  seed `e139eeac…` and authentic reference `c1ea2b48…` were admitted as
+  `original-eu4`; replay is exact at 0/482,112 pixels including alpha. This is
+  the independently qualified `offscreen-isolated-capture` case. The acquired
+  vertex/fragment shaders and seed are identical to the historical offscreen
+  case; sampled texture contents remain dynamic. [Evidence](../../../evidence.md#offscreen-isolated-capture-authentic-eu4-betterdisplay)
 - The independently qualified original transaction at caller `0xed7ba9`
   uses one nonindexed `glDrawArrays(5, 0, 4)` on a single 864×558 RGBA8
   texture attachment. The immutable candidate matched required linked

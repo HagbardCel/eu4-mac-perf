@@ -233,6 +233,22 @@ Historical source: `.local/r3-original-evidence/`, locator key `74c3f427-1fed-45
 
 Selected draw: `_GfxDraw`, caller RVA `0xed7ba9`, `glDrawArrays(5, 0, 4)`, texture 447 level 0, RGBA8, 864 × 558, x86-64 legacy CGL under Rosetta.
 
+### offscreen-isolated-capture (authentic EU4, BetterDisplay)
+
+Raw acquisition: `$EU4_EVIDENCE_ROOT/acquisitions/offscreen-betterdisplay-integrated-20261203T214122Z`, retained under `$EU4_EVIDENCE_ROOT/original/rendering/offscreen-isolated-capture/` and published as workload `offscreen-isolated-capture`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Request | `37e45b7dcf3b63151157b887b65892ef5f091e7d2653b4505fc1ee753b068138` |
+| Observation | `9c90d932930be94631e9e3b43459685ad3ccb132606568dd9fdb5ef14a937f90` |
+| Canonical workload | `4ca5a49d72b5ad17935e96d06c4eab6465bfdf4a818e844127e209106fbe2b7d` |
+| Seed | `e139eeac793146caccdfa4f6735bc1d16e81a96c57916084e501ffec5acd1c2a` |
+| Authentic reference | `c1ea2b48a041d2397c4c250691877afe10837c32c8fa2cff004705bb3e3736f6` |
+| Reviewed import record | `eb8b3bb99f24a6b36112aff5f083215c32905c2e50c9509c94c16be0abec8c1f` |
+| Capture library | `a92ed17830ba0ce8d8c5f64a0f50754261b0810e6ab1bfe6be9e5de9ebf3e89a` |
+
+Operational receipt: `$EU4_EVIDENCE_ROOT/research/offscreen-isolated-capture-20261203T220645Z/receipt.json`, SHA-256 `fa8be43c…`. The isolated run was independently qualified as the seventh mandatory case; the report is `qualification/d2-isolated-20261203T220837Z/qualification.json`.
+
 ### Authentic offscreen translation gate
 
 The retained authentic offscreen program is the intended first authentic
