@@ -156,6 +156,24 @@ overall 29,500-line repository objective is unchanged.
 The five-case run at the corrected revision is recorded in [status.md](status.md).
 Its report supersedes earlier reports without overwriting them.
 
+## Post-merge Metal admission consolidation
+
+The fourth review's bounded follow-up reduces maintained source by 17 lines
+against the C.1 integration:
+
+| Responsibility | Net |
+| --- | ---: |
+| Metal backend and shared input boundary | −33 |
+| Rendering, qualification and workload tests | +16 |
+| **Total** | **−17** |
+
+The C.1 implementation growth is therefore 1 900 lines (from 1 929), and the
+repository is 10 130 maintained lines. The approved combined ceiling is
+unaffected; no new allocated growth is requested. The change does not alter the
+capability contract, but it changes candidate rendering code and the trusted
+input header, so the recorded five-case qualification no longer applies and a
+new independent run is required.
+
 ## Static research addition
 
 Measured against the rebased C.1 integration revision `e4fbaa9c` (9 498
