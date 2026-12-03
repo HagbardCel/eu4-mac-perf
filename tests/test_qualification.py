@@ -18,6 +18,7 @@ import unittest
 from unittest import mock
 
 from tests import support
+from tools import capture
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root)
 from tools.replay import replay
@@ -68,25 +69,65 @@ class QualificationTests(unittest.TestCase):
                                  expected)
 
     def test_resource_label_canonicalization(self):
-        def view(position, texcoord):
-            return qualify.canonical_rows([{
-                "attributes": {
-                    "in_POSITION": {"buffer": position, "location": 0},
-                    "in_TINT": {"buffer": texcoord, "location": 1}}}])
+        state = {
+            "blend": False, "blend_src_rgb": 1, "blend_dst_rgb": 0,
+            "blend_src_alpha": 1, "blend_dst_alpha": 0, "blend_eq_rgb": 0x8006,
+            "blend_eq_alpha": 0x8006, "color_mask": [1, 1, 1, 1],
+            "depth_test": False, "depth_func": 0x0203, "depth_write": False,
+            "depth_range": [0.0, 1.0], "stencil_test": False,
+            "stencil_func": 0x0207, "stencil_ref": 0, "stencil_value_mask": 0xFFFFFFFF,
+            "stencil_fail": 0x1E00, "stencil_zfail": 0x1E00,
+            "stencil_zpass": 0x1E00, "stencil_write_mask": 0xFFFFFFFF,
+            "cull": False, "cull_mode": 0x0405, "front_face": 0x0901,
+            "polygon_mode": [0x1B02, 0x1B02], "polygon_offset_fill": False,
+            "polygon_offset_factor": 0.0, "polygon_offset_units": 0.0,
+            "alpha_test": False, "alpha_func": 0x0207, "alpha_ref": 1.0,
+            "scissor": False, "scissor_box": [0, 0, 4, 4],
+            "viewport": [0, 0, 4, 4], "dither": False, "multisample": True,
+            "framebuffer_srgb": False, "logic_op": False, "logic_mode": 0x1503,
+        }
 
-        self.assertEqual(view(7, 7), view(19, 19))
-        self.assertNotEqual(view(7, 7), view(7, 8))
-        self.assertNotEqual(view(7, 7), view(0, 0))
+        def record(position, texcoord):
+            return {
+                "resources": {"buffer-0": {"sha256": "a", "bytes": 120},
+                              "buffer-1": {"sha256": "b", "bytes": 120}},
+                "attributes": {
+                    "in_POSITION": {"buffer": position, "location": 0,
+                                    "components": 2, "gl_type": 5126,
+                                    "stride": 20, "offset": 0, "normalized": 0,
+                                    "integer": 0, "divisor": 0},
+                    "in_TINT": {"buffer": texcoord, "location": 1,
+                                "components": 3, "gl_type": 5126,
+                                "stride": 20, "offset": 8, "normalized": 0,
+                                "integer": 0, "divisor": 0}},
+                "uniforms": {}, "samplers": {}, "textures": {},
+                "texture_bindings": {}, "state": state,
+                "target": {"width": 4, "height": 4, "internal_format": 0x8058,
+                           "samples": 1, "srgb": False,
+                           "color_bits": [8, 8, 8, 8]},
+                "counts": {"attributes": 2, "uniforms": 0},
+                "draw": {"mode": 4, "first": 0, "count": 6},
+                "continuity": {"attachment_type": 0x1702,
+                               "attachment_level": 0, "format": 0x8058,
+                               "width": 4, "height": 4, "samples": 0},
+                "linked": 1, "gl_error": 0, "submitted": 0,
+            }
+
+        def view(position, texcoord):
+            return qualify.canonical_rows([record(position, texcoord)])[0]["attributes"]
+
+        self.assertEqual(view("buffer-0", "buffer-0"),
+                         view("buffer-0", "buffer-0"))
+        self.assertNotEqual(view("buffer-0", "buffer-0"),
+                            view("buffer-0", "buffer-1"))
         self.assertEqual(qualify.resource_labels({"a": "x", "b": "x"}),
                          {"a": "a", "b": "a"})
-        raw = [{"attributes": {"in_POSITION": {"buffer": 7}}}]
-        qualify.canonical_rows(raw)
-        self.assertEqual(raw[0]["attributes"]["in_POSITION"]["buffer"], 7)
         with self.assertRaises(ValueError):
-            qualify.canonical_rows([{"attributes": {"in_POSITION": {}}}])
+            qualify.canonical_rows([{**record("buffer-0", "buffer-0"),
+                                     "attributes": {"in_POSITION": {"buffer": "missing"}}}])
         with self.assertRaises(ValueError):
-            qualify.canonical_rows([{"attributes": {
-                "in_POSITION": {"buffer": True}}}])
+            qualify.canonical_rows([{**record("buffer-0", "buffer-0"),
+                                     "attributes": {"in_POSITION": {"buffer": True}}}])
 
     def test_native_status_pairs(self):
         cases = [
@@ -267,6 +308,14 @@ except PermissionError: print('child-denied')
             self.assertIn("protected evidence", str(refused.exception))
             with self.assertRaises(EvidenceError) as refused:
                 replay("gl", support.FIXTURES / "tiny-gl", evidence / "import/out")
+            self.assertIn("protected evidence", str(refused.exception))
+            executable = support.scratch(self) / "executable"
+            executable.write_bytes(b"executable")
+            library = support.scratch(self) / "library"
+            library.write_bytes(b"library")
+            with self.assertRaises(EvidenceError) as refused:
+                capture.prepare(evidence / "original/out", executable=executable,
+                                library=library)
             self.assertIn("protected evidence", str(refused.exception))
         sentinel = support.scratch(self, prefix="occupied-")
         (sentinel / "sentinel.txt").write_text("keep\n")

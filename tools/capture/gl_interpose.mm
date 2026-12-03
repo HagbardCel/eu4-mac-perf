@@ -30,6 +30,7 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
+#include "capture/gl_digest.h"
 #include "capture/gl_observation.h"
 #include "capture/gl_serialize.h"
 
@@ -52,6 +53,7 @@ typedef struct {
     int has_caller;
     uint64_t caller_rva;
     uint64_t caller_base;
+    char caller_executable[EU4_PATH_CAP];
     int has_mode;
     uint32_t mode;
     int has_first;
@@ -93,14 +95,6 @@ static int is_sha256(NSString *value) {
     return 1;
 }
 
-static void hash_bytes(const void *bytes, size_t size, char hex[65]) {
-    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(bytes, (CC_LONG)size, digest);
-    for (size_t i = 0; i < sizeof(digest); i++) {
-        snprintf(hex + i * 2, 3, "%02x", digest[i]);
-    }
-    hex[64] = 0;
-}
 
 static int hash_file(const char *path, char hex[65]) {
     FILE *file = fopen(path, "rb");
@@ -117,10 +111,7 @@ static int hash_file(const char *path, char hex[65]) {
     if (!ok) return 0;
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256_Final(digest, &context);
-    for (size_t i = 0; i < sizeof(digest); i++) {
-        snprintf(hex + i * 2, 3, "%02x", digest[i]);
-    }
-    hex[64] = 0;
+    eu4_capture_hex(digest, hex);
     return 1;
 }
 
@@ -158,17 +149,40 @@ static int main_image_base(const char *executable, uint64_t *base) {
     return 0;
 }
 
-/* Strict non-negative integral selector, signed 64-bit domain. */
-static int read_selector(NSDictionary *selection, NSString *key, long long low,
-                         long long high, int *present, long long *value) {
-    id item = selection[key];
-    *present = item != nil;
-    if (item == nil) return 1;
+/* One strict signed-64-bit integral decoder for the format and selectors. */
+static int read_integer(id item, long long low, long long high,
+                        long long *value) {
     if (![item isKindOfClass:NSNumber.class]) return 0;
     if (CFNumberIsFloatType((__bridge CFNumberRef)item)) return 0;
     long long number = [item longLongValue];
     if (number < low || number > high) return 0;
     *value = number;
+    return 1;
+}
+
+static int read_selector(NSDictionary *selection, NSString *key, long long low,
+                         long long high, int *present, long long *value) {
+    id item = selection[key];
+    *present = item != nil;
+    return item == nil || read_integer(item, low, high, value);
+}
+
+/* A caller belongs to the observed process only when dladdr resolves it to the
+ * main executable image and the address lies inside that image. */
+static int caller_identity(void *caller, const char *executable, uint64_t base,
+                           uint64_t *rva) {
+    Dl_info info;
+    if (base == 0 || dladdr(caller, &info) == 0 || info.dli_fname == NULL) {
+        return 0;
+    }
+    char resolved[EU4_PATH_CAP];
+    if (realpath(info.dli_fname, resolved) == NULL ||
+        strcmp(resolved, executable) != 0) {
+        return 0;
+    }
+    uint64_t address = (uint64_t)(uintptr_t)caller;
+    if (address < base) return 0;
+    *rva = address - base;
     return 1;
 }
 
@@ -194,10 +208,8 @@ static void initialise(void) {
         fprintf(stderr, "eu4 gl capture: the prepared request is unreadable\n");
         return;
     }
-    id format = document[@"format"];
-    if (![format isKindOfClass:NSNumber.class] ||
-        CFNumberIsFloatType((__bridge CFNumberRef)format) ||
-        [format longLongValue] != 1) {
+    long long version = 0;
+    if (!read_integer(document[@"format"], 1, 1, &version)) {
         fprintf(stderr, "eu4 gl capture: unsupported request format\n");
         return;
     }
@@ -232,7 +244,7 @@ static void initialise(void) {
              executable_sha.UTF8String);
     snprintf(g_config.library_sha256, sizeof(g_config.library_sha256), "%s",
              library_sha.UTF8String);
-    hash_bytes(request.bytes, request.length, g_config.request_sha256);
+    eu4_capture_hash(request.bytes, request.length, g_config.request_sha256);
     long long value = 0;
     int present = 0;
     if (!read_selector(selection, @"caller_rva", 0, INT64_MAX, &present, &value)) {
@@ -266,6 +278,8 @@ static void initialise(void) {
             fprintf(stderr, "eu4 gl capture: the main image is unavailable\n");
             return;
         }
+        snprintf(g_config.caller_executable, sizeof(g_config.caller_executable),
+                 "%s", executable_path);
     }
     g_config.enabled = 1;
     return;
@@ -280,9 +294,10 @@ static int select_draw(GLenum mode, GLint first, GLsizei count, void *caller) {
     if (g_config.has_first && (int32_t)first != g_config.first) return 0;
     if (g_config.has_count && (uint32_t)count != g_config.count) return 0;
     if (g_config.has_caller) {
-        uint64_t address = (uint64_t)(uintptr_t)caller;
-        if (g_config.caller_base == 0 || address < g_config.caller_base ||
-            address - g_config.caller_base != g_config.caller_rva) {
+        uint64_t rva = 0;
+        if (!caller_identity(caller, g_config.caller_executable,
+                             g_config.caller_base, &rva) ||
+            rva != g_config.caller_rva) {
             return 0;
         }
     }
@@ -365,26 +380,6 @@ static NSString *continuity_result(const Eu4GlObservation *observation) {
     return nil;
 }
 
-static NSString *acquisition_problem(const Eu4GlObservation *observation) {
-    const Eu4Workload *workload = &observation->state[0];
-    if (workload->state.blend) {
-        const uint32_t factors[4] = {
-            workload->state.blend_src_rgb, workload->state.blend_dst_rgb,
-            workload->state.blend_src_alpha, workload->state.blend_dst_alpha};
-        for (size_t i = 0; i < 4; i++) {
-            if (factors[i] >= 0x8001u && factors[i] <= 0x8004u) {
-                return @"unsupported_blend_constant";
-            }
-        }
-    }
-    for (size_t i = 0; i < workload->attribute_count; i++) {
-        if (workload->attributes[i].divisor != 0) {
-            return @"instance_rate_attribute";
-        }
-    }
-    return workload->state.gl_captured ? nil : @"state_not_captured";
-}
-
 /* One checked read loop for a file opened relative to the admitted directory. */
 static NSData *read_relative(int directory, NSString *name) {
     int descriptor = openat(directory, name.UTF8String, O_RDONLY | O_NOFOLLOW);
@@ -435,7 +430,7 @@ static BOOL write_exclusive(int directory, int blobs, NSString *relative,
         NSString *digest = known_digest;
         if (digest == nil) {
             char computed[65];
-            hash_bytes(data.bytes, data.length, computed);
+            eu4_capture_hash(data.bytes, data.length, computed);
             digest = text(computed);
         }
         [artifacts addObject:@{@"path": relative, @"bytes": @(data.length),
@@ -468,7 +463,7 @@ static BOOL write_payloads(int directory, const Eu4GlObservation *observation,
         NSString *relative = [NSString stringWithFormat:@"blobs/%@.bin",
                               resource[@"id"]];
         ok = write_exclusive(directory, blobs, relative, resource[@"data"],
-                             resource[@"sha256"], artifacts);
+                             resource[@"sha256"], nil);
     }
     close(blobs);
     return ok;
@@ -484,7 +479,7 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
     g_recursing = 1;
     @autoreleasepool {
         Eu4GlObservation observation = {0};
-        eu4_gl_observation_scope(&observation, EU4_GL_SCOPE_CAPTURE);
+        observation.scope = EU4_GL_SCOPE_CAPTURE;
         Identity identity = {};
         NSString *failure = nil;
         NSString *failure_status = @"failed";
@@ -504,7 +499,7 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
             failure = @"request_unavailable";
         } else {
             char digest[65];
-            hash_bytes(request.bytes, request.length, digest);
+            eu4_capture_hash(request.bytes, request.length, digest);
             if (strcmp(digest, g_config.request_sha256) != 0) {
                 failure = @"request_identity_mismatch";
             }
@@ -512,12 +507,10 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
         if (failure == nil && !identity_collect(&identity, &failure)) {
             failure_status = @"failed";
         } else if (failure == nil) {
-            if (identity.image_matched) {
-                uint64_t address = (uint64_t)(uintptr_t)caller;
-                if (address >= identity.image_base) {
-                    identity.caller_known = 1;
-                    identity.caller_rva = address - identity.image_base;
-                }
+            if (identity.image_matched &&
+                caller_identity(caller, identity.executable, identity.image_base,
+                                &identity.caller_rva)) {
+                identity.caller_known = 1;
             }
             report[@"process"] = process_record(&identity);
             if (strcmp(identity.executable_sha256,
@@ -552,18 +545,12 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
             }
         }
         if (failure == nil) {
-            NSString *problem = acquisition_problem(&observation);
-            if (problem != nil) {
-                failure = problem;
-                failure_status = @"unsupported";
-            } else {
-                Eu4Status status = eu4_workload_validate(&observation.state[0],
-                                                         reason, sizeof(reason));
-                if (status != EU4_OK) {
-                    failure = text(reason);
-                    failure_status = status == EU4_UNSUPPORTED ? @"unsupported"
-                                                                : @"failed";
-                }
+            Eu4Status status = eu4_workload_validate(&observation.state[0],
+                                                     reason, sizeof(reason));
+            if (status != EU4_OK) {
+                failure = text(reason);
+                failure_status = status == EU4_UNSUPPORTED ? @"unsupported"
+                                                            : @"failed";
             }
         }
         if (failure == nil) {

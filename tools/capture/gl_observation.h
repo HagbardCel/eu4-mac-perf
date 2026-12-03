@@ -88,9 +88,6 @@ typedef struct {
     size_t image_bytes[2];
 } Eu4GlObservation;
 
-/* Select the observation scope before the first observation. */
-void eu4_gl_observation_scope(Eu4GlObservation *observation, Eu4GlScope scope);
-
 /* Observe the complete effective input state before the consumer submits
  * `draw`. Returns EU4_UNSUPPORTED for GL state outside the observation scope,
  * EU4_INVALID_INPUT for a malformed argument, and EU4_EXECUTION_ERROR for a

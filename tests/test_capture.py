@@ -101,10 +101,9 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(set(before["samplers"]), {"MapSampler", "OtherSampler"})
 
         declared = {item["path"] for item in report["artifacts"]}
-        self.assertEqual(
-            {path for path in declared if path.startswith("blobs/")},
-            {"blobs/shader-vertex.bin", "blobs/shader-fragment.bin",
-             "blobs/buffer-0.bin", "blobs/texture-0.bin", "blobs/uniform-0.bin"})
+        self.assertEqual(declared, {"observed-0-restore.bgra",
+                                    "observed-0-post.bgra",
+                                    "observed-context.txt"})
         self.assertEqual((directory / "blobs/buffer-0.bin").read_bytes(),
                          (FIXTURE / "blobs/vertex.bin").read_bytes())
         self.assertEqual((directory / "blobs/texture-0.bin").read_bytes(),
@@ -207,19 +206,26 @@ class CaptureTests(unittest.TestCase):
         def save(root: Path, report: dict) -> None:
             (root / "observation.json").write_text(json.dumps(report))
 
-        def rehash(root: Path, report: dict, relative: str, data: bytes) -> None:
+        def rehash_image(root: Path, report: dict, relative: str,
+                         data: bytes) -> None:
             (root / relative).write_bytes(data)
             for artifact in report["artifacts"]:
                 if artifact["path"] == relative:
                     artifact["bytes"] = len(data)
                     artifact["sha256"] = hashlib.sha256(data).hexdigest()
 
+        def rehash_resource(root: Path, report: dict, identity: str,
+                            data: bytes) -> None:
+            (root / f"blobs/{identity}.bin").write_bytes(data)
+            report["before"]["resources"][identity] = {
+                "bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+
         def drop_resource(root: Path) -> None:
             report = load(root)
             report["before"]["uniforms"].pop("u_Scale")
             report["before"]["resources"].pop("uniform-0")
-            report["artifacts"] = [item for item in report["artifacts"]
-                                   if item["path"] != "blobs/uniform-0.bin"]
             (root / "blobs/uniform-0.bin").unlink()
             save(root, report)
 
@@ -230,12 +236,12 @@ class CaptureTests(unittest.TestCase):
 
         def truncate_image(root: Path) -> None:
             report = load(root)
-            rehash(root, report, "observed-0-restore.bgra", b"x" * 8)
+            rehash_image(root, report, "observed-0-restore.bgra", b"x" * 8)
             save(root, report)
 
         def truncate_uniform(root: Path) -> None:
             report = load(root)
-            rehash(root, report, "blobs/uniform-0.bin", b"\x00\x01")
+            rehash_resource(root, report, "uniform-0", b"\x00\x01")
             save(root, report)
 
         def rebind_request(root: Path) -> None:
@@ -259,6 +265,11 @@ class CaptureTests(unittest.TestCase):
             report["before"]["resources"]["shader-vertex"].pop("sha256")
             save(root, report)
 
+        def missing_sampler_field(root: Path) -> None:
+            report = load(root)
+            report["before"]["texture_bindings"]["0"]["sampler"].pop("wrap_r")
+            save(root, report)
+
         def malformed(root: Path) -> None:
             report = load(root)
             report["before"]["resources"] = []
@@ -268,10 +279,10 @@ class CaptureTests(unittest.TestCase):
             "resource omitted with counts unchanged": (drop_resource,
                                                        "active count" if False else "uniform observation count"),
             "digest changed without size change": (alter_digest,
-                                                   "does not match its digest"),
+                                                   "does not match its declared identity"),
             "image truncated consistently": (truncate_image, "semantic extent"),
             "uniform truncated consistently": (truncate_uniform,
-                                               "semantic extent"),
+                                               "wrong payload extent"),
             "request rebound": (rebind_request,
                                 "not bound to the retained request"),
             "synthetic relabelled original": (relabel,
@@ -279,6 +290,8 @@ class CaptureTests(unittest.TestCase):
             "attachment identity changed": (break_attachment,
                                             "continuity failed on attachment_name"),
             "required digest removed": (remove_digest, "valid identity"),
+            "missing sampler field": (missing_sampler_field,
+                                      "no effective wrap_r"),
             "malformed typed field": (malformed, "resources is missing or malformed"),
         }
         for name, (mutate, fragment) in mutations.items():
@@ -291,16 +304,23 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(capture.verify(directory)["ok"])
 
     def test_malformed_native_request_disables_capture(self):
-        directory, _request = self.prepare()
-        path = directory / "request.json"
-        request = json.loads(path.read_text())
-        request["selection"]["count"] = 3.9
-        path.write_text(json.dumps(request))
         baseline = self.render()
-        injected = self.render(environment=capture.runtime_environment(directory))
-        self.assertFalse((directory / "observation.json").exists())
-        self.assertEqual((injected / "final.bgra").read_bytes(),
-                         (baseline / "final.bgra").read_bytes())
+        for name, mutate in (
+                ("fractional", lambda r: r["selection"].__setitem__("count", 3.9)),
+                ("boolean", lambda r: r["selection"].__setitem__("count", True)),
+                ("overflow", lambda r: r["selection"].__setitem__("first", 2**63)),
+                ("unknown", lambda r: r["selection"].__setitem__("extra", 1))):
+            with self.subTest(case=name):
+                directory, _request = self.prepare()
+                path = directory / "request.json"
+                request = json.loads(path.read_text())
+                mutate(request)
+                path.write_text(json.dumps(request))
+                injected = self.render(
+                    environment=capture.runtime_environment(directory))
+                self.assertFalse((directory / "observation.json").exists())
+                self.assertEqual((injected / "final.bgra").read_bytes(),
+                                 (baseline / "final.bgra").read_bytes())
 
     def test_preparation_controls_without_native_builds(self):
         scratch = support.scratch(self, prefix="capture-prepare-")

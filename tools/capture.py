@@ -14,7 +14,8 @@ from pathlib import Path
 import re
 import sys
 
-from tools.evidence import EvidenceError, admit_output, sha256_file
+from tools.evidence import (EvidenceError, admit_output,
+                            sha256_file, verified_file)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET_PATH = REPO_ROOT / "docs/knowledge/target.json"
@@ -127,8 +128,12 @@ def _mapping(value, name: str, problems: list[str]) -> dict:
     return value
 
 
-def verify(directory: Path | str) -> dict:
-    """Validate one completed raw acquisition against its own request."""
+def verify(directory: Path | str, *, current: bool = False) -> dict:
+    """Validate one completed raw acquisition against its own request.
+
+    `current` additionally re-verifies the installed executable and library
+    files; retained evidence is otherwise bound by the prepared digests only.
+    """
     directory = Path(directory).resolve()
     problems: list[str] = []
     try:
@@ -142,7 +147,7 @@ def verify(directory: Path | str) -> dict:
     pinned = target()
     tier = "synthetic"
     try:
-        _verify_request(request, problems)
+        _verify_request(request, problems, current)
         _verify_observation(directory, request, observation, retained, problems)
         process = _mapping(observation.get("process"), "process", problems)
         if process.get("sha256") == pinned["sha256"]:
@@ -158,7 +163,7 @@ def verify(directory: Path | str) -> dict:
             "problems": problems}
 
 
-def _verify_request(request: dict, problems: list[str]) -> None:
+def _verify_request(request: dict, problems: list[str], current: bool) -> None:
     if request.get("format") != 1 or not _integer(request.get("format")):
         problems.append("the request format is not supported")
     for role in ("executable", "library"):
@@ -168,12 +173,14 @@ def _verify_request(request: dict, problems: list[str]) -> None:
         if not isinstance(path, str) or not path or not _digest(digest):
             problems.append(f"the request {role} identity is malformed")
             continue
-        try:
-            actual = sha256_file(Path(path))
-        except OSError:
-            actual = None
-        if actual != digest:
-            problems.append(f"the requested {role} does not match its retained digest")
+        if current:
+            try:
+                actual = sha256_file(Path(path))
+            except OSError:
+                actual = None
+            if actual != digest:
+                problems.append(
+                    f"the installed {role} does not match its retained digest")
     selection = _mapping(request.get("selection"), "request selection", problems)
     for key, value in selection.items():
         if key not in SELECTORS:
@@ -276,6 +283,11 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append(f"resource {identity} has no byte extent")
         if not _digest(record.get("sha256")):
             problems.append(f"resource {identity} has no valid identity")
+        try:
+            verified_file(directory, f"blobs/{identity}.bin", record.get("bytes"),
+                          record.get("sha256"))
+        except (EvidenceError, OSError, TypeError) as error:
+            problems.append(f"resource {identity} is not retained: {error}")
     counts = _mapping(before.get("counts"), "counts", problems)
     attributes = _mapping(before.get("attributes"), "attributes", problems)
     uniforms = _mapping(before.get("uniforms"), "uniforms", problems)
@@ -286,22 +298,26 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
     if not _integer(counts.get("uniforms")) or \
             counts["uniforms"] != len(uniforms) + len(samplers):
         problems.append("the uniform observation count does not match")
-    for identity in ("shader-vertex", "shader-fragment"):
-        if identity not in resources:
-            problems.append(f"the {identity} resource is missing")
+    referenced = {"shader-vertex", "shader-fragment"}
     for name, attribute in attributes.items():
         attribute = _mapping(attribute, f"attribute {name}", problems)
-        if attribute.get("buffer") not in resources:
+        identity = attribute.get("buffer")
+        if not isinstance(identity, str) or not identity.startswith("buffer-") or \
+                identity not in resources:
             problems.append(f"attribute {name} has no retained buffer")
+        else:
+            referenced.add(identity)
         if not _integer(attribute.get("components")) or \
                 not 1 <= attribute["components"] <= 4:
             problems.append(f"attribute {name} has malformed components")
     for name, uniform in uniforms.items():
         uniform = _mapping(uniform, f"uniform {name}", problems)
         identity = uniform.get("resource")
-        if identity not in resources:
+        if not isinstance(identity, str) or not identity.startswith("uniform-") or \
+                identity not in resources:
             problems.append(f"uniform {name} has no retained payload")
             continue
+        referenced.add(identity)
         if not _integer(uniform.get("components")) or \
                 not 1 <= uniform["components"] <= 4 or \
                 not _integer(uniform.get("elements")) or uniform["elements"] < 1:
@@ -313,15 +329,19 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
     textures = _mapping(before.get("textures"), "textures", problems)
     bindings = _mapping(before.get("texture_bindings"), "texture bindings",
                         problems)
+    sampler_fields = ("min_filter", "mag_filter", "wrap_s", "wrap_t", "wrap_r",
+                      "min_lod", "max_lod", "lod_bias", "compare_mode",
+                      "compare_func", "anisotropy")
     used = set()
-    units = set()
     for unit, binding in bindings.items():
         binding = _mapping(binding, f"texture binding {unit}", problems)
         identity = binding.get("texture")
         sampler = _mapping(binding.get("sampler"), "sampler state", problems)
-        if identity not in textures or identity not in resources:
+        if not isinstance(identity, str) or not identity.startswith("texture-") \
+                or identity not in textures or identity not in resources:
             problems.append(f"texture binding {unit} has no retained texture")
             continue
+        referenced.add(identity)
         texture = _mapping(textures[identity], f"texture {identity}", problems)
         if not _integer(texture.get("width")) or texture["width"] < 1 or \
                 not _integer(texture.get("height")) or texture["height"] < 1:
@@ -333,22 +353,24 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append(f"texture {identity} has an inconsistent row stride")
         if resources[identity]["bytes"] != texture["row_stride"] * texture["height"]:
             problems.append(f"texture {identity} has the wrong payload extent")
-        if not _number(sampler.get("wrap_r")):
-            problems.append(f"texture binding {unit} has no wrap_r state")
+        for field in sampler_fields:
+            if not _number(sampler.get(field)):
+                problems.append(f"sampler {unit} has no effective {field}")
         used.add(identity)
-        units.add(unit)
     if used != set(textures):
         problems.append("a texture resource is not referenced by a binding")
     for name, unit in samplers.items():
         if not _integer(unit) or str(unit) not in bindings:
             problems.append(f"sampler {name} has no texture binding")
-    for name, record in uniforms.items():
-        if isinstance(record, dict) and "unit" in record:
-            problems.append(f"uniform {name} is a duplicated sampler projection")
+    if referenced != set(resources):
+        missing = sorted(set(resources) - referenced)
+        if missing:
+            problems.append("retained resources have no descriptor reference: " +
+                            ", ".join(missing))
 
     artifacts = observation.get("artifacts")
     if not isinstance(artifacts, list):
-        problems.append("no retained artifacts are declared")
+        problems.append("no observation artifacts are declared")
         artifacts = []
     declared = {}
     for artifact in artifacts:
@@ -359,13 +381,10 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             continue
         declared[relative] = artifact
     required = {
-        "observed-0-restore.bgra": (None, width * height * 4 if width and height else None),
-        "observed-0-post.bgra": (None, width * height * 4 if width and height else None),
-        "observed-context.txt": (None, None),
+        "observed-0-restore.bgra": width * height * 4 if width and height else None,
+        "observed-0-post.bgra": width * height * 4 if width and height else None,
+        "observed-context.txt": None,
     }
-    for identity, record in resources.items():
-        required[f"blobs/{identity}.bin"] = (record.get("sha256"),
-                                             record.get("bytes"))
     if set(declared) != set(required):
         missing = sorted(set(required) - set(declared))
         extra = sorted(set(declared) - set(required))
@@ -373,26 +392,17 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append("required artifacts are missing: " + ", ".join(missing))
         if extra:
             problems.append("unexpected artifacts are declared: " + ", ".join(extra))
-    for relative, (digest, extent) in required.items():
+    for relative, extent in required.items():
         artifact = declared.get(relative)
         if artifact is None:
             continue
-        candidate = (directory / relative).resolve()
-        if directory not in candidate.parents:
-            problems.append(f"artifact {relative} escapes the capture directory")
+        try:
+            data = verified_file(directory, relative, artifact.get("bytes"),
+                                 artifact.get("sha256"))
+        except (EvidenceError, OSError, TypeError) as error:
+            problems.append(f"artifact {relative} is not retained: {error}")
             continue
-        if not candidate.is_file():
-            problems.append(f"artifact {relative} is missing")
-            continue
-        if not _digest(artifact.get("sha256")):
-            problems.append(f"artifact {relative} has no valid digest")
-        elif digest is not None and artifact.get("sha256") != digest:
-            problems.append(f"artifact {relative} is not bound to the resource table")
-        if sha256_file(candidate) != artifact.get("sha256"):
-            problems.append(f"artifact {relative} does not match its digest")
-        if artifact.get("bytes") != candidate.stat().st_size:
-            problems.append(f"artifact {relative} has an unexpected size")
-        if _integer(extent) and candidate.stat().st_size != extent:
+        if _integer(extent) and len(data) != extent:
             problems.append(f"artifact {relative} has the wrong semantic extent")
 
 
@@ -412,6 +422,8 @@ def main(argv: list[str] | None = None) -> int:
     prepare_parser.add_argument("--require-target", action="store_true")
     verify_parser = commands.add_parser("verify", help="validate a completed capture")
     verify_parser.add_argument("--out", required=True, type=Path)
+    verify_parser.add_argument("--current", action="store_true",
+                               help="also re-verify the installed executable and library")
     arguments = parser.parse_args(argv)
     try:
         if arguments.command == "prepare":
@@ -423,7 +435,7 @@ def main(argv: list[str] | None = None) -> int:
                 expected_height=arguments.expected_height,
                 require_target=arguments.require_target)
         else:
-            result = verify(arguments.out)
+            result = verify(arguments.out, current=arguments.current)
     except (CaptureError, EvidenceError) as refused:
         print(f"capture refused: {refused}", file=sys.stderr)
         return 2

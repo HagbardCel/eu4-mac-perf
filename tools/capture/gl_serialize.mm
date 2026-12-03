@@ -2,8 +2,7 @@
 
 #import <Foundation/Foundation.h>
 
-#include <CommonCrypto/CommonDigest.h>
-
+#include "capture/gl_digest.h"
 #include "capture/gl_serialize.h"
 
 static NSString *text(const char *value) {
@@ -11,11 +10,9 @@ static NSString *text(const char *value) {
 }
 
 static NSString *digest(Eu4Bytes bytes) {
-    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(bytes.data, (CC_LONG)bytes.size, hash);
-    NSMutableString *value = [NSMutableString stringWithCapacity:64];
-    for (size_t i = 0; i < sizeof(hash); i++) [value appendFormat:@"%02x", hash[i]];
-    return value;
+    char hex[65];
+    eu4_capture_hash(bytes.data, bytes.size, hex);
+    return text(hex);
 }
 
 static NSArray *numbers(const int32_t *values, size_t count) {
