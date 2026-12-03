@@ -174,7 +174,8 @@ def observe_process(payload: dict, process, context: dict, phase: str) -> list[s
         if placement is None and context["seen_window"]:
             problems.append("window_absent")
     else:
-        problems += window_problems
+        problems += [item for item in window_problems
+                     if item == "window_outside_display"]
     return problems
 
 

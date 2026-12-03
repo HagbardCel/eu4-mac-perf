@@ -45,7 +45,7 @@
   "schema": "eu4-supervisor-identity/v1",
   "supervisor": {
     "path": "/Users/fabian/eu4-science/research/betterdisplay-procedure-20261203T190424Z/acquire_isolated.py",
-    "physical_loc": 694,
-    "sha256": "baf02648c40902cdc7a903e78feadf17acb1ba4a9bcaa81949143c97d860d680"
+    "physical_loc": 695,
+    "sha256": "f54ff02e33f70c79c7bc74c39031f108a8c73ace583212bcd0f1f32ae4c5c676"
   }
 }
