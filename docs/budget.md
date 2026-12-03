@@ -1,25 +1,26 @@
 # Source budget
 
 The architectural target is 29,500 maintained physical lines. The consolidated
-baseline ceiling is 14,950, with at most 11,850 implementation and enabling
-lines and 3,100 test lines.
+baseline was 14,860 (11,760 implementation and enabling, 3,100 tests). Ordered
+OpenGL execution adds 1,984 maintained lines: 1,506 implementation and enabling
+and 478 tests, for 16,844 total.
 
-| Responsibility | Merged G.1 | Consolidated | Net |
+| Responsibility | Consolidated | Ordered execution | Net |
 | --- | ---: | ---: | ---: |
 | Engine reconstruction | 150 | 150 | 0 |
-| Common workload contract | 1,851 | 1,839 | −12 |
-| OpenGL backend | 807 | 807 | 0 |
+| Common workload contract | 1,839 | 2,551 | +712 |
+| OpenGL backend | 807 | 1,485 | +678 |
 | Metal backend | 1,258 | 1,258 | 0 |
-| Acquisition and replay, including native adapters | 3,178 | 2,931 | −247 |
-| Independent qualification | 2,283 | 2,126 | −157 |
+| Acquisition and replay, including native adapters | 2,931 | 3,039 | +108 |
+| Independent qualification | 2,126 | 2,134 | +8 |
 | Research | 810 | 810 | 0 |
 | Shader translation | 425 | 425 | 0 |
-| Native agent integration | 775 | 793 | +18 |
-| Shared enabling primitives | 417 | 459 | +42 |
+| Native agent integration | 793 | 793 | 0 |
+| Shared enabling primitives | 459 | 459 | 0 |
 | Build and executable configuration | 162 | 162 | 0 |
-| **Implementation and enabling** | **12,116** | **11,760** | **−356** |
-| Tests | 3,258 | 3,100 | −158 |
-| **Total** | **15,374** | **14,860** | **−514** |
+| **Implementation and enabling** | **11,760** | **13,266** | **+1,506** |
+| Tests | 3,100 | 3,578 | +478 |
+| **Total** | **14,860** | **16,844** | **+1,984** |
 
 Acquisition and replay includes `renderer/adapter*`, `tools/capture*` and
 `tools/replay.py`. Qualification includes `validation/`. Shared primitives
@@ -32,15 +33,36 @@ The recorded G.1 total of 15,373 counts newline terminators. Its OpenGL backend
 header has one final unterminated physical line, so the physical census adds
 one line to both revisions. The net change is the same.
 
-| Work package | Implementation net | Test net | Total net | Ceiling |
-| --- | ---: | ---: | ---: | ---: |
-| Workload and capture | −195 | −65 | −260 | −260 |
-| Qualification | −132 | −40 | −172 | −135 |
-| Shared native primitives | −47 | 0 | −47 | −20 |
-| Remaining test consolidation | 0 | −65 | −65 | −45 |
-| Native agent integration | +18 | +12 | +30 | +37 |
-| Documentation | 0 | 0 | 0 | 0 |
-| **Total** | **−356** | **−158** | **−514** | **−423** |
+## Ordered execution allocation and actual
+
+The proposed allocation was +1,180 implementation/enabling and +320 tests
+(+1,500 preferred), with a proposed ceiling of +2,000 total. Actual growth stays
+under the total ceiling but shifts the distribution:
+
+| Component | Preferred | Maximum | Actual |
+| --- | ---: | ---: | ---: |
+| Canonical workload and ordered validation | +320 | +430 | +712 |
+| OpenGL backend | +440 | +570 | +678 |
+| Shared observation primitives | +220 | +300 | +78 |
+| Replay adapter and native host | +80 | +100 | +30 |
+| Qualification interface | +100 | +130 | +8 |
+| Build and enabling | +20 | +30 | 0 |
+| Tests | +320 | +440 | +478 |
+| **Total** | **+1,500** | **+2,000** | **+1,984** |
+
+The workload contract and the OpenGL backend exceeded their individual
+allocations because the ordered representation, temporal validation and the
+persistent resource tables were larger than estimated. Observation, replay and
+qualification came in under their allocations because indexed observation and
+the ordered execution loop reused the existing shared implementations. Test
+growth is 38 lines over the proposed test allocation while total growth remains
+inside the proposed ceiling; the extra coverage is the ordered temporal refusal
+controls, without which the new validation paths would be untested.
+
+Texture updates and framebuffer transfers were deliberately not implemented:
+no retained workload establishes their execution semantics, and their
+representation would have added code without a demonstrated requirement. They
+remain precise unsupported results.
 
 ## Reproduce the census
 

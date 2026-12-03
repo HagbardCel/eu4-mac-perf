@@ -19,6 +19,46 @@ compiler and SDK identities, executable digests, evidence and import-record
 identities and the native observations that were compared, so the result can be
 reviewed without re-running it.
 
+## Ordered execution — development, not qualified
+
+The OpenGL backend now executes the ordered form of the workload contract in
+addition to the frozen single-draw form. The implementation on branch
+`feat/ordered-gl-execution` prepares persistent buffers, textures, programs and
+targets once, then applies draw, clear and buffer-update operations in workload
+order in one context. Indexed submission, recorded clears with captured state,
+buffer updates that preserve identity, attachment contents that survive
+framebuffer switches, sampler-state restoration and render-target sampling
+through the target's own texture are implemented and development-tested.
+
+This scope is **not independently qualified**. Qualification continues to refer
+to candidate `51fe739b…` and validator `51fe739b…` above; the ordered-execution
+changes require a reviewed validator revision and a new independent run before
+any claim is made about them. Development evidence at the implementation
+commit:
+
+| Control | Result |
+| --- | --- |
+| ARM64 and x86-64 builds | Both compile without warnings. |
+| Maintained Python suite | 46 tests pass without skips; includes indexed exact rendering and observed draw arguments, ordered resource continuity with intermediate observations, texture formats/mip levels, sampler-state transitions, and ordered temporal refusals. |
+| Focused development self-test (`--self-test`, not qualification) | `synthetic-gl`, `offscreen`, `sprite`, `translated-geometry` and `constant-buffer` each report `exact`; the report explicitly carries the development-self-test status. |
+
+Established and refused:
+
+| Behaviour | Status |
+| --- | --- |
+| Indexed draws with nonzero byte offsets | Implemented; the trusted observer records the effective arguments and index-buffer contents. |
+| Nonzero base vertex | Refused: no trusted native observation entry point is established. |
+| Instanced draws and instance-rate attributes | Refused. |
+| Recorded clears with scissor and write masks | Implemented. |
+| Attachment initialization: seed, clear | Implemented; `existing` requires a preceding operation and is refused in the single-draw form. |
+| Buffer updates | Implemented; identity is preserved and later indexed draws are validated against the effective bytes. |
+| Texture updates and framebuffer-to-texture transfers | Represented but refused: no retained workload establishes their execution semantics. |
+| RGBA8/BGRA8 upload and RGBA16F sampled textures | Implemented in OpenGL. |
+| BC3/DXT5 | Upload is implemented but admitted only after a native decode-conformance probe; the Apple Silicon legacy profile fails that probe, so BC3 is refused there (see [compressed textures](knowledge/renderer/compressed_textures.md)). |
+| Mipmapped sampling without the consumed levels | Refused; mipmaps are never generated. |
+| Ordered workloads on Metal | Refused explicitly; Metal retains its qualified single-draw scope. |
+| Authentic ordered workload (`menu-frame`) | Not admitted yet. The retained identities are unchanged; normalisation and reference selection belong to the evidence-ownership work. No final-image or intermediate claim is made. |
+
 ### Native autonomous demonstration
 
 Executed 2026-12-03 on a disposable linked candidate (`g1-demo-candidate`) with

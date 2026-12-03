@@ -59,6 +59,23 @@ such invocations must respect the operator's protected-evidence policy.
 
 No additional sandboxing or authorization machinery is involved.
 
+## Ordered authentic workloads
+
+The retained `original/rendering/menu-frame/` collection remains the principal
+ordered-workload target, with its recorded event-stream and image identities
+unchanged. No normalised ordered input has been admitted into `workloads/` yet;
+the converter, the disposition of every source event and the protected
+intermediate references belong to the evidence-admission work. The execution
+implementation does not read or reinterpret the historical event format, and it
+does not replace candidate-produced intermediate contents with captured
+snapshots. A captured-state replay therefore remains distinguishable from a
+causally reconstructed one, and neither is claimed before an admitted input and
+independent qualification exist.
+
+Framebuffer-to-texture transfers have no admitted execution semantics: no
+retained workload has established whether a source region came from
+`glCopyTexSubImage2D` or a framebuffer blit, and those are not interchangeable.
+
 ## Static-research provenance
 
 The pinned executable's Ghidra project is an external research dependency. Its

@@ -1,9 +1,11 @@
 # Serialized workload format
 
-A workload is the typed rendering input for exactly one draw operation against
-one colour attachment. It exists only to transport state between an acquisition
-step and the typed interface in `renderer/workload.h`; backends never read this
-format.
+A workload is the typed rendering input for one colour attachment. It exists
+only to transport state between an acquisition step and the typed interface in
+`renderer/workload.h`; backends never read this format. The single-draw form
+below names one draw; the ordered form (later in this document) composes the
+same descriptors into persistent resource tables and an ordered operation
+array.
 
 ```
 <input-dir>/
@@ -36,6 +38,7 @@ qualified inputs remain byte-identical.
 | `color_bits` | `[r, g, b, a]` precision. |
 | `srgb` | Declares whether the attachment stores sRGB-encoded colour. It must agree with `internal_format` (`SRGB8_ALPHA8` ⇔ true); framebuffer conversion remains separate render state. |
 | `initialization` | `seed` (default), `clear` or `existing`. |
+| `color_texture` | Ordered form only: the texture resource that provides the colour attachment's storage. |
 
 Configuration (extent, format, precision) is separate from initialization:
 
@@ -50,13 +53,24 @@ Configuration (extent, format, precision) is separate from initialization:
 cases and must be `0..255`. Initialization supplied without a corresponding
 attachment is rejected. Missing observations are never interpreted as zeroes.
 
-`existing` records initialization intent only: the current typed contract has
-no identity for a particular external attachment, so it documents the
-requirement for the subsequent resource-lifecycle implementation rather than
-resolving one. The serialized v1 format likewise maps each original texture
-record to one canonical texture resource; native producers may share a resource
-between bindings, but no serialized aliasing format exists yet. The current backends reconstruct `seed` only and refuse `clear`
-and `existing` rather than inventing or round-tripping attachment contents.
+`clear` is explicit initialization: the backend establishes the declared
+colour value independently of any preceding write mask, scissor or
+colour-space state. A recorded clear is a different operation and reproduces
+the captured clear state; the two are never interchanged.
+
+`existing` records that contents were established by an earlier operation in
+the same ordered workload. The single-draw form has no preceding operation, so
+the OpenGL backend refuses it there; an ordered target whose storage is read
+before any operation writes it is refused rather than sampled as uninitialized
+memory. External attachments supplied by a live context remain a later
+resource-lifecycle step.
+
+`color_texture` makes the target's storage the named texture resource, so a
+render-target texture and a sampled texture are one native object. A
+target-backed texture declares no uploaded levels: its level 0 extent and format
+are the target's, its contents come from initialization and subsequent
+operations, and exactly one target must own it. Sampling it during a draw to
+the same target is a feedback alias and is refused.
 
 ## resources and buffers
 
@@ -176,9 +190,16 @@ Supported structural representations are uncompressed RGBA8, RGBA16F and BC3
 The declared payload layout must agree with the internal format; the internal
 format alone does not establish the upload encoding. The compression flag must
 agree with the format. Level identities are unique within a resource. The
-current backends execute uncompressed RGBA8 sampling only; compressed and
-floating-point resources are represented and validated but refused by both
-backends.
+OpenGL backend executes the RGBA8, BGRA8 upload layouts and RGBA16F sampling;
+Metal continues to execute only its admitted RGBA8 scope. BC3 is uploaded
+natively only when a native decode-conformance probe establishes the format on
+that context; the Apple Silicon legacy profile used here does not, so BC3 is
+refused there rather than decompressed or trusted.
+
+A mipmapped minification filter requires every captured level the effective LOD
+range can consume, with each level's declared extent halving as declared.
+Missing levels are refused; generated mipmaps are never substituted for
+unavailable original bytes.
 
 ```json
 "samplers": [{"name": "MapSampler", "unit": 0}]
@@ -374,9 +395,61 @@ enabled attribute. The index-view bounds and effective-range calculation have
 one authority in `renderer/draw_semantics.h`. Zero-count draws, primitive
 restart and base-instance semantics are not represented.
 
-Indexed and instanced draws, and nonzero divisors, are structurally validated
-but currently refused by both backends, which have not implemented their
-submission paths.
+The OpenGL backend submits indexed and non-indexed draws and refuses instanced
+draws, nonzero divisors and a nonzero base vertex (the trusted observer does not
+establish that native submission entry point). Metal refuses indexed draws and
+keeps its other admission limits.
+
+## ordered workloads
+
+An ordered workload declares shared resource tables and an operation array.
+The same decoders parse each descriptor; the operations only reference them.
+
+```json
+{
+  "format_version": 1,
+  "resources": [{"id": "verts", "blob": "blobs/verts.bin", "bytes": 120, "sha256": "…"}],
+  "textures": [{"id": "surface", "target": 3553, "base_level": 0, "max_level": 0, "levels": []}],
+  "programs": [{"id": "fill", "vertex": {"source": "shader-vertex"},
+                "fragment": {"source": "shader-pixel"}}],
+  "targets": [{"id": "scene", "width": 4, "height": 4, "internal_format": 32856,
+               "samples": 1, "srgb": false, "depth_bits": 0, "stencil_bits": 0,
+               "color_bits": [8, 8, 8, 8], "initialization": "seed",
+               "initial_color": {"blob": "seed", "layout": "BGRA8",
+                                 "origin": "lower_left"},
+               "color_texture": "surface"}],
+  "operations": [{"kind": "draw", "target": "scene", "program": "fill",
+                  "state": {"…": "the same state object as the single form"},
+                  "draw": {"mode": 4, "first": 0, "count": 3, "indexed": false,
+                           "base_vertex": 0, "instance_count": 1},
+                  "attributes": ["…"], "uniforms": [], "samplers": [],
+                  "texture_bindings": []}],
+  "output": "scene"
+}
+```
+
+`operations` selects the ordered form; a document without it keeps the frozen
+single-draw form byte-identically. Every target-backed texture is owned by
+exactly one target and declares no levels. `output` names the attachment the
+adapter reads back.
+
+| `kind` | Fields | Execution |
+| --- | --- | --- |
+| `draw` | `target`, `program`, `state`, `draw`, `attributes`, `uniforms`, `samplers`, `texture_bindings` | Restores the complete captured state, binds the persistent resources and submits exactly one draw. |
+| `clear` | `target`, `mask`, `color`, `depth`, `stencil`, `state` | Binds the target, restores the captured clear state and issues the recorded `glClear` mask. |
+| `buffer_update` | `buffer`, `offset`, `data` | Replaces bytes inside the declared allocation without allocating a new identity. |
+
+`mask` is the GL clear bit set (`16384` colour, `256` depth, `1024` stencil); a
+bit without a corresponding attachment is invalid. Texture updates and
+framebuffer transfers are represented kinds but have no retained execution
+record, so declaring one is an explicit unsupported result.
+
+Temporal validation follows operation order. It tracks effective index bytes
+(so a later indexed draw is checked against the buffer contents effective at
+that operation), whether an addressable target has had its contents established,
+and feedback aliases between a sampled resource and the attachment being
+written. Updates must lie inside the declared allocation; draws after an update
+are revalidated against the effective bytes.
 
 ## Validation and backend admission
 
