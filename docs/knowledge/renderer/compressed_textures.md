@@ -1,19 +1,23 @@
 # BC3/DXT5 decode conformance
 
-Negative finding, candidate execution on Apple M5 Max with the macOS legacy CGL
-profile (`GL_EXT_texture_compression_s3tc` advertised). Scope is that driver
-build; another context must establish its own decode.
+Negative finding from candidate execution in one tested environment: Apple M5
+Max, macOS 26A434, the legacy CGL profile (`GL_EXT_texture_compression_s3tc`
+advertised). It is not a claim about every Apple GPU, driver version or BC3
+texture; each context must establish its own decode.
 
 - The driver accepts `glCompressedTexImage2D` with
   `GL_COMPRESSED_RGBA_S3TC_DXT5_EXT` and returns no GL error.
 - The raw bytes round-trip: `glGetCompressedTexImage` returns exactly the
   uploaded block.
-- The decoded image does not match the S3TC definition. A block whose colour
-  endpoints are red (`0xF800`) and green (`0x07E0`) with all colour indices at
-  the red endpoint decodes to `(0, 28, 255, …)` instead of red, and the alpha
-  indices decode to varying values instead of the declared constant. DXT1 with
-  the same kind of block decodes conformantly, and uncompressed RGBA8 upload is
-  exact.
+- The decoded image does not match the S3TC definition under the recorded
+  conditions (no filtering beyond `GL_NEAREST`, no sRGB conversion, blending,
+  masking or dithering, all state set explicitly). Input block (hex):
+  `00 f8 e0 07 00 00 00 00 ff 00 00 00 00 00 00 00` — colour endpoints red
+  (`0xF800`) and green (`0x07E0`), all colour indices at the red endpoint, alpha
+  `255` with index 0. Expected decode: opaque red in every texel. Observed:
+  `(0, 28, 255, 255)`. DXT1 with the equivalent colour block decodes
+  conformantly, and uncompressed RGBA8 upload/readback is exact, so the
+  discrepancy is confined to this DXT5 path in this environment.
 
 Consequence: native BC3 execution is admitted only after a decode-conformance
 probe. On this environment the probe fails, so a workload that declares BC3 is

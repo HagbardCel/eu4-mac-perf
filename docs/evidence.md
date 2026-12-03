@@ -73,8 +73,11 @@ causally reconstructed one, and neither is claimed before an admitted input and
 independent qualification exist.
 
 Framebuffer-to-texture transfers have no admitted execution semantics: no
-retained workload has established whether a source region came from
-`glCopyTexSubImage2D` or a framebuffer blit, and those are not interchangeable.
+currently admitted canonical workload exercises the relevant transfer
+behaviour. Historical findings about `_GfxResolve` and framebuffer-to-texture
+transfers remain research references, not admitted evidence; they do not
+establish that a source region came from `glCopyTexSubImage2D` rather than a
+framebuffer blit, and those are not interchangeable.
 
 ## Static-research provenance
 

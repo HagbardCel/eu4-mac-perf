@@ -563,9 +563,12 @@ vertex vout vertex_main(vin in [[stage_in]],
                                   "compare_mode": 0, "compare_func": 515,
                                   "anisotropy": 1.0}}
 
-        def fill(colour):
+        def fill(colour, color_mask=None):
+            state = draw_state()
+            if color_mask is not None:
+                state["color_mask"] = color_mask
             return {"kind": "draw", "target": "scene", "program": "fill",
-                    "state": draw_state(),
+                    "state": state,
                     "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
                              "base_vertex": 0, "instance_count": 1},
                     "attributes": [attribute],
@@ -605,6 +608,8 @@ vertex vout vertex_main(vin in [[stage_in]],
             {"kind": "clear", "target": "scene", "mask": 16384,
              "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
              "state": draw_state()},
+            # Restrictive write masks must not leak into the later clear.
+            fill("u-red", color_mask=[0, 0, 0, 0]),
             {"kind": "clear", "target": "scene", "mask": 16384,
              "color": [0, 0, 1, 1], "depth": 1.0, "stencil": 0,
              "state": draw_state(scissor=[0, 0, 1, 2])},
@@ -641,10 +646,14 @@ vertex vout vertex_main(vin in [[stage_in]],
         self.assertEqual((out / "result.bgra").read_bytes(), final)
         rows = [json.loads(line) for line in report["stdout"].splitlines()
                 if line.strip()]
-        self.assertEqual(sorted({row["transition"] for row in rows}), [0, 1, 2, 3, 4])
-        observed = (out / "observed-2-post.bgra").read_bytes()
-        self.assertEqual(observed, intermediate)
-        self.assertEqual((out / "observed-4-post.bgra").read_bytes(), final)
+        self.assertEqual(sorted({row["transition"] for row in rows}),
+                         [0, 1, 2, 3, 4, 5])
+        self.assertEqual((out / "observed-3-post.bgra").read_bytes(), intermediate)
+        self.assertEqual((out / "observed-5-post.bgra").read_bytes(), final)
+        # Repeated execution of the same admitted input is identical.
+        repeated = support.scratch(self)
+        self.assertTrue(replay("gl", directory, repeated)["ok"])
+        self.assertEqual((repeated / "result.bgra").read_bytes(), final)
 
     def test_texture_formats_levels_and_sampler_state(self):
         support.host(self, "gl")

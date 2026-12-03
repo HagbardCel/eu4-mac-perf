@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import unittest
 
+import struct
+
 from tests import support
 from tools.evidence import EvidenceError, sha256_bytes, workload_resource
 from tools.replay import replay
@@ -169,7 +171,7 @@ class WorkloadContractTests(unittest.TestCase):
             "existing attachment without a CPU seed": (
                 lambda d: (d["target"].__setitem__("initialization", "existing"),
                            d["target"].pop("initial_color")),
-                "unsupported", "preceding operation"),
+                "unsupported", "not reconstructed"),
             "existing attachment with clear values": (
                 lambda d: (d["target"].__setitem__("initialization", "existing"),
                            d["target"].pop("initial_color"),
@@ -220,6 +222,8 @@ class OrderedWorkloadContractTests(unittest.TestCase):
             "attributes": document.pop("attributes"),
             "uniforms": [], "samplers": [], "texture_bindings": []}]
         document["output"] = "t"
+        for key in ("uniforms", "samplers"):
+            document.pop(key, None)
         return directory, document
 
     def test_ordered_references_are_validated(self):
@@ -253,40 +257,64 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                 {"indexed": True, "index_type": 5123,
                  "index_buffer": "indices", "index_offset": 0})
 
+        shader = (b"#version 120\nuniform vec4 u_Color;\n"
+                  b"void main() { gl_FragColor = u_Color; }\n")
+
+        def missing_uniform(directory, document):
+            body = struct.pack("<4f", 1.0, 0.0, 0.0, 1.0)
+            (directory / "blobs/u.bin").write_bytes(body)
+            (directory / "blobs/shader-uniform.frag").write_bytes(shader)
+            document["resources"].extend([
+                {"id": "u", "blob": "blobs/u.bin", "bytes": 16,
+                 "sha256": sha256_bytes(body)},
+                {"id": "shader-uniform",
+                 "blob": "blobs/shader-uniform.frag",
+                 "bytes": len(shader),
+                 "sha256": sha256_bytes(shader)}])
+            document["programs"][0]["fragment"] = {"source": "shader-uniform"}
+            document["operations"][0]["uniforms"] = [
+                {"name": "u_Color", "type": "float", "components": 4,
+                 "elements": 1, "buffer": "u"}]
+            document["operations"].append(
+                dict(document["operations"][0], uniforms=[]))
+
         cases = {
             "unknown draw target": (
-                lambda d: d["operations"][0].__setitem__("target", "missing"),
+                lambda directory, d: d["operations"][0].__setitem__(
+                    "target", "missing"),
                 "invalid_input", "undeclared target"),
             "update beyond the allocation": (
-                lambda d: d["operations"].append(
+                lambda directory, d: d["operations"].append(
                     {"kind": "buffer_update", "buffer": "vertex-buffer",
                      "offset": 100, "data": "pre-color"}),
                 "invalid_input", "beyond its buffer extent"),
             "index update invalidates the draw": (
-                lambda d: (indexed(d), d["operations"].insert(
+                lambda directory, d: (indexed(d), d["operations"].insert(
                     0, {"kind": "buffer_update", "buffer": "indices",
                         "offset": 0, "data": "wide"})),
                 "invalid_input", "span runs past"),
-            "sampling uninitialized storage": (
-                lambda d: sampled(d, False), "invalid_input",
-                "before its contents"),
+            "existing attachment execution": (
+                lambda directory, d: sampled(d, False), "unsupported",
+                "not reconstructed"),
             "feedback alias": (
-                lambda d: sampled(d, True), "invalid_input",
+                lambda directory, d: sampled(d, True), "invalid_input",
                 "samples the attachment it writes"),
             "unevidenced texture update": (
-                lambda d: d["operations"].append({
+                lambda directory, d: d["operations"].append({
                     "kind": "texture_update", "texture": "pre-color",
                     "level": 0, "width": 2, "height": 2,
                     "internal_format": 32856, "layout": "RGBA8",
                     "compressed": False, "row_stride": 8,
                     "data": "pre-color"}),
-                "unsupported", "texture updates"),
+                "unsupported", "no admitted execution semantics"),
+            "missing active uniform": (
+                missing_uniform, "unsupported", "not supplied"),
             "unevidenced texture copy": (
-                lambda d: d["operations"].append(
+                lambda directory, d: d["operations"].append(
                     {"kind": "copy", "source": "t", "texture": "pre-color",
                      "level": 0, "source_rect": [0, 0, 1, 1],
                      "offset": [0, 0]}),
-                "unsupported", "transfer semantics"),
+                "unsupported", "no admitted execution semantics"),
         }
         wide = b"\xe8\x03"
         for name, (mutate, status, fragment) in cases.items():
@@ -296,7 +324,45 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                 document["resources"].append(
                     {"id": "wide", "blob": "blobs/wide.bin", "bytes": 2,
                      "sha256": sha256_bytes(wide)})
-                mutate(document)
+                mutate(directory, document)
                 support.write_workload(directory, document)
                 support.assert_refusal(self, "gl", directory, None, status,
                                        fragment)
+
+    def test_effective_index_bytes_follow_operation_order(self):
+        """An invalid initial index buffer is corrected before consumption."""
+        directory, document = self.ordered()
+        bad = struct.pack("<3H", 1000, 1000, 1000)
+        good = struct.pack("<3H", 0, 1, 2)
+        for identity, body in (("bad", bad), ("good", good)):
+            (directory / f"blobs/{identity}.bin").write_bytes(body)
+            document["resources"].append(
+                {"id": identity, "blob": f"blobs/{identity}.bin",
+                 "bytes": len(body), "sha256": sha256_bytes(body)})
+        document["operations"][0]["draw"].update(
+            {"indexed": True, "index_type": 5123, "index_buffer": "bad",
+             "index_offset": 0, "count": 3})
+        document["operations"].insert(
+            0, {"kind": "buffer_update", "buffer": "bad", "offset": 0,
+                "data": "good"})
+        # A non-indexed draw between two indexed ones must not inherit the
+        # element-array binding, and the third draw binds its own resource.
+        nonindexed = dict(document["operations"][1])
+        nonindexed["draw"] = {"mode": 4, "first": 0, "count": 3,
+                              "indexed": False, "base_vertex": 0,
+                              "instance_count": 1}
+        document["operations"].append(nonindexed)
+        document["operations"].append(dict(
+            nonindexed, draw={"mode": 4, "first": 0, "count": 3, "indexed": True,
+                              "index_type": 5123, "index_buffer": "good",
+                              "index_offset": 0, "base_vertex": 0,
+                              "instance_count": 1}))
+        support.write_workload(directory, document)
+        first = support.scratch(self)
+        second = support.scratch(self)
+        for out in (first, second):
+            report = replay("gl", directory, out)
+            self.assertTrue(report["ok"], report)
+        # Loading and validating twice must not depend on mutable input state.
+        self.assertEqual((first / "result.bgra").read_bytes(),
+                         (second / "result.bgra").read_bytes())

@@ -71,7 +71,7 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
             if (status != EU4_OK) break;
         }
     } else if (status == EU4_OK) {
-        status = gl_draw(resources, reason, reason_size);
+        status = gl_execute_operation(resources, 0, reason, reason_size);
     }
     const Eu4Target *output = eu4_workload_output(workload);
     if (status == EU4_OK && output == NULL) {

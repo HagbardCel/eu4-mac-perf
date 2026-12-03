@@ -223,6 +223,13 @@ static Eu4Status check_target(const Eu4Target *target, size_t index, char *reaso
         return unsupported(reason, reason_size,
                            "target %zu uploads a non-lower-left seed image", index);
     }
+    /* Only completely seeded or completely cleared targets are admitted. A
+       partially written attachment is not treated as initialized. */
+    if (target->initialization == EU4_ATTACHMENT_EXISTING) {
+        return unsupported(reason, reason_size,
+                           "target %zu is an existing attachment, which is not "
+                           "reconstructed; seed or clear it explicitly", index);
+    }
     return EU4_OK;
 }
 
@@ -474,12 +481,6 @@ static Eu4Status check_operation(const Eu4Workload *workload,
         }
         return EU4_OK;
     }
-    if (operation->kind == EU4_OP_TEXTURE_UPDATE ||
-        operation->kind == EU4_OP_COPY) {
-        return unsupported(reason, reason_size,
-                           "operation %zu kind %d has no established execution",
-                           ordinal, (int)operation->kind);
-    }
     return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                       "operation %zu has an unknown kind", ordinal);
 }
@@ -510,11 +511,6 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
     } else {
         Eu4Status status = check_target(&workload->target, 0, reason, reason_size);
         if (status != EU4_OK) return status;
-        if (workload->target.initialization == EU4_ATTACHMENT_EXISTING) {
-            return unsupported(reason, reason_size,
-                               "an existing attachment requires a preceding "
-                               "operation in an ordered workload");
-        }
     }
     for (size_t i = 0; i < workload->texture_count; i++) {
         Eu4Status status = check_texture(&workload->textures[i], i, reason,
@@ -1324,23 +1320,6 @@ Eu4Status gl_bind(Eu4GlResources *resources, char *reason, size_t reason_size) {
     return bind_draw(resources, &operation.value.draw, reason, reason_size);
 }
 
-Eu4Status gl_draw(Eu4GlResources *resources, char *reason, size_t reason_size) {
-    if (resources == NULL) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "no prepared workload was supplied");
-    }
-    if (resources->workload->operations != NULL) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "gl_draw applies to the single-draw form");
-    }
-    Eu4Operation scratch;
-    const Eu4Operation operation = operation_view(resources->workload, 0, &scratch);
-    Eu4Status status = bind_draw(resources, &operation.value.draw, reason,
-                                 reason_size);
-    if (status != EU4_OK) return status;
-    return submit_draw(&operation.value.draw.draw, reason, reason_size);
-}
-
 Eu4Status gl_read_target(Eu4GlResources *resources, uint32_t target,
                          uint8_t *pixels, char *reason, size_t reason_size) {
     if (resources == NULL || pixels == NULL) {
@@ -1362,11 +1341,6 @@ Eu4Status gl_read_target(Eu4GlResources *resources, uint32_t target,
         return fail(reason, reason_size, "colour readback produced a GL error");
     }
     return EU4_OK;
-}
-
-Eu4Status gl_read_color(Eu4GlResources *resources, uint8_t *pixels,
-                        char *reason, size_t reason_size) {
-    return gl_read_target(resources, 0, pixels, reason, reason_size);
 }
 
 void gl_release(Eu4GlResources *resources) {

@@ -863,14 +863,13 @@ static Eu4Status load_operation(Eu4Loader *loader, Eu4Workload *workload,
         update->offset = offset;
         return EU4_OK;
     }
-    if ([kind isEqualToString:@"texture_update"]) {
+    if ([kind isEqualToString:@"texture_update"] ||
+        [kind isEqualToString:@"copy"]) {
+        /* No admitted canonical workload exercises these semantics. The
+           operation names are refused explicitly; they are not part of the
+           typed contract. */
         return unsupported(reason, size,
-                           @"whole-subresource texture updates have no retained "
-                           @"execution record");
-    }
-    if ([kind isEqualToString:@"copy"]) {
-        return unsupported(reason, size,
-                           @"texture copies have no established transfer semantics");
+                           @"operation %@ has no admitted execution semantics", kind);
     }
     return fail(reason, size, @"operation %lu has an unknown kind %@",
                 (unsigned long)i, kind);
@@ -1479,36 +1478,6 @@ static Eu4Status validate_draw_descriptor(const Eu4Workload *workload,
     return EU4_OK;
 }
 
-/* The complete cross-reference check for a single declared target. */
-static Eu4Status validate_ordered_target(const Eu4Workload *workload, size_t index,
-                                         char *reason, size_t reason_size) {
-    const Eu4Target *target = &workload->targets[index];
-    Eu4Status status = validate_target_descriptor(target, reason, reason_size);
-    if (status != EU4_OK) return status;
-    if (target->color_texture < 0) return EU4_OK;
-    if ((size_t)target->color_texture >= workload->texture_count) {
-        return fail(reason, reason_size,
-                    @"target %zu references a missing colour texture", index);
-    }
-    const Eu4Texture *texture = &workload->textures[target->color_texture];
-    if (texture->target != GL_TEXTURE_2D) {
-        return fail(reason, reason_size,
-                    @"target %zu colour texture is not a 2D texture", index);
-    }
-    if (texture->level_count != 0 || texture->levels != NULL) {
-        return fail(reason, reason_size,
-                    @"a target-backed colour texture cannot declare uploaded levels");
-    }
-    return EU4_OK;
-}
-
-static int32_t target_owner(const Eu4Workload *workload, uint32_t texture) {
-    for (size_t i = 0; i < workload->target_count; i++) {
-        if (workload->targets[i].color_texture == (int32_t)texture) return (int32_t)i;
-    }
-    return -1;
-}
-
 /* Temporal validity of the ordered form. This tracks referenced resources,
  * effective index bytes and attachment initialization; it is not a GPU model. */
 static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
@@ -1558,16 +1527,22 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
         }
     }
     for (size_t i = 0; i < workload->target_count; i++) {
-        status = validate_ordered_target(workload, i, reason, reason_size);
+        const Eu4Target *target = &workload->targets[i];
+        status = validate_target_descriptor(target, reason, reason_size);
         if (status != EU4_OK) return status;
+        if (target->color_texture < 0) continue;
+        if ((size_t)target->color_texture >= workload->texture_count ||
+            workload->textures[target->color_texture].target != GL_TEXTURE_2D ||
+            workload->textures[target->color_texture].level_count != 0 ||
+            workload->textures[target->color_texture].levels != NULL) {
+            return fail(reason, reason_size,
+                        @"target %zu colour texture is not target-owned 2D storage", i);
+        }
     }
 
-    bool *written = (bool *)calloc(workload->target_count, sizeof(bool));
     uint8_t **effective = (uint8_t **)calloc(workload->buffer_count == 0 ? 1 :
                                              workload->buffer_count, sizeof(uint8_t *));
-    if (written == NULL || effective == NULL) {
-        free(written);
-        free(effective);
+    if (effective == NULL) {
         return fail(reason, reason_size, @"out of memory");
     }
     Eu4Status result = EU4_OK;
@@ -1586,13 +1561,6 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                 break;
             }
             const Eu4Target *target = &workload->targets[draw->target];
-            if (target->initialization == EU4_ATTACHMENT_EXISTING &&
-                !written[draw->target]) {
-                result = fail(reason, reason_size,
-                              @"operation %zu uses an existing attachment before "
-                              @"its contents are established", i);
-                break;
-            }
             if (target->color_texture >= 0) {
                 for (size_t j = 0; j < draw->texture_binding_count; j++) {
                     if (draw->texture_bindings[j].texture_index ==
@@ -1604,21 +1572,6 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                 }
                 if (result != EU4_OK) break;
             }
-            for (size_t j = 0; j < draw->texture_binding_count; j++) {
-                uint32_t stored = draw->texture_bindings[j].texture_index;
-                if (workload->textures[stored].level_count != 0) continue;
-                int32_t owner = target_owner(workload, stored);
-                if (owner >= 0 &&
-                    workload->targets[owner].initialization ==
-                        EU4_ATTACHMENT_EXISTING &&
-                    !written[owner]) {
-                    result = fail(reason, reason_size,
-                                  @"operation %zu samples attachment storage before "
-                                  @"its contents are established", i);
-                    break;
-                }
-            }
-            if (result != EU4_OK) break;
             const uint8_t *index_bytes = NULL;
             size_t index_size = 0;
             if (draw->draw.indexed) {
@@ -1653,7 +1606,6 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             if (result != EU4_OK) break;
             result = validate_state_descriptor(&draw->state, reason, reason_size);
             if (result != EU4_OK) break;
-            written[draw->target] = true;
             continue;
         }
         if (operation->kind == EU4_OP_CLEAR) {
@@ -1706,7 +1658,6 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             }
             result = validate_state_descriptor(&clear->state, reason, reason_size);
             if (result != EU4_OK) break;
-            written[clear->target] = true;
             continue;
         }
         if (operation->kind == EU4_OP_BUFFER_UPDATE) {
@@ -1737,17 +1688,10 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                    update->data.size);
             continue;
         }
-        if (operation->kind == EU4_OP_TEXTURE_UPDATE ||
-            operation->kind == EU4_OP_COPY) {
-            result = unsupported(reason, reason_size,
-                                 @"operation %zu kind has no established execution", i);
-            break;
-        }
         result = fail(reason, reason_size, @"operation %zu has an unknown kind", i);
     }
     for (size_t i = 0; i < workload->buffer_count; i++) free(effective[i]);
     free(effective);
-    free(written);
     return result;
 }
 
@@ -1858,6 +1802,16 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
     loader.buffer_capacity = resources.count;
 
     if (root[@"operations"] != nil) {
+        static NSString *const single_keys[] = {
+            @"target", @"program", @"draw", @"state", @"attributes", @"uniforms",
+            @"samplers", @"texture_bindings"};
+        for (size_t i = 0; i < sizeof(single_keys) / sizeof(single_keys[0]); i++) {
+            if (root[single_keys[i]] != nil) {
+                return fail(reason, reason_size,
+                            @"an ordered workload cannot also carry single-draw "
+                            @"descriptors");
+            }
+        }
         Eu4Status status = load_ordered(&loader, workload, root, reason, reason_size);
         if (status == EU4_OK) {
             status = eu4_workload_validate(workload, reason, reason_size);
@@ -1865,6 +1819,11 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
         return status;
     }
 
+    if (root[@"targets"] != nil || root[@"programs"] != nil ||
+        root[@"output"] != nil) {
+        return fail(reason, reason_size,
+                    @"a single-draw workload cannot also carry ordered descriptors");
+    }
     NSDictionary *target = root[@"target"];
     if (![target isKindOfClass:NSDictionary.class]) {
         return fail(reason, reason_size, @"workload has no target");

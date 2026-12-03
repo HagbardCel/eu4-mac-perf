@@ -58,12 +58,11 @@ colour value independently of any preceding write mask, scissor or
 colour-space state. A recorded clear is a different operation and reproduces
 the captured clear state; the two are never interchanged.
 
-`existing` records that contents were established by an earlier operation in
-the same ordered workload. The single-draw form has no preceding operation, so
-the OpenGL backend refuses it there; an ordered target whose storage is read
-before any operation writes it is refused rather than sampled as uninitialized
-memory. External attachments supplied by a live context remain a later
-resource-lifecycle step.
+`existing` is represented but not executed: tracking which pixels a preceding
+operation actually covered would require subresource-initialization state that
+this phase does not maintain. The OpenGL backend refuses it in both forms; a
+target must be completely seeded or completely cleared. External attachments
+supplied by a live context remain a later resource-lifecycle step.
 
 `color_texture` makes the target's storage the named texture resource, so a
 render-target texture and a sampled texture are one native object. A
@@ -440,16 +439,17 @@ adapter reads back.
 | `buffer_update` | `buffer`, `offset`, `data` | Replaces bytes inside the declared allocation without allocating a new identity. |
 
 `mask` is the GL clear bit set (`16384` colour, `256` depth, `1024` stencil); a
-bit without a corresponding attachment is invalid. Texture updates and
-framebuffer transfers are represented kinds but have no retained execution
-record, so declaring one is an explicit unsupported result.
+bit without a corresponding attachment is invalid. The operation names
+`texture_update` and `copy` are refused by the loader: no currently admitted
+canonical workload exercises their semantics, and they are not part of the typed
+contract.
 
 Temporal validation follows operation order. It tracks effective index bytes
 (so a later indexed draw is checked against the buffer contents effective at
-that operation), whether an addressable target has had its contents established,
-and feedback aliases between a sampled resource and the attachment being
-written. Updates must lie inside the declared allocation; draws after an update
-are revalidated against the effective bytes.
+that operation) and feedback aliases between a sampled resource and the
+attachment being written. Updates must lie inside the declared allocation, and
+the original initial payload is never mutated: a mutable scratch copy exists
+only for buffers that an update actually changes.
 
 ## Validation and backend admission
 

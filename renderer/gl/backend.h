@@ -38,7 +38,8 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
                      char *reason, size_t reason_size);
 
 /* Execute one operation in workload order. The single-draw form is the
- * one-operation special case of the same execution model. */
+ * one-operation special case of the same execution model: callers that used
+ * to submit one draw call this with index 0. */
 Eu4Status gl_execute_operation(Eu4GlResources *resources, size_t index,
                                char *reason, size_t reason_size);
 
@@ -46,19 +47,9 @@ Eu4Status gl_execute_operation(Eu4GlResources *resources, size_t index,
  * submission, without submitting. */
 Eu4Status gl_bind(Eu4GlResources *resources, char *reason, size_t reason_size);
 
-/* Bind the single draw's resources, submit it and check the resulting GL
- * error. Exactly one submission is issued; a caller that needs a draw-omission
- * control intercepts `glDrawArrays`/`glDrawElements` instead of asking this
- * function to skip work. */
-Eu4Status gl_draw(Eu4GlResources *resources, char *reason, size_t reason_size);
-
 /* Read one prepared target's colour attachment as lower-left BGRA8 rows. */
 Eu4Status gl_read_target(Eu4GlResources *resources, uint32_t target,
                          uint8_t *pixels, char *reason, size_t reason_size);
-
-/* Read the single draw's colour attachment. */
-Eu4Status gl_read_color(Eu4GlResources *resources, uint8_t *pixels,
-                        char *reason, size_t reason_size);
 
 /* Release every GL object prepared above. Safe after partially failed
  * preparation. */

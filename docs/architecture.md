@@ -33,8 +33,10 @@ buffer-update operations that reference them by workload-local index. The
 single-draw form is the one-operation case of the same execution model, not a
 separate renderer: both forms are prepared and executed by the same backend
 functions, and the frozen serialized single-draw inputs remain byte-identical.
-An operation kind without an established execution record — a texture update or
-a framebuffer transfer — is a precise `EU4_UNSUPPORTED`, never a silent skip.
+The typed contract contains exactly the executed kinds. Serialized operation
+names without an admitted execution record — a texture update or a framebuffer
+transfer — are refused explicitly by the loader rather than carried as
+placeholder descriptors.
 
 ## Representation, validity and capability
 
@@ -72,10 +74,10 @@ binds it per unit, mirroring the buffer identity rule; a resource bound to
 several units must use compatible sampler state. Metal validates the
 reconstructed Sprite's fixed input interface during admission and builds its
 vertex descriptor once; it does not maintain a generic vertex-format layer for
-a single shader. `EU4_ATTACHMENT_EXISTING` records that a target's
-contents were established by a preceding operation in the same ordered
-workload; an ordered target whose contents are read before any operation writes
-them is refused, and the single-draw form cannot resolve it at all.
+a single shader. Only completely seeded or completely cleared attachments are admitted. A
+partially written attachment is not treated as initialized, and
+`EU4_ATTACHMENT_EXISTING` — which would require tracking which regions a
+preceding operation covered — is refused in both forms rather than guessed.
 
 ## Observation and acquisition boundary
 

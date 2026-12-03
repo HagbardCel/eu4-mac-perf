@@ -39,7 +39,7 @@ commit:
 | Control | Result |
 | --- | --- |
 | ARM64 and x86-64 builds | Both compile without warnings. |
-| Maintained Python suite | 46 tests pass without skips; includes indexed exact rendering and observed draw arguments, ordered resource continuity with intermediate observations, texture formats/mip levels, sampler-state transitions, and ordered temporal refusals. |
+| Maintained Python suite | 47 tests pass without skips; includes indexed exact rendering and observed draw arguments, ordered resource continuity with intermediate observations, texture formats/mip levels, sampler-state transitions, ordered temporal refusals, effective index bytes corrected before consumption, indexed/non-indexed/indexed binding transitions and a restrictive-write-mask-then-clear control. |
 | Focused development self-test (`--self-test`, not qualification) | `synthetic-gl`, `offscreen`, `sprite`, `translated-geometry` and `constant-buffer` each report `exact`; the report explicitly carries the development-self-test status. |
 
 Established and refused:
@@ -50,9 +50,9 @@ Established and refused:
 | Nonzero base vertex | Refused: no trusted native observation entry point is established. |
 | Instanced draws and instance-rate attributes | Refused. |
 | Recorded clears with scissor and write masks | Implemented. |
-| Attachment initialization: seed, clear | Implemented; `existing` requires a preceding operation and is refused in the single-draw form. |
+| Attachment initialization: seed, clear | Implemented. `existing` is refused: partial writes are not treated as initialization. |
 | Buffer updates | Implemented; identity is preserved and later indexed draws are validated against the effective bytes. |
-| Texture updates and framebuffer-to-texture transfers | Represented but refused: no retained workload establishes their execution semantics. |
+| Texture updates and framebuffer-to-texture transfers | Refused by the loader: no currently admitted canonical workload exercises their semantics, and they are not part of the typed contract. |
 | RGBA8/BGRA8 upload and RGBA16F sampled textures | Implemented in OpenGL. |
 | BC3/DXT5 | Upload is implemented but admitted only after a native decode-conformance probe; the Apple Silicon legacy profile fails that probe, so BC3 is refused there (see [compressed textures](knowledge/renderer/compressed_textures.md)). |
 | Mipmapped sampling without the consumed levels | Refused; mipmaps are never generated. |

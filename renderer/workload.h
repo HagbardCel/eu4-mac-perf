@@ -288,11 +288,7 @@ enum {
 typedef enum {
     EU4_OP_DRAW = 0,
     EU4_OP_CLEAR,
-    EU4_OP_BUFFER_UPDATE,
-    /* Represented operation kinds without an established execution record.
-     * A declared one is a precise EU4_UNSUPPORTED, never a silent skip. */
-    EU4_OP_TEXTURE_UPDATE,
-    EU4_OP_COPY
+    EU4_OP_BUFFER_UPDATE
 } Eu4OperationKind;
 
 /* One draw with its complete applicable per-draw state. The program, target

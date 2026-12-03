@@ -143,7 +143,7 @@ static int read_target(Eu4GlResources *resources, const char *path) {
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     uint8_t pixels[64];
     char reason[256] = {0};
-    if (gl_read_color(resources, pixels, reason, sizeof(reason)) != EU4_OK) {
+    if (gl_read_target(resources, 0, pixels, reason, sizeof(reason)) != EU4_OK) {
         fprintf(stderr, "capture control readback failed: %s\n", reason);
         return 0;
     }

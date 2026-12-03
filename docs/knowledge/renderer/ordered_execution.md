@@ -23,9 +23,9 @@ the prerequisite for testing it against retained original workloads later.
   texture after a draw therefore consumes the candidate-produced contents, not a
   re-uploaded seed and not a captured snapshot. Sampling it while writing the
   same target is a feedback alias and is refused.
-- Attachment contents survive framebuffer switches. An `existing` attachment is
-  readable only after an earlier operation established it; otherwise it is
-  refused rather than sampled as uninitialized memory.
+- Attachment contents survive framebuffer switches. Admission requires a
+  completely seeded or completely cleared target: a partially written
+  attachment is not treated as initialized.
 - Sampler state is draw-time state: one texture object can be sampled with
   different state in consecutive draws, and every applicable value, including a
   disabled compare mode and the default anisotropy, is restored explicitly.
