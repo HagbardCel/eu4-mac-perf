@@ -5,7 +5,7 @@ baseline was 14,860 (11,760 implementation and enabling, 3,100 tests). Ordered
 OpenGL execution adds 2,285 maintained lines: 1,560 implementation and enabling
 and 725 tests, for 17,145 total. This exceeds the proposed +2,000 ceiling by
 285 lines; the conditional exception ceiling of +2,300 recommended in review is
-not exceeded. Final approval remains an operator decision.
+not exceeded. The integrated C2 approval below includes this allocation.
 
 | Responsibility | Consolidated | Ordered execution | Net |
 | --- | ---: | ---: | ---: |
@@ -141,3 +141,49 @@ The growth approval rules are in [AGENTS.md](../AGENTS.md). Historical
 phase allocations and operator approvals, including native observation
 (`0b68d6ca`) and G.1 (`5546aa31`), are preserved in the
 [merged G.1 budget record](https://github.com/HagbardCel/eu4-mac-perf/blob/d153b478/docs/budget.md).
+
+## Shader resource bindings (integrated)
+
+The isolated C2 implementation was independently qualified at
+`c8aa27c4f70d4badf7af128560155739af2d676d` on the `3fd10fd0` base: +898 net
+maintained LOC, 15,758 total (12,342 implementation and enabling, 3,416 tests),
+report SHA-256 `4e0600e9898022ad1ee3aa33422fa69d3f4b218e19eee513e4e737a365cfd247`.
+That approval is retained and is not qualification of the integrated revision.
+
+This branch integrates the same implementation onto the ordered-execution head
+`2f2a5b16`. Measured growth against that base:
+
+| Responsibility | 2f2a5b16 | Integrated | Net |
+| --- | ---: | ---: | ---: |
+| Shader translation | 425 | 566 | +141 |
+| Metal backend | 1,258 | 1,613 | +355 |
+| Acquisition and replay | 3,070 | 3,135 | +65 |
+| Independent qualification | 2,141 | 2,168 | +27 |
+| **Implementation and enabling** | **13,320** | **13,908** | **+588** |
+| Tests | 3,825 | 4,135 | +310 |
+| **Total** | **17,145** | **18,043** | **+898** |
+
+The Metal-backend growth is `renderer/metal/backend.h` (+21) and
+`renderer/metal/backend.mm` (+334); acquisition and replay growth is
+`renderer/adapter_metal.mm` (+65). Test growth is `tests/test_rendering.py`
+(+209), `tests/test_shader_translation.py` (+80) and the typed ordered-workload
+control in `tests/direct_workload.mm` (+21). Build configuration is unchanged
+net. The integrated increment is 2 LOC under the +900 ceiling; the integrated
+repository total is 18,043, below the expected 18,045 ceiling.
+
+### Operator approval (integrated)
+
+On 2026-12-03 the operator approved:
+
+- integrated validator revision `c55b20714f4f89599497d10760d215db3d3ae878`
+  and its trusted source closure, six-case scope;
+- the integrated allocation of +898 net maintained LOC against `2f2a5b16`:
+  13,908 implementation and enabling, 4,135 tests, 18,043 total;
+- architectural target 29,500 unchanged.
+
+The approval includes the already merged ordered-execution (B2) allocation of
++2,285 against the consolidated baseline; that growth is part of the `2f2a5b16`
+base and is not counted again in the +898 integrated increment. Independent
+six-case qualification passed with all cases `exact`
+(`$EU4_EVIDENCE_ROOT/qualification/integrated-c55b2071/qualification.json`,
+SHA-256 `e44db3e06222010d4a7fc037eefd218eb876c89d45d46efb5f1fe410d320a25f`).

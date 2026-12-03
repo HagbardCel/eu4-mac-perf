@@ -17,6 +17,7 @@
 #include "adapter.h"
 #include "draw_semantics.h"
 #include "gl/backend.h"
+#include "metal/backend.h"
 #include "workload.h"
 
 static Eu4Bytes borrowed(NSData *data) {
@@ -479,6 +480,26 @@ int main(int argc, char **argv) {
                 }
                 gl_release(cursor);
                 eu4_gl_context_close(cursor_context, cursor_format);
+            }
+        }
+        /* The typed Metal entry point must refuse the same ordered workload
+         * before any GPU resource exists; the replay adapter refuses earlier. */
+        id<MTLDevice> metal_device = MTLCreateSystemDefaultDevice();
+        if (metal_device == nil) {
+            fprintf(stderr, "ordered control has no Metal device\n");
+            failures++;
+        } else {
+            Eu4MetalResources *resources = NULL;
+            Eu4Status status = metal_prepare(metal_device, &ordered, NULL,
+                                             &resources, reason,
+                                             sizeof(reason));
+            metal_release(resources);
+            if (status != EU4_UNSUPPORTED ||
+                strstr(reason, "ordered") == NULL) {
+                fprintf(stderr,
+                        "ordered typed Metal refusal was not established: %d (%s)\n",
+                        (int)status, reason);
+                failures++;
             }
         }
         Trial trial;

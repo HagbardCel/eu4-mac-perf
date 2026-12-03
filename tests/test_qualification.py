@@ -27,7 +27,7 @@ from validation import qualify
 from validation import worker
 
 MANDATORY_IDS = ("constant-buffer", "offscreen", "sprite", "synthetic-gl",
-                 "translated-geometry")
+                 "translated-bindings", "translated-geometry")
 
 
 class QualificationTests(unittest.TestCase):

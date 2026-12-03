@@ -33,6 +33,9 @@ extern "C" {
 #define EU4_METAL_MAX_BUFFER_INDEX 30u
 #define EU4_METAL_MAX_SAMPLER_INDEX 15u
 #define EU4_METAL_NO_BINDING UINT32_MAX
+/* The one deterministic buffer index of a translated program's derived
+ * ordinary-uniform block. */
+#define EU4_METAL_UNIFORM_BINDING 30u
 
 /* One required vertex input at its captured location. `components == 0` means
  * the location is absent. The manually reconstructed Sprite program uses
@@ -42,6 +45,21 @@ typedef struct {
     char name[EU4_NAME_CAP];
     uint8_t components;
 } Eu4MetalAttribute;
+
+/* One shader-visible sampler at its Metal texture and sampler index. An empty
+ * name denotes an unused unit. */
+typedef struct {
+    char name[EU4_NAME_CAP];
+} Eu4MetalSampler;
+
+/* One ordinary translated uniform member in the derived 16-byte-slot layout.
+ * `stages` is the source-reference-derived required stage mask. */
+typedef struct {
+    char name[EU4_NAME_CAP];
+    uint32_t components;
+    uint32_t stages;
+    uint32_t offset;
+} Eu4MetalUniform;
 
 typedef struct {
     /* Metal Shading Language bytes for each stage. */
@@ -53,16 +71,19 @@ typedef struct {
     char vertex_identity[EU4_HASH_CAP];
     char fragment_identity[EU4_HASH_CAP];
     Eu4MetalAttribute attributes[EU4_METAL_MAX_BUFFER_INDEX + 1];
+    /* Sampled textures at their captured units in the Metal sampler domain. */
+    Eu4MetalSampler samplers[EU4_METAL_MAX_SAMPLER_INDEX + 1];
     /* The reconstructed Sprite program's captured constant block. A supplied
      * translated program consumes no constant block; `constants_binding` is
      * EU4_METAL_NO_BINDING for it. */
     uint32_t constants_binding;
     uint32_t constants_consumed;
-    /* At most one sampled texture at a captured unit in the Metal sampler
-     * domain; the captured unit is the Metal texture and sampler index. */
-    bool has_sampler;
-    char sampler_name[EU4_NAME_CAP];
-    uint32_t sampler_unit;
+    /* Borrowed ordinary-uniform members and their single derived buffer index.
+     * A supplied program without ordinary uniforms has no members and
+     * `uniform_binding == EU4_METAL_NO_BINDING`. */
+    const Eu4MetalUniform *uniforms;
+    size_t uniform_count;
+    uint32_t uniform_binding;
 } Eu4MetalProgram;
 
 typedef struct Eu4MetalResources Eu4MetalResources;

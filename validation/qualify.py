@@ -50,6 +50,7 @@ TRUSTED_ABI = (
 CASES = {
     "synthetic-gl": {
         "kind": "gl-draw",
+        "evidence_tier": "synthetic",
         "workload": "synthetic-gl",
         "input_sha256": "ccbf446a41174405ad90053209dea06ce4b5f5186c585336d65ad5a64bbda452",
         "architecture": "arm64",
@@ -65,6 +66,7 @@ CASES = {
     },
     "offscreen": {
         "kind": "gl-draw",
+        "evidence_tier": "original-eu4",
         "workload": "offscreen",
         "input_sha256": "798a38e6de22e30541ea225f0242af72c943209cf1734eed805a7303ac693f08",
         "architecture": "x86_64",
@@ -81,6 +83,7 @@ CASES = {
     },
     "sprite": {
         "kind": "metal-draw",
+        "evidence_tier": "original-eu4",
         "workload": "sprite",
         "input_sha256": "dc39bae2ea9d5304f4ce164a52f2ee0c572d30d8a67e3d9dfdf7404575d235d4",
         "architecture": "arm64",
@@ -98,6 +101,7 @@ CASES = {
     },
     "translated-geometry": {
         "kind": "metal-draw",
+        "evidence_tier": "synthetic",
         "workload": "translated-geometry",
         "translated": True,
         "input_sha256": "04964cdff689cdcb0530c4390b99c8fefd394229ad093488c6a4454eac1c50c0",
@@ -110,8 +114,24 @@ CASES = {
         "pixels": 16,
         "contribution": 8,
     },
+    "translated-bindings": {
+        "kind": "metal-draw",
+        "evidence_tier": "synthetic",
+        "workload": "translated-bindings",
+        "translated": True,
+        "input_sha256": "c44f1cb49a9c07ddcddfdeadcb978cf230b45bd427d44bcc3334513b32e711de",
+        "architecture": "arm64",
+        "reference": {"member": "expected.rgba", "layout": "RGBA8",
+                      "origin": "top_left",
+                      "sha256": "00f7532d2d084494ae2d18c6fe71d2cf98b00281b0cd8f79a0346af60297fce8"},
+        "seed": {"sha256": "f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b",
+                 "layout": "BGRA8", "origin": "lower_left"},
+        "pixels": 16,
+        "contribution": 16,
+    },
     "constant-buffer": {
         "kind": "function",
+        "evidence_tier": "emulated-original",
         "scenarios_sha256": function_compare.PINNED_SCENARIOS_SHA256,
         "reference_sha256": function_compare.PINNED_REFERENCE_SHA256,
         "cases": 414,
@@ -1052,6 +1072,8 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
 
         with tempfile.TemporaryDirectory(prefix="qualification-build-") as temporary:
             sources = Path(temporary) / "candidate"
+            translator = None
+            builds: dict[tuple, tuple] = {}
             try:
                 digests = materialise(candidate, commit, sources)
             except QualificationProblem as problem:
@@ -1063,10 +1085,7 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
             for name in names:
                 case = CASES[name]
                 entry = {"id": name, "kind": case["kind"],
-                         "evidence_tier": "synthetic"
-                         if name in ("synthetic-gl", "translated-geometry")
-                         else "emulated-original"
-                         if name == "constant-buffer" else "original-eu4"}
+                         "evidence_tier": case["evidence_tier"]}
                 if "assumption" in case:
                     entry["assumption"] = case["assumption"]
                 workdir = output / name
@@ -1090,10 +1109,14 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                                                 "clang_sha256", "clangxx_sha256",
                                                 "linker_sha256", "sdk_version",
                                                 "sdk_settings_sha256")}
-                    build_dir = Path(temporary) / f"build-{name}"
-                    build_dir.mkdir()
-                    executable, recipe = COMPILERS[case["kind"]](
-                        sources, build_dir, case.get("architecture", "arm64"), tools)
+                    architecture = case.get("architecture", "arm64")
+                    key = (case["kind"], architecture)
+                    if key not in builds:
+                        build_dir = Path(temporary) / f"build-{key[0]}-{key[1]}"
+                        build_dir.mkdir()
+                        builds[key] = COMPILERS[case["kind"]](
+                            sources, build_dir, architecture, tools)
+                    executable, recipe = builds[key]
                     entry["recipe"] = recipe
                     entry["executable_sha256"] = sha256_file(executable)
                     entry["architecture"] = case.get("architecture", "arm64")
@@ -1103,26 +1126,30 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                                                  if "reference" in case else
                                                  case["reference_sha256"])
                     workdir.mkdir(parents=True, exist_ok=True)
-                    translator = None
                     if case.get("translated"):
-                        package = prepare_translator_sources(sources)
-                        translator_tools = translator_toolchain()
-                        runtime = checked_runtime_inputs(translator_tools)
-                        translator = {"package": package,
-                                      "toolchain": translator_tools,
-                                      "runtime_inputs": runtime}
-                        report["translator"] = {
-                            "source_sha256": sha256_file(
-                                sources / "tools/shader_translate.py"),
-                            "toolchain": {
-                                name: {"path": path,
-                                       "sha256": sha256_file(Path(path))}
-                                for name, path in translator_tools.items()},
-                            "runtime_inputs": [str(path) for path in runtime]}
+                        # The translator package and its runtime closure are
+                        # run-scoped; every case still gets its own artifact
+                        # directory and translation.
+                        if translator is None:
+                            package = prepare_translator_sources(sources)
+                            translator_tools = translator_toolchain()
+                            runtime = checked_runtime_inputs(translator_tools)
+                            translator = {"package": package,
+                                          "toolchain": translator_tools,
+                                          "runtime_inputs": runtime}
+                            report["translator"] = {
+                                "source_sha256": sha256_file(
+                                    sources / "tools/shader_translate.py"),
+                                "toolchain": {
+                                    name: {"path": path,
+                                           "sha256": sha256_file(Path(path))}
+                                    for name, path in translator_tools.items()},
+                                "runtime_inputs": [str(path) for path in runtime]}
+                    runner = {"toolchain": tools, "sanitizer": tools["sanitizer"]}
+                    if case.get("translated"):
+                        runner["translator"] = translator
                     outcome = RUNNERS[case["kind"]](
-                        case, executable, workdir,
-                        {"toolchain": tools, "sanitizer": tools["sanitizer"],
-                         "translator": translator}, prepared)
+                        case, executable, workdir, runner, prepared)
                     entry.update(
                         status="exact" if not outcome["problems"] else "different",
                         statistics=outcome["statistics"],

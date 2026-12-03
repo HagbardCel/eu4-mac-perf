@@ -56,11 +56,11 @@ target_link_libraries(eu4-metal-host PRIVATE "-framework Metal")
 
 # Native control that builds the typed workload without the serialized loader.
 add_executable(eu4-direct-workload tests/direct_workload.mm renderer/workload.mm
-  renderer/adapter_gl.mm renderer/gl/backend.c)
+  renderer/adapter_gl.mm renderer/gl/backend.c renderer/metal/backend.mm)
 target_include_directories(eu4-direct-workload PRIVATE renderer)
 target_compile_options(eu4-direct-workload PRIVATE
   -fobjc-arc -Wno-deprecated-declarations -Wall)
-target_link_libraries(eu4-direct-workload PRIVATE "-framework OpenGL" "-framework Foundation")
+target_link_libraries(eu4-direct-workload PRIVATE "-framework OpenGL" "-framework Metal" "-framework Foundation")
 
 # Trusted host for one reconstructed engine function.
 add_executable(eu4-function-host
