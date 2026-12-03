@@ -110,29 +110,26 @@ maintained construction was moved outside the source census.
 
 ## Authentic acquisition admission and staging
 
-The acquisition-admission and evidence-staging work adds 351 physical lines
+The acquisition-admission and evidence-staging work adds 371 physical lines
 against the rebased redevelopment baseline (`aec62e48`), within its 500-line
-ceiling. Net enabling growth is 198 lines; test growth is 153 lines after
+ceiling. Net enabling growth is 217 lines; test growth is 154 lines after
 consolidating the staging and provenance controls into the existing native
 acquisition test.
 
 | Responsibility | Rebased baseline | Now | Net |
 | --- | ---: | ---: | ---: |
 | Acquisition and replay | 3,135 | 3,313 | +178 |
-| Independent qualification | 2,168 | 2,188 | +20 |
-| Tests | 4,135 | 4,288 | +153 |
-| **Total** | **18,043** | **18,394** | **+351** |
+| Independent qualification | 2,168 | 2,207 | +39 |
+| Tests | 4,135 | 4,289 | +154 |
+| **Total** | **18,043** | **18,414** | **+371** |
 
 Enabling growth covers original-EU4 provenance predicates, the staging
 operation and CLI, and the pinned import-record identity in qualification. The
-29,500-line architectural target leaves 11,106 lines.
+29,500-line architectural target leaves 11,086 lines.
 
-The authentic qualification case is not yet added. It is executable case data
-inside `validation/qualify.py` and will add approximately 15–20 physical lines,
-taking enabling growth above the 200-line threshold. On 2026-12-03 the operator
-approved D2 enabling growth up to +225 physical maintained lines, including
-that case; the expected final enabling total is 213–218. The case will not be
-moved into an uncounted representation.
+The authentic qualification case is registered as executable case data in
+`validation/qualify.py`; the operator approved D2 enabling growth up to +225
+physical maintained lines, and the final enabling growth is +217.
 
 ## Reproduce the census
 

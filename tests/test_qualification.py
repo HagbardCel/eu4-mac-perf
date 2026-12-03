@@ -26,8 +26,9 @@ from tools.replay import replay
 from validation import qualify
 from validation import worker
 
-MANDATORY_IDS = ("constant-buffer", "offscreen", "sprite", "synthetic-gl",
-                 "translated-bindings", "translated-geometry")
+MANDATORY_IDS = ("constant-buffer", "offscreen", "offscreen-isolated-capture",
+                 "sprite", "synthetic-gl", "translated-bindings",
+                 "translated-geometry")
 
 
 class QualificationTests(unittest.TestCase):
