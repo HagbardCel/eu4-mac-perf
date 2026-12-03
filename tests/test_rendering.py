@@ -696,15 +696,10 @@ vertex vout vertex_main(vin in [[stage_in]],
                                          "base_level": 0, "max_level": 0,
                                          "levels": levels}]
                 support.write_workload(directory, document)
-                out = support.scratch(self)
-                report = replay("gl", directory, out)
-                self.assertTrue(report["ok"], report)
+                out, posts = support.replay_observed(self, directory, 1)
                 self.assertEqual((out / "result.bgra").read_bytes(), expected, name)
                 if name == "RGBA16F":
-                    rows = [json.loads(line) for line in report["stdout"].splitlines()
-                            if line.strip()]
-                    post = [row for row in rows if row["phase"] == "post"][0]
-                    rendering = post["rendering"]
+                    rendering = posts[0]["rendering"]
                     level = rendering["textures"][0]["levels"][0]
                     self.assertEqual(level["internal_format"], 0x881A)
                     self.assertEqual(level["layout"], "RGBA16F")
@@ -753,15 +748,14 @@ vertex vout vertex_main(vin in [[stage_in]],
         out, posts = support.replay_observed(self, directory, 2)
         self.assertEqual((out / "result.bgra").read_bytes(),
                          (bgra(red) * 2 + bgra(green) * 2) * 4)
-        rows = posts
         # The sampled resource is one native texture across both draws and its
         # observed levels are the absolute 2 and 3 with the supplied payloads.
-        self.assertEqual(rows[0]["native"]["textures"],
-                         rows[1]["native"]["textures"])
-        observed = rows[0]["rendering"]["textures"][0]["levels"]
+        self.assertEqual(posts[0]["native"]["textures"],
+                         posts[1]["native"]["textures"])
+        observed = posts[0]["rendering"]["textures"][0]["levels"]
         self.assertEqual([level["level"] for level in observed], [2, 3])
         resources = {item["id"]: item
-                     for item in rows[0]["rendering"]["resources"]}
+                     for item in posts[0]["rendering"]["resources"]}
         self.assertEqual(resources[observed[0]["data"]]["bytes"], 256)
         self.assertEqual(resources[observed[0]["data"]]["sha256"],
                          sha256_bytes(red8))

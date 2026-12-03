@@ -2,9 +2,9 @@
 
 The architectural target is 29,500 maintained physical lines. The consolidated
 baseline was 14,860 (11,760 implementation and enabling, 3,100 tests). Ordered
-OpenGL execution adds 2,291 maintained lines: 1,560 implementation and enabling
-and 731 tests, for 17,151 total. This exceeds the proposed +2,000 ceiling by
-291 lines; the conditional exception ceiling of +2,300 recommended in review is
+OpenGL execution adds 2,285 maintained lines: 1,560 implementation and enabling
+and 725 tests, for 17,145 total. This exceeds the proposed +2,000 ceiling by
+285 lines; the conditional exception ceiling of +2,300 recommended in review is
 not exceeded. Final approval remains an operator decision.
 
 | Responsibility | Consolidated | Ordered execution | Net |
@@ -21,8 +21,8 @@ not exceeded. Final approval remains an operator decision.
 | Shared enabling primitives | 459 | 494 | +35 |
 | Build and executable configuration | 162 | 162 | 0 |
 | **Implementation and enabling** | **11,760** | **13,320** | **+1,560** |
-| Tests | 3,100 | 3,831 | +731 |
-| **Total** | **14,860** | **17,151** | **+2,291** |
+| Tests | 3,100 | 3,825 | +725 |
+| **Total** | **14,860** | **17,145** | **+2,285** |
 
 Acquisition and replay includes `renderer/adapter*`, `tools/capture*` and
 `tools/replay.py`. Qualification includes `validation/`. Shared primitives
@@ -50,8 +50,8 @@ exceeds that ceiling and shifts the distribution:
 | Qualification interface | +100 | +130 | +15 |
 | Shared enabling primitives | 0 | 0 | +35 |
 | Build and enabling | +20 | +30 | 0 |
-| Tests | +320 | +440 | +731 |
-| **Total** | **+1,500** | **+2,000** | **+2,291** |
+| Tests | +320 | +440 | +725 |
+| **Total** | **+1,500** | **+2,000** | **+2,285** |
 
 The workload contract and the OpenGL backend exceeded their individual
 allocations because the ordered representation, temporal validation, the
@@ -85,7 +85,7 @@ observation of buffers and texture levels has one implementation each; the
 duplicate ordered test bodies and the weaker opaque BC3 case were removed; and
 the shared extent calculation and shader fixtures are used everywhere.
 
-Test growth is 731 lines against the proposed 440, a 291-line excess. The
+Test growth is 725 lines against the proposed 440, a 285-line excess. The
 controls are distinct requested invariants: indexed execution and observed
 arguments, ordered continuity with intermediate images and native identity,
 texture formats and level semantics, the ordered mip/sampler fixture,
