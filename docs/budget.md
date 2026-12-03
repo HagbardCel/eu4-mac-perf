@@ -172,10 +172,11 @@ maintained LOC; the canonical C.1 budget section above records the approved
 | **Net addition** | **750** | **~1 000** | **1 118** |
 | **Repository after this change** | **~10 248** | **~10 498** | **10 616** |
 
-The implementation is 118 above the practical 1 000 target and 90 above the
-review's 1 028 upper estimate. The C.1 integration revision is already 9 498,
-so this change raises the repository to 10 616. Operator approval is required
-before merge.
+The implementation is 118 above the practical 1 000 target and 18 above the
+review's proposed +1 100 D.1 ceiling. The C.1 integration revision is already
+9 498, so this change raises the repository to 10 616; the proposed resulting
+ceiling was 10 598. An explicit D.1 exception for +1 118 LOC is requested before
+merge.
 
 This pass replaced the duplicated success/negative resolution admission with
 one collection-count-derived path, consolidated Python invocation handling,

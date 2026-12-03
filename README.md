@@ -116,8 +116,10 @@ payload. Resolve the exact RVA and repeat the query. The 256 KiB ceiling applies
 to the raw Java response consumed by Python; stdout and retained pretty-printed
 JSON may differ in size. Project metadata defaults to
 `$EU4_EVIDENCE_ROOT/original/ghidra_project.json`; `--project-metadata` reuses
-another recording. Every result carries the queried program identity, Ghidra
-version, normalized query and metadata-byte digest. `--out <fresh-dir>` admits
+another recording. Admitted static observations carry the verified
+imported-program identity, Ghidra version, normalized query and metadata-byte
+digest. Infrastructure failures retain the available request provenance without
+claiming a verified observation. `--out <fresh-dir>` admits
 a fresh directory through `tools.evidence.admit_output()` and writes one
 `query.json` with exclusive creation; an existing artifact is never overwritten.
 Exploratory queries need no artifact. Provenance and limitations are in

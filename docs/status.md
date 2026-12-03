@@ -7,12 +7,14 @@
 | Candidate commit | `22ece016fcf622562b61debb856dbb1f77e35724` |
 | Validator commit | `22ece016fcf622562b61debb856dbb1f77e35724`, clean, distinct checkout |
 | Report | `$EU4_EVIDENCE_ROOT/qualification/static-research-22ece016/qualification.json` |
+| Report SHA-256 | `9e19b63a23ee69ba0f0f75a5e620dd25178560795de0d7851ef13cfebdcac13a` |
 | Verdict | `pass`, all five mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
 identities and the native observations that were compared, so the result can be
-reviewed without re-running it.
+reviewed without re-running it. The C.1 qualification run below is retained as
+historical evidence and is distinct from this current D.1 qualification.
 
 The qualified source closure is the candidate `ALLOWLIST` **plus** the trusted
 validator implementation: the workload contract, loader, shared input
@@ -26,20 +28,6 @@ identifies these sources; a change to any of them requires requalification
 exactly as a change to candidate rendering code does. Documentation-only commits
 leave the closure byte-identical; any change to it requires a new run and a new
 row here.
-
-The pass recorded above applies to commit `4ac42452`. This revision generalizes
-the Metal backend, adds the derived-program artifact path, and changes the
-trusted workload input boundary (`renderer/workload_io.h`, `renderer/workload.mm`)
-and the Metal program interface in `renderer/metal/backend.h`, so it has not
-been requalified and the recorded pass does not apply to it. An independent
-requalification of the preserved four mandatory cases requires a validator
-revision containing those shared sources; that validator change is owned by the
-trusted-validation workstream. No independent qualification result
-is claimed. A same-revision self-test reconciliation executed all four mandatory
-cases and reported `exact` for each (synthetic 16 / 16 pixels, offscreen
-482 112 / 482 112, Sprite 1 930 176 / 1 930 176 with contribution 157 254,
-function 414 / 414 rows); a self-test never yields an aggregate pass and is not
-independent qualification.
 
 ## C.1 qualification run
 
@@ -76,7 +64,7 @@ is unchanged.
 Two commands, in this order:
 
 1. `python3.14 -m unittest discover -s tests` — the development behavioural
-   regression suite. It does not run the four-case qualification.
+   regression suite. It does not run the five-case qualification.
 2. One full independent qualification from a clean candidate checkout and a
    distinct, clean, explicitly approved validator checkout (see README). This is
    the only authoritative scientific acceptance run.
@@ -91,10 +79,10 @@ Two commands, in this order:
 | Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's structural controls on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
 | Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Preparation uploads one GL buffer per workload buffer resource and one GL texture per canonical texture resource. Draw and readback take the prepared resources as the execution handle. Admission refuses indexed and instanced draws, integer and instance-rate attributes, consumed constant bindings without an implemented submission path, non-float/non-vector uniforms, compressed or floating-point sampled textures, non-seeded attachments and seed images whose origin it cannot represent. |
 | Metal execution | `renderer/metal/backend.mm`, `renderer/metal/backend.h`, `renderer/metal/shaders.metal` | The reconstructed Sprite program and supplied translated programs resolve into one typed program description and one pipeline, resource-preparation and draw path; colour-only, single-sample, non-indexed. The description carries the original shader identities, one record per required attribute (name, captured location and width), an optional Sprite-only constant binding and an optional single sampler from captured units 0–15. Admission checks those against the workload, attributes are grouped by captured buffer identity and effective stride, and each captured buffer is uploaded once. Metal reflection distinguishes implicit vertex-fetch bindings from explicit shader arguments, verifies required constant extents and the fragment texture's dimensionality, element type, array length, depth and access mode, and the compiled vertex function's active attribute types are checked against the admitted interface. The Sprite interface remains float3/float2 at locations 0/1, one `MapSampler` on unit 0 and a 96-byte constant prefix; its recorded cull assumption is scoped to that path only. Seed images accept RGBA8/BGRA8 in either row origin. |
-| Bounded shader translation | `tools/shader_translate.py` | GLSL 1.20 subset (scalar or `vec2`/`vec3`/`vec4` attributes and varyings, one `gl_FragColor`, one `sampler2D` on a captured unit, no preprocessor transformation) validated as original GLSL 1.20 and then compiled through glslang and SPIRV-Cross. Captured attribute locations and widths, one program-wide varying assignment, captured sampler units, a collision-free fragment-output name and the OpenGL-to-Metal clip-depth conversion are preserved. Coordinate/orientation built-ins and derivative operations are refused. Sampled units are limited to the Metal sampler domain 0–15. It writes a separate derived artifact and never amends the workload. Synthetic exact OpenGL–Metal comparison in development only; **not independently qualified**. |
+| Bounded shader translation | `tools/shader_translate.py` | GLSL 1.20 subset (scalar or `vec2`/`vec3`/`vec4` attributes and varyings, one `gl_FragColor`, one `sampler2D` on a captured unit, no preprocessor transformation) validated as original GLSL 1.20 and then compiled through glslang and SPIRV-Cross. Captured attribute locations and widths, one program-wide varying assignment, captured sampler units, a collision-free fragment-output name and the OpenGL-to-Metal clip-depth conversion are preserved. Coordinate/orientation built-ins and derivative operations are refused. Sampled units are limited to the Metal sampler domain 0–15. It writes a separate derived artifact and never amends the workload. Independently qualified for the mandatory synthetic translated-geometry workload against the trusted OpenGL reference. This does not establish authentic EU4 shader equivalence or general GLSL translation correctness. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
-| Independent qualification | `validation/` | The four mandatory cases, confined compilation and execution, retained observations. |
+| Independent qualification | `validation/` | The five mandatory cases, confined compilation and execution, retained observations. |
 | Static Ghidra research | `tools/research.py`, `tools/ghidra/QueryProgram.java` | Read-only on-demand queries against the persistent project for the pinned executable: exact symbol/RVA resolution, function identity and body ranges, decompilation, disassembly, callers, callees, static address inspection, xrefs and P-code. Ghidra records imported-program identity, not every database byte. |
 
 ## Development observations of this revision
@@ -123,9 +111,9 @@ reference is the reconstructed OpenGL execution of the same workload.
 | translated program with the recorded cull assumption | refused; the exception is Sprite-only |
 
 The authenticated Sprite workload remains the only Metal workload with original
-EU4 authority. Its recorded 1 930 176-pixel exactness was established at
-`4ac42452`; the same-revision self-test reconciliation described above also
-reported exact, but that is not independent qualification.
+EU4 authority; its exactness is recorded in the current qualification results
+below. The translated-geometry case is a synthetic differential observation
+against the trusted OpenGL reference, not an EU4 capture.
 
 ## Scientific results of the qualified revision
 
@@ -136,6 +124,7 @@ reported exact, but that is not independent qualification.
 | OpenGL omission control | original-eu4 | seed restored exactly, omission preserves it, omission differs from the observation at exactly the draw's 482 112-pixel contribution, zero submitted draws |
 | GL readback agreement | original-eu4 | the candidate's own readback equals the trusted observer's post-draw attachment bytes for normal and omission execution |
 | authentic Sprite draw (Metal) | original-eu4 | exact, 0 / 1 930 176 pixels differ, alpha included; contribution 157 254 pixels; two independent executions byte-identical |
+| synthetic translated geometry (Metal vs trusted OpenGL) | synthetic fixture | exact, 0 / 16 pixels differ; contribution 8 pixels |
 | `_GfxSetConstantBuffer` | emulated-original | 414 / 414 rows |
 
 Applicable scope:
@@ -173,7 +162,7 @@ ignored.
 ## Static research acceptance
 
 Executed 2026-12-03 at research revision
-`22ece016fcf622562b61debb856dbb1f77e35724` against the persistent `-dsh`
+`653a675883e44c93a7d86c45f4164ff9e1779548` against the persistent `-dsh`
 project replica, with `GHIDRA_INSTALL=/Users/fabian/ghidra_12.2_PUBLIC` and the
 pinned [docs/knowledge/target.json](knowledge/target.json). The project was
 opened with `-noanalysis -readOnly`; EU4 was not launched and the executable was
@@ -200,9 +189,9 @@ not modified.
 | Project integrity | before/after content digests; no added, removed or changed files |
 
 Retained observations:
-`$EU4_EVIDENCE_ROOT/research/22ece016fcf622562b61debb856dbb1f77e35724/` —
+`$EU4_EVIDENCE_ROOT/research/653a675883e44c93a7d86c45f4164ff9e1779548/` —
 19 `query.json` records plus `summary.json`
-(SHA-256 `e73ab1de645f1cd9b5de2b56bb521d0bd5fc21036a6ad913ee79b8f2d52ac6bd`).
+(SHA-256 `6dc49969d274db5ed655851ba01339fb6afa68c7c8d0b835f6fb6f2a373e2034`).
 The summary carries the SHA-256 of every retained query artifact. The metadata
 recording is `$EU4_EVIDENCE_ROOT/original/ghidra_project.json`
 (SHA-256 `266fdf32159273e19fd5c5b1ece7734b0c620fe53d32bcd6b0c4ff62715fb578`).
@@ -221,9 +210,10 @@ inspection cannot recover pointers populated at runtime. The decompiled
 `_GfxSetConstantBuffer` body agrees with the reviewed contract (21 instructions,
 three writes relative to `*RDI`, `R9D == -1` length path).
 
-The C.1 rebase changed the trusted source closure. Independent qualification
-was therefore repeated at `22ece016` and passed all five mandatory cases,
-including translated geometry and the constant-buffer function.
+The independent qualification at `22ece016` covers the trusted source closure.
+The final research cleanup at `653a6758` changes only research and test sources
+outside that closure, so the qualification remains authoritative; only the
+research acceptance was repeated.
 
 ## Backend-specific refusals
 
