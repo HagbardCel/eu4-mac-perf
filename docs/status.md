@@ -1,6 +1,20 @@
 # Status
 
-## Current approved qualification
+## Qualification status
+
+No independent qualification currently covers the integrated redevelopment
+revision. Two receipts are retained, and neither is qualification of the
+combined implementation:
+
+- the isolated shader-resource C2 qualification at
+  `c8aa27c4f70d4badf7af128560155739af2d676d`, based on `3fd10fd0`;
+- the historical consolidated five-case qualification at
+  `51fe739b691049fd8032494dc48ed8f7b2f592e8`.
+
+The integrated revision is pending explicit validator approval and a new
+independent six-case qualification from distinct clean checkouts.
+
+### Isolated C2 qualification (not the combined implementation)
 
 | Record | Value |
 | --- | --- |
@@ -12,20 +26,13 @@
 | Verdict | Independent `pass`, all six mandatory cases `exact` |
 | Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
 | Protected evidence integrity | All 3,835 protected paths accounted for: 3,819 previously recorded paths plus 16 authorized additions. All admitted identities were preserved. |
-| Final source census | 15,758 physical LOC, including 12,342 implementation and enabling LOC and 3,416 test LOC. [Accounting](budget.md) |
+| Final source census | 15,758 physical LOC on the isolated base, including 12,342 implementation and enabling LOC and 3,416 test LOC. [Accounting](budget.md) |
 
-The report retains the per-case build recipes, candidate source digests,
-compiler and SDK identities, executable digests, evidence and import-record
-identities and the native observations that were compared, so the result can be
-reviewed without re-running it. The six mandatory cases are `synthetic-gl`,
-`offscreen`, `sprite`, `translated-geometry`, `translated-bindings` and
-`constant-buffer`; each returned `exact` and the aggregate verdict was `pass`.
-The candidate and validator revisions are identical and both checkouts were
-clean and distinct.
-
-This qualification covers the shader-resource expansion and its changed
-trusted Metal program ABI and adapter closure. It does not establish authentic
-EU4 shader equivalence, which remains outside the translated subset.
+This receipt qualified the shader-resource expansion on top of `3fd10fd0`. It
+does not qualify the integrated revision, which includes the ordered-execution
+work merged after it. The six mandatory cases were `synthetic-gl`, `offscreen`,
+`sprite`, `translated-geometry`, `translated-bindings` and `constant-buffer`;
+each returned `exact` and the aggregate verdict was `pass`.
 
 ### Historical consolidated qualification (five-case scope)
 
@@ -55,17 +62,16 @@ buffer updates that preserve identity, attachment contents that survive
 framebuffer switches, sampler-state restoration and render-target sampling
 through the target's own texture are implemented and development-tested.
 
-This scope is **not independently qualified**. Qualification continues to refer
-to candidate `51fe739b…` and validator `51fe739b…` above; the ordered-execution
-changes require a reviewed validator revision and a new independent run before
-any claim is made about them. Development evidence at the implementation
-commit:
+This scope is **not independently qualified**. The integrated ordered-execution
+and shader-resource revision is awaiting explicit validator approval and a new
+independent six-case run; no current receipt covers it. Development evidence at
+the implementation commit:
 
 | Control | Result |
 | --- | --- |
 | ARM64 and x86-64 builds | Both compile without warnings. |
-| Maintained Python suite | 47 tests pass without skips; includes indexed exact rendering and observed draw arguments, ordered resource continuity with intermediate observations, texture formats/mip levels, sampler-state transitions, ordered temporal refusals, effective index bytes corrected before consumption, indexed/non-indexed/indexed binding transitions a restrictive-write-mask-then-clear control and framebuffer sRGB conversion through both a recorded clear and draws. |
-| Focused development self-test (`--self-test`, not qualification) | `synthetic-gl`, `offscreen`, `sprite`, `translated-geometry` and `constant-buffer` each report `exact`; the report explicitly carries the development-self-test status. |
+| Maintained Python suite | 49 tests pass without skips; includes indexed exact rendering and observed draw arguments, ordered resource continuity with intermediate observations, texture formats/mip levels, sampler-state transitions, ordered temporal refusals, effective index bytes corrected before consumption, indexed/non-indexed/indexed binding transitions a restrictive-write-mask-then-clear control and framebuffer sRGB conversion through both a recorded clear and draws. |
+| Focused development self-test (`--self-test`, not qualification) | All six mandatory cases (`synthetic-gl`, `offscreen`, `sprite`, `translated-geometry`, `translated-bindings`, `constant-buffer`) report `exact`; the report explicitly carries the development-self-test status. |
 
 Established and refused:
 
@@ -81,7 +87,7 @@ Established and refused:
 | RGBA8/BGRA8 upload and RGBA16F sampled textures | Implemented in OpenGL. |
 | BC3/DXT5 | Executed natively after the corrected field-order diagnostic; the recorded blocks decode and render exactly in the tested context (see [compressed textures](knowledge/renderer/compressed_textures.md)). |
 | Mipmapped sampling without the consumed levels | Refused; mipmaps are never generated. |
-| Ordered workloads on Metal | Refused explicitly; Metal retains its qualified single-draw scope. |
+| Ordered workloads on Metal | Refused explicitly at the typed `metal_prepare()` entry and earlier in the replay adapter; Metal retains its qualified single-draw scope. |
 | Authentic ordered workload (`menu-frame`) | Not admitted yet. The retained identities are unchanged; normalisation and reference selection belong to the evidence-ownership work. No final-image or intermediate claim is made. |
 
 ### Native autonomous demonstration

@@ -142,73 +142,35 @@ phase allocations and operator approvals, including native observation
 (`0b68d6ca`) and G.1 (`5546aa31`), are preserved in the
 [merged G.1 budget record](https://github.com/HagbardCel/eu4-mac-perf/blob/d153b478/docs/budget.md).
 
-## Shader resource bindings
+## Shader resource bindings (integrated)
 
-The shader-resource expansion extends the existing translator, derived Metal
-program description and backend instead of adding a subsystem. It introduces no
-maintained source file, CLI, dependency, native host, rendering backend or
-workload format; the only new artifact field is additive within
-`program.json` version 1.
+The isolated C2 implementation was independently qualified at
+`c8aa27c4f70d4badf7af128560155739af2d676d` on the `3fd10fd0` base: +898 net
+maintained LOC, 15,758 total (12,342 implementation and enabling, 3,416 tests),
+report SHA-256 `4e0600e9898022ad1ee3aa33422fa69d3f4b218e19eee513e4e737a365cfd247`.
+That approval is retained and is not qualification of the integrated revision.
 
-| Responsibility | Consolidated | Current | Net |
+This branch integrates the same implementation onto the ordered-execution head
+`2f2a5b16`. Measured growth against that base:
+
+| Responsibility | 2f2a5b16 | Integrated | Net |
 | --- | ---: | ---: | ---: |
 | Shader translation | 425 | 566 | +141 |
-| Metal backend | 1,258 | 1,607 | +349 |
-| Acquisition and replay | 2,931 | 2,996 | +65 |
-| Independent qualification | 2,126 | 2,153 | +27 |
-| **Implementation and enabling** | **11,760** | **12,342** | **+582** |
-| Tests | 3,100 | 3,416 | +316 |
-| **Total** | **14,860** | **15,758** | **+898** |
+| Metal backend | 1,258 | 1,613 | +355 |
+| Acquisition and replay | 3,070 | 3,135 | +65 |
+| Independent qualification | 2,141 | 2,168 | +27 |
+| **Implementation and enabling** | **13,320** | **13,908** | **+588** |
+| Tests | 3,825 | 4,135 | +310 |
+| **Total** | **17,145** | **18,043** | **+898** |
 
 The Metal-backend growth is `renderer/metal/backend.h` (+21) and
-`renderer/metal/backend.mm` (+328), with the Sprite shader unchanged;
-acquisition and replay growth is `renderer/adapter_metal.mm` (+65). Test growth
-is `tests/test_rendering.py` (+236) and `tests/test_shader_translation.py`
-(+80); no test method was removed and the Python method count is 44.
+`renderer/metal/backend.mm` (+334); acquisition and replay growth is
+`renderer/adapter_metal.mm` (+65). Test growth is `tests/test_rendering.py`
+(+209), `tests/test_shader_translation.py` (+80) and the typed ordered-workload
+control in `tests/direct_workload.mm` (+21). Build configuration is unchanged
+net. The integrated increment is 2 LOC under the +900 ceiling; the integrated
+repository total is 18,043, below the expected 18,045 ceiling.
 
-Measured net growth is +898: **248 above the original +650 preference, 198
-above the revised +700 target, 123 above the upper end of the final suggested
-+750–775 range, and 2 below the revised +900 ceiling**. The final
-corrective pass removed the
-dynamic reflection match state and repeated name/padding scans (ordered
-traversal), dropped the redundant prepared uniform binding and unused sampled
-resource index, removed repeated sampled admission checks, simplified canonical
-metadata extraction, and shared the sampled-quad fixture and expected-image
-construction. It also fixed a supported configuration found during review: a
-uniform declared in a stage that never reads it is legitimately absent from
-that stage's compiled interface. The translator now derives each member's stage
-mask from actual source references and emits only the required members; strict
-stage-specific reflection completeness is restored, with positive and
-missing-stage negative controls. The metadata extractor also refuses a missing
-uniform name deliberately. Those corrections and controls account for the
-increase over the previous measured +821. No unique coverage, useful comment or
-executable logic outside the census was removed.
-
-Net growth remains above the standing +500 approval threshold, and the
-consolidated baseline ceilings of 14,950 total LOC and 3,100 test LOC are both
-exceeded. No separately recorded operator approval of the revised allocation
-exists: the work was requested directly, but the budget increase remains an
-explicit operator decision and is reported as outstanding rather than assumed.
-The post-change repository total is 15,758 of the 29,500 maintained physical
-LOC target, leaving 13,742.
-
-## Approved final allocation
-
-Operator approval on 2026-12-03 accepted the shader-resource expansion as
-follows:
-
-| Decision | Approved value |
-| --- | --- |
-| Validator revision | `c8aa27c4f70d4badf7af128560155739af2d676d` |
-| Net maintained LOC against `3fd10fd0` | +898 |
-| Implementation and enabling | 12,342 |
-| Tests | 3,416 |
-| Total maintained source | 15,758 |
-| Architectural target | 29,500 (unchanged) |
-
-The six-case independent qualification reported `pass` with all cases `exact`
-(report `$EU4_EVIDENCE_ROOT/qualification/c2-final-c8aa27c4/qualification.json`,
-SHA-256 `4e0600e9898022ad1ee3aa33422fa69d3f4b218e19eee513e4e737a365cfd247`).
-The receipt commit recorded after qualification changes documentation only; all
-files in the qualified and trusted source closure remain byte-identical to
-`c8aa27c4f70d4badf7af128560155739af2d676d`.
+The integrated revision is pending explicit validator approval and independent
+qualification. No statement in this section is an approval of the integrated
+source closure.

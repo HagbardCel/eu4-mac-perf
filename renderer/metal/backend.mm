@@ -1283,6 +1283,12 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                           "no workload or Metal device was supplied");
     }
     *out = NULL;
+    /* The typed entry point owns this refusal; the replay adapter also
+     * refuses before reaching it. */
+    if (workload->operations != NULL) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "ordered workloads are executed by the OpenGL backend");
+    }
     const Eu4MetalProgram *resolved = NULL;
     bool reconstructed = false;
     Eu4Status status = resolve_program(workload, program, &resolved,
