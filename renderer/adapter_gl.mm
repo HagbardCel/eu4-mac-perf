@@ -80,8 +80,10 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
             [&](uint8_t *pixels) {
                 /* Synchronous glReadPixels establishes completion here; the
                    trusted observer synchronises its own post-draw observation. */
-                return gl_read_target(resources, workload->output_target, pixels,
-                                      reason, reason_size);
+                uint32_t output_index =
+                    workload->operations != NULL ? workload->output_target : 0;
+                return gl_read_target(resources, output_index, pixels, reason,
+                                      reason_size);
             },
             reason, reason_size);
     }

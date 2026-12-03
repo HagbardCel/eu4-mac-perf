@@ -493,6 +493,11 @@ vertex vout vertex_main(vin in [[stage_in]],
         encoded = bytes([188, 188, 188, 255])
         expected = (encoded * 2 + raw * 2) * 2 + encoded * 8
         self.assertEqual((out / "result.bgra").read_bytes(), expected)
+        # A scalar uniform never accepts an invented terminal [0] alias.
+        document["operations"][1]["uniforms"][0]["name"] = "u_Color[0]"
+        support.write_workload(directory, document)
+        support.assert_refusal(self, "gl", directory, None, "unsupported",
+                               "is not supplied by this draw")
 
     def test_ordered_rendering_preserves_resources_and_ordering(self):
         support.host(self, "gl")
@@ -505,17 +510,10 @@ vertex vout vertex_main(vin in [[stage_in]],
                 value["scissor"] = {"enabled": True, "box": scissor}
             return value
 
-        fill_vertex, fill_fragment = FILL_VERTEX, FILL_FRAGMENT
-        sample_vertex, sample_fragment = SAMPLE_VERTEX, SAMPLE_FRAGMENT
-
         seed = bytes([32, 32, 32, 255]) * 16
 
-        def quad_at(origin):
-            x = origin
-            corners = [(x, -1.0), (x + 0.5, -1.0), (x, -0.5), (x + 0.5, -0.5)]
-            ordered = [corners[index] for index in (0, 1, 2, 1, 3, 2)]
-            return b"".join(struct.pack("<5f", px, py, 0.0, 1.0, 0.0)
-                            for px, py in ordered)
+        def quad_at(x):
+            return support.quad_geometry(x, -1.0, x + 0.5, -0.5)
 
         triangle = quad_at(-1.0)
         shifted = quad_at(-0.5)
@@ -529,24 +527,17 @@ vertex vout vertex_main(vin in [[stage_in]],
         self.set_resources(directory, document, {"pre-color": seed})
         support.add_resource(directory, document, "vertices", triangle)
         support.add_resource(directory, document, "quad", quad)
-        support.add_resource(directory, document, "shader-fill-vertex", fill_vertex)
-        support.add_resource(directory, document, "shader-fill-fragment", fill_fragment)
-        support.add_resource(directory, document, "shader-sample-vertex", sample_vertex)
-        support.add_resource(directory, document, "shader-sample-fragment", sample_fragment)
+        for identity, body in (("shader-fill-vertex", FILL_VERTEX),
+                               ("shader-fill-fragment", FILL_FRAGMENT),
+                               ("shader-sample-vertex", SAMPLE_VERTEX),
+                               ("shader-sample-fragment", SAMPLE_FRAGMENT)):
+            support.add_resource(directory, document, identity, body)
         for identity, body in colours.items():
             support.add_resource(directory, document, identity, body)
 
-        attribute = {"location": 0, "name": "in_POSITION", "enabled": True,
-                     "components": 2, "gl_type": 5126, "normalized": False,
-                     "integer": False, "stride": 20, "offset": 0, "divisor": 0,
-                     "buffer": "vertices"}
-        quad_attribute = dict(attribute, stride=8, buffer="quad")
-        sampler = {"min_filter": 9728, "mag_filter": 9728,
-                   "wrap_s": 33071, "wrap_t": 33071,
-                   "gl_sampler": {"wrap_r": 33071, "min_lod": -1000.0,
-                                  "max_lod": 1000.0, "lod_bias": 0.0,
-                                  "compare_mode": 0, "compare_func": 515,
-                                  "anisotropy": 1.0}}
+        attribute = support.attribute(buffer="vertices")
+        quad_attribute = support.attribute(buffer="quad")
+        sampler = support.nearest_sampler()
 
         def fill(colour, color_mask=None):
             state = draw_state()
@@ -576,17 +567,15 @@ vertex vout vertex_main(vin in [[stage_in]],
              "fragment": {"source": "shader-fill-fragment"}},
             {"id": "sample", "vertex": {"source": "shader-sample-vertex"},
              "fragment": {"source": "shader-sample-fragment"}}]
-        document["targets"] = [
-            {"id": "scene", "width": 4, "height": 4, "internal_format": 32856,
-             "samples": 1, "srgb": False, "depth_bits": 0, "stencil_bits": 0,
-             "color_bits": [8, 8, 8, 8], "initialization": "seed",
-             "initial_color": {"blob": "pre-color", "layout": "BGRA8",
-                               "origin": "lower_left"},
-             "color_texture": "surface"},
-            {"id": "output", "width": 4, "height": 4, "internal_format": 32856,
-             "samples": 1, "srgb": False, "depth_bits": 0, "stencil_bits": 0,
-             "color_bits": [8, 8, 8, 8], "initialization": "clear",
-             "clear_color": [0, 0, 0, 1]}]
+        scene = dict(document["target"], id="scene", initialization="seed",
+                     initial_color={"blob": "pre-color", "layout": "BGRA8",
+                                    "origin": "lower_left"},
+                     color_texture="surface")
+        output_target = dict(scene, id="output", initialization="clear",
+                             clear_color=[0, 0, 0, 1])
+        output_target.pop("initial_color", None)
+        output_target.pop("color_texture", None)
+        document["targets"] = [scene, output_target]
         document["textures"] = [{"id": "surface", "target": 3553,
                                  "base_level": 0, "max_level": 0, "levels": []}]
         document["operations"] = [
@@ -625,12 +614,9 @@ vertex vout vertex_main(vin in [[stage_in]],
         intermediate = (red + green + black + black
                         + blue + black + black + black
                         + black * 8)
-        out = support.scratch(self)
-        report = replay("gl", directory, out)
-        self.assertTrue(report["ok"], report)
+        out, posts, _report = support.replay_observed(self, directory)
         self.assertEqual((out / "result.bgra").read_bytes(), final)
-        rows = [json.loads(line) for line in report["stdout"].splitlines()
-                if line.strip()]
+        rows = list(posts.values())
         self.assertEqual(sorted({row["transition"] for row in rows}),
                          [0, 1, 2, 3, 4, 5])
         self.assertEqual((out / "observed-3-post.bgra").read_bytes(), intermediate)
@@ -689,46 +675,32 @@ vertex vout vertex_main(vin in [[stage_in]],
             return bytes(body)
 
         pattern = red + green + blue + yellow
-        blocks = (red * 2 + green * 2) * 2 + (blue * 2 + yellow * 2) * 2
         half_floats = b"".join(struct.pack("<4e", *values) for values in
                                [(1, 0, 0, 1), (0, 1, 0, 1),
                                 (0, 0, 1, 1), (1, 1, 0, 1)])
-        # BC3/DXT5 block: alpha half first, then the colour half. Opaque red.
-        bc3 = bytes.fromhex("ff00000000000000 00f8e00700000000")
-        # Alpha indices alternate between the two endpoints (255, 0, 255, ...).
         bc3_alpha = bytes.fromhex("ff00 088220088220 00f8e00700000000")
-        cases = {
-            "RGBA8 rows": ([{"level": 0, "width": 2, "height": 2,
-                             "internal_format": 0x8058, "layout": "RGBA8",
-                             "compressed": False, "row_stride": 8,
-                             "data": upload_order(pattern, "RGBA8")}],
-                           expected_blocks),
-            "BGRA8 upload order": ([{"level": 0, "width": 2, "height": 2,
-                                     "internal_format": 0x8058,
-                                     "layout": "BGRA8", "compressed": False,
-                                     "row_stride": 8,
-                                     "data": upload_order(pattern, "BGRA8")}],
-                                   expected_blocks),
-            "BC3 alpha indices": ([{"level": 0, "width": 4, "height": 4,
-                                    "internal_format": 0x83F3,
-                                    "layout": "RGBA8", "compressed": True,
-                                    "row_stride": 16, "data": bc3_alpha}],
-                                  b"".join(bytes([0, 0, 255, 255 if i % 2 == 0 else 0])
-                                           for i in range(16))),
-            "RGBA16F": ([{"level": 0, "width": 2, "height": 2,
-                          "internal_format": 0x881A, "layout": "RGBA16F",
-                          "compressed": False, "row_stride": 16,
-                          "data": half_floats}], expected_blocks),
-        }
-        for name, (levels, expected) in cases.items():
+        cases = [
+            ("RGBA8 rows", 0x8058, "RGBA8", 2, 2, 8, False,
+             upload_order(pattern, "RGBA8"), expected_blocks),
+            ("BGRA8 upload order", 0x8058, "BGRA8", 2, 2, 8, False,
+             upload_order(pattern, "BGRA8"), expected_blocks),
+            ("BC3 alpha indices", 0x83F3, "RGBA8", 4, 4, 16, True, bc3_alpha,
+             b"".join(bytes([0, 0, 255, 255 if i % 2 == 0 else 0])
+                      for i in range(16))),
+            ("RGBA16F", 0x881A, "RGBA16F", 2, 2, 16, False, half_floats,
+             expected_blocks),
+        ]
+        for name, fmt, layout, width, height, stride, compressed, payload, \
+                expected in cases:
             with self.subTest(case=name):
                 directory, document, identities = self.sampled_workload(
-                    nearest, [level["data"] for level in levels])
-                for level, identity in zip(levels, identities):
-                    level["data"] = identity
+                    nearest, [payload])
+                levels = [{"level": 0, "width": width, "height": height,
+                           "internal_format": fmt, "layout": layout,
+                           "compressed": compressed, "row_stride": stride,
+                           "data": identities[0]}]
                 document["textures"] = [{"id": "image", "target": 3553,
-                                         "base_level": 0,
-                                         "max_level": levels[-1]["level"],
+                                         "base_level": 0, "max_level": 0,
                                          "levels": levels}]
                 support.write_workload(directory, document)
                 out = support.scratch(self)
@@ -785,14 +757,10 @@ vertex vout vertex_main(vin in [[stage_in]],
             sample_draw(nearest, [0, 0, 2, 4]),
             sample_draw(mipmapped, [2, 0, 2, 4])]
         support.write_workload(directory, document)
-        out = support.scratch(self)
-        report = replay("gl", directory, out)
-        self.assertTrue(report["ok"], report)
+        out, posts, _report = support.replay_observed(self, directory)
         self.assertEqual((out / "result.bgra").read_bytes(),
                          (bgra(red) * 2 + bgra(green) * 2) * 4)
-        rows = {row["transition"]: row for row in
-                (json.loads(line) for line in report["stdout"].splitlines()
-                 if line.strip()) if row["phase"] == "post"}
+        rows = posts
         # The sampled resource is one native texture across both draws and its
         # observed levels are the absolute 2 and 3 with the supplied payloads.
         self.assertEqual(rows[0]["native"]["textures"],
@@ -809,28 +777,10 @@ vertex vout vertex_main(vin in [[stage_in]],
                          sha256_bytes(green4))
 
         def refused(mutate, fragment):
-            case_dir, case_doc, case_ids = self.sampled_workload(
-                mipmapped, [red8, green4])
-            support.as_ordered(case_doc, target="output", program="sample")
-            case_doc["targets"][0].update(width=4, height=4, depth_bits=0,
-                                          stencil_bits=0,
-                                          initialization="clear",
-                                          clear_color=[0, 0, 0, 1])
-            case_doc["targets"][0].pop("initial_color", None)
-            records = json.loads(json.dumps(levels))
-            records[0]["data"] = case_ids[0]
-            records[1]["data"] = case_ids[1]
-            case_doc["textures"] = [{"id": "image", "target": 3553,
-                                     "base_level": 2, "max_level": 3,
-                                     "levels": records}]
-            case_doc["operations"] = [
-                dict(case_doc["operations"][0],
-                     texture_bindings=[{"unit": 0, "texture": "image",
-                                        "sampler": mipmapped}],
-                     samplers=[{"name": "MapSampler", "unit": 0}])]
+            case_doc = json.loads(json.dumps(document))
             mutate(case_doc)
-            support.write_workload(case_dir, case_doc)
-            support.assert_refusal(self, "gl", case_dir, None, "unsupported",
+            support.write_workload(directory, case_doc)
+            support.assert_refusal(self, "gl", directory, None, "unsupported",
                                    fragment)
 
         refused(lambda d: d["textures"][0]["levels"].pop(0), "base level")
@@ -842,10 +792,9 @@ vertex vout vertex_main(vin in [[stage_in]],
         """One 4x4 target, a full-screen quad and a 2D sampled texture."""
         directory, document = support.copy("tiny-gl", support.scratch(self))
         quad = support.quad_geometry()
-        vertex, fragment = SAMPLE_VERTEX, SAMPLE_FRAGMENT
         support.add_resource(directory, document, "quad", quad)
-        support.add_resource(directory, document, "shader-sample-vertex", vertex)
-        support.add_resource(directory, document, "shader-sample-fragment", fragment)
+        support.add_resource(directory, document, "shader-sample-vertex", SAMPLE_VERTEX)
+        support.add_resource(directory, document, "shader-sample-fragment", SAMPLE_FRAGMENT)
         identifiers = []
         for index, body in enumerate(level_payloads or []):
             support.add_resource(directory, document, f"level-{index}", body)

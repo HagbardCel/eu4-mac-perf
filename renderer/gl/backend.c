@@ -64,7 +64,6 @@ typedef struct {
     Eu4GlUniform *uniforms;
     size_t uniform_count;
     size_t representative;   /* first draw referencing this program */
-    bool prepared;
 } Eu4GlProgram;
 
 /* One framebuffer configuration and the storage it owns. A canonical texture
@@ -645,7 +644,7 @@ static Eu4Status prepare_target(const Eu4Target *target, size_t index,
     glBindFramebuffer(GL_FRAMEBUFFER, entry->framebuffer);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
-    if (target->initialization != EU4_ATTACHMENT_EXISTING) {
+    {
         /* Initialization is not a recorded clear: establish known contents
            independently of any inherited mask, scissor, logic or conversion
            state, then issue one combined clear for the attachments present. */
@@ -837,13 +836,16 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
         Eu4Operation operation = eu4_workload_operation(workload, i);
         if (operation.kind != EU4_OP_DRAW) continue;
         const Eu4DrawOperation *draw = &operation.value.draw;
-        if (draw->program >= resources->program_count) continue;
+        if (draw->program >= resources->program_count) {
+            status = unsupported(reason, reason_size,
+                                 "a draw references a program outside the table");
+            break;
+        }
         Eu4GlProgram *entry = &resources->programs[draw->program];
-        if (!entry->prepared) {
+        if (entry->handle == 0) {
             status = prepare_program(workload, draw->program, draw, resources,
                                      reason, reason_size);
             entry->representative = i;
-            entry->prepared = status == EU4_OK;
         } else {
             Eu4Operation first = eu4_workload_operation(
                 workload, entry->representative);
@@ -991,17 +993,13 @@ static bool canonical_uniform_name(const char *name, char base[EU4_NAME_CAP]) {
     return true;
 }
 
-/* Exact native identifier, or the base-name alias of a reflected array. A
- * scalar never accepts an invented "[0]" suffix. */
+/* Exact native identifier, or the base-name alias of a reflected array. */
 static bool native_uniform_matches(const Eu4GlUniform *entry, const char *supplied) {
-    char base[EU4_NAME_CAP];
-    if (!canonical_uniform_name(supplied, base) ||
-        strcmp(base, entry->name) != 0) {
-        return false;
-    }
-    size_t length = strlen(supplied);
-    bool alias = length > 3 && strcmp(supplied + length - 3, "[0]") == 0;
-    return !alias || entry->array;
+    if (strcmp(entry->name, supplied) == 0) return true;
+    if (!entry->array) return false;
+    size_t length = strlen(entry->name);
+    return strncmp(entry->name, supplied, length) == 0 &&
+           strcmp(supplied + length, "[0]") == 0;
 }
 
 /* The represented scalar/vector shape of a native uniform type. */

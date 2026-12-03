@@ -1863,6 +1863,10 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
     if (![target isKindOfClass:NSDictionary.class]) {
         return fail(reason, reason_size, @"workload has no target");
     }
+    if (target[@"color_texture"] != nil) {
+        return fail(reason, reason_size,
+                    @"a single-draw target cannot alias a texture resource");
+    }
     Eu4Status status = load_target(&loader, target, &workload->target, reason,
                                    reason_size);
     if (status != EU4_OK) return status;

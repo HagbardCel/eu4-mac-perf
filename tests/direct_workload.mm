@@ -179,14 +179,20 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
 
     Eu4Buffer buffers[2];
     Eu4Attribute attributes[2];
-    Eu4TextureLevel level = {
+    Eu4TextureLevel levels[2] = {{
         .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
         .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
         .data = borrowed(texture),
+    }};
+    /* An allocated but unused 1x1 level: acquisition retains level zero only. */
+    levels[1] = (Eu4TextureLevel){
+        .level = 1, .width = 1, .height = 1, .internal_format = 0x8058u,
+        .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 4,
+        .data = {(const uint8_t *)texture.bytes, 4},
     };
     Eu4Texture textures[1] = {{.target = 0x0DE1u, .base_level = 0,
-                               .max_level = 0, .levels = &level,
-                               .level_count = 1}};
+                               .max_level = 0, .levels = levels,
+                               .level_count = 2}};
     Eu4SamplerState sampler = {
         .min_filter = 0x2600u, .mag_filter = 0x2600u, .wrap_s = 0x812Fu,
         .wrap_t = 0x812Fu, .wrap_r = 0x812Fu, .min_lod = -1000.0f,
@@ -424,7 +430,6 @@ int main(int argc, char **argv) {
         ordered_operations[1].value.draw = draw;
         Eu4Workload ordered = {
             .buffers = ordered_buffers, .buffer_count = 2,
-            .attributes = draw.attributes, .attribute_count = draw.attribute_count,
             .targets = &workload.target, .target_count = 1,
             .programs = &workload.program, .program_count = 1,
             .operations = ordered_operations, .operation_count = 2,

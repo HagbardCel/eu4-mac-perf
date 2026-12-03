@@ -9,13 +9,11 @@ from __future__ import annotations
 
 import unittest
 
-import json
 import struct
 
 from tests import support
 from tests.support import FILL_FRAGMENT, FILL_VERTEX
 from tools.evidence import EvidenceError, sha256_bytes, workload_resource
-from tools.replay import replay
 
 
 class WorkloadContractTests(unittest.TestCase):
@@ -174,6 +172,9 @@ class WorkloadContractTests(unittest.TestCase):
                 lambda d: (d["target"].__setitem__("initialization", "existing"),
                            d["target"].pop("initial_color")),
                 "unsupported", "not reconstructed"),
+            "single-draw serialized texture alias": (
+                lambda d: d["target"].__setitem__("color_texture", "pre-color"),
+                "invalid_input", "alias a texture"),
             "existing attachment with clear values": (
                 lambda d: (d["target"].__setitem__("initialization", "existing"),
                            d["target"].pop("initial_color"),
@@ -223,21 +224,11 @@ class OrderedWorkloadContractTests(unittest.TestCase):
         sampler = support.nearest_sampler()
         binding = [{"unit": 0, "texture": "surface", "sampler": sampler}]
 
-        def sampled(document, initialized):
+        def feedback_alias(document):
             document["textures"].append(
                 {"id": "surface", "target": 3553, "base_level": 0,
                  "max_level": 0, "levels": []})
             document["targets"][0]["color_texture"] = "surface"
-            if not initialized:
-                document["targets"][0].update(initialization="existing")
-                document["targets"][0].pop("initial_color")
-                document["targets"].append(
-                    {"id": "out", "width": 4, "height": 4,
-                     "internal_format": 32856, "samples": 1, "srgb": False,
-                     "depth_bits": 0, "stencil_bits": 0,
-                     "color_bits": [8, 8, 8, 8], "initialization": "clear",
-                     "clear_color": [0, 0, 0, 1]})
-                document["operations"][0]["target"] = "out"
             document["operations"][0].update(
                 texture_bindings=binding,
                 samplers=[{"name": "MapSampler", "unit": 0}])
@@ -292,7 +283,7 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                     d["targets"][0].pop("initial_color")),
                 "unsupported", "not reconstructed"),
             "feedback alias": (
-                lambda directory, d: sampled(d, True), "invalid_input",
+                lambda directory, d: feedback_alias(d), "invalid_input",
                 "samples the attachment it writes"),
             "unevidenced texture update": (
                 lambda directory, d: d["operations"].append(
@@ -354,11 +345,12 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                     (-0.5, -0.5), (0.0, -1.0), (0.0, -0.5)]
         vertices = b"".join(struct.pack("<2f", *vertex)
                             for vertex in quad_zero + quad_one)
-        prefix = struct.pack("<2H", 999, 999)  # unconsumed invalid prefix
+        prefix = struct.pack("<2H", 6, 9)      # valid indices for the other quad
+
         bad = prefix + struct.pack("<6H", 1000, 1000, 1000, 1000, 1000, 1000)
         corrected = struct.pack("<6H", 0, 1, 2, 3, 4, 5)
         good_a = prefix + corrected
-        indices_b = prefix + struct.pack("<6H", 6, 7, 8, 9, 10, 11)
+        indices_b = struct.pack("<2H", 0, 3) + struct.pack("<6H", 6, 7, 8, 9, 10, 11)
         colours = {"red": struct.pack("<4f", 1, 0, 0, 1),
                    "green": struct.pack("<4f", 0, 1, 0, 1),
                    "blue": struct.pack("<4f", 0, 0, 1, 1)}
@@ -399,21 +391,16 @@ class OrderedWorkloadContractTests(unittest.TestCase):
             draw(None, "green"),
             draw("indices-b", "blue")]
         support.write_workload(directory, document)
-        out = support.scratch(self)
-        report = replay("gl", directory, out)
-        self.assertTrue(report["ok"], report)
+        out, posts, _report = support.replay_observed(self, directory)
         black = bytes([0, 0, 0, 0])
         green = bytes([0, 255, 0, 255])
         blue = bytes([255, 0, 0, 255])
         expected = (green + blue + black + black) + black * 12
         self.assertEqual((out / "result.bgra").read_bytes(), expected)
-        black_pixel = bytes([0, 0, 0, 0])
         first_image = (out / "observed-0-post.bgra").read_bytes()
-        self.assertEqual(first_image, (bytes([0, 0, 255, 255]) + black_pixel
-                                       + black_pixel * 14))
-        rows = {row["transition"]: row for row in
-                (json.loads(line) for line in report["stdout"].splitlines()
-                 if line.strip()) if row["phase"] == "post"}
+        self.assertEqual(first_image, (bytes([0, 0, 255, 255]) + black
+                                       + black * 14))
+        rows = posts
         self.assertEqual(sorted(rows), [0, 1, 2])
         first, middle, last = rows[0], rows[1], rows[2]
         self.assertTrue(first["rendering"]["draw"]["indexed"])

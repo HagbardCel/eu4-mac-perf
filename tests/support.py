@@ -86,6 +86,21 @@ def add_resource(directory: Path, document: dict, identity: str,
     return blob
 
 
+def replay_observed(test, directory):
+    """Replay one workload and return its output, post rows and report."""
+    import json
+
+    from tools.replay import replay
+
+    out = scratch(test)
+    report = replay("gl", directory, out)
+    test.assertTrue(report["ok"], report)
+    posts = {row["transition"]: row for row in
+             (json.loads(line) for line in report["stdout"].splitlines()
+              if line.strip()) if row["phase"] == "post"}
+    return out, posts, report
+
+
 def attribute(name: str = "in_POSITION", location: int = 0,
               buffer: str = "vertex-buffer", components: int = 2,
               stride: int = 8, offset: int = 0) -> dict:
@@ -95,12 +110,12 @@ def attribute(name: str = "in_POSITION", location: int = 0,
             "buffer": buffer}
 
 
-def quad_geometry() -> bytes:
+def quad_geometry(x0: float = -1.0, y0: float = -1.0,
+                  x1: float = 1.0, y1: float = 1.0) -> bytes:
     import struct
 
-    return b"".join(struct.pack("<2f", *vertex) for vertex in [
-        (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0),
-        (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)])
+    return struct.pack("<12f", x0, y0, x1, y0, x0, y1,
+                       x0, y1, x1, y0, x1, y1)
 
 
 def nearest_sampler() -> dict:

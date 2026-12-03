@@ -74,6 +74,9 @@ class CaptureTests(unittest.TestCase):
             "eq_rgb": 0x8006, "eq_alpha": 0x8006})
         self.assertEqual({a["buffer"] for a in workload["attributes"]}, {"buffer-0"})
         texture, = workload["textures"]
+        # The native texture carries an unused allocated level; acquisition
+        # retains the level-zero content only.
+        self.assertEqual([level["level"] for level in texture["levels"]], [0])
         self.assertEqual({b["unit"]: b["texture"] for b in workload["texture_bindings"]},
                          {0: texture["id"], 1: texture["id"]})
         self.assertEqual({s["name"]: s["unit"] for s in workload["samplers"]},
