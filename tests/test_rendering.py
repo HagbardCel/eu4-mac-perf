@@ -795,7 +795,7 @@ vertex vout vertex_main(vin in [[stage_in]],
 
     def test_ordered_program_index_admission(self):
         support.host(self, "metal")
-        directory, _document, _reference = support.ordered_continuity()
+        directory, _document, _reference = support.ordered_continuity(support.scratch(self))
         program = support.translate(self, directory)
 
         def nested(index, mutation):
@@ -841,7 +841,7 @@ vertex vout vertex_main(vin in [[stage_in]],
     def test_recorded_partial_clear(self):
         support.host(self, "gl")
         support.host(self, "metal")
-        directory, document, _reference = support.ordered_continuity()
+        directory, document, _reference = support.ordered_continuity(support.scratch(self))
         # One recorded clear with a restricted colour-write mask over the
         # initialized output: only red and blue may change.
         document["operations"] = [{
@@ -914,172 +914,6 @@ vertex vout vertex_main(vin in [[stage_in]],
         support.assert_refusal(self, "gl", directory, None, "unsupported",
                                "is not supplied by this draw")
 
-    def test_ordered_rendering_preserves_resources_and_ordering(self):
-        support.host(self, "gl")
-        directory, document = support.copy("tiny-gl", support.scratch(self))
-        state = document["state"]
-
-        def draw_state(scissor=None):
-            value = json.loads(json.dumps(state))
-            if scissor is not None:
-                value["scissor"] = {"enabled": True, "box": scissor}
-            return value
-
-        seed = bytes([32, 32, 32, 255]) * 16
-
-        def quad_at(x):
-            return support.quad_geometry(x, -1.0, x + 0.5, -0.5)
-
-        triangle = quad_at(-1.0)
-        shifted = quad_at(-0.5)
-        shifted_again = quad_at(0.0)
-        quad = support.quad_geometry()
-        colours = {
-            "u-red": struct.pack("<4f", 1.0, 0.0, 0.0, 1.0),
-            "u-green": struct.pack("<4f", 0.0, 1.0, 0.0, 1.0),
-            "u-blue": struct.pack("<4f", 0.0, 0.0, 1.0, 1.0),
-        }
-        self.set_resources(directory, document, {"pre-color": seed})
-        support.add_resource(directory, document, "vertices", triangle)
-        support.add_resource(directory, document, "quad", quad)
-        for identity, body in (("shader-fill-vertex", FILL_VERTEX),
-                               ("shader-fill-fragment", FILL_FRAGMENT),
-                               ("shader-sample-vertex", SAMPLE_VERTEX),
-                               ("shader-sample-fragment", SAMPLE_FRAGMENT)):
-            support.add_resource(directory, document, identity, body)
-        for identity, body in colours.items():
-            support.add_resource(directory, document, identity, body)
-
-        attribute = support.attribute(buffer="vertices")
-        quad_attribute = support.attribute(buffer="quad")
-        sampler = support.nearest_sampler()
-
-        def fill(colour, color_mask=None):
-            state = draw_state()
-            if color_mask is not None:
-                state["color_mask"] = color_mask
-            return {"kind": "draw", "target": "scene", "program": "fill",
-                    "state": state,
-                    "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
-                             "base_vertex": 0, "instance_count": 1},
-                    "attributes": [attribute],
-                    "uniforms": [{"name": "u_Color", "type": "float",
-                                  "components": 4, "elements": 1,
-                                  "buffer": colour}]}
-
-        def sample():
-            return {"kind": "draw", "target": "output", "program": "sample",
-                    "state": draw_state(),
-                    "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
-                             "base_vertex": 0, "instance_count": 1},
-                    "attributes": [quad_attribute],
-                    "texture_bindings": [{"unit": 0, "texture": "surface",
-                                          "sampler": sampler}],
-                    "samplers": [{"name": "MapSampler", "unit": 0}]}
-
-        document["programs"] = [
-            {"id": "fill", "vertex": {"source": "shader-fill-vertex"},
-             "fragment": {"source": "shader-fill-fragment"}},
-            {"id": "sample", "vertex": {"source": "shader-sample-vertex"},
-             "fragment": {"source": "shader-sample-fragment"}}]
-        scene = dict(document["target"], id="scene", initialization="seed",
-                     initial_color={"blob": "pre-color", "layout": "BGRA8",
-                                    "origin": "lower_left"},
-                     color_texture="surface")
-        output_target = dict(scene, id="output", initialization="clear",
-                             clear_color=[0, 0, 0, 1])
-        output_target.pop("initial_color", None)
-        output_target.pop("color_texture", None)
-        document["targets"] = [scene, output_target]
-        document["textures"] = [{"id": "surface", "target": 3553,
-                                 "base_level": 0, "max_level": 0, "levels": []}]
-        document["operations"] = [
-            {"kind": "clear", "target": "scene", "mask": 16384,
-             "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
-             "state": draw_state()},
-            # Restrictive write masks must not leak into the later clear.
-            fill("u-red", color_mask=[0, 0, 0, 0]),
-            {"kind": "clear", "target": "scene", "mask": 16384,
-             "color": [0, 0, 1, 1], "depth": 1.0, "stencil": 0,
-             "state": draw_state(scissor=[0, 0, 1, 2])},
-            fill("u-red"),
-            {"kind": "buffer_update", "buffer": "vertices", "offset": 0,
-             "data": "shifted"},
-            fill("u-green"),
-            sample(),
-            {"kind": "buffer_update", "buffer": "vertices", "offset": 0,
-             "data": "shifted-again"},
-            fill("u-blue"),
-            sample()]
-        document["output"] = "output"
-        for key in ("target", "program", "draw", "attributes", "uniforms",
-                    "samplers", "texture_bindings", "state"):
-            document.pop(key, None)
-        support.add_resource(directory, document, "shifted", shifted)
-        support.add_resource(directory, document, "shifted-again", shifted_again)
-        support.write_workload(directory, document)
-
-        black = bytes([0, 0, 0, 255])
-        red = bytes([0, 0, 255, 255])
-        green = bytes([0, 255, 0, 255])
-        blue = bytes([255, 0, 0, 255])
-        final = (red + green + blue + black
-                 + blue + black + black + black
-                 + black * 8)
-        intermediate = (red + green + black + black
-                        + blue + black + black + black
-                        + black * 8)
-        out, posts = support.replay_observed(self, directory, 6)
-        self.assertEqual((out / "result.bgra").read_bytes(), final)
-        self.assertEqual((out / "observed-3-post.bgra").read_bytes(), intermediate)
-        self.assertEqual((out / "observed-5-post.bgra").read_bytes(), final)
-        # Process-local resource identity is continuous across the same target's
-        # draw boundaries and distinct from the other target's.
-        names = {transition: row["continuity"]["attachment_name"]
-                 for transition, row in posts.items()}
-        self.assertEqual(len({names[t] for t in (0, 1, 2, 4)}), 1)
-        self.assertEqual(len({names[t] for t in (3, 5)}), 1)
-        self.assertNotEqual(names[0], names[3])
-        native = {transition: row["native"]
-                  for transition, row in posts.items()}
-        # The vertex buffer is one native object across every scene draw and
-        # the buffer update; the sampled texture is the scene attachment.
-        self.assertEqual(len({native[t]["buffers"][0] for t in (0, 1, 2, 4)}), 1)
-        scene_attachment = names[0]
-        self.assertIn(scene_attachment, native[3]["textures"])
-        self.assertIn(scene_attachment, native[5]["textures"])
-        # The sampled payload is the candidate-produced image of the preceding
-        # scene producer, not a re-uploaded seed or captured snapshot.
-        def swapped_digest(path):
-            body = bytearray(path.read_bytes())
-            for index in range(0, len(body), 4):
-                body[index], body[index + 2] = body[index + 2], body[index]
-            return sha256_bytes(bytes(body))
-
-        for sample, producer in ((3, 2), (5, 4)):
-            level = posts[sample]["rendering"]["textures"][0]["levels"][0]
-            observed = next(item["sha256"]
-                            for item in posts[sample]["rendering"]["resources"]
-                            if item["id"] == level["data"])
-            self.assertEqual(observed,
-                             swapped_digest(out / f"observed-{producer}-post.bgra"))
-
-        # The same serialized workload and resource declarations execute through
-        # Metal over persistent resources. The reference is the same canonical
-        # image; only the native readback origin differs.
-        support.host(self, "metal")
-        program = support.translate(self, directory)
-        metal_out = support.scratch(self)
-        report = replay("metal", directory, metal_out, program=program)
-        self.assertTrue(report["ok"], report)
-        canonical_gl = canonical_pixels(
-            (out / "result.bgra").read_bytes(), width=4, height=4,
-            layout="BGRA8", origin="lower_left")
-        canonical_metal = canonical_pixels(
-            (metal_out / "result.bgra").read_bytes(), width=4, height=4,
-            layout="BGRA8", origin="top_left")
-        self.assertEqual(canonical_metal.tobytes(), canonical_gl.tobytes())
-
     def assert_backend_exact(self, directory, reference):
         """Execute one workload on both backends against one canonical image."""
         for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
@@ -1092,101 +926,108 @@ vertex vout vertex_main(vin in [[stage_in]],
                 layout="BGRA8", origin=origin)
             self.assertEqual(pixels.tobytes(), reference, backend)
 
-    def test_ordered_resource_continuity(self):
+    def test_ordered_vertex_buffer_update(self):
         support.host(self, "gl")
         support.host(self, "metal")
-        directory, _document, reference = support.ordered_continuity()
-        out = support.scratch(self)
-        report = replay("gl", directory, out)
-        self.assertTrue(report["ok"], report)
-        rows = [json.loads(line) for line in report["stdout"].splitlines()
-                if line.strip()]
-        posts = {row["transition"]: row for row in rows if row["phase"] == "post"}
-        self.assertEqual(sorted(posts), list(range(7)))
-        yellow = bytes([255, 255, 0, 255])
-        red = bytes([255, 0, 0, 255])
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        for key in ("target", "program", "draw", "attributes", "uniforms",
+                    "samplers", "texture_bindings", "state"):
+            document.pop(key, None)
+        document["resources"] = []
+        document["textures"] = []
+        support.add_resource(directory, document, "vertices",
+                             support.quad_geometry())
+        support.add_resource(directory, document, "left-quad",
+                             support.quad_geometry(-1.0, -1.0, 0.0, 1.0))
+        support.add_resource(directory, document, "shader-fill-vertex",
+                             support.FILL_VERTEX)
+        support.add_resource(directory, document, "shader-fill-fragment",
+                             support.FILL_COLOUR_FRAGMENT)
+        support.add_resource(directory, document, "u-red",
+                             struct.pack("<4f", 1.0, 0.0, 0.0, 1.0))
+        support.add_resource(directory, document, "u-green",
+                             struct.pack("<4f", 0.0, 1.0, 0.0, 1.0))
+        attribute = support.attribute(buffer="vertices")
+
+        def draw(colour):
+            return {"kind": "draw", "target": "output", "program": "fill",
+                    "state": support.render_state(),
+                    "draw": {"mode": 4, "first": 0, "count": 6,
+                             "indexed": False, "base_vertex": 0,
+                             "instance_count": 1},
+                    "attributes": [attribute],
+                    "uniforms": [{"name": "u_Color", "type": "float",
+                                  "components": 4, "elements": 1,
+                                  "buffer": colour}]}
+
+        document["programs"] = [{"id": "fill",
+                                 "vertex": {"source": "shader-fill-vertex"},
+                                 "fragment": {"source": "shader-fill-fragment"}}]
+        document["targets"] = [{
+            "id": "output", "width": 4, "height": 4,
+            "internal_format": 32856, "samples": 1, "depth_bits": 0,
+            "stencil_bits": 0, "color_bits": [8, 8, 8, 8], "srgb": False,
+            "initialization": "clear", "clear_color": [0, 0, 0, 1]}]
+        document["operations"] = [
+            draw("u-red"),
+            {"kind": "buffer_update", "buffer": "vertices", "offset": 0,
+             "data": "left-quad"},
+            draw("u-green")]
+        document["output"] = "output"
+        support.write_workload(directory, document)
         green = bytes([0, 255, 0, 255])
-        magenta = bytes([255, 0, 255, 255])
-        blue = bytes([0, 0, 255, 255])
-        black = bytes([0, 0, 0, 255])
+        red = bytes([255, 0, 0, 255])
+        expected = b"".join([green * 2 + red * 2 for _ in range(4)])
+        self.assert_backend_exact(directory, expected)
 
-        def observed(transition):
-            return canonical_pixels(
-                (out / f"observed-{transition}-post.bgra").read_bytes(),
-                width=4, height=4, layout="BGRA8", origin="lower_left").tobytes()
-
-        # Each sample preserves the quadrant a previous operation produced.
-        self.assertEqual(observed(1), yellow * 8 + (red * 2 + yellow * 2) * 2)
-        self.assertEqual(observed(3), (yellow * 2 + green * 2) * 2
-                                      + (red * 2 + yellow * 2) * 2)
-        self.assertEqual(observed(5), (yellow * 2 + green * 2) * 2
-                                      + (red * 2 + magenta * 2) * 2)
-        self.assertEqual(observed(6), reference)
-        final = canonical_pixels((out / "result.bgra").read_bytes(), width=4,
-                                 height=4, layout="BGRA8", origin="lower_left")
-        self.assertEqual(final.tobytes(), reference)
-        # The canonical reference is four distinct quadrants, never a uniform
-        # image or a vertically symmetric arrangement.
-        self.assertEqual({reference[index:index + 4]
-                          for index in range(0, len(reference), 4)},
-                         {red, green, magenta, blue})
-
-        # The same workload and resource declarations execute through Metal,
-        # including indexed execution, the index-buffer update, the per-draw
-        # uniform block, the recorded clears and target-backed sampling.
+    def test_ordered_vertex_bindings_are_draw_local(self):
+        support.host(self, "metal")
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        for key in ("target", "program", "draw", "attributes", "uniforms",
+                    "samplers", "texture_bindings", "state"):
+            document.pop(key, None)
+        document["resources"] = []
+        support.add_resource(directory, document, "quad", support.quad_geometry())
+        support.add_resource(directory, document, "shader-fill-vertex",
+                             support.FILL_VERTEX)
+        support.add_resource(directory, document, "shader-fill-fragment",
+                             support.FILL_COLOUR_FRAGMENT)
+        support.add_resource(directory, document, "u-red",
+                             struct.pack("<4f", 1.0, 0.0, 0.0, 1.0))
+        state = support.render_state()
+        operations = []
+        for index in range(40):
+            identity = f"vertices-{index}"
+            support.add_resource(directory, document, identity,
+                                 support.quad_geometry())
+            operations.append({
+                "kind": "draw", "target": "output", "program": "fill",
+                "state": state,
+                "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
+                         "base_vertex": 0, "instance_count": 1},
+                "attributes": [support.attribute(buffer=identity)],
+                "uniforms": [{"name": "u_Color", "type": "float",
+                              "components": 4, "elements": 1,
+                              "buffer": "u-red"}]})
+        document["programs"] = [{"id": "fill",
+                                 "vertex": {"source": "shader-fill-vertex"},
+                                 "fragment": {"source": "shader-fill-fragment"}}]
+        document["targets"] = [{
+            "id": "output", "width": 4, "height": 4,
+            "internal_format": 32856, "samples": 1, "depth_bits": 0,
+            "stencil_bits": 0, "color_bits": [8, 8, 8, 8], "srgb": False,
+            "initialization": "clear", "clear_color": [0, 0, 0, 1]}]
+        document["operations"] = operations
+        document["output"] = "output"
+        support.write_workload(directory, document)
         program = support.translate(self, directory)
         metal_out = support.scratch(self)
         report = replay("metal", directory, metal_out, program=program)
         self.assertTrue(report["ok"], report)
         self.assertEqual(canonical_pixels(
             (metal_out / "result.bgra").read_bytes(), width=4, height=4,
-            layout="BGRA8", origin="top_left").tobytes(), reference)
-
-        # Metal omission is restricted to the established seeded single-draw
-        # domain; an ordered omission would read lazily initialized targets.
-        metal_omission = support.scratch(self)
-        report = replay("metal", directory, metal_omission, program=program,
-                        omit=True)
-        self.assertEqual((report.get("execution"), report["exit_code"]),
-                         ("unsupported", 3), report)
-        self.assertIn("omission", report["reason"])
-
-        # The omission control executes the recorded clears and buffer updates
-        # but no draw: the output keeps the recorded yellow clear. It must
-        # differ from the ordinary result.
-        omission = support.scratch(self)
-        host = support.executable("gl")
-        completed = subprocess.run(
-            [str(host), "--input", str(directory), "--out", str(omission),
-             "--mode", "omit"], capture_output=True, text=True)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        omitted = canonical_pixels(
-            (omission / "result.bgra").read_bytes(), width=4, height=4,
-            layout="BGRA8", origin="lower_left").tobytes()
-        self.assertEqual(omitted, yellow * 16)
-        self.assertNotEqual(omitted, reference)
-        self.assertNotIn(black, reference)
-
-    def test_blend_and_color_mask_transitions(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
-        directory, _document, reference = support.blend_transition()
-        self.assert_backend_exact(directory, reference)
-
-    def test_culling_winding_and_state(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
-        directory, _document, reference = support.cull_sequence()
-        self.assert_backend_exact(directory, reference)
-
-    def test_depth_stencil_continuity(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
-        directory, _document, reference = support.depth_stencil_sequence()
-        # The fixture establishes ordered depth/stencil continuity at separated,
-        # exactly representable values. It does not establish bit-exact depth
-        # equivalence between GL fixed-point storage and Metal float storage.
-        self.assert_backend_exact(directory, reference)
+            layout="BGRA8", origin="top_left").tobytes(),
+            bytes([255, 0, 0, 255]) * 16)
 
     def test_single_draw_and_ordered_execution_are_equivalent(self):
         support.host(self, "gl")

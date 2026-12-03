@@ -870,6 +870,33 @@ def seed_from_workload(workload: dict) -> bytes:
     seed = workload["target"]["initial_color"]
     return blob_bytes(workload, seed["blob"])
 
+def execute_gl(case: dict, executable: Path, workdir: Path,
+               directory: Path, mode: str) -> tuple:
+    """The one GL execution and observation path for both policies."""
+    mode_dir = workdir / mode
+    mode_dir.mkdir()
+    completed = worker.run(
+        [str(executable), "--input", str(directory), "--out", str(mode_dir),
+         "--mode", mode],
+        writable=mode_dir, readable=(directory,), graphics="gl",
+        translated=case["architecture"] == "x86_64")
+    native_status(mode_dir, completed, f"GL {mode}", jsonl=True)
+    try:
+        rows = [json.loads(line)
+                for line in completed.stdout.splitlines() if line.strip()]
+        if not all(isinstance(row, dict) for row in rows):
+            raise ValueError("observation rows are not objects")
+    except (ValueError, KeyError, TypeError) as malformed:
+        raise QualificationProblem(
+            "execution_error",
+            f"malformed GL observation record: {malformed}") from malformed
+    restore = admitted_observation(mode_dir / "observed-0-restore.bgra", mode_dir)
+    post = admitted_observation(mode_dir / "observed-0-post.bgra", mode_dir)
+    result = admitted_observation(mode_dir / "result.bgra", mode_dir)
+    environment = legacy_gl_context(rows[0].pop("context", None))
+    return (mode_dir, rows, restore.read_bytes(), post.read_bytes(),
+            result.read_bytes(), environment)
+
 def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
            prepared: tuple) -> dict:
     workload, directory, reference, seed, _evidence = prepared
@@ -879,47 +906,21 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
 
     observations = {}
     for mode in ("draw", "omit"):
-        mode_dir = workdir / mode
-        mode_dir.mkdir()
-        buffer_native = {}
-        completed = worker.run(
-            [str(executable), "--input", str(directory), "--out", str(mode_dir),
-             "--mode", mode],
-            writable=mode_dir, readable=(directory,), graphics="gl",
-            translated=translated)
-        status = native_status(mode_dir, completed, f"GL {mode}", jsonl=True)
-        try:
-            rows = [json.loads(line)
-                    for line in completed.stdout.splitlines() if line.strip()]
-            if not all(isinstance(row, dict) for row in rows):
-                raise ValueError("observation rows are not objects")
-        except (ValueError, KeyError, TypeError) as malformed:
-            raise QualificationProblem(
-                "execution_error",
-                f"malformed GL observation record: {malformed}") from malformed
+        mode_dir, rows, restore, post, result, environment = execute_gl(
+            case, executable, workdir, directory, mode)
         if [(row.get("transition"), row.get("phase")) for row in rows] != [
                 (0, "restore"), (0, "post")]:
             raise QualificationProblem(
                 "execution_error",
                 "the trusted observer did not report exactly one draw boundary")
-        restore = admitted_observation(mode_dir / "observed-0-restore.bgra", mode_dir)
-        post = admitted_observation(mode_dir / "observed-0-post.bgra", mode_dir)
-        result = admitted_observation(mode_dir / "result.bgra", mode_dir)
-        try:
-            environment = legacy_gl_context(rows[0].pop("context", None))
-        except EvidenceError as refused:
-            raise QualificationProblem("execution_error", str(refused)) from refused
-        observed_post = post.read_bytes()
-        # The candidate's own readback must agree with the trusted observation;
-        # both use BGRA8 lower-left rows.
-        if result.read_bytes() != observed_post:
+        check_environment(environment, case.get("environment"))
+        if result != post:
             raise QualificationProblem(
                 "execution_error",
                 f"GL {mode}: candidate readback differs from the trusted observation")
         observations[mode] = {
             "rows": rows, "environment": environment, "readback_matches": True,
-            "restore": restore.read_bytes(),
-            "post": observed_post,
+            "restore": restore, "post": post,
         }
 
     draw, omission = observations["draw"], observations["omit"]
@@ -1302,32 +1303,16 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     problems: list[str] = []
     observations = {}
     for mode in ("draw", "omit"):
-        mode_dir = workdir / mode
-        mode_dir.mkdir()
-        buffer_native = {}
-        completed = worker.run(
-            [str(executable), "--input", str(directory), "--out", str(mode_dir),
-             "--mode", mode],
-            writable=mode_dir, readable=(directory,), graphics="gl",
-            translated=translated)
-        status = native_status(mode_dir, completed, f"ordered GL {mode}",
-                               jsonl=True)
-        try:
-            rows = [json.loads(line) for line in completed.stdout.splitlines()
-                    if line.strip()]
-        except ValueError as malformed:
-            raise QualificationProblem(
-                "execution_error",
-                f"malformed ordered GL observation: {malformed}") from malformed
+        mode_dir, rows, restore, post, result, environment = execute_gl(
+            case, executable, workdir, directory, mode)
         expected_rows = [(ordinal, phase) for ordinal in range(len(draws))
                          for phase in ("restore", "post")]
         if [(row.get("transition"), row.get("phase")) for row in rows] != expected_rows:
             raise QualificationProblem(
                 "execution_error",
                 "the trusted observer did not report the pinned draw boundaries")
-        environment = legacy_gl_context(rows[0].pop("context", None))
         check_environment(environment, case.get("environment"))
-        result = admitted_observation(mode_dir / "result.bgra", mode_dir)
+        buffer_native = {}
         for ordinal, draw in enumerate(draws):
             operation = dict(draw, ordinal=ordinal)
             target = targets[draw["target"]]
@@ -1339,21 +1324,18 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             restore_bytes, post_bytes = restore.read_bytes(), post.read_bytes()
             if mode == "draw":
                 expected_restore, expected_post = draw_images[ordinal]
-                problems.extend(
-                    f"draw {ordinal} restore differs"
-                    for _ in [0] if not compare_pixels(
+                if not compare_pixels(
                         expected_restore, restore_bytes, width=draw_width,
                         height=draw_height, reference_layout="RGBA8",
                         reference_origin="top_left", actual_layout="BGRA8",
-                        actual_origin="lower_left")["exact"])
-                problems.extend(
-                    f"draw {ordinal} post differs"
-                    for _ in [0] if not compare_pixels(
+                        actual_origin="lower_left")["exact"]:
+                    problems.append(f"draw {ordinal} restore differs")
+                if not compare_pixels(
                         expected_post, post_bytes, width=draw_width,
                         height=draw_height, reference_layout="RGBA8",
-                        reference_origin="top_left",
-                        actual_layout="BGRA8",
-                        actual_origin="lower_left")["exact"])
+                        reference_origin="top_left", actual_layout="BGRA8",
+                        actual_origin="lower_left")["exact"]:
+                    problems.append(f"draw {ordinal} post differs")
             else:
                 for label, image in (("restore", restore_bytes),
                                      ("post", post_bytes)):
@@ -1447,12 +1429,11 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         problems.extend(ordered_continuity_problems(rows, draws, workload, mode))
         last_post = admitted_observation(
             mode_dir / f"observed-{len(draws) - 1}-post.bgra", mode_dir)
-        if result.read_bytes() != last_post.read_bytes():
+        if result != last_post.read_bytes():
             problems.append(
                 f"ordered GL {mode}: candidate readback differs from the "
                 "trusted final observation")
-        observations[mode] = {"result": result.read_bytes(),
-                              "environment": environment}
+        observations[mode] = {"result": result, "environment": environment}
     statistics = {
         "post_vs_reference": compare_native(
             reference, observations["draw"]["result"], case, width, height,

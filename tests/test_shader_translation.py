@@ -300,7 +300,7 @@ class ShaderTranslationTests(unittest.TestCase):
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
     def test_ordered_multi_program_preparation(self):
-        directory, document, _reference = support.ordered_continuity()
+        directory, document, _reference = support.ordered_continuity(support.scratch(self))
         first = support.scratch(self) / "first"
         self.assertEqual(shader_translate.main(
             ["--input", str(directory), "--out", str(first)]), 0)
@@ -332,6 +332,20 @@ class ShaderTranslationTests(unittest.TestCase):
             self.assertEqual(shader_translate.main(
                 ["--input", str(directory), "--out", str(second)]), 0)
         self.assertEqual(len(calls), 2)
+
+        # The target-backed sampler is transformed through one generated
+        # helper, so the coordinate expression is evaluated exactly once.
+        effective = (first / "program-1/fragment.glsl").read_text()
+        self.assertIn("vec2 eu4_target_uv(vec2 uv)", effective)
+        self.assertIn("texture(MapSampler, eu4_target_uv(v_uv))", effective)
+        with self.assertRaises(shader_translate.TranslationError):
+            shader_translate._rewrite_sampling(
+                "texture2D(indirect, uv)", {"MapSampler"},
+                {"MapSampler"}, "eu4_target_uv")
+        with self.assertRaises(shader_translate.TranslationError):
+            shader_translate._rewrite_sampling(
+                "texture2D(MapSampler, uv, 1.0)", {"MapSampler"},
+                {"MapSampler"}, "eu4_target_uv")
 
         # Ordinary uniform values and buffer contents are not part of the
         # executable; changing them must not change the derived program.

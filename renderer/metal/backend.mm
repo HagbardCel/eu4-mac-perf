@@ -182,8 +182,6 @@ struct Eu4MetalVertexBinding {
 };
 
 struct Eu4MetalDrawRecord {
-    uint32_t target = 0;
-    uint32_t program = 0;
     uint32_t pipeline = 0;
     Eu4DrawOperation draw = {};
     std::vector<Eu4MetalVertexBinding> vertex_bindings;
@@ -195,7 +193,6 @@ struct Eu4MetalDrawRecord {
 
 struct Eu4MetalClearRecord {
     uint32_t target = 0;
-    __strong NSData *color_data = nil;
     bool draw_color = false;
     uint32_t clear_pipeline = 0;
     bool clear_depth = false;
@@ -203,8 +200,6 @@ struct Eu4MetalClearRecord {
 };
 
 struct Eu4MetalUpdateRecord {
-    size_t offset = 0;
-    size_t size = 0;
     __strong id<MTLBuffer> source = nil;
 };
 
@@ -319,9 +314,6 @@ static bool sampler_filters(uint32_t gl_min, uint32_t gl_mag,
     }
 }
 
-static bool mipmapped_filter(uint32_t filter) {
-    return filter >= 0x2700u && filter <= 0x2703u;
-}
 
 static bool compare_function(uint32_t gl_func, MTLCompareFunction *out) {
     switch (gl_func) {
@@ -1467,16 +1459,6 @@ static const Eu4TextureLevel *declared_level(const Eu4Texture *texture,
     return NULL;
 }
 
-static bool texture_level_compatible(const Eu4TextureLevel *base,
-                                     const Eu4TextureLevel *level,
-                                     int32_t offset) {
-    if (level->internal_format != base->internal_format) return false;
-    uint32_t width = base->width >> offset;
-    uint32_t height = base->height >> offset;
-    if (width == 0) width = 1;
-    if (height == 0) height = 1;
-    return level->width == width && level->height == height;
-}
 
 /* The deepest mip level a sampler can actually select, and the exact declared
  * chain required to serve it. Levels retain their canonical absolute indices;
@@ -1484,53 +1466,42 @@ static bool texture_level_compatible(const Eu4TextureLevel *base,
 static Eu4Status required_mip_depth(const Eu4Texture *texture, size_t index,
                                     const Eu4SamplerState *sampler, int32_t *out,
                                     char *reason, size_t reason_size) {
-    const int32_t base = texture->base_level;
-    if (base < 0 || texture->max_level < base) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "texture %zu has an invalid level range", index);
-    }
-    const bool mipmapped = mipmapped_filter(sampler->min_filter);
-    if (texture->level_count == 0) {
-        if (base != 0 || texture->max_level != 0) {
+    const Eu4TextureLevel *base_level = NULL;
+    int32_t required = 0;
+    int32_t failed = 0;
+    switch (eu4_gfx_mip_chain(texture, sampler->min_filter, &base_level,
+                              &required, &failed)) {
+        case EU4_MIP_CHAIN_OK:
+            *out = required;
+            return EU4_OK;
+        case EU4_MIP_CHAIN_INVALID_RANGE:
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "texture %zu target storage requires levels 0..0", index);
-        }
-        if (mipmapped) {
+                              "texture %zu has an invalid level range", index);
+        case EU4_MIP_CHAIN_TARGET_RANGE:
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "texture %zu target storage requires levels 0..0",
+                              index);
+        case EU4_MIP_CHAIN_TARGET_MIP:
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "texture %zu target storage has no mip chain", index);
-        }
-        *out = 0;
-        return EU4_OK;
-    }
-    const Eu4TextureLevel *base_level = declared_level(texture, base);
-    if (base_level == NULL) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "texture %zu has no declared base level", index);
-    }
-    uint32_t maximum = base_level->width > base_level->height
-                           ? base_level->width : base_level->height;
-    int32_t deepest = 0;
-    while ((maximum >> (deepest + 1)) != 0) deepest++;
-    int32_t required = 0;
-    if (mipmapped) {
-        int32_t available = texture->max_level - base;
-        required = deepest < available ? deepest : available;
-    }
-    for (int32_t offset = 0; offset <= required; offset++) {
-        const Eu4TextureLevel *level = declared_level(texture, base + offset);
-        if (level == NULL) {
+        case EU4_MIP_CHAIN_BASE_MISSING:
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "texture %zu is missing required mip level %d", index,
-                              (int)(base + offset));
-        }
-        if (!texture_level_compatible(base_level, level, offset)) {
+                              "texture %zu has no declared base level", index);
+        case EU4_MIP_CHAIN_LEVEL_MISSING:
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "texture %zu mip level %d disagrees with its base",
-                              index, (int)(base + offset));
-        }
+                              "texture %zu is missing required mip level %d",
+                              index, (int)failed);
+        case EU4_MIP_CHAIN_FORMAT:
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "texture %zu mip level %d disagrees with its base "
+                              "format", index, (int)failed);
+        case EU4_MIP_CHAIN_EXTENT:
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "texture %zu mip level %d disagrees with its base "
+                              "extent", index, (int)failed);
     }
-    *out = required;
-    return EU4_OK;
+    return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                      "texture %zu has no valid mip chain", index);
 }
 
 static Eu4Status texture_pixel_format(const Eu4TextureLevel *level,
@@ -1865,6 +1836,23 @@ static Eu4Status ensure_clear_pipeline(Eu4MetalResources *resources,
             return EU4_OK;
         }
     }
+    if (resources->clear_vertex == nil || resources->clear_fragment == nil) {
+        id<MTLLibrary> library = nil;
+        Eu4Status status = compile_source(
+            resources->device,
+            {(const uint8_t *)kClearShaderSource,
+             sizeof(kClearShaderSource) - 1},
+            "clear", &library, reason, reason_size);
+        if (status != EU4_OK) return status;
+        status = library_function(library, "eu4_clear_vertex", "clear",
+                                  &resources->clear_vertex, reason,
+                                  reason_size);
+        if (status != EU4_OK) return status;
+        status = library_function(library, "eu4_clear_fragment", "clear",
+                                  &resources->clear_fragment, reason,
+                                  reason_size);
+        if (status != EU4_OK) return status;
+    }
     MTLRenderPipelineDescriptor *descriptor =
         [[MTLRenderPipelineDescriptor alloc] init];
     descriptor.vertexFunction = resources->clear_vertex;
@@ -2182,8 +2170,6 @@ static Eu4Status prepare_draws(Eu4MetalResources *resources, char *reason,
         if (operation.kind != EU4_OP_DRAW) continue;
         const Eu4DrawOperation *draw = &operation.value.draw;
         Eu4MetalDrawRecord &record = resources->draw_records[i];
-        record.target = draw->target;
-        record.program = draw->program;
         record.draw = *draw;
         const Eu4MetalProgram *description =
             resources->programs[draw->program].description;
@@ -2243,12 +2229,6 @@ static Eu4Status prepare_clears(Eu4MetalResources *resources, char *reason,
                                            target->width, target->height);
             if (!all_color_channels_writable(&clear->state) || !full) {
                 record.draw_color = true;
-                record.color_data = [NSData dataWithBytes:clear->color
-                                                   length:sizeof(float) * 4u];
-                if (record.color_data == nil) {
-                    return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                                      "out of memory for the clear colour");
-                }
                 Eu4Status status = ensure_clear_pipeline(
                     resources, resources->targets[clear->target].color_format,
                     (MTLColorWriteMask)eu4_gfx_color_write_mask(
@@ -2277,22 +2257,14 @@ static Eu4Status prepare_updates(Eu4MetalResources *resources, char *reason,
         if (operation.kind != EU4_OP_BUFFER_UPDATE) continue;
         const Eu4BufferUpdate *update = &operation.value.buffer_update;
         Eu4MetalUpdateRecord &record = resources->update_records[i];
-        record.offset = update->offset;
-        record.size = update->data.size;
-        if (record.size == 0) continue;
-        if (record.offset % kBlitAlignment != 0 ||
-            record.size % kBlitAlignment != 0) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "a buffer update is not representable by a Metal "
-                              "blit copy (4-byte alignment)");
-        }
+        if (update->data.size == 0) continue;
         if (resources->buffers[update->buffer].buffer == nil) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "a buffer update references an unprepared buffer");
         }
         record.source =
             [resources->device newBufferWithBytes:update->data.data
-                                           length:record.size
+                                           length:update->data.size
                                           options:MTLResourceStorageModeShared];
         if (record.source == nil) {
             return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
@@ -2422,7 +2394,7 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
                           "the Metal render encoder could not be created");
     }
     const Eu4MetalPipelineEntry &pipeline = resources->pipelines[record.pipeline];
-    const Eu4MetalProgramState &program = resources->programs[record.program];
+    const Eu4MetalProgramState &program = resources->programs[draw->program];
     [encoder setRenderPipelineState:pipeline.state];
     if (pipeline.depth_stencil != nil) {
         [encoder setDepthStencilState:pipeline.depth_stencil];
@@ -2637,8 +2609,7 @@ static Eu4Status execute_clear(Eu4MetalResources *resources, size_t index,
         [encoder setScissorRect:(MTLScissorRect){0, 0, target->width,
                                                  target->height}];
     }
-    [encoder setFragmentBytes:record.color_data.bytes
-                       length:record.color_data.length
+    [encoder setFragmentBytes:clear->color length:sizeof(float) * 4u
                       atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [encoder endEncoding];
@@ -2649,9 +2620,9 @@ static Eu4Status execute_update(Eu4MetalResources *resources, size_t index,
                                 id<MTLCommandBuffer> command, char *reason,
                                 size_t reason_size) {
     const Eu4MetalUpdateRecord &record = resources->update_records[index];
-    if (record.size == 0) return EU4_OK;
     const Eu4BufferUpdate *update =
         &resources->workload->operations[index].value.buffer_update;
+    if (update->data.size == 0) return EU4_OK;
     id<MTLBlitCommandEncoder> encoder = [command blitCommandEncoder];
     if (encoder == nil) {
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
@@ -2660,8 +2631,8 @@ static Eu4Status execute_update(Eu4MetalResources *resources, size_t index,
     [encoder copyFromBuffer:record.source
                sourceOffset:0
                    toBuffer:resources->buffers[update->buffer].buffer
-          destinationOffset:record.offset
-                       size:record.size];
+          destinationOffset:update->offset
+                       size:update->data.size];
     [encoder endEncoding];
     return EU4_OK;
 }
@@ -2892,23 +2863,6 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     if (status == EU4_OK) status = prepare_buffers(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_targets(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_textures(resources, reason, reason_size);
-    if (status == EU4_OK) {
-        id<MTLLibrary> library = nil;
-        status = compile_source(resources->device,
-                                {(const uint8_t *)kClearShaderSource,
-                                 sizeof(kClearShaderSource) - 1},
-                                "clear", &library, reason, reason_size);
-        if (status == EU4_OK) {
-            status = library_function(library, "eu4_clear_vertex", "clear",
-                                      &resources->clear_vertex, reason,
-                                      reason_size);
-        }
-        if (status == EU4_OK) {
-            status = library_function(library, "eu4_clear_fragment", "clear",
-                                      &resources->clear_fragment, reason,
-                                      reason_size);
-        }
-    }
     if (status == EU4_OK) status = prepare_programs(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_draws(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_clears(resources, reason, reason_size);

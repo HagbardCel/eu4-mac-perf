@@ -228,12 +228,12 @@ static Eu4Status load_uniforms(NSDictionary *record, size_t uniform_bound,
 }
 
 /* Parse one derived program artifact and admit its internal structure. */
-static Eu4Status load_program(NSString *artifact, size_t uniform_bound,
-                              Eu4MetalProgram *program, NSMutableArray *retained,
-                              char *reason, size_t reason_size) {
-    NSDictionary *document = nil;
-    Eu4Status status = read_document(artifact, &document, reason, reason_size);
-    if (status != EU4_OK) return status;
+static Eu4Status load_program_document(NSString *directory,
+                                       NSDictionary *document,
+                                       size_t uniform_bound,
+                                       Eu4MetalProgram *program,
+                                       NSMutableArray *retained, char *reason,
+                                       size_t reason_size) {
     if (document[@"programs"] != nil) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "an ordered program index is not a single program artifact");
@@ -256,7 +256,7 @@ static Eu4Status load_program(NSString *artifact, size_t uniform_bound,
     memset(program, 0, sizeof(*program));
     program->constants_binding = EU4_METAL_NO_BINDING;
     program->uniform_binding = EU4_METAL_NO_BINDING;
-    NSString *directory = [artifact stringByDeletingLastPathComponent];
+    Eu4Status status = EU4_OK;
     __attribute__((objc_precise_lifetime)) NSData *vertex_data = nil;
     __attribute__((objc_precise_lifetime)) NSData *fragment_data = nil;
     __attribute__((objc_precise_lifetime)) NSMutableData *uniform_data = nil;
@@ -290,7 +290,17 @@ static Eu4Status load_program(NSString *artifact, size_t uniform_bound,
     if (vertex_data != nil) [retained addObject:vertex_data];
     if (fragment_data != nil) [retained addObject:fragment_data];
     if (uniform_data != nil) [retained addObject:uniform_data];
-    return EU4_OK;
+    return EU4_OK;}
+
+static Eu4Status load_program(NSString *artifact, size_t uniform_bound,
+                              Eu4MetalProgram *program, NSMutableArray *retained,
+                              char *reason, size_t reason_size) {
+    NSDictionary *document = nil;
+    Eu4Status status = read_document(artifact, &document, reason, reason_size);
+    if (status != EU4_OK) return status;
+    return load_program_document([artifact stringByDeletingLastPathComponent],
+                                 document, uniform_bound, program, retained,
+                                 reason, reason_size);
 }
 
 /* Parse the ordered program index. Entries identify canonical program-table
@@ -335,18 +345,27 @@ static Eu4Status load_program_index(NSString *path, size_t program_count,
                               "or outside the program table");
         }
         char detail[256] = {0};
-        status = eu4_io_read_file(directory, relative, NSNotFound, nil, NULL,
+        NSData *body = nil;
+        status = eu4_io_read_file(directory, relative, NSNotFound, nil, &body,
                                   detail, sizeof(detail));
         if (status != EU4_OK) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "a program index artifact is unconfined or "
                               "unreadable: %s", detail);
         }
-        NSString *artifact =
-            [directory stringByAppendingPathComponent:relative]
-                .stringByStandardizingPath;
-        status = load_program(artifact, uniform_bound, &programs[index],
-                              retained, reason, reason_size);
+        id parsed = [NSJSONSerialization JSONObjectWithData:body options:0
+                                                      error:NULL];
+        if (![parsed isKindOfClass:NSDictionary.class]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program index artifact is not a JSON object");
+        }
+        NSString *artifact_directory =
+            [[directory stringByAppendingPathComponent:relative]
+                stringByDeletingLastPathComponent];
+        status = load_program_document(artifact_directory,
+                                       (NSDictionary *)parsed, uniform_bound,
+                                       &programs[index], retained, reason,
+                                       reason_size);
         if (status != EU4_OK) return status;
         present[index] = true;
     }

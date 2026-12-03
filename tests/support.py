@@ -237,7 +237,7 @@ FILL_COLOUR_FRAGMENT = (
     b"void main() { gl_FragColor = u_Color; }\n")
 
 
-def ordered_continuity() -> tuple[Path, dict, bytes]:
+def ordered_continuity(destination: Path | None = None) -> tuple[Path, dict, bytes]:
     """One analytically specified ordered continuity workload.
 
     Four quadrant draws leave four distinct colours in the final output:
@@ -251,7 +251,7 @@ def ordered_continuity() -> tuple[Path, dict, bytes]:
     """
     import struct
 
-    root = Path(__import__("tempfile").mkdtemp(prefix="eu4-ordered-"))
+    root = destination or Path(tempfile.mkdtemp(prefix="eu4-ordered-"))
     directory, document = copy("tiny-gl", root)
     # Start from a clean single-draw document and rebuild the ordered form.
     for key in ("target", "program", "draw", "attributes", "uniforms",
@@ -377,7 +377,7 @@ DEPTH_VERTEX = (
     b"void main() { gl_Position = vec4(in_POSITION + u_Offset, u_Z, 1.0); }\n")
 
 
-def depth_stencil_sequence() -> tuple[Path, dict, bytes]:
+def depth_stencil_sequence(destination: Path | None = None) -> tuple[Path, dict, bytes]:
     """One bounded depth/stencil continuity sequence.
 
     The final colour depends on four independently observable outcomes: a depth
@@ -389,7 +389,7 @@ def depth_stencil_sequence() -> tuple[Path, dict, bytes]:
     """
     import struct
 
-    root = Path(__import__("tempfile").mkdtemp(prefix="eu4-depth-"))
+    root = destination or Path(tempfile.mkdtemp(prefix="eu4-depth-"))
     directory, document = copy("tiny-gl", root)
     for key in ("target", "program", "draw", "attributes", "uniforms",
                 "samplers", "texture_bindings", "state"):
@@ -404,7 +404,9 @@ def depth_stencil_sequence() -> tuple[Path, dict, bytes]:
     for identity, body in (("u-red", (1.0, 0.0, 0.0, 1.0)),
                            ("u-green", (0.0, 1.0, 0.0, 1.0)),
                            ("u-blue", (0.0, 0.0, 1.0, 1.0)),
-                           ("u-yellow", (1.0, 1.0, 0.0, 1.0))):
+                           ("u-yellow", (1.0, 1.0, 0.0, 1.0)),
+                           ("u-magenta", (1.0, 0.0, 1.0, 1.0)),
+                           ("u-cyan", (0.0, 1.0, 1.0, 1.0))):
         add_resource(directory, document, identity, struct.pack("<4f", *body))
     for identity, x, y in (("offset-zero", 0.0, 0.0),
                            ("offset-right", 1.0, 0.0),
@@ -484,17 +486,31 @@ def depth_stencil_sequence() -> tuple[Path, dict, bytes]:
              stencil_ref=1),
         # The comparison mask makes ref 0x11 match stored 1 (& 0x0F).
         draw("u-blue", "offset-top", "z-half", stencil_test=True,
-             stencil_func=514, stencil_ref=0x11, stencil_value_mask=0x0F)]
+             stencil_func=514, stencil_ref=0x11, stencil_value_mask=0x0F),
+        # A depth-only clear must not disturb the stencil value 1 in the
+        # top-left quadrant.
+        {"kind": "clear", "target": "target", "mask": 256,
+         "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
+         "state": state(depth_write=True)},
+        draw("u-magenta", "offset-top", "z-half", stencil_test=True,
+             stencil_func=514, stencil_ref=1),
+        # A stencil-only clear must not disturb the depth value in the
+        # top-right quadrant.
+        {"kind": "clear", "target": "target", "mask": 1024,
+         "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
+         "state": state()},
+        draw("u-cyan", "offset-corner", "z-three-quarter", stencil_test=True,
+             stencil_func=514, stencil_ref=0)]
     write_workload(directory, document)
     reference = b"".join([
-        bytes([0, 0, 255, 255]) * 2 + bytes([255, 255, 0, 255]) * 2,
-        bytes([0, 0, 255, 255]) * 2 + bytes([255, 255, 0, 255]) * 2,
+        bytes([255, 0, 255, 255]) * 2 + bytes([0, 255, 255, 255]) * 2,
+        bytes([255, 0, 255, 255]) * 2 + bytes([0, 255, 255, 255]) * 2,
         bytes([255, 0, 0, 255]) * 2 + bytes([0, 0, 255, 255]) * 2,
         bytes([255, 0, 0, 255]) * 2 + bytes([0, 0, 255, 255]) * 2])
     return directory, document, reference
 
 
-def blend_transition() -> tuple[Path, dict, bytes]:
+def blend_transition(destination: Path | None = None) -> tuple[Path, dict, bytes]:
     """A blend-enabled draw that must not leak its configuration to the next.
 
     The middle full-screen draw uses source alpha zero, so with blending enabled
@@ -503,7 +519,7 @@ def blend_transition() -> tuple[Path, dict, bytes]:
     leaked, the right half would keep the red destination instead.
     """
     import struct
-    root = Path(__import__("tempfile").mkdtemp(prefix="eu4-blend-"))
+    root = destination or Path(tempfile.mkdtemp(prefix="eu4-blend-"))
     directory, document = copy("tiny-gl", root)
     for key in ("target", "program", "draw", "attributes", "uniforms",
                 "samplers", "texture_bindings", "state"):
@@ -557,7 +573,7 @@ def blend_transition() -> tuple[Path, dict, bytes]:
     return directory, document, reference
 
 
-def cull_sequence() -> tuple[Path, dict, bytes]:
+def cull_sequence(destination: Path | None = None) -> tuple[Path, dict, bytes]:
     """One asymmetric winding test with both front- and back-face culling.
 
     The bottom-left triangle is counter-clockwise and covers its quadrant; the
@@ -566,7 +582,7 @@ def cull_sequence() -> tuple[Path, dict, bytes]:
     primitive is specified independently of either backend.
     """
     import struct
-    root = Path(__import__("tempfile").mkdtemp(prefix="eu4-cull-"))
+    root = destination or Path(tempfile.mkdtemp(prefix="eu4-cull-"))
     directory, document = copy("tiny-gl", root)
     for key in ("target", "program", "draw", "attributes", "uniforms",
                 "samplers", "texture_bindings", "state"):
