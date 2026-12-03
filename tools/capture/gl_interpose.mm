@@ -185,8 +185,8 @@ static int caller_identity(void *caller, const char *executable, uint64_t base,
         strcmp(resolved, executable) != 0) {
         return 0;
     }
-    uint64_t caller_base = 0;
-    if (!main_image_base(resolved, &caller_base) || caller_base != base) {
+    if (info.dli_fbase == NULL ||
+        (uint64_t)(uintptr_t)info.dli_fbase != base) {
         return 0;
     }
     uint64_t address = (uint64_t)(uintptr_t)caller;
@@ -557,7 +557,7 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
             }
         }
         if (failure == nil) {
-            before = eu4_gl_phase_record(&observation, 0, @"before", 0, 0, 0,
+            before = eu4_gl_phase_record(&observation, 0, @"before", 0, 0,
                                          resources);
         }
 

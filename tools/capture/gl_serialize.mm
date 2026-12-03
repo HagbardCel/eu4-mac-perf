@@ -67,8 +67,7 @@ static void add_resource(NSMutableDictionary *table, NSMutableArray *list,
 
 NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase,
                                   NSString *label, unsigned transition,
-                                  uint32_t index_type, int submitted,
-                                  NSMutableArray *resources) {
+                                  int submitted, NSMutableArray *resources) {
     const Eu4Workload *workload = &observation->state[phase];
     const Eu4State *state = &workload->state;
     NSMutableDictionary *table = [NSMutableDictionary dictionary];
@@ -164,7 +163,7 @@ NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase
             @"mode": @(workload->draw.mode),
             @"first": @(workload->draw.first),
             @"count": @(workload->draw.count),
-            @"index_type": @(index_type),
+            @"index_type": @(workload->draw.index_type),
             @"indexed": @(workload->draw.indexed),
             @"index_buffer": @(workload->draw.index_buffer),
             @"index_offset": @(workload->draw.index_offset),

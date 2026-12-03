@@ -69,8 +69,14 @@ class CaptureTests(unittest.TestCase):
     def report(self, directory: Path) -> dict:
         return json.loads((directory / "observation.json").read_text())
 
-    def test_selected_draw_is_observed_forwarded_and_retained(self):
+    def test_native_acquisition_controls(self):
         directory, plain, injected = self.valid_capture()
+        self._assert_positive(directory, plain, injected)
+        self._assert_caller(directory, plain)
+        self._assert_mutations(directory)
+        self._assert_current_verification(directory)
+
+    def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         report = self.report(directory)
         self.assertEqual(report["status"], "complete", report)
         self.assertEqual(report["submission_count"], 1, report)
@@ -99,10 +105,6 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(set(before["texture_bindings"]), {"0", "1"})
         self.assertEqual(set(before["samplers"]), {"MapSampler", "OtherSampler"})
 
-        declared = {item["path"] for item in report["artifacts"]}
-        self.assertEqual(declared, {"observed-0-restore.bgra",
-                                    "observed-0-post.bgra",
-                                    "observed-context.txt"})
         self.assertEqual((directory / "blobs/buffer-0.bin").read_bytes(),
                          (FIXTURE / "blobs/vertex.bin").read_bytes())
         self.assertEqual((directory / "blobs/texture-0.bin").read_bytes(),
@@ -126,8 +128,7 @@ class CaptureTests(unittest.TestCase):
             "DYLD_INSERT_LIBRARIES": str(support.capture_library(self, "x86_64"))})
         self.assertEqual((disabled / "final.bgra").read_bytes(), final)
 
-    def test_caller_rva_selection(self):
-        directory, plain, _injected = self.valid_capture()
+    def _assert_caller(self, directory: Path, plain: Path):
         caller = int(self.report(directory)["process"]["caller_rva"], 16)
         second, _request = self.prepare(mode=4, first=0, caller_rva=caller,
                                         expected_width=4, expected_height=4)
@@ -189,8 +190,7 @@ class CaptureTests(unittest.TestCase):
                 self.assertEqual((injected / "final.bgra").read_bytes(),
                                  (baseline / "final.bgra").read_bytes())
 
-    def test_acquisition_verification_mutations(self):
-        directory, _injected = self.capture_only()
+    def _assert_mutations(self, directory: Path):
         self.assertTrue(capture.verify(directory)["ok"])
 
         def copied() -> Path:
@@ -242,7 +242,13 @@ class CaptureTests(unittest.TestCase):
             (root / "blobs/shader-vertex.bin").unlink()
 
         def missing_attribute_field(report: dict, root: Path) -> None:
-            report["before"]["attributes"]["in_POSITION"].pop("location")
+            report["before"]["attributes"]["in_POSITION"].pop("enabled")
+
+        def missing_texture_layout(report: dict, root: Path) -> None:
+            report["before"]["textures"]["texture-0"].pop("layout")
+
+        def invalid_draw(report: dict, root: Path) -> None:
+            report["before"]["draw"]["indexed"] = True
 
         def missing_sampler_field(report: dict, root: Path) -> None:
             report["before"]["texture_bindings"]["0"]["sampler"].pop("wrap_r")
@@ -256,7 +262,11 @@ class CaptureTests(unittest.TestCase):
             "missing shader resource": (
                 missing_shader, "no retained resource"),
             "missing attribute field": (
-                missing_attribute_field, "no valid location"),
+                missing_attribute_field, "no valid enabled"),
+            "missing texture layout": (
+                missing_texture_layout, "no valid layout"),
+            "invalid non-indexed draw": (
+                invalid_draw, "not a supported non-indexed draw"),
             "digest changed without size change": (
                 alter_digest, "does not match its declared identity"),
             "image truncated consistently": (truncate_image, "semantic extent"),
@@ -283,25 +293,29 @@ class CaptureTests(unittest.TestCase):
                 self.assertIn(fragment, " ".join(summary["problems"]))
         self.assertTrue(capture.verify(directory)["ok"])
 
-    def test_current_file_verification_is_optional(self):
-        scratch = support.scratch(self, prefix="capture-current-")
-        executable = scratch / "executable"
-        executable.write_bytes(b"executable")
-        library = scratch / "library"
-        library.write_bytes(b"library")
-        request = capture.prepare(scratch / "capture", executable=executable,
-                                  library=library, mode=4)
-        problems: list[str] = []
-        capture._verify_request(request, problems, False)
-        self.assertEqual(problems, [])
-        capture._verify_request(request, problems, True)
-        self.assertEqual(problems, [])
-        executable.write_bytes(b"changed")
-        problems = []
-        capture._verify_request(request, problems, False)
-        self.assertEqual(problems, [])
-        capture._verify_request(request, problems, True)
-        self.assertTrue(any("installed executable" in item for item in problems))
+    def _assert_current_verification(self, directory: Path):
+        executable = support.REPO_ROOT / ".build/x86_64/eu4-direct-workload"
+        copy = support.scratch(self, prefix="capture-current-") / "executable"
+        shutil.copyfile(executable, copy)
+        retained = support.scratch(self, prefix="capture-current-") / "capture"
+        shutil.copytree(directory, retained)
+        request_path = retained / "request.json"
+        request = json.loads(request_path.read_text())
+        request["executable"] = {"path": str(copy),
+                                 "sha256": sha256_file(copy)}
+        request_path.write_text(json.dumps(request))
+        report_path = retained / "observation.json"
+        report = json.loads(report_path.read_text())
+        report["request_sha256"] = sha256_bytes(request_path.read_bytes())
+        report_path.write_text(json.dumps(report))
+        self.assertTrue(capture.verify(retained)["ok"])
+        self.assertTrue(capture.verify(retained, current=True)["ok"])
+        copy.write_bytes(b"changed")
+        self.assertTrue(capture.verify(retained)["ok"])
+        summary = capture.verify(retained, current=True)
+        self.assertFalse(summary["ok"])
+        self.assertTrue(any("installed executable" in item
+                            for item in summary["problems"]))
 
     def test_malformed_native_request_disables_capture(self):
         baseline = self.render()

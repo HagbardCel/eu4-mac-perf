@@ -61,10 +61,9 @@ static void write_context(const Eu4GlObservation *observation) {
 }
 
 static void write_phase(const Eu4GlObservation *observation, int phase,
-                        NSString *label, uint32_t index_type, int submitted) {
+                        NSString *label, int submitted) {
     NSDictionary *record = eu4_gl_phase_record(observation, phase, label,
-                                               transition, index_type, submitted,
-                                               nil);
+                                               transition, submitted, nil);
     NSData *row = [NSJSONSerialization dataWithJSONObject:record options:0
                                                    error:NULL];
     if (row == nil || fwrite(row.bytes, 1, row.length, stdout) != row.length ||
@@ -94,7 +93,7 @@ static void boundary(Eu4Draw draw) {
         die_observation(reason);
     }
     if (transition == 0) write_context(&observation);
-    write_phase(&observation, 0, @"restore", 0, 0);
+    write_phase(&observation, 0, @"restore", 0);
     if (!omit_draw) glDrawArrays((GLenum)draw.mode, draw.first,
                                  (GLsizei)draw.count);
     glFinish();
@@ -103,7 +102,7 @@ static void boundary(Eu4Draw draw) {
         eu4_gl_observation_release(&observation);
         die_observation(reason);
     }
-    write_phase(&observation, 1, @"post", 0, omit_draw ? 0 : 1);
+    write_phase(&observation, 1, @"post", omit_draw ? 0 : 1);
     eu4_gl_observation_release(&observation);
     transition++;
 }

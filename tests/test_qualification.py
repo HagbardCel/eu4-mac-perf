@@ -77,13 +77,15 @@ class QualificationTests(unittest.TestCase):
                 },
                 "attributes": {
                     "in_POSITION": {
-                        "buffer": position, "location": 0, "components": 2,
-                        "gl_type": 5126, "stride": 20, "offset": 0,
-                        "normalized": 0, "integer": 0, "divisor": 0},
+                        "buffer": position, "location": 0, "enabled": 1,
+                        "components": 2, "gl_type": 5126, "stride": 20,
+                        "offset": 0, "normalized": 0, "integer": 0,
+                        "divisor": 0},
                     "in_TINT": {
-                        "buffer": texcoord, "location": 1, "components": 3,
-                        "gl_type": 5126, "stride": 20, "offset": 8,
-                        "normalized": 0, "integer": 0, "divisor": 0},
+                        "buffer": texcoord, "location": 1, "enabled": 1,
+                        "components": 3, "gl_type": 5126, "stride": 20,
+                        "offset": 8, "normalized": 0, "integer": 0,
+                        "divisor": 0},
                 },
             }
 
@@ -96,6 +98,10 @@ class QualificationTests(unittest.TestCase):
             record("buffer-0", "buffer-1"))
         self.assertNotEqual(separate["in_POSITION"]["resource"],
                             separate["in_TINT"]["resource"])
+        self.assertEqual(shared["in_POSITION"]["resource"],
+                         qualify.normalized_attributes(
+                             record("buffer-1", "buffer-1"))[
+                                 "in_POSITION"]["resource"])
         self.assertEqual(qualify.resource_labels({"a": "x", "b": "x"}),
                          {"a": "a", "b": "a"})
         with self.assertRaises(ValueError):
@@ -108,20 +114,56 @@ class QualificationTests(unittest.TestCase):
                 "attributes": {"in_POSITION": {"buffer": True}}})
 
     def test_expected_subset_and_omission_state(self):
-        expected = {"state": {"blend": True, "depth_test": False},
-                    "attachment": {"depth_type": 0, "samples": 0}}
+        expected = {"state": {"blend": True, "depth_test": False}}
         observed = {"state": {"blend": True, "depth_test": False,
-                              "color_mask": [1, 1, 1, 1]},
-                    "attachment": {"depth_type": 0, "samples": 0,
-                                   "color_type": 0x1702}}
+                              "color_mask": [1, 1, 1, 1]}}
         self.assertTrue(qualify.expected_matches(expected, observed))
         self.assertFalse(qualify.expected_matches(
             {"state": {"blend": False}}, observed))
-        self.assertFalse(qualify.expected_matches(
-            {"attachment": {"depth_type": 1}}, observed))
-        restored = {"submitted": 0, "state": observed["state"]}
-        omitted = {"submitted": 0, "state": observed["state"]}
-        self.assertEqual(restored, omitted)
+        expectations = {
+            "restore": {"state": {"blend": True}, "submitted": 0},
+            "post": {"state": {"blend": True}, "submitted": 1},
+        }
+        draw = [{"state": {"blend": True}, "submitted": 0},
+                {"state": {"blend": True}, "submitted": 1}]
+        omit = [{"state": {"blend": True}, "submitted": 0},
+                {"state": {"blend": True}, "submitted": 0}]
+        self.assertEqual(qualify.compare_gl_rows(
+            {"draw": draw, "omit": omit}, expectations), [])
+        # Unexpected attachment state, missing/extra resources.
+        with_attachment = {
+            "restore": {"attachment": {"depth_type": 0}, "submitted": 0},
+            "post": {"attachment": {"depth_type": 0}, "submitted": 1},
+        }
+        draw_attachment = [{"attachment": {"depth_type": 1}, "submitted": 0},
+                           {"attachment": {"depth_type": 1}, "submitted": 1}]
+        omit_attachment = [{"attachment": {"depth_type": 1}, "submitted": 0},
+                           {"attachment": {"depth_type": 1}, "submitted": 0}]
+        self.assertTrue(qualify.compare_gl_rows(
+            {"draw": draw_attachment, "omit": omit_attachment}, with_attachment))
+        with_resources = {
+            "restore": {"resources": {"buffer-0": {}}, "submitted": 0},
+            "post": {"resources": {"buffer-0": {}}, "submitted": 1},
+        }
+        self.assertTrue(qualify.compare_gl_rows(
+            {"draw": [{"resources": {}, "submitted": 0},
+                      {"resources": {}, "submitted": 1}],
+             "omit": [{"resources": {}, "submitted": 0},
+                      {"resources": {}, "submitted": 0}]}, with_resources))
+        # Changed omission-only state.
+        changed_omit = [{"state": {"blend": True}, "submitted": 0},
+                        {"state": {"blend": False}, "submitted": 0}]
+        self.assertTrue(qualify.compare_gl_rows(
+            {"draw": draw, "omit": changed_omit}, expectations))
+        # Unexpected submission.
+        extra_submission = [{"state": {"blend": True}, "submitted": 0},
+                            {"state": {"blend": True}, "submitted": 0}]
+        self.assertTrue(qualify.compare_gl_rows(
+            {"draw": extra_submission, "omit": omit}, expectations))
+        self.assertTrue(qualify.compare_gl_rows(
+            {"draw": draw, "omit": [{"state": {"blend": True}, "submitted": 1},
+                                    {"state": {"blend": True}, "submitted": 0}]},
+            expectations))
 
     def test_native_status_pairs(self):
         cases = [

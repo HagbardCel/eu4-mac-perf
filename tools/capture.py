@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -29,17 +30,6 @@ CONTINUITY_FIELDS = (
     "attachment_type", "attachment_level", "attachment_name", "format", "width",
     "height", "samples", "depth_type", "stencil_type", "framebuffer_status",
     "context",
-)
-STATE_FIELDS = (
-    "blend", "blend_src_rgb", "blend_dst_rgb", "blend_src_alpha",
-    "blend_dst_alpha", "blend_eq_rgb", "blend_eq_alpha", "color_mask",
-    "depth_test", "depth_func", "depth_write", "depth_range", "stencil_test",
-    "stencil_func", "stencil_ref", "stencil_value_mask", "stencil_fail",
-    "stencil_zfail", "stencil_zpass", "stencil_write_mask", "cull", "cull_mode",
-    "front_face", "polygon_mode", "polygon_offset_fill",
-    "polygon_offset_factor", "polygon_offset_units", "alpha_test", "alpha_func",
-    "alpha_ref", "scissor", "scissor_box", "viewport", "dither", "multisample",
-    "framebuffer_srgb", "logic_op", "logic_mode",
 )
 
 
@@ -124,6 +114,35 @@ def _mapping(value, name: str, problems: list[str]) -> dict:
     return value
 
 
+def _field_ok(value, kind: str) -> bool:
+    if kind == "int":
+        return _integer(value)
+    if kind == "bool":
+        return isinstance(value, bool)
+    if kind == "bool_int":
+        return isinstance(value, bool) or (_integer(value) and value in (0, 1))
+    if kind == "num":
+        return _number(value)
+    if kind == "str":
+        return isinstance(value, str) and bool(value)
+    if kind.startswith("int"):
+        count = int(kind[3:])
+        return isinstance(value, list) and len(value) == count and \
+            all(_integer(item) for item in value)
+    if kind.startswith("num"):
+        count = int(kind[3:])
+        return isinstance(value, list) and len(value) == count and \
+            all(_number(item) for item in value)
+    return False
+
+
+def _require(problems: list[str], record: dict, name: str,
+             fields: dict[str, str]) -> None:
+    for field, kind in fields.items():
+        if not _field_ok(record.get(field), kind):
+            problems.append(f"{name} has no valid {field}")
+
+
 def verify(directory: Path | str, *, current: bool = False) -> dict:
     """Validate one completed raw acquisition against its own request.
 
@@ -194,6 +213,8 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
     if observation.get("status") != "complete":
         problems.append(f"status is {observation.get('status')!r}: "
                         f"{observation.get('reason', '')}")
+    if not (observation.get("continuity") or {}).get("established"):
+        problems.append("a completed acquisition did not establish continuity")
     counter = observation.get("submission_count")
     if not _integer(counter) or counter != 1:
         problems.append("the transaction does not record exactly one submission")
@@ -247,35 +268,48 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append(f"the observed {key} does not satisfy the request")
 
     draw = _mapping(before.get("draw"), "draw", problems)
+    _require(problems, draw, "draw", {
+        "mode": "int", "first": "int", "count": "int", "index_type": "int",
+        "indexed": "bool", "index_buffer": "int", "index_offset": "int",
+        "base_vertex": "int", "instance_count": "int"})
+    if draw.get("indexed") is not False or draw.get("index_type") != 0 or \
+            draw.get("base_vertex") != 0 or draw.get("instance_count") != 1:
+        problems.append("the observed draw is not a supported non-indexed draw")
     for key in ("mode", "first", "count"):
-        if not _integer(draw.get(key)):
-            problems.append(f"the observed draw has no valid {key}")
-        elif key in selection and selection[key] != draw[key]:
+        if key in selection and selection[key] != draw.get(key):
             problems.append(f"the observed {key} does not satisfy the request")
 
     state = _mapping(before.get("state"), "state", problems)
-    for field in STATE_FIELDS:
-        if field not in state:
-            problems.append(f"the effective state has no {field}")
-    if not isinstance(state.get("color_mask"), list) or \
-            len(state.get("color_mask")) != 4 or \
-            not all(_integer(item) and item in (0, 1) for item in state["color_mask"]):
-        problems.append("the colour mask is malformed")
-    if not isinstance(state.get("depth_range"), list) or \
-            len(state.get("depth_range")) != 2 or \
-            not all(_number(item) for item in state["depth_range"]):
-        problems.append("the depth range is malformed")
+    _require(problems, state, "state", {
+        "blend": "bool", "depth_test": "bool", "depth_write": "bool",
+        "stencil_test": "bool", "cull": "bool", "dither": "bool",
+        "scissor": "bool", "multisample": "bool", "framebuffer_srgb": "bool",
+        "logic_op": "bool", "alpha_test": "bool",
+        "polygon_offset_fill": "bool", "color_mask": "int4",
+        "depth_range": "num2", "viewport": "int4", "scissor_box": "int4",
+        "polygon_mode": "int2", "blend_src_rgb": "int", "blend_dst_rgb": "int",
+        "blend_src_alpha": "int", "blend_dst_alpha": "int",
+        "blend_eq_rgb": "int", "blend_eq_alpha": "int", "depth_func": "int",
+        "stencil_func": "int", "stencil_ref": "int",
+        "stencil_value_mask": "int", "stencil_fail": "int",
+        "stencil_zfail": "int", "stencil_zpass": "int",
+        "stencil_write_mask": "int", "cull_mode": "int", "front_face": "int",
+        "logic_mode": "int", "alpha_func": "int", "alpha_ref": "num",
+        "polygon_offset_factor": "num", "polygon_offset_units": "num"})
+    if not math.isfinite(state.get("alpha_ref", float("nan"))) or \
+            not math.isfinite(state.get("polygon_offset_factor", float("nan"))) or \
+            not math.isfinite(state.get("polygon_offset_units", float("nan"))) or \
+            not all(math.isfinite(item) for item in state.get("depth_range", [])):
+        problems.append("the effective state has a non-finite parameter")
     context = _mapping(observation.get("context"), "context", problems)
-    for field in ("vendor", "renderer", "version"):
-        if not isinstance(context.get(field), str) or not context[field]:
-            problems.append(f"the context has no {field}")
-    if not _integer(context.get("profile")):
-        problems.append("the context has no valid profile")
+    _require(problems, context, "context", {"vendor": "str", "renderer": "str",
+                                            "version": "str", "profile": "int"})
+    if context.get("profile") != 4096:
+        problems.append("the observed context is not the legacy profile")
     target_record = _mapping(before.get("target"), "target", problems)
-    for field in ("width", "height", "internal_format", "samples", "srgb",
-                  "color_bits"):
-        if field not in target_record:
-            problems.append(f"the target has no {field}")
+    _require(problems, target_record, "target", {
+        "width": "int", "height": "int", "internal_format": "int",
+        "samples": "int", "srgb": "bool", "color_bits": "int4"})
     if target_record.get("width") != width or target_record.get("height") != height:
         problems.append("the target declaration disagrees with the attachment")
     color_bits = target_record.get("color_bits")
@@ -320,10 +354,10 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append(f"attribute {name} has no retained buffer")
         else:
             referenced.add(identity)
-        for field in ("location", "components", "gl_type", "stride", "offset",
-                      "normalized", "integer", "divisor"):
-            if not _integer(attribute.get(field)):
-                problems.append(f"attribute {name} has no valid {field}")
+        _require(problems, attribute, f"attribute {name}", {
+            "location": "int", "enabled": "int", "components": "int",
+            "gl_type": "int", "stride": "int", "offset": "int",
+            "normalized": "int", "integer": "int", "divisor": "int"})
         if not _integer(attribute.get("components")) or \
                 not 1 <= attribute["components"] <= 4:
             problems.append(f"attribute {name} has malformed components")
@@ -335,6 +369,8 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append(f"uniform {name} has no retained payload")
             continue
         referenced.add(identity)
+        _require(problems, uniform, f"uniform {name}", {
+            "components": "int", "elements": "int"})
         if not _integer(uniform.get("components")) or \
                 not 1 <= uniform["components"] <= 4 or \
                 not _integer(uniform.get("elements")) or uniform["elements"] < 1:
@@ -360,10 +396,13 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             continue
         referenced.add(identity)
         texture = _mapping(textures[identity], f"texture {identity}", problems)
-        for field in ("target", "base_level", "max_level", "level", "width",
-                      "height", "internal_format", "row_stride"):
-            if not _integer(texture.get(field)):
-                problems.append(f"texture {identity} has no valid {field}")
+        _require(problems, texture, f"texture {identity}", {
+            "target": "int", "base_level": "int", "max_level": "int",
+            "level": "int", "width": "int", "height": "int",
+            "internal_format": "int", "layout": "int", "row_stride": "int"})
+        if texture.get("target") != 0x0DE1 or texture.get("layout") != 0 or \
+                texture.get("level") != 0:
+            problems.append(f"texture {identity} is not a supported 2D level-0 texture")
         if not _integer(texture.get("width")) or texture["width"] < 1 or \
                 not _integer(texture.get("height")) or texture["height"] < 1:
             problems.append(f"texture {identity} has a malformed extent")

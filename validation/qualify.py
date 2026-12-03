@@ -565,13 +565,49 @@ def resource_labels(bindings: dict) -> dict:
     }
 
 
-def expected_matches(expected, actual) -> bool:
-    """Expected-subset comparison for the historically authoritative state."""
+def _state_matches(expected, actual) -> bool:
     if isinstance(expected, dict):
         return isinstance(actual, dict) and all(
-            key in actual and expected_matches(value, actual[key])
+            key in actual and _state_matches(value, actual[key])
             for key, value in expected.items())
     return expected == actual
+
+
+def expected_matches(expected, actual) -> bool:
+    """Authoritative expected state is a subset; every other field is exact."""
+    if not isinstance(expected, dict) or not isinstance(actual, dict):
+        return expected == actual
+    for key, value in expected.items():
+        if key not in actual:
+            return False
+        if key == "state":
+            if not _state_matches(value, actual[key]):
+                return False
+        elif value != actual[key]:
+            return False
+    return True
+
+
+def compare_gl_rows(comparison: dict, expectations: dict) -> list[str]:
+    """Compare restored and post rows, submission and omission agreement."""
+    problems = []
+    draw = comparison["draw"]
+    for phase in ("restore", "post"):
+        index = 0 if phase == "restore" else 1
+        for field, expected in expectations[phase].items():
+            actual = draw[index].get(field)
+            if not expected_matches(expected, actual):
+                problems.append(f"{phase}.{field} differs: expected {expected!r} "
+                                f"observed {actual!r}")
+        if phase == "post" and draw[1].get("submitted") != 1:
+            problems.append("the normal control did not submit exactly one draw")
+        if comparison["omit"][index].get("submitted") != 0:
+            problems.append("the omission control submitted a draw")
+    if comparison["omit"] != [{**draw[0], "submitted": 0},
+                              {**draw[1], "submitted": 0}]:
+        problems.append("the omission control observed restored state that the "
+                        "normal control did not")
+    return problems
 
 
 def normalized_attributes(record: dict) -> dict:
@@ -589,7 +625,7 @@ def normalized_attributes(record: dict) -> dict:
             raise ValueError(f"attribute {name} has a malformed buffer identity")
         normalized[name] = {
             "location": attribute["location"],
-            "enabled": 1,
+            "enabled": attribute["enabled"],
             "components": attribute["components"],
             "type": attribute["gl_type"],
             "stride": attribute["stride"],
@@ -794,6 +830,8 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         try:
             rows = [json.loads(line)
                     for line in completed.stdout.splitlines() if line.strip()]
+            if not all(isinstance(row, dict) for row in rows):
+                raise ValueError("observation rows are not objects")
         except (ValueError, KeyError, TypeError) as malformed:
             raise QualificationProblem(
                 "execution_error",
@@ -827,27 +865,12 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     try:
         comparison = {mode: canonical_rows(observation["rows"])
                       for mode, observation in observations.items()}
-    except (ValueError, TypeError) as malformed:
+    except (ValueError, KeyError, TypeError) as malformed:
         raise QualificationProblem(
             "execution_error", f"malformed GL resource observation: {malformed}") from malformed
     for mode, observation in observations.items():
         check_environment(observation["environment"], case.get("environment"))
-    problems = []
-    for phase in ("restore", "post"):
-        index = 0 if phase == "restore" else 1
-        for field, expected in expectations[phase].items():
-            actual = comparison["draw"][index].get(field)
-            if not expected_matches(expected, actual):
-                problems.append(f"{phase}.{field} differs: expected {expected!r} "
-                                f"observed {actual!r}")
-        if phase == "post" and comparison["draw"][1].get("submitted") != 1:
-            problems.append("the normal control did not submit exactly one draw")
-        if comparison["omit"][index].get("submitted") != 0:
-            problems.append("the omission control submitted a draw")
-    if comparison["omit"] != [{**comparison["draw"][0], "submitted": 0},
-                              {**comparison["draw"][1], "submitted": 0}]:
-        problems.append("the omission control observed restored state that the "
-                        "normal control did not")
+    problems = compare_gl_rows(comparison, expectations)
 
     statistics = {
         "restore_vs_seed": compare_pixels(
