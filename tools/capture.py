@@ -242,12 +242,14 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
     for field in ("draw_framebuffer", "read_framebuffer"):
         if not _integer(before_continuity.get(field)):
             problems.append(f"the continuity witness has no valid {field}")
+    if before_continuity.get("draw_framebuffer") != \
+            before_continuity.get("read_framebuffer"):
+        problems.append("the observed draw and read framebuffers differ")
     if before_continuity.get("format") != 0x8058:
         problems.append("the observed target is not RGBA8")
     if before_continuity.get("attachment_level") != 0:
         problems.append("the observed attachment level is not zero")
-    if not _integer(before_continuity.get("samples")) or \
-            before_continuity["samples"] > 1:
+    if before_continuity.get("samples") not in (0, 1):
         problems.append("the observed target is multisampled")
     if before_continuity.get("depth_type") != 0 or \
             before_continuity.get("stencil_type") != 0:
