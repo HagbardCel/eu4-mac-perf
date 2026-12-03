@@ -63,9 +63,12 @@ Earlier successful reports at `dea82dd5`, `7458646b` and `a86542c4` are
 retained as historical evidence at their respective paths and were not
 overwritten.
 
-Operator approval of this validator revision and of the final maintained-LOC
-allocation remains outstanding; this table reports the executed run, not an
-approved qualification claim.
+The operator approved validator revision
+`8caeb8b83024cba3c8aa320d8d5d882085f54150` on 2026-12-03 for the documented
+five-case scope, including the synthetic translated-geometry case, and approved
+the phase-specific combined maintained-source increase of +2,250 LOC against
+`2a1b5b7d` (9,498 maintained LOC). The overall 29,500-LOC repository objective
+is unchanged.
 
 ## Acceptance workflow
 

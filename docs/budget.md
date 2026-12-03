@@ -148,9 +148,10 @@ the qualification package's 321 lines include the shared output-admission
 primitive and the qualification-boundary regression controls now attributed to
 it.
 
-Explicit operator approval of this final allocation and of the qualified
-validator revision remains outstanding; neither is self-granted. The overall
-29,500-line repository objective is unchanged.
+The operator approved this phase-specific allocation on 2026-12-03: combined
+maintained-source increase +2,250 LOC against `2a1b5b7d` (9,498 maintained
+LOC), split +1,929 C.1 implementation and +321 trusted-validation package. The
+overall 29,500-line repository objective is unchanged.
 
 The five-case run at the corrected revision is recorded in [status.md](status.md).
 Its report supersedes earlier reports without overwriting them.
