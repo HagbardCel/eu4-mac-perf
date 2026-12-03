@@ -65,12 +65,7 @@ def workload_resource(document: dict, directory: Path, identity: str) -> bytes:
     return data
 
 def admitted_output_file(path: Path, directory: Path) -> Path:
-    """Admit one regular output file confined to its generated directory.
-
-    Candidate execution writes this directory; the trusted reader must not
-    follow a terminal symlink or accept a non-regular file before reading or
-    hashing it.
-    """
+    """Admit a regular output file confined to its generated directory."""
     if path.is_symlink() or not path.is_file():
         raise EvidenceError(f"not a regular output file: {path}")
     resolved = path.resolve(strict=True)

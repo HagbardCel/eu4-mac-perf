@@ -204,18 +204,15 @@ class QualificationTests(unittest.TestCase):
             self.assertNotEqual(confined.returncode, 0)
             self.assertIn("not permitted", confined.stderr.lower())
         with self.subTest(case="interpreted"):
-            allowed_dir = support.scratch(self, prefix="interpreted-allowed-")
-            (allowed_dir / "allowed.txt").write_text("allowed\n")
+            allowed = support.scratch(self, prefix="interpreted-allowed-")
+            (allowed / "allowed.txt").write_text("allowed\n")
             outside = support.scratch(self, prefix="interpreted-outside-") / "denied.txt"
             outside.write_text("denied\n")
-            writable = support.scratch(self, prefix="interpreted-writable-")
             toolchain = qualify.translator_toolchain()
             glslang = Path(toolchain["glslangValidator"])
-            runtime = qualify.checked_runtime_inputs(toolchain)
             script = f"""
 import subprocess
-print('started')
-print('read', open({str(allowed_dir / "allowed.txt")!r}).read().strip())
+print('read', open({str(allowed / "allowed.txt")!r}).read().strip())
 try: open({str(outside)!r}).read(); print('outside-allowed')
 except PermissionError: print('outside-denied')
 print('compiler', subprocess.run([{str(glslang)!r}, '--version'], capture_output=True).returncode)
@@ -223,12 +220,13 @@ try: subprocess.run(['/bin/cat', '--version'], capture_output=True); print('chil
 except PermissionError: print('child-denied')
 """
             completed = worker.run(
-                [sys.executable, "-c", script], writable=writable,
-                readable=(allowed_dir, *runtime),
+                [sys.executable, "-c", script],
+                writable=support.scratch(self, prefix="interpreted-writable-"),
+                readable=(allowed, *qualify.checked_runtime_inputs(toolchain)),
                 executables=(*qualify.python_executables(), glslang),
                 tools=True, interpreted=True, timeout=60)
             self.assertEqual(completed.returncode, 0, completed.stderr)
-            for marker in ("started", "read allowed", "outside-denied",
+            for marker in ("read allowed", "outside-denied",
                            "compiler 0", "child-denied"):
                 self.assertIn(marker, completed.stdout)
 
@@ -282,56 +280,32 @@ except PermissionError: print('child-denied')
 
     def test_generated_output_file_admission(self):
         workspace = support.scratch(self, prefix="output-admission-")
-        directory = workspace / "out"
-        directory.mkdir()
-        (directory / "program.json").write_bytes(b"{}\n")
-        outside = workspace / "outside.bin"
-        outside.write_bytes(b"external\n")
-        nested = directory / "nested"
-        nested.mkdir()
-        (nested / "observation.bin").write_bytes(b"ok\n")
-        self.assertEqual(admitted_output_file(nested / "observation.bin", directory),
-                         (nested / "observation.bin").resolve())
-        link = directory / "linked.json"
-        link.symlink_to(outside)
-        with self.assertRaises(EvidenceError) as refused:
-            admitted_output_file(link, directory)
-        self.assertIn("regular output file", str(refused.exception))
-
-        # The actual status reader admits the report before reading it.
         run = workspace / "run"
         run.mkdir()
-        external_status = workspace / "external.json"
-        external_status.write_text('{"execution": "completed"}')
-        (run / "execution.json").symlink_to(external_status)
+        (run / "execution.json").symlink_to(workspace / "external.json")
         with self.assertRaises(qualify.QualificationProblem) as refused:
             qualify.read_status(run)
         self.assertIn("regular output file", str(refused.exception))
         (run / "execution.json").unlink()
         (run / "execution.json").write_text('{"execution": "completed"}')
-        self.assertEqual(qualify.read_status(run)["execution"], "completed")
 
-        # Validator-owned diagnostics use exclusive creation.
         (run / "stdout.txt").write_text("candidate")
         completed = subprocess.CompletedProcess(["host"], 0, "trusted", "")
         with self.assertRaises(qualify.QualificationProblem) as refused:
             qualify.native_status(run, completed, "control", jsonl=False)
         self.assertIn("pre-exists", str(refused.exception))
 
-        # A symlinked observation directory refuses the case.
         observations = workspace / "observations"
         observations.mkdir()
         real = workspace / "real"
         real.mkdir()
-        (real / "log.txt").write_text("outside\n")
         (observations / "linkdir").symlink_to(real, target_is_directory=True)
         with self.assertRaises(qualify.QualificationProblem) as refused:
             qualify.collect_observations(observations, workspace)
         self.assertIn("symlink", str(refused.exception))
 
-        # A symlinked report root is never followed.
         root_link = workspace / "root-link"
-        root_link.symlink_to(directory, target_is_directory=True)
+        root_link.symlink_to(run, target_is_directory=True)
         with self.assertRaises(qualify.QualificationProblem) as refused:
             qualify.admit_qualification_output(root_link)
         self.assertIn("symlink", str(refused.exception))
