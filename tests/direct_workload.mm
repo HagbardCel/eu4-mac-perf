@@ -17,7 +17,6 @@
 #include "adapter.h"
 #include "draw_semantics.h"
 #include "gl/backend.h"
-#include "sha256.h"
 #include "workload.h"
 
 static Eu4Bytes borrowed(NSData *data) {
@@ -399,25 +398,67 @@ int main(int argc, char **argv) {
 
         int failures = 0;
 
-        /* Validation is a pure check: repeated validation must not alter the
-         * producer-owned initial bytes. */
-        char before[EU4_HASH_CAP], after[EU4_HASH_CAP];
-        if (!eu4_sha256_bytes(buffers[0].bytes.data, buffers[0].bytes.size, before) ||
-            eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK ||
-            eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK ||
-            !eu4_sha256_bytes(buffers[0].bytes.data, buffers[0].bytes.size, after) ||
-            strcmp(before, after) != 0) {
-            fprintf(stderr, "repeated validation changed the initial payload\n");
+        /* Ordered execution control: invalid initial index bytes are corrected
+         * by operation 0 and consumed by operation 1. */
+        float ordered_vertices[15] = {
+            -1.0f, -1.0f, 0.0f, 1.0f, 0.0f,
+            -0.5f, -1.0f, 0.0f, 1.0f, 0.0f,
+            -1.0f, -0.5f, 0.0f, 1.0f, 0.0f};
+        uint16_t bad_indices[3] = {1000, 1000, 1000};
+        uint16_t good_indices[3] = {0, 1, 2};
+        uint16_t original_bad[3];
+        memcpy(original_bad, bad_indices, sizeof(bad_indices));
+        Eu4Buffer ordered_buffers[3] = {
+            {{(const uint8_t *)ordered_vertices, sizeof(ordered_vertices)}},
+            {{(const uint8_t *)bad_indices, sizeof(bad_indices)}},
+            {{(const uint8_t *)good_indices, sizeof(good_indices)}}};
+        Eu4Attribute ordered_attributes[2] = {attributes[0], attributes[1]};
+        Eu4Operation ordered_operations[2] = {};
+        ordered_operations[0].kind = EU4_OP_BUFFER_UPDATE;
+        ordered_operations[0].value.buffer_update.buffer = 1;
+        ordered_operations[0].value.buffer_update.offset = 0;
+        ordered_operations[0].value.buffer_update.data =
+            (Eu4Bytes){(const uint8_t *)good_indices, sizeof(good_indices)};
+        ordered_operations[1].kind = EU4_OP_DRAW;
+        Eu4DrawOperation *ordered_draw = &ordered_operations[1].value.draw;
+        ordered_draw->target = 0;
+        ordered_draw->program = 0;
+        ordered_draw->draw =
+            (Eu4Draw){.mode = 4, .first = 0, .count = 3, .indexed = true,
+                      .index_type = 0x1403u, .index_buffer = 1,
+                      .index_offset = 0, .base_vertex = 0,
+                      .instance_count = 1};
+        ordered_draw->state = workload.state;
+        ordered_draw->attributes = ordered_attributes;
+        ordered_draw->attribute_count = 2;
+        Eu4Target ordered_target = workload.target;
+        ordered_target.color_texture = -1;
+        Eu4Program ordered_program = workload.program;
+        Eu4Workload ordered = {
+            .buffers = ordered_buffers, .buffer_count = 3,
+            .attributes = ordered_attributes, .attribute_count = 2,
+            .targets = &ordered_target, .target_count = 1,
+            .programs = &ordered_program, .program_count = 1,
+            .operations = ordered_operations, .operation_count = 2,
+            .output_target = 0};
+        if (eu4_workload_validate(&ordered, reason, sizeof(reason)) != EU4_OK ||
+            eu4_workload_validate(&ordered, reason, sizeof(reason)) != EU4_OK ||
+            memcmp(original_bad, bad_indices, sizeof(bad_indices)) != 0) {
+            fprintf(stderr, "repeated ordered validation changed initial bytes: %s\n",
+                    reason);
             failures++;
         }
 
-        /* The backend admits only the declared operation order. */
         void *cursor_context = NULL, *cursor_format = NULL;
         if (eu4_gl_context_open(&cursor_context, &cursor_format, reason,
-                                sizeof(reason)) == EU4_OK) {
+                                sizeof(reason)) != EU4_OK) {
+            fprintf(stderr, "ordered control has no native context: %s\n", reason);
+            failures++;
+        } else {
             CGLSetCurrentContext((CGLContextObj)cursor_context);
             Eu4GlResources *cursor = NULL;
-            if (gl_prepare(&workload, &cursor, reason, sizeof(reason)) != EU4_OK) {
+            if (gl_prepare(&ordered, &cursor, reason, sizeof(reason)) != EU4_OK) {
+                fprintf(stderr, "ordered control preparation failed: %s\n", reason);
                 failures++;
             } else {
                 if (gl_execute_operation(cursor, 1, reason, sizeof(reason)) !=
@@ -426,12 +467,16 @@ int main(int argc, char **argv) {
                     failures++;
                 }
                 if (gl_execute_operation(cursor, 0, reason, sizeof(reason)) != EU4_OK) {
-                    fprintf(stderr, "the next operation was refused: %s\n", reason);
+                    fprintf(stderr, "the first operation was refused: %s\n", reason);
                     failures++;
                 }
                 if (gl_execute_operation(cursor, 0, reason, sizeof(reason)) !=
                     EU4_INVALID_INPUT) {
                     fprintf(stderr, "a repeated operation was admitted\n");
+                    failures++;
+                }
+                if (gl_execute_operation(cursor, 1, reason, sizeof(reason)) != EU4_OK) {
+                    fprintf(stderr, "the indexed operation was refused: %s\n", reason);
                     failures++;
                 }
             }

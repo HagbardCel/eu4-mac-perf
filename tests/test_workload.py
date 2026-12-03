@@ -264,15 +264,8 @@ class OrderedWorkloadContractTests(unittest.TestCase):
 
         def missing_uniform(directory, document):
             body = struct.pack("<4f", 1.0, 0.0, 0.0, 1.0)
-            (directory / "blobs/u.bin").write_bytes(body)
-            (directory / "blobs/shader-uniform.frag").write_bytes(shader)
-            document["resources"].extend([
-                {"id": "u", "blob": "blobs/u.bin", "bytes": 16,
-                 "sha256": sha256_bytes(body)},
-                {"id": "shader-uniform",
-                 "blob": "blobs/shader-uniform.frag",
-                 "bytes": len(shader),
-                 "sha256": sha256_bytes(shader)}])
+            support.add_resource(directory, document, "u", body)
+            support.add_resource(directory, document, "shader-uniform", shader)
             document["programs"][0]["fragment"] = {"source": "shader-uniform"}
             document["operations"][0]["uniforms"] = [
                 {"name": "u_Color", "type": "float", "components": 4,
@@ -283,28 +276,20 @@ class OrderedWorkloadContractTests(unittest.TestCase):
         array_shader = (b"#version 120\nuniform vec4 u_Colors[2];\n"
                         b"void main() { gl_FragColor = u_Colors[0] + u_Colors[1]; }\n")
 
-        def partial_array(directory, document, rows, elements, payload):
-            (directory / "blobs/array.frag").write_bytes(array_shader)
-            (directory / "blobs/array.bin").write_bytes(payload)
-            document["resources"].extend([
-                {"id": "array-shader", "blob": "blobs/array.frag",
-                 "bytes": len(array_shader), "sha256": sha256_bytes(array_shader)},
-                {"id": "array-values", "blob": "blobs/array.bin",
-                 "bytes": len(payload), "sha256": sha256_bytes(payload)}])
+        def partial_array(directory, document, rows, elements, payload,
+                          name="u_Colors"):
+            support.add_resource(directory, document, "array-shader", array_shader)
+            support.add_resource(directory, document, "array-values", payload)
             document["programs"][0]["fragment"] = {"source": "array-shader"}
             document["operations"][0]["uniforms"] = [
                 {"name": "u_Colors", "type": "float", "components": 4,
                  "elements": 2, "buffer": "full-array"}]
-            document["resources"].append(
-                {"id": "full-array", "blob": "blobs/full-array.bin",
-                 "bytes": 32, "sha256": ""})
             full = struct.pack("<8f", 1, 0, 0, 1, 0, 1, 0, 1)
-            (directory / "blobs/full-array.bin").write_bytes(full)
-            document["resources"][-1]["sha256"] = sha256_bytes(full)
-            second = dict(document["operations"][0], uniforms=[
-                {"name": "u_Colors", "type": "float", "components": rows,
-                 "elements": elements, "buffer": "array-values"}])
-            document["operations"].append(second)
+            support.add_resource(directory, document, "full-array", full)
+            document["operations"].append(dict(
+                document["operations"][0],
+                uniforms=[{"name": name, "type": "float", "components": rows,
+                           "elements": elements, "buffer": "array-values"}]))
 
         cases = {
             "unknown draw target": (
@@ -328,15 +313,11 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                 lambda directory, d: sampled(d, True), "invalid_input",
                 "samples the attachment it writes"),
             "unevidenced texture update": (
-                lambda directory, d: d["operations"].append({
-                    "kind": "texture_update", "texture": "pre-color",
-                    "level": 0, "width": 2, "height": 2,
-                    "internal_format": 32856, "layout": "RGBA8",
-                    "compressed": False, "row_stride": 8,
-                    "data": "pre-color"}),
+                lambda directory, d: d["operations"].append(
+                    {"kind": "texture_update"}),
                 "unsupported", "no admitted execution semantics"),
             "missing active uniform": (
-                missing_uniform, "unsupported", "not supplied"),
+                missing_uniform, "unsupported", "complete active uniform set"),
             "partial uniform array": (
                 lambda directory, d: partial_array(
                     directory, d, 4, 1, struct.pack("<4f", 1, 0, 0, 1)),
@@ -345,11 +326,18 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                 lambda directory, d: partial_array(
                     directory, d, 3, 2, struct.pack("<6f", 1, 0, 0, 1, 0, 1)),
                 "unsupported", "disagrees with the linked interface"),
+            "nonzero array index": (
+                lambda directory, d: partial_array(
+                    directory, d, 4, 2, struct.pack("<8f", 1, 0, 0, 1, 0, 1, 0, 1),
+                    name="u_Colors[1]"),
+                "unsupported", "not representable"),
+            "malformed array name": (
+                lambda directory, d: partial_array(
+                    directory, d, 4, 2, struct.pack("<8f", 1, 0, 0, 1, 0, 1, 0, 1),
+                    name="u_Colors[0][0]"),
+                "unsupported", "not representable"),
             "unevidenced texture copy": (
-                lambda directory, d: d["operations"].append(
-                    {"kind": "copy", "source": "t", "texture": "pre-color",
-                     "level": 0, "source_rect": [0, 0, 1, 1],
-                     "offset": [0, 0]}),
+                lambda directory, d: d["operations"].append({"kind": "copy"}),
                 "unsupported", "no admitted execution semantics"),
         }
         wide = b"\xe8\x03"
@@ -435,6 +423,10 @@ class OrderedWorkloadContractTests(unittest.TestCase):
         blue = bytes([255, 0, 0, 255])
         expected = (green + blue + black + black) + black * 12
         self.assertEqual((out / "result.bgra").read_bytes(), expected)
+        black_pixel = bytes([0, 0, 0, 0])
+        first_image = (out / "observed-0-post.bgra").read_bytes()
+        self.assertEqual(first_image, (bytes([0, 0, 255, 255]) + black_pixel
+                                       + black_pixel * 14))
         rows = {row["transition"]: row for row in
                 (json.loads(line) for line in report["stdout"].splitlines()
                  if line.strip()) if row["phase"] == "post"}

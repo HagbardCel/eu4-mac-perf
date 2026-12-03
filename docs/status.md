@@ -39,7 +39,7 @@ commit:
 | Control | Result |
 | --- | --- |
 | ARM64 and x86-64 builds | Both compile without warnings. |
-| Maintained Python suite | 47 tests pass without skips; includes indexed exact rendering and observed draw arguments, ordered resource continuity with intermediate observations, texture formats/mip levels, sampler-state transitions, ordered temporal refusals, effective index bytes corrected before consumption, indexed/non-indexed/indexed binding transitions and a restrictive-write-mask-then-clear control. |
+| Maintained Python suite | 48 tests pass without skips; includes indexed exact rendering and observed draw arguments, ordered resource continuity with intermediate observations, texture formats/mip levels, sampler-state transitions, ordered temporal refusals, effective index bytes corrected before consumption, indexed/non-indexed/indexed binding transitions a restrictive-write-mask-then-clear control and framebuffer sRGB conversion through both a recorded clear and draws. |
 | Focused development self-test (`--self-test`, not qualification) | `synthetic-gl`, `offscreen`, `sprite`, `translated-geometry` and `constant-buffer` each report `exact`; the report explicitly carries the development-self-test status. |
 
 Established and refused:

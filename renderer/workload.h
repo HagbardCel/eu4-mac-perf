@@ -364,6 +364,46 @@ typedef struct {
     void *owner;                /* loader-owned backing store; see eu4_workload_release */
 } Eu4Workload;
 
+/* Effective execution views: both admitted forms expose the same operation and
+ * resource tables. The single-draw fields act as one-element tables. */
+static inline size_t eu4_workload_operation_count(const Eu4Workload *workload) {
+    return workload->operations != NULL ? workload->operation_count : 1;
+}
+
+static inline Eu4Operation eu4_workload_operation(const Eu4Workload *workload,
+                                                  size_t index) {
+    if (workload->operations != NULL) return workload->operations[index];
+    Eu4Operation operation = {};
+    operation.kind = (Eu4OperationKind)EU4_OP_DRAW;
+    operation.value.draw = (Eu4DrawOperation){
+        .target = 0,
+        .program = 0,
+        .draw = workload->draw,
+        .state = workload->state,
+        .attributes = workload->attributes,
+        .attribute_count = workload->attribute_count,
+        .uniforms = workload->uniforms,
+        .uniform_count = workload->uniform_count,
+        .samplers = workload->samplers,
+        .sampler_count = workload->sampler_count,
+        .texture_bindings = workload->texture_bindings,
+        .texture_binding_count = workload->texture_binding_count,
+    };
+    return operation;
+}
+
+static inline const Eu4Target *eu4_workload_target(const Eu4Workload *workload,
+                                                   uint32_t index) {
+    return workload->operations != NULL ? &workload->targets[index]
+                                        : &workload->target;
+}
+
+static inline const Eu4Program *eu4_workload_program(const Eu4Workload *workload,
+                                                     uint32_t index) {
+    return workload->operations != NULL ? &workload->programs[index]
+                                        : &workload->program;
+}
+
 /* Borrowed view of the single-draw form as the one-operation ordered form.
  * It copies only the descriptor pointers and per-draw scalars, never resource
  * tables or payloads. */

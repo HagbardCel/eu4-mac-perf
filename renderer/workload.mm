@@ -1205,6 +1205,20 @@ static Eu4Status level_payload(const Eu4TextureLevel *level, uint64_t *payload,
     return EU4_OK;
 }
 
+static Eu4Status validate_buffers(const Eu4Buffer *buffers, size_t count,
+                                  char *reason, size_t reason_size) {
+    if (count > INT32_MAX || (count > 0 && buffers == NULL)) {
+        return fail(reason, reason_size, @"buffer descriptors are missing");
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (!valid_bytes(buffers[i].bytes)) {
+            return fail(reason, reason_size,
+                        @"buffer %zu has no backing storage", i);
+        }
+    }
+    return EU4_OK;
+}
+
 static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
                                       bool storage_only_allowed, char *reason,
                                       size_t reason_size) {
@@ -1558,12 +1572,9 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                                             workload->texture_count, true, reason,
                                             reason_size);
     if (status != EU4_OK) return status;
-    for (size_t i = 0; i < workload->buffer_count; i++) {
-        if (!valid_bytes(workload->buffers[i].bytes)) {
-            return fail(reason, reason_size,
-                        @"buffer %zu has no backing storage", i);
-        }
-    }
+    status = validate_buffers(workload->buffers, workload->buffer_count, reason,
+                              reason_size);
+    if (status != EU4_OK) return status;
     for (size_t i = 0; i < workload->program_count; i++) {
         status = validate_program_descriptor(&workload->programs[i], reason,
                                               reason_size);
@@ -1757,26 +1768,20 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
         return validate_ordered(workload, reason, reason_size);
     }
     const Eu4Target *target = &workload->target;
+    if (target->color_texture >= 0) {
+        return fail(reason, reason_size,
+                    @"a single-draw target cannot alias a texture resource");
+    }
     Eu4Status status = validate_target_descriptor(target, reason, reason_size);
     if (status != EU4_OK) return status;
     status = validate_program_descriptor(&workload->program, reason, reason_size);
     if (status != EU4_OK) return status;
-    status = validate_uniform_set(workload->uniforms, workload->uniform_count,
-                                  reason, reason_size);
-    if (status != EU4_OK) return status;
     status = validate_texture_set(workload->textures, workload->texture_count,
                                   false, reason, reason_size);
     if (status != EU4_OK) return status;
-    if (workload->buffer_count > INT32_MAX ||
-        (workload->buffer_count > 0 && workload->buffers == NULL)) {
-        return fail(reason, reason_size, @"buffer descriptors are missing");
-    }
-    for (size_t i = 0; i < workload->buffer_count; i++) {
-        if (!valid_bytes(workload->buffers[i].bytes)) {
-            return fail(reason, reason_size,
-                        @"buffer %zu has no backing storage", i);
-        }
-    }
+    status = validate_buffers(workload->buffers, workload->buffer_count, reason,
+                              reason_size);
+    if (status != EU4_OK) return status;
     Eu4DrawOperation draw = eu4_workload_single_draw_view(workload);
     return validate_draw_operation(workload, &draw, NULL, 0, reason, reason_size);
 }

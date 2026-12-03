@@ -16,6 +16,7 @@
 #include <OpenGL/gl.h>
 #include <OpenGL/glext.h>
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -23,6 +24,7 @@
 #include <string.h>
 
 #include "backend.h"
+#include "draw_semantics.h"
 
 #ifndef GL_FRAMEBUFFER_SRGB
 #define GL_FRAMEBUFFER_SRGB 0x8DB9
@@ -46,13 +48,21 @@
 #define GL_FORMAT_RGBA16F 0x881Au
 #define GL_FORMAT_BC3 0x83F3u
 
-/* One reflected native uniform of a linked program. */
+/* One reflected native uniform of a linked program. `name` is the canonical
+ * base identifier; the terminal "[0]" alias is normalized away once. */
 typedef struct {
-    char name[EU4_NAME_CAP];   /* native name; arrays end in "[0]" */
+    char name[EU4_NAME_CAP];
     GLint location;
     GLenum type;
     GLint elements;
 } Eu4GlUniform;
+
+/* One linked program and its reflected uniform interface. */
+typedef struct {
+    GLuint handle;
+    Eu4GlUniform *uniforms;
+    size_t uniform_count;
+} Eu4GlProgram;
 
 /* One framebuffer configuration and the storage it owns. A canonical texture
  * resource owns target-backed colour storage, so owned_color stays zero then. */
@@ -70,9 +80,7 @@ struct Eu4GlResources {
     Eu4GlTarget *targets;
     GLuint *textures;            /* one GL texture per canonical texture resource */
     GLuint *buffers;             /* one GL buffer per workload buffer resource */
-    GLuint *programs;            /* one linked program per used program entry */
-    Eu4GlUniform **program_uniforms;
-    size_t *program_uniform_counts;
+    Eu4GlProgram *programs;      /* one linked program per used program entry */
     size_t next_operation;       /* the only operation admissible next */
     bool execution_failed;       /* a failed operation prevents any successor */
     bool *attribute_enabled;     /* native vertex-array enable state we own */
@@ -86,6 +94,8 @@ static Eu4Status reflect_uniforms(GLuint program, Eu4GlUniform **out,
 static Eu4Status apply_uniform_interface(const Eu4GlUniform *active, size_t count,
                                          const Eu4DrawOperation *draw, bool bind,
                                          char *reason, size_t reason_size);
+static void submit_clear(GLbitfield mask, const float color[4], double depth,
+                         int32_t stencil);
 
 /* One diagnostic formatter for this backend; status is explicit. */
 static Eu4Status report(Eu4Status status, char *reason, size_t size,
@@ -103,25 +113,6 @@ static Eu4Status report(Eu4Status status, char *reason, size_t size,
 #define fail(reason, size, ...) report(EU4_EXECUTION_ERROR, reason, size, __VA_ARGS__)
 #define unsupported(reason, size, ...) report(EU4_UNSUPPORTED, reason, size, __VA_ARGS__)
 
-/* Ordered workloads carry their tables; the single-draw form is the
- * one-operation special case of the same execution model. */
-static size_t operation_count(const Eu4Workload *workload) {
-    return workload->operations != NULL ? workload->operation_count : 1;
-}
-
-static Eu4Operation operation_view(const Eu4Workload *workload, size_t index,
-                                   Eu4Operation *scratch) {
-    if (workload->operations != NULL) return workload->operations[index];
-    scratch->kind = EU4_OP_DRAW;
-    scratch->value.draw = eu4_workload_single_draw_view(workload);
-    return *scratch;
-}
-
-static const Eu4Program *program_at(const Eu4Workload *workload, uint32_t index) {
-    if (workload->operations != NULL) return &workload->programs[index];
-    return &workload->program;
-}
-
 static bool same_sampler_state(const Eu4SamplerState *a, const Eu4SamplerState *b) {
     return a->min_filter == b->min_filter && a->mag_filter == b->mag_filter &&
            a->wrap_s == b->wrap_s && a->wrap_t == b->wrap_t &&
@@ -134,10 +125,6 @@ static bool same_sampler_state(const Eu4SamplerState *a, const Eu4SamplerState *
 
 static bool mipmapped_filter(uint32_t filter) {
     return filter >= 0x2700u && filter <= 0x2703u;
-}
-
-static bool sampler_supported(uint32_t compare_mode) {
-    return compare_mode == 0 || compare_mode == GL_COMPARE_R_TO_TEXTURE;
 }
 
 /* A target-backed texture declares level 0 through its target. */
@@ -171,55 +158,6 @@ static Eu4Status check_target(const Eu4Target *target, size_t index, char *reaso
     return EU4_OK;
 }
 
-static Eu4Status check_texture(const Eu4Texture *texture, size_t index,
-                               char *reason, size_t reason_size) {
-    if (texture->target != GL_TEXTURE_2D) {
-        return unsupported(reason, reason_size,
-                           "texture %zu target 0x%x is not reconstructed", index,
-                           texture->target);
-    }
-    if (texture->base_level < 0 || texture->max_level < texture->base_level) {
-        return unsupported(reason, reason_size,
-                           "texture %zu has an invalid mip level range", index);
-    }
-    for (size_t i = 0; i < texture->level_count; i++) {
-        const Eu4TextureLevel *level = &texture->levels[i];
-        switch (level->internal_format) {
-            case GL_FORMAT_RGBA8:
-            case GL_FORMAT_SRGB8_ALPHA8:
-                if (level->compressed ||
-                    (level->layout != EU4_LAYOUT_RGBA8 &&
-                     level->layout != EU4_LAYOUT_BGRA8)) {
-                    return unsupported(reason, reason_size,
-                                       "texture %zu level %u layout is not reconstructed",
-                                       index, level->level);
-                }
-                break;
-            case GL_FORMAT_RGBA16F:
-                if (level->compressed || level->layout != EU4_LAYOUT_RGBA16F) {
-                    return unsupported(reason, reason_size,
-                                       "texture %zu level %u layout is not reconstructed",
-                                       index, level->level);
-                }
-                break;
-            case GL_FORMAT_BC3:
-                if (!level->compressed ||
-                    (level->layout != EU4_LAYOUT_RGBA8 &&
-                     level->layout != EU4_LAYOUT_BGRA8)) {
-                    return unsupported(reason, reason_size,
-                                       "texture %zu level %u layout is not reconstructed",
-                                       index, level->level);
-                }
-                break;
-            default:
-                return unsupported(reason, reason_size,
-                                   "texture %zu level %u format 0x%x is not reconstructed",
-                                   index, level->level, level->internal_format);
-        }
-    }
-    return EU4_OK;
-}
-
 static const Eu4TextureLevel *declared_level(const Eu4Texture *texture,
                                              int32_t level) {
     for (size_t i = 0; i < texture->level_count; i++) {
@@ -228,14 +166,16 @@ static const Eu4TextureLevel *declared_level(const Eu4Texture *texture,
     return NULL;
 }
 
-static bool mipmapped_filter(uint32_t filter);
-
 /* The captured base/max range and effective filter decide the required chain.
  * Target-backed storage is level zero only. */
 static Eu4Status check_mip_chain(const Eu4Texture *texture, size_t index,
                                  const Eu4SamplerState *sampler, char *reason,
                                  size_t reason_size) {
     int32_t base = texture->base_level;
+    if (base < 0 || texture->max_level < base) {
+        return unsupported(reason, reason_size,
+                           "texture %zu has an invalid level range", index);
+    }
     bool storage = texture_storage_only(texture);
     if (storage) {
         if (base != 0 || texture->max_level != 0) {
@@ -342,7 +282,7 @@ static Eu4Status check_draw_operation(const Eu4Workload *workload,
                                "submission", ordinal, uniform->name);
         }
     }
-    const Eu4Program *program = program_at(workload, draw->program);
+    const Eu4Program *program = eu4_workload_program(workload, draw->program);
     for (size_t i = 0; i < program->constant_count; i++) {
         if (program->constants[i].consumed_bytes != 0) {
             return unsupported(reason, reason_size,
@@ -358,7 +298,8 @@ static Eu4Status check_draw_operation(const Eu4Workload *workload,
                                "operation %zu texture unit %u does not carry "
                                "captured sampler state", ordinal, binding->unit);
         }
-        if (!sampler_supported(binding->sampler.compare_mode)) {
+        if (binding->sampler.compare_mode != 0 &&
+            binding->sampler.compare_mode != GL_COMPARE_R_TO_TEXTURE) {
             return unsupported(reason, reason_size,
                                "operation %zu texture unit %u uses a sampler mode "
                                "that is not reconstructed", ordinal, binding->unit);
@@ -402,22 +343,11 @@ static Eu4Status check_operation(const Eu4Workload *workload,
                                  const Eu4Operation *operation, size_t ordinal,
                                  char *reason, size_t reason_size) {
     if (operation->kind == EU4_OP_DRAW) {
-        const Eu4DrawOperation *draw = &operation->value.draw;
-        if (workload->operations != NULL &&
-            (draw->target >= workload->target_count ||
-             draw->program >= workload->program_count)) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "operation %zu references a missing resource",
-                              ordinal);
-        }
-        return check_draw_operation(workload, draw, ordinal, reason, reason_size);
+        return check_draw_operation(workload, &operation->value.draw, ordinal,
+                                    reason, reason_size);
     }
     if (operation->kind == EU4_OP_CLEAR) {
         const Eu4Clear *clear = &operation->value.clear;
-        if (clear->target >= workload->target_count) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "operation %zu clears a missing target", ordinal);
-        }
         if (clear->state.gl_captured == false) {
             return unsupported(reason, reason_size,
                                "operation %zu clear does not carry the captured GL "
@@ -425,13 +355,7 @@ static Eu4Status check_operation(const Eu4Workload *workload,
         }
         return EU4_OK;
     }
-    if (operation->kind == EU4_OP_BUFFER_UPDATE) {
-        if (operation->value.buffer_update.buffer >= workload->buffer_count) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "operation %zu updates a missing buffer", ordinal);
-        }
-        return EU4_OK;
-    }
+    if (operation->kind == EU4_OP_BUFFER_UPDATE) return EU4_OK;
     return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                       "operation %zu has an unknown kind", ordinal);
 }
@@ -453,19 +377,10 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
         return unsupported(reason, reason_size, "the native extension list is unavailable");
     }
     bool anisotropy = strstr(extensions, "GL_EXT_texture_filter_anisotropic") != NULL;
-    if (workload->operations != NULL) {
-        for (size_t i = 0; i < workload->target_count; i++) {
-            Eu4Status status = check_target(&workload->targets[i], i, reason,
-                                            reason_size);
-            if (status != EU4_OK) return status;
-        }
-    } else {
-        Eu4Status status = check_target(&workload->target, 0, reason, reason_size);
-        if (status != EU4_OK) return status;
-    }
-    for (size_t i = 0; i < workload->texture_count; i++) {
-        Eu4Status status = check_texture(&workload->textures[i], i, reason,
-                                         reason_size);
+    size_t targets = workload->operations != NULL ? workload->target_count : 1;
+    for (size_t i = 0; i < targets; i++) {
+        Eu4Status status = check_target(eu4_workload_target(workload, (uint32_t)i),
+                                        i, reason, reason_size);
         if (status != EU4_OK) return status;
     }
     for (size_t i = 0; i < workload->buffer_count; i++) {
@@ -474,9 +389,8 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
                                "buffer %zu exceeds the native signed size domain", i);
         }
     }
-    for (size_t i = 0; i < operation_count(workload); i++) {
-        Eu4Operation scratch;
-        const Eu4Operation operation = operation_view(workload, i, &scratch);
+    for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
+        Eu4Operation operation = eu4_workload_operation(workload, i);
         Eu4Status status = check_operation(workload, &operation, i, reason,
                                            reason_size);
         if (status != EU4_OK) return status;
@@ -590,16 +504,24 @@ static void tight_pack(void) {
 }
 
 /* Upload one declared level into the currently bound texture. */
-static Eu4Status upload_level(const Eu4TextureLevel *level, bool allocate,
-                              char *reason, size_t reason_size) {
+static Eu4Status upload_level(const Eu4TextureLevel *level, char *reason,
+                              size_t reason_size) {
+    uint32_t row_bytes = 0;
+    uint64_t payload = 0;
+    if (level->level > INT32_MAX || level->width > INT32_MAX ||
+        level->height > INT32_MAX ||
+        !eu4_gfx_texture_extent(level->internal_format, level->width,
+                                level->height, &row_bytes, &payload) ||
+        payload > INT32_MAX) {
+        return unsupported(reason, reason_size,
+                           "texture level extent exceeds the native parameter domain");
+    }
     tight_unpack();
     if (level->compressed) {
-        size_t blocks = ((size_t)level->height + 3u) / 4u;
-        size_t size = (size_t)level->row_stride * blocks;
         glCompressedTexImage2D(GL_TEXTURE_2D, (GLint)level->level,
                                (GLint)level->internal_format,
                                (GLsizei)level->width, (GLsizei)level->height, 0,
-                               (GLsizei)size, level->data.data);
+                               (GLsizei)payload, level->data.data);
     } else {
         GLenum format = GL_RGBA;
         GLenum type = GL_UNSIGNED_BYTE;
@@ -608,15 +530,9 @@ static Eu4Status upload_level(const Eu4TextureLevel *level, bool allocate,
         } else if (level->layout == EU4_LAYOUT_RGBA16F) {
             type = GL_HALF_FLOAT;
         }
-        if (allocate) {
-            glTexImage2D(GL_TEXTURE_2D, (GLint)level->level,
-                         (GLint)level->internal_format, (GLsizei)level->width,
-                         (GLsizei)level->height, 0, format, type, level->data.data);
-        } else {
-            glTexSubImage2D(GL_TEXTURE_2D, (GLint)level->level, 0, 0,
-                            (GLsizei)level->width, (GLsizei)level->height, format,
-                            type, level->data.data);
-        }
+        glTexImage2D(GL_TEXTURE_2D, (GLint)level->level,
+                     (GLint)level->internal_format, (GLsizei)level->width,
+                     (GLsizei)level->height, 0, format, type, level->data.data);
     }
     if (glGetError() != GL_NO_ERROR) {
         return fail(reason, reason_size,
@@ -633,8 +549,7 @@ static Eu4Status prepare_texture(const Eu4Texture *texture, size_t index,
     glGenTextures(1, handle);
     glBindTexture(GL_TEXTURE_2D, *handle);
     for (size_t i = 0; i < texture->level_count; i++) {
-        Eu4Status status = upload_level(&texture->levels[i], true, reason,
-                                        reason_size);
+        Eu4Status status = upload_level(&texture->levels[i], reason, reason_size);
         if (status != EU4_OK) return status;
     }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, texture->base_level);
@@ -754,39 +669,37 @@ static Eu4Status prepare_target(const Eu4Target *target, size_t index,
     glBindFramebuffer(GL_FRAMEBUFFER, entry->framebuffer);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
-    if (target->initialization == EU4_ATTACHMENT_SEED) {
-        glViewport(0, 0, (GLsizei)target->width, (GLsizei)target->height);
-        glBindTexture(GL_TEXTURE_2D, *color);
-        tight_unpack();
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)target->width,
-                        (GLsizei)target->height,
-                        target->initial_layout == EU4_LAYOUT_BGRA8 ? GL_BGRA
-                                                                   : GL_RGBA,
-                        GL_UNSIGNED_BYTE, target->initial_color.data);
-    } else if (target->initialization == EU4_ATTACHMENT_CLEAR) {
+    if (target->initialization != EU4_ATTACHMENT_EXISTING) {
         /* Initialization is not a recorded clear: establish known contents
-           independently of any inherited write mask or scissor state. */
+           independently of any inherited mask, scissor, logic or conversion
+           state, then issue one combined clear for the attachments present. */
         glDisable(GL_SCISSOR_TEST);
         glDisable(GL_COLOR_LOGIC_OP);
         glDisable(GL_FRAMEBUFFER_SRGB);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glDepthMask(GL_TRUE);
         glStencilMask(0xFFFFFFFFu);
-        glClearColor(target->initial_color_clear[0], target->initial_color_clear[1],
-                     target->initial_color_clear[2], target->initial_color_clear[3]);
-        glClearDepth(target->initial_depth_present ? (GLdouble)target->initial_depth
-                                                   : 1.0);
-        glClearStencil(target->initial_stencil_present ? target->initial_stencil : 0);
-        glClear(GL_COLOR_BUFFER_BIT);
-    }
-    if (target->initialization != EU4_ATTACHMENT_EXISTING) {
-        if (target->depth_bits > 0) {
-            glClearDepth((GLdouble)target->initial_depth);
-            glClear(GL_DEPTH_BUFFER_BIT);
+        GLbitfield mask = 0;
+        if (target->initialization == EU4_ATTACHMENT_SEED) {
+            glViewport(0, 0, (GLsizei)target->width, (GLsizei)target->height);
+            glBindTexture(GL_TEXTURE_2D, *color);
+            tight_unpack();
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)target->width,
+                            (GLsizei)target->height,
+                            target->initial_layout == EU4_LAYOUT_BGRA8
+                                ? GL_BGRA : GL_RGBA,
+                            GL_UNSIGNED_BYTE, target->initial_color.data);
+        } else {
+            mask |= EU4_CLEAR_COLOR;
         }
-        if (target->stencil_bits > 0) {
-            glClearStencil((GLint)target->initial_stencil);
-            glClear(GL_STENCIL_BUFFER_BIT);
+        if (target->depth_bits > 0) mask |= EU4_CLEAR_DEPTH;
+        if (target->stencil_bits > 0) mask |= EU4_CLEAR_STENCIL;
+        if (mask != 0) {
+            const float clear_color[4] = {
+                target->initial_color_clear[0], target->initial_color_clear[1],
+                target->initial_color_clear[2], target->initial_color_clear[3]};
+            submit_clear(mask, clear_color, (double)target->initial_depth,
+                         target->initial_stencil);
         }
     }
     if (glGetError() != GL_NO_ERROR) {
@@ -820,7 +733,7 @@ static Eu4Status prepare_program(const Eu4Workload *workload, uint32_t index,
                                  const Eu4DrawOperation *representative,
                                  Eu4GlResources *resources, char *reason,
                                  size_t reason_size) {
-    const Eu4Program *definition = program_at(workload, index);
+    const Eu4Program *definition = eu4_workload_program(workload, (uint32_t)index);
     GLuint vertex = compile_shader(GL_VERTEX_SHADER, definition->vertex, reason,
                                    reason_size);
     if (vertex == 0) return EU4_EXECUTION_ERROR;
@@ -831,7 +744,7 @@ static Eu4Status prepare_program(const Eu4Workload *workload, uint32_t index,
         return EU4_EXECUTION_ERROR;
     }
     GLuint program = glCreateProgram();
-    resources->programs[index] = program;
+    resources->programs[index].handle = program;
     glAttachShader(program, vertex);
     glAttachShader(program, fragment);
     for (size_t i = 0; i < representative->attribute_count; i++) {
@@ -885,8 +798,8 @@ static Eu4Status prepare_program(const Eu4Workload *workload, uint32_t index,
                         (int)linked_at, captured->location);
         }
     }
-    return reflect_uniforms(program, &resources->program_uniforms[index],
-                            &resources->program_uniform_counts[index], reason,
+    return reflect_uniforms(program, &resources->programs[index].uniforms,
+                            &resources->programs[index].uniform_count, reason,
                             reason_size);
 }
 
@@ -913,16 +826,11 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     resources->targets = calloc(resources->target_count, sizeof(Eu4GlTarget));
     resources->textures = calloc(workload->texture_count == 0 ? 1 :
                                  workload->texture_count, sizeof(GLuint));
-    resources->programs = calloc(resources->program_count, sizeof(GLuint));
-    resources->program_uniforms =
-        calloc(resources->program_count, sizeof(Eu4GlUniform *));
-    resources->program_uniform_counts =
-        calloc(resources->program_count, sizeof(size_t));
+    resources->programs =
+        calloc(resources->program_count, sizeof(Eu4GlProgram));
     resources->attribute_enabled = calloc((size_t)max_attributes, sizeof(bool));
     if (resources->targets == NULL || resources->textures == NULL ||
-        resources->programs == NULL || resources->program_uniforms == NULL ||
-        resources->program_uniform_counts == NULL ||
-        resources->attribute_enabled == NULL) {
+        resources->programs == NULL || resources->attribute_enabled == NULL) {
         gl_release(resources);
         return fail(reason, reason_size, "out of memory");
     }
@@ -933,60 +841,55 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
                                  reason_size);
     }
     for (size_t i = 0; status == EU4_OK && i < resources->target_count; i++) {
-        const Eu4Target *target = workload->operations != NULL
-                                      ? &workload->targets[i]
-                                      : &workload->target;
-        status = prepare_target(target, i, resources, reason, reason_size);
+        status = prepare_target(eu4_workload_target(workload, (uint32_t)i), i,
+                                resources, reason, reason_size);
     }
-    /* A program is linked once from its captured linkage; every draw that
-     * references it must agree with that linkage. */
-    if (status == EU4_OK && workload->operations == NULL) {
-        Eu4DrawOperation representative = eu4_workload_single_draw_view(workload);
-        status = prepare_program(workload, 0, &representative, resources, reason,
-                                 reason_size);
-        if (status == EU4_OK) {
-            status = apply_uniform_interface(resources->program_uniforms[0],
-                                             resources->program_uniform_counts[0],
-                                             &representative, false, reason,
-                                             reason_size);
+    /* One effective traversal: the first draw referencing a program supplies
+     * its linkage and interface; later draws must agree with both. */
+    size_t operations = eu4_workload_operation_count(workload);
+    Eu4DrawOperation single = eu4_workload_single_draw_view(workload);
+    const Eu4DrawOperation **representatives =
+        calloc(resources->program_count, sizeof(Eu4DrawOperation *));
+    if (representatives == NULL) {
+        gl_release(resources);
+        return fail(reason, reason_size, "out of memory");
+    }
+    for (size_t i = 0; status == EU4_OK && i < operations; i++) {
+        Eu4Operation operation = eu4_workload_operation(workload, i);
+        if (operation.kind != EU4_OP_DRAW ||
+            operation.value.draw.program >= resources->program_count) {
+            continue;
         }
-    } else if (status == EU4_OK) {
-        for (size_t i = 0; status == EU4_OK && i < resources->program_count; i++) {
-            const Eu4DrawOperation *representative = NULL;
-            for (size_t j = 0; j < operation_count(workload); j++) {
-                const Eu4Operation *operation = &workload->operations[j];
-                if (operation->kind != EU4_OP_DRAW ||
-                    operation->value.draw.program != i) {
-                    continue;
-                }
-                if (representative == NULL) {
-                    representative = &operation->value.draw;
-                } else if (!same_enabled_attributes(
-                               representative->attributes,
-                               representative->attribute_count,
-                               operation->value.draw.attributes,
-                               operation->value.draw.attribute_count)) {
-                    status = unsupported(reason, reason_size,
-                                         "draws sharing program %zu disagree on "
-                                         "attribute linkage", i);
-                }
-            }
-            if (status != EU4_OK || representative == NULL) continue;
-            status = prepare_program(workload, (uint32_t)i, representative,
-                                     resources, reason, reason_size);
-            for (size_t j = 0; status == EU4_OK && j < workload->operation_count;
-                 j++) {
-                const Eu4Operation *operation = &workload->operations[j];
-                if (operation->kind == EU4_OP_DRAW &&
-                    operation->value.draw.program == i) {
-                    status = apply_uniform_interface(
-                        resources->program_uniforms[i],
-                        resources->program_uniform_counts[i],
-                        &operation->value.draw, false, reason, reason_size);
-                }
-            }
+        uint32_t program = operation.value.draw.program;
+        if (representatives[program] == NULL) {
+            representatives[program] = workload->operations != NULL
+                                           ? &workload->operations[i].value.draw
+                                           : &single;
         }
     }
+    for (size_t i = 0; status == EU4_OK && i < resources->program_count; i++) {
+        if (representatives[i] == NULL) continue;
+        status = prepare_program(workload, (uint32_t)i, representatives[i],
+                                 resources, reason, reason_size);
+    }
+    for (size_t i = 0; status == EU4_OK && i < operations; i++) {
+        Eu4Operation operation = eu4_workload_operation(workload, i);
+        if (operation.kind != EU4_OP_DRAW) continue;
+        const Eu4DrawOperation *draw = &operation.value.draw;
+        const Eu4DrawOperation *representative = representatives[draw->program];
+        if (!same_enabled_attributes(representative->attributes,
+                                     representative->attribute_count,
+                                     draw->attributes, draw->attribute_count)) {
+            status = unsupported(reason, reason_size,
+                                 "draws sharing a program disagree on attribute "
+                                 "linkage");
+            break;
+        }
+        status = apply_uniform_interface(resources->programs[draw->program].uniforms,
+                                         resources->programs[draw->program].uniform_count,
+                                         draw, false, reason, reason_size);
+    }
+    free(representatives);
     if (status != EU4_OK) {
         gl_release(resources);
         return status;
@@ -1012,6 +915,8 @@ static void apply_clear_state(const Eu4State *state) {
         glDisable(GL_SCISSOR_TEST);
     }
     if (state->dither) glEnable(GL_DITHER); else glDisable(GL_DITHER);
+    if (state->framebuffer_srgb) glEnable(GL_FRAMEBUFFER_SRGB);
+    else glDisable(GL_FRAMEBUFFER_SRGB);
 }
 
 static void apply_state(const Eu4State *state) {
@@ -1095,19 +1000,19 @@ static bool sampler_uniform_type(GLenum type) {
     return type == GL_SAMPLER_2D;
 }
 
-/* Index name of a captured or native array binding. */
-static bool uniform_index(const char *name, char base[EU4_NAME_CAP],
-                          uint32_t *index) {
-    const char *bracket = strchr(name, '[');
-    size_t length = bracket != NULL ? (size_t)(bracket - name) : strlen(name);
+/* The supported name forms are one identifier and its terminal "[0]" array
+ * alias. Nonzero indices, member names, malformed brackets and other
+ * structures are not complete-array bindings. */
+static bool canonical_uniform_name(const char *name, char base[EU4_NAME_CAP]) {
+    size_t length = strlen(name);
     if (length == 0 || length >= EU4_NAME_CAP) return false;
-    if (bracket != NULL) {
-        unsigned value = 0;
-        char tail = 0;
-        if (sscanf(bracket, "[%u]%c", &value, &tail) != 1) return false;
-        *index = value;
-    } else {
-        *index = 0;
+    if (length > 3 && strcmp(name + length - 3, "[0]") == 0) length -= 3;
+    if (length == 0 || !(isalpha((unsigned char)name[0]) || name[0] == '_')) {
+        return false;
+    }
+    for (size_t i = 0; i < length; i++) {
+        char value = name[i];
+        if (!(isalnum((unsigned char)value) || value == '_')) return false;
     }
     memcpy(base, name, length);
     base[length] = 0;
@@ -1126,25 +1031,39 @@ static bool uniform_shape(GLenum type, uint32_t *rows) {
 }
 
 /* One traversal validates and, at execution, submits the complete linked
- * interface. Exactly one supplied binding per active entry; matching float
- * width, array extent and kind; no missing, duplicated or ambiguous names. */
+ * interface. Supplied cardinality must equal the reflected cardinality and each
+ * reflected entry must match exactly one binding with the same width and
+ * extent, so no second unexpected-name traversal is required. */
 static Eu4Status apply_uniform_interface(const Eu4GlUniform *active, size_t count,
                                          const Eu4DrawOperation *draw, bool bind,
                                          char *reason, size_t reason_size) {
-    char base[EU4_NAME_CAP], supplied_base[EU4_NAME_CAP], active_base[EU4_NAME_CAP];
-    uint32_t index = 0, supplied_index = 0, active_index = 0;
+    char checked[EU4_NAME_CAP];
+    for (size_t i = 0; i < draw->uniform_count; i++) {
+        if (!canonical_uniform_name(draw->uniforms[i].name, checked)) {
+            return unsupported(reason, reason_size,
+                               "uniform name %s is not representable",
+                               draw->uniforms[i].name);
+        }
+    }
+    for (size_t i = 0; i < draw->sampler_count; i++) {
+        if (!canonical_uniform_name(draw->samplers[i].name, checked)) {
+            return unsupported(reason, reason_size,
+                               "sampler name %s is not representable",
+                               draw->samplers[i].name);
+        }
+    }
+    if (draw->uniform_count + draw->sampler_count != count) {
+        return unsupported(reason, reason_size,
+                           "the draw does not supply the complete active uniform set");
+    }
+    char supplied_base[EU4_NAME_CAP];
     for (size_t i = 0; i < count; i++) {
         const Eu4GlUniform *entry = &active[i];
-        if (!uniform_index(entry->name, base, &index)) {
-            return unsupported(reason, reason_size,
-                               "native uniform name %s is not representable",
-                               entry->name);
-        }
         size_t supplied = 0;
         for (size_t j = 0; j < draw->uniform_count; j++) {
             const Eu4Uniform *uniform = &draw->uniforms[j];
-            if (!uniform_index(uniform->name, supplied_base, &supplied_index) ||
-                strcmp(supplied_base, base) != 0) {
+            if (!canonical_uniform_name(uniform->name, supplied_base) ||
+                strcmp(supplied_base, entry->name) != 0) {
                 continue;
             }
             uint32_t rows = 0;
@@ -1170,8 +1089,8 @@ static Eu4Status apply_uniform_interface(const Eu4GlUniform *active, size_t coun
         }
         for (size_t j = 0; j < draw->sampler_count; j++) {
             const Eu4SamplerBinding *sampler = &draw->samplers[j];
-            if (!uniform_index(sampler->name, supplied_base, &supplied_index) ||
-                strcmp(supplied_base, base) != 0) {
+            if (!canonical_uniform_name(sampler->name, supplied_base) ||
+                strcmp(supplied_base, entry->name) != 0) {
                 continue;
             }
             if (++supplied > 1 || !sampler_uniform_type(entry->type)) {
@@ -1183,29 +1102,8 @@ static Eu4Status apply_uniform_interface(const Eu4GlUniform *active, size_t coun
         }
         if (supplied != 1) {
             return unsupported(reason, reason_size,
-                               "active uniform %s is %s by this draw", base,
+                               "active uniform %s is %s by this draw", entry->name,
                                supplied == 0 ? "not supplied" : "supplied more than once");
-        }
-    }
-    for (size_t i = 0; i < draw->uniform_count + draw->sampler_count; i++) {
-        bool uniform = i < draw->uniform_count;
-        const char *name = uniform ? draw->uniforms[i].name
-                                   : draw->samplers[i - draw->uniform_count].name;
-        if (!uniform_index(name, base, &index)) {
-            return unsupported(reason, reason_size,
-                               "uniform name %s is not representable", name);
-        }
-        bool known = false;
-        for (size_t j = 0; j < count; j++) {
-            if (uniform_index(active[j].name, active_base, &active_index) &&
-                strcmp(active_base, base) == 0) {
-                known = true;
-            }
-        }
-        if (!known) {
-            return unsupported(reason, reason_size,
-                               "supplied uniform %s is not active in the program",
-                               name);
         }
     }
     return EU4_OK;
@@ -1256,7 +1154,11 @@ static Eu4Status reflect_uniforms(GLuint program, Eu4GlUniform **out,
             return fail(reason, reason_size,
                         "native uniform %s has no location", name);
         }
-        memcpy(table[i].name, name, sizeof(table[i].name));
+        if (!canonical_uniform_name(name, table[i].name)) {
+            free(table);
+            return unsupported(reason, reason_size,
+                               "native uniform name %s is not representable", name);
+        }
         table[i].location = location;
         table[i].type = type;
         table[i].elements = size;
@@ -1264,12 +1166,6 @@ static Eu4Status reflect_uniforms(GLuint program, Eu4GlUniform **out,
     *out = table;
     *out_count = (size_t)active;
     return EU4_OK;
-}
-
-static Eu4Status bind_uniforms(const Eu4GlUniform *active, size_t count,
-                               const Eu4DrawOperation *draw, char *reason,
-                               size_t reason_size) {
-    return apply_uniform_interface(active, count, draw, true, reason, reason_size);
 }
 
 static void bind_attributes(Eu4GlResources *resources, const Eu4DrawOperation *draw) {
@@ -1300,11 +1196,12 @@ static Eu4Status bind_draw(Eu4GlResources *resources,
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     apply_state(&draw->state);
-    GLuint program = resources->programs[draw->program];
+    GLuint program = resources->programs[draw->program].handle;
     glUseProgram(program);
-    Eu4Status status = bind_uniforms(resources->program_uniforms[draw->program],
-                                     resources->program_uniform_counts[draw->program],
-                                     draw, reason, reason_size);
+    Eu4Status status = apply_uniform_interface(
+        resources->programs[draw->program].uniforms,
+        resources->programs[draw->program].uniform_count, draw, true, reason,
+        reason_size);
     if (status != EU4_OK) return status;
     for (size_t i = 0; i < draw->texture_binding_count; i++) {
         const Eu4TextureBinding *binding = &draw->texture_bindings[i];
@@ -1338,6 +1235,16 @@ static Eu4Status submit_draw(const Eu4Draw *draw, char *reason, size_t reason_si
     return EU4_OK;
 }
 
+static void submit_clear(GLbitfield mask, const float color[4], double depth,
+                         int32_t stencil) {
+    if (mask & EU4_CLEAR_COLOR) {
+        glClearColor(color[0], color[1], color[2], color[3]);
+    }
+    if (mask & EU4_CLEAR_DEPTH) glClearDepth(depth);
+    if (mask & EU4_CLEAR_STENCIL) glClearStencil((GLint)stencil);
+    glClear(mask);
+}
+
 static Eu4Status execute_operation(Eu4GlResources *resources,
                                    const Eu4Operation *operation, char *reason,
                                    size_t reason_size) {
@@ -1353,17 +1260,12 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
         glDrawBuffer(GL_COLOR_ATTACHMENT0);
         glReadBuffer(GL_COLOR_ATTACHMENT0);
         apply_clear_state(&clear->state);
-        if (clear->mask & EU4_CLEAR_COLOR) {
-            glClearColor(clear->color[0], clear->color[1], clear->color[2],
-                         clear->color[3]);
-        }
-        if (clear->mask & EU4_CLEAR_DEPTH) glClearDepth((GLdouble)clear->depth);
-        if (clear->mask & EU4_CLEAR_STENCIL) glClearStencil((GLint)clear->stencil);
         if (glGetError() != GL_NO_ERROR) {
             return fail(reason, reason_size,
                         "clear state restoration produced a GL error");
         }
-        glClear((GLbitfield)clear->mask);
+        submit_clear((GLbitfield)clear->mask, clear->color, clear->depth,
+                     clear->stencil);
         if (glGetError() != GL_NO_ERROR) {
             return fail(reason, reason_size, "the clear produced a GL error");
         }
@@ -1393,13 +1295,12 @@ Eu4Status gl_execute_operation(Eu4GlResources *resources, size_t index,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; no later operation is admitted");
     }
-    if (index >= operation_count(resources->workload) ||
+    if (index >= eu4_workload_operation_count(resources->workload) ||
         index != resources->next_operation) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "operation %zu is not the next admissible operation", index);
     }
-    Eu4Operation scratch;
-    const Eu4Operation operation = operation_view(resources->workload, index, &scratch);
+    Eu4Operation operation = eu4_workload_operation(resources->workload, index);
     char detail[512] = {0};
     Eu4Status status = execute_operation(resources, &operation, detail,
                                          sizeof(detail));
@@ -1421,8 +1322,7 @@ Eu4Status gl_bind(Eu4GlResources *resources, char *reason, size_t reason_size) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "gl_bind applies to the single-draw form");
     }
-    Eu4Operation scratch;
-    const Eu4Operation operation = operation_view(resources->workload, 0, &scratch);
+    Eu4Operation operation = eu4_workload_operation(resources->workload, 0);
     return bind_draw(resources, &operation.value.draw, reason, reason_size);
 }
 
@@ -1452,16 +1352,12 @@ Eu4Status gl_read_target(Eu4GlResources *resources, uint32_t target,
 void gl_release(Eu4GlResources *resources) {
     if (resources == NULL) return;
     const Eu4Workload *workload = resources->workload;
-    if (resources->program_uniforms != NULL) {
-        for (size_t i = 0; i < resources->program_count; i++) {
-            free(resources->program_uniforms[i]);
-        }
-        free(resources->program_uniforms);
-    }
-    free(resources->program_uniform_counts);
     if (resources->programs != NULL) {
         for (size_t i = 0; i < resources->program_count; i++) {
-            if (resources->programs[i] != 0) glDeleteProgram(resources->programs[i]);
+            if (resources->programs[i].handle != 0) {
+                glDeleteProgram(resources->programs[i].handle);
+            }
+            free(resources->programs[i].uniforms);
         }
         free(resources->programs);
     }

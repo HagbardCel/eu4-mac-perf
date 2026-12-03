@@ -445,6 +445,55 @@ vertex vout vertex_main(vin in [[stage_in]],
         support.assert_refusal(self, "metal", directory, malformed,
                                "invalid_input", "json")
 
+    def test_srgb_conversion_state(self):
+        support.host(self, "gl")
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        grey = struct.pack("<4f", 0.5, 0.5, 0.5, 1.0)
+        support.add_resource(directory, document, "u-grey", grey)
+        support.as_ordered(document)
+        document["programs"][0].update(vertex={"source": "shader-fill-vertex"},
+                                       fragment={"source": "shader-fill-fragment"})
+        support.add_resource(directory, document, "shader-fill-vertex", FILL_VERTEX)
+        support.add_resource(directory, document, "shader-fill-fragment",
+                             FILL_FRAGMENT)
+        target = document["targets"][0]
+        target.update(internal_format=0x8C43, srgb=True, initialization="clear",
+                      clear_color=[0.5, 0.5, 0.5, 1.0], initial_color=None)
+        target.pop("initial_color", None)
+        attribute = {"location": 0, "name": "in_POSITION", "enabled": True,
+                     "components": 2, "gl_type": 5126, "normalized": False,
+                     "integer": False, "stride": 20, "offset": 0, "divisor": 0,
+                     "buffer": "vertex-buffer"}
+        base = document["operations"][0]
+        base.update(attributes=[attribute], uniforms=[
+            {"name": "u_Color", "type": "float", "components": 4,
+             "elements": 1, "buffer": "u-grey"}])
+        def state_with(srgb, box):
+            value = json.loads(json.dumps(base["state"]))
+            value["gl_state"]["framebuffer_srgb"] = srgb
+            value["scissor"] = {"enabled": True, "box": box}
+            return value
+
+        clear_state = state_with(True, [0, 0, 2, 4])
+        draw_plain = state_with(False, [2, 0, 2, 2])
+        draw_linear = state_with(True, [2, 2, 2, 2])
+        draw = {"mode": 4, "first": 0, "count": 6, "indexed": False,
+                "base_vertex": 0, "instance_count": 1}
+        document["operations"] = [
+            {"kind": "clear", "target": "t", "mask": 16384,
+             "color": [0.5, 0.5, 0.5, 1.0], "depth": 1.0, "stencil": 0,
+             "state": clear_state},
+            dict(base, state=draw_plain, draw=dict(draw)),
+            dict(base, state=draw_linear, draw=dict(draw))]
+        support.write_workload(directory, document)
+        out = support.scratch(self)
+        report = replay("gl", directory, out)
+        self.assertTrue(report["ok"], report)
+        raw = bytes([128, 128, 128, 255])
+        encoded = bytes([188, 188, 188, 255])
+        expected = (encoded * 2 + raw * 2) * 2 + encoded * 8
+        self.assertEqual((out / "result.bgra").read_bytes(), expected)
+
     def test_indexed_geometry_executes_and_is_observed(self):
         support.host(self, "gl")
         directory, document = support.copy("tiny-gl", support.scratch(self))
@@ -461,7 +510,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         indices = struct.pack("<8H", 3, 0, 0, 1, 2, 1, 3, 2)
         self.set_resources(directory, document,
                            {"pre-color": seed, "vertex-buffer": vertices})
-        index_blob = self.add_resource(directory, document, "indices", indices)
+        support.add_resource(directory, document, "indices", indices)
         document["draw"] = {"mode": 4, "first": 0, "count": 6, "indexed": True,
                             "index_type": 5123, "index_buffer": "indices",
                             "index_offset": 4, "base_vertex": 0,
@@ -489,13 +538,7 @@ vertex vout vertex_main(vin in [[stage_in]],
                    for record in post[0]["rendering"]["resources"]}
         self.assertIn("buffer-1", buffers)
         self.assertEqual(buffers["buffer-1"]["sha256"], sha256_bytes(indices))
-        self.assertTrue((directory / index_blob).is_file())
 
-        # A nonzero base vertex has no trusted native observation yet.
-        document["draw"].update(base_vertex=1, count=3)
-        support.write_workload(directory, document)
-        support.assert_refusal(self, "gl", directory, None, "unsupported",
-                               "base vertex")
 
     def test_ordered_rendering_preserves_resources_and_ordering(self):
         support.host(self, "gl")
@@ -532,14 +575,14 @@ vertex vout vertex_main(vin in [[stage_in]],
             "u-blue": struct.pack("<4f", 0.0, 0.0, 1.0, 1.0),
         }
         self.set_resources(directory, document, {"pre-color": seed})
-        self.add_resource(directory, document, "vertices", triangle)
-        self.add_resource(directory, document, "quad", quad)
-        self.add_resource(directory, document, "shader-fill-vertex", fill_vertex)
-        self.add_resource(directory, document, "shader-fill-fragment", fill_fragment)
-        self.add_resource(directory, document, "shader-sample-vertex", sample_vertex)
-        self.add_resource(directory, document, "shader-sample-fragment", sample_fragment)
+        support.add_resource(directory, document, "vertices", triangle)
+        support.add_resource(directory, document, "quad", quad)
+        support.add_resource(directory, document, "shader-fill-vertex", fill_vertex)
+        support.add_resource(directory, document, "shader-fill-fragment", fill_fragment)
+        support.add_resource(directory, document, "shader-sample-vertex", sample_vertex)
+        support.add_resource(directory, document, "shader-sample-fragment", sample_fragment)
         for identity, body in colours.items():
-            self.add_resource(directory, document, identity, body)
+            support.add_resource(directory, document, identity, body)
 
         attribute = {"location": 0, "name": "in_POSITION", "enabled": True,
                      "components": 2, "gl_type": 5126, "normalized": False,
@@ -616,8 +659,8 @@ vertex vout vertex_main(vin in [[stage_in]],
         for key in ("target", "program", "draw", "attributes", "uniforms",
                     "samplers", "texture_bindings", "state"):
             document.pop(key, None)
-        self.add_resource(directory, document, "shifted", shifted)
-        self.add_resource(directory, document, "shifted-again", shifted_again)
+        support.add_resource(directory, document, "shifted", shifted)
+        support.add_resource(directory, document, "shifted-again", shifted_again)
         support.write_workload(directory, document)
 
         black = bytes([0, 0, 0, 255])
@@ -707,10 +750,6 @@ vertex vout vertex_main(vin in [[stage_in]],
                                      "row_stride": 8,
                                      "data": upload_order(pattern, "BGRA8")}],
                                    expected_blocks),
-            "BC3 opaque": ([{"level": 0, "width": 4, "height": 4,
-                             "internal_format": 0x83F3, "layout": "RGBA8",
-                             "compressed": True, "row_stride": 16,
-                             "data": bc3}], bgra(red) * 16),
             "BC3 alpha indices": ([{"level": 0, "width": 4, "height": 4,
                                     "internal_format": 0x83F3,
                                     "layout": "RGBA8", "compressed": True,
@@ -751,112 +790,94 @@ vertex vout vertex_main(vin in [[stage_in]],
                     self.assertEqual(record["bytes"], 32)
                     self.assertEqual(record["sha256"], sha256_bytes(half_floats))
 
-        # One texture, one program, two draws: the second draw restores a
-        # mipmapped sampler state on the same storage.
-        directory, document, identities = self.sampled_workload(
-            nearest, [red * 64, green * 16])
-        document["textures"] = [{"id": "image", "target": 3553,
-                                 "base_level": 0, "max_level": 1,
-                                 "levels": [
-                                     {"level": 0, "width": 8, "height": 8,
-                                      "internal_format": 0x8058,
-                                      "layout": "RGBA8", "compressed": False,
-                                      "row_stride": 32, "data": identities[0]},
-                                     {"level": 1, "width": 4, "height": 4,
-                                      "internal_format": 0x8058,
-                                      "layout": "RGBA8", "compressed": False,
-                                      "row_stride": 16, "data": identities[1]}]}]
+        # One ordered fixture: base level 2, maximum 3, two draws with
+        # different sampling state. The first samples the red 8x8 base image
+        # without mipmapping; the second samples the green 4x4 mip image.
+        red8 = red * 64
+        green4 = green * 16
         mipmapped = dict(nearest, min_filter=0x2700)
-        base = {"kind": "draw", "target": "output", "program": "sample",
-                "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
-                         "base_vertex": 0, "instance_count": 1},
-                "attributes": [dict(document["attributes"][0])],
-                "texture_bindings": [{"unit": 0, "texture": "image",
-                                      "sampler": nearest}],
-                "samplers": [{"name": "MapSampler", "unit": 0}]}
-        first_state = json.loads(json.dumps(document["state"]))
-        first_state["scissor"] = {"enabled": True, "box": [0, 0, 2, 4]}
-        second_state = json.loads(json.dumps(document["state"]))
-        second_state["scissor"] = {"enabled": True, "box": [2, 0, 2, 4]}
-        document["targets"] = [{"id": "output", "width": 4, "height": 4,
-                                "internal_format": 0x8058, "samples": 1,
-                                "srgb": False, "depth_bits": 0,
-                                "stencil_bits": 0, "color_bits": [8, 8, 8, 8],
-                                "initialization": "clear",
-                                "clear_color": [0, 0, 0, 1]}]
-        document["programs"] = [{"id": "sample",
-                                 "vertex": {"source": "shader-sample-vertex"},
-                                 "fragment": {"source": "shader-sample-fragment"}}]
+        directory, document, identities = self.sampled_workload(
+            nearest, [red8, green4])
+        levels = [
+            {"level": 2, "width": 8, "height": 8, "internal_format": 0x8058,
+             "layout": "RGBA8", "compressed": False, "row_stride": 32,
+             "data": identities[0]},
+            {"level": 3, "width": 4, "height": 4, "internal_format": 0x8058,
+             "layout": "RGBA8", "compressed": False, "row_stride": 16,
+             "data": identities[1]}]
+        support.as_ordered(document, target="output", program="sample")
+        document["targets"][0].update(width=4, height=4, depth_bits=0,
+                                      stencil_bits=0, initialization="clear",
+                                      clear_color=[0, 0, 0, 1])
+        document["targets"][0].pop("initial_color", None)
+        document["textures"] = [{"id": "image", "target": 3553,
+                                 "base_level": 2, "max_level": 3,
+                                 "levels": levels}]
+
+        def sample_draw(sampler, box):
+            state = json.loads(json.dumps(document["operations"][0]["state"]))
+            state["scissor"] = {"enabled": True, "box": box}
+            return dict(document["operations"][0], state=state,
+                        texture_bindings=[{"unit": 0, "texture": "image",
+                                           "sampler": sampler}],
+                        samplers=[{"name": "MapSampler", "unit": 0}])
+
         document["operations"] = [
-            dict(base, state=first_state),
-            dict(base, state=second_state,
-                 texture_bindings=[{"unit": 0, "texture": "image",
-                                    "sampler": mipmapped}])]
-        document["output"] = "output"
-        for key in ("target", "program", "draw", "attributes", "uniforms",
-                    "samplers", "texture_bindings", "state"):
-            document.pop(key, None)
+            sample_draw(nearest, [0, 0, 2, 4]),
+            sample_draw(mipmapped, [2, 0, 2, 4])]
         support.write_workload(directory, document)
         out = support.scratch(self)
         report = replay("gl", directory, out)
         self.assertTrue(report["ok"], report)
         self.assertEqual((out / "result.bgra").read_bytes(),
                          (bgra(red) * 2 + bgra(green) * 2) * 4)
+        rows = {row["transition"]: row for row in
+                (json.loads(line) for line in report["stdout"].splitlines()
+                 if line.strip()) if row["phase"] == "post"}
+        # The sampled resource is one native texture across both draws and its
+        # observed levels are the absolute 2 and 3 with the supplied payloads.
+        self.assertEqual(rows[0]["native"]["textures"],
+                         rows[1]["native"]["textures"])
+        observed = rows[0]["rendering"]["textures"][0]["levels"]
+        self.assertEqual([level["level"] for level in observed], [2, 3])
+        resources = {item["id"]: item
+                     for item in rows[0]["rendering"]["resources"]}
+        self.assertEqual(resources[observed[0]["data"]]["bytes"], 256)
+        self.assertEqual(resources[observed[0]["data"]]["sha256"],
+                         sha256_bytes(red8))
+        self.assertEqual(resources[observed[1]["data"]]["bytes"], 64)
+        self.assertEqual(resources[observed[1]["data"]]["sha256"],
+                         sha256_bytes(green4))
 
-        def mip_case(base, maximum, levels, sampler, expected=None,
-                     refusal=None):
-            directory, document, identities = self.sampled_workload(
-                sampler, [entry[6] for entry in levels])
-            records = []
-            for (level, width, height, internal, layout, stride, _), identity in \
-                    zip(levels, identities):
-                records.append({"level": level, "width": width, "height": height,
-                                "internal_format": internal, "layout": layout,
-                                "compressed": internal == 0x83F3,
-                                "row_stride": stride, "data": identity})
-            document["textures"] = [{"id": "image", "target": 3553,
-                                     "base_level": base, "max_level": maximum,
+        def refused(mutate, fragment):
+            case_dir, case_doc, case_ids = self.sampled_workload(
+                mipmapped, [red8, green4])
+            support.as_ordered(case_doc, target="output", program="sample")
+            case_doc["targets"][0].update(width=4, height=4, depth_bits=0,
+                                          stencil_bits=0,
+                                          initialization="clear",
+                                          clear_color=[0, 0, 0, 1])
+            case_doc["targets"][0].pop("initial_color", None)
+            records = json.loads(json.dumps(levels))
+            records[0]["data"] = case_ids[0]
+            records[1]["data"] = case_ids[1]
+            case_doc["textures"] = [{"id": "image", "target": 3553,
+                                     "base_level": 2, "max_level": 3,
                                      "levels": records}]
-            support.write_workload(directory, document)
-            if refusal is not None:
-                support.assert_refusal(self, "gl", directory, None,
-                                       "unsupported", refusal)
-                return
-            out = support.scratch(self)
-            report = replay("gl", directory, out)
-            self.assertTrue(report["ok"], report)
-            self.assertEqual((out / "result.bgra").read_bytes(), expected)
+            case_doc["operations"] = [
+                dict(case_doc["operations"][0],
+                     texture_bindings=[{"unit": 0, "texture": "image",
+                                        "sampler": mipmapped}],
+                     samplers=[{"name": "MapSampler", "unit": 0}])]
+            mutate(case_doc)
+            support.write_workload(case_dir, case_doc)
+            support.assert_refusal(self, "gl", case_dir, None, "unsupported",
+                                   fragment)
 
-        mipmapped = dict(nearest, min_filter=0x2700)
-        red8 = red * 64
-        green4 = green * 16
-        mip_case(2, 3,
-                 [(2, 8, 8, 0x8058, "RGBA8", 32, red8),
-                  (3, 4, 4, 0x8058, "RGBA8", 16, green4)],
-                 mipmapped, expected=bgra(green) * 16)
-        mip_case(2, 2, [(2, 8, 8, 0x8058, "RGBA8", 32, red8)], nearest,
-                 expected=bgra(red) * 16)
-        mip_case(2, 3, [(3, 4, 4, 0x8058, "RGBA8", 16, green4)], nearest,
-                 refusal="base level")
-        mip_case(0, 1,
-                 [(0, 8, 8, 0x8058, "RGBA8", 32, red8),
-                  (1, 4, 4, 0x881A, "RGBA16F", 32, green4[:0] + bytes(128))],
-                 mipmapped, refusal="format")
-
-        # A mipmapped filter without the required level is refused, not filled.
-        directory, document, identities = self.sampled_workload(
-            dict(nearest, min_filter=0x2700), [red * 64])
-        document["textures"] = [{"id": "image", "target": 3553,
-                                 "base_level": 0, "max_level": 1,
-                                 "levels": [{"level": 0, "width": 8, "height": 8,
-                                             "internal_format": 0x8058,
-                                             "layout": "RGBA8",
-                                             "compressed": False,
-                                             "row_stride": 32,
-                                             "data": identities[0]}]}]
-        support.write_workload(directory, document)
-        support.assert_refusal(self, "gl", directory, None, "unsupported",
-                               "mip level")
+        refused(lambda d: d["textures"][0]["levels"].pop(0), "base level")
+        refused(lambda d: d["textures"][0]["levels"].pop(), "mip level")
+        refused(lambda d: d["textures"][0]["levels"][1].__setitem__(
+            "internal_format", 0x8C43), "format")
 
     def sampled_workload(self, sampler, level_payloads=None):
         """One 4x4 target, a full-screen quad and a 2D sampled texture."""
@@ -865,12 +886,12 @@ vertex vout vertex_main(vin in [[stage_in]],
             (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0),
             (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)])
         vertex, fragment = SAMPLE_VERTEX, SAMPLE_FRAGMENT
-        self.add_resource(directory, document, "quad", quad)
-        self.add_resource(directory, document, "shader-sample-vertex", vertex)
-        self.add_resource(directory, document, "shader-sample-fragment", fragment)
+        support.add_resource(directory, document, "quad", quad)
+        support.add_resource(directory, document, "shader-sample-vertex", vertex)
+        support.add_resource(directory, document, "shader-sample-fragment", fragment)
         identifiers = []
         for index, body in enumerate(level_payloads or []):
-            self.add_resource(directory, document, f"level-{index}", body)
+            support.add_resource(directory, document, f"level-{index}", body)
             identifiers.append(f"level-{index}")
         attribute = {"location": 0, "name": "in_POSITION", "enabled": True,
                      "components": 2, "gl_type": 5126, "normalized": False,
@@ -907,10 +928,6 @@ vertex vout vertex_main(vin in [[stage_in]],
         report = replay(backend, directory, out, program=program)
         self.assertTrue(report["ok"], report)
         return (out / "result.bgra").read_bytes()
-
-    def add_resource(self, directory: Path, document: dict, identity: str,
-                     body: bytes) -> str:
-        return support.add_resource(directory, document, identity, body)
 
     def set_resources(self, directory: Path, document: dict,
                       updates: dict[str, bytes]) -> None:

@@ -65,13 +65,9 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
     }
     Eu4GlResources *resources = NULL;
     status = gl_prepare(workload, &resources, reason, reason_size);
-    if (status == EU4_OK && workload->operations != NULL) {
-        for (size_t i = 0; i < workload->operation_count; i++) {
-            status = gl_execute_operation(resources, i, reason, reason_size);
-            if (status != EU4_OK) break;
-        }
-    } else if (status == EU4_OK) {
-        status = gl_execute_operation(resources, 0, reason, reason_size);
+    for (size_t i = 0; status == EU4_OK &&
+                       i < eu4_workload_operation_count(workload); i++) {
+        status = gl_execute_operation(resources, i, reason, reason_size);
     }
     const Eu4Target *output = eu4_workload_output(workload);
     if (status == EU4_OK && output == NULL) {

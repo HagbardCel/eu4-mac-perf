@@ -86,6 +86,21 @@ def add_resource(directory: Path, document: dict, identity: str,
     return blob
 
 
+def as_ordered(document: dict, target: str = "t", program: str = "p") -> dict:
+    """Convert one single-draw document into the one-operation ordered form."""
+    document["programs"] = [dict(document.pop("program"), id=program)]
+    document["targets"] = [dict(document.pop("target"), id=target)]
+    document["operations"] = [{
+        "kind": "draw", "target": target, "program": program,
+        "state": document.pop("state"), "draw": document.pop("draw"),
+        "attributes": document.pop("attributes"),
+        "uniforms": document.pop("uniforms", []),
+        "samplers": document.pop("samplers", []),
+        "texture_bindings": document.pop("texture_bindings", [])}]
+    document["output"] = target
+    return document
+
+
 def write_workload(directory: Path, document: dict) -> None:
     (directory / "workload.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n")
