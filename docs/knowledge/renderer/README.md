@@ -15,6 +15,8 @@ Start with [project status](../../status.md) for current capabilities, the
   [OpenGL backend](../../../renderer/gl/backend.c) ·
   [Historical executor (pinned)](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/gl/eu4_gfx_draw_control.c)
 - [Faithful Metal](metal.md) covers captured-state replay and exact attachment comparison.
+- [Ordered execution and persistent resources](ordered_execution.md) records the established reconstruction invariants: resource identity across operations, attachment continuity, render-target sampling and observable indexed submission.
+- [BC3/DXT5 decode conformance](compressed_textures.md) records the negative finding that the Apple Silicon legacy profile does not decode DXT5 conformantly, and why compressed execution is probe-gated rather than decompressed.
 - [Optimized Metal](metal_optimized.md) records the proposed workload, measurement and qualification requirements.
 
 ## Functions

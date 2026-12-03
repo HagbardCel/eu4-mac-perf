@@ -19,6 +19,46 @@ compiler and SDK identities, executable digests, evidence and import-record
 identities and the native observations that were compared, so the result can be
 reviewed without re-running it.
 
+## Ordered execution — development, not qualified
+
+The OpenGL backend now executes the ordered form of the workload contract in
+addition to the frozen single-draw form. The implementation on branch
+`feat/ordered-gl-execution` prepares persistent buffers, textures, programs and
+targets once, then applies draw, clear and buffer-update operations in workload
+order in one context. Indexed submission, recorded clears with captured state,
+buffer updates that preserve identity, attachment contents that survive
+framebuffer switches, sampler-state restoration and render-target sampling
+through the target's own texture are implemented and development-tested.
+
+This scope is **not independently qualified**. Qualification continues to refer
+to candidate `51fe739b…` and validator `51fe739b…` above; the ordered-execution
+changes require a reviewed validator revision and a new independent run before
+any claim is made about them. Development evidence at the implementation
+commit:
+
+| Control | Result |
+| --- | --- |
+| ARM64 and x86-64 builds | Both compile without warnings. |
+| Maintained Python suite | 47 tests pass without skips; includes indexed exact rendering and observed draw arguments, ordered resource continuity with intermediate observations, texture formats/mip levels, sampler-state transitions, ordered temporal refusals, effective index bytes corrected before consumption, indexed/non-indexed/indexed binding transitions a restrictive-write-mask-then-clear control and framebuffer sRGB conversion through both a recorded clear and draws. |
+| Focused development self-test (`--self-test`, not qualification) | `synthetic-gl`, `offscreen`, `sprite`, `translated-geometry` and `constant-buffer` each report `exact`; the report explicitly carries the development-self-test status. |
+
+Established and refused:
+
+| Behaviour | Status |
+| --- | --- |
+| Indexed draws with nonzero byte offsets | Implemented; the trusted observer records the effective arguments and index-buffer contents. |
+| Nonzero base vertex | Refused: no trusted native observation entry point is established. |
+| Instanced draws and instance-rate attributes | Refused. |
+| Recorded clears with scissor and write masks | Implemented. |
+| Attachment initialization: seed, clear | Implemented. `existing` is refused: partial writes are not treated as initialization. |
+| Buffer updates | Implemented; identity is preserved and later indexed draws are validated against the effective bytes. |
+| Texture updates and framebuffer-to-texture transfers | Refused by the loader: no currently admitted canonical workload exercises their semantics, and they are not part of the typed contract. |
+| RGBA8/BGRA8 upload and RGBA16F sampled textures | Implemented in OpenGL. |
+| BC3/DXT5 | Executed natively after the corrected field-order diagnostic; the recorded blocks decode and render exactly in the tested context (see [compressed textures](knowledge/renderer/compressed_textures.md)). |
+| Mipmapped sampling without the consumed levels | Refused; mipmaps are never generated. |
+| Ordered workloads on Metal | Refused explicitly; Metal retains its qualified single-draw scope. |
+| Authentic ordered workload (`menu-frame`) | Not admitted yet. The retained identities are unchanged; normalisation and reference selection belong to the evidence-ownership work. No final-image or intermediate claim is made. |
+
 ### Native autonomous demonstration
 
 Executed 2026-12-03 on a disposable linked candidate (`g1-demo-candidate`) with
@@ -262,11 +302,11 @@ ignored.
 
 | Capability | Representation | Current execution |
 | --- | --- | --- |
-| Indexed draws | 8/16/32-bit indices, byte offset, signed base vertex, effective range validated once | Both backends refuse until their submission path exists |
+| Indexed draws | 8/16/32-bit indices, byte offset, signed base vertex, effective range validated once | OpenGL executes them and observes the submission; Metal refuses. A nonzero base vertex remains refused because no trusted observation entry point is established. |
 | Instanced draws | `instance_count`, divisors, instance-rate attribute extents | Both backends refuse |
 | Integer attributes | `integer` flag and GL integer types | Both backends refuse |
-| Compressed BC3 / RGBA16F sampled textures | Levels, block/row extents and payload sizes validated | Both backends refuse |
-| Clear and existing attachment initialization | Explicit finite clear values, or initialization intent with no CPU bytes | Both backends refuse; `existing` has no resource identity yet and must later reuse the actual backend resource, never a CPU round trip |
+| Compressed BC3 / RGBA16F sampled textures | Levels, block/row extents and payload sizes validated | OpenGL executes both natively; Metal refuses. The observed level set and lossless RGBA16F payload are recorded. |
+| Clear and existing attachment initialization | Explicit finite clear values, or initialization intent with no CPU bytes | OpenGL executes `seed` and `clear` (recorded clears included); `existing` is refused in both backends because partial writes are not treated as initialization. |
 | Non-float and matrix uniforms | Scalar family, rows, columns, elements and one extent calculation; matrices are float-only with at least two rows | OpenGL refuses at admission; Metal consumes no individual uniform inputs |
 | Multiple vertex streams | Per-attribute buffer identities and strides | OpenGL and Metal both support; Metal uploads each captured buffer resource once and binds a layout per effective stride |
 | Multiple constant bindings | Stage-scoped binding array | Metal refuses beyond the reconstructed Sprite binding |

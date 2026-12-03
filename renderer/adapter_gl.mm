@@ -65,16 +65,25 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
     }
     Eu4GlResources *resources = NULL;
     status = gl_prepare(workload, &resources, reason, reason_size);
-    if (status == EU4_OK) {
-        status = gl_draw(resources, reason, reason_size);
+    for (size_t i = 0; status == EU4_OK &&
+                       i < eu4_workload_operation_count(workload); i++) {
+        status = gl_execute_operation(resources, i, reason, reason_size);
+    }
+    const Eu4Target *output = eu4_workload_output(workload);
+    if (status == EU4_OK && output == NULL) {
+        status = EU4_INVALID_INPUT;
+        snprintf(reason, reason_size, "the workload has no output attachment");
     }
     if (status == EU4_OK) {
         status = readback_result(
-            workload, out_dir,
+            output->width, output->height, out_dir,
             [&](uint8_t *pixels) {
                 /* Synchronous glReadPixels establishes completion here; the
                    trusted observer synchronises its own post-draw observation. */
-                return gl_read_color(resources, pixels, reason, reason_size);
+                uint32_t output_index =
+                    workload->operations != NULL ? workload->output_target : 0;
+                return gl_read_target(resources, output_index, pixels, reason,
+                                      reason_size);
             },
             reason, reason_size);
     }

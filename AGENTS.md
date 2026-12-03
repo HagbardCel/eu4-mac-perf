@@ -104,7 +104,12 @@ Maintain one canonical owner per responsibility.
 The canonical typed and serialized workload contracts own rendering inputs.
 Acquisition witnesses retain provenance and observation continuity. Consumers
 reuse canonical workload admission. Keep resource identity separate from
-payload identity across native state, serialization and comparison.
+payload identity across native state, serialization and comparison. Ordered
+execution preserves resource contents and the causal order of operations:
+prepared resources and attachments persist across operations, and an update
+changes contents without changing identity. Captured intermediate contents must
+not silently replace candidate-produced contents within a claimed
+reconstruction scope.
 
 Maintain one OpenGL backend and one Metal backend.
 

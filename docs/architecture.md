@@ -26,6 +26,18 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 
 The serialized layer never becomes the renderer's execution interface. A future live adapter constructs typed state and supplies backend-owned resources directly; it does not serialize engine state to disk and does not reconstruct a fake process.
 
+The typed workload has two admitted forms. The single-draw form names one
+target, one program and one draw; the ordered form declares resource tables
+(buffers, textures, programs, targets) and an ordered array of draw, clear and
+buffer-update operations that reference them by workload-local index. The
+single-draw form is the one-operation case of the same execution model, not a
+separate renderer: both forms are prepared and executed by the same backend
+functions, and the frozen serialized single-draw inputs remain byte-identical.
+The typed contract contains exactly the executed kinds. Serialized operation
+names without an admitted execution record — a texture update or a framebuffer
+transfer — are refused explicitly by the loader rather than carried as
+placeholder descriptors.
+
 ## Representation, validity and capability
 
 Three questions have three owners:
@@ -62,9 +74,10 @@ binds it per unit, mirroring the buffer identity rule; a resource bound to
 several units must use compatible sampler state. Metal validates the
 reconstructed Sprite's fixed input interface during admission and builds its
 vertex descriptor once; it does not maintain a generic vertex-format layer for
-a single shader. `EU4_ATTACHMENT_EXISTING`
-records initialization intent only until the resource-lifecycle work provides an
-identity for an external attachment.
+a single shader. Only completely seeded or completely cleared attachments are admitted. A
+partially written attachment is not treated as initialized, and
+`EU4_ATTACHMENT_EXISTING` — which would require tracking which regions a
+preceding operation covered — is refused in both forms rather than guessed.
 
 ## Observation and acquisition boundary
 
@@ -80,7 +93,9 @@ without opening a graphics context. Qualification compares the same descriptor
 structure with pinned inputs, selecting applicable state from those inputs.
 
 The trusted qualification consumer (`validation/gl_observer.mm`) observes the
-applicable rendering state before and after submission. These observations can lack attachment initialization. The original-process consumer
+applicable rendering state before and after submission, including the arguments
+of an indexed submission, the bound index buffer and its bytes, and every
+allocated texture level the draw consumes. These observations can lack attachment initialization. The original-process consumer
 (`tools/capture/gl_interpose.mm`) observes complete input state before and
 attachment continuity afterwards, forwards exactly once, verifies executable and
 loaded-library identity against the prepared request, and writes through the
@@ -98,8 +113,9 @@ resources instead of implementing a second renderer.
 - The backend consumes typed rendering state. It does not read workload files, evidence layouts, expected outputs, comparison code or qualification policy.
 - Rendering behaviour follows verified engine state, shader semantics and resource state. It never branches on a case identity, caller RVA, scene name, historical milestone or expected image.
 - Context creation, presentation, synchronization and observation are adapter responsibilities, not `draw` responsibilities. `renderer/adapter_*.mm` is the single implementation of that orchestration; the trusted qualifier compiles the same files from its own revision and links them with the candidate backend.
-- `prepare` uploads resources; `draw` issues rendering with an already-prepared state. Live execution cannot re-upload every buffer per draw.
-- Prepared resources belong to the validated workload object that produced them and are the execution handle: draw and readback take the resource object, not a second workload pointer. Callers keep the workload and referenced descriptors immutable until release. Preparation is not yet split into independently reusable attachments, geometry, textures and pipelines; the live-resource work will extract those pieces from the existing functions rather than add a parallel path.
+- `gl_prepare` allocates and initializes every declared resource and links every used program once; `gl_execute_operation` applies one operation in workload order. Live execution cannot re-upload every buffer per draw, recreate an attachment per operation or create or switch the context.
+- Prepared resources belong to the validated workload object that produced them and are the execution handle: execution and readback take the resource object, not a second workload pointer. Callers keep the workload and referenced descriptors immutable until release. The same persistence covers attachments, so a target keeps its contents across framebuffer switches and recorded clears execute at their declared position in the order.
+- Attachment allocation and attachment initialization are distinct. `seed` uploads the authorized image once, `clear` establishes known contents without inheriting a preceding operation's write masks or scissor, and a recorded clear reproduces an actual captured clear with its own captured state.
 - One OpenGL backend, one Metal backend. No generic backend class, factory or virtual dispatch layer.
 - Shared mathematical draw semantics live in `renderer/draw_semantics.h`: index decoding, signed base-vertex addition, accessed-vertex and attribute ranges, topology mapping and colour-write masks. There are no separate capture, GL, Metal and replay variants.
 - Shared helpers live with their natural functional owner. There is no `common/`, `core/`, `utils/` or `framework/` layer.

@@ -71,7 +71,7 @@ static Eu4Status replay(const Eu4Workload *workload,
     }
     if (status == EU4_OK) {
         status = readback_result(
-            workload, out_dir,
+            workload->target.width, workload->target.height, out_dir,
             [&](uint8_t *pixels) {
                 /* Read the actual render target, not a candidate-provided copy. */
                 id<MTLTexture> target = metal_target_texture(resources);
@@ -253,6 +253,11 @@ static Eu4Status load_program(const char *path, Eu4MetalProgram *program,
 Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path,
                            const char *out_dir, Eu4MetalIdentity *identity,
                            char *reason, size_t reason_size) {
+    if (workload->operations != NULL) {
+        snprintf(reason, reason_size,
+                 "ordered workloads are executed by the OpenGL backend");
+        return EU4_UNSUPPORTED;
+    }
     Eu4MetalProgram program;
     const Eu4MetalProgram *selected = NULL;
     __attribute__((objc_precise_lifetime)) NSData *vertex_data = nil;

@@ -59,6 +59,37 @@ such invocations must respect the operator's protected-evidence policy.
 
 No additional sandboxing or authorization machinery is involved.
 
+## Protected-evidence inventory
+
+The consolidation acceptance recorded "3,819 protected paths" but did not
+retain the manifest or its digest. The current tree contains 3,750 regular files
+under `original/`, `workloads/` and `import/` (3,838 paths including
+directories); the earlier count's scope cannot be reproduced from the retained
+report, so the difference is not evidence of a change. This work performed no
+writes under the evidence root. A path-and-SHA-256 manifest digest is the
+procedure that should be recorded in future qualification receipts; cardinality
+alone does not establish integrity.
+
+## Ordered authentic workloads
+
+The retained `original/rendering/menu-frame/` collection remains the principal
+ordered-workload target, with its recorded event-stream and image identities
+unchanged. No normalised ordered input has been admitted into `workloads/` yet;
+the converter, the disposition of every source event and the protected
+intermediate references belong to the evidence-admission work. The execution
+implementation does not read or reinterpret the historical event format, and it
+does not replace candidate-produced intermediate contents with captured
+snapshots. A captured-state replay therefore remains distinguishable from a
+causally reconstructed one, and neither is claimed before an admitted input and
+independent qualification exist.
+
+Framebuffer-to-texture transfers have no admitted execution semantics: no
+currently admitted canonical workload exercises the relevant transfer
+behaviour. Historical findings about `_GfxResolve` and framebuffer-to-texture
+transfers remain research references, not admitted evidence; they do not
+establish that a source region came from `glCopyTexSubImage2D` rather than a
+framebuffer blit, and those are not interchangeable.
+
 ## Static-research provenance
 
 The pinned executable's Ghidra project is an external research dependency. Its

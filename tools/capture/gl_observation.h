@@ -85,6 +85,14 @@ typedef struct {
     Eu4GlContinuity continuity[2];
     bool continuity_present[2];
 
+    /* Process-local native object names aligned to the canonical resource
+     * indices of each phase's observed workload. They are witnesses, not
+     * portable identities. */
+    const uint32_t *native_buffers[2];
+    size_t native_buffer_counts[2];
+    const uint32_t *native_textures[2];
+    size_t native_texture_counts[2];
+
     const uint8_t *image[2];        /* BGRA8, lower-left rows */
     size_t image_bytes[2];
 } Eu4GlObservation;

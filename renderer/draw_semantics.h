@@ -118,6 +118,41 @@ static inline Eu4IndexRangeStatus eu4_gfx_indexed_range(
     return EU4_INDEX_RANGE_OK;
 }
 
+/* Tight row bytes and payload of one represented texture level. The internal
+ * format alone determines the encoding: RGBA8/sRGB8 are four bytes per pixel,
+ * RGBA16F eight, and BC3 sixteen bytes per 4x4 block. Compression is a property
+ * of the format, so callers do not pass it independently. Returns false for an
+ * unrepresented format or an extent that overflows the byte domain. */
+static inline bool eu4_gfx_texture_extent(uint32_t internal_format, uint32_t width,
+                                          uint32_t height, uint32_t *row_bytes,
+                                          uint64_t *payload) {
+    uint64_t columns = width;
+    uint64_t rows = height;
+    uint64_t unit = 0;
+    switch (internal_format) {
+        case 0x8058u: /* GL_RGBA8 */
+        case 0x8C43u: /* GL_SRGB8_ALPHA8 */
+            unit = 4u;
+            break;
+        case 0x881Au: /* GL_RGBA16F */
+            unit = 8u;
+            break;
+        case 0x83F3u: /* GL_COMPRESSED_RGBA_S3TC_DXT5_EXT */
+            columns = (columns + 3u) / 4u;
+            rows = (rows + 3u) / 4u;
+            unit = 16u;
+            break;
+        default:
+            return false;
+    }
+    if (columns > UINT32_MAX / unit) return false;
+    uint64_t row = columns * unit;
+    if (rows != 0 && row > UINT64_MAX / rows) return false;
+    *row_bytes = (uint32_t)row;
+    *payload = row * rows;
+    return true;
+}
+
 /* Exclusive end of the bytes an attribute accesses:
  * offset + amax * stride + element_width. Checked multiplication and addition;
  * no complete trailing stride is required after the final element. */

@@ -47,7 +47,7 @@ static void fill_shared_workload(Eu4Workload *workload, NSData *seed,
     *workload = (Eu4Workload){
         .target = {
             .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
-            .color_bits = {8, 8, 8, 8},
+            .color_bits = {8, 8, 8, 8}, .color_texture = -1,
             .initialization = EU4_ATTACHMENT_SEED,
             .initial_layout = EU4_LAYOUT_BGRA8,
             .initial_origin = EU4_ORIGIN_LOWER_LEFT,
@@ -143,7 +143,7 @@ static int read_target(Eu4GlResources *resources, const char *path) {
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     uint8_t pixels[64];
     char reason[256] = {0};
-    if (gl_read_color(resources, pixels, reason, sizeof(reason)) != EU4_OK) {
+    if (gl_read_target(resources, 0, pixels, reason, sizeof(reason)) != EU4_OK) {
         fprintf(stderr, "capture control readback failed: %s\n", reason);
         return 0;
     }
@@ -179,14 +179,20 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
 
     Eu4Buffer buffers[2];
     Eu4Attribute attributes[2];
-    Eu4TextureLevel level = {
+    Eu4TextureLevel levels[2] = {{
         .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
         .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
         .data = borrowed(texture),
+    }};
+    /* An allocated but unused 1x1 level: acquisition retains level zero only. */
+    levels[1] = (Eu4TextureLevel){
+        .level = 1, .width = 1, .height = 1, .internal_format = 0x8058u,
+        .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 4,
+        .data = {(const uint8_t *)texture.bytes, 4},
     };
     Eu4Texture textures[1] = {{.target = 0x0DE1u, .base_level = 0,
-                               .max_level = 0, .levels = &level,
-                               .level_count = 1}};
+                               .max_level = 0, .levels = levels,
+                               .level_count = 2}};
     Eu4SamplerState sampler = {
         .min_filter = 0x2600u, .mag_filter = 0x2600u, .wrap_s = 0x812Fu,
         .wrap_t = 0x812Fu, .wrap_r = 0x812Fu, .min_lod = -1000.0f,
@@ -397,6 +403,84 @@ int main(int argc, char **argv) {
         };
 
         int failures = 0;
+
+        /* Ordered execution control: invalid initial index bytes are corrected
+         * by operation 0 and consumed by operation 1. */
+        uint16_t bad_indices[3] = {1000, 1000, 1000};
+        uint16_t good_indices[3] = {0, 1, 2};
+        uint16_t original_bad[3];
+        memcpy(original_bad, bad_indices, sizeof(bad_indices));
+        Eu4Buffer ordered_buffers[2] = {
+            workload.buffers[0],
+            {{(const uint8_t *)bad_indices, sizeof(bad_indices)}}};
+        Eu4DrawOperation draw = eu4_workload_single_draw_view(&workload);
+        draw.draw.indexed = true;
+        draw.draw.index_type = 0x1403u;
+        draw.draw.index_buffer = 1;
+        draw.draw.index_offset = 0;
+        draw.draw.count = 3;
+        draw.draw.base_vertex = 0;
+        Eu4Operation ordered_operations[2] = {};
+        ordered_operations[0].kind = EU4_OP_BUFFER_UPDATE;
+        ordered_operations[0].value.buffer_update.buffer = 1;
+        ordered_operations[0].value.buffer_update.offset = 0;
+        ordered_operations[0].value.buffer_update.data =
+            (Eu4Bytes){(const uint8_t *)good_indices, sizeof(good_indices)};
+        ordered_operations[1].kind = EU4_OP_DRAW;
+        ordered_operations[1].value.draw = draw;
+        Eu4Workload ordered = {
+            .buffers = ordered_buffers, .buffer_count = 2,
+            .targets = &workload.target, .target_count = 1,
+            .programs = &workload.program, .program_count = 1,
+            .operations = ordered_operations, .operation_count = 2,
+            .output_target = 0};
+        bool ordered_valid =
+            eu4_workload_validate(&ordered, reason, sizeof(reason)) == EU4_OK &&
+            eu4_workload_validate(&ordered, reason, sizeof(reason)) == EU4_OK &&
+            memcmp(original_bad, bad_indices, sizeof(bad_indices)) == 0;
+        if (!ordered_valid) {
+            fprintf(stderr, "ordered control validation failed: %s\n", reason);
+            failures++;
+        } else {
+            void *cursor_context = NULL, *cursor_format = NULL;
+            if (eu4_gl_context_open(&cursor_context, &cursor_format, reason,
+                                    sizeof(reason)) != EU4_OK) {
+                fprintf(stderr, "ordered control has no native context: %s\n",
+                        reason);
+                failures++;
+            } else {
+                CGLSetCurrentContext((CGLContextObj)cursor_context);
+                Eu4GlResources *cursor = NULL;
+                if (gl_prepare(&ordered, &cursor, reason, sizeof(reason)) !=
+                    EU4_OK) {
+                    fprintf(stderr, "ordered control preparation failed: %s\n",
+                            reason);
+                    failures++;
+                } else {
+                    const struct {
+                        size_t index;
+                        Eu4Status expected;
+                    } sequence[] = {{1, EU4_INVALID_INPUT}, {0, EU4_OK},
+                                    {0, EU4_INVALID_INPUT}, {1, EU4_OK}};
+                    for (size_t step = 0;
+                         step < sizeof(sequence) / sizeof(sequence[0]); step++) {
+                        Eu4Status observed = gl_execute_operation(
+                            cursor, sequence[step].index, reason,
+                            sizeof(reason));
+                        if (observed != sequence[step].expected) {
+                            fprintf(stderr,
+                                    "ordered control step %zu: expected %d, got %d (%s)\n",
+                                    step, (int)sequence[step].expected,
+                                    (int)observed, reason);
+                            failures++;
+                            break;
+                        }
+                    }
+                }
+                gl_release(cursor);
+                eu4_gl_context_close(cursor_context, cursor_format);
+            }
+        }
         Trial trial;
         auto reset = [&] {
             trial.workload = workload;
@@ -457,6 +541,8 @@ int main(int argc, char **argv) {
                [](Trial &t) { t.workload.draw.base_vertex = 1; });
         reject("missing buffer reference", "missing buffer",
                [](Trial &t) { t.attributes[0].buffer_index = 1; });
+        reject("single-draw texture alias", "alias a texture",
+               [](Trial &t) { t.workload.target.color_texture = 0; });
 
         reset();
         trial.workload.program.constants = constants;

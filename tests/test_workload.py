@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import unittest
 
+import struct
+
 from tests import support
+from tests.support import FILL_FRAGMENT, FILL_VERTEX
 from tools.evidence import EvidenceError, sha256_bytes, workload_resource
-from tools.replay import replay
 
 
 class WorkloadContractTests(unittest.TestCase):
@@ -58,13 +60,14 @@ class WorkloadContractTests(unittest.TestCase):
             record = next(r for r in document["resources"] if r["id"] == "vertex-buffer")
             record.update(bytes=len(truncated_vertex), sha256=sha256_bytes(truncated_vertex))
 
-        def indexed(document):
+        def indexed(document, base_vertex=0):
             seed = next(item for item in document["resources"]
                         if item["id"] == "pre-color")
             document["resources"].append(dict(seed, id="index-buffer"))
             document["draw"].update({"indexed": True, "index_type": 5123,
                                      "index_buffer": "index-buffer",
-                                     "index_offset": 0, "base_vertex": 0})
+                                     "index_offset": 0,
+                                     "base_vertex": base_vertex})
 
         cases = {
             "mistyped uniforms collection": (lambda d: d.__setitem__("uniforms", {}),
@@ -154,14 +157,12 @@ class WorkloadContractTests(unittest.TestCase):
             "integer attribute with a float type": (
                 lambda d: d["attributes"][0].__setitem__("integer", True),
                 "invalid_input", "non-integer type"),
-            "valid indexed draw reaching the backend": (indexed, "unsupported",
-                                                        "indexed"),
+            "indexed draw with an unobserved base vertex": (
+                lambda d: indexed(d, base_vertex=1), "unsupported", "base vertex"),
             "instanced draw": (lambda d: d["draw"].__setitem__("instance_count", 2),
                                "unsupported", "instanced"),
-            "floating-point texture": (lambda d: texture(
-                d, 0x881A, False, 2, 2, 16, "RGBA16F"), "unsupported", "format"),
-            "compressed texture": (lambda d: texture(d, 0x83F3, True, 4, 4, 16),
-                                   "unsupported", "format"),
+            "unrepresented texture format": (lambda d: texture(
+                d, 0x8229, False, 2, 2, 8, "RGBA8"), "unsupported", "not represented"),
             "known but unimplemented uniform type": (
                 lambda d: d["uniforms"].append(
                     {"name": "COLOR", "type": "int", "components": 4,
@@ -170,17 +171,15 @@ class WorkloadContractTests(unittest.TestCase):
             "existing attachment without a CPU seed": (
                 lambda d: (d["target"].__setitem__("initialization", "existing"),
                            d["target"].pop("initial_color")),
-                "unsupported", "seeded"),
+                "unsupported", "not reconstructed"),
+            "single-draw serialized texture alias": (
+                lambda d: d["target"].__setitem__("color_texture", "pre-color"),
+                "invalid_input", "alias a texture"),
             "existing attachment with clear values": (
                 lambda d: (d["target"].__setitem__("initialization", "existing"),
                            d["target"].pop("initial_color"),
                            d["target"].__setitem__("clear_color", [0, 0, 0, 1])),
                 "invalid_input", "cannot carry cpu initialization"),
-            "clear attachment reaches the backend refusal": (
-                lambda d: (d["target"].__setitem__("initialization", "clear"),
-                           d["target"].pop("initial_color"),
-                           d["target"].__setitem__("clear_color", [0, 0, 0, 1])),
-                "unsupported", "seeded"),
             "legacy constant object reaches the backend refusal": (
                 lambda d: d["program"].__setitem__("constants", {
                     "blob": "shader-vertex", "binding": 1,
@@ -208,3 +207,210 @@ class ResourceResolutionTests(unittest.TestCase):
         with self.assertRaises(EvidenceError) as refused:
             workload_resource(document, directory, identity)
         self.assertIn("exactly one", str(refused.exception))
+
+
+class OrderedWorkloadContractTests(unittest.TestCase):
+    """Temporal and resource references in the ordered form are validated."""
+
+    def setUp(self):
+        support.host(self, "gl")
+
+    def ordered(self):
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        support.as_ordered(document)
+        return directory, document
+
+    def test_ordered_references_are_validated(self):
+        sampler = support.nearest_sampler()
+        binding = [{"unit": 0, "texture": "surface", "sampler": sampler}]
+
+        def feedback_alias(document):
+            document["textures"].append(
+                {"id": "surface", "target": 3553, "base_level": 0,
+                 "max_level": 0, "levels": []})
+            document["targets"][0]["color_texture"] = "surface"
+            document["operations"][0].update(
+                texture_bindings=binding,
+                samplers=[{"name": "MapSampler", "unit": 0}])
+
+        def indexed(document):
+            document["resources"].append(
+                dict(document["resources"][0], id="indices"))
+            document["operations"][0]["draw"].update(
+                {"indexed": True, "index_type": 5123,
+                 "index_buffer": "indices", "index_offset": 0})
+
+        array_shader = (b"#version 120\nuniform vec4 u_Colors[2];\n"
+                        b"void main() { gl_FragColor = u_Colors[0] + u_Colors[1]; }\n")
+        full = struct.pack("<8f", 1, 0, 0, 1, 0, 1, 0, 1)
+
+        def reflected_array(directory, document, rows=4, elements=2,
+                            payload=full, name="u_Colors", omit=False):
+            support.add_resource(directory, document, "array-shader", array_shader)
+            support.add_resource(directory, document, "array-values", payload)
+            support.add_resource(directory, document, "full-array", full)
+            document["programs"][0]["fragment"] = {"source": "array-shader"}
+            document["operations"][0]["uniforms"] = [
+                {"name": "u_Colors", "type": "float", "components": 4,
+                 "elements": 2, "buffer": "full-array"}]
+            supplied = [] if omit else [
+                {"name": name, "type": "float", "components": rows,
+                 "elements": elements, "buffer": "array-values"}]
+            document["operations"].append(dict(
+                document["operations"][0], uniforms=supplied))
+
+        cases = {
+            "unknown draw target": (
+                lambda directory, d: d["operations"][0].__setitem__(
+                    "target", "missing"),
+                "invalid_input", "undeclared target"),
+            "update beyond the allocation": (
+                lambda directory, d: d["operations"].append(
+                    {"kind": "buffer_update", "buffer": "vertex-buffer",
+                     "offset": 100, "data": "pre-color"}),
+                "invalid_input", "beyond its buffer extent"),
+            "index update invalidates the draw": (
+                lambda directory, d: (
+                    support.add_resource(directory, d, "wide", b"\xe8\x03"),
+                    indexed(d),
+                    d["operations"].insert(
+                        0, {"kind": "buffer_update", "buffer": "indices",
+                            "offset": 0, "data": "wide"})),
+                "invalid_input", "span runs past"),
+            "existing attachment execution": (
+                lambda directory, d: (
+                    d["targets"][0].update(initialization="existing"),
+                    d["targets"][0].pop("initial_color")),
+                "unsupported", "not reconstructed"),
+            "feedback alias": (
+                lambda directory, d: feedback_alias(d), "invalid_input",
+                "samples the attachment it writes"),
+            "unevidenced texture update": (
+                lambda directory, d: d["operations"].append(
+                    {"kind": "texture_update"}),
+                "unsupported", "no admitted execution semantics"),
+            "missing active uniform": (
+                lambda directory, d: reflected_array(directory, d, omit=True),
+                "unsupported", "complete active uniform set"),
+            "partial uniform array": (
+                lambda directory, d: reflected_array(
+                    directory, d, elements=1,
+                    payload=struct.pack("<4f", 1, 0, 0, 1)),
+                "unsupported", "disagrees with the linked interface"),
+            "incompatible uniform width": (
+                lambda directory, d: reflected_array(
+                    directory, d, rows=3,
+                    payload=struct.pack("<6f", 1, 0, 0, 1, 0, 1)),
+                "unsupported", "disagrees with the linked interface"),
+            "nonzero array index": (
+                lambda directory, d: reflected_array(
+                    directory, d, name="u_Colors[1]"),
+                "unsupported", "is not supplied by this draw"),
+            "malformed array name": (
+                lambda directory, d: reflected_array(
+                    directory, d, name="u_Colors[0][0]"),
+                "unsupported", "is not supplied by this draw"),
+            "contradictory mixed forms": (
+                lambda directory, d: d.__setitem__("draw", {}),
+                "invalid_input", "cannot also carry"),
+            "malformed present collection": (
+                lambda directory, d: d["operations"][0].__setitem__(
+                    "uniforms", "invalid"),
+                "invalid_input", "malformed collection"),
+            "unevidenced texture copy": (
+                lambda directory, d: d["operations"].append({"kind": "copy"}),
+                "unsupported", "no admitted execution semantics"),
+        }
+        for name, (mutate, status, fragment) in cases.items():
+            with self.subTest(case=name):
+                directory, document = self.ordered()
+                mutate(directory, document)
+                support.write_workload(directory, document)
+                support.assert_refusal(self, "gl", directory, None, status,
+                                       fragment)
+
+    def test_effective_index_bytes_follow_operation_order(self):
+        """An invalid initial index buffer is corrected before consumption.
+
+        One execution, three discriminating draws: indexed buffer A (corrected
+        by an earlier update), a non-indexed draw over the same geometry, and an
+        indexed draw with distinct buffer B. A backend that validated against
+        the initial bytes, reused A, or inherited the element binding produces a
+        different image and different observed index resources.
+        """
+        directory, document = self.ordered()
+        vertices = (support.quad_geometry(-1.0, -1.0, -0.5, -0.5)
+                    + support.quad_geometry(-0.5, -1.0, 0.0, -0.5))
+        prefix = struct.pack("<2H", 6, 9)      # valid indices for the other quad
+
+        bad = prefix + struct.pack("<6H", 1000, 1000, 1000, 1000, 1000, 1000)
+        corrected = struct.pack("<6H", 0, 1, 2, 3, 4, 5)
+        good_a = prefix + corrected
+        indices_b = struct.pack("<2H", 0, 3) + struct.pack("<6H", 6, 7, 8, 9, 10, 11)
+        colours = {"red": struct.pack("<4f", 1, 0, 0, 1),
+                   "green": struct.pack("<4f", 0, 1, 0, 1),
+                   "blue": struct.pack("<4f", 0, 0, 1, 1)}
+        support.add_resource(directory, document, "vertices", vertices)
+        for identity, body in (("bad-indices", bad), ("good-indices", corrected),
+                               ("indices-b", indices_b)):
+            support.add_resource(directory, document, identity, body)
+        support.add_resource(directory, document, "shader-fill-vertex",
+                          FILL_VERTEX)
+        support.add_resource(directory, document, "shader-fill-fragment",
+                          FILL_FRAGMENT)
+        for identity, body in colours.items():
+            support.add_resource(directory, document, f"u-{identity}", body)
+        attribute = support.attribute(buffer="vertices")
+
+        def draw(index_buffer, colour, count=6, first=0):
+            geometry = {"mode": 4, "first": first, "count": count,
+                        "indexed": index_buffer is not None,
+                        "base_vertex": 0, "instance_count": 1}
+            if index_buffer is not None:
+                geometry.update(index_type=5123, index_buffer=index_buffer,
+                                index_offset=4)
+            return {"kind": "draw", "target": "t", "program": "fill",
+                    "state": document["operations"][0]["state"],
+                    "draw": geometry, "attributes": [attribute],
+                    "uniforms": [{"name": "u_Color", "type": "float",
+                                  "components": 4, "elements": 1,
+                                  "buffer": f"u-{colour}"}],
+                    "samplers": [], "texture_bindings": []}
+
+        document["programs"] = [{"id": "fill",
+                                 "vertex": {"source": "shader-fill-vertex"},
+                                 "fragment": {"source": "shader-fill-fragment"}}]
+        document["operations"] = [
+            {"kind": "buffer_update", "buffer": "bad-indices", "offset": 4,
+             "data": "good-indices"},
+            draw("bad-indices", "red"),
+            draw(None, "green"),
+            draw("indices-b", "blue")]
+        support.write_workload(directory, document)
+        out, posts = support.replay_observed(self, directory, 3)
+        black = bytes([0, 0, 0, 0])
+        green = bytes([0, 255, 0, 255])
+        blue = bytes([255, 0, 0, 255])
+        expected = (green + blue + black + black) + black * 12
+        self.assertEqual((out / "result.bgra").read_bytes(), expected)
+        first_image = (out / "observed-0-post.bgra").read_bytes()
+        self.assertEqual(first_image, (bytes([0, 0, 255, 255]) + black
+                                       + black * 14))
+        first, middle, last = posts[0], posts[1], posts[2]
+        self.assertFalse(middle["rendering"]["draw"]["indexed"])
+        expected_draw = {"indexed": True, "index_offset": 4,
+                         "index_type": 5123, "base_vertex": 0, "count": 6}
+        for row in (first, last):
+            actual = row["rendering"]["draw"]
+            self.assertEqual({key: actual[key] for key in expected_draw},
+                             expected_draw)
+        self.assertNotEqual(first["native"]["buffers"][1],
+                            last["native"]["buffers"][1])
+
+        def observed_index_digest(row):
+            rendering = row["rendering"]
+            return next(item["sha256"] for item in rendering["resources"]
+                        if item["id"] == "buffer-1")
+
+        self.assertEqual(observed_index_digest(first), sha256_bytes(good_a))
+        self.assertEqual(observed_index_digest(last), sha256_bytes(indices_b))

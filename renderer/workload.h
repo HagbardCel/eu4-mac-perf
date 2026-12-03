@@ -8,7 +8,12 @@
  * in docs/architecture.md. Coverage: one draw operation against one colour
  * attachment, with the buffers, attributes, program, uniforms, constant
  * bindings, texture resources, texture bindings, samplers and render state it
- * consumes.
+ * consumes; and the ordered composition of those same descriptors into one
+ * workload with persistent resource tables.
+ *
+ * The single-draw fields below are the admitted one-operation form of the
+ * ordered contract. A workload carries either the single-draw fields or the
+ * ordered tables, never both.
  *
  * Representation, common validity and backend capability are separate:
  *   - this header and eu4_workload_validate() define what can be represented
@@ -81,6 +86,10 @@ typedef struct {
     uint32_t stencil_bits;
     uint32_t color_bits[4];
     bool srgb;
+    /* Texture resource index backing the colour attachment, or negative when
+     * the target owns private colour storage. A render-target texture and a
+     * sampled texture are then the same native object. */
+    int32_t color_texture;
     Eu4AttachmentInit initialization;
     Eu4Layout initial_layout;
     Eu4Origin initial_origin;
@@ -262,6 +271,70 @@ typedef struct {
     uint32_t instance_count;
 } Eu4Draw;
 
+/* Ordered execution: the minimal composition of the single-draw descriptors.
+ * Resource identities stay workload-local table indices; operations reference
+ * them by index and never by native name. */
+
+#define EU4_NO_TARGET UINT32_MAX
+#define EU4_NO_PROGRAM UINT32_MAX
+#define EU4_NO_TEXTURE_INDEX UINT32_MAX
+
+enum {
+    EU4_CLEAR_COLOR = 0x4000u,   /* GL_COLOR_BUFFER_BIT */
+    EU4_CLEAR_DEPTH = 0x0100u,   /* GL_DEPTH_BUFFER_BIT */
+    EU4_CLEAR_STENCIL = 0x0400u  /* GL_STENCIL_BUFFER_BIT */
+};
+
+typedef enum {
+    EU4_OP_DRAW = 0,
+    EU4_OP_CLEAR,
+    EU4_OP_BUFFER_UPDATE
+} Eu4OperationKind;
+
+/* One draw with its complete applicable per-draw state. The program, target
+ * and texture resources it references are shared table entries; the arrays
+ * are borrowed views owned by the loader or by a live producer. */
+typedef struct {
+    uint32_t target;            /* target table index */
+    uint32_t program;           /* program table index */
+    Eu4Draw draw;
+    Eu4State state;
+    Eu4Attribute *attributes;
+    size_t attribute_count;
+    Eu4Uniform *uniforms;
+    size_t uniform_count;
+    Eu4SamplerBinding *samplers;
+    size_t sampler_count;
+    Eu4TextureBinding *texture_bindings;
+    size_t texture_binding_count;
+} Eu4DrawOperation;
+
+/* A recorded clear with the raster state it executed under. Its own state is
+ * the clear's applicable mask, scissor and sRGB conversion state. */
+typedef struct {
+    uint32_t target;
+    uint32_t mask;
+    float color[4];
+    double depth;
+    int32_t stencil;
+    Eu4State state;
+} Eu4Clear;
+
+typedef struct {
+    uint32_t buffer;
+    size_t offset;
+    Eu4Bytes data;
+} Eu4BufferUpdate;
+
+typedef struct {
+    Eu4OperationKind kind;
+    union {
+        Eu4DrawOperation draw;
+        Eu4Clear clear;
+        Eu4BufferUpdate buffer_update;
+    } value;
+} Eu4Operation;
+
 typedef struct {
     Eu4Target target;
     Eu4Program program;
@@ -279,8 +352,73 @@ typedef struct {
     size_t sampler_count;
     Eu4State state;
     Eu4Draw draw;
+    /* Ordered form. When `operations` is non-NULL these tables are the
+     * execution model and the single-draw fields above are absent. */
+    Eu4Target *targets;
+    size_t target_count;
+    Eu4Program *programs;
+    size_t program_count;
+    Eu4Operation *operations;
+    size_t operation_count;
+    uint32_t output_target;     /* target read back by the adapter */
     void *owner;                /* loader-owned backing store; see eu4_workload_release */
 } Eu4Workload;
+
+/* Effective execution views: both admitted forms expose the same operation and
+ * resource tables. The single-draw fields act as one-element tables. */
+/* Borrowed view of the single-draw form as the one-operation ordered form.
+ * It copies only the descriptor pointers and per-draw scalars, never resource
+ * tables or payloads. */
+static inline Eu4DrawOperation eu4_workload_single_draw_view(const Eu4Workload *workload) {
+    return (Eu4DrawOperation){
+        .target = 0,
+        .program = 0,
+        .draw = workload->draw,
+        .state = workload->state,
+        .attributes = workload->attributes,
+        .attribute_count = workload->attribute_count,
+        .uniforms = workload->uniforms,
+        .uniform_count = workload->uniform_count,
+        .samplers = workload->samplers,
+        .sampler_count = workload->sampler_count,
+        .texture_bindings = workload->texture_bindings,
+        .texture_binding_count = workload->texture_binding_count,
+    };
+}
+
+static inline size_t eu4_workload_operation_count(const Eu4Workload *workload) {
+    return workload->operations != NULL ? workload->operation_count : 1;
+}
+
+static inline Eu4Operation eu4_workload_operation(const Eu4Workload *workload,
+                                                  size_t index) {
+    if (workload->operations != NULL) return workload->operations[index];
+    Eu4Operation operation = {};
+    operation.kind = (Eu4OperationKind)EU4_OP_DRAW;
+    operation.value.draw = eu4_workload_single_draw_view(workload);
+    return operation;
+}
+
+static inline const Eu4Target *eu4_workload_target(const Eu4Workload *workload,
+                                                   uint32_t index) {
+    return workload->operations != NULL ? &workload->targets[index]
+                                        : &workload->target;
+}
+
+static inline const Eu4Program *eu4_workload_program(const Eu4Workload *workload,
+                                                     uint32_t index) {
+    return workload->operations != NULL ? &workload->programs[index]
+                                        : &workload->program;
+}
+
+/* One accessor for the attachment the adapter reads back: the ordered output
+ * target, or the single draw's target. */
+static inline const Eu4Target *eu4_workload_output(const Eu4Workload *workload) {
+    if (workload == NULL) return NULL;
+    if (workload->operations == NULL) return &workload->target;
+    if (workload->output_target >= workload->target_count) return NULL;
+    return &workload->targets[workload->output_target];
+}
 
 /* Fill the program's shader identity fields from its source bytes, using the
  * one SHA-256 implementation. The loader uses it, and a native producer must
