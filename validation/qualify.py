@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,7 +20,8 @@ import sys
 import tempfile
 
 from tools.compare import canonical_pixels, compare_pixels
-from tools.evidence import (EvidenceError, admit_output, root,
+from tools.evidence import (EvidenceError, admit_output,
+                            admitted_output_file, root,
                             sha256_bytes, sha256_file, workload_resource)
 from validation import function_compare
 from validation import worker
@@ -729,27 +731,62 @@ def translator_toolchain() -> dict:
     return toolchain
 
 
-def prepare_translator_sources(sources: Path) -> None:
-    """Materialize the candidate translator with trusted shared helpers."""
-    tools = sources / "tools"
+def prepare_translator_sources(sources: Path) -> Path:
+    """Materialize the candidate translator with trusted shared helpers.
+
+    The package is separate from the candidate source tree so the translator
+    can import candidate shader_translate.py with the trusted evidence.py and
+    nothing else.
+    """
+    package = sources.parent / "translator"
+    tools = package / "tools"
     tools.mkdir(parents=True, exist_ok=True)
     (tools / "__init__.py").write_text("")
+    (tools / "shader_translate.py").write_bytes(
+        (sources / "tools/shader_translate.py").read_bytes())
     (tools / "evidence.py").write_bytes((REPO_ROOT / "tools/evidence.py").read_bytes())
+    return package
 
 
-def translate_case(workload_dir: Path, workdir: Path, sources: Path,
-                   toolchain: dict) -> tuple[Path, dict]:
+def translator_runtime_inputs(toolchain: dict) -> tuple[Path, ...]:
+    """The reviewed runtime closure of the interpreter and both compilers."""
+    inputs = {Path(sys.base_prefix), Path(sys.executable).resolve().parent}
+    for executable in python_executables():
+        inputs.add(executable.resolve().parent)
+    for name in ("glslangValidator", "spirv-cross"):
+        executable = Path(toolchain[name]).resolve()
+        inputs.add(executable.parent)
+        inputs.add(executable.parent.parent)
+        completed = subprocess.run(["/usr/bin/otool", "-L", str(executable)],
+                                   capture_output=True, text=True)
+        for line in completed.stdout.splitlines()[1:]:
+            library = line.strip().split(" ", 1)[0]
+            if library.startswith(("@", "/usr/lib", "/System")):
+                continue
+            path = Path(library).resolve()
+            if path.is_file():
+                inputs.add(path.parent)
+                inputs.add(path.parent.parent)
+    return tuple(sorted(path for path in inputs if path.exists()))
+
+
+def translate_case(workload_dir: Path, workdir: Path, translator: dict
+                   ) -> tuple[Path, dict]:
     """Run the candidate translator in confinement and return its artifact."""
     artifact = workdir / "artifact"
     artifact.mkdir()
+    package = translator["package"]
+    toolchain = translator["toolchain"]
     command = [
         toolchain["python"], "-m", "tools.shader_translate",
         "--input", str(workload_dir), "--out", str(artifact),
         "--glslang-path", toolchain["glslangValidator"],
         "--spirv-cross-path", toolchain["spirv-cross"]]
     completed = worker.run(
-        command, writable=artifact, readable=(workload_dir, sources, Path("/opt/homebrew")),
-        environment={"PYTHONPATH": str(sources)},
+        command, writable=artifact,
+        readable=(workload_dir, package,
+                  *translator_runtime_inputs(toolchain)),
+        environment={"PYTHONPATH": str(package)},
         executables=(*python_executables(),
                      Path(toolchain["glslangValidator"]),
                      Path(toolchain["spirv-cross"])),
@@ -759,10 +796,10 @@ def translate_case(workload_dir: Path, workdir: Path, sources: Path,
             "execution_error",
             "candidate translation failed: "
             + (completed.stderr or completed.stdout).strip()[-3000:])
-    program = artifact / "program.json"
-    if not program.is_file():
-        raise QualificationProblem("execution_error",
-                                   "candidate translation produced no artifact")
+    try:
+        program = admitted_output_file(artifact / "program.json", artifact)
+    except EvidenceError as refused:
+        raise QualificationProblem("execution_error", str(refused)) from refused
     return program, json.loads(program.read_text())
 
 
@@ -775,8 +812,7 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
     translation = None
     if translated:
         program, translation = translate_case(
-            directory, workdir, constants["translator"]["sources"],
-            constants["translator"]["toolchain"])
+            directory, workdir, constants["translator"])
     readable = (directory, program.parent) if program is not None else (directory,)
 
     results = []
@@ -870,6 +906,28 @@ def run_function(case: dict, executable: Path, workdir: Path, constants: dict,
             "statistics": {"cases": result["total"], "passed": result["passed"],
                            "failed": result["failed"]},
             "environment": {"architecture": "arm64"}}
+
+
+def collect_observations(workdir: Path, output: Path) -> dict:
+    """Hash retained observations without following candidate symlinks."""
+    observations = {}
+    for root, directories, files in os.walk(workdir, followlinks=False):
+        base = Path(root)
+        for name in directories:
+            if (base / name).is_symlink():
+                raise QualificationProblem(
+                    "execution_error",
+                    f"observation directory is a symlink: {base / name}")
+        for name in files:
+            path = base / name
+            try:
+                admitted = admitted_output_file(path, workdir)
+            except EvidenceError as refused:
+                raise QualificationProblem("execution_error", str(refused)) from refused
+            observations[admitted.relative_to(output.resolve()).as_posix()] = {
+                "bytes": admitted.stat().st_size,
+                "sha256": sha256_file(admitted)}
+    return dict(sorted(observations.items()))
 
 
 RUNNERS = {"gl-draw": run_gl, "metal-draw": run_metal, "function": run_function}
@@ -994,8 +1052,8 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                     workdir.mkdir(parents=True, exist_ok=True)
                     translator = None
                     if case.get("translated"):
-                        prepare_translator_sources(sources)
-                        translator = {"sources": sources,
+                        package = prepare_translator_sources(sources)
+                        translator = {"package": package,
                                       "toolchain": translator_toolchain()}
                         report["translator"] = {
                             "source_sha256": sha256_file(
@@ -1023,13 +1081,14 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                                  problems=[f"{type(error).__name__}: {error}"],
                                  statistics={})
                 # Observations are retained even when the case failed after
-                # producing them.
+                # producing them; candidate-generated symlinks are refused
+                # before the trusted reader touches them.
                 if workdir.is_dir():
-                    entry["observations"] = {
-                        path.relative_to(output).as_posix(): {
-                            "bytes": path.stat().st_size,
-                            "sha256": sha256_file(path)}
-                        for path in sorted(workdir.rglob("*")) if path.is_file()}
+                    try:
+                        entry["observations"] = collect_observations(workdir, output)
+                    except QualificationProblem as problem:
+                        entry.update(status=problem.status,
+                                     problems=[str(problem)], statistics={})
                 entry["execution"] = "completed" if entry["status"] in (
                     "exact", "different", "unsupported") else "failed"
                 report["cases"].append(entry)

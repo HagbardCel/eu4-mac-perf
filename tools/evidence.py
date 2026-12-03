@@ -64,6 +64,22 @@ def workload_resource(document: dict, directory: Path, identity: str) -> bytes:
             f"resource {identity} does not match its declared identity")
     return data
 
+def admitted_output_file(path: Path, directory: Path) -> Path:
+    """Admit one regular output file confined to its generated directory.
+
+    Candidate execution writes this directory; the trusted reader must not
+    follow a terminal symlink or accept a non-regular file before reading or
+    hashing it.
+    """
+    if path.is_symlink() or not path.is_file():
+        raise EvidenceError(f"not a regular output file: {path}")
+    resolved = path.resolve(strict=True)
+    root = directory.resolve(strict=True)
+    if root not in resolved.parents:
+        raise EvidenceError(f"output file escapes its directory: {path}")
+    return resolved
+
+
 def admit_output(path: Path | str) -> Path:
     """Validate a fresh output destination and return its absolute path.
 

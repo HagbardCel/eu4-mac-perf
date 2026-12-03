@@ -141,4 +141,5 @@ def compile(command, *, readable=(), writable: Path, timeout: float = 240,
     and the build directory as its only visible inputs.
     """
     return run(command, writable=writable, readable=readable, tools=True,
-               timeout=timeout, executables=(linker,))
+               timeout=timeout,
+               executables=() if linker is None else (linker,))

@@ -17,7 +17,8 @@ import unittest
 from unittest import mock
 
 from tests import support
-from tools.evidence import EvidenceError, admit_output, root
+from tools.evidence import (EvidenceError, admit_output,
+                            admitted_output_file, root)
 from tools.replay import replay
 from validation import qualify
 from validation import worker
@@ -201,6 +202,45 @@ class QualificationTests(unittest.TestCase):
                 writable=build, linker=Path(tools["linker"]))
             self.assertNotEqual(confined.returncode, 0)
             self.assertIn("not permitted", confined.stderr.lower())
+        with self.subTest(case="interpreted"):
+            import shutil
+            import sys
+            allowed_dir = support.scratch(self, prefix="interpreted-allowed-")
+            allowed = allowed_dir / "allowed.txt"
+            allowed.write_text("allowed\n")
+            outside = support.scratch(self, prefix="interpreted-outside-") / "denied.txt"
+            outside.write_text("denied\n")
+            glslang = Path(shutil.which("glslangValidator"))
+            spirv = Path(shutil.which("spirv-cross"))
+            self.assertTrue(glslang.is_file() and spirv.is_file())
+            toolchain = {"glslangValidator": str(glslang),
+                         "spirv-cross": str(spirv)}
+            script = (
+                "import subprocess\n"
+                f"print('started')\n"
+                f"print('read', open({str(allowed)!r}).read().strip())\n"
+                "try:\n"
+                f"    open({str(outside)!r}).read()\n"
+                "    print('outside-allowed')\n"
+                "except PermissionError:\n"
+                "    print('outside-denied')\n"
+                f"print('compiler', subprocess.run([{str(glslang)!r}, '--version'],"
+                " capture_output=True).returncode)\n"
+                "try:\n"
+                "    subprocess.run(['/bin/cat', '--version'], capture_output=True)\n"
+                "    print('child-allowed')\n"
+                "except PermissionError:\n"
+                "    print('child-denied')\n")
+            completed = worker.run(
+                [sys.executable, "-c", script], writable=allowed_dir,
+                readable=(allowed_dir, *qualify.translator_runtime_inputs(toolchain)),
+                executables=(*qualify.python_executables(), glslang),
+                tools=True, interpreted=True, timeout=60)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            output = completed.stdout
+            for marker in ("started", "read allowed", "outside-denied",
+                           "compiler 0", "child-denied"):
+                self.assertIn(marker, output)
 
     def test_trusted_interfaces_cannot_be_redefined(self):
         interfaces = ("renderer/engine/gfx_set_constant_buffer.hpp",
@@ -249,3 +289,24 @@ class QualificationTests(unittest.TestCase):
         not_a_directory.write_text("x\n")
         with self.assertRaises(EvidenceError):
             admit_output(not_a_directory)
+
+    def test_generated_output_file_admission(self):
+        workspace = support.scratch(self, prefix="output-admission-")
+        directory = workspace / "out"
+        directory.mkdir()
+        regular = directory / "program.json"
+        regular.write_bytes(b"{}\n")
+        outside = workspace / "outside.bin"
+        outside.write_bytes(b"external\n")
+        nested = directory / "nested"
+        nested.mkdir()
+        (nested / "observation.bin").write_bytes(b"ok\n")
+        self.assertEqual(admitted_output_file(regular, directory),
+                         regular.resolve())
+        self.assertEqual(admitted_output_file(nested / "observation.bin", directory),
+                         (nested / "observation.bin").resolve())
+        link = directory / "linked.json"
+        link.symlink_to(outside)
+        with self.assertRaises(EvidenceError) as refused:
+            admitted_output_file(link, directory)
+        self.assertIn("regular output file", str(refused.exception))
