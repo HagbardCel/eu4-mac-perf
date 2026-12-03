@@ -217,53 +217,54 @@ removed.
 
 ## Native observation foundation (current measurement)
 
-This is the authoritative current measurement using the documented census
-against the current redevelopment baseline (`bf71a7d8`). It does not alter any
-earlier approved budget.
+This is the authoritative current measurement using the documented extension set
+including `.java`. It does not alter earlier approved budgets.
+
+The inherited baseline accounting is reconciled here: the earlier 10,108 figure
+omitted `.java`; the current redevelopment baseline at `bf71a7d8` is 10,577
+lines, a 469-line difference that is entirely `tools/ghidra/QueryProgram.java`.
+Both the base and final figures below use the same census.
 
 | Metric | LOC |
 | --- | --- |
-| Current redevelopment baseline | 10 108 |
-| Current implementation | 13 256 |
-| Net change | **+3 148** |
-| Net enabling growth | +2 495 |
-| Net test growth | +653 |
+| Current redevelopment baseline (`bf71a7d8`, without `.java`) | 10 108 |
+| Current redevelopment baseline (`bf71a7d8`, with `.java`) | 10 577 |
+| Final implementation | 13 874 |
+| Net change | **+3 297** |
+| Net enabling growth | +2 594 |
+| Net test growth | +703 |
 
-| Responsibility | Baseline | Current | Net |
-| --- | --- | --- | --- |
-| Shared observation, serialisation and qualification consumer | 327 | 1 596 | +1 269 |
-| Original-process interception | 0 | 627 | +627 |
-| Capture preparation and verification | 0 | 435 | +435 |
-| Renderer reuse, qualification adaptation and build | 4 629 | 4 793 | +164 |
-| Tests | 2 056 | 2 709 | +653 |
-| **Total** | **10 108** | **13 256** | **+3 148** |
+| Responsibility | Net |
+| --- | --- |
+| Shared observation, serialisation and qualification consumer | +1 305 |
+| Original-process interception | +638 |
+| Capture preparation and verification | +447 |
+| Renderer reuse, qualification adaptation and build | +198 |
+| Tests | +703 |
+| **Total** | **+3 297** |
 
-The mandated consolidation was implemented: one canonical acquisition record,
-one resource table consumed by both metadata and writer, one resource
-enumeration, `gl_bind()` and the legacy context helper extracted for reuse, a
-canonical-workload native fixture, consolidated verification, strict request
-decoding and one transaction-level error finalization. It did not reduce the
-measured total because the review also required additional completeness,
-identity, extent and domain checks and a qualification-side projection, which
-more than offset the removed projections.
+The mandated consolidation is implemented: one canonical record and resource
+table, one resource enumeration used by metadata and writer, qualification
+comparison on canonical records (no legacy native projection), `gl_bind()` and
+context reuse, shared typed native fixture, shared evidence file verification,
+strict request decoding and transaction-level error finalization. The measured
+total is nevertheless 597 lines above the proposed +2 700 review threshold and
+797 above the +2 500 target.
 
-The implementation is 1 348 lines above the +1 800 upper working target and
-1 698 above the +1 450 preferred midpoint. Reaching those figures would require
-removing admitted acquisition checks or verified payload extents; this change
-does not do that. The remaining duplication is not a deferred design decision:
-the qualification projection and the capture record are two consumers of one
-native enumeration, and the native fixture now reuses prepared rendering
-resources. Further reduction is a scope decision, not a known local refactor.
+The remaining difference is concentrated in the required checks and controls,
+not in duplicated native representations: canonical verification, exact
+qualification comparison, the four native failure mechanisms, caller and
+request controls, and the verification mutation table. Reaching the target
+would require removing one of those admitted checks; this change does not do so.
+The implementation therefore needs explicit operator approval for the measured
+growth.
 
 ### Test source by file
 
 | File | Baseline | Current |
 | --- | --- | --- |
-| `tests/direct_workload.mm` | 360 | 650 |
-| `tests/test_capture.py` | 0 | 335 |
-| Other tests | 1 696 | 1 724 |
-| **Total** | **2 056** | **2 709** |
-
-The native fixture's growth is the interception scene and state-preservation
-assertions; it no longer creates its own framebuffer, program, buffers or
-textures.
+| `tests/direct_workload.mm` | 360 | 629 |
+| `tests/test_capture.py` | 0 | 352 |
+| `tests/test_qualification.py` | 259 | 260 |
+| Other tests | 1 437 | 1 518 |
+| **Total** | **2 056** | **2 759** |

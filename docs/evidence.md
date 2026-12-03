@@ -117,18 +117,25 @@ The record contains the canonical draw, raster state, target properties,
 attributes, uniforms, texture resources, bindings and sampler names, one
 resource table with digest and byte extent, and the before/after continuity
 witness (context, framebuffer and buffer selections, attachment identity, type,
-level, format, extent, samples, depth/stencil presence and completeness). Raw GL
-object numbers are transaction-local and are not compared across processes.
+level, format, extent, samples, depth/stencil presence and completeness). The
+resource table is the sole authority for rendering-resource identity, extent and
+digest; the separate artifact list retains only the two images and the context
+record. Raw GL object numbers are transaction-local and are not compared across
+processes.
 
 `tools.capture.verify` is raw-acquisition verification, not qualification. It
-requires active counts to match the recorded descriptors, every referenced
-resource to have a valid digest and extent, texture row-stride/extent
-consistency, the full continuity witness, the observed draw against the request,
-recomputed executable/library digests, the evidence tier derived from the
-canonical target, and exactly the required relative artifacts with matching
-bytes and hashes. A missing resource or digest, a consistently rehashed payload
-of the wrong extent, a changed attachment identity, a rebound request or a
-synthetic executable relabelled as the original is refused. The process record
+reuses `tools.evidence.verified_file()` for regular-file admission, relative-path
+confinement and digest/extent verification. It requires active counts to match
+the recorded descriptors, every referenced rendering resource to resolve to one
+retained resource of the required category, texture row-stride/extent
+consistency, the full continuity witness, mandatory draw arguments, the observed
+draw against the request, the prepared executable/library digests and the
+evidence tier derived from the canonical target. The two images and the context
+record are verified separately. Installed executable/library files can
+optionally be re-verified with `--current`; retained evidence is otherwise bound
+by the prepared digests. A missing resource or digest, a consistently rehashed
+payload of the wrong extent, a changed attachment identity, a rebound request or
+a synthetic executable relabelled as the original is refused. The process record
 also retains the macOS build.
 
 The directory is an acquisition artifact, not admitted evidence and not a
