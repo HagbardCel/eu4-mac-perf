@@ -229,14 +229,15 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
     for field in CONTINUITY_FIELDS:
         if field not in before_continuity or field not in after:
             problems.append(f"continuity field {field} is missing")
-        elif before_continuity[field] != after[field]:
+        elif type(before_continuity[field]) is not type(after[field]) or \
+                before_continuity[field] != after[field]:
             problems.append(f"continuity failed on {field}")
     witness = before_continuity.get("context")
     if not isinstance(witness, str) or CONTEXT.fullmatch(witness) is None or \
             int(witness, 16) == 0:
         problems.append("the context witness is invalid")
     if not _integer(before_continuity.get("attachment_name")) or \
-            before_continuity["attachment_name"] < 1:
+            not 1 <= before_continuity["attachment_name"] <= 0xFFFFFFFF:
         problems.append("the attachment witness is invalid")
     for field in ("draw_framebuffer", "read_framebuffer"):
         if not _integer(before_continuity.get(field)) or \
@@ -256,8 +257,9 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
         problems.append("the observed target is not RGBA8")
     if before_continuity.get("attachment_level") != 0:
         problems.append("the observed attachment level is not zero")
-    if before_continuity.get("samples") not in (0, 1):
-        problems.append("the observed target is multisampled")
+    if not _integer(before_continuity.get("samples")) or \
+            before_continuity["samples"] not in (0, 1):
+        problems.append("the observed sample count is invalid")
     if before_continuity.get("depth_type") != 0 or \
             before_continuity.get("stencil_type") != 0:
         problems.append("the observed target has a depth or stencil attachment")
@@ -318,7 +320,8 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
     target_record = _mapping(before.get("target"), "target", problems)
     _require(problems, target_record, "target",
              (("width", "height", "internal_format", "samples"), _integer),
-             (("srgb",), lambda value: isinstance(value, bool)))
+             (("srgb",), lambda value: isinstance(value, bool)),
+             (("color_bits",), _vector(4, _integer)))
     if target_record.get("width") != width or target_record.get("height") != height:
         problems.append("the target declaration disagrees with the attachment")
     if target_record.get("internal_format") != 0x8058 or \
@@ -327,10 +330,8 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
         problems.append("the target is not the supported RGBA8 non-sRGB format")
     if target_record.get("internal_format") != before_continuity.get("format"):
         problems.append("the target format disagrees with the attachment")
-    observed_samples = 1 if before_continuity.get("samples") in (0, 1) else \
-        before_continuity.get("samples")
-    if target_record.get("samples") != observed_samples:
-        problems.append("the target sample count disagrees with the attachment")
+    if target_record.get("samples") != 1:
+        problems.append("the target sample count is not single-sample")
     resources = _mapping(before.get("resources"), "resources", problems)
     for identity, record in resources.items():
         record = _mapping(record, f"resource {identity}", problems)

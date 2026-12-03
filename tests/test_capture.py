@@ -293,6 +293,15 @@ class CaptureTests(unittest.TestCase):
                     "established", 1), "did not establish continuity"),
             "malformed continuity object": (
                 malformed_continuity, "continuity is missing or malformed"),
+            "unreferenced texture binding": (
+                lambda report, root: report["before"]["texture_bindings"].__setitem__(
+                    "2", dict(report["before"]["texture_bindings"]["0"])),
+                "texture bindings and sampler units disagree"),
+            "boolean sample count": (
+                lambda report, root: (
+                    report["before"]["continuity"].__setitem__("samples", True),
+                    report["after"].__setitem__("samples", True)),
+                "sample count is invalid"),
         }
         for name, (mutate, fragment) in mutations.items():
             with self.subTest(case=name):

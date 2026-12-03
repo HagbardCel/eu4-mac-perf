@@ -217,17 +217,17 @@ removed.
 
 ## Native observation foundation (current measurement)
 
-Physical census includes `.java` and authored shaders. The corrected baseline
-is 10,632: the earlier 10,577 figure plus 55 lines because
-`tests/test_qualification.py` is 314 lines at `bf71a7d8`, not 259.
+Physical census includes `.java` and authored shaders. Complete source trees are
+measured independently, and the difference agrees with the maintained-source Git
+diff and with the per-responsibility allocation.
 
 | Metric | LOC |
 | --- | --- |
-| Exact corrected redevelopment baseline | 10 632 |
+| Exact redevelopment baseline (`bf71a7d8`) | 10 577 |
 | Final implementation | 13 989 |
-| Net change | **+3 357** |
+| Net change | **+3 412** |
 | Net enabling growth | +2 653 |
-| Net test growth | +704 |
+| Net test growth | +759 |
 
 | Responsibility | Net |
 | --- | --- |
@@ -235,14 +235,11 @@ is 10,632: the earlier 10,577 figure plus 55 lines because
 | Original-process interception | +617 |
 | Capture preparation and verification | +532 |
 | Renderer reuse, qualification adaptation and build | +200 |
-| Tests | +704 |
-| **Total** | **+3 357** |
+| Tests | +759 |
+| **Total** | **+3 412** |
 
-The final corrections implement the correct exact/subset qualification
-comparison, the remaining retained-record invariants and the local verifier
-simplifications. The result is 57 lines above the ~3,300 working target and
-53 below the previous corrected +3,410 ceiling. The final phase-specific
-allocation requires explicit operator approval.
+The result is 112 lines above the ~3,300 working target and 2 above the +3,410
+ceiling. The final phase-specific allocation requires explicit operator approval.
 
 ### Test source by file
 
@@ -251,5 +248,5 @@ allocation requires explicit operator approval.
 | `tests/direct_workload.mm` | 360 | 634 |
 | `tests/test_capture.py` | 0 | 378 |
 | `tests/test_qualification.py` | 314 | 390 |
-| Other tests | 1 437 | 1 413 |
-| **Total** | **2 111** | **2 815** |
+| Other tests | 1 382 | 1 413 |
+| **Total** | **2 056** | **2 815** |
