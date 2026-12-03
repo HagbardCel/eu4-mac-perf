@@ -1346,14 +1346,11 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                 level = observed_texture["levels"][0]
                 record = next(item for item in rows[ordinal * 2 + 1][
                     "rendering"]["resources"] if item["id"] == level["data"])
-                body = admitted_observation(mode_dir / record["blob"],
-                                            mode_dir).read_bytes()
-                exact = compare_pixels(
-                    draw_images[producer][1], body, width=owner["width"],
-                    height=owner["height"], reference_layout="RGBA8",
-                    reference_origin="top_left", actual_layout="RGBA8",
-                    actual_origin="lower_left")["exact"]
-                if not exact:
+                expected = canonical_pixels(
+                    draw_images[producer][1], width=owner["width"],
+                    height=owner["height"], layout="RGBA8",
+                    origin="top_left")[::-1].tobytes()
+                if sha256_bytes(expected) != record["sha256"]:
                     problems.append(
                         f"draw {ordinal} sampled attachment payload differs")
                 attachment = rows[producer * 2]["continuity"].get(
