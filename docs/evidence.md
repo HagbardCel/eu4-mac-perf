@@ -131,12 +131,15 @@ OpenGL observation before the package was admitted.
 | Omission reference SHA-256 | `577c18e7087501cba4e970698977f9f1ec6bca15aa3b0b31e64f35bd725e3e5f` |
 | Evidence tier | `synthetic` |
 | Imported source revision | `81cce9e8` |
+| Development self-test report SHA-256 | `922277631205a41b7c862e09a6d5083e091ad34daeb760eeb53c988f7130b803` |
 
 The two qualification cases `ordered-gl` and `ordered-metal` reference this one
-protected input. The GL runner compares every restore/post image, the effective
-draw descriptor, the updated index-buffer bytes, attachment continuity and the
+protected input. The GL runner compares every restore/post image, the effective draw descriptor,
+native buffer and attachment identity, sampled attachment payloads and the
 omission result. The Metal runner executes the derived program index twice and
-requires identical raw results and an exact final image. Neither runner receives
+requires identical raw results and an exact final image. The report at
+`$EU4_EVIDENCE_ROOT/qualification/f2-development-21e76d8e-r2/qualification.json`
+is a development self-test, not an independent qualification. Neither runner receives
 the protected reference during candidate execution.
 
 The retained authentic `menu-frame` evidence still has no admitted normalized

@@ -333,7 +333,7 @@ qualified.
 | Fresh x86_64 Release build | Passed, no new warnings |
 | `python3.14 -m unittest discover -s tests` | 55 tests passed, 0 skipped |
 | `npm test` in `dsh/plugin` | 6 tests passed |
-| Full ten-case self-test | every case `exact`; aggregate verdict `fail` by construction because a self-test never reports a pass |
+| Full ten-case self-test | every case `exact`; aggregate verdict `fail` by construction. Report: `$EU4_EVIDENCE_ROOT/qualification/f2-development-21e76d8e-r2/qualification.json`, SHA-256 `92227763…` |
 | Focused ordered GL/Metal self-tests | `exact` |
 | Two independent ordered Metal executions | Identical raw results |
 | Ordered GL omission control | Exact independent omission image; differs from the ordinary result |
