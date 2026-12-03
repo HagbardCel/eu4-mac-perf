@@ -113,6 +113,8 @@ actual native tool path:
 | Ordinary candidate scratch write | succeeded |
 | Ordinary write into trusted qualification temporary storage | `PermissionError` |
 | Ordinary evidence root | bound `EU4_EVIDENCE_ROOT` value, not a worker override |
+| Ordinary PATH / HOME | validated 19-entry canonical PATH; `/Users/fabian` |
+| Privileged PATH / HOME | the same validated 19-entry PATH; `/Users/fabian` |
 | Privileged worker sentinel | absent (`null`) |
 | Privileged `TMPDIR` | `…/eu4-dsh/state/qualification-tmp` |
 | Privileged trusted temporary write | succeeded |
@@ -406,19 +408,18 @@ Refused with a precise unsupported result, never approximated:
   behaviour.
 - Native capture requires the recorded legacy CGL profile and is limited to one non-indexed triangle/strip/fan draw, filled polygons, one single-sample RGBA8 colour attachment at level 0 without depth or stencil, 2D RGBA8 sampled textures at level 0, float-vector uniforms, buffer-backed float attributes and identity pixel transfer. Unsupported attachment, texture, attribute, uniform, sampler-object, blend-constant, clip-plane, polygon-rasterization and pixel-transfer state is refused.
 - Observation consumes pending GL errors through `glGetError()`; a pre-existing, draw-induced or observation-induced error invalidates the record. Universal transparency is not claimed.
-- No authentic original-EU4 acquisition with this implementation has been established. A raw capture directory is an acquisition artifact, not a workload or admitted evidence; materialisation, publication, full-frame, indexed/instanced and asynchronous capture remain unimplemented.
-- The general shader translator, native capture, live engine adapters,
-  multi-frame replay and profiling are not implemented. Bounded native DSH
-  integration is implemented and its plugin activates. A native two-round
-  defect-repair and qualification session completed on 2026-12-03; the
-  controlled demonstration is recorded above, including operator cancellation
-  and fixed-deadline expiry with an active foreground worker. Runtime
-  environment and protected temporary-storage controls are now demonstrated;
-  the comprehensive genuine 120-minute task is deferred to final
-  redevelopment-wide acceptance.
-  Process-group cancellation and deadline admission are covered by real
-  subprocess tests, and the full independent qualification above ran through
-  the integration's trusted closure. The dedicated profile was booted against a
+- Bounded native capture infrastructure is implemented, but authentic original-EU4 acquisition remains undemonstrated. A raw capture directory is an acquisition artifact, not a workload or admitted evidence; full-frame, indexed/instanced and asynchronous capture remain unimplemented.
+- The general shader translator, authentic live capture, live engine adapters,
+  multi-frame replay and profiling are not implemented.
+- Bounded native DSH integration is implemented and its plugin activates. A
+  native two-round defect-repair and qualification session completed on
+  2026-12-03; the controlled demonstration is recorded above, including
+  operator cancellation and fixed-deadline expiry with an active foreground
+  worker. Runtime environment and protected temporary-storage controls are now
+  demonstrated; the comprehensive genuine 120-minute task is deferred to final
+  redevelopment-wide acceptance. Process-group cancellation and deadline
+  admission are covered by real subprocess tests, and the full independent
+  qualification above ran through the integration's trusted closure. The dedicated profile was booted against a
   clean candidate and validator; a five-minute window wrote its admission-closure
   stop marker at the fixed deadline. A second launcher for the same active
   candidate was refused while both the home and worktree-metadata locks were
@@ -439,7 +440,7 @@ Refused with a precise unsupported result, never approximated:
 | General shader translation | bounded subset implemented; pinned synthetic geometry independently qualified. Authentic EU4 shader translation and broader GLSL semantics remain unqualified |
 | Multi-operation rendering and resource lifetimes | not implemented |
 | Complete menu-frame replay | not implemented |
-| Native observation and capture | not implemented (requires operator authorisation) |
+| Native observation and capture | bounded capture infrastructure implemented; authentic original-EU4 acquisition remains undemonstrated (requires operator authorisation) |
 | Live engine adapters over this workload contract | not implemented |
 | Profiling and performance work | not implemented |
 | Bounded native autonomous development | integration, four scientific tools, fixed deadline, cancellation, Git checkpoints and qualification invocation implemented; a native two-round defect-repair and independent qualification completed on 2026-12-03, with operator cancellation, fixed-deadline expiry and runtime environment/temporary-storage isolation demonstrated. The comprehensive genuine 120-minute task is deferred to final redevelopment-wide acceptance |

@@ -300,10 +300,4 @@ operator approval is requested.
 Accounting corrections: executable DSH configuration is 62 lines (53-line
 profile overlay and 9-line plugin manifest); the launcher is 132 lines above its
 original 140-line allocation; net tests are 159 above the original 270-line
-allocation. The obsolete 81-line note remains superseded.
-
-### Accounting correction
-
-The prior definition predates executable DSH configuration. Counting it adds 81
-lines (65-line profile overlay and 16-line plugin manifest) that earlier figures
-did not include. The overall 29,500 target is unchanged.
+allocation. The overall 29,500 target is unchanged.
