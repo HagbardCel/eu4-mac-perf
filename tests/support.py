@@ -30,16 +30,13 @@ FILL_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"
 FILL_FRAGMENT = (b"#version 120\nuniform vec4 u_Color;\n"
                  b"void main() { gl_FragColor = u_Color; }\n")
 
-
 def build(architecture: str = "arm64") -> Path:
     return REPO_ROOT / f".build/{architecture}"
-
 
 def scratch(test, prefix: str = "eu4-test-") -> Path:
     directory = Path(tempfile.mkdtemp(prefix=prefix))
     test.addCleanup(shutil.rmtree, directory, ignore_errors=True)
     return directory
-
 
 def host(test, backend: str) -> Path:
     path = executable(backend)
@@ -47,20 +44,17 @@ def host(test, backend: str) -> Path:
         test.skipTest(f"{backend} host is not built: {path}")
     return path
 
-
 def direct(test, architecture: str = "arm64") -> Path:
     path = build(architecture) / "eu4-direct-workload"
     if not path.is_file():
         test.skipTest(f"direct-workload control is not built: {path}")
     return path
 
-
 def capture_library(test, architecture: str = "x86_64") -> Path:
     path = build(architecture) / "libeu4-gl-capture.dylib"
     if not path.is_file():
         test.skipTest(f"capture library is not built: {path}")
     return path
-
 
 def copy(name: str, destination: Path) -> tuple[Path, dict]:
     """Copy a fixture or evidence workload into a fresh owned directory."""
@@ -71,7 +65,6 @@ def copy(name: str, destination: Path) -> tuple[Path, dict]:
     target = destination / "input"
     shutil.copytree(source, target)
     return target, json.loads((target / "workload.json").read_text())
-
 
 def add_resource(directory: Path, document: dict, identity: str,
                  body: bytes) -> str:
@@ -84,7 +77,6 @@ def add_resource(directory: Path, document: dict, identity: str,
                                   "bytes": len(body),
                                   "sha256": sha256_bytes(body)})
     return blob
-
 
 def replay_observed(test, directory, draw_count):
     """Replay and return the output plus post observations by transition."""
@@ -102,7 +94,6 @@ def replay_observed(test, directory, draw_count):
                      list(range(draw_count)))
     return out, {row["transition"]: row for row in posts}
 
-
 def attribute(name: str = "in_POSITION", location: int = 0,
               buffer: str = "vertex-buffer", components: int = 2,
               stride: int = 8, offset: int = 0) -> dict:
@@ -111,14 +102,12 @@ def attribute(name: str = "in_POSITION", location: int = 0,
             "integer": False, "stride": stride, "offset": offset, "divisor": 0,
             "buffer": buffer}
 
-
 def quad_geometry(x0: float = -1.0, y0: float = -1.0,
                   x1: float = 1.0, y1: float = 1.0) -> bytes:
     import struct
 
     return struct.pack("<12f", x0, y0, x1, y0, x0, y1,
                        x0, y1, x1, y0, x1, y1)
-
 
 def nearest_sampler() -> dict:
     return {"min_filter": 9728, "mag_filter": 9728,
@@ -127,7 +116,6 @@ def nearest_sampler() -> dict:
                            "max_lod": 1000.0, "lod_bias": 0.0,
                            "compare_mode": 0, "compare_func": 515,
                            "anisotropy": 1.0}}
-
 
 def render_state(*, blend: bool = False, src_rgb: int = 1, dst_rgb: int = 0,
                  src_alpha: int = 1, dst_alpha: int = 0, eq_rgb: int = 32774,
@@ -164,7 +152,6 @@ def render_state(*, blend: bool = False, src_rgb: int = 1, dst_rgb: int = 0,
                     "box": scissor or [0, 0, 4, 4]},
         "stencil": {"test": stencil_test}, "viewport": [0, 0, 4, 4]}
 
-
 def as_ordered(document: dict, target: str = "t", program: str = "p") -> dict:
     """Convert one single-draw document into the one-operation ordered form."""
     document["programs"] = [dict(document.pop("program"), id=program)]
@@ -179,11 +166,9 @@ def as_ordered(document: dict, target: str = "t", program: str = "p") -> dict:
     document["output"] = target
     return document
 
-
 def write_workload(directory: Path, document: dict) -> None:
     (directory / "workload.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n")
-
 
 def assert_refusal(test, backend: str, directory: Path, program, status: str,
                    reason: str) -> dict:
@@ -200,7 +185,6 @@ def assert_refusal(test, backend: str, directory: Path, program, status: str,
     test.assertFalse((out / "result.bgra").exists(), report)
     return report
 
-
 def refused(test, fixture: str, backend: str, mutate, status: str, reason: str,
             prepare=None, *, program=None) -> dict:
     """Mutate one fixture copy, then require the canonical refusal."""
@@ -210,7 +194,6 @@ def refused(test, fixture: str, backend: str, mutate, status: str, reason: str,
     mutate(document)
     write_workload(directory, document)
     return assert_refusal(test, backend, directory, program, status, reason)
-
 
 def translate(test, directory: Path) -> Path:
     """Translate one workload and return its derived program artifact."""
@@ -225,7 +208,6 @@ def translate(test, directory: Path) -> Path:
                      completed.stdout + completed.stderr)
     return destination / "program.json"
 
-
 FILL_OFFSET_VERTEX = (
     b"#version 120\n"
     b"attribute vec2 in_POSITION;\n"
@@ -235,7 +217,6 @@ FILL_COLOUR_FRAGMENT = (
     b"#version 120\n"
     b"uniform vec4 u_Color;\n"
     b"void main() { gl_FragColor = u_Color; }\n")
-
 
 def ordered_fixture(destination: Path | None, prefix: str) -> tuple[Path, dict]:
     """A fresh ordered document over the canonical tiny-gl defaults."""
@@ -247,7 +228,6 @@ def ordered_fixture(destination: Path | None, prefix: str) -> tuple[Path, dict]:
     document["resources"] = []
     document["textures"] = []
     return directory, document
-
 
 def ordered_continuity(destination: Path | None = None) -> tuple[Path, dict, bytes]:
     """One analytically specified ordered continuity workload.
@@ -374,14 +354,12 @@ def ordered_continuity(destination: Path | None = None) -> tuple[Path, dict, byt
         bytes([255, 0, 0, 255]) * 2 + bytes([255, 0, 255, 255]) * 2])
     return directory, document, reference
 
-
 DEPTH_VERTEX = (
     b"#version 120\n"
     b"attribute vec2 in_POSITION;\n"
     b"uniform vec2 u_Offset;\n"
     b"uniform float u_Z;\n"
     b"void main() { gl_Position = vec4(in_POSITION + u_Offset, u_Z, 1.0); }\n")
-
 
 def depth_stencil_sequence(destination: Path | None = None) -> tuple[Path, dict, bytes]:
     """One bounded depth/stencil continuity sequence.
@@ -510,7 +488,6 @@ def depth_stencil_sequence(destination: Path | None = None) -> tuple[Path, dict,
         bytes([255, 0, 0, 255]) * 2 + bytes([0, 0, 255, 255]) * 2])
     return directory, document, reference
 
-
 def blend_transition(destination: Path | None = None) -> tuple[Path, dict, bytes]:
     """A blend-enabled draw that must not leak its configuration to the next.
 
@@ -567,5 +544,4 @@ def blend_transition(destination: Path | None = None) -> tuple[Path, dict, bytes
         for _ in range(4)])
     write_workload(directory, document)
     return directory, document, reference
-
 

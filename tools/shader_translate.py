@@ -99,10 +99,8 @@ _LEGACY_TEXTURE_CALL = re.compile(
 _IMPLICIT_SAMPLE_OPCODE = 87
 _UNSUPPORTED_SAMPLING_OPCODES = frozenset(range(88, 100))
 
-
 class TranslationError(RuntimeError):
     """The program is outside the supported subset or a tool failed."""
-
 
 class Uniform(NamedTuple):
     """One captured ordinary uniform, with no captured values.
@@ -116,12 +114,10 @@ class Uniform(NamedTuple):
     elements: int
     array_alias: bool
 
-
 def _valid_uniform(components, elements, array_alias) -> bool:
     return (type(components) is int and 1 <= components <= 4 and
             type(elements) is int and 1 <= elements <= MAX_ARRAY_ELEMENTS and
             type(array_alias) is bool)
-
 
 def _decode(source: bytes, stage: str) -> str:
     try:
@@ -129,7 +125,6 @@ def _decode(source: bytes, stage: str) -> str:
     except UnicodeDecodeError as error:
         raise TranslationError(
             f"the {stage} shader is not valid UTF-8") from error
-
 
 def _admit_directives(code: str, stage: str) -> str:
     """Refuse external includes and unadmitted extensions before compilation.
@@ -156,7 +151,6 @@ def _admit_directives(code: str, stage: str) -> str:
                 f"the {stage} stage enables an extension outside the "
                 "supported subset")
     return text
-
 
 def _scan(code: str, stage: str) -> dict[int, tuple]:
     """Parse one preprocessed stage once and refuse unestablished constructs."""
@@ -228,7 +222,6 @@ def _scan(code: str, stage: str) -> dict[int, tuple]:
                 "supported subset")
     return records
 
-
 def _link_names(declared: list[str], observed: dict[str, int], what: str,
                 limit: int = MAX_LOCATION) -> dict[str, int]:
     """Require exactly the observed name-to-index mapping."""
@@ -248,7 +241,6 @@ def _link_names(declared: list[str], observed: dict[str, int], what: str,
         raise TranslationError(f"two {what} share one index")
     return dict(observed)
 
-
 def _link_varyings(vertex: list[tuple[str, str]],
                    fragment: list[tuple[str, str]]) -> dict[str, int]:
     outputs = dict((name, type_name) for type_name, name in vertex)
@@ -267,13 +259,11 @@ def _link_varyings(vertex: list[tuple[str, str]],
             f"more than {MAX_LOCATION + 1} varyings are declared")
     return {name: index for index, name in enumerate(names)}
 
-
 def _referenced_identifiers(code: str, records: dict[int, tuple]) -> set[str]:
     """Identifiers outside declarations, conservatively required."""
     body = "\n".join(line for number, line in enumerate(code.splitlines())
                       if number not in records)
     return set(_IDENTIFIER.findall(body))
-
 
 def _unique_identifier(code: str, stem: str) -> str:
     """Choose a generated identifier that does not collide with the source."""
@@ -282,7 +272,6 @@ def _unique_identifier(code: str, stem: str) -> str:
     while name in identifiers:
         name += "_"
     return name
-
 
 def _link_uniforms(vertex: list[tuple[str, str, int]],
                    vertex_referenced: set[str],
@@ -353,7 +342,6 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
         extent += UNIFORM_SLOT * expected_elements
     return layout
 
-
 def _uniform_block(binding: int, block_name: str, members: list[tuple]) -> list[str]:
     """Emit one std140 block. `offset` is None for uncaptured declarations."""
     lines = [f"layout(std140, binding = {binding}) uniform {block_name} {{"]
@@ -363,7 +351,6 @@ def _uniform_block(binding: int, block_name: str, members: list[tuple]) -> list[
         lines.append(f"    {prefix}{type_name} {name}{suffix};")
     lines.append("};")
     return lines
-
 
 def _read_call(code: str, open_paren: int) -> tuple[str, int]:
     """Return a call's argument text and the index one past its closing paren."""
@@ -378,7 +365,6 @@ def _read_call(code: str, open_paren: int) -> tuple[str, int]:
                 return code[open_paren + 1:index], index + 1
         index += 1
     raise TranslationError("unbalanced texture2D call in the fragment stage")
-
 
 def _split_arguments(arguments: str) -> list[str]:
     result = []
@@ -395,10 +381,8 @@ def _split_arguments(arguments: str) -> list[str]:
     result.append(arguments[start:])
     return [item.strip() for item in result]
 
-
 def _simple_identifier(text: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z_]\w*", text))
-
 
 def _rewrite_sampling(code: str, flipped: set[str],
                       declared: set[str], helper: str | None) -> str:
@@ -459,7 +443,6 @@ def _rewrite_sampling(code: str, flipped: set[str],
         else:
             output.append(f"texture({', '.join(parts)})")
         position = end
-
 
 def _rewrite(code: str, stage: str, records: dict[int, tuple],
              attributes: dict[str, int], varyings: dict[str, int],
@@ -525,7 +508,6 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
         text = _FRAGMENT_COLOR.sub(fragment_output, text)
     return text
 
-
 def _tool_identity(path: Path) -> dict[str, str]:
     identity = {"path": str(path), "sha256": sha256_file(path), "version": ""}
     try:
@@ -537,7 +519,6 @@ def _tool_identity(path: Path) -> dict[str, str]:
     if lines:
         identity["version"] = lines[0].strip()
     return identity
-
 
 def _resolve_tools(glslang: str | None = None,
                    spirv_cross: str | None = None) -> dict[str, dict[str, str]]:
@@ -552,7 +533,6 @@ def _resolve_tools(glslang: str | None = None,
         resolved[name] = _tool_identity(Path(path))
     return resolved
 
-
 def _run(arguments: list[str], label: str) -> str:
     try:
         completed = subprocess.run(
@@ -565,7 +545,6 @@ def _run(arguments: list[str], label: str) -> str:
         diagnostics = (completed.stderr or completed.stdout).strip()
         raise TranslationError(f"{label} failed: {diagnostics[-2000:]}")
     return completed.stdout
-
 
 def _refuse_active_sampling(path: Path, stage: str) -> None:
     """Refuse image operations outside the admitted SPIR-V instruction set."""
@@ -587,7 +566,6 @@ def _refuse_active_sampling(path: Path, stage: str) -> None:
                 f"the {stage} stage uses implicit sampling with image operands "
                 "outside the supported subset")
         index += count
-
 
 def translate_program(vertex: bytes, fragment: bytes,
                       attribute_locations: dict[str, int],
@@ -741,7 +719,6 @@ def translate_program(vertex: bytes, fragment: bytes,
         json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
 
-
 def _observed(records: list[dict], value: str) -> dict[str, int]:
     observed = {}
     for record in records:
@@ -751,9 +728,7 @@ def _observed(records: list[dict], value: str) -> dict[str, int]:
         observed[name] = record[value]
     return observed
 
-
 _CAPTURED_NAME = re.compile(r"([A-Za-z_]\w*)(\[[^\]]*\])?")
-
 
 def _captured_name(name: object) -> tuple[str, bool]:
     """Canonical name and array-alias flag; malformed or indexed forms fail."""
@@ -770,7 +745,6 @@ def _captured_name(name: object) -> tuple[str, bool]:
         raise TranslationError(
             f"captured uniform {name} is not a complete-array binding")
     return base, True
-
 
 def _observed_uniforms(records: list[dict]) -> dict[str, Uniform]:
     """The captured uniform interface, never its values; no field defaults."""
@@ -797,7 +771,6 @@ def _observed_uniforms(records: list[dict]) -> dict[str, Uniform]:
         observed[name] = Uniform(components, elements, array_alias)
     return observed
 
-
 def _observed_attributes(records: list[dict]) -> dict[str, tuple[int, int]]:
     observed = {}
     for record in records:
@@ -811,7 +784,6 @@ def _observed_attributes(records: list[dict]) -> dict[str, tuple[int, int]]:
                 "a captured attribute has an incomplete or invalid linkage")
         observed[name] = (location, components)
     return observed
-
 
 def _program_interface(document: dict, operations: list[dict]) -> tuple:
     """One executable interface shared by every draw using a program."""
@@ -861,7 +833,6 @@ def _program_interface(document: dict, operations: list[dict]) -> tuple:
     return (attributes, samplers, uniforms,
             {name for name, backed in orientation.items() if backed})
 
-
 def _prepare_ordered(document: dict, source: Path, destination: Path,
                      arguments: argparse.Namespace) -> dict:
     """Translate every used program once and write the ordered program index."""
@@ -910,7 +881,6 @@ def _prepare_ordered(document: dict, source: Path, destination: Path,
         json.dumps(index_document, indent=2, sort_keys=True) + "\n")
     return index_document
 
-
 def _prepare(arguments: argparse.Namespace) -> dict:
     destination = Path(arguments.out).expanduser().resolve()
     source = arguments.input.expanduser().resolve()
@@ -928,7 +898,6 @@ def _prepare(arguments: argparse.Namespace) -> dict:
         {"glslangValidator": arguments.glslang,
          "spirv-cross": arguments.spirv_cross},
         _observed_uniforms(document["uniforms"]))
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
@@ -952,7 +921,6 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

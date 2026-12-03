@@ -1,10 +1,6 @@
-/* Metal execution of the typed workload, ordered.
- *
- * The reconstructed Sprite program and translated descriptions resolve into one
- * executable interface. A single draw is the one-operation case of the ordered
- * model; resources are persistent per canonical identity. The fake EU4 image,
- * object and registries the historical host needed are not reconstructed.
- */
+/* Ordered Metal execution. The reconstructed Sprite program and translated
+ * descriptions resolve into one interface; a single draw is its one-operation
+ * case. Resources persist per canonical identity. */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -114,9 +110,8 @@ struct Eu4MetalLayoutKey {
     }
 };
 
-/* Normalized effective pipeline configuration. Values Metal ignores (blend
- * factors with blending disabled, for instance) are normalized out so that two
- * semantically equal operations reuse one pipeline. */
+/* Normalized effective pipeline configuration; ignored values are normalized
+ * out so semantically equal operations reuse one pipeline. */
 struct Eu4MetalPipelineKey {
     uint32_t program = 0;
     uint32_t color_format = 0;
@@ -387,10 +382,7 @@ static bool scissor_full(const int32_t box[4], uint32_t width, uint32_t height) 
            (int64_t)box[1] + box[3] >= (int64_t)height;
 }
 
-/* The captured colour image may be RGBA8 or BGRA8 with either row origin.
- * Metal's render target rows start at the top, so a lower-left image is
- * reversed and an RGBA image has its red and blue channels exchanged. Both
- * conversions happen in one traversal, and alpha is untouched. */
+/* Upload seed rows into Metal's top-left origin, exchanging RGBA channels. */
 static BOOL upload_target_image(id<MTLTexture> target, const Eu4Target *definition) {
     NSUInteger width = definition->width;
     NSUInteger rows = definition->height;
@@ -490,9 +482,7 @@ static bool all_color_channels_writable(const Eu4State *state) {
     return true;
 }
 
-/* Conservative scissor admission shared by draws and recorded clears. A
- * zero-area rectangle is a no-op; a negative extent is invalid; a positive
- * rectangle outside the target is refused rather than converted unsigned. */
+/* Conservative scissor admission shared by draws and clears. */
 static Eu4Status check_scissor_rectangle(const int32_t box[4],
                                          const Eu4Target *target, char *reason,
                                          size_t reason_size) {
