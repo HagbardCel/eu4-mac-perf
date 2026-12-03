@@ -4,10 +4,10 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `6e619893dd051e01d4b18d5a7ed1bbfe6bd4bfdf` |
-| Validator commit | `6e619893dd051e01d4b18d5a7ed1bbfe6bd4bfdf`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/static-research-6e619893/qualification.json` |
-| Verdict | `pass`, all four mandatory cases `exact` |
+| Candidate commit | `22ece016fcf622562b61debb856dbb1f77e35724` |
+| Validator commit | `22ece016fcf622562b61debb856dbb1f77e35724`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/static-research-22ece016/qualification.json` |
+| Verdict | `pass`, all five mandatory cases `exact` |
 
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
@@ -172,8 +172,8 @@ ignored.
 
 ## Static research acceptance
 
-Executed 2026-12-01 at research revision
-`0f3bdcd05821b5519fd425f98b03e03e9993411b` against the persistent `-dsh`
+Executed 2026-12-03 at research revision
+`22ece016fcf622562b61debb856dbb1f77e35724` against the persistent `-dsh`
 project replica, with `GHIDRA_INSTALL=/Users/fabian/ghidra_12.2_PUBLIC` and the
 pinned [docs/knowledge/target.json](knowledge/target.json). The project was
 opened with `-noanalysis -readOnly`; EU4 was not launched and the executable was
@@ -200,9 +200,9 @@ not modified.
 | Project integrity | before/after content digests; no added, removed or changed files |
 
 Retained observations:
-`$EU4_EVIDENCE_ROOT/research/0f3bdcd05821b5519fd425f98b03e03e9993411b/` —
+`$EU4_EVIDENCE_ROOT/research/22ece016fcf622562b61debb856dbb1f77e35724/` —
 19 `query.json` records plus `summary.json`
-(SHA-256 `307e722a593eb85da0156beb1d185fab7fe33f191a43099f15d0c7516e33a8f5`).
+(SHA-256 `e73ab1de645f1cd9b5de2b56bb521d0bd5fc21036a6ad913ee79b8f2d52ac6bd`).
 The summary carries the SHA-256 of every retained query artifact. The metadata
 recording is `$EU4_EVIDENCE_ROOT/original/ghidra_project.json`
 (SHA-256 `266fdf32159273e19fd5c5b1ece7734b0c620fe53d32bcd6b0c4ff62715fb578`).
@@ -221,10 +221,9 @@ inspection cannot recover pointers populated at runtime. The decompiled
 `_GfxSetConstantBuffer` body agrees with the reviewed contract (21 instructions,
 three writes relative to `*RDI`, `R9D == -1` length path).
 
-The trusted source closure is unchanged by these research-only corrections.
-The independent qualification recorded above at `6e619893` remains
-authoritative for that closure; only the research acceptance was repeated at
-`0f3bdcd0`.
+The C.1 rebase changed the trusted source closure. Independent qualification
+was therefore repeated at `22ece016` and passed all five mandatory cases,
+including translated geometry and the constant-buffer function.
 
 ## Backend-specific refusals
 

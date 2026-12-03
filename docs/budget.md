@@ -158,30 +158,29 @@ Its report supersedes earlier reports without overwriting them.
 
 ## Static research addition
 
-Measured against the rebased integration base `2a1b5b7d` (7 248 maintained
-LOC; the canonical workload-contract budget above records the B.1 approval at a
-7 250 ceiling).
+Measured against the rebased C.1 integration revision `e4fbaa9c` (9 498
+maintained LOC; the canonical C.1 budget section above records the approved
+9 498-line revision).
 
 | Responsibility | Preferred | Practical target | Actual |
 | --- | --- | --- | --- |
-| Python query interface (`tools/research.py`) | 210 | 270–290 | 365 |
-| Ghidra script (`tools/ghidra/QueryProgram.java`) | 330 | 410–430 | 479 |
-| Behavioural tests (`tests/test_research.py`) | 170 | 180–200 | 264 |
+| Python query interface (`tools/research.py`) | 210 | 305–325 | 341 |
+| Ghidra script (`tools/ghidra/QueryProgram.java`) | 330 | 435–455 | 469 |
+| Behavioural tests (`tests/test_research.py`) | 170 | 200–220 | 280 |
 | Shared process supervision (`tools/process.py`) | 40 | 41 | 41 |
 | Net shared changes (`tools/evidence.py`, `validation/worker.py`) | 0 | −13 | −13 |
-| **Net addition** | **750** | **900** | **1 136** |
-| **Repository after this change** | **7 998** | **8 148** | **8 384** |
+| **Net addition** | **750** | **~1 000** | **1 118** |
+| **Repository after this change** | **~10 248** | **~10 498** | **10 616** |
 
-The implementation remains 186 above the practical 950 upper bound and 136
-above the original 1 000 escalation threshold. The base revision is already
-7 248 against an approved B.1 ceiling of 7 250, so this change raises the
-repository to 8 384. Operator approval is required before merge.
+The implementation is 118 above the practical 1 000 target and 90 above the
+review's 1 028 upper estimate. The C.1 integration revision is already 9 498,
+so this change raises the repository to 10 616. Operator approval is required
+before merge.
 
-This correction pass added the reviewed target binding, resolve-only candidate
-enumeration, exact metadata-byte hashing, native reference identity and
-ordering, exclusive retained-output publication, and independent `.rep`,
-pagination and oversized-response controls. Those changes increased the count
-relative to the reviewed `1 086`; no correctness check or required negative
-control was removed. The remaining savings are in the Python admission envelope
-and the test fixture; further compression would remove required provenance or
-failure controls rather than duplicate machinery.
+This pass replaced the duplicated success/negative resolution admission with
+one collection-count-derived path, consolidated Python invocation handling,
+introduced Java `pageResult()`, removed the duplicate ambiguity diagnostic and
+removed ineffective test controls. The remaining difference is concentrated in
+the independent regression suite: the required identity, request-bound,
+resolution, pagination, execution-failure and retention controls are all
+retained. No correctness check or required negative control was removed.

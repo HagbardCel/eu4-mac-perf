@@ -147,12 +147,14 @@ The qualified source closure is:
 - the candidate `ALLOWLIST` in `validation/qualify.py`, including the bounded
   translator (`tools/shader_translate.py`);
 - the trusted workload contract, loader and shared input primitives
-  (`renderer/workload.h`, `renderer/workload.mm`, `renderer/workload_io.h`);
+  (`renderer/workload.h`, `renderer/workload.mm`, `renderer/workload_io.h`),
+  and shared draw semantics (`renderer/draw_semantics.h`);
 - the trusted native adapter headers and implementations (`renderer/adapter*.h`,
   `renderer/adapter_*.mm`) and the trusted observer
   (`validation/gl_observer.c`), and the translated-program runtime closure;
 - the validator implementation in `validation/`;
-- `tools/compare.py` and `tools/evidence.py`.
+- `tools/process.py` (the shared process-group supervisor used by the validator),
+  `tools/compare.py` and `tools/evidence.py`.
 
 The approved validator commit identifies exactly these sources. Changes to any
 of them require requalification, just like changes to candidate rendering code.
