@@ -144,7 +144,7 @@ class QualificationTests(unittest.TestCase):
         problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},
                                            expectations)
         self.assertTrue(any("attributes" in item for item in problems))
-        draw, omit = rows(state={"blend": True})
+        draw, omit = rows(state={"blend": True, "blend_src_rgb": 1})
         omit[0]["state"] = {"blend": True, "blend_src_rgb": 0}
         omit[1]["state"] = {"blend": True, "blend_src_rgb": 0}
         problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},

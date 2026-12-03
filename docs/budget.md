@@ -217,38 +217,39 @@ removed.
 
 ## Native observation foundation (current measurement)
 
-Physical census includes `.java` and authored shaders. Exact baseline
-`bf71a7d8` is 10,577 (the 469-line inherited difference is
-`tools/ghidra/QueryProgram.java`).
+Physical census includes `.java` and authored shaders. The corrected baseline
+is 10,632: the earlier 10,577 figure plus 55 lines because
+`tests/test_qualification.py` is 314 lines at `bf71a7d8`, not 259.
 
 | Metric | LOC |
 | --- | --- |
-| Exact redevelopment baseline | 10 577 |
-| Final implementation | 13 980 |
-| Net change | **+3 403** |
-| Net enabling growth | +2 643 |
-| Net test growth | +760 |
+| Exact corrected redevelopment baseline | 10 632 |
+| Final implementation | 13 989 |
+| Net change | **+3 357** |
+| Net enabling growth | +2 653 |
+| Net test growth | +704 |
 
 | Responsibility | Net |
 | --- | --- |
 | Shared observation, serialisation and qualification consumer | +1 304 |
 | Original-process interception | +617 |
-| Capture preparation and verification | +520 |
+| Capture preparation and verification | +532 |
 | Renderer reuse, qualification adaptation and build | +200 |
-| Tests | +760 |
-| **Total** | **+3 403** |
+| Tests | +704 |
+| **Total** | **+3 357** |
 
-The final comparison/verifier corrections are implemented. The result is 103
-lines above the ~3,300 target and 7 below the previous +3,410 ceiling; further
-reduction would require removing admitted checks. Operator approval remains
-required.
+The final corrections implement the correct exact/subset qualification
+comparison, the remaining retained-record invariants and the local verifier
+simplifications. The result is 57 lines above the ~3,300 working target and
+53 below the previous corrected +3,410 ceiling. The final phase-specific
+allocation requires explicit operator approval.
 
 ### Test source by file
 
 | File | Baseline | Current |
 | --- | --- | --- |
 | `tests/direct_workload.mm` | 360 | 634 |
-| `tests/test_capture.py` | 0 | 377 |
-| `tests/test_qualification.py` | 259 | 390 |
+| `tests/test_capture.py` | 0 | 378 |
+| `tests/test_qualification.py` | 314 | 390 |
 | Other tests | 1 437 | 1 413 |
-| **Total** | **2 056** | **2 814** |
+| **Total** | **2 111** | **2 815** |

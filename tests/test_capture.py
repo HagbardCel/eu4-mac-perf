@@ -103,7 +103,8 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(buffers, {"buffer-0"})
         self.assertEqual(set(before["textures"]), {"texture-0"})
         self.assertEqual(set(before["texture_bindings"]), {"0", "1"})
-        self.assertEqual(set(before["samplers"]), {"MapSampler", "OtherSampler"})
+        self.assertEqual(before["samplers"],
+                         {"MapSampler": 0, "OtherSampler": 1})
 
         self.assertEqual((directory / "blobs/buffer-0.bin").read_bytes(),
                          (FIXTURE / "blobs/vertex.bin").read_bytes())
@@ -247,10 +248,10 @@ class CaptureTests(unittest.TestCase):
             request["selection"] = {"expected_width": 4, "expected_height": 4}
             path.write_text(json.dumps(request))
             report["request_sha256"] = sha256_bytes(path.read_bytes())
-            report["before"]["draw"]["first"] = -1
+            report["before"]["draw"]["count"] = 2**31
 
         def malformed_continuity(report: dict, root: Path) -> None:
-            report["before"]["continuity"] = []
+            report["continuity"] = ["malformed"]
 
         mutations = {
             "resource omitted with counts unchanged": (

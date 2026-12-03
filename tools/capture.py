@@ -22,6 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET_PATH = REPO_ROOT / "docs/knowledge/target.json"
 DEFAULT_LIBRARY = REPO_ROOT / ".build/x86_64/libeu4-gl-capture.dylib"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+CONTEXT = re.compile(r"^0x[0-9a-fA-F]+$")
 SELECTORS = {"caller_rva": (0, 2**63 - 1), "mode": (0, 0xFFFF),
              "first": (0, 0x7FFFFFFF), "count": (1, 0x7FFFFFFF),
              "expected_width": (1, 8192), "expected_height": (1, 8192)}
@@ -100,8 +101,9 @@ def _integer(value) -> bool:
 
 
 def _number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and \
-        math.isfinite(value)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def _digest(value) -> bool:
@@ -229,19 +231,24 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append(f"continuity field {field} is missing")
         elif before_continuity[field] != after[field]:
             problems.append(f"continuity failed on {field}")
-    if before_continuity.get("context") in (None, "", "0x0"):
+    witness = before_continuity.get("context")
+    if not isinstance(witness, str) or CONTEXT.fullmatch(witness) is None or \
+            int(witness, 16) == 0:
         problems.append("the context witness is invalid")
     if not _integer(before_continuity.get("attachment_name")) or \
-            before_continuity.get("attachment_name") == 0:
+            before_continuity["attachment_name"] < 1:
         problems.append("the attachment witness is invalid")
+    for field in ("draw_framebuffer", "read_framebuffer"):
+        if not _integer(before_continuity.get(field)) or \
+                before_continuity[field] == 0:
+            problems.append(f"the continuity witness has no valid {field}")
+    if not _integer(before_continuity.get("read_buffer")):
+        problems.append("the continuity witness has no valid read_buffer")
     if before_continuity.get("framebuffer_status") != 0x8CD5:
         problems.append("the observed framebuffer is not complete")
     if before_continuity.get("attachment_type") != 0x1702 or \
             before_continuity.get("draw_buffer") != 0x8CE0:
         problems.append("the observed attachment is not the supported colour target")
-    for field in ("draw_framebuffer", "read_framebuffer"):
-        if not _integer(before_continuity.get(field)):
-            problems.append(f"the continuity witness has no valid {field}")
     if before_continuity.get("draw_framebuffer") != \
             before_continuity.get("read_framebuffer"):
         problems.append("the observed draw and read framebuffers differ")
@@ -256,7 +263,8 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
         problems.append("the observed target has a depth or stencil attachment")
     width = before_continuity.get("width")
     height = before_continuity.get("height")
-    if not _integer(width) or not _integer(height) or width < 1 or height < 1:
+    if not _integer(width) or not _integer(height) or \
+            not 1 <= width <= 8192 or not 1 <= height <= 8192:
         problems.append("the observed attachment has no usable extent")
         width = height = 0
     for key, value in (("expected_width", width), ("expected_height", height)):
@@ -265,11 +273,14 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
 
     draw = _mapping(before.get("draw"), "draw", problems)
     _require(problems, draw, "draw",
-             (("mode", "first", "count", "index_type", "index_buffer",
-               "index_offset", "base_vertex", "instance_count"), _integer),
+             (("mode", "index_type", "index_buffer", "index_offset",
+               "base_vertex", "instance_count"), _integer),
              (("indexed",), lambda value: isinstance(value, bool)))
-    if draw.get("mode") not in (4, 5, 6) or draw.get("first", -1) < 0 or \
-            draw.get("count", 0) < 1:
+    if draw.get("mode") not in (4, 5, 6) or \
+            not _integer(draw.get("first")) or \
+            not _integer(draw.get("count")) or \
+            not SELECTORS["first"][0] <= draw["first"] <= SELECTORS["first"][1] or \
+            not SELECTORS["count"][0] <= draw["count"] <= SELECTORS["count"][1]:
         problems.append("the observed draw arguments are outside the supported domain")
     if draw.get("indexed") is not False or draw.get("index_type") != 0 or \
             draw.get("base_vertex") != 0 or draw.get("instance_count") != 1:
@@ -307,24 +318,18 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
     target_record = _mapping(before.get("target"), "target", problems)
     _require(problems, target_record, "target",
              (("width", "height", "internal_format", "samples"), _integer),
-             (("srgb",), lambda value: isinstance(value, bool)),
-             (("color_bits",), _vector(4, _integer)))
+             (("srgb",), lambda value: isinstance(value, bool)))
     if target_record.get("width") != width or target_record.get("height") != height:
         problems.append("the target declaration disagrees with the attachment")
-    color_bits = target_record.get("color_bits")
-    if not isinstance(color_bits, list) or len(color_bits) != 4 or \
-            not all(_integer(item) and 0 <= item <= 32 for item in color_bits):
-        problems.append("the attachment colour precision is malformed")
     if target_record.get("internal_format") != 0x8058 or \
             target_record.get("srgb") is not False or \
             target_record.get("color_bits") != [8, 8, 8, 8]:
         problems.append("the target is not the supported RGBA8 non-sRGB format")
     if target_record.get("internal_format") != before_continuity.get("format"):
         problems.append("the target format disagrees with the attachment")
-    normalized = 1 if target_record.get("samples") == 1 else target_record.get("samples")
     observed_samples = 1 if before_continuity.get("samples") in (0, 1) else \
         before_continuity.get("samples")
-    if normalized != observed_samples:
+    if target_record.get("samples") != observed_samples:
         problems.append("the target sample count disagrees with the attachment")
     resources = _mapping(before.get("resources"), "resources", problems)
     for identity, record in resources.items():
@@ -375,8 +380,6 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append(f"uniform {name} has no retained payload")
             continue
         referenced.add(identity)
-        _require(problems, uniform, f"uniform {name}",
-                 (("components", "elements"), _integer))
         if not _integer(uniform.get("components")) or \
                 not 1 <= uniform["components"] <= 4 or \
                 not _integer(uniform.get("elements")) or uniform["elements"] < 1:
@@ -423,9 +426,14 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
         used.add(identity)
     if used != set(textures):
         problems.append("a texture resource is not referenced by a binding")
+    sampler_units = set()
     for name, unit in samplers.items():
         if not _integer(unit) or str(unit) not in bindings:
             problems.append(f"sampler {name} has no texture binding")
+        else:
+            sampler_units.add(str(unit))
+    if set(bindings) != sampler_units:
+        problems.append("texture bindings and sampler units disagree")
     missing = sorted(referenced - set(resources))
     extra = sorted(set(resources) - referenced)
     if missing:
