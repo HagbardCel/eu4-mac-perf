@@ -295,20 +295,20 @@ that the integrated architecture supports, not the full phase.
 
 | Responsibility | Base `aec62e48` | G2 | Net |
 | --- | ---: | ---: | ---: |
-| Observation schedule, adapter and host | — | — | +220 |
+| Observation schedule, adapter and host | — | — | +222 |
 | Trusted observer selection | — | — | +46 |
 | Ordered comparison | — | — | +145 |
 | Replay CLI | — | — | +14 |
-| **Enabling infrastructure** | — | — | **+409** |
+| **Enabling infrastructure** | — | — | **+411** |
 | RGB8 attachment and depth renderbuffer | — | — | +36 |
 | Constant vertex attributes | — | — | +118 |
-| Cube textures and observation capture | — | — | +19 |
-| **Scientific corrections** | — | — | **+173** |
-| Tests | — | — | +246 |
-| **Total** | **18,043** | **18,871** | **+828** |
+| Cube textures, observation capture and Metal refusal | — | — | +19 |
+| **Scientific corrections** | — | — | **+181** |
+| Tests | — | — | +243 |
+| **Total** | **18,043** | **18,878** | **+835** |
 
-The measured total is 14,490 implementation and enabling and 4,381 test lines
-(18,871), against the G2 proposal's preferred +950 and ceiling +1,600. The
+The measured total is 14,500 implementation and enabling and 4,378 test lines
+(18,878), against the G2 proposal's preferred +950 and ceiling +1,600. The
 enabling and scientific shares are below their preferred allocations; tests are
 above the preferred +230 but below the +350 ceiling. The one-time converter and
 the retained workload/receipt are outside the census under
