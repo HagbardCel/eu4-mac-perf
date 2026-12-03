@@ -57,7 +57,10 @@ The earliest final-frame divergence is the bloom composite (event 291, operation
 275): its two textures, uniform payload, draw state, shader source and vertex
 buffer match the capture exactly, so the residual is a shader numerical or
 unobserved-state difference. That remains an open scientific gap; no full-frame
-exactness is claimed.
+exactness is claimed. A controlled variant that treats the final attachment as
+sRGB-encoded was falsified: it diverges on 1,927,499 pixels (mean absolute error
+51.8), so the final target is linear and the residual is not an sRGB-state
+omission.
 
 ## Evidence limitations recorded with the conversion
 
