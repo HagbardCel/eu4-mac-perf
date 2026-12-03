@@ -459,7 +459,6 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
     required = {
         "observed-0-restore.bgra": width * height * 4 if width and height else None,
         "observed-0-post.bgra": width * height * 4 if width and height else None,
-        "observed-context.txt": None,
     }
     if set(declared) != set(required):
         missing = sorted(set(required) - set(declared))
@@ -480,14 +479,6 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             continue
         if _integer(extent) and len(data) != extent:
             problems.append(f"artifact {relative} has the wrong semantic extent")
-        if relative == "observed-context.txt":
-            lines = data.decode("utf-8", "replace").splitlines()
-            observed = context
-            if len(lines) != 4 or lines[0] != observed.get("vendor") or \
-                    lines[1] != observed.get("renderer") or \
-                    lines[2] != observed.get("version") or \
-                    lines[3] != str(observed.get("profile")):
-                problems.append("the context artifact disagrees with the retained context")
 
 
 def main(argv: list[str] | None = None) -> int:

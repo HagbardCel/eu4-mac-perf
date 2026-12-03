@@ -820,13 +820,14 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             raise QualificationProblem(
                 "execution_error",
                 "the trusted observer did not report exactly one draw boundary")
-        context = admitted_observation(mode_dir / "observed-context.txt", mode_dir)
         restore = admitted_observation(mode_dir / "observed-0-restore.bgra", mode_dir)
         post = admitted_observation(mode_dir / "observed-0-post.bgra", mode_dir)
         result = admitted_observation(mode_dir / "result.bgra", mode_dir)
-        environment = dict(zip(
-            ("vendor", "renderer", "version", "context_profile"),
-            context.read_text().splitlines(), strict=True))
+        environment = rows[0].pop("context", None)
+        if not isinstance(environment, dict) or set(environment) != {
+                "vendor", "renderer", "version", "profile"}:
+            raise QualificationProblem("execution_error", "missing or malformed GL context")
+        environment["context_profile"] = str(environment.pop("profile"))
         observed_post = post.read_bytes()
         # The candidate's own readback must agree with the trusted observation;
         # both use BGRA8 lower-left rows.

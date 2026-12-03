@@ -45,25 +45,16 @@ static void die_observation(const char *reason) {
              : 7);
 }
 
-static void write_context(const Eu4GlObservation *observation) {
-    NSString *body = [NSString stringWithFormat:@"%s\n%s\n%s\n%d\n",
-                      observation->vendor, observation->renderer,
-                      observation->version, (int)observation->context_profile];
-    NSString *file = [NSString stringWithFormat:@"%s/observed-context.txt", output];
-    NSError *error = nil;
-    if (![body writeToFile:file
-                atomically:NO
-                encoding:NSUTF8StringEncoding
-                     error:&error]) {
-        die(8, [NSString stringWithFormat:@"cannot write observed-context.txt: %@",
-                error]);
-    }
-}
-
 static void write_phase(const Eu4GlObservation *observation, int phase,
                         NSString *label, int submitted) {
     NSDictionary *record = eu4_gl_phase_record(observation, phase, label,
                                                transition, submitted, nil);
+    if (record == nil) die(8, @"observation exceeds the resource hashing domain");
+    if (transition == 0 && phase == 0) {
+        NSMutableDictionary *first = [record mutableCopy];
+        first[@"context"] = eu4_gl_context_record(observation);
+        record = first;
+    }
     NSData *row = [NSJSONSerialization dataWithJSONObject:record options:0
                                                    error:NULL];
     if (row == nil || fwrite(row.bytes, 1, row.length, stdout) != row.length ||
@@ -92,7 +83,6 @@ static void boundary(Eu4Draw draw) {
         eu4_gl_observation_release(&observation);
         die_observation(reason);
     }
-    if (transition == 0) write_context(&observation);
     write_phase(&observation, 0, @"restore", 0);
     if (!omit_draw) glDrawArrays((GLenum)draw.mode, draw.first,
                                  (GLsizei)draw.count);
