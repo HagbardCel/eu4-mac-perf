@@ -31,6 +31,50 @@ static NSData *read_blob(NSString *directory, const char *name) {
     return data.length > 0 ? data : nil;
 }
 
+/* The shared typed fixture: target, seed, one vertex buffer, its interleaved
+ * attributes, default render state and the draw descriptor. Capture extends it
+ * with program, texture, sampler and uniform descriptors. */
+static void fill_shared_workload(Eu4Workload *workload, NSData *seed,
+                                 NSData *vertices, Eu4Buffer *buffers,
+                                 Eu4Attribute *attributes) {
+    buffers[0] = (Eu4Buffer){.bytes = borrowed(vertices)};
+    attributes[0] = (Eu4Attribute){
+        .location = 0, .name = "in_POSITION", .enabled = true, .components = 2,
+        .gl_type = 0x1406u, .stride = 20, .buffer_index = 0};
+    attributes[1] = (Eu4Attribute){
+        .location = 1, .name = "in_TINT", .enabled = true, .components = 3,
+        .gl_type = 0x1406u, .stride = 20, .offset = 8, .buffer_index = 0};
+    *workload = (Eu4Workload){
+        .target = {
+            .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
+            .color_bits = {8, 8, 8, 8},
+            .initialization = EU4_ATTACHMENT_SEED,
+            .initial_layout = EU4_LAYOUT_BGRA8,
+            .initial_origin = EU4_ORIGIN_LOWER_LEFT,
+            .initial_color = borrowed(seed),
+        },
+        .buffers = buffers, .buffer_count = 1,
+        .attributes = attributes, .attribute_count = 2,
+        .state = {
+            .blend_src_rgb = 1, .blend_dst_rgb = 0,
+            .blend_src_alpha = 1, .blend_dst_alpha = 0,
+            .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
+            .color_mask = {1, 1, 1, 1},
+            .depth_func = 0x0203u, .depth_range = {0.0f, 1.0f},
+            .stencil_func = 0x0207u, .stencil_fail = 0x1E00u,
+            .stencil_zfail = 0x1E00u, .stencil_zpass = 0x1E00u,
+            .stencil_value_mask = 0xFFFFFFFFu, .stencil_write_mask = 0xFFFFFFFFu,
+            .cull_mode = 0x0405u, .front_face = 0x0901u,
+            .polygon_mode_front = 0x1B02u, .polygon_mode_back = 0x1B02u,
+            .alpha_func = 0x0206u, .alpha_ref = 1.0f,
+            .scissor_box = {0, 0, 4, 4}, .viewport = {0, 0, 4, 4},
+            .multisample = true, .gl_captured = true,
+        },
+        .draw = {.mode = 4, .count = 6, .index_buffer = EU4_NO_BUFFER,
+                 .instance_count = 1},
+    };
+}
+
 typedef struct {
     Eu4Workload workload;
     Eu4Attribute attributes[2];
@@ -69,25 +113,29 @@ static const char *const kStateNames[] = {
 };
 #define STATE_COUNT (sizeof(kStateKeys) / sizeof(kStateKeys[0]))
 
-static void snapshot_state(GLint *values, GLint *unit0) {
+static void snapshot_state(GLint *values, GLint *unit0, GLint *unit1) {
     for (size_t i = 0; i < STATE_COUNT; i++) glGetIntegerv(kStateKeys[i], &values[i]);
     GLint active = values[0];
     glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, unit0);
+    glActiveTexture(GL_TEXTURE1);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, unit1);
     glActiveTexture((GLenum)active);
 }
 
 static int same_state(const GLint *before, const GLint *after, GLint before0,
-                      GLint after0, const char *when) {
+                      GLint after0, GLint before1, GLint after1,
+                      const char *when) {
     for (size_t i = 0; i < STATE_COUNT; i++) {
         if (before[i] == after[i]) continue;
         fprintf(stderr, "capture state %s changed at %s: %d -> %d\n",
                 kStateNames[i], when, (int)before[i], (int)after[i]);
         return 0;
     }
-    if (before0 != after0) {
-        fprintf(stderr, "capture state unit 0 binding changed at %s: %d -> %d\n",
-                when, (int)before0, (int)after0);
+    if (before0 != after0 || before1 != after1) {
+        fprintf(stderr, "capture state sampled texture binding changed at %s: "
+                "%d/%d -> %d/%d\n", when, (int)before0, (int)before1,
+                (int)after0, (int)after1);
         return 0;
     }
     return 1;
@@ -149,13 +197,8 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     }
     CGLSetCurrentContext((CGLContextObj)context);
 
-    Eu4Buffer buffers[1] = {{.bytes = borrowed(vertices)}};
-    Eu4Attribute attributes[2] = {
-        {.location = 0, .name = "in_POSITION", .enabled = true, .components = 2,
-         .gl_type = 0x1406u, .stride = 20, .buffer_index = 0},
-        {.location = 1, .name = "in_TINT", .enabled = true, .components = 3,
-         .gl_type = 0x1406u, .stride = 20, .offset = 8, .buffer_index = 0},
-    };
+    Eu4Buffer buffers[2];
+    Eu4Attribute attributes[2];
     Eu4TextureLevel level = {
         .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
         .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
@@ -182,48 +225,23 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
          .columns = 1, .elements = 1,
          .data = {(const uint8_t *)&scale, sizeof(scale)}},
     };
-    Eu4Workload workload = {
-        .target = {
-            .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
-            .color_bits = {8, 8, 8, 8},
-            .initialization = EU4_ATTACHMENT_SEED,
-            .initial_layout = EU4_LAYOUT_BGRA8,
-            .initial_origin = EU4_ORIGIN_LOWER_LEFT,
-            .initial_color = borrowed(seed),
-        },
-        .program = {.vertex = borrowed(vertex_source),
-                    .fragment = borrowed(fragment_source)},
-        .buffers = buffers,
-        .buffer_count = 1,
-        .attributes = attributes,
-        .attribute_count = 2,
-        .uniforms = uniforms,
-        .uniform_count = 1,
-        .textures = textures,
-        .texture_count = 1,
-        .texture_bindings = bindings,
-        .texture_binding_count = 2,
-        .samplers = samplers,
-        .sampler_count = 2,
-        .state = {
-            .blend = true,
-            .blend_src_rgb = 1, .blend_dst_rgb = 1,
-            .blend_src_alpha = 1, .blend_dst_alpha = 1,
-            .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
-            .color_mask = {1, 1, 1, 1},
-            .depth_func = 0x0203u, .depth_range = {0.0f, 1.0f},
-            .stencil_func = 0x0207u, .stencil_fail = 0x1E00u,
-            .stencil_zfail = 0x1E00u, .stencil_zpass = 0x1E00u,
-            .stencil_value_mask = 0xFFFFFFFFu, .stencil_write_mask = 0xFFFFFFFFu,
-            .cull = false, .cull_mode = 0x0405u, .front_face = 0x0901u,
-            .polygon_mode_front = 0x1B02u, .polygon_mode_back = 0x1B02u,
-            .alpha_func = 0x0206u, .alpha_ref = 1.0f,
-            .scissor_box = {0, 0, 4, 4}, .viewport = {0, 0, 4, 4},
-            .multisample = true, .gl_captured = true,
-        },
-        .draw = {.mode = 4, .count = 6, .index_buffer = EU4_NO_BUFFER,
-                 .instance_count = 1},
-    };
+    Eu4Workload workload;
+    fill_shared_workload(&workload, seed, vertices, buffers, attributes);
+    workload.program = (Eu4Program){.vertex = borrowed(vertex_source),
+                                    .fragment = borrowed(fragment_source)};
+    workload.uniforms = uniforms;
+    workload.uniform_count = 1;
+    workload.textures = textures;
+    workload.texture_count = 1;
+    workload.texture_bindings = bindings;
+    workload.texture_binding_count = 2;
+    workload.samplers = samplers;
+    workload.sampler_count = 2;
+    workload.state.blend = true;
+    workload.state.blend_src_rgb = 1;
+    workload.state.blend_dst_rgb = 1;
+    workload.state.blend_src_alpha = 1;
+    workload.state.blend_dst_alpha = 1;
     if (depth) {
         workload.target.depth_bits = 32;
         workload.target.initial_depth_present = true;
@@ -276,12 +294,13 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
 
     establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
     GLint before[STATE_COUNT] = {0}, after[STATE_COUNT] = {0};
-    GLint before0 = 0, after0 = 0;
-    snapshot_state(before, &before0);
+    GLint before0 = 0, after0 = 0, before1 = 0, after1 = 0;
+    snapshot_state(before, &before0, &before1);
     snprintf(path, sizeof(path), "%s/selected.bgra", directory);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    snapshot_state(after, &after0);
-    if (!same_state(before, after, before0, after0, "the selected submission")) {
+    snapshot_state(after, &after0, &after1);
+    if (!same_state(before, after, before0, after0, before1, after1,
+                    "the selected submission")) {
         failures++;
     }
     if (!read_target(resources, path)) failures++;
@@ -289,8 +308,9 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
     snprintf(path, sizeof(path), "%s/final.bgra", directory);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    snapshot_state(after, &after0);
-    if (!same_state(before, after, before0, after0, "the subsequent submission")) {
+    snapshot_state(after, &after0, &after1);
+    if (!same_state(before, after, before0, after0, before1, after1,
+                    "the subsequent submission")) {
         failures++;
     }
     if (!read_target(resources, path)) failures++;
@@ -366,53 +386,12 @@ int main(int argc, char **argv) {
             return 2;
         }
 
-        Eu4Buffer buffers[2] = {{borrowed(vertices)}, {{NULL, 0}}};
-        Eu4Attribute attributes[2] = {
-            {.location = 0, .name = "in_POSITION", .enabled = true,
-             .components = 2, .gl_type = 0x1406u, .stride = 20},
-            {.location = 1, .name = "in_TINT", .enabled = true,
-             .components = 3, .gl_type = 0x1406u, .stride = 20, .offset = 8},
-        };
-        Eu4Workload workload = {
-            .target = {
-                .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
-                .color_bits = {8, 8, 8, 8},
-                .initialization = EU4_ATTACHMENT_SEED,
-                .initial_layout = EU4_LAYOUT_BGRA8,
-                .initial_origin = EU4_ORIGIN_LOWER_LEFT,
-                .initial_color = borrowed(seed),
-            },
-            .program = {.vertex = borrowed(vertex_shader),
-                        .fragment = borrowed(fragment_shader)},
-            .buffers = buffers,
-            .buffer_count = 1,
-            .attributes = attributes,
-            .attribute_count = 2,
-            .state = {
-                .blend_src_rgb = 1, .blend_dst_rgb = 0,
-                .blend_src_alpha = 1, .blend_dst_alpha = 0,
-                .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
-                .color_mask = {1, 1, 1, 1},
-                .depth_func = 0x0203u,
-                .depth_range = {0.0f, 1.0f},
-                .stencil_func = 0x0207u,
-                .stencil_fail = 0x1E00u,
-                .stencil_zfail = 0x1E00u,
-                .stencil_zpass = 0x1E00u,
-                .stencil_value_mask = 0xFFFFFFFFu,
-                .stencil_write_mask = 0xFFFFFFFFu,
-                .cull_mode = 0x0405u, .front_face = 0x0901u,
-                .alpha_func = 0x0206u, .alpha_ref = 1.0f,
-                .scissor_box = {0, 0, 4, 4},
-                .polygon_mode_front = 0x1B02u,
-                .polygon_mode_back = 0x1B02u,
-                .viewport = {0, 0, 4, 4},
-                .multisample = true,
-                .gl_captured = true,
-            },
-            .draw = {.mode = 4, .count = 6, .index_buffer = EU4_NO_BUFFER,
-                     .instance_count = 1},
-        };
+        Eu4Buffer buffers[2];
+        Eu4Attribute attributes[2];
+        Eu4Workload workload;
+        fill_shared_workload(&workload, seed, vertices, buffers, attributes);
+        workload.program = (Eu4Program){.vertex = borrowed(vertex_shader),
+                                        .fragment = borrowed(fragment_shader)};
         eu4_workload_set_shader_identities(&workload.program);
         char reason[512] = {0};
         if (eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK) {

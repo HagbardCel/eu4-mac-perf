@@ -90,7 +90,9 @@ class QualificationTests(unittest.TestCase):
         def record(position, texcoord):
             return {
                 "resources": {"buffer-0": {"sha256": "a", "bytes": 120},
-                              "buffer-1": {"sha256": "b", "bytes": 120}},
+                              "buffer-1": {"sha256": "b", "bytes": 120},
+                              "shader-vertex": {"sha256": "v", "bytes": 1},
+                              "shader-fragment": {"sha256": "f", "bytes": 1}},
                 "attributes": {
                     "in_POSITION": {"buffer": position, "location": 0,
                                     "components": 2, "gl_type": 5126,
