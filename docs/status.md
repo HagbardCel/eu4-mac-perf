@@ -44,28 +44,27 @@ independent qualification.
 
 | Record | Value |
 | --- | --- |
-| Qualified source revision | `dea82dd5c4f1235cb21b6561a323cd244534134c` |
-| Validator revision | `dea82dd5c4f1235cb21b6561a323cd244534134c`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/c1-final-dea82dd5-full/qualification.json` |
+| Candidate commit | `a115baf12895cd21456701e00c31e1128336eff2` |
+| Validator commit | `a115baf12895cd21456701e00c31e1128336eff2`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/c1-final-closure/qualification.json` |
+| Report SHA-256 | `e8fbd21248c6e04eea68821797cf727563894a74fc9be2dc8db35ff42959719b` |
 | Verdict | `pass`; `synthetic-gl`, `offscreen`, `sprite`, `translated-geometry` and `constant-buffer` all `exact` |
 
 The translated case executes the materialized candidate translator under the
-existing worker fence with explicit Python and compiler executables, admits its
-artifact through the reviewed adapter, and compares the candidate Metal readback
-exactly against the protected synthetic reference. The report retains the
-translator source identity and hash, the six compiler invocations and arguments,
-the generated artifact identities and the native observations.
+existing worker fence with an explicit interpreter and compiler runtime
+closure, admits its output manifest through the shared regular-file/containment
+primitive, and compares the candidate Metal readback exactly against the
+protected synthetic reference. Candidate-generated symlinks and symlinked
+observation directories are refused before trusted reading or hashing.
 
-The source closure of this run adds `tools/shader_translate.py` to the candidate
-allowlist and extends `validation/qualify.py` and `validation/worker.py`. Those
-trusted-validation additions are accounted separately from the C.1
-implementation budget. Documentation-only commits after the run leave the
-closure byte-identical.
+The previous successful report at `dea82dd5` is retained at
+`$EU4_EVIDENCE_ROOT/qualification/c1-final-dea82dd5-full/qualification.json` as
+historical evidence.
 
-Operator approval of the validator revision and of the final maintained-LOC
-deviation remains outstanding. Until that explicit approval is recorded, this
-table reports the executed run; it is not restated as an independent
-qualification claim.
+Operator approval of this validator revision and of the final maintained-LOC
+deviation remains outstanding. Until that approval is recorded, this table
+reports the executed run; it is not restated as an approved qualification
+claim.
 
 ## Acceptance workflow
 

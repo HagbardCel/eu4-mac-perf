@@ -132,33 +132,30 @@ directly comparable.
 ## Metal program preparation and bounded shader translation
 
 Measured on top of the approved B.1 revision `2a1b5b7d` (7 248 maintained
-lines). The trusted-validation extension is accounted separately from the C.1
-rendering implementation.
+lines), against the final corrected source revision. The trusted-validation
+extension is accounted separately from the C.1 rendering implementation.
 
-| Responsibility | Net |
+| Responsibility | LOC growth |
 | --- | ---: |
-| Metal interface, backend and executable admission (scientific) | +563 |
-| Faithful OpenGL active-attribute admission (scientific) | +31 |
-| Bounded translation (enabling) | +425 |
-| Shared input boundary and derived-program transport (enabling) | +349 |
-| Tests (`tests/test_rendering.py`, `tests/test_shader_translation.py`, `tests/test_workload.py`, `tests/test_qualification.py`, `tests/support.py`) | +592 |
-| **C.1 implementation subtotal** | **+1 960** |
-| Independent-qualification extension (`validation/qualify.py`, `validation/worker.py`) | +112 |
-| **Total maintained change** | **+2 072** |
+| C.1 scientific implementation | +608 |
+| C.1 enabling infrastructure | +781 |
+| Tests | +636 |
+| **C.1 implementation subtotal** | **+2 025** |
+| Trusted-validation integration (`validation/qualify.py`, `validation/worker.py`) | +173 |
+| **Overall growth** | **+2 198** |
 
-Measured maintained source is 9 326 lines (from 7 248), +2 078 after
-category rounding: approximately 608 scientific production, ~760 enabling
-infrastructure, 592 tests and the 112-line trusted-validation extension.
+Measured maintained source is 9 446 lines (from 7 248): exactly +2 198.
 
-The C.1 implementation exceeds the +1 600 ceiling by ~360 lines; including the
-separately accounted trusted-validation extension, the total is +2 072. Both
-figures are reported for explicit operator approval and are not self-approved.
-The overall 29,500-line repository objective is unchanged.
+Against the proposed phase ceilings, the C.1 implementation is 25 lines above
++2 000, the trusted-validation integration is 27 lines below +200, and the
+combined growth is 2 lines below +2 200. Both approvals remain explicit
+operator decisions; this document does not grant them. The overall
+29,500-line repository objective is unchanged.
 
-This revision also changes the trusted validator closure: the candidate
-allowlist gains `tools/shader_translate.py`, and `validation/qualify.py` plus
-`validation/worker.py` gain the confined translation path. The five-case
-independent run at `dea82dd5` passed; its report is listed in
-[status.md](status.md). Documentation-only commits do not change the qualified
-closure.
+The trusted validator now admits only the resolved interpreter and compiler
+runtime closure rather than the whole package-manager tree, and rejects
+symlinked or non-regular candidate outputs before reading or hashing them. The
+five-case run at the corrected revision is recorded in [status.md](status.md);
+its successful report supersedes the earlier `dea82dd5` report without
+overwriting it.
 

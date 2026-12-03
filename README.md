@@ -109,7 +109,7 @@ The qualified source closure is:
   `renderer/workload.mm`);
 - the trusted native adapter headers and implementations (`renderer/adapter*.h`,
   `renderer/adapter_*.mm`) and the trusted observer
-  (`validation/gl_observer.c`);
+  (`validation/gl_observer.c`), and the translated-program runtime closure;
 - the validator implementation in `validation/`;
 - `tools/compare.py` and `tools/evidence.py`.
 
@@ -121,6 +121,12 @@ python3.14 -m validation.qualify \
   --candidate <candidate-worktree> --commit <full-commit-sha> \
   --validator-commit <approved-validator-sha> --out <fresh-dir>
 ```
+
+The mandatory acceptance set is the five cases in `validation/qualify.py`:
+synthetic OpenGL, authentic offscreen OpenGL, authentic Sprite Metal, synthetic
+translated-geometry Metal and the reconstructed constant-buffer function. The
+translated case runs the materialized candidate translator in confinement and
+passes its artifact to the same Metal runner.
 
 `--case <name>` gives a focused diagnostic result (`focused-exact` /
 `focused-fail`); a focused result never implies an aggregate pass.
