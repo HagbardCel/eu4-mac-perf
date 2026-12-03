@@ -415,22 +415,6 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload, char *rea
                                    "operation %zu texture unit %u exceeds the native "
                                    "domain", i, draw->texture_bindings[j].unit);
             }
-            const Eu4Texture *texture =
-                &workload->textures[draw->texture_bindings[j].texture_index];
-            if (texture_storage_only(texture)) {
-                bool storage = false;
-                for (size_t k = 0; k < workload->target_count; k++) {
-                    if (workload->targets[k].color_texture ==
-                        (int32_t)draw->texture_bindings[j].texture_index) {
-                        storage = true;
-                    }
-                }
-                if (!storage) {
-                    return unsupported(reason, reason_size,
-                                       "operation %zu samples texture storage with no "
-                                       "declared or target-owned contents", i);
-                }
-            }
         }
     }
     return EU4_OK;
