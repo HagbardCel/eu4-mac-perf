@@ -59,6 +59,17 @@ such invocations must respect the operator's protected-evidence policy.
 
 No additional sandboxing or authorization machinery is involved.
 
+## Protected-evidence inventory
+
+The consolidation acceptance recorded "3,819 protected paths" but did not
+retain the manifest or its digest. The current tree contains 3,750 regular files
+under `original/`, `workloads/` and `import/` (3,838 paths including
+directories); the earlier count's scope cannot be reproduced from the retained
+report, so the difference is not evidence of a change. This work performed no
+writes under the evidence root. A path-and-SHA-256 manifest digest is the
+procedure that should be recorded in future qualification receipts; cardinality
+alone does not establish integrity.
+
 ## Ordered authentic workloads
 
 The retained `original/rendering/menu-frame/` collection remains the principal

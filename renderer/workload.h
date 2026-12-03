@@ -364,6 +364,26 @@ typedef struct {
     void *owner;                /* loader-owned backing store; see eu4_workload_release */
 } Eu4Workload;
 
+/* Borrowed view of the single-draw form as the one-operation ordered form.
+ * It copies only the descriptor pointers and per-draw scalars, never resource
+ * tables or payloads. */
+static inline Eu4DrawOperation eu4_workload_single_draw_view(const Eu4Workload *workload) {
+    return (Eu4DrawOperation){
+        .target = 0,
+        .program = 0,
+        .draw = workload->draw,
+        .state = workload->state,
+        .attributes = workload->attributes,
+        .attribute_count = workload->attribute_count,
+        .uniforms = workload->uniforms,
+        .uniform_count = workload->uniform_count,
+        .samplers = workload->samplers,
+        .sampler_count = workload->sampler_count,
+        .texture_bindings = workload->texture_bindings,
+        .texture_binding_count = workload->texture_binding_count,
+    };
+}
+
 /* One accessor for the attachment the adapter reads back: the ordered output
  * target, or the single draw's target. */
 static inline const Eu4Target *eu4_workload_output(const Eu4Workload *workload) {

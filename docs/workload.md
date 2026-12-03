@@ -148,9 +148,13 @@ is invalid. `elements` is the array length. The payload length must equal
 (float IEEE-754, int/uint two's complement, bool 0 or 1), and matrix payloads
 are column-major, as GLSL and GL uniform submission expect. Descriptor names
 must be nonempty and NUL-terminated within their fixed-size arrays, unique
-within their collection, and a sampler may not reuse a uniform's name. Backends
-refuse newly represented scalar and matrix forms until they submit them
-natively.
+within their collection, and a sampler may not reuse a uniform's name. The
+OpenGL backend reflects each linked program's active uniform interface once
+during preparation: name, native location, type and active array extent. Every
+draw must supply exactly that interface with matching float width, array extent
+and sampler kind; partial arrays, incompatible widths, unexpected names and
+ambiguous `Name`/`Name[0]` aliases are refused. Newly represented int, uint,
+bool and matrix forms remain refused until they submit natively.
 
 ## textures, bindings and samplers
 
@@ -189,15 +193,16 @@ Supported structural representations are uncompressed RGBA8, RGBA16F and BC3
 The declared payload layout must agree with the internal format; the internal
 format alone does not establish the upload encoding. The compression flag must
 agree with the format. Level identities are unique within a resource. The
-OpenGL backend executes the RGBA8, BGRA8 upload layouts and RGBA16F sampling;
-Metal continues to execute only its admitted RGBA8 scope. BC3 is uploaded
-natively only when a native decode-conformance probe establishes the format on
-that context; the Apple Silicon legacy profile used here does not, so BC3 is
-refused there rather than decompressed or trusted.
+OpenGL backend executes RGBA8, BGRA8 and RGBA16F upload/sampling and uploads BC3
+natively without decompression; Metal continues to execute only its admitted
+RGBA8 scope. The corrected BC3 diagnostic and its bounded conclusion are in
+[compressed textures](knowledge/renderer/compressed_textures.md).
 
-A mipmapped minification filter requires every captured level the effective LOD
-range can consume, with each level's declared extent halving as declared.
-Missing levels are refused; generated mipmaps are never substituted for
+The base level must exist for every sampled texture, and a target-backed
+texture requires levels `0..0`. A mipmapped minification filter requires the
+levels from the base level through `min(deepest, max_level - base_level)`, each
+with its expected extent and the base level's internal format. Missing or
+contradictory levels are refused; generated mipmaps are never substituted for
 unavailable original bytes.
 
 ```json

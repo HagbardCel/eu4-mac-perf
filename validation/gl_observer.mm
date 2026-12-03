@@ -51,7 +51,8 @@ static void write_phase(const Eu4GlObservation *observation, int phase,
     if (rendering == nil) die(8, @"could not serialize observed rendering descriptors");
     NSMutableDictionary *record = [@{@"rendering": rendering, @"phase": label,
         @"transition": @(transition), @"submitted": @(submitted),
-        @"continuity": eu4_gl_continuity_record(observation, phase)} mutableCopy];
+        @"continuity": eu4_gl_continuity_record(observation, phase),
+        @"native": eu4_gl_native_record(observation, phase)} mutableCopy];
     if (transition == 0 && phase == 0)
         record[@"context"] = eu4_gl_context_record(observation);
     NSData *row = [NSJSONSerialization dataWithJSONObject:record options:0
@@ -115,11 +116,17 @@ extern "C" void eu4_observed_draw_arrays(GLenum mode, GLint first, GLsizei count
 
 extern "C" void eu4_observed_draw_elements(GLenum mode, GLsizei count, GLenum type,
                                             const void *indices) {
+    uintptr_t offset = (uintptr_t)indices;
+    /* The trusted observer never repairs or truncates a native submission. */
+    if (count <= 0 || count > INT32_MAX || offset > UINT32_MAX ||
+        (type != 0x1401u && type != 0x1403u && type != 0x1405u)) {
+        die_observation("invalid_indexed_submission");
+    }
     Eu4Draw draw = {.mode = (uint32_t)mode,
                     .count = (uint32_t)count,
                     .indexed = true,
                     .index_type = (uint32_t)type,
-                    .index_offset = (uint32_t)(uintptr_t)indices,
+                    .index_offset = (uint32_t)offset,
                     .base_vertex = 0,
                     .instance_count = 1};
     boundary(draw);

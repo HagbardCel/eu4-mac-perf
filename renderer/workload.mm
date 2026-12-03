@@ -780,11 +780,24 @@ static Eu4Status load_targets(Eu4Loader *loader, Eu4Workload *workload,
         }, reason, size);
 }
 
+/* Optional collections: an absent key is an empty collection, but a present
+ * value that is not an array is malformed input. */
+static bool optional_array(NSDictionary *object, NSString *key, NSArray **out) {
+    id value = object[key];
+    if (value == nil) {
+        *out = @[];
+        return true;
+    }
+    if (![value isKindOfClass:NSArray.class]) return false;
+    *out = (NSArray *)value;
+    return true;
+}
+
 static Eu4Status load_draw_operation(Eu4Loader *loader, Eu4Workload *workload,
                                      NSDictionary *record, NSDictionary *targets,
                                      NSDictionary *programs, NSDictionary *textures,
-                                     Eu4DrawOperation *draw, char *reason,
-                                     size_t size) {
+                                     Eu4DrawOperation *draw, NSUInteger ordinal,
+                                     char *reason, size_t size) {
     Eu4Status status = resolve_reference(targets, record[@"target"],
                                          @"draw target", "target", &draw->target,
                                          reason, size);
@@ -796,20 +809,25 @@ static Eu4Status load_draw_operation(Eu4Loader *loader, Eu4Workload *workload,
     if (status != EU4_OK) return status;
     status = load_draw(loader, workload, record[@"draw"], &draw->draw, reason, size);
     if (status != EU4_OK) return status;
-    status = load_attributes(loader, workload,
-                             eu4_io_array(record, @"attributes") ?: @[],
-                             &draw->attributes, &draw->attribute_count, reason, size);
+    NSArray *attributes = nil, *uniforms = nil, *bindings = nil, *samplers = nil;
+    if (!optional_array(record, @"attributes", &attributes) ||
+        !optional_array(record, @"uniforms", &uniforms) ||
+        !optional_array(record, @"texture_bindings", &bindings) ||
+        !optional_array(record, @"samplers", &samplers)) {
+        return fail(reason, size, @"operation %lu has a malformed collection",
+                    (unsigned long)ordinal);
+    }
+    status = load_attributes(loader, workload, attributes, &draw->attributes,
+                             &draw->attribute_count, reason, size);
     if (status != EU4_OK) return status;
-    status = load_uniforms(loader, workload,
-                           eu4_io_array(record, @"uniforms") ?: @[],
-                           &draw->uniforms, &draw->uniform_count, reason, size);
+    status = load_uniforms(loader, workload, uniforms, &draw->uniforms,
+                           &draw->uniform_count, reason, size);
     if (status != EU4_OK) return status;
-    status = load_texture_bindings(eu4_io_array(record, @"texture_bindings") ?: @[],
-                                   textures, &draw->texture_bindings,
+    status = load_texture_bindings(bindings, textures, &draw->texture_bindings,
                                    &draw->texture_binding_count, reason, size);
     if (status != EU4_OK) return status;
-    return load_samplers(eu4_io_array(record, @"samplers") ?: @[],
-                         &draw->samplers, &draw->sampler_count, reason, size);
+    return load_samplers(samplers, &draw->samplers, &draw->sampler_count, reason,
+                         size);
 }
 
 static Eu4Status load_operation(Eu4Loader *loader, Eu4Workload *workload,
@@ -823,7 +841,8 @@ static Eu4Status load_operation(Eu4Loader *loader, Eu4Workload *workload,
     if ([kind isEqualToString:@"draw"]) {
         operation->kind = EU4_OP_DRAW;
         return load_draw_operation(loader, workload, record, targets, programs,
-                                   textures, &operation->value.draw, reason, size);
+                                   textures, &operation->value.draw, i, reason,
+                                   size);
     }
     if ([kind isEqualToString:@"clear"]) {
         operation->kind = EU4_OP_CLEAR;
@@ -880,9 +899,12 @@ static Eu4Status load_ordered(Eu4Loader *loader, Eu4Workload *workload,
     NSMutableDictionary *textures = [NSMutableDictionary dictionary];
     NSMutableDictionary *programs = [NSMutableDictionary dictionary];
     NSMutableDictionary *targets = [NSMutableDictionary dictionary];
-    Eu4Status status = load_texture_resources(
-        loader, workload, eu4_io_array(root, @"textures") ?: @[], textures, reason,
-        size);
+    NSArray *texture_records = nil;
+    if (!optional_array(root, @"textures", &texture_records)) {
+        return fail(reason, size, @"ordered textures are not an array");
+    }
+    Eu4Status status = load_texture_resources(loader, workload, texture_records,
+                                              textures, reason, size);
     if (status != EU4_OK) return status;
     status = load_programs(loader, workload, eu4_io_array(root, @"programs"),
                            programs, reason, size);
@@ -1080,6 +1102,11 @@ static Eu4Status validate_target_descriptor(const Eu4Target *target, char *reaso
 
 static Eu4Status validate_program_descriptor(const Eu4Program *program, char *reason,
                                              size_t reason_size) {
+    if (program->constant_count > INT32_MAX ||
+        (program->constant_count > 0 && program->constants == NULL)) {
+        return fail(reason, reason_size,
+                    @"constant binding descriptors are missing or too numerous");
+    }
     if (program->vertex.size == 0 || program->vertex.data == NULL ||
         program->fragment.size == 0 || program->fragment.data == NULL) {
         return fail(reason, reason_size, @"program is missing a shader source");
@@ -1133,61 +1160,45 @@ static Eu4Status level_payload(const Eu4TextureLevel *level, uint64_t *payload,
     if (level->data.data == NULL) {
         return fail(reason, size, @"texture level has no backing storage");
     }
-    /* One extent calculation: uncompressed units are pixels, BC3 units are 4x4
-     * blocks. The declared payload encoding must agree with the internal format;
-     * the format alone does not establish the encoding. */
-    uint64_t columns = level->width;
-    uint64_t rows = level->height;
-    uint64_t bytes_per_unit = 0;
+    /* The declared payload encoding must agree with the internal format. */
     switch (level->internal_format) {
         case GL_RGBA8:
         case GL_SRGB8_ALPHA8:
-            if (level->compressed) {
-                return fail(reason, size,
-                            @"texture level compression flag disagrees with its format");
-            }
-            if (level->layout != EU4_LAYOUT_RGBA8 &&
-                level->layout != EU4_LAYOUT_BGRA8) {
+            if (level->compressed ||
+                (level->layout != EU4_LAYOUT_RGBA8 &&
+                 level->layout != EU4_LAYOUT_BGRA8)) {
                 return fail(reason, size,
                             @"texture level layout disagrees with its format");
             }
-            bytes_per_unit = 4u;
             break;
         case GL_RGBA16F:
             if (level->compressed || level->layout != EU4_LAYOUT_RGBA16F) {
                 return fail(reason, size,
                             @"texture level layout disagrees with its format");
             }
-            bytes_per_unit = 8u;
             break;
         case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
-            if (!level->compressed) {
+            if (!level->compressed || !known_layout(level->layout)) {
                 return fail(reason, size,
-                            @"texture level compression flag disagrees with its format");
+                            @"texture level has no usable compressed representation");
             }
-            if (!known_layout(level->layout)) {
-                return fail(reason, size, @"texture level has no usable byte layout");
-            }
-            columns = (columns + 3u) / 4u;
-            rows = (rows + 3u) / 4u;
-            bytes_per_unit = 16u;
             break;
         default:
             return unsupported(reason, size,
                                @"texture internal format 0x%x is not represented",
                                level->internal_format);
     }
-    uint64_t expected_row = columns * bytes_per_unit;
+    uint32_t expected_row = 0;
+    uint64_t extent = 0;
+    if (!eu4_gfx_texture_extent(level->internal_format, level->width,
+                                level->height, &expected_row, &extent)) {
+        return fail(reason, size, @"texture level extent overflows its byte count");
+    }
     if ((uint64_t)level->row_stride != expected_row) {
         return fail(reason, size,
                     @"texture level row stride disagrees with its width");
     }
-    size_t extent = 0;
-    if (!checked_mul_size((size_t)expected_row, (size_t)rows, &extent)) {
-        return fail(reason, size,
-                    @"texture level extent overflows its byte count");
-    }
-    if (level->data.size < extent) {
+    if (level->data.size < (size_t)extent) {
         return fail(reason, size, @"texture level payload is too small");
     }
     *payload = extent;
@@ -1197,6 +1208,9 @@ static Eu4Status level_payload(const Eu4TextureLevel *level, uint64_t *payload,
 static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
                                       bool storage_only_allowed, char *reason,
                                       size_t reason_size) {
+    if (count > INT32_MAX || (count > 0 && textures == NULL)) {
+        return fail(reason, reason_size, @"texture descriptors are missing");
+    }
     for (size_t i = 0; i < count; i++) {
         const Eu4Texture *texture = &textures[i];
         if (texture->target != GL_TEXTURE_2D) {
@@ -1204,11 +1218,13 @@ static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
                                @"texture %zu target 0x%x is not represented", i,
                                texture->target);
         }
-        if (texture->level_count == 0 || texture->levels == NULL) {
-            if (storage_only_allowed && texture->level_count == 0 &&
-                texture->levels == NULL) {
-                continue;
-            }
+        if (texture->level_count > INT32_MAX ||
+            (texture->level_count > 0 && texture->levels == NULL)) {
+            return fail(reason, reason_size,
+                        @"texture %zu level descriptors are missing", i);
+        }
+        if (texture->level_count == 0) {
+            if (storage_only_allowed) continue;
             return fail(reason, reason_size, @"texture %zu has no levels", i);
         }
         for (size_t j = 0; j < texture->level_count; j++) {
@@ -1229,6 +1245,9 @@ static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
 
 static Eu4Status validate_uniform_set(const Eu4Uniform *uniforms, size_t count,
                                       char *reason, size_t reason_size) {
+    if (count > INT32_MAX || (count > 0 && uniforms == NULL)) {
+        return fail(reason, reason_size, @"uniform descriptors are missing");
+    }
     Eu4Status status = validate_binding_names(uniforms, count, "uniform", reason,
                                               reason_size);
     if (status != EU4_OK) return status;
@@ -1272,6 +1291,9 @@ static Eu4Status validate_uniform_set(const Eu4Uniform *uniforms, size_t count,
 static Eu4Status validate_texture_bindings(const Eu4TextureBinding *bindings,
                                            size_t count, size_t texture_count,
                                            char *reason, size_t reason_size) {
+    if (count > INT32_MAX || (count > 0 && bindings == NULL)) {
+        return fail(reason, reason_size, @"texture binding descriptors are missing");
+    }
     for (size_t i = 0; i < count; i++) {
         const Eu4TextureBinding *binding = &bindings[i];
         for (size_t j = 0; j < i; j++) {
@@ -1295,6 +1317,9 @@ static Eu4Status validate_sampler_set(const Eu4SamplerBinding *samplers,
                                       const Eu4TextureBinding *bindings,
                                       size_t binding_count, char *reason,
                                       size_t reason_size) {
+    if (count > INT32_MAX || (count > 0 && samplers == NULL)) {
+        return fail(reason, reason_size, @"sampler descriptors are missing");
+    }
     Eu4Status status = validate_binding_names(samplers, count, "sampler", reason,
                                               reason_size);
     if (status != EU4_OK) return status;
@@ -1341,6 +1366,10 @@ static Eu4Status validate_draw_descriptor(const Eu4Workload *workload,
                                           const uint8_t *index_bytes,
                                           size_t index_size, char *reason,
                                           size_t reason_size) {
+    if (attribute_count > INT32_MAX ||
+        (attribute_count > 0 && attributes == NULL)) {
+        return fail(reason, reason_size, @"attribute descriptors are missing");
+    }
     if (attribute_count == 0) {
         return unsupported(reason, reason_size, @"the draw declares no vertex attributes");
     }
@@ -1478,8 +1507,35 @@ static Eu4Status validate_draw_descriptor(const Eu4Workload *workload,
     return EU4_OK;
 }
 
+/* One per-draw validation sequence shared by both admitted forms. */
+static Eu4Status validate_draw_operation(const Eu4Workload *workload,
+                                         const Eu4DrawOperation *draw,
+                                         const uint8_t *index_bytes,
+                                         size_t index_size, char *reason,
+                                         size_t reason_size) {
+    Eu4Status status = validate_draw_descriptor(
+        workload, &draw->draw, draw->attributes, draw->attribute_count,
+        index_bytes, index_size, reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = validate_uniform_set(draw->uniforms, draw->uniform_count, reason,
+                                  reason_size);
+    if (status != EU4_OK) return status;
+    status = validate_texture_bindings(draw->texture_bindings,
+                                       draw->texture_binding_count,
+                                       workload->texture_count, reason,
+                                       reason_size);
+    if (status != EU4_OK) return status;
+    status = validate_sampler_set(draw->samplers, draw->sampler_count,
+                                  draw->uniforms, draw->uniform_count,
+                                  draw->texture_bindings,
+                                  draw->texture_binding_count, reason,
+                                  reason_size);
+    if (status != EU4_OK) return status;
+    return validate_state_descriptor(&draw->state, reason, reason_size);
+}
+
 /* Temporal validity of the ordered form. This tracks referenced resources,
- * effective index bytes and attachment initialization; it is not a GPU model. */
+ * effective index bytes and feedback aliases; it is not a GPU model. */
 static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                                   size_t reason_size) {
     if (workload->target_count == 0 || workload->targets == NULL) {
@@ -1540,10 +1596,23 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
         }
     }
 
+    /* Byte-level temporal inspection is required only for buffers whose
+       effective indices a later draw decodes. */
+    bool *indexed = (bool *)calloc(workload->buffer_count == 0 ? 1 :
+                                   workload->buffer_count, sizeof(bool));
     uint8_t **effective = (uint8_t **)calloc(workload->buffer_count == 0 ? 1 :
                                              workload->buffer_count, sizeof(uint8_t *));
-    if (effective == NULL) {
+    if (indexed == NULL || effective == NULL) {
+        free(indexed);
+        free(effective);
         return fail(reason, reason_size, @"out of memory");
+    }
+    for (size_t i = 0; i < workload->operation_count; i++) {
+        const Eu4Operation *operation = &workload->operations[i];
+        if (operation->kind == EU4_OP_DRAW && operation->value.draw.draw.indexed &&
+            operation->value.draw.draw.index_buffer < workload->buffer_count) {
+            indexed[operation->value.draw.draw.index_buffer] = true;
+        }
     }
     Eu4Status result = EU4_OK;
     for (size_t i = 0; i < workload->operation_count && result == EU4_OK; i++) {
@@ -1561,17 +1630,6 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                 break;
             }
             const Eu4Target *target = &workload->targets[draw->target];
-            if (target->color_texture >= 0) {
-                for (size_t j = 0; j < draw->texture_binding_count; j++) {
-                    if (draw->texture_bindings[j].texture_index ==
-                        (uint32_t)target->color_texture) {
-                        result = fail(reason, reason_size,
-                                      @"operation %zu samples the attachment it writes", i);
-                        break;
-                    }
-                }
-                if (result != EU4_OK) break;
-            }
             const uint8_t *index_bytes = NULL;
             size_t index_size = 0;
             if (draw->draw.indexed) {
@@ -1585,27 +1643,21 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                     index_size = workload->buffers[draw->draw.index_buffer].bytes.size;
                 }
             }
-            result = validate_draw_descriptor(workload, &draw->draw,
-                                              draw->attributes,
-                                              draw->attribute_count, index_bytes,
-                                              index_size, reason, reason_size);
+            result = validate_draw_operation(workload, draw, index_bytes, index_size,
+                                              reason, reason_size);
             if (result != EU4_OK) break;
-            result = validate_uniform_set(draw->uniforms, draw->uniform_count,
-                                          reason, reason_size);
-            if (result != EU4_OK) break;
-            result = validate_texture_bindings(draw->texture_bindings,
-                                               draw->texture_binding_count,
-                                               workload->texture_count, reason,
-                                               reason_size);
-            if (result != EU4_OK) break;
-            result = validate_sampler_set(draw->samplers, draw->sampler_count,
-                                          draw->uniforms, draw->uniform_count,
-                                          draw->texture_bindings,
-                                          draw->texture_binding_count, reason,
-                                          reason_size);
-            if (result != EU4_OK) break;
-            result = validate_state_descriptor(&draw->state, reason, reason_size);
-            if (result != EU4_OK) break;
+            if (target->color_texture >= 0) {
+                for (size_t j = 0; j < draw->texture_binding_count; j++) {
+                    if (draw->texture_bindings[j].texture_index ==
+                        (uint32_t)target->color_texture) {
+                        result = fail(reason, reason_size,
+                                      @"operation %zu samples the attachment it writes", i);
+                        break;
+                    }
+                }
+                if (result != EU4_OK) break;
+            }
+
             continue;
         }
         if (operation->kind == EU4_OP_CLEAR) {
@@ -1674,7 +1726,7 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                               @"operation %zu updates beyond its buffer extent", i);
                 break;
             }
-            if (update->data.size == 0) continue;
+            if (update->data.size == 0 || !indexed[update->buffer]) continue;
             if (effective[update->buffer] == NULL) {
                 effective[update->buffer] = (uint8_t *)malloc(size == 0 ? 1 : size);
                 if (effective[update->buffer] == NULL) {
@@ -1692,6 +1744,7 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     }
     for (size_t i = 0; i < workload->buffer_count; i++) free(effective[i]);
     free(effective);
+    free(indexed);
     return result;
 }
 
@@ -1708,30 +1761,15 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
     if (status != EU4_OK) return status;
     status = validate_program_descriptor(&workload->program, reason, reason_size);
     if (status != EU4_OK) return status;
-    const struct {
-        const void *items;
-        size_t count;
-        const char *name;
-    } collections[] = {
-        {workload->program.constants, workload->program.constant_count,
-         "constant binding"},
-        {workload->buffers, workload->buffer_count, "buffer"},
-        {workload->attributes, workload->attribute_count, "attribute"},
-        {workload->uniforms, workload->uniform_count, "uniform"},
-        {workload->textures, workload->texture_count, "texture"},
-        {workload->texture_bindings, workload->texture_binding_count,
-         "texture binding"},
-        {workload->samplers, workload->sampler_count, "sampler"},
-    };
-    for (const auto &collection : collections) {
-        if (collection.count > INT32_MAX) {
-            return fail(reason, reason_size, @"too many %s descriptors",
-                        collection.name);
-        }
-        if (collection.count > 0 && collection.items == NULL) {
-            return fail(reason, reason_size, @"%s descriptors are missing",
-                        collection.name);
-        }
+    status = validate_uniform_set(workload->uniforms, workload->uniform_count,
+                                  reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = validate_texture_set(workload->textures, workload->texture_count,
+                                  false, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (workload->buffer_count > INT32_MAX ||
+        (workload->buffer_count > 0 && workload->buffers == NULL)) {
+        return fail(reason, reason_size, @"buffer descriptors are missing");
     }
     for (size_t i = 0; i < workload->buffer_count; i++) {
         if (!valid_bytes(workload->buffers[i].bytes)) {
@@ -1739,29 +1777,8 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                         @"buffer %zu has no backing storage", i);
         }
     }
-    status = validate_draw_descriptor(workload, &workload->draw,
-                                      workload->attributes,
-                                      workload->attribute_count, NULL, 0, reason,
-                                      reason_size);
-    if (status != EU4_OK) return status;
-    status = validate_uniform_set(workload->uniforms, workload->uniform_count,
-                                  reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = validate_texture_set(workload->textures, workload->texture_count,
-                                  false, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = validate_texture_bindings(workload->texture_bindings,
-                                       workload->texture_binding_count,
-                                       workload->texture_count, reason,
-                                       reason_size);
-    if (status != EU4_OK) return status;
-    status = validate_sampler_set(workload->samplers, workload->sampler_count,
-                                  workload->uniforms, workload->uniform_count,
-                                  workload->texture_bindings,
-                                  workload->texture_binding_count, reason,
-                                  reason_size);
-    if (status != EU4_OK) return status;
-    return validate_state_descriptor(&workload->state, reason, reason_size);
+    Eu4DrawOperation draw = eu4_workload_single_draw_view(workload);
+    return validate_draw_operation(workload, &draw, NULL, 0, reason, reason_size);
 }
 
 static Eu4Status load_document(NSString *directory, Eu4Workload *workload,

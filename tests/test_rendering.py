@@ -13,21 +13,11 @@ import unittest
 from pathlib import Path
 
 from tests import support
+from tests.support import (FILL_FRAGMENT, FILL_VERTEX, SAMPLE_FRAGMENT,
+                           SAMPLE_VERTEX)
 from tools.compare import canonical_pixels, compare_pixels
 from tools.evidence import root, sha256_bytes, sha256_file, workload_record
 from tools.replay import replay
-
-
-SAMPLE_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"
-                 b"varying vec2 v_uv;\nvoid main() { v_uv = in_POSITION * 0.5 + 0.5;\n"
-                 b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
-SAMPLE_FRAGMENT = (b"#version 120\nuniform sampler2D MapSampler;\n"
-                   b"varying vec2 v_uv;\n"
-                   b"void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n")
-FILL_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"
-               b"void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
-FILL_FRAGMENT = (b"#version 120\nuniform vec4 u_Color;\n"
-                 b"void main() { gl_FragColor = u_Color; }\n")
 
 
 class RenderingTests(unittest.TestCase):
@@ -657,6 +647,14 @@ vertex vout vertex_main(vin in [[stage_in]],
         self.assertEqual(len({names[t] for t in (0, 1, 2, 4)}), 1)
         self.assertEqual(len({names[t] for t in (3, 5)}), 1)
         self.assertNotEqual(names[0], names[3])
+        native = {row["transition"]: row["native"] for row in rows
+                  if row["phase"] == "post"}
+        # The vertex buffer is one native object across every scene draw and
+        # the buffer update; the sampled texture is the scene attachment.
+        self.assertEqual(len({native[t]["buffers"][0] for t in (0, 1, 2, 4)}), 1)
+        scene_attachment = names[0]
+        self.assertIn(scene_attachment, native[3]["textures"])
+        self.assertIn(scene_attachment, native[5]["textures"])
         # Repeated execution of the same admitted input is identical.
         repeated = support.scratch(self)
         self.assertTrue(replay("gl", directory, repeated)["ok"])
@@ -693,10 +691,10 @@ vertex vout vertex_main(vin in [[stage_in]],
         half_floats = b"".join(struct.pack("<4e", *values) for values in
                                [(1, 0, 0, 1), (0, 1, 0, 1),
                                 (0, 0, 1, 1), (1, 1, 0, 1)])
-        # color0 = red 565, color1 = green 565, all indices at color0; the
-        # alpha block is entirely opaque.
-        bc3 = struct.pack("<HHIBB6B", 0xF800, 0x07E0, 0, 255, 0,
-                          0, 0, 0, 0, 0, 0)
+        # BC3/DXT5 block: alpha half first, then the colour half. Opaque red.
+        bc3 = bytes.fromhex("ff00000000000000 00f8e00700000000")
+        # Alpha indices alternate between the two endpoints (255, 0, 255, ...).
+        bc3_alpha = bytes.fromhex("ff00 088220088220 00f8e00700000000")
         cases = {
             "RGBA8 rows": ([{"level": 0, "width": 2, "height": 2,
                              "internal_format": 0x8058, "layout": "RGBA8",
@@ -709,10 +707,16 @@ vertex vout vertex_main(vin in [[stage_in]],
                                      "row_stride": 8,
                                      "data": upload_order(pattern, "BGRA8")}],
                                    expected_blocks),
-            "BC3 block": ([{"level": 0, "width": 4, "height": 4,
-                            "internal_format": 0x83F3, "layout": "RGBA8",
-                            "compressed": True, "row_stride": 16,
-                            "data": bc3}], bgra(red) * 16),
+            "BC3 opaque": ([{"level": 0, "width": 4, "height": 4,
+                             "internal_format": 0x83F3, "layout": "RGBA8",
+                             "compressed": True, "row_stride": 16,
+                             "data": bc3}], bgra(red) * 16),
+            "BC3 alpha indices": ([{"level": 0, "width": 4, "height": 4,
+                                    "internal_format": 0x83F3,
+                                    "layout": "RGBA8", "compressed": True,
+                                    "row_stride": 16, "data": bc3_alpha}],
+                                  b"".join(bytes([0, 0, 255, 255 if i % 2 == 0 else 0])
+                                           for i in range(16))),
             "RGBA16F": ([{"level": 0, "width": 2, "height": 2,
                           "internal_format": 0x881A, "layout": "RGBA16F",
                           "compressed": False, "row_stride": 16,
@@ -731,14 +735,21 @@ vertex vout vertex_main(vin in [[stage_in]],
                 support.write_workload(directory, document)
                 out = support.scratch(self)
                 report = replay("gl", directory, out)
-                if name == "BC3 block" and not report["ok"]:
-                    # Native DXT5 decode is admitted only when a conformance
-                    # probe establishes it; this environment's driver does not.
-                    self.assertEqual(report["execution"], "unsupported", report)
-                    self.assertIn("BC3", report["reason"])
-                    continue
                 self.assertTrue(report["ok"], report)
                 self.assertEqual((out / "result.bgra").read_bytes(), expected, name)
+                if name == "RGBA16F":
+                    rows = [json.loads(line) for line in report["stdout"].splitlines()
+                            if line.strip()]
+                    post = [row for row in rows if row["phase"] == "post"][0]
+                    rendering = post["rendering"]
+                    level = rendering["textures"][0]["levels"][0]
+                    self.assertEqual(level["internal_format"], 0x881A)
+                    self.assertEqual(level["layout"], "RGBA16F")
+                    self.assertEqual(level["row_stride"], 16)
+                    record = next(item for item in rendering["resources"]
+                                  if item["id"] == level["data"])
+                    self.assertEqual(record["bytes"], 32)
+                    self.assertEqual(record["sha256"], sha256_bytes(half_floats))
 
         # One texture, one program, two draws: the second draw restores a
         # mipmapped sampler state on the same storage.
@@ -791,6 +802,46 @@ vertex vout vertex_main(vin in [[stage_in]],
         self.assertTrue(report["ok"], report)
         self.assertEqual((out / "result.bgra").read_bytes(),
                          (bgra(red) * 2 + bgra(green) * 2) * 4)
+
+        def mip_case(base, maximum, levels, sampler, expected=None,
+                     refusal=None):
+            directory, document, identities = self.sampled_workload(
+                sampler, [entry[6] for entry in levels])
+            records = []
+            for (level, width, height, internal, layout, stride, _), identity in \
+                    zip(levels, identities):
+                records.append({"level": level, "width": width, "height": height,
+                                "internal_format": internal, "layout": layout,
+                                "compressed": internal == 0x83F3,
+                                "row_stride": stride, "data": identity})
+            document["textures"] = [{"id": "image", "target": 3553,
+                                     "base_level": base, "max_level": maximum,
+                                     "levels": records}]
+            support.write_workload(directory, document)
+            if refusal is not None:
+                support.assert_refusal(self, "gl", directory, None,
+                                       "unsupported", refusal)
+                return
+            out = support.scratch(self)
+            report = replay("gl", directory, out)
+            self.assertTrue(report["ok"], report)
+            self.assertEqual((out / "result.bgra").read_bytes(), expected)
+
+        mipmapped = dict(nearest, min_filter=0x2700)
+        red8 = red * 64
+        green4 = green * 16
+        mip_case(2, 3,
+                 [(2, 8, 8, 0x8058, "RGBA8", 32, red8),
+                  (3, 4, 4, 0x8058, "RGBA8", 16, green4)],
+                 mipmapped, expected=bgra(green) * 16)
+        mip_case(2, 2, [(2, 8, 8, 0x8058, "RGBA8", 32, red8)], nearest,
+                 expected=bgra(red) * 16)
+        mip_case(2, 3, [(3, 4, 4, 0x8058, "RGBA8", 16, green4)], nearest,
+                 refusal="base level")
+        mip_case(0, 1,
+                 [(0, 8, 8, 0x8058, "RGBA8", 32, red8),
+                  (1, 4, 4, 0x881A, "RGBA16F", 32, green4[:0] + bytes(128))],
+                 mipmapped, refusal="format")
 
         # A mipmapped filter without the required level is refused, not filled.
         directory, document, identities = self.sampled_workload(
@@ -859,12 +910,7 @@ vertex vout vertex_main(vin in [[stage_in]],
 
     def add_resource(self, directory: Path, document: dict, identity: str,
                      body: bytes) -> str:
-        blob = f"blobs/{identity}.bin"
-        (directory / blob).write_bytes(body)
-        document["resources"].append({"id": identity, "blob": blob,
-                                      "bytes": len(body),
-                                      "sha256": sha256_bytes(body)})
-        return blob
+        return support.add_resource(directory, document, identity, body)
 
     def set_resources(self, directory: Path, document: dict,
                       updates: dict[str, bytes]) -> None:

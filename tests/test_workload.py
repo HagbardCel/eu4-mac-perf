@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import unittest
 
+import json
 import struct
 
 from tests import support
+from tests.support import FILL_FRAGMENT, FILL_VERTEX
 from tools.evidence import EvidenceError, sha256_bytes, workload_resource
 from tools.replay import replay
 
@@ -278,6 +280,32 @@ class OrderedWorkloadContractTests(unittest.TestCase):
             document["operations"].append(
                 dict(document["operations"][0], uniforms=[]))
 
+        array_shader = (b"#version 120\nuniform vec4 u_Colors[2];\n"
+                        b"void main() { gl_FragColor = u_Colors[0] + u_Colors[1]; }\n")
+
+        def partial_array(directory, document, rows, elements, payload):
+            (directory / "blobs/array.frag").write_bytes(array_shader)
+            (directory / "blobs/array.bin").write_bytes(payload)
+            document["resources"].extend([
+                {"id": "array-shader", "blob": "blobs/array.frag",
+                 "bytes": len(array_shader), "sha256": sha256_bytes(array_shader)},
+                {"id": "array-values", "blob": "blobs/array.bin",
+                 "bytes": len(payload), "sha256": sha256_bytes(payload)}])
+            document["programs"][0]["fragment"] = {"source": "array-shader"}
+            document["operations"][0]["uniforms"] = [
+                {"name": "u_Colors", "type": "float", "components": 4,
+                 "elements": 2, "buffer": "full-array"}]
+            document["resources"].append(
+                {"id": "full-array", "blob": "blobs/full-array.bin",
+                 "bytes": 32, "sha256": ""})
+            full = struct.pack("<8f", 1, 0, 0, 1, 0, 1, 0, 1)
+            (directory / "blobs/full-array.bin").write_bytes(full)
+            document["resources"][-1]["sha256"] = sha256_bytes(full)
+            second = dict(document["operations"][0], uniforms=[
+                {"name": "u_Colors", "type": "float", "components": rows,
+                 "elements": elements, "buffer": "array-values"}])
+            document["operations"].append(second)
+
         cases = {
             "unknown draw target": (
                 lambda directory, d: d["operations"][0].__setitem__(
@@ -309,6 +337,14 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                 "unsupported", "no admitted execution semantics"),
             "missing active uniform": (
                 missing_uniform, "unsupported", "not supplied"),
+            "partial uniform array": (
+                lambda directory, d: partial_array(
+                    directory, d, 4, 1, struct.pack("<4f", 1, 0, 0, 1)),
+                "unsupported", "disagrees with the linked interface"),
+            "incompatible uniform width": (
+                lambda directory, d: partial_array(
+                    directory, d, 3, 2, struct.pack("<6f", 1, 0, 0, 1, 0, 1)),
+                "unsupported", "disagrees with the linked interface"),
             "unevidenced texture copy": (
                 lambda directory, d: d["operations"].append(
                     {"kind": "copy", "source": "t", "texture": "pre-color",
@@ -330,39 +366,91 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                                        fragment)
 
     def test_effective_index_bytes_follow_operation_order(self):
-        """An invalid initial index buffer is corrected before consumption."""
+        """An invalid initial index buffer is corrected before consumption.
+
+        One execution, three discriminating draws: indexed buffer A (corrected
+        by an earlier update), a non-indexed draw over the same geometry, and an
+        indexed draw with distinct buffer B. A backend that validated against
+        the initial bytes, reused A, or inherited the element binding produces a
+        different image and different observed index resources.
+        """
         directory, document = self.ordered()
-        bad = struct.pack("<3H", 1000, 1000, 1000)
-        good = struct.pack("<3H", 0, 1, 2)
-        for identity, body in (("bad", bad), ("good", good)):
-            (directory / f"blobs/{identity}.bin").write_bytes(body)
-            document["resources"].append(
-                {"id": identity, "blob": f"blobs/{identity}.bin",
-                 "bytes": len(body), "sha256": sha256_bytes(body)})
-        document["operations"][0]["draw"].update(
-            {"indexed": True, "index_type": 5123, "index_buffer": "bad",
-             "index_offset": 0, "count": 3})
-        document["operations"].insert(
-            0, {"kind": "buffer_update", "buffer": "bad", "offset": 0,
-                "data": "good"})
-        # A non-indexed draw between two indexed ones must not inherit the
-        # element-array binding, and the third draw binds its own resource.
-        nonindexed = dict(document["operations"][1])
-        nonindexed["draw"] = {"mode": 4, "first": 0, "count": 3,
-                              "indexed": False, "base_vertex": 0,
-                              "instance_count": 1}
-        document["operations"].append(nonindexed)
-        document["operations"].append(dict(
-            nonindexed, draw={"mode": 4, "first": 0, "count": 3, "indexed": True,
-                              "index_type": 5123, "index_buffer": "good",
-                              "index_offset": 0, "base_vertex": 0,
-                              "instance_count": 1}))
+        quad_zero = [(-1.0, -1.0), (-0.5, -1.0), (-1.0, -0.5),
+                     (-1.0, -0.5), (-0.5, -1.0), (-0.5, -0.5)]
+        quad_one = [(-0.5, -1.0), (0.0, -1.0), (-0.5, -0.5),
+                    (-0.5, -0.5), (0.0, -1.0), (0.0, -0.5)]
+        vertices = b"".join(struct.pack("<2f", *vertex)
+                            for vertex in quad_zero + quad_one)
+        bad = struct.pack("<6H", 1000, 1000, 1000, 1000, 1000, 1000)
+        good_a = struct.pack("<6H", 0, 1, 2, 3, 4, 5)
+        indices_b = struct.pack("<6H", 6, 7, 8, 9, 10, 11)
+        colours = {"red": struct.pack("<4f", 1, 0, 0, 1),
+                   "green": struct.pack("<4f", 0, 1, 0, 1),
+                   "blue": struct.pack("<4f", 0, 0, 1, 1)}
+        support.add_resource(directory, document, "vertices", vertices)
+        for identity, body in (("bad-indices", bad), ("good-indices", good_a),
+                               ("indices-b", indices_b)):
+            support.add_resource(directory, document, identity, body)
+        support.add_resource(directory, document, "shader-fill-vertex",
+                          FILL_VERTEX)
+        support.add_resource(directory, document, "shader-fill-fragment",
+                          FILL_FRAGMENT)
+        for identity, body in colours.items():
+            support.add_resource(directory, document, f"u-{identity}", body)
+        attribute = {"location": 0, "name": "in_POSITION", "enabled": True,
+                     "components": 2, "gl_type": 5126, "normalized": False,
+                     "integer": False, "stride": 8, "offset": 0, "divisor": 0,
+                     "buffer": "vertices"}
+
+        def draw(index_buffer, colour, count=6, first=0):
+            geometry = {"mode": 4, "first": first, "count": count,
+                        "indexed": index_buffer is not None,
+                        "base_vertex": 0, "instance_count": 1}
+            if index_buffer is not None:
+                geometry.update(index_type=5123, index_buffer=index_buffer,
+                                index_offset=0)
+            return {"kind": "draw", "target": "t", "program": "fill",
+                    "state": document["operations"][0]["state"],
+                    "draw": geometry, "attributes": [attribute],
+                    "uniforms": [{"name": "u_Color", "type": "float",
+                                  "components": 4, "elements": 1,
+                                  "buffer": f"u-{colour}"}],
+                    "samplers": [], "texture_bindings": []}
+
+        document["programs"] = [{"id": "fill",
+                                 "vertex": {"source": "shader-fill-vertex"},
+                                 "fragment": {"source": "shader-fill-fragment"}}]
+        document["operations"] = [
+            {"kind": "buffer_update", "buffer": "bad-indices", "offset": 0,
+             "data": "good-indices"},
+            draw("bad-indices", "red"),
+            draw(None, "green"),
+            draw("indices-b", "blue")]
         support.write_workload(directory, document)
-        first = support.scratch(self)
-        second = support.scratch(self)
-        for out in (first, second):
-            report = replay("gl", directory, out)
-            self.assertTrue(report["ok"], report)
-        # Loading and validating twice must not depend on mutable input state.
-        self.assertEqual((first / "result.bgra").read_bytes(),
-                         (second / "result.bgra").read_bytes())
+        out = support.scratch(self)
+        report = replay("gl", directory, out)
+        self.assertTrue(report["ok"], report)
+        black = bytes([0, 0, 0, 0])
+        green = bytes([0, 255, 0, 255])
+        blue = bytes([255, 0, 0, 255])
+        expected = (green + blue + black + black) + black * 12
+        self.assertEqual((out / "result.bgra").read_bytes(), expected)
+        rows = {row["transition"]: row for row in
+                (json.loads(line) for line in report["stdout"].splitlines()
+                 if line.strip()) if row["phase"] == "post"}
+        self.assertEqual(sorted(rows), [0, 1, 2])
+        first, middle, last = rows[0], rows[1], rows[2]
+        self.assertTrue(first["rendering"]["draw"]["indexed"])
+        self.assertFalse(middle["rendering"]["draw"]["indexed"])
+        self.assertTrue(last["rendering"]["draw"]["indexed"])
+        self.assertEqual(len(middle["native"]["buffers"]), 1)
+        self.assertNotEqual(first["native"]["buffers"][1],
+                            last["native"]["buffers"][1])
+
+        def observed_index_digest(row):
+            rendering = row["rendering"]
+            return next(item["sha256"] for item in rendering["resources"]
+                        if item["id"] == "buffer-1")
+
+        self.assertEqual(observed_index_digest(first), sha256_bytes(good_a))
+        self.assertEqual(observed_index_digest(last), sha256_bytes(indices_b))

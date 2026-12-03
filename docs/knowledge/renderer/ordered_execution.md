@@ -26,6 +26,12 @@ the prerequisite for testing it against retained original workloads later.
 - Attachment contents survive framebuffer switches. Admission requires a
   completely seeded or completely cleared target: a partially written
   attachment is not treated as initialized.
+- A linked program's active uniform interface is reflected once at preparation;
+  every referencing draw must supply exactly that interface, including array
+  extent and float width. Partial arrays are refused instead of leaving the
+  remaining elements stale.
+- Execution order is part of the admitted contract: only the next operation is
+  admitted, and a failed operation prevents successors.
 - Sampler state is draw-time state: one texture object can be sampled with
   different state in consecutive draws, and every applicable value, including a
   disabled compare mode and the default anisotropy, is restored explicitly.

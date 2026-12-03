@@ -17,6 +17,7 @@
 #include "adapter.h"
 #include "draw_semantics.h"
 #include "gl/backend.h"
+#include "sha256.h"
 #include "workload.h"
 
 static Eu4Bytes borrowed(NSData *data) {
@@ -397,6 +398,46 @@ int main(int argc, char **argv) {
         };
 
         int failures = 0;
+
+        /* Validation is a pure check: repeated validation must not alter the
+         * producer-owned initial bytes. */
+        char before[EU4_HASH_CAP], after[EU4_HASH_CAP];
+        if (!eu4_sha256_bytes(buffers[0].bytes.data, buffers[0].bytes.size, before) ||
+            eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK ||
+            eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK ||
+            !eu4_sha256_bytes(buffers[0].bytes.data, buffers[0].bytes.size, after) ||
+            strcmp(before, after) != 0) {
+            fprintf(stderr, "repeated validation changed the initial payload\n");
+            failures++;
+        }
+
+        /* The backend admits only the declared operation order. */
+        void *cursor_context = NULL, *cursor_format = NULL;
+        if (eu4_gl_context_open(&cursor_context, &cursor_format, reason,
+                                sizeof(reason)) == EU4_OK) {
+            CGLSetCurrentContext((CGLContextObj)cursor_context);
+            Eu4GlResources *cursor = NULL;
+            if (gl_prepare(&workload, &cursor, reason, sizeof(reason)) != EU4_OK) {
+                failures++;
+            } else {
+                if (gl_execute_operation(cursor, 1, reason, sizeof(reason)) !=
+                    EU4_INVALID_INPUT) {
+                    fprintf(stderr, "a skipped operation was admitted\n");
+                    failures++;
+                }
+                if (gl_execute_operation(cursor, 0, reason, sizeof(reason)) != EU4_OK) {
+                    fprintf(stderr, "the next operation was refused: %s\n", reason);
+                    failures++;
+                }
+                if (gl_execute_operation(cursor, 0, reason, sizeof(reason)) !=
+                    EU4_INVALID_INPUT) {
+                    fprintf(stderr, "a repeated operation was admitted\n");
+                    failures++;
+                }
+            }
+            gl_release(cursor);
+            eu4_gl_context_close(cursor_context, cursor_format);
+        }
         Trial trial;
         auto reset = [&] {
             trial.workload = workload;

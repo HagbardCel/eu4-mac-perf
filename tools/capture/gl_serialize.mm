@@ -23,6 +23,19 @@ static NSArray *numbers(const int32_t *values, size_t count) {
     return array;
 }
 
+NSDictionary *eu4_gl_native_record(const Eu4GlObservation *observation,
+                                    int phase) {
+    NSMutableArray *buffers = [NSMutableArray array];
+    for (size_t i = 0; i < observation->native_buffer_counts[phase]; i++) {
+        [buffers addObject:@(observation->native_buffers[phase][i])];
+    }
+    NSMutableArray *textures = [NSMutableArray array];
+    for (size_t i = 0; i < observation->native_texture_counts[phase]; i++) {
+        [textures addObject:@(observation->native_textures[phase][i])];
+    }
+    return @{@"buffers": buffers, @"textures": textures};
+}
+
 NSDictionary *eu4_gl_context_record(const Eu4GlObservation *observation) {
     return @{@"vendor": text(observation->vendor),
              @"renderer": text(observation->renderer),

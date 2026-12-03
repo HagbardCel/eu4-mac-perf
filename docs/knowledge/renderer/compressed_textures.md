@@ -1,28 +1,44 @@
-# BC3/DXT5 decode conformance
+# BC3/DXT5 decode in the reconstructed OpenGL context
 
-Negative finding from candidate execution in one tested environment: Apple M5
-Max, macOS 26A434, the legacy CGL profile (`GL_EXT_texture_compression_s3tc`
-advertised). It is not a claim about every Apple GPU, driver version or BC3
-texture; each context must establish its own decode.
+Scope: candidate execution on Apple M5 Max, macOS build `26A434`, the legacy
+CGL profile (`GL_EXT_texture_compression_s3tc` advertised). The conclusion is
+bounded to this context and to the exact blocks recorded below.
 
-- The driver accepts `glCompressedTexImage2D` with
-  `GL_COMPRESSED_RGBA_S3TC_DXT5_EXT` and returns no GL error.
-- The raw bytes round-trip: `glGetCompressedTexImage` returns exactly the
-  uploaded block.
-- The decoded image does not match the S3TC definition under the recorded
-  conditions (no filtering beyond `GL_NEAREST`, no sRGB conversion, blending,
-  masking or dithering, all state set explicitly). Input block (hex):
-  `00 f8 e0 07 00 00 00 00 ff 00 00 00 00 00 00 00` — colour endpoints red
-  (`0xF800`) and green (`0x07E0`), all colour indices at the red endpoint, alpha
-  `255` with index 0. Expected decode: opaque red in every texel. Observed:
-  `(0, 28, 255, 255)`. DXT1 with the equivalent colour block decodes
-  conformantly, and uncompressed RGBA8 upload/readback is exact, so the
-  discrepancy is confined to this DXT5 path in this environment.
+## Corrected experiment
 
-Consequence: native BC3 execution is admitted only after a decode-conformance
-probe. On this environment the probe fails, so a workload that declares BC3 is
-refused with an explicit unsupported result instead of being decompressed to
-RGBA8 or trusted to the driver. Silent substitution would replace the original
-compressed semantics with a different numerical path — the same class of risk as
-the unresolved four-pixel residual recorded for the historical compressed
-texture comparison in the [renderer index](README.md).
+BC3 stores the eight-byte alpha block **first**, followed by the eight-byte
+colour block. An earlier diagnostic in this repository had those halves
+reversed; interpreting its colour endpoints from alpha bytes produced a
+plausible-looking but invalid "driver defect" result. That conclusion is
+withdrawn.
+
+Corrected input, opaque red in every texel:
+
+```
+ff 00 00 00 00 00 00 00   # alpha0 = 255, alpha1 = 0, all indices 0
+00 f8 e0 07 00 00 00 00   # colour0 = red (0xF800), colour1 = green, all indices 0
+```
+
+`glGetTexImage(GL_RGBA, GL_UNSIGNED_BYTE)` after
+`glCompressedTexImage2D(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 4×4, 16 bytes)`
+returns `(255, 0, 0, 255)` in all sixteen texels, with `GL_NEAREST` filtering,
+no sRGB conversion, blending, masking or dithering, and no GL error.
+
+A second block exercises the alpha indices with only endpoint values:
+
+```
+ff 00 08 82 20 08 82 20   # alpha indices 0,1,0,1,... → 255,0,255,0,...
+00 f8 e0 07 00 00 00 00
+```
+
+The decoded alpha alternates `255, 0, 255, 0, ...` as the S3TC endpoint
+semantics require; colour remains opaque red. Both blocks render exactly
+through the native sampled-texture path (`tests/test_rendering.py`,
+`BC3 opaque` and `BC3 alpha indices`).
+
+## Consequence for the implementation
+
+No decode-conformance probe is retained. The backend uploads the original
+compressed payload through `glCompressedTexImage2D` and renders it; there is no
+software decompression. The scientific claim is limited to the blocks and
+context above, not to general BC3 equivalence on every Apple GPU or driver.

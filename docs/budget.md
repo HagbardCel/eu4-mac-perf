@@ -2,25 +2,26 @@
 
 The architectural target is 29,500 maintained physical lines. The consolidated
 baseline was 14,860 (11,760 implementation and enabling, 3,100 tests). Ordered
-OpenGL execution adds 1,996 maintained lines: 1,436 implementation and enabling
-and 560 tests, for 16,856 total.
+OpenGL execution adds 2,426 maintained lines: 1,667 implementation and enabling
+and 759 tests, for 17,286 total. This exceeds the proposed +2,000 ceiling by
+426 lines; the deviation is itemised below and requires operator approval.
 
 | Responsibility | Consolidated | Ordered execution | Net |
 | --- | ---: | ---: | ---: |
 | Engine reconstruction | 150 | 150 | 0 |
-| Common workload contract | 1,839 | 2,516 | +677 |
-| OpenGL backend | 807 | 1,450 | +643 |
+| Common workload contract | 1,839 | 2,553 | +714 |
+| OpenGL backend | 807 | 1,560 | +753 |
 | Metal backend | 1,258 | 1,258 | 0 |
-| Acquisition and replay, including native adapters | 2,931 | 3,039 | +108 |
-| Independent qualification | 2,126 | 2,134 | +8 |
+| Acquisition and replay, including native adapters | 2,931 | 3,081 | +150 |
+| Independent qualification | 2,126 | 2,141 | +15 |
 | Research | 810 | 810 | 0 |
 | Shader translation | 425 | 425 | 0 |
 | Native agent integration | 793 | 793 | 0 |
-| Shared enabling primitives | 459 | 459 | 0 |
+| Shared enabling primitives | 459 | 494 | +35 |
 | Build and executable configuration | 162 | 162 | 0 |
-| **Implementation and enabling** | **11,760** | **13,196** | **+1,436** |
-| Tests | 3,100 | 3,660 | +560 |
-| **Total** | **14,860** | **16,856** | **+1,996** |
+| **Implementation and enabling** | **11,760** | **13,427** | **+1,667** |
+| Tests | 3,100 | 3,859 | +759 |
+| **Total** | **14,860** | **17,286** | **+2,426** |
 
 Acquisition and replay includes `renderer/adapter*`, `tools/capture*` and
 `tools/replay.py`. Qualification includes `validation/`. Shared primitives
@@ -36,49 +37,61 @@ one line to both revisions. The net change is the same.
 ## Ordered execution allocation and actual
 
 The proposed allocation was +1,180 implementation/enabling and +320 tests
-(+1,500 preferred), with a proposed ceiling of +2,000 total. Actual growth stays
-under the total ceiling but shifts the distribution:
+(+1,500 preferred), with a proposed ceiling of +2,000 total. Actual growth
+exceeds that ceiling and shifts the distribution:
 
 | Component | Preferred | Maximum | Actual |
 | --- | ---: | ---: | ---: |
-| Canonical workload and ordered validation | +320 | +430 | +677 |
-| OpenGL backend | +440 | +570 | +643 |
-| Shared observation primitives | +220 | +300 | +78 |
-| Replay adapter and native host | +80 | +100 | +30 |
-| Qualification interface | +100 | +130 | +8 |
+| Canonical workload and ordered validation | +320 | +430 | +714 |
+| OpenGL backend | +440 | +570 | +753 |
+| Shared observation primitives | +220 | +300 | +124 |
+| Replay adapter and native host | +80 | +100 | +26 |
+| Qualification interface | +100 | +130 | +15 |
+| Shared enabling primitives | 0 | 0 | +35 |
 | Build and enabling | +20 | +30 | 0 |
-| Tests | +320 | +440 | +560 |
-| **Total** | **+1,500** | **+2,000** | **+1,996** |
+| Tests | +320 | +440 | +759 |
+| **Total** | **+1,500** | **+2,000** | **+2,426** |
 
 The workload contract and the OpenGL backend exceeded their individual
-allocations because the ordered representation, temporal validation and the
-persistent resource tables were larger than estimated. Observation, replay and
-qualification came in under their allocations because indexed observation, the
-ordered execution loop and readback reused the existing shared implementations.
+allocations because the ordered representation, temporal validation, the
+reflected uniform interface and the persistent resource tables were larger than
+estimated. Observation, replay and qualification stayed near their allocations
+because indexed observation, the ordered loop and readback reused the existing
+shared implementations.
 
-A consolidation pass removed the speculative operation kinds and their dead
-validation, and folded the single-draw submission and readback entry points into
-`gl_execute_operation`/`gl_read_target`; that reduced implementation growth from
-+1,516 to +1,436. Test growth is +560 because review-required controls were
-added: effective index bytes corrected before consumption, an indexed to
-non-indexed to indexed binding sequence, a restrictive-write-mask-then-clear
-control, repeated-execution determinism, process-local attachment-identity
-continuity, a missing active-uniform refusal, and the mixed-form rejection. Their removal would weaken distinct behavioural
-invariants, so the total remains inside the proposed +2,000 ceiling while the
-test sub-allocation is exceeded by 113 lines.
+The review-required corrections account for most of the growth beyond the
+earlier 1,996-line revision (see the resolution matrix in the PR):
 
-The preferred +1,500 total is not reachable without deleting tested capability
-(the indexed, ordered-continuity, texture-format and temporal-refusal groups, or
-the RGBA16F/mip/BC3 execution paths). The remaining growth is concentrated in
-`load_ordered`/`validate_ordered` (representation and temporal validity) and in
-backend resource preparation (persistent buffers,
-textures, targets and programs); no duplicate renderer, resource registry or
-second validation path exists.
+- complete linked uniform interfaces with native type and array extent, and the
+  partial-array/width regressions (+~180 implementation, +~90 tests);
+- execution-order admission and its direct-native control (+~25, +~35);
+- clear-only state restoration shared with draw restoration (+~15);
+- target-resource consolidation and complete pixel-transfer state (+~25);
+- texture-level observation over the native level domain, lossless RGBA16F
+  observation and compressed-extent reconciliation (+~90, +~60);
+- nonzero-base, missing-base, mismatched-format and observed-descriptor
+  regressions (+~70);
+- collection admission and malformed-collection rejection (+~40);
+- native buffer/texture identity witnesses, indexed-argument validation and
+  their assertions (+~40, +~30).
 
-Texture updates and framebuffer transfers were deliberately not implemented:
-no retained workload establishes their execution semantics, and their
-representation would have added code without a demonstrated requirement. They
-remain precise unsupported results.
+Consolidation performed in the same pass: the process-global capability probes
+and their duplicate upload experiment were removed; the single-draw submission
+and readback entry points were folded into the ordered ones; uniform validation
+and submission share one traversal; the stale duplicate ordered tests left by
+an earlier edit were removed; and the shared texture-extent calculation now
+serves validation, upload and observation.
+
+Test growth is 759 lines against the proposed 440, a 319-line excess. The
+additional controls are distinct behavioural invariants requested in review and
+are not duplicated fixture scaffolding; no control was removed to meet the
+target. If the target must be met, the remaining candidates are moving the
+synthetic ordered/texture documents into fixture JSON data and dropping the
+RGBA16F execution path; both would either reduce reviewability or delete tested
+capability, so they are proposed rather than taken without direction.
+
+The current total therefore requires an explicit allocation decision. A ceiling
+of +2,450 is the minimum that covers the implemented and tested scope.
 
 ## Reproduce the census
 

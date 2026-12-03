@@ -19,6 +19,17 @@ from tools.replay import executable
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
+SAMPLE_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"
+                 b"varying vec2 v_uv;\nvoid main() { v_uv = in_POSITION * 0.5 + 0.5;\n"
+                 b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+SAMPLE_FRAGMENT = (b"#version 120\nuniform sampler2D MapSampler;\n"
+                   b"varying vec2 v_uv;\n"
+                   b"void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n")
+FILL_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"
+               b"void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+FILL_FRAGMENT = (b"#version 120\nuniform vec4 u_Color;\n"
+                 b"void main() { gl_FragColor = u_Color; }\n")
+
 
 def build(architecture: str = "arm64") -> Path:
     return REPO_ROOT / f".build/{architecture}"
@@ -60,6 +71,19 @@ def copy(name: str, destination: Path) -> tuple[Path, dict]:
     target = destination / "input"
     shutil.copytree(source, target)
     return target, json.loads((target / "workload.json").read_text())
+
+
+def add_resource(directory: Path, document: dict, identity: str,
+                 body: bytes) -> str:
+    """Declare and write one fixture blob, returning its relative path."""
+    from tools.evidence import sha256_bytes
+
+    blob = f"blobs/{identity}.bin"
+    (directory / blob).write_bytes(body)
+    document["resources"].append({"id": identity, "blob": blob,
+                                  "bytes": len(body),
+                                  "sha256": sha256_bytes(body)})
+    return blob
 
 
 def write_workload(directory: Path, document: dict) -> None:

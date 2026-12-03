@@ -54,7 +54,7 @@ Established and refused:
 | Buffer updates | Implemented; identity is preserved and later indexed draws are validated against the effective bytes. |
 | Texture updates and framebuffer-to-texture transfers | Refused by the loader: no currently admitted canonical workload exercises their semantics, and they are not part of the typed contract. |
 | RGBA8/BGRA8 upload and RGBA16F sampled textures | Implemented in OpenGL. |
-| BC3/DXT5 | Upload is implemented but admitted only after a native decode-conformance probe; the Apple Silicon legacy profile fails that probe, so BC3 is refused there (see [compressed textures](knowledge/renderer/compressed_textures.md)). |
+| BC3/DXT5 | Executed natively after the corrected field-order diagnostic; the recorded blocks decode and render exactly in the tested context (see [compressed textures](knowledge/renderer/compressed_textures.md)). |
 | Mipmapped sampling without the consumed levels | Refused; mipmaps are never generated. |
 | Ordered workloads on Metal | Refused explicitly; Metal retains its qualified single-draw scope. |
 | Authentic ordered workload (`menu-frame`) | Not admitted yet. The retained identities are unchanged; normalisation and reference selection belong to the evidence-ownership work. No final-image or intermediate claim is made. |
@@ -302,11 +302,11 @@ ignored.
 
 | Capability | Representation | Current execution |
 | --- | --- | --- |
-| Indexed draws | 8/16/32-bit indices, byte offset, signed base vertex, effective range validated once | Both backends refuse until their submission path exists |
+| Indexed draws | 8/16/32-bit indices, byte offset, signed base vertex, effective range validated once | OpenGL executes them and observes the submission; Metal refuses. A nonzero base vertex remains refused because no trusted observation entry point is established. |
 | Instanced draws | `instance_count`, divisors, instance-rate attribute extents | Both backends refuse |
 | Integer attributes | `integer` flag and GL integer types | Both backends refuse |
-| Compressed BC3 / RGBA16F sampled textures | Levels, block/row extents and payload sizes validated | Both backends refuse |
-| Clear and existing attachment initialization | Explicit finite clear values, or initialization intent with no CPU bytes | Both backends refuse; `existing` has no resource identity yet and must later reuse the actual backend resource, never a CPU round trip |
+| Compressed BC3 / RGBA16F sampled textures | Levels, block/row extents and payload sizes validated | OpenGL executes both natively; Metal refuses. The observed level set and lossless RGBA16F payload are recorded. |
+| Clear and existing attachment initialization | Explicit finite clear values, or initialization intent with no CPU bytes | OpenGL executes `seed` and `clear` (recorded clears included); `existing` is refused in both backends because partial writes are not treated as initialization. |
 | Non-float and matrix uniforms | Scalar family, rows, columns, elements and one extent calculation; matrices are float-only with at least two rows | OpenGL refuses at admission; Metal consumes no individual uniform inputs |
 | Multiple vertex streams | Per-attribute buffer identities and strides | OpenGL and Metal both support; Metal uploads each captured buffer resource once and binds a layout per effective stride |
 | Multiple constant bindings | Stage-scoped binding array | Metal refuses beyond the reconstructed Sprite binding |
