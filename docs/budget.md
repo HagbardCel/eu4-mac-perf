@@ -224,33 +224,31 @@ Physical census includes `.java` and authored shaders. Exact baseline
 | Metric | LOC |
 | --- | --- |
 | Exact redevelopment baseline | 10 577 |
-| Final implementation | 13 987 |
-| Net change | **+3 410** |
-| Net enabling growth | +2 654 |
-| Net test growth | +756 |
+| Final implementation | 13 980 |
+| Net change | **+3 403** |
+| Net enabling growth | +2 643 |
+| Net test growth | +760 |
 
 | Responsibility | Net |
 | --- | --- |
 | Shared observation, serialisation and qualification consumer | +1 304 |
-| Original-process interception | +619 |
-| Capture preparation and verification | +510 |
-| Renderer reuse, qualification adaptation and build | +221 |
-| Tests | +756 |
-| **Total** | **+3 410** |
+| Original-process interception | +617 |
+| Capture preparation and verification | +520 |
+| Renderer reuse, qualification adaptation and build | +200 |
+| Tests | +760 |
+| **Total** | **+3 403** |
 
-The final bounded corrections completed the grouped retained-record checks,
-restored the authoritative qualification invariants, extracted
-`compare_gl_rows()`, corrected caller-image and serializer details, and
-consolidated the native acquisition controls. The result is 110 lines above the
-~3,300 recommended allocation; further reduction would require removing
-admitted checks or controls. Operator approval is still required.
+The final comparison/verifier corrections are implemented. The result is 103
+lines above the ~3,300 target and 7 below the previous +3,410 ceiling; further
+reduction would require removing admitted checks. Operator approval remains
+required.
 
 ### Test source by file
 
 | File | Baseline | Current |
 | --- | --- | --- |
 | `tests/direct_workload.mm` | 360 | 634 |
-| `tests/test_capture.py` | 0 | 366 |
-| `tests/test_qualification.py` | 259 | 399 |
+| `tests/test_capture.py` | 0 | 377 |
+| `tests/test_qualification.py` | 259 | 392 |
 | Other tests | 1 437 | 1 413 |
-| **Total** | **2 056** | **2 812** |
+| **Total** | **2 056** | **2 816** |
