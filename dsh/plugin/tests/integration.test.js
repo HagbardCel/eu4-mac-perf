@@ -37,6 +37,7 @@ function toolHarness(t, options = {}) {
   const services = {
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: WORKSPACE }) },
     sandbox: { confine: async argv => {
+      options.onConfine?.()
       if (options.confineGate) await options.confineGate
       confined.push(argv)
       return { argv }
@@ -106,18 +107,6 @@ test('the four tools route to one module at the correct root', async t => {
   assert.deepEqual(result, { verdict: 'pass', report: '/reports/q.json' })
 })
 
-test('round cancellation prevents a delayed tool from spawning', async t => {
-  let release
-  const gate = new Promise(resolve => { release = resolve })
-  const controller = new AbortController()
-  const harness = toolHarness(t, { sessionSignal: controller.signal, confineGate: gate })
-  const pending = harness.execute('eu4_replay', { backend: 'gl', input: 'i', out: 'o' })
-  controller.abort()
-  release()
-  await assert.rejects(pending)
-  assert.equal(harness.spawned.length, 0)
-})
-
 test('scientific results survive disagreement but not malformed execution', async t => {
   for (const [options, error] of [
     [{ stdout: '{"exact":false}', exitCode: 1 }, undefined],
@@ -134,6 +123,16 @@ test('scientific results survive disagreement but not malformed execution', asyn
   const cancelled = toolHarness(t, { signal: 'ABORTED' })
   await assert.rejects(cancelled.execute('eu4_compare', COMPARE))
   assert.equal(cancelled.spawned.length, 0)
+  let release, prepared = false
+  const gate = new Promise(resolve => { release = resolve })
+  const controller = new AbortController()
+  const delayed = toolHarness(t, { sessionSignal: controller.signal, confineGate: gate,
+    onConfine: () => { prepared = true } })
+  const pending = delayed.execute('eu4_compare', COMPARE)
+  while (!prepared) await tick()
+  controller.abort(); release()
+  await assert.rejects(pending)
+  assert.equal(delayed.spawned.length, 0)
 })
 
 function git(cwd, ...args) {
@@ -264,6 +263,8 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
   fs.writeFileSync(path.join(nested, 'file'), 'nested')
   git(nested, 'add', '.'); git(nested, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-qm', 'nested')
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /staged symlink or gitlink/)
+  assert.equal(git(repo.workspace, 'rev-parse', 'HEAD'), repo.head)
+  git(repo.workspace, 'reset', '-q')
   fs.rmSync(nested, { recursive: true, force: true })
   git(repo.workspace, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'unexpected')
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /branch-history change/)

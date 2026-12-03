@@ -119,12 +119,12 @@ function freshOutput(config) {
 }
 
 function environment(definition, config) {
+  const cleared = Object.fromEntries(Object.keys(process.env).map(key => [key, undefined]))
   if (definition.privileged) {
-    const cleared = Object.fromEntries(Object.keys(process.env).map(key => [key, undefined]))
     return { ...cleared, ...config.qualifierEnvironment, EU4_EVIDENCE_ROOT: config.evidenceRoot }
   }
-  return Object.fromEntries(Object.entries(process.env)
-    .map(([key, value]) => [key, ENVIRONMENT.has(key) ? value : undefined]))
+  return { ...cleared, ...Object.fromEntries(Object.entries(process.env)
+    .filter(([key]) => ENVIRONMENT.has(key))) }
 }
 
 export function mountTools(ctx, config) {

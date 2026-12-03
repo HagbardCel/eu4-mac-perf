@@ -18,7 +18,9 @@ Install the pinned DSH `0.2.2-rc.5`, then:
 
 The dedicated home defaults to `~/.local/share/eu4-dsh` and can be changed with
 `EU4_DSH_HOME`. Provisioning creates the `eu4` profile from the shipped `web`
-template, installs the tracked patch, and links `@eu4/dsh` from this checkout.
+template and links `@eu4/dsh` from this checkout. The launcher installs the
+tracked profile overlay before each launch, so provisioning does not need to
+copy it.
 It never touches the user's normal profile and installs no Python dependency,
 model credential or DSH upgrade.
 

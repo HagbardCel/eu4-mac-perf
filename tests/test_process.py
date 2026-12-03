@@ -62,7 +62,8 @@ class ProcessSupervision(unittest.TestCase):
                     supervisor.kill()
                     supervisor.wait()
             for pid in pids:
-                kill(pid)
+                if alive(pid):
+                    kill(pid)
 
         deadline = time.monotonic() + 15
         try:

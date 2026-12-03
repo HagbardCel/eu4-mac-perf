@@ -10,9 +10,6 @@ export DSH_HOME
 if [ ! -d "$DSH_HOME/profiles/$PROFILE" ]; then
   dsh --profile "$PROFILE" --from-default-profile web --dump-config >/dev/null
 fi
-install -m 0644 "$ROOT/dsh/profile/cordis.patch.yml" \
-  "$DSH_HOME/profiles/$PROFILE/cordis.patch.yml"
-
 LINK=$DSH_HOME/profiles/$PROFILE/node_modules/@eu4/dsh
 PACKAGE=$ROOT/dsh/plugin
 if [ -e "$LINK" ] && [ "$(CDPATH= cd -- "$LINK" && pwd -P)" = "$PACKAGE" ]; then

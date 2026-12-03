@@ -21,9 +21,10 @@ class LauncherPathTests(unittest.TestCase):
         for path in (candidate, trusted, temp):
             path.mkdir()
         assert LAUNCHER.protect(trusted, candidate, {temp}, overlap=True) == trusted
+        assert LAUNCHER.protect(root, candidate, {temp}, overlap=False) == root
         link = root / "link"
         link.symlink_to(candidate)
-        cases = [(candidate, True, {temp}),
+        cases = [(candidate, True, {temp}), (candidate / "inside", True, {temp}),
                  (root, True, {temp}), (trusted / "inside", True, {trusted}),
                  (link, True, {temp})]
         for path, overlap, roots in cases:

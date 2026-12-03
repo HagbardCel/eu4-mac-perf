@@ -110,12 +110,16 @@ def resolve(args) -> dict:
     common = Path(git(candidate, "rev-parse", "--git-common-dir").strip())
     common = (common if common.is_absolute() else candidate / common).resolve()
     home = Path(ENV.get("EU4_DSH_HOME", "~/.local/share/eu4-dsh")).expanduser().resolve()
+    dsh = shutil.which("dsh")
+    if dsh is None:
+        raise SystemExit("run: dsh is not installed")
+    dsh = Path(dsh).resolve()
     evidence = evidence_root()
     if not evidence.is_dir():
         raise SystemExit(f"run: the evidence root is missing: {evidence}")
     return {"candidate": candidate, "validator": validator, "git_dir": git_dir,
             "git_common": common, "home": home, "profile": home / "profiles" / PROFILE,
-            "evidence": evidence}
+            "evidence": evidence, "dsh": dsh}
 
 
 def validate(paths: dict) -> dict:
@@ -147,15 +151,12 @@ def validate(paths: dict) -> dict:
     for item in ENV.get("PATH", "/usr/bin:/bin").split(os.pathsep):
         if not item:
             continue
-        entry = protect(Path(item), candidate, roots, overlap=False)
-        if any(entry == root or root in entry.parents for root in roots):
-            raise SystemExit(f"run: PATH entry is in writable temporary storage: {entry}")
-        entries.append(str(entry))
+        entries.append(str(protect(Path(item), candidate, roots, overlap=False)))
     if not entries:
         raise SystemExit("run: PATH has no usable executable directory")
     build = (candidate / ".build").resolve()
-    if build != candidate and candidate not in build.parents:
-        raise SystemExit("run: candidate .build resolves outside the candidate")
+    if candidate not in build.parents:
+        raise SystemExit("run: candidate .build must resolve strictly inside the candidate")
     return {"qualification_tmp": qualification_tmp, "home": trusted_home,
             "path": os.pathsep.join(entries)}
 
@@ -193,10 +194,10 @@ def compose(paths: dict, environment: dict) -> None:
     link = profile / "node_modules/@eu4/dsh"
     if not link.exists() or link.resolve() != PLUGIN:
         raise SystemExit("run: the EU4 plugin is not linked from the trusted checkout")
-    if shutil.which("dsh") is None or run_once(["dsh", "--version"]).strip() != DSH:
+    if run_once([str(paths["dsh"]), "--version"]).strip() != DSH:
         raise SystemExit(f"run: install the pinned DSH {DSH}")
     rows = dict(re.findall(r"(?ms)^- id: ([^\n]+)\n(.*?)(?=^- id: |\Z)",
-                           run_once(["dsh", "--profile", PROFILE, "--dump-config"],
+                           run_once([str(paths["dsh"]), "--profile", PROFILE, "--dump-config"],
                                     env=environment)))
     for name in REQUIRED:
         row = rows.get(name, "")
@@ -267,7 +268,8 @@ def main(argv: list[str] | None = None) -> int:
           f"Python {python}, evidence {paths['evidence']}\n"
           f"Deadline {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline))}, "
           f"stop marker {stop}", flush=True)
-    os.execvpe("dsh", ["dsh", "--profile", PROFILE, "--port", str(args.port)], environment)
+    os.execvpe(str(paths["dsh"]), [str(paths["dsh"]), "--profile", PROFILE,
+                                  "--port", str(args.port)], environment)
     return 0
 
 
