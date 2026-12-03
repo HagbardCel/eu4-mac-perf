@@ -238,7 +238,7 @@ def _link_uniforms(vertex: list[tuple[str, str]],
     for index, name in enumerate(sorted(declared)):
         type_name, stages = declared[name]
         components = _TYPE_COMPONENTS[type_name]
-        if observed[name] != components:
+        if type(observed[name]) is not int or observed[name] != components:
             raise TranslationError(
                 f"uniform {name} is {type_name} in the shader but the captured "
                 f"uniform has {observed[name]} components")
@@ -480,24 +480,21 @@ def _observed_uniforms(records: list[dict]) -> dict[str, int]:
         name = record["name"]
         if not name or name in observed:
             raise TranslationError("an observed uniform name is empty or duplicated")
-        described = "components" if "components" in record else "rows"
-        if ("components" in record) == ("rows" in record or
-                                        "columns" in record):
-            raise TranslationError(
-                f"captured uniform {name} has a mixed dimensional description")
-        if described == "components":
-            components = record["components"]
-        elif type(record["rows"]) is int and type(record["columns"]) is int \
-                and record["columns"] == 1:
-            components = record["rows"]
+        if "components" in record:
+            components = (record["components"]
+                          if "rows" not in record and "columns" not in record
+                          else None)
         else:
-            components = None
-        if (record.get("type") != "float" or "elements" not in record or
-                type(record["elements"]) is not int or record["elements"] != 1 or
-                type(components) is not int or components not in (1, 2, 3, 4)):
+            columns = record.get("columns")
+            components = (record.get("rows")
+                          if type(columns) is int and columns == 1 else None)
+        elements = record.get("elements")
+        if (record.get("type") != "float" or type(elements) is not int or
+                elements != 1 or type(components) is not int or
+                not 1 <= components <= 4):
             raise TranslationError(
-                f"captured uniform {name} is outside the supported "
-                "floating-point scalar/vector subset")
+                f"captured uniform {name} has an incomplete or unsupported "
+                "floating-point scalar/vector description")
         observed[name] = components
     return observed
 

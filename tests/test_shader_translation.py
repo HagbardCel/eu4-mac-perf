@@ -125,27 +125,6 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertIn("--msl-decoration-binding",
                       report["commands"][-1]["arguments"])
 
-        # The captured interface is read through the canonical representation,
-        # without defaults or ambiguous dimensional descriptions.
-        observed = shader_translate._observed_uniforms
-        self.assertEqual(observed([{"name": "Color", "type": "float",
-                                    "components": 4, "elements": 1}]), {"Color": 4})
-        self.assertEqual(observed([{"name": "Scale", "type": "float",
-                                    "rows": 2, "columns": 1,
-                                    "elements": 1}]), {"Scale": 2})
-        for record in (
-                {"name": "Mode", "type": "int", "components": 1, "elements": 1},
-                {"name": "Colors", "type": "float", "components": 4,
-                 "elements": 4},
-                {"name": "Mixed", "type": "float", "components": 4, "rows": 4,
-                 "elements": 1},
-                {"name": "Matrix", "type": "float", "rows": 2, "columns": 2,
-                 "elements": 1},
-                {"name": "Flag", "type": "float", "components": True,
-                 "elements": 1}):
-            with self.assertRaises(shader_translate.TranslationError):
-                observed([record])
-
     def test_refuses_unsupported_programs(self):
         cases = {
             "preprocessor directive": (
@@ -166,6 +145,10 @@ class ShaderTranslationTests(unittest.TestCase):
             "captured uniform width": (
                 VERTEX.replace(b"void main", b"uniform vec3 Tint;\nvoid main"),
                 FRAGMENT, None, None, {"Tint": 4}, "4 components"),
+            "boolean captured width": (
+                VERTEX, FRAGMENT.replace(
+                    b"void main", b"uniform vec4 Color;\nvoid main"),
+                None, None, {"Color": True}, "components"),
             "unsupported matrix uniform": (
                 VERTEX.replace(b"void main", b"uniform mat4 Transform;\nvoid main"),
                 FRAGMENT, None, None, None, "uniform"),
@@ -238,6 +221,35 @@ class ShaderTranslationTests(unittest.TestCase):
                         else locations, samplers,
                         support.scratch(self) / "translation", uniforms=uniforms)
                 self.assertIn(message.lower(), str(refused.exception).lower())
+
+        # Canonical captured metadata is read without defaults; incomplete or
+        # ambiguous dimensional descriptions are deliberate refusals.
+        observed = shader_translate._observed_uniforms
+        self.assertEqual(observed([{"name": "Color", "type": "float",
+                                    "components": 4, "elements": 1}]), {"Color": 4})
+        self.assertEqual(observed([{"name": "Scale", "type": "float",
+                                    "rows": 2, "columns": 1,
+                                    "elements": 1}]), {"Scale": 2})
+        base = {"name": "Color", "type": "float", "components": 4,
+                "elements": 1}
+        for name, changes in (
+                ("missing elements", {"elements": None}),
+                ("boolean elements", {"elements": True}),
+                ("fractional width", {"components": 1.5}),
+                ("rows without columns", {"components": None, "rows": 2}),
+                ("columns without rows", {"components": None, "columns": 1}),
+                ("integer type", {"type": "int"}),
+                ("array", {"elements": 4}),
+                ("mixed dimensions", {"rows": 4}),
+                ("matrix", {"components": None, "rows": 2, "columns": 2}),
+                ("boolean width", {"components": True})):
+            record = dict(base)
+            record.update(changes)
+            if changes.get("components", 0) is None:
+                record.pop("components")
+            with self.subTest(case=name), \
+                    self.assertRaises(shader_translate.TranslationError):
+                observed([record])
 
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")

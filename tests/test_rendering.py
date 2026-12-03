@@ -18,6 +18,12 @@ from tools.evidence import root, sha256_bytes, sha256_file, workload_record
 from tools.replay import replay
 
 
+def image_rows(*rows: list[tuple[int, ...]], repeat: int = 1) -> bytes:
+    """Repeat each pixel horizontally and each generated row vertically."""
+    return b"".join(
+        b"".join(bytes(pixel) * repeat for pixel in row) * 2 for row in rows)
+
+
 class RenderingTests(unittest.TestCase):
     def test_public_fixture_rendering_contract(self):
         support.host(self, "gl")
@@ -257,21 +263,14 @@ class RenderingTests(unittest.TestCase):
     def test_translated_sampled_texture(self):
         support.host(self, "gl")
         support.host(self, "metal")
-        directory, document = support.copy("tiny-gl", support.scratch(self))
         texels = bytes([255, 0, 0, 255, 0, 255, 0, 192,
                         0, 0, 255, 128, 255, 255, 0, 64])
-        positions = struct.pack(
-            "<12f", -1.0, -1.0, 1.0, -1.0, -1.0, 1.0,
-            -1.0, 1.0, 1.0, -1.0, 1.0, 1.0)
-        document["resources"].append(
-            {"id": "sampled", "blob": "blobs/sampled.rgba", "bytes": 0,
-             "sha256": ""})
-        document["attributes"] = [self.attribute("in_POSITION", 0,
-                                                 "vertex-buffer", 2)]
-        document["draw"]["count"] = 6
+        directory, document, sampler = self.sampled_quad(
+            "in_POSITION", {"image": texels})
+        document["texture_bindings"] = [
+            {"unit": 3, "texture": "image", "sampler": dict(sampler)}]
+        document["samplers"] = [{"name": "MapSampler", "unit": 3}]
         self.set_resources(directory, document, {
-            "vertex-buffer": positions,
-            "sampled": texels,
             "shader-vertex": (
                 b"#version 120\n"
                 b"attribute vec2 in_POSITION;\n"
@@ -283,26 +282,13 @@ class RenderingTests(unittest.TestCase):
                 b"uniform sampler2D MapSampler;\n"
                 b"varying vec2 v_uv;\n"
                 b"void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n")})
-        document["textures"] = [{"id": "image", "target": 3553, "base_level": 0, "max_level": 1000,
-            "levels": [{"level": 0, "width": 2, "height": 2,
-                        "internal_format": 32856, "layout": "RGBA8",
-                        "compressed": False, "row_stride": 8, "data": "sampled"}]}]
-        sampler = {"min_filter": 9728, "mag_filter": 9728, "wrap_s": 33071, "wrap_t": 33071,
-                   "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0, "max_lod": 1000.0,
-                                  "lod_bias": 0.0, "compare_mode": 0, "compare_func": 515,
-                                  "anisotropy": 1.0}}
-        document["texture_bindings"] = [{"unit": 3, "texture": "image", "sampler": sampler}]
-        document["samplers"] = [{"name": "MapSampler", "unit": 3}]
         support.write_workload(directory, document)
         program = support.translate(self, directory)
         red, green, blue, yellow = (
             texels[index:index + 4] for index in range(0, len(texels), 4))
         # canonical_pixels is top-left: the top half samples the uploaded
         # second row, the bottom half the first row.
-        expected = blue * 2 + yellow * 2
-        expected += expected
-        expected += red * 2 + green * 2
-        expected += red * 2 + green * 2
+        expected = image_rows([blue, yellow], [red, green], repeat=2)
         self.assert_gl_metal_pixels(directory, program, expected)
 
         # The reflected texture interface is part of executable admission.
@@ -319,7 +305,7 @@ class RenderingTests(unittest.TestCase):
             "unsupported", "texture interface")
 
         # A translated sampled texture cannot use unobserved sampler state.
-        sampler.pop("gl_sampler")
+        document["texture_bindings"][0]["sampler"].pop("gl_sampler")
         support.write_workload(directory, document)
         support.assert_refusal(self, "metal", directory, program,
                                "unsupported", "captured gl sampler")
@@ -340,9 +326,9 @@ class RenderingTests(unittest.TestCase):
                 {"name": "UVScale", "components": 2, "stages": 1, "offset": 32},
                 {"name": "Weights", "components": 4, "stages": 2, "offset": 48}]})
 
-        top = bytes((0, 32, 191, 96)) * 2 + bytes((64, 64, 0, 0)) * 2
-        bottom = bytes((64, 96, 0, 32)) * 2 + bytes((0, 127, 0, 64)) * 2
-        self.assert_gl_metal_pixels(directory, program, top * 2 + bottom * 2)
+        expected = image_rows([(0, 32, 191, 96), (64, 64, 0, 0)],
+                              [(64, 96, 0, 32), (0, 127, 0, 64)], repeat=2)
+        self.assert_gl_metal_pixels(directory, program, expected)
 
         # The same executable rejects malformed metadata and a reflective
         # interface that no longer agrees with the admitted layout.
@@ -356,7 +342,7 @@ class RenderingTests(unittest.TestCase):
             "zero uniform stage mask": (member(1, stages=0), "invalid_input",
                                         "stage mask"),
             "inconsistent reflected stage scope": (
-                member(1, stages=2), "unsupported", "admitted interface"),
+                member(1, stages=2), "unsupported", "stage interface"),
             "uniform buffer index": (
                 lambda _, d: d["uniforms"].update(binding=29),
                 "invalid_input", "invalid uniform binding"),
@@ -374,11 +360,11 @@ class RenderingTests(unittest.TestCase):
             "different reflected uniform type": (
                 self.stage_mutation("vertex", lambda b: b.replace(
                     b"float3 Tint;", b"float4 Tint;")),
-                "unsupported", "admitted uniform layout"),
+                "unsupported", "admitted layout"),
             "unexpected reflected padding member": (
                 self.stage_mutation("vertex", lambda b: b.replace(
                     b"char _m0_pad[16];", b"char _m0_pad[8];\n    float _mExtra_pad;")),
-                "unsupported", "unexpected reflected member"),
+                "unsupported", "padding representation"),
             "unconsumed reflected sampler": (
                 self.stage_mutation("fragment", lambda b: b.replace(
                     b"    float4 b = Second.sample(SecondSmplr, in.v_uv);\n",
@@ -397,8 +383,8 @@ class RenderingTests(unittest.TestCase):
         self.set_resources(directory, document,
                            {"uniform-alpha": struct.pack("<f", 0.25)})
         support.write_workload(directory, document)
-        varying = ((bytes((0, 32, 191, 48)) * 2 + bytes((64, 64, 0, 0)) * 2) * 2 +
-                   (bytes((64, 96, 0, 16)) * 2 + bytes((0, 127, 0, 32)) * 2) * 2)
+        varying = image_rows([(0, 32, 191, 48), (64, 64, 0, 0)],
+                             [(64, 96, 0, 16), (0, 127, 0, 32)], repeat=2)
         self.assert_gl_metal_pixels(directory, program, varying)
 
         # Distinct per-unit sampling state and a vertex-stage uniform that
@@ -410,10 +396,11 @@ class RenderingTests(unittest.TestCase):
         document["texture_bindings"][1]["sampler"] = dict(
             document["texture_bindings"][0]["sampler"], wrap_s=10497)
         support.write_workload(directory, document)
-        top = (bytes((0, 64, 191, 0)) + bytes((0, 32, 191, 96)) +
-               bytes((64, 64, 0, 0)) + bytes((64, 32, 0, 96)))
-        wrapped = top * 2 + (bytes((64, 127, 0, 64)) + bytes((64, 96, 0, 32)) +
-                             bytes((0, 127, 0, 64)) + bytes((0, 96, 0, 32))) * 2
+        wrapped = image_rows(
+            [(0, 64, 191, 0), (0, 32, 191, 96),
+             (64, 64, 0, 0), (64, 32, 0, 96)],
+            [(64, 127, 0, 64), (64, 96, 0, 32),
+             (0, 127, 0, 64), (0, 96, 0, 32)])
         self.assert_gl_metal_pixels(directory, program, wrapped)
 
         # Two units may reference one canonical texture identity. The executable
@@ -426,50 +413,63 @@ class RenderingTests(unittest.TestCase):
         document["textures"] = [texture for texture in document["textures"]
                                 if texture["id"] == "image"]
         support.write_workload(directory, document)
-        shared = ((bytes((0, 0, 191, 96)) * 2 + bytes((64, 127, 0, 0)) * 2) * 2 +
-                  (bytes((64, 0, 0, 32)) * 2 + bytes((0, 127, 0, 64)) * 2) * 2)
+        shared = image_rows([(0, 0, 191, 96), (64, 127, 0, 0)],
+                            [(64, 0, 0, 32), (0, 127, 0, 64)], repeat=2)
         self.assert_gl_metal_pixels(directory, program, shared)
 
-    def binding_workload(self):
-        """The combined ordinary-uniform and multiple-sampler fixture."""
+    def sampled_quad(self, attribute, images):
+        """The shared full-screen quad and 2 x 2 sampled-image fixture.
+
+        `images` maps a canonical texture identity to its 16 RGBA8 bytes. The
+        caller supplies shaders, bindings, sampler state and ordinary uniforms.
+        """
         directory, document = support.copy("tiny-gl", support.scratch(self))
-        texels = {
-            "image": bytes([255, 0, 0, 64, 0, 254, 0, 128,
-                            0, 0, 255, 192, 255, 254, 0, 0]),
-            "second": bytes([0, 192, 0, 64, 0, 254, 0, 128,
-                             0, 64, 0, 192, 0, 128, 0, 0]),
-        }
         positions = struct.pack(
             "<12f", -1.0, -1.0, 1.0, -1.0, -1.0, 1.0,
             -1.0, 1.0, 1.0, -1.0, 1.0, 1.0)
-        uniforms = {
-            "uniform-alpha": struct.pack("<f", 0.5),
-            "uniform-tint": struct.pack("<3f", 0.25, 1.0, 0.375),
-            "uniform-uvscale": struct.pack("<2f", 0.5, 0.5),
-            "uniform-weights": struct.pack("<4f", 0.25, 0.5, 0.75, 1.0)}
-        for identity in ("image", "second", "uniform-alpha", "uniform-tint",
-                         "uniform-uvscale", "uniform-weights"):
+        for identity in images:
             document["resources"].append(
                 {"id": identity, "blob": f"blobs/{identity}.bin", "bytes": 0,
                  "sha256": ""})
-        document["attributes"] = [self.attribute("Position", 0, "vertex-buffer", 2)]
+        document["attributes"] = [self.attribute(attribute, 0, "vertex-buffer", 2)]
         document["draw"]["count"] = 6
-        sampler = {"min_filter": 9728, "mag_filter": 9728, "wrap_s": 33071,
-                   "wrap_t": 33071,
-                   "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0,
-                                  "max_lod": 1000.0, "lod_bias": 0.0,
-                                  "compare_mode": 0, "compare_func": 515,
-                                  "anisotropy": 1.0}}
         document["textures"] = [
             {"id": identity, "target": 3553, "base_level": 0, "max_level": 1000,
              "levels": [{"level": 0, "width": 2, "height": 2,
                          "internal_format": 32856, "layout": "RGBA8",
                          "compressed": False, "row_stride": 8,
                          "data": identity}]}
-            for identity in ("image", "second")]
+            for identity in images]
+        sampler = {"min_filter": 9728, "mag_filter": 9728, "wrap_s": 33071,
+                   "wrap_t": 33071,
+                   "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0,
+                                  "max_lod": 1000.0, "lod_bias": 0.0,
+                                  "compare_mode": 0, "compare_func": 515,
+                                  "anisotropy": 1.0}}
+        self.set_resources(directory, document,
+                           {"vertex-buffer": positions, **images})
+        return directory, document, sampler
+
+    def binding_workload(self):
+        """The combined ordinary-uniform and multiple-sampler fixture."""
+        directory, document, sampler = self.sampled_quad(
+            "Position",
+            {"image": bytes([255, 0, 0, 64, 0, 254, 0, 128,
+                             0, 0, 255, 192, 255, 254, 0, 0]),
+             "second": bytes([0, 192, 0, 64, 0, 254, 0, 128,
+                              0, 64, 0, 192, 0, 128, 0, 0])})
+        uniforms = {
+            "uniform-alpha": struct.pack("<f", 0.5),
+            "uniform-tint": struct.pack("<3f", 0.25, 1.0, 0.375),
+            "uniform-uvscale": struct.pack("<2f", 0.5, 0.5),
+            "uniform-weights": struct.pack("<4f", 0.25, 0.5, 0.75, 1.0)}
+        for identity in uniforms:
+            document["resources"].append(
+                {"id": identity, "blob": f"blobs/{identity}.bin", "bytes": 0,
+                 "sha256": ""})
         document["texture_bindings"] = [
-            {"unit": 3, "texture": "image", "sampler": sampler},
-            {"unit": 7, "texture": "second", "sampler": sampler}]
+            {"unit": 3, "texture": "image", "sampler": dict(sampler)},
+            {"unit": 7, "texture": "second", "sampler": dict(sampler)}]
         document["samplers"] = [{"name": "First", "unit": 3},
                                 {"name": "Second", "unit": 7}]
         document["uniforms"] = [
@@ -482,8 +482,6 @@ class RenderingTests(unittest.TestCase):
             {"name": "Weights", "type": "float", "components": 4, "elements": 1,
              "buffer": "uniform-weights"}]
         self.set_resources(directory, document, {
-            "vertex-buffer": positions,
-            **texels,
             **uniforms,
             "shader-vertex": (
                 b"#version 120\n"
