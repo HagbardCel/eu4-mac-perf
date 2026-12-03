@@ -135,7 +135,6 @@ class QualificationTests(unittest.TestCase):
                                          **kwargs)
                 self.assertIn(reason, " ".join(report["cases"][0]["problems"]))
 
-
     def test_provenance_controls(self):
         empty = support.scratch(self, prefix="empty-evidence-")
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(empty)}):
