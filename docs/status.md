@@ -519,8 +519,8 @@ Refused with a precise unsupported result, never approximated:
 - Native capture requires the recorded legacy CGL profile and is limited to one non-indexed triangle/strip/fan draw, filled polygons, one single-sample RGBA8 colour attachment at level 0 without depth or stencil, 2D RGBA8 sampled textures at level 0, float-vector uniforms, buffer-backed float attributes and identity pixel transfer. Unsupported attachment, texture, attribute, uniform, sampler-object, blend-constant, clip-plane, polygon-rasterization and pixel-transfer state is refused.
 - Observation consumes pending GL errors through `glGetError()`; a pre-existing, draw-induced or observation-induced error invalidates the record. Universal transparency is not claimed.
 - Authentic selected-draw acquisition through the maintained native recorder has been demonstrated for the pinned original executable and the documented bounded capture domain. Exact development replay is established. Independent qualification remains pending protected evidence admission and validator approval. A raw capture directory is an acquisition package that retains both candidate input and the protected post-draw reference, so it is unsuitable for direct candidate qualification. Complete-frame acquisition, general live engine integration and autonomous live acquisition remain unimplemented.
-- The general shader translator, authentic live capture, live engine adapters,
-  multi-frame replay and profiling are not implemented.
+- The general shader translator, live engine adapters, multi-frame replay and
+  profiling are not implemented.
 - Bounded native DSH integration is implemented and its plugin activates. A
   native two-round defect-repair and qualification session completed on
   2026-12-03; the controlled demonstration is recorded above, including

@@ -305,13 +305,23 @@ class CaptureTests(unittest.TestCase):
         expected.update({record["blob"]: record["sha256"]
                          for record in workload["resources"]})
         record = json.loads((out / "import/offscreen-native-capture.json").read_text())
-        self.assertEqual(
-            (self._tree(staged / "input"), self._tree(staged / "reference"),
-             self._tree(directory),
-             (record["verified"], record["evidence_tier"], record["source_revision"],
-              record["reference_members"][0]["sha256"])),
-            (expected, {"post.bgra": sha256_bytes(post)}, before,
-             (False, "synthetic", "b" * 40, sha256_bytes(post))))
+        self.assertEqual(self._tree(staged / "input"), expected)
+        self.assertEqual(self._tree(staged / "reference"),
+                         {"post.bgra": sha256_bytes(post)})
+        self.assertEqual(self._tree(directory), before)
+        self.assertEqual((record["verified"], record["evidence_tier"],
+                          record["source_revision"]),
+                         (False, "synthetic", "b" * 40))
+        self.assertEqual(record["source_manifest_sha256"], sha256_bytes(manifest))
+        self.assertEqual(record["source_members"],
+                         [{"id": item["id"], "path": item["blob"],
+                           "bytes": item["bytes"], "sha256": item["sha256"]}
+                          for item in workload["resources"]])
+        retained = json.loads((directory / "observation.json").read_text())
+        self.assertEqual(record["request_sha256"], retained["request_sha256"])
+        self.assertEqual(record["observation_sha256"],
+                         sha256_bytes((directory / "observation.json").read_bytes()))
+        self.assertEqual(record["reference_members"][0]["sha256"], sha256_bytes(post))
         for target, error, fragment in [
             (out, EvidenceError, None),
             (directory / "nested", capture.CaptureError, "overlaps"),
@@ -321,6 +331,15 @@ class CaptureTests(unittest.TestCase):
             with self.assertRaisesRegex(error, fragment) if fragment else \
                     self.assertRaises(error):
                 capture.stage_evidence(directory, target, **arguments)
+        empty_root = support.scratch(self)
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(empty_root)}), \
+                mock.patch.object(capture, "_verify",
+                                  side_effect=AssertionError(
+                                      "verification must follow admission")), \
+                self.assertRaisesRegex(capture.CaptureError, "evidence root"):
+            capture.stage_evidence(directory, empty_root, **arguments)
+        self.assertFalse((empty_root / "workloads").exists())
+        self.assertFalse((empty_root / "import").exists())
         admitted = {"ok": True, "problems": [], "evidence_tier": "original-eu4"}
         with mock.patch.object(capture, "_verify",
                                return_value=(admitted, {"selection": {}}, b"")), \
@@ -344,15 +363,24 @@ class CaptureTests(unittest.TestCase):
         refusal(lambda document, root: document["resources"].append(
             dict(document["resources"][0])), "same destination")
 
-        def alias(document, root):
-            os.link(root / "observed-0-post.bgra", root / "blobs/alias.bin")
-            self.assertTrue(os.path.samefile(root / "blobs/alias.bin",
-                                             root / "observed-0-post.bgra"))
-            document["resources"].append(
-                {"id": "alias", "blob": "blobs/alias.bin", "bytes": len(post),
-                 "sha256": sha256_bytes(post)})
+        def renamed(document, root):
+            item = document["resources"][1]
+            (root / "blobs/renamed.bin").write_bytes(
+                (root / item["blob"]).read_bytes())
+            item["blob"] = "blobs/renamed.bin"
 
-        refusal(alias, "aliases a control artifact")
+        refusal(renamed, "native acquisition path")
+
+        def seed_alias(document, root):
+            seed = next(item for item in document["resources"]
+                        if item["id"] == document["target"]["initial_color"]["blob"])
+            (root / seed["blob"]).unlink()
+            os.link(root / "observed-0-post.bgra", root / seed["blob"])
+            self.assertTrue(os.path.samefile(root / seed["blob"],
+                                             root / "observed-0-post.bgra"))
+            seed.update(bytes=len(post), sha256=sha256_bytes(post))
+
+        refusal(seed_alias, "aliases a control artifact")
 
     def test_malformed_native_request_disables_capture(self):
         baseline = self.render()

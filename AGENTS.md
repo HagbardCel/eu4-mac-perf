@@ -399,6 +399,8 @@ Any authorized live EU4 launch must use the established BetterDisplay background
 
 Use the existing host-wide launch lease and owned-process cleanup. Preserve and restore game settings. Retain the display-placement, process-ownership and cleanup observations with the acquisition.
 
+The historical background plan must explicitly enable the focus guard. Injected-library presence and BetterDisplay availability are not evidence of successful isolation; retain actual window-placement and foreground-activation observations.
+
 If BetterDisplay isolation cannot be established or maintained, refuse or terminate the live acquisition. Never fall back to foreground execution, activate EU4, send global input events or move unrelated windows.
 
 Live capture remains operator-authorized and is not exposed through the autonomous development tools. The pinned external procedure is `automation/gfx_display.py` at historical revision `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`; it is an operator-side dependency, not part of the maintained build.

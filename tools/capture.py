@@ -16,7 +16,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from tools.evidence import (EvidenceError, admit_output, admitted_output_file, legacy_gl_context, sha256_bytes,
-                            sha256_file, verified_file, workload_record)
+                            root as evidence_root, sha256_file, verified_file, workload_record)
 from tools.replay import replay
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -362,6 +362,8 @@ def stage_evidence(directory: Path | str, out: Path | str, *, name: str,
             destination in source.parents:
         raise CaptureError("the staging destination overlaps the acquisition")
     destination = admit_output(destination)
+    if destination == evidence_root():
+        raise CaptureError("staging destination must not be the evidence root")
     summary, request, observation = _verify(source)
     if not summary["ok"]:
         raise CaptureError("the acquisition is not admissible: " +
@@ -400,15 +402,16 @@ def _stage(source: Path, destination: Path, *, name: str,
     for artifact in CONTROL_ARTIFACTS:
         try:
             status = (source / artifact).stat()
-        except OSError:
-            continue
+        except OSError as error:
+            raise CaptureError(
+                f"control artifact {artifact} is unavailable: {error}") from error
         controls.add((status.st_dev, status.st_ino))
     input_dir = destination / "workloads" / name / "input"
     reference_dir = destination / "workloads" / name / "reference"
     input_dir.mkdir(parents=True)
     reference_dir.mkdir(parents=True)
     _write_file(input_dir / "workload.json", manifest)
-    staged = [(input_dir / "workload.json", manifest_record["sha256"])]
+    staged = {input_dir / "workload.json": manifest_record["sha256"]}
     members = []
     for record in workload["resources"]:
         identity, relative = record["id"], record["blob"]
@@ -418,7 +421,8 @@ def _stage(source: Path, destination: Path, *, name: str,
                 relative != expected:
             raise CaptureError(
                 f"resource {identity!r} is not at its native acquisition path")
-        if any(path == input_dir / relative for path, _ in staged):
+        path = input_dir / relative
+        if path in staged:
             raise CaptureError(f"resources declare the same destination {relative}")
         try:
             status = (source / relative).stat()
@@ -427,13 +431,13 @@ def _stage(source: Path, destination: Path, *, name: str,
         if (status.st_dev, status.st_ino) in controls:
             raise CaptureError(f"resource {relative} aliases a control artifact")
         data = verified_file(source, relative, record["bytes"], record["sha256"])
-        _write_file(input_dir / relative, data)
-        staged.append((input_dir / relative, record["sha256"]))
+        _write_file(path, data)
+        staged[path] = record["sha256"]
         members.append({"id": identity, "path": relative,
                         "bytes": record["bytes"], "sha256": record["sha256"]})
     _write_file(reference_dir / "post.bgra", post)
-    staged.append((reference_dir / "post.bgra", post_record["sha256"]))
-    for path, identity in staged:
+    staged[reference_dir / "post.bgra"] = post_record["sha256"]
+    for path, identity in staged.items():
         if sha256_file(path) != identity:
             raise CaptureError(f"staged bytes do not match their identity: {path}")
     process = document.get("process") or {}
@@ -514,7 +518,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             result = verify(arguments.out, current=arguments.current)
             accepted = result["ok"]
-    except (CaptureError, EvidenceError) as refused:
+    except (CaptureError, EvidenceError, OSError) as refused:
         print(f"capture refused: {refused}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2, sort_keys=True))

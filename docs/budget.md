@@ -110,24 +110,28 @@ maintained construction was moved outside the source census.
 
 ## Authentic acquisition admission and staging
 
-The acquisition-admission and evidence-staging work adds 318 physical lines
+The acquisition-admission and evidence-staging work adds 350 physical lines
 against the consolidated baseline (`3fd10fd0`), within its 500-line ceiling.
-Net enabling growth is 196 lines, below the 200-line prior-approval threshold;
-test growth is 122 lines after consolidating the staging and provenance
+Net enabling growth is 200 lines, at the 200-line prior-approval threshold;
+test growth is 150 lines after consolidating the staging and provenance
 controls into the existing native acquisition test.
 
 | Responsibility | Consolidated | Now | Net |
 | --- | ---: | ---: | ---: |
-| Acquisition and replay | 2,931 | 3,105 | +174 |
+| Acquisition and replay | 2,931 | 3,109 | +178 |
 | Independent qualification | 2,126 | 2,148 | +22 |
-| Tests | 3,100 | 3,222 | +122 |
-| **Total** | **14,860** | **15,178** | **+318** |
+| Tests | 3,100 | 3,250 | +150 |
+| **Total** | **14,860** | **15,210** | **+350** |
 
 Enabling growth covers original-EU4 provenance predicates, the staging
 operation and CLI, and the pinned import-record identity in qualification. The
-29,500-line architectural target leaves 14,322 lines. The authentic case is not
-yet added; its admission will add data only and remains within the enabling
-threshold.
+29,500-line architectural target leaves 14,290 lines.
+
+The authentic qualification case is not yet added. It is executable case data
+inside `validation/qualify.py` and will add approximately 15–20 physical lines,
+taking enabling growth above the 200-line threshold. Adding it therefore
+requires explicit approval; the case will not be moved into an uncounted
+representation.
 
 ## Reproduce the census
 
