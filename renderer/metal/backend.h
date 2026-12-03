@@ -6,18 +6,21 @@
  * eu4_workload_validate and only refuses the narrower Metal subset.
  *
  * Resource preparation and resource ownership are Metal's. The adapter owns
- * the device, the command queue and command submission; gl-style context and
- * presentation concerns have no Metal counterpart.
+ * the device, the command queue, command submission and readback.
  *
- * Probe: this backend implements the pipeline features required by the
- * qualified seeded Sprite draw. Anything else is EU4_UNSUPPORTED with a
- * reason, never an approximation.
+ * The executable program is described by `Eu4MetalProgram`. A NULL program
+ * selects the manually reconstructed program admitted by the verified
+ * original GLSL identities; a supplied program carries a translated
+ * implementation of the same original program. The description is derived
+ * executable data, not captured rendering state, and is not serialized as part
+ * of the workload.
  */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -25,21 +28,60 @@ extern "C" {
 
 #include "workload.h"
 
+/* Metal's vertex-attribute and buffer index domain is 0..30; its direct
+ * sampler argument table is 0..15. */
+#define EU4_METAL_MAX_BUFFER_INDEX 30u
+#define EU4_METAL_MAX_SAMPLER_INDEX 15u
+#define EU4_METAL_NO_BINDING UINT32_MAX
+
+/* One required vertex input at its captured location. `components == 0` means
+ * the location is absent. The manually reconstructed Sprite program uses
+ * location-only linkage (empty name); a supplied program must name every
+ * required attribute so its linkage is verifiable against the workload. */
+typedef struct {
+    char name[EU4_NAME_CAP];
+    uint8_t components;
+} Eu4MetalAttribute;
+
+typedef struct {
+    /* Metal Shading Language bytes for each stage. */
+    Eu4Bytes vertex;
+    Eu4Bytes fragment;
+    char vertex_entry[EU4_NAME_CAP];
+    char fragment_entry[EU4_NAME_CAP];
+    /* SHA-256 of the original GLSL sources this implementation belongs to. */
+    char vertex_identity[EU4_HASH_CAP];
+    char fragment_identity[EU4_HASH_CAP];
+    Eu4MetalAttribute attributes[EU4_METAL_MAX_BUFFER_INDEX + 1];
+    /* The reconstructed Sprite program's captured constant block. A supplied
+     * translated program consumes no constant block; `constants_binding` is
+     * EU4_METAL_NO_BINDING for it. */
+    uint32_t constants_binding;
+    uint32_t constants_consumed;
+    /* At most one sampled texture at a captured unit in the Metal sampler
+     * domain; the captured unit is the Metal texture and sampler index. */
+    bool has_sampler;
+    char sampler_name[EU4_NAME_CAP];
+    uint32_t sampler_unit;
+} Eu4MetalProgram;
+
 typedef struct Eu4MetalResources Eu4MetalResources;
 
-/* Prepare resources from an already validated workload. Backend admission runs
- * before any Metal object is allocated and refuses valid operations this
- * implementation cannot execute faithfully.
+/* Prepare resources from an already validated workload. A NULL `program`
+ * selects the manually reconstructed implementation.
  *
- * The returned resources belong to `workload` and are the execution handle;
- * the caller must keep that workload and its descriptors immutable until
- * metal_release(). */
+ * Structural program admission runs before any Metal object is allocated.
+ * Compilation, resource creation and executable-interface admission necessarily
+ * follow, and can still refuse the operation before any draw is encoded. The
+ * caller must keep `workload` and the program's borrowed bytes immutable and
+ * alive until metal_release(). */
 Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
+                        const Eu4MetalProgram *program,
                         Eu4MetalResources **out, char *reason,
                         size_t reason_size);
 
-/* Encode the draw into `command`. The caller commits and waits. The prepared
- * resources are the execution handle and identify their workload. */
+/* Encode the draw into `command`. The prepared resources are the execution
+ * handle and identify their workload. The caller commits and waits. */
 Eu4Status metal_draw(Eu4MetalResources *resources, id<MTLCommandBuffer> command,
                      char *reason, size_t reason_size);
 

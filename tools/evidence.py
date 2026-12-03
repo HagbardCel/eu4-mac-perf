@@ -30,7 +30,50 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def sha256_file(path: Path) -> str:
-    return sha256_bytes(Path(path).read_bytes())
+    with Path(path).open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def workload_resource(document: dict, directory: Path, identity: str) -> bytes:
+    """Read one declared workload resource, verifying confinement and identity.
+
+    The one Python implementation of this policy, shared by development tools.
+    The native loader keeps its own implementation because directly constructed
+    native workloads cannot depend on Python.
+    """
+    matches = [record for record in document["resources"]
+               if record["id"] == identity]
+    if len(matches) != 1:
+        raise EvidenceError(
+            f"expected exactly one resource {identity}, found {len(matches)}")
+    record = matches[0]
+    relative = Path(record["blob"])
+    if relative.is_absolute() or ".." in relative.parts:
+        raise EvidenceError(f"resource {identity} has an unconfined path")
+    path = directory / relative
+    resolved = path.resolve()
+    root = directory.resolve()
+    if path.is_symlink() or not resolved.is_file():
+        raise EvidenceError(
+            f"resource {identity} is not a regular non-symlink file")
+    if resolved == root or root not in resolved.parents:
+        raise EvidenceError(
+            f"resource {identity} resolves outside the workload directory")
+    data = resolved.read_bytes()
+    if len(data) != record["bytes"] or sha256_bytes(data) != record["sha256"]:
+        raise EvidenceError(
+            f"resource {identity} does not match its declared identity")
+    return data
+
+def admitted_output_file(path: Path, directory: Path) -> Path:
+    """Admit a regular output file confined to its generated directory."""
+    if path.is_symlink() or not path.is_file():
+        raise EvidenceError(f"not a regular output file: {path}")
+    resolved = path.resolve(strict=True)
+    root = directory.resolve(strict=True)
+    if root not in resolved.parents:
+        raise EvidenceError(f"output file escapes its directory: {path}")
+    return resolved
 
 
 def admit_output(path: Path | str) -> Path:

@@ -1,17 +1,20 @@
 """Rendering behaviour around the retained qualification reference comparisons:
-fixture execution, sampled-texture sensitivity, backend refusals, and the exact
-comparison contract.
+fixture execution, translated programs, sampled-texture sensitivity, backend
+refusals, and the exact comparison contract.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
+import struct
 import subprocess
 import unittest
+from pathlib import Path
 
 from tests import support
-from tools.compare import compare_pixels
-from tools.evidence import root, sha256_file
+from tools.compare import canonical_pixels, compare_pixels
+from tools.evidence import root, sha256_bytes, sha256_file
 from tools.replay import replay
 
 
@@ -53,6 +56,16 @@ class RenderingTests(unittest.TestCase):
             capture_output=True, text=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual((direct_dir / "result.bgra").read_bytes(), expected)
+
+        # An active shader input must be captured; an enabled but inactive
+        # array is valid state (the changed-shader control exercises that).
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        document["attributes"][1]["enabled"] = False
+        support.write_workload(directory, document)
+        report = replay("gl", directory, support.scratch(self))
+        self.assertEqual((report["execution"], report["exit_code"]),
+                         ("unsupported", 3), report)
+        self.assertIn("active but was not captured", report["reason"].lower())
 
         # Distinct declared identities stay distinct even with identical bytes.
         directory, document = support.copy("tiny-gl", support.scratch(self))
@@ -121,10 +134,6 @@ class RenderingTests(unittest.TestCase):
                                        d["target"].__setitem__("internal_format", 35907)),
                             "srgb"),
             "culling without the assumption": (lambda d: d["state"]["cull"].pop("effect_unobserved"), "cull"),
-            "texcoord interface mismatch": (lambda d: d["attributes"][1].__setitem__(
-                "offset", 8), "sprite shader"),
-            "position stride mismatch": (lambda d: d["attributes"][0].__setitem__(
-                "stride", 16), "stride-20"),
             "unsupported blend factor": (
                 lambda d: d["state"]["blend"].__setitem__("src_rgb", 0x8001),
                 "blend state"),
@@ -164,3 +173,353 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(statistics["mismatched_channels"], 1)
         self.assertEqual(statistics["alpha_mismatches"], 1)
         self.assertEqual(statistics["max_channel_error"], 1)
+
+    def test_program_identity_and_shader_semantics(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        baseline, _ = support.copy("tiny-gl", support.scratch(self))
+
+        # The changed source exercises a local identifier that collides with
+        # the injected output name and a block comment between tokens.
+        changed, document = support.copy("tiny-gl", support.scratch(self))
+        self.set_resources(changed, document, {
+            "shader-pixel": (
+                b"#version 120\n"
+                b"float/**/eu4_fragColor = 1.0;\n"
+                b"void main() { gl_FragColor = "
+                b"vec4(0.0, eu4_fragColor, 0.0, 0.5); }\n")})
+        support.write_workload(changed, document)
+        changed_program = support.translate(self, changed)
+        gl_changed = self.execute("gl", changed)
+        metal_changed = self.execute("metal", changed, changed_program)
+        expected_changed = bytes([0, 255, 0, 128]) * 16
+        self.assertEqual(canonical_pixels(
+            gl_changed, width=4, height=4, layout="BGRA8",
+            origin="lower_left").tobytes(), expected_changed)
+        self.assertEqual(canonical_pixels(
+            metal_changed, width=4, height=4, layout="BGRA8",
+            origin="top_left").tobytes(), expected_changed)
+
+        # An artifact belongs to its original program; there is no fallback.
+        support.assert_refusal(self, "metal", baseline, changed_program,
+                               "invalid_input", "identities")
+        support.assert_refusal(self, "metal", baseline, None, "unsupported",
+                               "no metal program matches")
+
+    def test_translated_geometry_and_bindings(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        positions = struct.pack("<6f", -1.0, -1.0, 1.0, -1.0, -0.25, 1.0)
+        colours = struct.pack("<6f", -1.0, -1.0, 1.0, -1.0, -1.0, 1.0)
+        document["resources"].append(
+            {"id": "colours", "blob": "blobs/colours.bin", "bytes": 0,
+             "sha256": ""})
+        self.set_resources(directory, document, {
+            "vertex-buffer": positions,
+            "colours": colours,
+            "shader-vertex": (
+                b"#version 120\n"
+                b"attribute vec2 Position;\n"
+                b"attribute vec2 Colour;\n"
+                b"varying vec2 v_position;\n"
+                b"varying vec2 v_colour;\n"
+                b"void main() { v_position = Position; v_colour = Colour; "
+                b"gl_Position = vec4(Position, -0.5, 1.0); }\n"),
+            "shader-pixel": (
+                b"#version 120\n"
+                b"varying vec2 v_colour;\n"
+                b"varying vec2 v_position;\n"
+                b"void main() { gl_FragColor = vec4(step(0.0, v_colour.x), "
+                b"step(0.0, v_colour.y), step(0.0, v_position.x), 1.0); }\n")})
+        document["attributes"] = [
+            self.attribute("Position", 0, "vertex-buffer", 2),
+            self.attribute("Colour", 3, "colours", 2)]
+        document["draw"] = {"mode": 4, "first": 0, "count": 3,
+                            "indexed": False, "base_vertex": 0,
+                            "instance_count": 1}
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        gl = self.execute("gl", directory)
+        metal = self.execute("metal", directory, program)
+        seed = bytes((0, 0, 0, 0))
+        green = bytes((0, 255, 0, 255))
+        black = bytes((0, 0, 0, 255))
+        blue = bytes((0, 0, 255, 255))
+        magenta = bytes((255, 0, 255, 255))
+        expected = (seed + green + seed + seed + seed + green + seed + seed
+                    + seed + black + blue + seed
+                    + black + black + magenta + magenta)
+        self.assertEqual(canonical_pixels(
+            gl, width=4, height=4, layout="BGRA8",
+            origin="lower_left").tobytes(), expected)
+        self.assertEqual(canonical_pixels(
+            metal, width=4, height=4, layout="BGRA8",
+            origin="top_left").tobytes(), expected)
+
+        # The same executable consumes an interleaved layout of the same two
+        # captured attributes; only the buffer views change.
+        interleaved = b"".join(
+            struct.pack("<4f", *struct.unpack_from("<2f", positions, offset * 8),
+                        *struct.unpack_from("<2f", colours, offset * 8))
+            for offset in range(3))
+        document["resources"] = [
+            record for record in document["resources"] if record["id"] != "colours"]
+        for attribute in document["attributes"]:
+            attribute["buffer"] = "vertex-buffer"
+            attribute["stride"] = 16
+            attribute["offset"] = 0 if attribute["name"] == "Position" else 8
+        self.set_resources(directory, document, {"vertex-buffer": interleaved})
+        support.write_workload(directory, document)
+        self.assertEqual(self.execute("metal", directory, program), metal)
+
+    def test_translated_sampled_texture(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        texels = bytes([255, 0, 0, 255, 0, 255, 0, 192,
+                        0, 0, 255, 128, 255, 255, 0, 64])
+        positions = struct.pack(
+            "<12f", -1.0, -1.0, 1.0, -1.0, -1.0, 1.0,
+            -1.0, 1.0, 1.0, -1.0, 1.0, 1.0)
+        document["resources"].append(
+            {"id": "sampled", "blob": "blobs/sampled.rgba", "bytes": 0,
+             "sha256": ""})
+        document["attributes"] = [self.attribute("in_POSITION", 0,
+                                                 "vertex-buffer", 2)]
+        document["draw"]["count"] = 6
+        self.set_resources(directory, document, {
+            "vertex-buffer": positions,
+            "sampled": texels,
+            "shader-vertex": (
+                b"#version 120\n"
+                b"attribute vec2 in_POSITION;\n"
+                b"varying vec2 v_uv;\n"
+                b"void main() { v_uv = in_POSITION * 0.5 + 0.5; "
+                b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n"),
+            "shader-pixel": (
+                b"#version 120\n"
+                b"uniform sampler2D MapSampler;\n"
+                b"varying vec2 v_uv;\n"
+                b"void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n")})
+        document["textures"] = [{
+            "unit": 3, "target": 3553, "target_name": "2D",
+            "min_filter": 9728, "mag_filter": 9728,
+            "wrap_s": 33071, "wrap_t": 33071,
+            "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0,
+                           "max_lod": 1000.0, "lod_bias": 0.0,
+                           "base_level": 0, "max_level": 1000,
+                           "compare_mode": 0, "compare_func": 515,
+                           "anisotropy": 1.0},
+            "levels": [{"level": 0, "width": 2, "height": 2,
+                        "internal_format": 32856, "layout": "RGBA8",
+                        "compressed": False, "row_stride": 8,
+                        "data": "sampled"}]}]
+        document["samplers"] = [{"name": "MapSampler", "unit": 3}]
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        gl = self.execute("gl", directory)
+        metal = self.execute("metal", directory, program)
+        red, green, blue, yellow = (
+            texels[index:index + 4] for index in range(0, len(texels), 4))
+        # canonical_pixels is top-left: the top half samples the uploaded
+        # second row, the bottom half the first row.
+        expected = blue * 2 + yellow * 2
+        expected += expected
+        expected += red * 2 + green * 2
+        expected += red * 2 + green * 2
+        self.assertEqual(canonical_pixels(
+            gl, width=4, height=4, layout="BGRA8",
+            origin="lower_left").tobytes(), expected)
+        self.assertEqual(canonical_pixels(
+            metal, width=4, height=4, layout="BGRA8",
+            origin="top_left").tobytes(), expected)
+
+        # The reflected texture interface is part of executable admission.
+        unsupported_texture = (
+            b"#include <metal_stdlib>\nusing namespace metal;\n"
+            b"struct fin { float2 uv [[user(locn0)]]; };\n"
+            b"fragment float4 fragment_main(fin in [[stage_in]],\n"
+            b"    texture2d<uint> tex [[texture(3)]], sampler s [[sampler(3)]]) {\n"
+            b"    return float4(tex.sample(s, in.uv).x);\n}\n")
+        support.assert_refusal(
+            self, "metal", directory,
+            self.mutate(program, self.stage_mutation("fragment",
+                                            lambda body: unsupported_texture)),
+            "unsupported", "texture interface")
+
+        # A translated sampled texture cannot use unobserved sampler state.
+        sampler_document = json.loads((directory / "workload.json").read_text())
+        for record in sampler_document["textures"]:
+            record.pop("gl_sampler", None)
+        support.write_workload(directory, sampler_document)
+        support.assert_refusal(self, "metal", directory, program,
+                               "unsupported", "captured gl sampler")
+
+    def test_seed_layout_and_origin_conversion(self):
+        support.host(self, "metal")
+        width = height = 4
+        canonical = bytes(
+            value
+            for y in range(height)
+            for x in range(width)
+            for value in ((x * 60 + 10) % 256, (y * 60 + 20) % 256,
+                          (x * 20 + y * 30) % 256, (x * 40 + y * 15 + 7) % 256))
+        expected = bytearray(canonical)
+        for y in (height - 2, height - 1):
+            for x in (0, 1):
+                offset = (y * width + x) * 4
+                expected[offset:offset + 4] = bytes([0, 255, 255, 255])
+
+        def encode(layout: str, origin: str) -> bytes:
+            body = bytearray()
+            rows = range(height) if origin == "top_left" \
+                else range(height - 1, -1, -1)
+            for row in rows:
+                body += canonical[row * width * 4:(row + 1) * width * 4]
+            if layout == "BGRA8":
+                for index in range(0, len(body), 4):
+                    body[index], body[index + 2] = body[index + 2], body[index]
+            return bytes(body)
+
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        document["state"]["scissor"] = {"enabled": True, "box": [0, 0, 2, 2]}
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        for layout in ("BGRA8", "RGBA8"):
+            for origin in ("lower_left", "top_left"):
+                with self.subTest(layout=layout, origin=origin):
+                    document["target"]["initial_color"] = {
+                        "blob": "pre-color", "layout": layout,
+                        "origin": origin}
+                    self.set_resources(directory, document,
+                                       {"pre-color": encode(layout, origin)})
+                    support.write_workload(directory, document)
+                    actual = self.execute("metal", directory, program)
+                    pixels = canonical_pixels(
+                        actual, width=width, height=height, layout="BGRA8",
+                        origin="top_left")
+                    self.assertEqual(pixels.tobytes(), bytes(expected))
+
+    def test_program_artifact_admission(self):
+        support.host(self, "metal")
+        directory, _ = support.copy("tiny-gl", support.scratch(self))
+        program = support.translate(self, directory)
+
+        explicit_buffer_vertex = b"""#include <metal_stdlib>
+using namespace metal;
+struct vin { float2 position [[attribute(0)]]; float3 tint [[attribute(1)]]; };
+struct vout { float3 tint [[user(locn0)]]; float4 position [[position]]; };
+vertex vout vertex_main(vin in [[stage_in]],
+                        constant float4 &extra [[buffer(0)]]) {
+    vout out;
+    out.tint = in.tint;
+    out.position = float4(in.position, 0.0, 1.0) + extra * 1e-30;
+    out.position.z = (out.position.z + out.position.w) * 0.5;
+    return out;
+}
+"""
+        cases = {
+            "tampered generated source": (
+                self.stage_mutation("fragment",
+                                    lambda body: body + b"\n// altered\n",
+                                    refresh=False), "invalid_input", "digest"),
+            "different named linkage": (
+                lambda _, document: document.update(attributes={
+                    "in_POSITION": {"location": 1, "components": 2},
+                    "in_TINT": {"location": 0, "components": 3}}),
+                "invalid_input", "linkage"),
+            "fractional attribute location": (
+                lambda _, document: document["attributes"][
+                    "in_POSITION"].update(location=0.5),
+                "invalid_input", "linkage"),
+            "translated constant block": (
+                lambda _, document: document.update(
+                    constants={"binding": 1, "consumed_bytes": 4}),
+                "invalid_input", "constant block"),
+            "invalid entry-point type": (
+                lambda _, document: document["stages"]["vertex"].update(
+                    entry_point=3),
+                "invalid_input", "entry point"),
+            "explicit buffer at prepared vertex index": (
+                self.stage_mutation("vertex", lambda _: explicit_buffer_vertex),
+                "unsupported", "explicit buffer argument"),
+        }
+        for name, (mutation, status, reason) in cases.items():
+            with self.subTest(case=name):
+                support.assert_refusal(
+                    self, "metal", directory,
+                    self.mutate(program, mutation), status, reason)
+
+        # Reconstructed-only scientific exceptions and unobserved state do not
+        # extend to translated programs.
+        for name, mutate, reason in (
+                ("culling", lambda document: document["state"].__setitem__(
+                    "cull", {"enabled": True, "effect_unobserved": True}),
+                 "culling"),
+                ("missing gl state", lambda document: document["state"].pop(
+                    "gl_state"), "captured gl render state")):
+            with self.subTest(case=name):
+                workload, workload_document = support.copy(
+                    "tiny-gl", support.scratch(self))
+                mutate(workload_document)
+                support.write_workload(workload, workload_document)
+                support.assert_refusal(self, "metal", workload, program,
+                                       "unsupported", reason)
+
+        # A source reached through a symlink is not admitted.
+        escaped = self.mutate(program, lambda directory, document: None)
+        source = escaped.parent / "vertex.metal"
+        target = escaped.parent / "actual-vertex.metal"
+        source.rename(target)
+        source.symlink_to(target.name)
+        support.assert_refusal(self, "metal", directory, escaped,
+                               "invalid_input", "regular non-symlink")
+
+        malformed = support.scratch(self) / "program.json"
+        malformed.write_text("{")
+        support.assert_refusal(self, "metal", directory, malformed,
+                               "invalid_input", "json")
+
+    def attribute(self, name: str, location: int, buffer: str,
+                  components: int) -> dict:
+        return {"location": location, "name": name, "enabled": True,
+                "components": components, "gl_type": 5126,
+                "normalized": False, "integer": False,
+                "stride": 8, "offset": 0, "divisor": 0, "buffer": buffer}
+
+    def execute(self, backend: str, directory: Path,
+                program: Path | None = None) -> bytes:
+        out = support.scratch(self)
+        report = replay(backend, directory, out, program=program)
+        self.assertTrue(report["ok"], report)
+        return (out / "result.bgra").read_bytes()
+
+    def set_resources(self, directory: Path, document: dict,
+                      updates: dict[str, bytes]) -> None:
+        for identity, body in updates.items():
+            record = next(record for record in document["resources"]
+                          if record["id"] == identity)
+            (directory / record["blob"]).write_bytes(body)
+            record["bytes"] = len(body)
+            record["sha256"] = sha256_bytes(body)
+
+    def stage_mutation(self, stage: str, transform, refresh=True):
+        """Mutate one generated stage and optionally refresh its recorded digest."""
+        def mutation(directory, document):
+            path = directory / document["stages"][stage]["source"]
+            body = transform(path.read_bytes())
+            path.write_bytes(body)
+            if refresh:
+                document["stages"][stage]["msl_sha256"] = sha256_bytes(body)
+        return mutation
+
+    def mutate(self, program: Path, mutation) -> Path:
+        """Copy an artifact and apply one manifest/source mutation."""
+        directory = support.scratch(self) / "artifact"
+        shutil.copytree(program.parent, directory)
+        document = json.loads((directory / "program.json").read_text())
+        mutation(directory, document)
+        (directory / "program.json").write_text(
+            json.dumps(document, indent=2, sort_keys=True) + "\n")
+        return directory / "program.json"

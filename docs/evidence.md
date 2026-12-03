@@ -59,95 +59,45 @@ such invocations must respect the operator's protected-evidence policy.
 
 No additional sandboxing or authorization machinery is involved.
 
-## Raw acquisition artifacts
+## Static-research provenance
 
-A native capture writes one **raw acquisition directory**, for example:
+The pinned executable's Ghidra project is an external research dependency. Its
+recording defaults to `$EU4_EVIDENCE_ROOT/original/ghidra_project.json`;
+`python3.14 -m tools.research --project-metadata <path>` selects another
+recording, such as existing historical metadata. The metadata names
+`project_dir`, `project_name`, `program_name` and `image_base`, and must agree
+with [knowledge/target.json](knowledge/target.json). The project directory and
+its `.gpr`/`.rep` members must already exist; they are never copied into the
+repository or the evidence root.
 
-```
-<fresh-capture-directory>/
-    request.json               bounded selection and identities
-    observation.json           completion or failure report
-    observed-0-restore.bgra    attachment before the selected submission
-    observed-0-post.bgra       attachment after the selected submission
-    observed-context.txt       GL vendor, renderer, version and profile
-    blobs/                     retained program sources, uniform values,
-                               vertex buffers and 2D texture level-0 bytes
-```
+A query opens that project with `-noanalysis -readOnly` and reports the program
+name, image base, executable SHA-256 and Ghidra version. Its `evidence_tier` is
+`static-analysis`. Every admitted response also carries the normalized query,
+the requested offset and limit for a paginated operation, and the SHA-256 of
+the exact metadata bytes parsed; the metadata path remains a useful locator but
+not an identity. Ghidra's digest identifies the binary imported into the project; it
+does not independently authenticate every byte of a subsequently modified
+database. Independent machine-byte verification against the original Mach-O is
+a stronger requirement and is introduced only when a function qualification
+needs it.
 
-This directory is an acquisition artifact, not admitted evidence and not a
-rendering input. Nothing in `tools.replay` or either backend consumes it; the
-only maintained input representation remains the serialized workload. Raw
-captures are never written into `workloads/`, `import/` or `original/`; the
-existing admission policy in `tools/evidence.py` refuses those destinations and
-`tools/capture.py` uses it unchanged. The native writer additionally refuses an
-existing destination file, writes the required payloads before the completion
-report, and marks the transaction incomplete when any check or write fails.
+Request bounds are part of the contract: collections allow 1–256 rows (default
+100), decompilation allows 1–16 384 Unicode characters (default 8 000), and an
+offset may equal the result size but not exceed it. A raw Java response above
+256 KiB is refused with a request for a smaller page; stdout and retained
+pretty-printed JSON may differ in size. `decompile` offsets and limits count
+Unicode code points. `resolve` is the only candidate-enumeration operation;
+other function operations return `absent` or `ambiguous` with `match_count` and
+no operation payload, and the caller resolves the exact RVA before repeating.
 
-`request.json` records the bounded selection, the interception library, the
-executable and its pinned expected digest, and the declared evidence tier. The
-native adapter re-hashes its own executable: the `original-eu4` tier is only
-reported when that digest equals the pinned original identity, and a fixture that
-matches the pinned identity is refused as a tier mismatch. A synthetic fixture is
-therefore identified as synthetic even though it uses exactly the same
-observation implementation.
-
-`observation.json` is complete only when the pre- and post-submission
-observations succeeded, exactly one real submission occurred, attachment and
-framebuffer continuity were established, the observed resources are
-representable by the current rendering contract, and every required artifact was
-written. A successful acquisition is not a qualified workload and produces no
-qualification verdict.
-
-The observation path consumes pending GL errors through `glGetError()`, so it is
-not claimed to be universally transparent to the observed process. A
-pre-existing or observation-induced error fails the observation; the draw is
-still forwarded exactly once.
-
-No authentic original-EU4 acquisition with this implementation has been
-performed. The maintained evidence archive remains the consumed authority, and a
-new live capture requires explicit operator authorization for an identified
-evidence gap.
-
-## Raw acquisition artifacts
-
-A native capture writes one **raw acquisition directory**:
-
-```
-<fresh-capture-directory>/
-    request.json               prepared selection, executable and library digests
-    observation.json           acquisition report bound to the request digest
-    observed-0-restore.bgra    attachment before the selected submission
-    observed-0-post.bgra       attachment after the selected submission
-    observed-context.txt       GL vendor, renderer, version and profile
-    blobs/                     program sources, buffers, texture level 0,
-                               float-vector uniform values
-```
-
-The directory is an acquisition artifact, not admitted evidence and not a
-rendering input; nothing in `tools.replay` or either backend consumes it. Raw
-captures are never written into `workloads/`, `import/` or `original/`:
-`tools.capture.prepare` uses the existing admission policy, and the native
-writer refuses an existing destination file and writes the completion report
-only after the required payloads.
-
-`tools.capture.verify` is raw-acquisition verification, not qualification. It
-requires the observation counts to match the recorded active attribute and
-uniform counts, requires every shader, buffer, texture and uniform reference to
-carry a valid digest, derives the required payload set and each semantic extent
-from the observed descriptors, requires exactly those relative paths, re-hashes
-them, compares the complete before/after continuity witness (including the
-attachment object identity), verifies the observed draw against the request
-selection, recomputes the executable and library digests, and derives the
-evidence tier from the canonical target digest. A missing resource, a missing or
-altered digest, a consistently rehashed payload of the wrong extent, a changed
-attachment identity, a report bound to a different request, or a synthetic
-executable relabelled as the original is refused. The retained process record
-also includes the macOS build.
-
-Observation consumes pending GL errors through `glGetError()`, so it is not
-claimed to be universally transparent. No authentic original-EU4 acquisition
-with this implementation has been performed; a live capture requires explicit
-operator authorization for an identified evidence gap.
+Exploratory queries produce no retained artifact. `--out <fresh-dir>` admits a
+fresh output directory through `tools.evidence.admit_output()` and writes one
+`query.json`; the protected trees are never writable. Significant acceptance
+observations are retained under `$EU4_EVIDENCE_ROOT/research/`, outside the
+protected `original/` subtree. Established findings belong in
+`docs/knowledge/`, not in a query-artifact store. Opening the project rewrites
+Ghidra's transient `~index.dat`/`~index.bak` metadata; no program content is
+changed.
 
 ## Identity sources
 
@@ -195,6 +145,26 @@ Historical source: `.local/m5/experiments/sprite-gl-ref-09/` in the primary chec
 | `gl-reference-constant.bin`| `f6baea4130d695be3583b618411a93112e40d598cf00a190ac77aedf03bc4171` |
 | vertex GLSL               | `ec699d5ff0c9a9cd8b512dccd0ed8b3c5e4eb88130e53a03dd2e21eedeb5485f` |
 | pixel GLSL                | `117a1a697ece90d45ae072216e4a16d7a9f461ef8e25caa8ed5e1d73b8f5aa53` |
+
+### translated-geometry
+
+- Evidence tier: synthetic.
+- Original source: the maintained asymmetric geometry differential (two captured
+  attributes at locations 0 and 3, two varying streams declared in opposite
+  order, original vertex depth −0.5).
+- Normalized workload: `workloads/translated-geometry/input/workload.json`,
+  constructed from the fixture's captured state with a 4 × 4 BGRA8 lower-left
+  seed.
+- Protected reference: `reference/expected.rgba`, RGBA8 top-left, 64 bytes. It is
+  the mathematically specified result (eight changed pixels: green, black, blue
+  and magenta classes) and was corroborated by an exact OpenGL execution of the
+  same workload before admission.
+- Identity: pinned in `validation/qualify.py`; bound by
+  `import/translated-geometry.json`.
+- Scope: synthetic translated Metal execution only. It establishes that the
+  bounded translator, the verified artifact transport and the generalized Metal
+  pipeline reproduce one independently specified synthetic image exactly; it
+  establishes nothing about authentic EU4 shader equivalence.
 
 ### constant-buffer
 
@@ -407,6 +377,32 @@ at the pinned revision. Do not repeat live capture for any of them.
 An unavailable collection does not authorize fabricating evidence or producing
 a replacement through a live capture; the dependent scientific scope is
 blocked instead.
+
+## Shader translation artifacts
+
+`tools/shader_translate.py` writes a fresh derived artifact directory: the
+validated original sources (`original.vert`, `original.frag`), the effective
+GLSL, SPIR-V and MSL for each stage, and one `program.json` that is both the
+executable description and the translation report. The report retains, per
+stage, the original source SHA-256, the effective compiler-input SHA-256, the
+generated GLSL, SPIR-V and MSL SHA-256, the Metal entry point, one named
+attribute record per location (width included), the program-wide varying
+assignment, the collision-free fragment-output name, zero or one captured
+sampler name/unit binding (unit as the Metal index, 0–15), and the resolved compiler
+paths, versions, digests and argument vectors, including the original-source
+validation invocations. It does not copy or amend the workload.
+
+The adapter admits an artifact only after verifying its format version, original
+stage identities against the validated workload, generated MSL digests against
+the bytes read, and its named attribute linkage. These checks establish
+consistency between the artifact and its declared inputs; they do not establish
+that the translated program is semantically equivalent.
+
+These artifacts are candidate-produced observations, not protected evidence.
+They establish what was compiled and with which tools; they are not a
+qualification result. The original source bytes are never rewritten: the
+effective compiler input is a separate artifact with its own identity. No
+translation output is retained under the protected evidence subtrees.
 
 ## Import records
 

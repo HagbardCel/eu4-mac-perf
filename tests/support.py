@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 
 from tools.replay import executable
@@ -65,19 +67,42 @@ def write_workload(directory: Path, document: dict) -> None:
         json.dumps(document, indent=2, sort_keys=True) + "\n")
 
 
-def refused(test, fixture: str, backend: str, mutate, status: str, reason: str,
-            prepare=None) -> dict:
-    """Run one mutated workload and require a discriminating refusal."""
+def assert_refusal(test, backend: str, directory: Path, program, status: str,
+                   reason: str) -> dict:
+    """Require a discriminating refusal and no rendered result."""
     from tools.replay import replay
 
-    directory, document = copy(fixture, scratch(test))
-    if prepare is not None:
-        prepare(directory)
-    mutate(document)
-    write_workload(directory, document)
-    report = replay(backend, directory, scratch(test))
+    out = scratch(test)
+    report = replay(backend, directory, out, program=program)
     detail = report.get("reason", "").lower()
     test.assertEqual((report.get("execution"), report["exit_code"]),
                      (status, {"invalid_input": 2, "unsupported": 3}[status]),
                      detail)
     test.assertIn(reason, detail)
+    test.assertFalse((out / "result.bgra").exists(), report)
+    return report
+
+
+def refused(test, fixture: str, backend: str, mutate, status: str, reason: str,
+            prepare=None) -> dict:
+    """Mutate one fixture copy, then require the canonical refusal."""
+    directory, document = copy(fixture, scratch(test))
+    if prepare is not None:
+        prepare(directory)
+    mutate(document)
+    write_workload(directory, document)
+    return assert_refusal(test, backend, directory, None, status, reason)
+
+
+def translate(test, directory: Path) -> Path:
+    """Translate one workload and return its derived program artifact."""
+    if not all(shutil.which(tool) for tool in ("glslangValidator", "spirv-cross")):
+        test.skipTest("glslangValidator and spirv-cross are not installed")
+    destination = scratch(test, prefix="eu4-translation-")
+    completed = subprocess.run(
+        [sys.executable, "-m", "tools.shader_translate", "--input",
+         str(directory), "--out", str(destination)],
+        cwd=REPO_ROOT, capture_output=True, text=True)
+    test.assertEqual(completed.returncode, 0,
+                     completed.stdout + completed.stderr)
+    return destination / "program.json"

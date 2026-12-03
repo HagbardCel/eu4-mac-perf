@@ -14,9 +14,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import signal
 import subprocess
-import time
+
+from tools import process
 
 RESOURCE_FENCES = [
     '(allow process-exec-interpreter (literal "/usr/lib/dyld"))',
@@ -28,7 +28,7 @@ RESOURCE_FENCES = [
 
 def profile(readable: tuple[Path, ...], writable: Path, *,
             executables: tuple[Path, ...], graphics: str, translated: bool,
-            tools: bool = False) -> str:
+            tools: bool = False, interpreted: bool = False) -> str:
     entries = [
         "(version 3)",
         "(deny default)",
@@ -48,6 +48,9 @@ def profile(readable: tuple[Path, ...], writable: Path, *,
             f"(allow file-read* file-map-executable ({rule} {json.dumps(str(path))}))")
     if tools:
         entries.append("(allow process-fork)")
+    if interpreted:
+        # CPython performs descriptor control through fcntl during startup.
+        entries.append("(allow system-fcntl)")
     if translated:
         entries.extend([
             '(allow system-fcntl (fcntl-command 104))',  # Rosetta AOT signatures.
@@ -86,7 +89,8 @@ def profile(readable: tuple[Path, ...], writable: Path, *,
 
 def run(command, *, writable: Path, readable=(), graphics: str | None = None,
         translated: bool = False, tools: bool = False, timeout: float = 120,
-        executable: Path | None = None,
+        executables: tuple[Path, ...] = (), environment: dict | None = None,
+        interpreted: bool = False,
         stdin_text: str | None = None) -> subprocess.CompletedProcess:
     """Supervise one confined execution and always clean up its process group."""
     command = [str(argument) for argument in command]
@@ -95,35 +99,23 @@ def run(command, *, writable: Path, readable=(), graphics: str | None = None,
         raise ValueError("worker executable must be absolute")
     writable = writable.resolve(strict=True)
     readable = tuple(Path(path).resolve(strict=True) for path in readable)
-    environment = {
+    child_environment = {
         "PATH": "/usr/bin:/bin",
         "LC_ALL": "C",
         "HOME": str(writable),
         "TMPDIR": str(writable) + "/",
         "EU4_QUALIFICATION_WORKER": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
     }
-    executables = (program,) if executable is None else (program, executable)
-    policy = profile(readable, writable, executables=executables,
+    child_environment.update(environment or {})
+    admitted = tuple(dict.fromkeys((program, *executables)))
+    policy = profile(readable, writable, executables=admitted,
                      graphics=graphics or "none", translated=translated,
-                     tools=tools)
-    with subprocess.Popen(
+                     tools=tools, interpreted=interpreted)
+    return process.run(
             ["/usr/bin/sandbox-exec", "-p", policy, *command],
-            cwd=writable, env=environment,
-            stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            start_new_session=True, text=True) as child:
-        try:
-            stdout, stderr = child.communicate(input=stdin_text, timeout=timeout)
-        except subprocess.TimeoutExpired as expired:
-            os.killpg(child.pid, signal.SIGKILL)
-            child.wait()
-            raise TimeoutError(f"qualification worker exceeded {timeout}s") from expired
-        finally:
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+            cwd=writable, env=child_environment, timeout=timeout,
+            stdin_text=stdin_text)
 
 
 def compile(command, *, readable=(), writable: Path, timeout: float = 240,
@@ -135,4 +127,5 @@ def compile(command, *, readable=(), writable: Path, timeout: float = 240,
     and the build directory as its only visible inputs.
     """
     return run(command, writable=writable, readable=readable, tools=True,
-               timeout=timeout, executable=linker)
+               timeout=timeout,
+               executables=() if linker is None else (linker,))

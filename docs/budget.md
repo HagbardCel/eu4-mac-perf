@@ -4,7 +4,7 @@
 
 Count every tracked authored source path once, including blank lines and comments:
 
-`.c .cpp .h .hpp .m .mm .metal .vert .frag .glsl .msl .py .js .sh .S .def .cmake`, plus `CMakeLists.txt`.
+`.c .cpp .h .hpp .m .mm .metal .vert .frag .glsl .msl .java .py .js .sh .S .def .cmake`, plus `CMakeLists.txt`.
 
 Authored shader sources are executable rendering input and are counted wherever
 they live, including fixtures additionally to their test host.
@@ -36,7 +36,7 @@ The budget is a design constraint, not a quota. Never compress formatting, drop 
 
 `git ls-files` over the extension set above, counting physical lines. No census framework is maintained.
 
-## Allocation and measured size (B.1 workload contract, historical)
+## Allocation and measured size (canonical workload contract)
 
 The original pilot allocation is 6,450; B.1 was planned at a 6,600 preferred and
 6,750 upper size. Two baselines are reported because the target branch advanced
@@ -129,77 +129,88 @@ Earlier figures in this repository were measured with an extension set that
 omitted authored shader sources and before the final correction, so they are not
 directly comparable.
 
-## Allocation and measured size (native observation foundation, current)
+## Metal program preparation and bounded shader translation
 
-This table is the one authoritative current measurement using the documented
-`git ls-files` census. The B.1 operator approval was a 7,250-line ceiling for
-PR #317 and does not authorize this change.
+Measured on top of the approved B.1 revision `2a1b5b7d` (7 248 maintained
+lines), against the final qualified source revision. Under the final accounting
+instruction, qualification-specific tests and the output-admission
+infrastructure are part of the trusted-validation work package.
 
-| Metric | LOC |
+| Responsibility | LOC growth |
+| --- | ---: |
+| C.1 implementation (scientific, enabling and rendering tests) | +1 929 |
+| Trusted-validation work package (`validation/qualify.py`, `validation/worker.py`, `tools/evidence.py`, `tests/test_qualification.py`) | +321 |
+| **Combined maintained growth** | **+2 250** |
+
+Measured maintained source is 9 498 lines (from 7 248): exactly +2 250, the
+target ceiling for this closure. The C.1 implementation alone is 1 929 lines;
+the qualification package's 321 lines include the shared output-admission
+primitive and the qualification-boundary regression controls now attributed to
+it.
+
+The operator approved this phase-specific allocation on 2026-12-03: combined
+maintained-source increase +2,250 LOC against `2a1b5b7d` (9,498 maintained
+LOC), split +1,929 C.1 implementation and +321 trusted-validation package. The
+overall 29,500-line repository objective is unchanged.
+
+The five-case run at the corrected revision is recorded in [status.md](status.md).
+Its report supersedes earlier reports without overwriting them.
+
+## Static research addition
+
+Measured against the rebased C.1 integration revision `e4fbaa9c` (9 498
+maintained LOC; the canonical C.1 budget section above records the approved
+9 498-line revision).
+
+| Responsibility | Preferred | Practical target | Actual |
+| --- | --- | --- | --- |
+| Python query interface (`tools/research.py`) | 210 | 305–325 | 341 |
+| Ghidra script (`tools/ghidra/QueryProgram.java`) | 330 | 435–455 | 469 |
+| Behavioural tests (`tests/test_research.py`) | 170 | 200–220 | 280 |
+| Shared process supervision (`tools/process.py`) | 40 | 41 | 41 |
+| Net shared changes (`tools/evidence.py`, `validation/worker.py`) | 0 | −13 | −13 |
+| **Net addition** | **750** | **~1 000** | **1 118** |
+| **Repository after this change** | **~10 248** | **~10 498** | **10 616** |
+
+The operator approved the phase-specific D.1 allocation on 2026-12-03:
+
+| D.1 approval | Value |
 | --- | --- |
-| Merged redevelopment baseline (B.1, `2a1b5b7d`) | 7 248 |
-| Current implementation | 10 275 |
-| Net change | **+3 027** |
-| Net enabling growth | +2 329 |
-| Net test growth | +698 |
+| Integration baseline | `e4fbaa9c8fabc444f40b99e2df4d3337fda9d91c` |
+| Baseline maintained LOC | 9 498 |
+| Production and enabling growth | +838 |
+| Test growth | +280 |
+| Approved D.1 net growth | +1 118 |
+| Resulting approved repository | 10 616 |
+| Overall architectural objective | 29 500 (unchanged) |
 
-| Responsibility | B.1 | Current | Net |
-| --- | --- | --- | --- |
-| Shared observation, serialisation and qualification consumer | 327 | 1 554 | +1 227 |
-| Original-process interception | 0 | 642 | +642 |
-| Capture preparation and verification | 0 | 426 | +426 |
-| Qualification and build, excluding observation | 1 806 | 1 840 | +34 |
-| Evidence and tooling, unchanged | 215 | 215 | 0 |
-| Tests | 1 120 | 1 818 | +698 |
-| Renderer, unchanged | 3 780 | 3 780 | 0 |
-| **Total** | **7 248** | **10 275** | **+3 027** |
+The exception applies exclusively to D.1 and does not authorize further growth.
 
-### Test source by file
+This pass replaced the duplicated success/negative resolution admission with
+one collection-count-derived path, consolidated Python invocation handling,
+introduced Java `pageResult()`, removed the duplicate ambiguity diagnostic and
+removed ineffective test controls. The remaining difference is concentrated in
+the independent regression suite: the required identity, request-bound,
+resolution, pagination, execution-failure and retention controls are all
+retained. No correctness check or required negative control was removed.
 
-| File | B.1 | Current | Purpose |
-| --- | --- | --- | --- |
-| `tests/direct_workload.mm` | 360 | 707 | B.1 structural controls plus the injected interception scene and native state round-trip assertions |
-| `tests/test_capture.py` | 0 | 309 | forwarding, retained identity and extents, failure table including a payload-directory symlink, verification mutations, preparation bounds |
-| `tests/test_qualification.py` | 250 | 259 | existing controls and capture admission integration |
-| `tests/support.py` | 72 | 83 | existing helpers plus architecture-specific host and capture-library resolution |
-| Capture fixture shaders | 0 | 19 | the known interception shader pair |
-| Other test files | 438 | 441 | unchanged |
-| **Total** | **1 120** | **1 818** | |
+## Metal admission consolidation
 
-### Deviation
+Starting commit: `dcefeb6c` (current `redevelopment`).
 
-The current implementation is 1 727 lines above the proposed +1 300 review
-threshold and 1 927 above the preferred +1 100 target. The correctness revision
-added mandatory checks rather than removing code:
+Measured over the documented extension set, including `.java` and authored
+fixture shaders: 10 616 maintained lines at the starting commit.
 
-- complete effective-state acquisition and the narrowed acquisition domain;
-- one texture resource per native object with separate bindings and sampler
-  names;
-- a single continuity record and one directory-descriptor writer;
-- a verifier that derives counts, mandatory identities and semantic payload
-  extents from the observation;
-- the substituted-payload-directory and verification-mutation controls.
+| Responsibility | Net |
+| --- | ---: |
+| Metal backend (`renderer/metal/backend.mm`) | −39 |
+| Shared input admission (`renderer/workload_io.h`) | −4 |
+| Tests (`test_rendering`, `test_shader_translation`) | +5 |
+| **Total** | **−38** |
 
-The review's own consolidation estimate (625–1 015 lines) applied to the
-previous +2 658 implementation leaves a floor of approximately +1 643, so the
-+1 300 threshold is not reachable while implementing the mandated checks with
-the required completeness. Further reduction now requires removing scientific
-or verification scope, which this change does not do.
-
-Remaining consolidation opportunities, stated as design changes rather than
-deferred maintenance:
-
-- Replace the dual qualification/capture JSON projection with a canonical-only
-  record and a small Python compatibility adapter in `validation/qualify.py`.
-- Extract the existing bind-before-submit operation from
-  `renderer/gl/backend.c` and use the canonical fixture in the native test, so
-  the test host no longer creates its own framebuffer, program and buffers.
-- Represent acquired payloads in one resource table with payload reference,
-  extent and digest, instead of reconstructing filenames in the writer and the
-  verifier.
-- Borrow one producer-owned workspace instead of the allocation registry.
-
-These are architectural changes with their own review risk; they are not
-missing checks. The implementation therefore still needs explicit operator
-approval for the measured growth, and independent qualification remains the
-separate scientific gate.
+Resulting maintained source is 10 578 lines. The C.1 implementation growth
+against `2a1b5b7d` becomes 1 891 lines (from 1 929); no new allocation is
+requested. The overall 29,500-line objective is unchanged. The small test
+increase is the translated missing-render-state control and the six-command
+provenance assertions; the duplicated Python resource-identity control was
+removed.

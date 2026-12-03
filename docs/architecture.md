@@ -8,14 +8,14 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | ------------------------------------ | -------------------- |
 | Reconstructed EU4 function semantics | `renderer/engine/`   |
 | Rendering input representation       | `renderer/workload.*`|
+| Derived Metal program description    | `renderer/metal/backend.h` |
+| Metal pipeline construction and draw encoding | `renderer/metal/backend.mm` |
 | Context, submission and readback     | `renderer/adapter_*.mm` |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
-| Native GL state and resource observation | `tools/capture/gl_observation.c` |
-| Original-process GL interception     | `tools/capture/gl_interpose.mm` |
-| Observation serialisation            | `tools/capture/gl_serialize.mm` |
-| Capture preparation and verification | `tools/capture.py`   |
+| Offline shader translation           | `tools/shader_translate.py` |
 | Evidence and offline execution       | `tools/`             |
+| Static reverse engineering           | `tools/research.py`, `tools/ghidra/` |
 | Independent qualification            | `validation/`        |
 
 ## Layers
@@ -35,6 +35,14 @@ Three questions have three owners:
 | What can the contract represent? | `renderer/workload.h`, and the deserialization rules in `renderer/workload.mm` |
 | Is the represented operation structurally and semantically valid? | `eu4_workload_validate()` in `renderer/workload.mm` |
 | Can this backend execute it faithfully? | `check_supported_workload()` in each backend |
+
+Captured original rendering state belongs to `Eu4Workload`. A derived executable
+implementation (Metal sources, entry points and Metal binding indices) belongs
+to the typed program description in `renderer/metal/backend.h`; it is not part of the workload and never becomes
+immutable evidence. The native adapter parses the derived artifact and hands
+the backend typed program data, so the backend never opens it, invokes a
+compiler or discovers artifacts. Offline translation is preparation, not a draw
+step.
 
 The common validator does not encode current backend limitations. A valid
 indexed draw therefore reaches the backend, which refuses it with
@@ -58,51 +66,6 @@ a single shader. `EU4_ATTACHMENT_EXISTING`
 records initialization intent only until the resource-lifecycle work provides an
 identity for an external attachment.
 
-## Observation and acquisition boundary
-
-There is one implementation of OpenGL state and resource observation:
-`tools/capture/gl_observation.c`. It constructs the canonical typed workload
-from the effective GL state immediately before a submission, so the workload
-contract remains the single authority for what the state means and whether it
-is representable. The observation adds only what the contract cannot carry:
-process-local GL object identities, context identity, before/after attachment
-continuity and transaction-owned retained storage. It never terminates the
-observed process.
-
-Two consumers share it:
-
-- `validation/gl_observer.mm` is the trusted qualification consumer. It owns
-  restore/post phases, transition numbering, draw omission and the process
-  failure contract, observing the complete input state before and after.
-- `tools/capture/gl_interpose.mm` is the original-process consumer. It owns one
-  prepared request, bounded selection, a process-wide one-shot claim,
-  exactly-once forwarding, the acquisition report and exclusive artifact
-  writing. It records the complete input state before submission and only
-  attachment continuity afterwards, because reacquiring unchanged inputs would
-  add readbacks without establishing anything new. It never omits a draw.
-
-`tools/capture/gl_serialize.mm` projects the one canonical observation into the
-retained record; qualification consumes the established row fields and capture
-also consumes the canonical raster state, target precision, resource extents,
-texture resources, bindings and the continuity witness. Process-local GL object
-numbers are included only for capture and are never compared across separate
-qualification processes. The acquisition places one retained texture resource
-per native texture object, one binding per used unit and one sampler name per
-binding, so aliases survive acquisition.
-
-The operator prepares the request and fresh output directory
-(`tools/capture.py`), which retains the executable and library digests, the
-bounded selection and the expected attachment properties. The injected library
-receives only the request path. It verifies its own executable and loaded
-library against that request, binds its report to the request digest, and
-writes only through the admitted directory descriptor with exclusive creation
-and no symlink following. Python admission remains the canonical protected-
-evidence policy; bypassing the preparation interface is unsupported.
-
-A raw capture directory is an acquisition artifact, not admitted evidence and
-not a rendering input. Rendering never consumes it; workloads remain the only
-maintained input representation.
-
 ## Boundaries
 
 - The backend consumes typed rendering state. It does not read workload files, evidence layouts, expected outputs, comparison code or qualification policy.
@@ -113,6 +76,11 @@ maintained input representation.
 - One OpenGL backend, one Metal backend. No generic backend class, factory or virtual dispatch layer.
 - Shared mathematical draw semantics live in `renderer/draw_semantics.h`: index decoding, signed base-vertex addition, accessed-vertex and attribute ranges, topology mapping and colour-write masks. There are no separate capture, GL, Metal and replay variants.
 - Shared helpers live with their natural functional owner. There is no `common/`, `core/`, `utils/` or `framework/` layer.
+- Ghidra is an external research dependency, not part of the rendering or
+  qualification runtime. The persistent project stays outside the repository
+  and the evidence root. `tools/research.py` is the one Python query interface
+  and `tools/ghidra/QueryProgram.java` the one Ghidra script; no renderer,
+  adapter, validator or DSH tool reimplements the query path.
 
 ## Capability contract
 

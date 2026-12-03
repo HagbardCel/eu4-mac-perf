@@ -12,8 +12,7 @@ Faithful reconstruction, OpenGL qualification and Metal migration of the Europa 
 
 ```
 renderer/       typed workload contract, faithful GL backend, Metal backend, engine semantics
-tools/          evidence, replay/compare CLIs, capture preparation; tools/capture/ owns the
-                shared native GL observation and the original-process interposer
+tools/          evidence, replay CLI and exact comparison
 validation/     independent qualification: trusted build, observation, verdict
 tests/          behavioural tests for the maintained implementation
 docs/           architecture, budget, status, evidence and scientific knowledge
@@ -23,49 +22,12 @@ docs/           architecture, budget, status, evidence and scientific knowledge
 
 ```
 cmake -S . -B .build/arm64 -G Ninja -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release
-cmake --build .build/arm64   # hosts, direct native control, capture library
+cmake --build .build/arm64   # eu4-gl-host, eu4-metal-host, eu4-direct-workload, eu4-function-host
 
 # The authentic offscreen reference was recorded under x86-64 legacy GL.
 cmake -S . -B .build/x86_64 -G Ninja -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_BUILD_TYPE=Release
 cmake --build .build/x86_64
 ```
-
-`libeu4-gl-capture.dylib` is an injected library, not an executable. Build it
-for the architecture of the process it observes; the pinned original executable
-is x86-64 and runs under Rosetta.
-
-## Native capture foundation
-
-`python3.14 -m tools.capture` prepares and verifies one bounded single-draw
-acquisition. It does not launch an application.
-
-```
-python3.14 -m tools.capture prepare --out <fresh-dir> \
-  --executable <resolved executable> \
-  --library .build/x86_64/libeu4-gl-capture.dylib \
-  --caller-rva 0xed7ba9 --mode 5 --first 0 --count 4 \
-  --expected-width 864 --expected-height 558
-
-python3.14 -m tools.capture verify --out <dir>
-```
-
-`prepare` validates the bounded selection, computes the executable and
-interception-library digests, admits a fresh output destination through the
-shared evidence policy, creates the payload directory, and writes
-`request.json`. The injected library receives only the request path through
-`EU4_GL_CAPTURE_REQUEST` (with `DYLD_INSERT_LIBRARIES` as the injection
-mechanism); no launcher exists in this phase. `verify` derives the required
-resource set from the observed state, re-hashes every payload, checks the
-request, draw, attachment extents and continuity, and derives the evidence tier
-from the canonical target digest in
-[docs/knowledge/target.json](docs/knowledge/target.json).
-
-The resulting directory is a **raw acquisition artifact**, not a workload and not
-admitted evidence. Only the serialized workload format is renderable input.
-Original-EU4 acquisition with this implementation has not been established; the
-synthetic x86-64 fixture exercises interception, forwarding, acquisition and
-state preservation, and `tests/test_capture.py` retains those controls. See
-[docs/evidence.md](docs/evidence.md).
 
 ## Replay and compare
 
@@ -89,6 +51,81 @@ OpenGL path also writes the trusted observer's restoration and post-draw
 observations. Replay remains a development tool: its result is not independent
 qualification.
 
+## Translate a shader program
+
+`python3.14 -m tools.shader_translate` translates one workload's original GLSL
+program to Metal Shading Language into a fresh derived artifact directory. It
+requires `glslang` and `spirv-cross` (`brew install glslang spirv-cross`):
+
+```
+python3.14 -m tools.shader_translate \
+  --input <workload-input-dir> --out <fresh-artifact-dir>
+```
+
+The artifact holds the effective GLSL, SPIR-V and MSL for each stage plus
+`program.json`, which records the original, effective compiler-input, SPIR-V and
+MSL identities, the entry points, captured attribute locations, the program-wide
+varying assignment, captured sampler name/unit bindings, and the
+resolved compiler identities and arguments. It does not copy or amend the
+workload: captured original state and a candidate executable stay distinct.
+Replay the original workload on OpenGL and the same workload with the translated
+program on Metal:
+
+```
+python3.14 -m tools.replay --backend gl --input <workload-input-dir> --out <fresh-dir>
+python3.14 -m tools.replay --backend metal --input <workload-input-dir> \
+  --program <artifact-dir>/program.json --out <fresh-dir>
+```
+
+Only the documented subset is accepted (see [docs/workload.md](docs/workload.md));
+unsupported programs are refused with the construct named rather than
+translated differently. The synthetic translated-geometry workload is a
+mandatory independent qualification case; development replay alone is not
+qualification.
+
+## Static research
+
+`python3.14 -m tools.research` answers one read-only query at a time against the
+persistent Ghidra project for the pinned executable. It never launches EU4,
+modifies the executable or re-analyses the program.
+
+```
+export GHIDRA_INSTALL=/path/to/ghidra
+python3.14 -m tools.research resolve _GfxDraw
+python3.14 -m tools.research function _GfxDraw
+python3.14 -m tools.research decompile _GfxSetConstantBuffer --limit 4000
+python3.14 -m tools.research disassemble 0x15ec36a --offset 10 --limit 5
+python3.14 -m tools.research callers _GfxDraw
+python3.14 -m tools.research xrefs 0x15ec36a
+python3.14 -m tools.research address 0x15ec36a
+python3.14 -m tools.research pcode 0x15ec36a
+```
+
+Targets are exact symbol names or RVAs into the pinned
+[docs/knowledge/target.json](docs/knowledge/target.json). `address`, `xrefs` and
+`pcode` require an RVA; the other operations accept a symbol or a function entry
+RVA. For `decompile`, `--offset` and `--limit` are Unicode character offsets
+into the pseudocode; every other paginated operation pages its result list.
+Collections default to 100 rows and allow at most 256; decompilation defaults to
+8,000 characters and allows at most 16,384. A response above 256 KiB is refused
+with a request for a smaller page, and an offset beyond the result set is a
+precise diagnostic. `resolve` is the only operation that enumerates candidate
+functions. Other function operations require exactly one match: none returns
+`absent`, several returns `ambiguous` with `match_count` and no operation
+payload. Resolve the exact RVA and repeat the query. The 256 KiB ceiling applies
+to the raw Java response consumed by Python; stdout and retained pretty-printed
+JSON may differ in size. Project metadata defaults to
+`$EU4_EVIDENCE_ROOT/original/ghidra_project.json`; `--project-metadata` reuses
+another recording. Admitted static observations carry the verified
+imported-program identity, Ghidra version, normalized query and metadata-byte
+digest. Infrastructure failures retain the available request provenance without
+claiming a verified observation. `--out <fresh-dir>` admits
+a fresh directory through `tools.evidence.admit_output()` and writes one
+`query.json` with exclusive creation; an existing artifact is never overwritten.
+Exploratory queries need no artifact. Provenance and limitations are in
+[docs/evidence.md](docs/evidence.md).
+
+
 ## Acceptance workflow
 
 Two commands, in this order:
@@ -109,16 +146,17 @@ the worker fence.
 
 The qualified source closure is:
 
-- the candidate `ALLOWLIST` in `validation/qualify.py`;
-- the trusted workload contract and loader (`renderer/workload.h`,
-  `renderer/workload.mm`);
+- the candidate `ALLOWLIST` in `validation/qualify.py`, including the bounded
+  translator (`tools/shader_translate.py`);
+- the trusted workload contract, loader and shared input primitives
+  (`renderer/workload.h`, `renderer/workload.mm`, `renderer/workload_io.h`),
+  and shared draw semantics (`renderer/draw_semantics.h`);
 - the trusted native adapter headers and implementations (`renderer/adapter*.h`,
-  `renderer/adapter_*.mm`), the trusted observer (`validation/gl_observer.mm`)
-  and the shared observation and serialisation it compiles
-  (`tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` and their
-  headers);
+  `renderer/adapter_*.mm`) and the trusted observer
+  (`validation/gl_observer.c`), and the translated-program runtime closure;
 - the validator implementation in `validation/`;
-- `tools/compare.py` and `tools/evidence.py`.
+- `tools/process.py` (the shared process-group supervisor used by the validator),
+  `tools/compare.py` and `tools/evidence.py`.
 
 The approved validator commit identifies exactly these sources. Changes to any
 of them require requalification, just like changes to candidate rendering code.
@@ -128,6 +166,12 @@ python3.14 -m validation.qualify \
   --candidate <candidate-worktree> --commit <full-commit-sha> \
   --validator-commit <approved-validator-sha> --out <fresh-dir>
 ```
+
+The mandatory acceptance set is the five cases in `validation/qualify.py`:
+synthetic OpenGL, authentic offscreen OpenGL, authentic Sprite Metal, synthetic
+translated-geometry Metal and the reconstructed constant-buffer function. The
+translated case runs the materialized candidate translator in confinement and
+passes its artifact to the same Metal runner.
 
 `--case <name>` gives a focused diagnostic result (`focused-exact` /
 `focused-fail`); a focused result never implies an aggregate pass.
