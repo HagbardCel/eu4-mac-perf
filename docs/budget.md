@@ -254,8 +254,8 @@ does not change that closure.
 ## Ordered Metal execution (F2) on the corrected E2 candidate
 
 Base: E2 `91d0744d`, 18,914 maintained lines (14,451 implementation and
-enabling, 4,463 tests). F2 measures 21,914 lines (16,787 implementation and
-enabling, 5,127 tests), a delta of 3,000.
+enabling, 4,463 tests). F2 measures 21,913 lines (16,787 implementation and
+enabling, 5,126 tests), a delta of 2,999.
 
 | Responsibility | Preferred | Proposed maximum | Actual F2 net |
 | --- | ---: | ---: | ---: |
@@ -269,14 +269,14 @@ enabling, 5,127 tests), a delta of 3,000.
 | Independent qualification | +220 | +320 | +478 |
 | Replay and other enabling code | +20 | +30 | 0 |
 | **Implementation and enabling** | **+1,560** | **+2,300** | **+2,336** |
-| Tests | +400 | +700 | +664 |
-| **Total** | **+1,960** | **+3,000** | **+3,000** |
+| Tests | +400 | +700 | +663 |
+| **Total** | **+1,960** | **+3,000** | **+2,999** |
 
-F2 is exactly at its +3,000 total ceiling. Implementation exceeds its +2,300
-sub-allocation by 36 lines and tests are 36 below their +700 sub-allocation; the
-net total is unchanged, so no increase is requested. Relative to the post-D2
-base `ee225444`, the combined tree is +3,500 (E2 +500, F2 +3,000), leaving
-7,586 maintained lines against the 29,500 target.
+F2 is one line below its +3,000 total ceiling. Implementation exceeds its +2,300
+sub-allocation by 36 lines and tests are 37 below their +700 sub-allocation; the
+net total is one line below the ceiling, so no increase is requested. Relative to the post-D2
+base `ee225444`, the combined tree is +3,499 (E2 +500, F2 +2,999), leaving
+7,587 maintained lines against the 29,500 target.
 
 F2's gross source changes are 4,185 additions and 1,185 deletions. The
 review-correction round consolidated the qualification execution paths and
@@ -290,4 +290,3 @@ pre-admission pass for texture/sampler capabilities (they fail during
 preparation, before any operation is encoded), and a nontrivial stencil
 write-mask/target-switch depth control. These are recorded as remaining review
 items rather than claimed as complete.
-

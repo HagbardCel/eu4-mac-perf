@@ -544,4 +544,3 @@ def blend_transition(destination: Path | None = None) -> tuple[Path, dict, bytes
         for _ in range(4)])
     write_workload(directory, document)
     return directory, document, reference
-
