@@ -214,3 +214,56 @@ requested. The overall 29,500-line objective is unchanged. The small test
 increase is the translated missing-render-state control and the six-command
 provenance assertions; the duplicated Python resource-identity control was
 removed.
+
+## Native observation foundation (current measurement)
+
+This is the authoritative current measurement using the documented census
+against the current redevelopment baseline (`bf71a7d8`). It does not alter any
+earlier approved budget.
+
+| Metric | LOC |
+| --- | --- |
+| Current redevelopment baseline | 10 108 |
+| Current implementation | 13 256 |
+| Net change | **+3 148** |
+| Net enabling growth | +2 495 |
+| Net test growth | +653 |
+
+| Responsibility | Baseline | Current | Net |
+| --- | --- | --- | --- |
+| Shared observation, serialisation and qualification consumer | 327 | 1 596 | +1 269 |
+| Original-process interception | 0 | 627 | +627 |
+| Capture preparation and verification | 0 | 435 | +435 |
+| Renderer reuse, qualification adaptation and build | 4 629 | 4 793 | +164 |
+| Tests | 2 056 | 2 709 | +653 |
+| **Total** | **10 108** | **13 256** | **+3 148** |
+
+The mandated consolidation was implemented: one canonical acquisition record,
+one resource table consumed by both metadata and writer, one resource
+enumeration, `gl_bind()` and the legacy context helper extracted for reuse, a
+canonical-workload native fixture, consolidated verification, strict request
+decoding and one transaction-level error finalization. It did not reduce the
+measured total because the review also required additional completeness,
+identity, extent and domain checks and a qualification-side projection, which
+more than offset the removed projections.
+
+The implementation is 1 348 lines above the +1 800 upper working target and
+1 698 above the +1 450 preferred midpoint. Reaching those figures would require
+removing admitted acquisition checks or verified payload extents; this change
+does not do that. The remaining duplication is not a deferred design decision:
+the qualification projection and the capture record are two consumers of one
+native enumeration, and the native fixture now reuses prepared rendering
+resources. Further reduction is a scope decision, not a known local refactor.
+
+### Test source by file
+
+| File | Baseline | Current |
+| --- | --- | --- |
+| `tests/direct_workload.mm` | 360 | 650 |
+| `tests/test_capture.py` | 0 | 335 |
+| Other tests | 1 696 | 1 724 |
+| **Total** | **2 056** | **2 709** |
+
+The native fixture's growth is the interception scene and state-preservation
+assertions; it no longer creates its own framebuffer, program, buffers or
+textures.
