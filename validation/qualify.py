@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-from tools.compare import compare_pixels
+from tools.compare import canonical_pixels, compare_pixels
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root,
                             legacy_gl_context, sha256_bytes, sha256_file, workload_record, workload_resource)
