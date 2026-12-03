@@ -268,7 +268,7 @@ class CaptureTests(unittest.TestCase):
         next(item for item in report["artifacts"]
              if item["path"] == "workload.json").update(
             bytes=len(data), sha256=sha256_bytes(data))
-        (directory / "observation.json").write_text(json.dumps(report))
+        return report
 
     def test_authentic_process_predicates(self):
         base = {"architecture": "x86_64", "main_image_matched": True,
@@ -359,7 +359,8 @@ class CaptureTests(unittest.TestCase):
             document = json.loads((root / "workload.json").read_text())
             mutate(document, root)
             support.write_workload(root, document)
-            self._rebind_workload(root)
+            report = self._rebind_workload(root)
+            (root / "observation.json").write_text(json.dumps(report))
             with self.assertRaisesRegex(capture.CaptureError, fragment):
                 capture._stage(root, capture.admit_output(
                     support.scratch(self) / "out"), evidence_tier="synthetic",
