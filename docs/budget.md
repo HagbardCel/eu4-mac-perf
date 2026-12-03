@@ -5,7 +5,7 @@ baseline was 14,860 (11,760 implementation and enabling, 3,100 tests). Ordered
 OpenGL execution adds 2,285 maintained lines: 1,560 implementation and enabling
 and 725 tests, for 17,145 total. This exceeds the proposed +2,000 ceiling by
 285 lines; the conditional exception ceiling of +2,300 recommended in review is
-not exceeded. Final approval remains an operator decision.
+not exceeded. The integrated C2 approval below includes this allocation.
 
 | Responsibility | Consolidated | Ordered execution | Net |
 | --- | ---: | ---: | ---: |
@@ -171,6 +171,19 @@ control in `tests/direct_workload.mm` (+21). Build configuration is unchanged
 net. The integrated increment is 2 LOC under the +900 ceiling; the integrated
 repository total is 18,043, below the expected 18,045 ceiling.
 
-The integrated revision is pending explicit validator approval and independent
-qualification. No statement in this section is an approval of the integrated
-source closure.
+### Operator approval (integrated)
+
+On 2026-12-03 the operator approved:
+
+- integrated validator revision `c55b20714f4f89599497d10760d215db3d3ae878`
+  and its trusted source closure, six-case scope;
+- the integrated allocation of +898 net maintained LOC against `2f2a5b16`:
+  13,908 implementation and enabling, 4,135 tests, 18,043 total;
+- architectural target 29,500 unchanged.
+
+The approval includes the already merged ordered-execution (B2) allocation of
++2,285 against the consolidated baseline; that growth is part of the `2f2a5b16`
+base and is not counted again in the +898 integrated increment. Independent
+six-case qualification passed with all cases `exact`
+(`$EU4_EVIDENCE_ROOT/qualification/integrated-c55b2071/qualification.json`,
+SHA-256 `e44db3e06222010d4a7fc037eefd218eb876c89d45d46efb5f1fe410d320a25f`).
