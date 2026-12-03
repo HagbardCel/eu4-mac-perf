@@ -1,24 +1,31 @@
 /* Metal execution adapter: one implementation for development and trust.
  *
  * The adapter owns the device, command submission, completion and readback.
- * When replay is given a derived program artifact (a translated
- * implementation of the workload's original GLSL program), the adapter admits
- * that artifact against the validated workload, verifies the generated MSL
- * bytes and builds a typed program description. The backend never reads files
- * or knows the artifact format.
+ * When replay is given a derived program artifact (a translated implementation
+ * of the workload's original GLSL program), the adapter admits that artifact
+ * against the validated workload, verifies the generated MSL bytes and builds a
+ * typed program description. The backend never reads files or knows the
+ * artifact format.
+ *
+ * A single-program artifact describes the single-draw form. An ordered workload
+ * uses a program index: a small manifest associating canonical program-table
+ * indices with existing program artifacts. Both forms identify the artifact
+ * through the one --program argument.
  */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include <vector>
 
 #include "adapter.h"
 #include "adapter_io.h"
 #include "metal/backend.h"
 #include "workload_io.h"
-
 
 static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
                             const char *format, ...) {
@@ -31,66 +38,32 @@ static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
     return status;
 }
 
-static Eu4Status replay(const Eu4Workload *workload,
-                        const Eu4MetalProgram *program, bool omit,
-                        const char *out_dir, Eu4MetalIdentity *identity,
-                        char *reason, size_t reason_size) {
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-    if (device == nil) {
-        snprintf(reason, reason_size, "no Metal device is available");
-        return EU4_UNSUPPORTED;
+/* Read one JSON object from a caller-supplied path. The caller has already
+ * admitted the root artifact path; constituent paths are confined below. */
+static Eu4Status read_document(NSString *path, NSDictionary **out, char *reason,
+                               size_t reason_size) {
+    NSData *body = [NSData dataWithContentsOfFile:path];
+    if (body == nil) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the program artifact could not be read");
     }
-    if (identity != NULL) {
-        snprintf(identity->device, sizeof(identity->device), "%s",
-                 (device.name ?: @"unknown").UTF8String);
+    id root = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
+    if (![root isKindOfClass:NSDictionary.class]) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the program artifact is not a JSON object");
     }
-    id<MTLCommandQueue> queue = [device newCommandQueue];
-    if (queue == nil) {
-        snprintf(reason, reason_size, "no Metal command queue is available");
-        return EU4_EXECUTION_ERROR;
+    *out = (NSDictionary *)root;
+    return EU4_OK;
+}
+
+static NSString *absolute_path(const char *path) {
+    NSString *artifact = [NSString stringWithUTF8String:path];
+    artifact = artifact.stringByStandardizingPath;
+    if (!artifact.isAbsolutePath) {
+        artifact = [NSFileManager.defaultManager.currentDirectoryPath
+            stringByAppendingPathComponent:artifact];
     }
-    Eu4MetalResources *resources = NULL;
-    Eu4Status status = metal_prepare(device, workload, program, &resources,
-                                     reason, reason_size);
-    if (status == EU4_OK && !omit) {
-        id<MTLCommandBuffer> command = [queue commandBuffer];
-        status = metal_draw(resources, command, reason, reason_size);
-        if (status == EU4_OK) {
-            [command commit];
-            [command waitUntilCompleted];
-            if (command.status != MTLCommandBufferStatusCompleted) {
-                snprintf(reason, reason_size, "Metal command buffer status %ld",
-                         (long)command.status);
-                status = EU4_EXECUTION_ERROR;
-            } else if (command.error != nil) {
-                snprintf(reason, reason_size, "Metal command buffer error: %s",
-                         command.error.localizedDescription.UTF8String);
-                status = EU4_EXECUTION_ERROR;
-            }
-        }
-    }
-    if (status == EU4_OK) {
-        status = readback_result(
-            workload->target.width, workload->target.height, out_dir,
-            [&](uint8_t *pixels) {
-                /* Read the actual render target, not a candidate-provided copy. */
-                id<MTLTexture> target = metal_target_texture(resources);
-                if (target == nil || target.storageMode != MTLStorageModeShared) {
-                    snprintf(reason, reason_size,
-                             "the colour target is not directly readable");
-                    return EU4_UNSUPPORTED;
-                }
-                [target getBytes:pixels
-                     bytesPerRow:(NSUInteger)workload->target.width * 4u
-                      fromRegion:MTLRegionMake2D(0, 0, workload->target.width,
-                                                 workload->target.height)
-                     mipmapLevel:0];
-                return EU4_OK;
-            },
-            reason, reason_size);
-    }
-    metal_release(resources);
-    return status;
+    return artifact.stringByStandardizingPath;
 }
 
 /* Read and verify one generated MSL stage through the shared file-admission
@@ -162,6 +135,10 @@ static Eu4Status load_attributes(NSDictionary *records, Eu4MetalProgram *program
     return EU4_OK;
 }
 
+/* A sampler record carries its Metal unit, name and the derived texture-origin
+ * reconciliation. `flip_v` is required for a translated program's target-backed
+ * sampler and false otherwise; an absent field means the unchanged original
+ * orientation. */
 static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
                                char *reason, size_t reason_size) {
     if (records == nil) {
@@ -176,6 +153,12 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
         NSDictionary *record = (NSDictionary *)item;
         char name[EU4_NAME_CAP] = {0};
         uint32_t unit = 0;
+        bool flip = false;
+        id value = record[@"flip_v"];
+        if (value != nil && value != [NSNull null] && !eu4_io_decode(value, &flip)) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program sampler orientation is invalid");
+        }
         if (!eu4_io_name(record, @"name", name, sizeof(name)) || name[0] == 0 ||
             !eu4_io_field(record, @"unit", &unit) ||
             unit > EU4_METAL_MAX_SAMPLER_INDEX) {
@@ -187,6 +170,7 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
                               "two samplers share one Metal unit");
         }
         memcpy(program->samplers[unit].name, name, sizeof(name));
+        program->samplers[unit].flip_v = flip;
     }
     return EU4_OK;
 }
@@ -243,30 +227,17 @@ static Eu4Status load_uniforms(NSDictionary *record, size_t uniform_bound,
     return EU4_OK;
 }
 
-/* Parse a derived program artifact and admit it against the workload. */
-static Eu4Status load_program(const char *path, size_t uniform_bound,
-                              Eu4MetalProgram *program, NSData **vertex_data,
-                              NSData **fragment_data,
-                              NSMutableData **uniform_data, char *reason,
-                              size_t reason_size) {
-    NSString *artifact = [NSString stringWithUTF8String:path];
-    artifact = artifact.stringByStandardizingPath;
-    if (!artifact.isAbsolutePath) {
-        artifact = [NSFileManager.defaultManager.currentDirectoryPath
-            stringByAppendingPathComponent:artifact];
-    }
-    artifact = artifact.stringByStandardizingPath;
-    NSData *body = [NSData dataWithContentsOfFile:artifact];
-    if (body == nil) {
+/* Parse one derived program artifact and admit its internal structure. */
+static Eu4Status load_program(NSString *artifact, size_t uniform_bound,
+                              Eu4MetalProgram *program, NSMutableArray *retained,
+                              char *reason, size_t reason_size) {
+    NSDictionary *document = nil;
+    Eu4Status status = read_document(artifact, &document, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (document[@"programs"] != nil) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the program artifact could not be read");
+                          "an ordered program index is not a single program artifact");
     }
-    id root = [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
-    if (![root isKindOfClass:NSDictionary.class]) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the program artifact is not a JSON object");
-    }
-    NSDictionary *document = (NSDictionary *)root;
     uint32_t format = 0;
     if (!eu4_io_field(document, @"format_version", &format) || format != 2u) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
@@ -286,11 +257,14 @@ static Eu4Status load_program(const char *path, size_t uniform_bound,
     program->constants_binding = EU4_METAL_NO_BINDING;
     program->uniform_binding = EU4_METAL_NO_BINDING;
     NSString *directory = [artifact stringByDeletingLastPathComponent];
-    Eu4Status status = load_stage(
-        directory, vertex_stage, vertex_data, &program->vertex,
-        program->vertex_entry, program->vertex_identity, reason, reason_size);
+    __attribute__((objc_precise_lifetime)) NSData *vertex_data = nil;
+    __attribute__((objc_precise_lifetime)) NSData *fragment_data = nil;
+    __attribute__((objc_precise_lifetime)) NSMutableData *uniform_data = nil;
+    status = load_stage(directory, vertex_stage, &vertex_data, &program->vertex,
+                        program->vertex_entry, program->vertex_identity, reason,
+                        reason_size);
     if (status != EU4_OK) return status;
-    status = load_stage(directory, fragment_stage, fragment_data,
+    status = load_stage(directory, fragment_stage, &fragment_data,
                         &program->fragment, program->fragment_entry,
                         program->fragment_identity, reason, reason_size);
     if (status != EU4_OK) return status;
@@ -301,7 +275,7 @@ static Eu4Status load_program(const char *path, size_t uniform_bound,
                            reason_size);
     if (status != EU4_OK) return status;
     status = load_uniforms(document[@"uniforms"], uniform_bound, program,
-                           uniform_data, reason, reason_size);
+                           &uniform_data, reason, reason_size);
     if (status != EU4_OK) return status;
 
     id constants = document[@"constants"];
@@ -311,30 +285,227 @@ static Eu4Status load_program(const char *path, size_t uniform_bound,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "a translated program cannot declare a constant block");
     }
+    /* Keep every byte buffer and the uniform member array alive for the whole
+     * execution; the typed program borrows them. */
+    if (vertex_data != nil) [retained addObject:vertex_data];
+    if (fragment_data != nil) [retained addObject:fragment_data];
+    if (uniform_data != nil) [retained addObject:uniform_data];
     return EU4_OK;
+}
+
+/* Parse the ordered program index. Entries identify canonical program-table
+ * indices; a missing entry leaves that program to the reconstructed Sprite
+ * selection, which the backend admits only when the identities match. */
+static Eu4Status load_program_index(NSString *path, size_t program_count,
+                                    size_t uniform_bound, Eu4MetalProgram *programs,
+                                    NSMutableArray *retained, char *reason,
+                                    size_t reason_size) {
+    NSDictionary *document = nil;
+    Eu4Status status = read_document(path, &document, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (document[@"stages"] != nil) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "a single program artifact is not an ordered program index");
+    }
+    uint32_t format = 0;
+    if (!eu4_io_field(document, @"format_version", &format) || format != 1u) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the program index format version is not supported");
+    }
+    NSArray *entries = eu4_io_array(document, @"programs");
+    if (entries == nil || entries.count > program_count) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the program index is missing or has too many entries");
+    }
+    std::vector<bool> present(program_count, false);
+    NSString *directory = [path stringByDeletingLastPathComponent];
+    for (id item in entries) {
+        if (![item isKindOfClass:NSDictionary.class]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program index entry is invalid");
+        }
+        NSDictionary *record = (NSDictionary *)item;
+        uint32_t index = 0;
+        NSString *relative = eu4_io_string(record, @"artifact");
+        if (!eu4_io_field(record, @"program", &index) ||
+            index >= program_count || present[index] || relative == nil ||
+            relative.length == 0) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program index entry is incomplete, duplicated "
+                              "or outside the program table");
+        }
+        char detail[256] = {0};
+        status = eu4_io_read_file(directory, relative, NSNotFound, nil, NULL,
+                                  detail, sizeof(detail));
+        if (status != EU4_OK) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program index artifact is unconfined or "
+                              "unreadable: %s", detail);
+        }
+        NSString *artifact =
+            [directory stringByAppendingPathComponent:relative]
+                .stringByStandardizingPath;
+        status = load_program(artifact, uniform_bound, &programs[index],
+                              retained, reason, reason_size);
+        if (status != EU4_OK) return status;
+        present[index] = true;
+    }
+    /* Missing entries keep the reconstructed-Sprite selection. */
+    return EU4_OK;
+}
+
+static size_t uniform_bound(const Eu4Workload *workload) {
+    if (workload->operations == NULL) return workload->uniform_count;
+    size_t bound = 0;
+    for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
+        Eu4Operation operation = eu4_workload_operation(workload, i);
+        if (operation.kind == EU4_OP_DRAW &&
+            operation.value.draw.uniform_count > bound) {
+            bound = operation.value.draw.uniform_count;
+        }
+    }
+    return bound;
+}
+
+static Eu4Status replay(const Eu4Workload *workload,
+                        const Eu4MetalProgram *const *programs,
+                        size_t program_count, bool omit, const char *out_dir,
+                        Eu4MetalIdentity *identity, char *reason,
+                        size_t reason_size) {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (device == nil) {
+        snprintf(reason, reason_size, "no Metal device is available");
+        return EU4_UNSUPPORTED;
+    }
+    if (identity != NULL) {
+        snprintf(identity->device, sizeof(identity->device), "%s",
+                 (device.name ?: @"unknown").UTF8String);
+    }
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    if (queue == nil) {
+        snprintf(reason, reason_size, "no Metal command queue is available");
+        return EU4_EXECUTION_ERROR;
+    }
+    Eu4MetalResources *resources = NULL;
+    Eu4Status status = metal_prepare(device, workload, programs, program_count,
+                                     &resources, reason, reason_size);
+    if (status == EU4_OK && omit) {
+        /* Omission prepares the real target, programs and resources and reads
+           the prepared attachment without submitting a draw. */
+    } else if (status == EU4_OK) {
+        id<MTLCommandBuffer> command = [queue commandBuffer];
+        for (size_t i = 0;
+             status == EU4_OK && i < eu4_workload_operation_count(workload);
+             i++) {
+            status = metal_execute_operation(resources, i, command, reason,
+                                             reason_size);
+        }
+        if (status == EU4_OK) {
+            [command commit];
+            [command waitUntilCompleted];
+            if (command.status != MTLCommandBufferStatusCompleted) {
+                snprintf(reason, reason_size, "Metal command buffer status %ld",
+                         (long)command.status);
+                status = EU4_EXECUTION_ERROR;
+            } else if (command.error != nil) {
+                snprintf(reason, reason_size, "Metal command buffer error: %s",
+                         command.error.localizedDescription.UTF8String);
+                status = EU4_EXECUTION_ERROR;
+            }
+        }
+    }
+    const Eu4Target *output = eu4_workload_output(workload);
+    if (status == EU4_OK && output == NULL) {
+        snprintf(reason, reason_size, "the workload has no output attachment");
+        status = EU4_INVALID_INPUT;
+    }
+    if (status == EU4_OK) {
+        const uint32_t target_index =
+            workload->operations != NULL ? workload->output_target : 0;
+        status = readback_result(
+            output->width, output->height, out_dir,
+            [&](uint8_t *pixels) {
+                /* Read the actual declared output target, never a copy. */
+                id<MTLTexture> target =
+                    metal_target_texture(resources, target_index);
+                if (target == nil ||
+                    target.storageMode != MTLStorageModeShared) {
+                    snprintf(reason, reason_size,
+                             "the colour target is not directly readable");
+                    return EU4_UNSUPPORTED;
+                }
+                [target getBytes:pixels
+                     bytesPerRow:(NSUInteger)output->width * 4u
+                      fromRegion:MTLRegionMake2D(0, 0, output->width,
+                                                 output->height)
+                     mipmapLevel:0];
+                return EU4_OK;
+            },
+            reason, reason_size);
+    }
+    metal_release(resources);
+    return status;
 }
 
 Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path,
                            bool omit, const char *out_dir,
                            Eu4MetalIdentity *identity, char *reason,
                            size_t reason_size) {
-    if (workload->operations != NULL) {
-        snprintf(reason, reason_size,
-                 "ordered workloads are executed by the OpenGL backend");
-        return EU4_UNSUPPORTED;
+    if (workload == NULL) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "no workload was supplied");
     }
-    Eu4MetalProgram program;
-    const Eu4MetalProgram *selected = NULL;
-    __attribute__((objc_precise_lifetime)) NSData *vertex_data = nil;
-    __attribute__((objc_precise_lifetime)) NSData *fragment_data = nil;
-    __attribute__((objc_precise_lifetime)) NSMutableData *uniform_data = nil;
+    if (omit) {
+        if (workload->operations != NULL) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "ordered workloads do not support Metal omission");
+        }
+        const Eu4Target *target = eu4_workload_output(workload);
+        if (target == NULL ||
+            target->initialization != EU4_ATTACHMENT_SEED) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "Metal omission requires a seeded single-draw target");
+        }
+    }
+    const size_t program_count =
+        workload->operations != NULL ? workload->program_count : 1;
+    __attribute__((objc_precise_lifetime)) NSMutableArray *retained =
+        [NSMutableArray array];
+    __attribute__((objc_precise_lifetime)) NSMutableData *storage =
+        [NSMutableData dataWithLength:program_count * sizeof(Eu4MetalProgram)];
+    if (retained == nil || storage == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "out of memory for the program table");
+    }
+    Eu4MetalProgram *programs = (Eu4MetalProgram *)storage.mutableBytes;
+    memset(programs, 0, storage.length);
+    std::vector<bool> present(program_count, false);
+    for (size_t i = 0; i < program_count; i++) {
+        programs[i].constants_binding = EU4_METAL_NO_BINDING;
+        programs[i].uniform_binding = EU4_METAL_NO_BINDING;
+    }
     if (program_path != NULL && program_path[0] != 0) {
-        Eu4Status status = load_program(program_path, workload->uniform_count,
-                                        &program, &vertex_data, &fragment_data,
-                                        &uniform_data, reason, reason_size);
+        NSString *path = absolute_path(program_path);
+        Eu4Status status;
+        if (workload->operations != NULL) {
+            status = load_program_index(path, program_count, uniform_bound(workload),
+                                        programs, retained, reason, reason_size);
+        } else {
+            status = load_program(path, uniform_bound(workload), &programs[0],
+                                  retained, reason, reason_size);
+        }
         if (status != EU4_OK) return status;
-        selected = &program;
+        for (size_t i = 0; i < program_count; i++) {
+            present[i] = programs[i].vertex.data != NULL;
+        }
     }
-    return replay(workload, selected, omit, out_dir, identity, reason,
-                  reason_size);
+    std::vector<const Eu4MetalProgram *> table(program_count, nullptr);
+    for (size_t i = 0; i < program_count; i++) {
+        table[i] = present[i] ? &programs[i] : nullptr;
+    }
+    /* `programs` and every retained source must outlive execution. */
+    Eu4Status status = replay(workload, table.data(), program_count, omit,
+                              out_dir, identity, reason, reason_size);
+    (void)retained;
+    return status;
 }

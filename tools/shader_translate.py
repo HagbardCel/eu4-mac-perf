@@ -365,15 +365,117 @@ def _uniform_block(binding: int, block_name: str, members: list[tuple]) -> list[
     return lines
 
 
+def _read_call(code: str, open_paren: int) -> tuple[str, int]:
+    """Return a call's argument text and the index one past its closing paren."""
+    depth = 1
+    index = open_paren + 1
+    while index < len(code):
+        if code[index] == "(":
+            depth += 1
+        elif code[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return code[open_paren + 1:index], index + 1
+        index += 1
+    raise TranslationError("unbalanced texture2D call in the fragment stage")
+
+
+def _split_arguments(arguments: str) -> list[str]:
+    result = []
+    depth = 0
+    start = 0
+    for index, character in enumerate(arguments):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+        elif character == "," and depth == 0:
+            result.append(arguments[start:index])
+            start = index + 1
+    result.append(arguments[start:])
+    return [item.strip() for item in result]
+
+
+def _simple_identifier(text: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z_]\w*", text))
+
+
+def _rewrite_sampling(code: str, flipped: set[str],
+                      declared: set[str], helper: str | None) -> str:
+    """Rewrite texture2D calls and reconcile target-backed orientation.
+
+    A coordinate expression is passed to one generated helper function, so it
+    is evaluated exactly once. When the program has a target-backed sampler,
+    every residual texture2D call must name a declared sampler directly; an
+    indirect sampler would make the required orientation ambiguous.
+    """
+    strict = bool(flipped)
+    output = []
+    position = 0
+    while True:
+        start = code.find("texture2D", position)
+        if start < 0:
+            output.append(code[position:])
+            return "".join(output)
+        before = code[start - 1] if start else " "
+        after = start + len("texture2D")
+        boundary = (not (before.isalnum() or before == "_") and
+                    (after >= len(code) or
+                     not (code[after].isalnum() or code[after] == "_")))
+        open_paren = after
+        while open_paren < len(code) and code[open_paren].isspace():
+            open_paren += 1
+        if not boundary or open_paren >= len(code) or code[open_paren] != "(":
+            output.append(code[position:after])
+            position = after
+            continue
+        arguments, end = _read_call(code, open_paren)
+        parts = _split_arguments(arguments)
+        if not parts or not _simple_identifier(parts[0]):
+            if strict:
+                raise TranslationError(
+                    "a target-backed sampler must be sampled directly by its "
+                    "declared name")
+            output.append(code[position:end])
+            position = end
+            continue
+        sampler = parts[0]
+        if sampler not in declared:
+            if strict:
+                raise TranslationError(
+                    "a target-backed program samples through a sampler that is "
+                    "not declared in the fragment interface")
+            output.append(code[position:end])
+            position = end
+            continue
+        output.append(code[position:start])
+        if sampler in flipped:
+            if len(parts) != 2:
+                raise TranslationError(
+                    "target-backed sampling admits exactly the two-argument "
+                    "texture2D form")
+            coordinate = _rewrite_sampling(parts[1], flipped, declared, helper)
+            output.append(f"texture({sampler}, {helper}({coordinate}))")
+        else:
+            output.append(f"texture({', '.join(parts)})")
+        position = end
+
+
 def _rewrite(code: str, stage: str, records: dict[int, tuple],
              attributes: dict[str, int], varyings: dict[str, int],
              samplers: dict[str, int], uniforms: dict[str, dict],
              uniform_block: str | None, inactive_block: str | None,
-             fragment_output: str) -> str:
+             fragment_output: str, flipped_samplers: set[str]) -> str:
     output = ["#version 450"]
     stage_mask = EU4_STAGE_FRAGMENT if stage == "fragment" else EU4_STAGE_VERTEX
     if stage == "fragment":
         output.append(f"layout(location = 0) out vec4 {fragment_output};")
+    helper = None
+    if stage == "fragment" and flipped_samplers:
+        helper = _unique_identifier(code + "\n" + "\n".join(output),
+                                    "eu4_target_uv")
+        output.insert(1, f"vec2 {helper}(vec2 uv) {{ "
+                         "return vec2(uv.x, 1.0 - uv.y); }")
     members = []
     inactive = set()
     for number, line in enumerate(code.splitlines()):
@@ -415,6 +517,8 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
               uniforms[name]["array_length"], uniforms[name]["offset"])
              for name in sorted(members, key=lambda item: uniforms[item]["offset"])])
     text = "\n".join(output) + "\n"
+    if stage == "fragment":
+        text = _rewrite_sampling(text, flipped_samplers, set(samplers), helper)
     text = _LEGACY_TEXTURE_CALL.sub(
         lambda match: _LEGACY_TEXTURE[match.group(0)], text)
     if stage == "fragment":
@@ -489,7 +593,8 @@ def translate_program(vertex: bytes, fragment: bytes,
                       attribute_locations: dict[str, int],
                       sampler_units: dict[str, int] | None,
                       output: Path, compilers: dict[str, str] | None = None,
-                      uniforms: dict[str, Uniform] | None = None) -> dict:
+                      uniforms: dict[str, Uniform] | None = None,
+                      flipped_samplers: set[str] | None = None) -> dict:
     """Translate one program; `uniforms` carries captured metadata only."""
     output = admit_output(output)
     stages = (("vertex", "vert", "vertex_main", vertex),
@@ -555,6 +660,12 @@ def translate_program(vertex: bytes, fragment: bytes,
         [(type_name, name) for type_name, name, _array in fragment_varyings])
     samplers = _link_names(fragment_samplers, sampler_units or {},
                            "sampler bindings", MAX_SAMPLER_UNIT)
+    flipped_samplers = set(flipped_samplers or ())
+    unknown = flipped_samplers - set(samplers)
+    if unknown:
+        raise TranslationError(
+            "target-backed orientation requested for undeclared sampler "
+            f"{sorted(unknown)[0]}")
     uniform_layout = _link_uniforms(
         declarations(vertex_records, "uniform"),
         _referenced_identifiers(vertex_code, vertex_records),
@@ -573,7 +684,8 @@ def translate_program(vertex: bytes, fragment: bytes,
             name: {"location": location, "components": components[name]}
             for name, location in sorted(attributes.items())},
         "varyings": dict(sorted(varyings.items())),
-        "samplers": [{"name": name, "unit": unit}
+        "samplers": [{"name": name, "unit": unit,
+                      **({"flip_v": True} if name in flipped_samplers else {})}
                      for name, unit in sorted(samplers.items())],
         "uniforms": None if not uniform_layout else {
             "binding": UNIFORM_BINDING,
@@ -591,7 +703,7 @@ def translate_program(vertex: bytes, fragment: bytes,
         effective = _rewrite(preprocessed[stage], stage, records,
                              stage_attributes, varyings, samplers,
                              uniform_layout, uniform_block, inactive_block,
-                             fragment_output)
+                             fragment_output, flipped_samplers)
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective.encode("utf-8"))
         spirv_path = output / f"{stage}.spv"
@@ -686,12 +798,127 @@ def _observed_uniforms(records: list[dict]) -> dict[str, Uniform]:
     return observed
 
 
+def _observed_attributes(records: list[dict]) -> dict[str, tuple[int, int]]:
+    observed = {}
+    for record in records:
+        name = record.get("name")
+        location = record.get("location")
+        components = record.get("components")
+        if (not isinstance(name, str) or not name or name in observed or
+                type(location) is not int or not 0 <= location <= MAX_LOCATION or
+                type(components) is not int or not 1 <= components <= 4):
+            raise TranslationError(
+                "a captured attribute has an incomplete or invalid linkage")
+        observed[name] = (location, components)
+    return observed
+
+
+def _program_interface(document: dict, operations: list[dict]) -> tuple:
+    """One executable interface shared by every draw using a program."""
+    if not operations:
+        return None
+    textures = {item["id"]: item for item in document.get("textures", [])}
+    target_backed = {target["color_texture"] for target in document.get("targets", [])
+                     if "color_texture" in target}
+    attributes = samplers = uniforms = None
+    orientation: dict[str, bool] = {}
+    for operation in operations:
+        current_attributes = _observed_attributes(operation.get("attributes", []))
+        current_samplers = _observed(operation.get("samplers", []), "unit")
+        current_uniforms = _observed_uniforms(operation.get("uniforms", []))
+        if attributes is None:
+            attributes, samplers, uniforms = (current_attributes,
+                                              current_samplers,
+                                              current_uniforms)
+        elif (current_attributes != attributes or
+              current_samplers != samplers or
+              current_uniforms != uniforms):
+            raise TranslationError(
+                "draws sharing a program disagree on the captured executable "
+                "interface")
+        bindings = {}
+        for binding in operation.get("texture_bindings", []):
+            unit = binding.get("unit")
+            texture = binding.get("texture")
+            if type(unit) is not int or unit in bindings or not isinstance(texture, str):
+                raise TranslationError(
+                    "a captured texture binding is incomplete or duplicated")
+            bindings[unit] = texture
+        if set(bindings) != set(samplers.values()):
+            raise TranslationError(
+                "the captured texture bindings do not match the program's samplers")
+        for name, unit in samplers.items():
+            texture = bindings[unit]
+            if texture not in textures:
+                raise TranslationError(
+                    f"sampler {name} binds an undeclared texture resource")
+            backed = texture in target_backed
+            if name in orientation and orientation[name] != backed:
+                raise TranslationError(
+                    f"sampler {name} switches between render-target and uploaded "
+                    "texture origins, which the derived interface cannot express")
+            orientation[name] = backed
+    return (attributes, samplers, uniforms,
+            {name for name, backed in orientation.items() if backed})
+
+
+def _prepare_ordered(document: dict, source: Path, destination: Path,
+                     arguments: argparse.Namespace) -> dict:
+    """Translate every used program once and write the ordered program index."""
+    destination = admit_output(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    programs = document.get("programs")
+    operations = document.get("operations")
+    if not isinstance(programs, list) or not isinstance(operations, list):
+        raise TranslationError("an ordered workload has no program or operation table")
+    indices = {}
+    for index, program in enumerate(programs):
+        identifier = program.get("id") if isinstance(program, dict) else None
+        if (not isinstance(identifier, str) or not identifier or
+                identifier in indices):
+            raise TranslationError("an ordered program identity is missing or duplicated")
+        indices[identifier] = index
+    by_program: dict[int, list[dict]] = {index: [] for index in range(len(programs))}
+    for operation in operations:
+        if not isinstance(operation, dict):
+            raise TranslationError("an ordered operation is not an object")
+        if operation.get("kind") != "draw":
+            continue
+        identifier = operation.get("program")
+        if not isinstance(identifier, str) or identifier not in indices:
+            raise TranslationError("a draw references an unknown program")
+        by_program[indices[identifier]].append(operation)
+    compilers = {"glslangValidator": arguments.glslang,
+                 "spirv-cross": arguments.spirv_cross}
+    entries = []
+    for index, program in enumerate(programs):
+        interface = _program_interface(document, by_program[index])
+        if interface is None:
+            continue
+        attributes, samplers, uniforms, flipped = interface
+        vertex = workload_resource(document, source, program["vertex"]["source"])
+        fragment = workload_resource(document, source, program["fragment"]["source"])
+        artifact = destination / f"program-{index}"
+        translate_program(
+            vertex, fragment,
+            {name: location for name, (location, _width) in attributes.items()},
+            samplers, artifact, compilers, uniforms, flipped)
+        entries.append({"program": index,
+                        "artifact": f"program-{index}/program.json"})
+    index_document = {"format_version": 1, "programs": entries}
+    (destination / "program.json").write_text(
+        json.dumps(index_document, indent=2, sort_keys=True) + "\n")
+    return index_document
+
+
 def _prepare(arguments: argparse.Namespace) -> dict:
     destination = Path(arguments.out).expanduser().resolve()
     source = arguments.input.expanduser().resolve()
     if source == destination:
         raise TranslationError("the output directory must differ from the input")
     document = json.loads((source / "workload.json").read_text())
+    if "operations" in document:
+        return _prepare_ordered(document, source, destination, arguments)
     program = document["program"]
     vertex = workload_resource(document, source, program["vertex"]["source"])
     fragment = workload_resource(document, source, program["fragment"]["source"])

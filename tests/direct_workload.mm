@@ -407,16 +407,16 @@ int main(int argc, char **argv) {
 
         /* Ordered execution control: invalid initial index bytes are corrected
          * by operation 0 and consumed by operation 1. */
-        uint16_t bad_indices[3] = {1000, 1000, 1000};
-        uint16_t good_indices[3] = {0, 1, 2};
-        uint16_t original_bad[3];
+        uint32_t bad_indices[3] = {1000, 1000, 1000};
+        uint32_t good_indices[3] = {0, 1, 2};
+        uint32_t original_bad[3];
         memcpy(original_bad, bad_indices, sizeof(bad_indices));
         Eu4Buffer ordered_buffers[2] = {
             workload.buffers[0],
             {{(const uint8_t *)bad_indices, sizeof(bad_indices)}}};
         Eu4DrawOperation draw = eu4_workload_single_draw_view(&workload);
         draw.draw.indexed = true;
-        draw.draw.index_type = 0x1403u;
+        draw.draw.index_type = 0x1405u;
         draw.draw.index_buffer = 1;
         draw.draw.index_offset = 0;
         draw.draw.count = 3;
@@ -482,23 +482,156 @@ int main(int argc, char **argv) {
                 eu4_gl_context_close(cursor_context, cursor_format);
             }
         }
-        /* The typed Metal entry point must refuse the same ordered workload
-         * before any GPU resource exists; the replay adapter refuses earlier. */
+        /* The typed Metal entry point executes the same ordered operation
+         * sequence over persistent resources. A synthetic derived program
+         * avoids the serialized artifact reader: this control exercises the
+         * interface a future live producer invokes directly. */
         id<MTLDevice> metal_device = MTLCreateSystemDefaultDevice();
         if (metal_device == nil) {
             fprintf(stderr, "ordered control has no Metal device\n");
             failures++;
         } else {
-            Eu4MetalResources *resources = NULL;
-            Eu4Status status = metal_prepare(metal_device, &ordered, NULL,
-                                             &resources, reason,
-                                             sizeof(reason));
-            metal_release(resources);
-            if (status != EU4_UNSUPPORTED ||
-                strstr(reason, "ordered") == NULL) {
-                fprintf(stderr,
-                        "ordered typed Metal refusal was not established: %d (%s)\n",
+            static const char direct_vertex_glsl[] =
+                "#version 120\n"
+                "attribute vec2 in_POSITION;\n"
+                "void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
+            static const char direct_fragment_glsl[] =
+                "#version 120\n"
+                "void main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n";
+            static const char direct_vertex_msl[] = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+struct vin { float2 position [[attribute(0)]]; };
+struct vout { float4 position [[position]]; };
+vertex vout direct_vertex(vin in [[stage_in]]) {
+    vout out;
+    out.position = float4(in.position, 0.0, 1.0);
+    return out;
+}
+)MSL";
+            static const char direct_fragment_msl[] = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+fragment float4 direct_fragment() {
+    return float4(1.0, 0.0, 0.0, 1.0);
+}
+)MSL";
+            Eu4Program direct_source = {
+                .vertex = {(const uint8_t *)direct_vertex_glsl,
+                           sizeof(direct_vertex_glsl) - 1},
+                .fragment = {(const uint8_t *)direct_fragment_glsl,
+                             sizeof(direct_fragment_glsl) - 1}};
+            eu4_workload_set_shader_identities(&direct_source);
+            Eu4MetalProgram direct_program = {};
+            direct_program.vertex = {(const uint8_t *)direct_vertex_msl,
+                                     sizeof(direct_vertex_msl) - 1};
+            direct_program.fragment = {(const uint8_t *)direct_fragment_msl,
+                                       sizeof(direct_fragment_msl) - 1};
+            strcpy(direct_program.vertex_entry, "direct_vertex");
+            strcpy(direct_program.fragment_entry, "direct_fragment");
+            memcpy(direct_program.vertex_identity, direct_source.vertex_identity,
+                   EU4_HASH_CAP);
+            memcpy(direct_program.fragment_identity,
+                   direct_source.fragment_identity, EU4_HASH_CAP);
+            strcpy(direct_program.attributes[0].name, "in_POSITION");
+            direct_program.attributes[0].components = 2;
+            direct_program.constants_binding = EU4_METAL_NO_BINDING;
+            direct_program.uniform_binding = EU4_METAL_NO_BINDING;
+            Eu4Workload metal_ordered = ordered;
+            metal_ordered.programs = &direct_source;
+            metal_ordered.program_count = 1;
+            const Eu4MetalProgram *table[1] = {&direct_program};
+            Eu4MetalResources *metal = NULL;
+            Eu4Status status = metal_prepare(metal_device, &metal_ordered, table,
+                                             1, &metal, reason, sizeof(reason));
+            if (status == EU4_OK) {
+                id<MTLCommandQueue> queue = [metal_device newCommandQueue];
+                if (queue == nil) {
+                    fprintf(stderr, "ordered Metal control has no queue\n");
+                    failures++;
+                } else {
+                    id<MTLCommandBuffer> command = [queue commandBuffer];
+                    const struct {
+                        size_t index;
+                        Eu4Status expected;
+                    } sequence[] = {{1, EU4_INVALID_INPUT}, {0, EU4_OK},
+                                    {0, EU4_INVALID_INPUT}, {1, EU4_OK}};
+                    for (size_t step = 0;
+                         step < sizeof(sequence) / sizeof(sequence[0]); step++) {
+                        Eu4Status observed = metal_execute_operation(
+                            metal, sequence[step].index, command, reason,
+                            sizeof(reason));
+                        if (observed != sequence[step].expected) {
+                            fprintf(stderr,
+                                    "ordered Metal step %zu: expected %d, got %d (%s)\n",
+                                    step, (int)sequence[step].expected,
+                                    (int)observed, reason);
+                            failures++;
+                            break;
+                        }
+                    }
+                    [command commit];
+                    [command waitUntilCompleted];
+                    if (command.status != MTLCommandBufferStatusCompleted ||
+                        command.error != nil) {
+                        fprintf(stderr, "ordered Metal command failed: %s\n",
+                                command.error.localizedDescription.UTF8String
+                                    ?: "status");
+                        failures++;
+                    }
+                    /* One prepared execution is bound to one command buffer. */
+                    Eu4MetalResources *bound = NULL;
+                    status = metal_prepare(metal_device, &metal_ordered, table,
+                                           1, &bound, reason, sizeof(reason));
+                    if (status == EU4_OK) {
+                        id<MTLCommandBuffer> first = [queue commandBuffer];
+                        id<MTLCommandBuffer> second = [queue commandBuffer];
+                        if (metal_execute_operation(bound, 0, first, reason,
+                                                    sizeof(reason)) != EU4_OK) {
+                            fprintf(stderr, "command-buffer control step 0 failed\n");
+                            failures++;
+                        }
+                        if (metal_execute_operation(bound, 1, second, reason,
+                                                    sizeof(reason))
+                                != EU4_INVALID_INPUT) {
+                            fprintf(stderr,
+                                    "alternate command buffer was not refused\n");
+                            failures++;
+                        }
+                        if (metal_execute_operation(bound, 1, first, reason,
+                                                    sizeof(reason)) != EU4_OK) {
+                            fprintf(stderr,
+                                    "admitted command buffer could not continue\n");
+                            failures++;
+                        }
+                        [first commit];
+                        [first waitUntilCompleted];
+                    } else {
+                        fprintf(stderr,
+                                "command-buffer control preparation failed\n");
+                        failures++;
+                    }
+                    metal_release(bound);
+                }
+            } else {
+                fprintf(stderr, "ordered Metal preparation failed: %d (%s)\n",
                         (int)status, reason);
+                failures++;
+            }
+            metal_release(metal);
+            /* A mismatched derived program is refused before any GPU object is
+               retained; releasing the returned (null) handle is safe. */
+            Eu4MetalProgram mismatched = direct_program;
+            memset(mismatched.vertex_identity, '0',
+                   sizeof(mismatched.vertex_identity) - 1);
+            Eu4MetalResources *partial = NULL;
+            const Eu4MetalProgram *bad_table[1] = {&mismatched};
+            status = metal_prepare(metal_device, &metal_ordered, bad_table, 1,
+                                   &partial, reason, sizeof(reason));
+            metal_release(partial);
+            if (status != EU4_INVALID_INPUT || partial != NULL) {
+                fprintf(stderr, "partial Metal preparation was not refused: %d\n",
+                        (int)status);
                 failures++;
             }
         }

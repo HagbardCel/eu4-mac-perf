@@ -160,6 +160,50 @@ CASES = {
 # One authoritative authentic workload, executed by the Metal backend from an
 # automatically translated program. The OpenGL driver/context expectation does
 # not apply to the Metal execution.
+ORDERED_CONTINUITY = {   'architecture': 'arm64',
+    'contribution': None,
+    'draws': 7,
+    'ends_with_output': True,
+    'evidence_tier': 'synthetic',
+    'import_sha256': 'bf0228ac68e5c73a44ddb3bb94d90de0b260234b7b85af9a9068f7090e5040a3',
+    'input_sha256': '1d4893d2607e1b9c79c2a5d62e04da5cde9bd87a21e3e5281cbb539e51030327',
+    'omission_reference': {   'layout': 'RGBA8',
+                              'member': 'omission.rgba',
+                              'origin': 'top_left',
+                              'sha256': '577c18e7087501cba4e970698977f9f1ec6bca15aa3b0b31e64f35bd725e3e5f'},
+    'omit_sha256': [   '20e65596fe7c15642996b35ef3054f8c93a772fc0e91f66b3174ae8ff26a2921',
+                       '577c18e7087501cba4e970698977f9f1ec6bca15aa3b0b31e64f35bd725e3e5f',
+                       '20e65596fe7c15642996b35ef3054f8c93a772fc0e91f66b3174ae8ff26a2921',
+                       '577c18e7087501cba4e970698977f9f1ec6bca15aa3b0b31e64f35bd725e3e5f',
+                       '20e65596fe7c15642996b35ef3054f8c93a772fc0e91f66b3174ae8ff26a2921',
+                       '577c18e7087501cba4e970698977f9f1ec6bca15aa3b0b31e64f35bd725e3e5f',
+                       '577c18e7087501cba4e970698977f9f1ec6bca15aa3b0b31e64f35bd725e3e5f'],
+    'operations': 11,
+    'pixels': 16,
+    'post_sha256': [   '07efb94c9e43e742883175e2105dbba8d41776018ff0ad4e625cc69423b6f12f',
+                       '8fc3bf4930b82e7412b405ba1ef897e9fae4ac75f213a0f32af0a40c2a79892a',
+                       '0d941fd633410068ed2051dcaca81f44d889cbbbc279eeddd0ec66b083b915e9',
+                       '0e0cd7bc1e46e00c241a6817c54d1d952950fc311a23dec5b43a81023e8cc59c',
+                       'fa5a6c4e3c6b913fab637f15616edc332592e20db6ce05f585071e9c570e580d',
+                       '22885a34dcf16cd256542569011d2aa7f59ec7c58481c8b4765724187c1c6d2d',
+                       '4be79574ea81347fc89d5e842974ce72dd659b760e7e6f10e39fde8de0aedb8e'],
+    'reference': {   'layout': 'RGBA8',
+                     'member': 'final.rgba',
+                     'origin': 'top_left',
+                     'sha256': '4be79574ea81347fc89d5e842974ce72dd659b760e7e6f10e39fde8de0aedb8e'},
+    'restore_sha256': [   '20e65596fe7c15642996b35ef3054f8c93a772fc0e91f66b3174ae8ff26a2921',
+                          '577c18e7087501cba4e970698977f9f1ec6bca15aa3b0b31e64f35bd725e3e5f',
+                          '07efb94c9e43e742883175e2105dbba8d41776018ff0ad4e625cc69423b6f12f',
+                          '8fc3bf4930b82e7412b405ba1ef897e9fae4ac75f213a0f32af0a40c2a79892a',
+                          '0d941fd633410068ed2051dcaca81f44d889cbbbc279eeddd0ec66b083b915e9',
+                          '0e0cd7bc1e46e00c241a6817c54d1d952950fc311a23dec5b43a81023e8cc59c',
+                          '22885a34dcf16cd256542569011d2aa7f59ec7c58481c8b4765724187c1c6d2d'],
+    'workload': 'ordered-resource-continuity'}
+
+CASES["ordered-gl"] = {**ORDERED_CONTINUITY, "kind": "ordered-gl"}
+CASES["ordered-metal"] = {**ORDERED_CONTINUITY, "kind": "ordered-metal",
+                         "translated": True}
+
 CASES["offscreen-metal-translated"] = {
     **{key: CASES["offscreen-isolated-capture"][key] for key in (
         "evidence_tier", "workload", "input_sha256", "import_sha256", "reference",
@@ -171,12 +215,10 @@ CASES["offscreen-metal-translated"] = {
 
 MANDATORY = tuple(CASES)
 
-
 class QualificationProblem(RuntimeError):
     def __init__(self, status: str, message: str):
         super().__init__(message)
         self.status = status
-
 
 def admitted_observation(path: Path, directory: Path) -> Path:
     """Admit one candidate-generated file before trusted consumption."""
@@ -184,7 +226,6 @@ def admitted_observation(path: Path, directory: Path) -> Path:
         return admitted_output_file(Path(path), Path(directory))
     except EvidenceError as refused:
         raise QualificationProblem("execution_error", str(refused)) from refused
-
 
 def admit_qualification_output(path: Path | str) -> Path:
     """Admit the fresh report root; a symlinked root is never followed."""
@@ -197,7 +238,6 @@ def admit_qualification_output(path: Path | str) -> Path:
     except EvidenceError as refused:
         raise QualificationProblem("execution_error", str(refused)) from refused
 
-
 def git(candidate: Path, *arguments: str) -> str:
     completed = subprocess.run(["git", "-C", str(candidate), *arguments],
                                capture_output=True, text=True)
@@ -205,11 +245,9 @@ def git(candidate: Path, *arguments: str) -> str:
         raise QualificationProblem("execution_error", completed.stderr.strip())
     return completed.stdout
 
-
 def macos_build() -> str:
     return subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.osversion"],
                                    text=True).strip()
-
 
 def toolchain() -> dict:
     clang = subprocess.check_output(["/usr/bin/xcrun", "--find", "clang"],
@@ -237,7 +275,6 @@ def toolchain() -> dict:
             "linker_sha256": sha256_file(Path(linker)),
             "sdk_version": sdk_version,
             "sdk_settings_sha256": sha256_file(settings) if settings.is_file() else None}
-
 
 def materialise(candidate: Path, commit: str, destination: Path) -> dict:
     """Copy the reviewed candidate source closure out of immutable Git objects."""
@@ -270,18 +307,15 @@ def materialise(candidate: Path, commit: str, destination: Path) -> dict:
         digests[relative] = sha256_bytes(body)
     return digests
 
-
 def compiler_flags(tools: dict, architecture: str) -> list[str]:
     return [tools["clang"], "-arch", architecture, "-O2",
             "-Wno-deprecated-declarations", "-isysroot", tools["sdk"]]
-
 
 def compiler_inputs(candidate_sources: Path, tools: dict) -> tuple[Path, ...]:
     """Everything the trusted compiler may read besides its own build directory."""
     return (candidate_sources, REPO_ROOT / "renderer", REPO_ROOT / "validation",
             REPO_ROOT / "tools", Path(tools["sdk"]), Path(tools["resource"]),
             Path(tools["clang"]).resolve().parent.parent)
-
 
 def build(command: list[str], *, directory: Path, readable=(), linker: Path) -> dict:
     completed = worker.compile(command, readable=readable, writable=directory,
@@ -290,7 +324,6 @@ def build(command: list[str], *, directory: Path, readable=(), linker: Path) -> 
         raise QualificationProblem(
             "execution_error", "trusted build failed: " + completed.stderr[-3000:])
     return {"command": [str(argument) for argument in command]}
-
 
 def compile_host(candidate_sources: Path, build_dir: Path, architecture: str,
                  tools: dict, name: str, define: str, sources: list[str],
@@ -308,7 +341,6 @@ def compile_host(candidate_sources: Path, build_dir: Path, architecture: str,
                    directory=build_dir, readable=readable,
                    linker=Path(tools["linker"]))
     return executable, recipe
-
 
 def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
                tools: dict) -> tuple:
@@ -343,7 +375,6 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
     recipe.append(link)
     return executable, recipe
 
-
 def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str,
                   tools: dict) -> tuple:
     executable, recipe = compile_host(
@@ -354,7 +385,6 @@ def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str,
          str(candidate_sources / "renderer/metal/backend.mm"),
          str(REPO_ROOT / "renderer/workload.mm")], "Metal")
     return executable, [recipe]
-
 
 def compile_function(candidate_sources: Path, build_dir: Path,
                      architecture: str, tools: dict) -> tuple:
@@ -369,7 +399,6 @@ def compile_function(candidate_sources: Path, build_dir: Path,
                    directory=build_dir, readable=readable,
                    linker=Path(tools["linker"]))
     return executable, [recipe]
-
 
 def import_binding(name: str, required: set[str], *,
                    expected_sha256: str | None = None,
@@ -406,20 +435,17 @@ def import_binding(name: str, required: set[str], *,
             "source_revision": record.get("source_revision"),
             "evidence_tier": record.get("evidence_tier")}
 
-
 def input_dir(name: str) -> Path:
     path = root() / "workloads" / name / "input"
     if not path.is_dir():
         raise QualificationProblem("missing_evidence", f"no workload input for {name}")
     return path
 
-
 def blob_bytes(workload: dict, identity: str) -> bytes:
     try:
         return workload_resource(workload, input_dir(workload["name"]), identity)
     except EvidenceError as refused:
         raise QualificationProblem("invalid_provenance", str(refused)) from refused
-
 
 def reference_bytes(name: str, entry: dict) -> bytes:
     path = root() / "workloads" / name / "reference" / entry["member"]
@@ -433,9 +459,8 @@ def reference_bytes(name: str, entry: dict) -> bytes:
             f"reference {entry['member']} for {name} does not match its pinned identity")
     return data
 
-
-def verified_case_inputs(case: dict) -> tuple[dict, Path, bytes, bytes, str]:
-    """Pin the manifest, reference and seed; the manifest is read exactly once."""
+def workload_manifest(case: dict) -> tuple[dict, Path, str]:
+    """The one manifest-reading and digest-admission path."""
     name = case["workload"]
     directory = input_dir(name)
     try:
@@ -447,7 +472,12 @@ def verified_case_inputs(case: dict) -> tuple[dict, Path, bytes, bytes, str]:
     if identity != case["input_sha256"]:
         raise QualificationProblem("invalid_provenance",
                                    "workload input is not the pinned one")
-    workload = dict(json.loads(manifest), name=name)
+    return dict(json.loads(manifest), name=name), directory, identity
+
+def verified_case_inputs(case: dict) -> tuple[dict, Path, bytes, bytes, str]:
+    """Pin the manifest, reference and seed; the manifest is read exactly once."""
+    name = case["workload"]
+    workload, directory, identity = workload_manifest(case)
     reference = reference_bytes(name, case["reference"])
     seed = seed_from_workload(workload)
     declared = workload["target"]["initial_color"]
@@ -459,6 +489,95 @@ def verified_case_inputs(case: dict) -> tuple[dict, Path, bytes, bytes, str]:
             "the normalized seed is not the original pre-draw observation")
     return workload, directory, reference, seed, identity
 
+def workload_output_target(workload: dict) -> dict:
+    """Resolve the effective output attachment from either workload form."""
+    if "operations" not in workload:
+        return workload["target"]
+    targets = {item["id"]: item for item in workload["targets"]}
+    output = workload.get("output")
+    if output not in targets:
+        raise QualificationProblem("invalid_provenance",
+                                   "the ordered workload output is not a target")
+    return targets[output]
+
+def ordered_draws(workload: dict) -> list[dict]:
+    return [dict(operation, operation_index=index)
+            for index, operation in enumerate(workload["operations"])
+            if operation.get("kind") == "draw"]
+
+def effective_buffer_bytes(workload: dict, operation_index: int,
+                           identity: str) -> bytes:
+    """One buffer resource's bytes as visible to a later ordered operation."""
+    body = bytearray(blob_bytes(workload, identity))
+    for operation in workload["operations"][:operation_index]:
+        if (operation.get("kind") != "buffer_update" or
+                operation.get("buffer") != identity):
+            continue
+        update = blob_bytes(workload, operation["data"])
+        offset = operation["offset"]
+        body[offset:offset + len(update)] = update
+    return bytes(body)
+
+def verified_ordered_inputs(case: dict) -> tuple:
+    """Pin one ordered workload, its final reference and its draw images.
+
+    The manifest is read exactly once. Every reference member is verified
+    against its pinned identity before any compilation or execution. The input
+    directory contains no expected image or intermediate reference.
+    """
+    name = case["workload"]
+    workload, directory, identity = workload_manifest(case)
+    output = workload_output_target(workload)
+    draws = ordered_draws(workload)
+    if len(draws) != case["draws"]:
+        raise QualificationProblem(
+            "invalid_provenance",
+            f"the ordered workload has {len(draws)} draws, expected {case['draws']}")
+    if len(workload["operations"]) != case["operations"]:
+        raise QualificationProblem(
+            "invalid_provenance",
+            "the ordered workload operation count is not the pinned one")
+    if case.get("ends_with_output"):
+        last = workload["operations"][-1]
+        if last.get("kind") != "draw" or last.get("target") != workload["output"]:
+            raise QualificationProblem(
+                "invalid_provenance",
+                "the ordered workload does not end in a draw to its output target")
+    reference = reference_bytes(name, case["reference"])
+    omission = reference_bytes(name, case["omission_reference"])
+    draw_images = [
+        (reference_bytes(name, {"member": f"draw-{index}-restore.rgba",
+                                "sha256": case["restore_sha256"][index]}),
+         reference_bytes(name, {"member": f"draw-{index}-post.rgba",
+                                "sha256": case["post_sha256"][index]}))
+        for index in range(case["draws"])]
+    omit_images = [
+        reference_bytes(name, {"member": f"omit-{index}-restore.rgba",
+                               "sha256": case["omit_sha256"][index]})
+        for index in range(case["draws"])]
+    extent = output["width"] * output["height"] * 4
+    if any(len(item) != extent for item in (reference, omission)):
+        raise QualificationProblem("invalid_provenance",
+                                   "the ordered reference extent is not the target extent")
+    targets = {item["id"]: item for item in workload["targets"]}
+    for index, draw in enumerate(draws):
+        target = targets[draw["target"]]
+        draw_extent = target["width"] * target["height"] * 4
+        if any(len(item) != draw_extent for item in draw_images[index]):
+            raise QualificationProblem(
+                "invalid_provenance",
+                f"draw {index} reference extent is not its target extent")
+        if len(omit_images[index]) != draw_extent:
+            raise QualificationProblem(
+                "invalid_provenance",
+                f"omission {index} reference extent is not its target extent")
+    return workload, directory, reference, omission, draw_images, omit_images, identity
+
+def ordered_import_hashes(case: dict) -> set[str]:
+    return ({case["reference"]["sha256"],
+             case["omission_reference"]["sha256"]}
+            | set(case["restore_sha256"]) | set(case["post_sha256"])
+            | set(case["omit_sha256"]))
 
 def compare_native(reference: bytes, actual: bytes, case: dict, width: int,
                    height: int, actual_origin: str) -> dict:
@@ -467,35 +586,69 @@ def compare_native(reference: bytes, actual: bytes, case: dict, width: int,
                           reference_origin=case["reference"]["origin"],
                           actual_layout="BGRA8", actual_origin=actual_origin)
 
-
 def resource_labels(bindings: dict) -> dict:
     """Use the first binding as a process-independent resource identity."""
     representatives = {}
     return {name: None if identity is None else representatives.setdefault(identity, name)
             for name, identity in sorted(bindings.items())}
 
+def canonical_rendering(workload: dict, *, expected: bool = False,
+                        operation: dict | None = None) -> dict:
+    """Normalize descriptors and payload identities from either source.
 
-def canonical_rendering(workload: dict, *, expected: bool = False) -> dict:
-    """Normalize descriptors and payload identities from either source."""
+    With `operation`, the view describes one draw from the ordered contract;
+    otherwise it describes the single-draw form. Resource labels are names or
+    units, never native names, so an expected manifest and an observed live
+    workload compare by role rather than by synthesized identifier.
+    """
     def digest(identity):
         return workload_record(workload, identity)["sha256"]
 
     def bound_resources(records, key, reference):
         return resource_labels({item[key]: item[reference] for item in records})
 
-    attributes = [item for item in workload["attributes"] if item["enabled"]]
+    operation_index = None if operation is None else operation.get("operation_index")
+    if operation is None:
+        program = workload["program"]
+        target = workload["target"]
+        draw = workload["draw"]
+        attributes = [item for item in workload["attributes"] if item["enabled"]]
+        uniforms = workload["uniforms"]
+        samplers = workload["samplers"]
+        bindings = workload.get("texture_bindings")
+        textures = workload["textures"]
+    else:
+        programs = {item["id"]: item for item in workload["programs"]}
+        targets = {item["id"]: item for item in workload["targets"]}
+        program = programs[operation["program"]]
+        target = targets[operation["target"]]
+        draw = operation["draw"]
+        attributes = [item for item in operation["attributes"] if item["enabled"]]
+        uniforms = operation.get("uniforms", [])
+        samplers = operation.get("samplers", [])
+        bindings = operation.get("texture_bindings", [])
+        referenced = {item["texture"] for item in bindings}
+        textures = [item for item in workload["textures"]
+                    if item["id"] in referenced]
+    def buffer_digest(identity):
+        if operation_index is None:
+            return digest(identity)
+        return sha256_bytes(effective_buffer_bytes(workload, operation_index,
+                                                   identity))
+
     labels = bound_resources(attributes, "name", "buffer")
-    textures = workload["textures"]
-    bindings = workload.get("texture_bindings")
     if bindings is None:
         # Frozen manifests represent one distinct texture resource per unit.
         legacy, textures, bindings = textures, [], []
         for item in legacy:
             gl = dict(item["gl_sampler"])
             identity = str(item["unit"])
-            textures.append({"id": identity, "target": item["target"], "levels": item["levels"],
-                             "base_level": gl.pop("base_level"), "max_level": gl.pop("max_level")})
-            sampler = {key: item[key] for key in ("min_filter", "mag_filter", "wrap_s", "wrap_t")}
+            textures.append({"id": identity, "target": item["target"],
+                             "levels": item["levels"],
+                             "base_level": gl.pop("base_level"),
+                             "max_level": gl.pop("max_level")})
+            sampler = {key: item[key]
+                       for key in ("min_filter", "mag_filter", "wrap_s", "wrap_t")}
             bindings.append({"unit": item["unit"], "texture": identity,
                              "sampler": {**sampler, "gl_sampler": gl}})
     units = bound_resources(bindings, "unit", "texture")
@@ -506,43 +659,49 @@ def canonical_rendering(workload: dict, *, expected: bool = False) -> dict:
 
     shader_digests = {}
     for stage in ("vertex", "fragment"):
-        identity = workload["program"][stage]["source"]
+        identity = program[stage]["source"]
         if expected:
             # The GL compiler adapter supplies a trailing newline to the driver.
             body = blob_bytes(workload, identity)
-            shader_digests[stage] = sha256_bytes(body if body.endswith(b"\n") else body + b"\n")
+            shader_digests[stage] = sha256_bytes(
+                body if body.endswith(b"\n") else body + b"\n")
         else:
             shader_digests[stage] = digest(identity)
 
-    target = workload["target"]
     target_fields = ("width", "height", "internal_format", "samples", "srgb",
                      "color_bits", "depth_bits", "stencil_bits")
     return {
-        "draw": workload["draw"],
+        "draw": {**draw,
+                 **({"index_buffer": buffer_digest(draw["index_buffer"])}
+                    if draw.get("indexed") and
+                    isinstance(draw.get("index_buffer"), str) else {})},
         "target": {field: target[field] for field in target_fields},
-        "counts": (len(attributes), len(workload["uniforms"]), len(workload["samplers"]),
+        "counts": (len(attributes), len(uniforms), len(samplers),
                    len(bindings)),
         "attributes": {item["name"]: {**item, "buffer": labels[item["name"]],
-                                     "sha256": digest(item["buffer"])} for item in attributes},
+                                     "sha256": buffer_digest(item["buffer"])}
+                       for item in attributes},
         "uniforms": {item["name"]: {
-            "type": item["type"], "rows": item.get("rows", item.get("components")),
+            "type": item["type"],
+            "rows": item.get("rows", item.get("components")),
             "columns": item.get("columns", 1), "elements": item["elements"],
-            "sha256": digest(item["buffer"])} for item in workload["uniforms"]},
-        "samplers": {item["name"]: item["unit"] for item in workload["samplers"]},
+            "sha256": digest(item["buffer"])} for item in uniforms},
+        "samplers": {item["name"]: item["unit"] for item in samplers},
         "textures": {texture_labels[item["id"]]: {
             "target": item["target"], "base_level": item["base_level"],
             "max_level": item["max_level"],
-            "levels": [{**level, "data": digest(level["data"])} for level in item["levels"]],
+            "levels": [{**level, "data": digest(level["data"])}
+                       for level in item["levels"]],
         } for item in textures},
         "texture_bindings": {item["unit"]: {"texture": units[item["unit"]],
-                                          "sampler": item["sampler"]} for item in bindings},
+                                           "sampler": item["sampler"]}
+                             for item in bindings},
         "shaders": shader_digests,
     }
 
-
-def applicable_state(workload: dict) -> dict:
+def applicable_state(workload: dict, state: dict | None = None) -> dict:
     """Select applicable paths using only the pinned rendering input."""
-    state = workload["state"]
+    state = workload["state"] if state is None else state
     gl = state["gl_state"]
     groups = [
         (("blend",), "enabled", (), ("src_rgb", "dst_rgb", "src_alpha", "dst_alpha",
@@ -570,12 +729,10 @@ def applicable_state(workload: dict) -> dict:
                        for key in ("func", "ref", "value_mask", "write_mask", "fail", "zfail", "zpass")})
     return result
 
-
 def state_at(state: dict, path: tuple):
     for key in path:
         state = state.get(key) if isinstance(state, dict) else None
     return state
-
 
 def effective_state_value(path: tuple, value, stencil_bits: int):
     # Only the attached stencil bit planes participate in comparison and writes.
@@ -586,7 +743,6 @@ def effective_state_value(path: tuple, value, stencil_bits: int):
         if path[-1] == "ref":
             return min(max(value, 0), limit)
     return value
-
 
 def compare_gl_rows(comparison: dict, workload: dict) -> list[str]:
     """Compare both executions independently to trusted restored state."""
@@ -636,7 +792,6 @@ def compare_gl_rows(comparison: dict, workload: dict) -> list[str]:
         problems.append("the omission control observed a different attachment")
     return problems
 
-
 def _write_diagnostic(path: Path, text: str) -> None:
     """Create one validator-owned diagnostic; never reuse a candidate path."""
     try:
@@ -646,7 +801,6 @@ def _write_diagnostic(path: Path, text: str) -> None:
         raise QualificationProblem(
             "execution_error",
             f"diagnostic destination pre-exists: {path}") from preoccupied
-
 
 def native_status(directory: Path, completed, label: str, *, jsonl: bool) -> dict:
     """Retain diagnostics, read the report and require a consistent status pair."""
@@ -666,7 +820,6 @@ def native_status(directory: Path, completed, label: str, *, jsonl: bool) -> dic
     check_native_status(status, completed.returncode, label)
     return status
 
-
 def read_status(directory: Path) -> dict:
     path = admitted_observation(directory / "execution.json", directory)
     try:
@@ -677,7 +830,6 @@ def read_status(directory: Path) -> dict:
     if not isinstance(status, dict):
         raise QualificationProblem("execution_error", "execution report is not an object")
     return status
-
 
 def check_native_status(status: dict, code: int, label: str) -> None:
     """Require a consistent exit code and execution report pair."""
@@ -695,7 +847,6 @@ def check_native_status(status: dict, code: int, label: str) -> None:
         "execution_error",
         f"{label} reported {reported!r} with exit {code}: {reason}")
 
-
 def require_applicable(case: dict) -> None:
     if case.get("macos_build") is not None:
         observed = macos_build()
@@ -703,7 +854,6 @@ def require_applicable(case: dict) -> None:
             raise QualificationProblem(
                 "inapplicable_environment",
                 f"macOS build {observed} is not the recorded {case['macos_build']}")
-
 
 def check_environment(environment: dict, expected: dict | None) -> None:
     if expected is None:
@@ -714,11 +864,9 @@ def check_environment(environment: dict, expected: dict | None) -> None:
                 "inapplicable_environment",
                 f"observed GL {key} {environment.get(key)!r} is not the qualified {value!r}")
 
-
 def seed_from_workload(workload: dict) -> bytes:
     seed = workload["target"]["initial_color"]
     return blob_bytes(workload, seed["blob"])
-
 
 def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
            prepared: tuple) -> dict:
@@ -731,6 +879,7 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     for mode in ("draw", "omit"):
         mode_dir = workdir / mode
         mode_dir.mkdir()
+        buffer_native = {}
         completed = worker.run(
             [str(executable), "--input", str(directory), "--out", str(mode_dir),
              "--mode", mode],
@@ -824,7 +973,6 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     return {"problems": problems, "statistics": statistics,
             "environment": draw["environment"]}
 
-
 def python_executables() -> tuple[Path, ...]:
     """The interpreter and the framework launcher it re-executes through."""
     resolved = Path(sys.executable).resolve()
@@ -834,7 +982,6 @@ def python_executables() -> tuple[Path, ...]:
     if launcher.is_file():
         paths.append(launcher)
     return tuple(paths)
-
 
 def checked_runtime_inputs(toolchain: dict) -> tuple[Path, ...]:
     """Reject a runtime closure that admits a home, evidence or Homebrew root."""
@@ -848,7 +995,6 @@ def checked_runtime_inputs(toolchain: dict) -> tuple[Path, ...]:
                     f"translator runtime input {path} is an over-broad scope")
     return inputs
 
-
 def translator_toolchain() -> dict:
     """Resolve the narrowly required translator executables once per run."""
     toolchain = {"python": sys.executable}
@@ -859,7 +1005,6 @@ def translator_toolchain() -> dict:
                 "missing_toolchain", f"{name} is not installed for qualification")
         toolchain[name] = path
     return toolchain
-
 
 def prepare_translator_sources(sources: Path) -> Path:
     """Materialize the candidate translator with trusted shared helpers.
@@ -876,7 +1021,6 @@ def prepare_translator_sources(sources: Path) -> Path:
         (sources / "tools/shader_translate.py").read_bytes())
     (tools / "evidence.py").write_bytes((REPO_ROOT / "tools/evidence.py").read_bytes())
     return package
-
 
 def translator_runtime_inputs(toolchain: dict) -> tuple[Path, ...]:
     """The reviewed runtime closure of the interpreter and both compilers."""
@@ -898,7 +1042,6 @@ def translator_runtime_inputs(toolchain: dict) -> tuple[Path, ...]:
                 inputs.add(path.parent)
                 inputs.add(path.parent.parent)
     return tuple(sorted(path for path in inputs if path.exists()))
-
 
 def translate_case(workload_dir: Path, workdir: Path, translator: dict
                    ) -> tuple[Path, dict]:
@@ -928,20 +1071,23 @@ def translate_case(workload_dir: Path, workdir: Path, translator: dict
     program = admitted_observation(artifact / "program.json", artifact)
     return program, json.loads(program.read_text())
 
-
-def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
-             prepared: tuple) -> dict:
-    workload, directory, reference, seed, _evidence = prepared
-    width, height = workload["target"]["width"], workload["target"]["height"]
-    translated = case.get("translated", False)
+def execute_metal(case: dict, executable: Path, workdir: Path,
+                  constants: dict, directory: Path,
+                  modes: list[str]) -> tuple:
+    """The one Metal execution path for single and ordered policies."""
     program = None
     translation = None
-    if translated:
+    if case.get("translated", False):
         program, translation = translate_case(
             directory, workdir, constants["translator"])
     readable = (directory, program.parent) if program is not None else (directory,)
-
-    def execute(mode: str, name: str) -> tuple[bytes, dict]:
+    results = []
+    environment = {}
+    draw_index = 0
+    for mode in modes:
+        name = "omit" if mode == "omit" else f"run-{draw_index}"
+        if mode == "draw":
+            draw_index += 1
         run_dir = workdir / name
         run_dir.mkdir()
         command = [str(executable), "--input", str(directory),
@@ -960,13 +1106,20 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
                 "execution_error",
                 f"the Metal {mode} execution did not report the expected "
                 "preparation and completion states")
-        return (admitted_observation(run_dir / "result.bgra", run_dir).read_bytes(),
-                gpu)
+        environment = gpu
+        results.append(
+            (admitted_observation(run_dir / "result.bgra", run_dir).read_bytes(),
+             gpu))
+    return translation, results, environment
 
-    draw_a, environment = execute("draw", "run-0")
-    draw_b, _unused = execute("draw", "run-1")
-    omission, _unused = execute("omit", "omit")
-
+def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
+             prepared: tuple) -> dict:
+    workload, directory, reference, seed, _evidence = prepared
+    width, height = workload["target"]["width"], workload["target"]["height"]
+    translation, results, environment = execute_metal(
+        case, executable, workdir, constants, directory,
+        ["draw", "draw", "omit"])
+    (draw_a, _unused), (draw_b, _unused), (omission, _unused) = results
     problems = []
     if draw_a != draw_b:
         problems.append("two independent executions produced different raw results")
@@ -1003,6 +1156,269 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
         outcome["translation"] = translation
     return outcome
 
+def compare_ordered_descriptor(workload: dict, operation: dict,
+                               rendering: dict) -> list[str]:
+    """Compare one observed draw to the trusted effective operation."""
+    problems = []
+    expected = canonical_rendering(workload, expected=True, operation=operation)
+    actual = canonical_rendering(rendering)
+    expected_textures = expected.pop("textures", {})
+    actual_textures = actual.pop("textures", {})
+    for key, value in expected.items():
+        if actual.get(key) != value:
+            problems.append(f"draw {operation.get('ordinal')}.{key} differs: "
+                            f"expected {value!r} observed {actual.get(key)!r}")
+    for key, value in expected_textures.items():
+        observed = actual_textures.get(key)
+        if observed is None:
+            problems.append(f"draw {operation.get('ordinal')}.texture {key} is absent")
+            continue
+        if value["levels"]:
+            if observed != value:
+                problems.append(
+                    f"draw {operation.get('ordinal')}.texture {key} differs")
+        else:
+            # Target-backed storage: descriptor fields are compared here and
+            # the sampled content/native identity are checked by the runner.
+            for field in ("target", "base_level", "max_level"):
+                if observed.get(field) != value.get(field):
+                    problems.append(
+                        f"draw {operation.get('ordinal')}.texture {key}.{field} differs")
+    targets = {item["id"]: item for item in workload["targets"]}
+    target = targets[operation["target"]]
+    state = applicable_state(workload, operation["state"])
+    bits = target["stencil_bits"]
+    for path, value in state.items():
+        seen = state_at(rendering.get("state"), path)
+        if (effective_state_value(path, seen, bits) !=
+                effective_state_value(path, value, bits)):
+            problems.append(f"draw {operation.get('ordinal')}.state."
+                            f"{'.'.join(path)} differs")
+    return problems
+
+def ordered_continuity_problems(rows: list[dict], draws: list[dict],
+                                workload: dict, mode: str) -> list[str]:
+    problems = []
+    targets = {item["id"]: item for item in workload["targets"]}
+    names: dict[str, object] = {}
+    for ordinal, draw in enumerate(draws):
+        restore, post = rows[ordinal * 2:ordinal * 2 + 2]
+        if (restore.get("phase"), post.get("phase")) != ("restore", "post"):
+            problems.append(f"{mode} draw {ordinal} has no restore/post pair")
+            continue
+        for key in ("context", "draw_framebuffer", "read_framebuffer"):
+            before = restore["continuity"].get(key)
+            if not before or before != post["continuity"].get(key):
+                problems.append(f"{mode} draw {ordinal} continuity failed on {key}")
+        if post["submitted"] != int(mode == "draw"):
+            problems.append(f"{mode} draw {ordinal} has an incorrect submission witness")
+        if restore["submitted"] != 0:
+            problems.append(f"{mode} draw {ordinal} submitted during restore")
+        target = targets[draw["target"]]
+        expected_continuity = {
+            "framebuffer_status": 0x8CD5, "draw_buffer": 0x8CE0,
+            "read_buffer": 0x8CE0, "format": target["internal_format"],
+            "width": target["width"], "height": target["height"],
+            "samples": 0 if target["samples"] <= 1 else target["samples"]}
+        if target["depth_bits"] == target["stencil_bits"] == 0:
+            expected_continuity.update(attachment_type=0x1702,
+                                       attachment_level=0, depth_type=0,
+                                       stencil_type=0)
+        witness = post["continuity"]
+        for key, value in expected_continuity.items():
+            if witness.get(key) != value:
+                problems.append(f"{mode} draw {ordinal}.{key} differs: "
+                                f"expected {value!r} observed {witness.get(key)!r}")
+        name = witness.get("attachment_name")
+        if draw["target"] in names and names[draw["target"]] != name:
+            problems.append(f"{mode} draw {ordinal} recreated its target")
+        names[draw["target"]] = name
+    if len(names) != len(set(names.values())):
+        problems.append(f"{mode} distinct targets share one attachment")
+    return problems
+
+def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
+                   prepared: tuple) -> dict:
+    workload, directory, reference, omission, draw_images, omit_images,         _evidence = prepared
+    output = workload_output_target(workload)
+    width, height = output["width"], output["height"]
+    draws = ordered_draws(workload)
+    targets = {item["id"]: item for item in workload["targets"]}
+    translated = case["architecture"] == "x86_64"
+    problems: list[str] = []
+    observations = {}
+    for mode in ("draw", "omit"):
+        mode_dir = workdir / mode
+        mode_dir.mkdir()
+        buffer_native = {}
+        completed = worker.run(
+            [str(executable), "--input", str(directory), "--out", str(mode_dir),
+             "--mode", mode],
+            writable=mode_dir, readable=(directory,), graphics="gl",
+            translated=translated)
+        status = native_status(mode_dir, completed, f"ordered GL {mode}",
+                               jsonl=True)
+        try:
+            rows = [json.loads(line) for line in completed.stdout.splitlines()
+                    if line.strip()]
+        except ValueError as malformed:
+            raise QualificationProblem(
+                "execution_error",
+                f"malformed ordered GL observation: {malformed}") from malformed
+        expected_rows = [(ordinal, phase) for ordinal in range(len(draws))
+                         for phase in ("restore", "post")]
+        if [(row.get("transition"), row.get("phase")) for row in rows] != expected_rows:
+            raise QualificationProblem(
+                "execution_error",
+                "the trusted observer did not report the pinned draw boundaries")
+        environment = legacy_gl_context(rows[0].pop("context", None))
+        check_environment(environment, case.get("environment"))
+        result = admitted_observation(mode_dir / "result.bgra", mode_dir)
+        for ordinal, draw in enumerate(draws):
+            operation = dict(draw, ordinal=ordinal)
+            target = targets[draw["target"]]
+            draw_width, draw_height = target["width"], target["height"]
+            restore = admitted_observation(
+                mode_dir / f"observed-{ordinal}-restore.bgra", mode_dir)
+            post = admitted_observation(
+                mode_dir / f"observed-{ordinal}-post.bgra", mode_dir)
+            restore_bytes, post_bytes = restore.read_bytes(), post.read_bytes()
+            if mode == "draw":
+                expected_restore, expected_post = draw_images[ordinal]
+                problems.extend(
+                    f"draw {ordinal} restore differs"
+                    for _ in [0] if not compare_pixels(
+                        expected_restore, restore_bytes, width=draw_width,
+                        height=draw_height, reference_layout="RGBA8",
+                        reference_origin="top_left", actual_layout="BGRA8",
+                        actual_origin="lower_left")["exact"])
+                problems.extend(
+                    f"draw {ordinal} post differs"
+                    for _ in [0] if not compare_pixels(
+                        expected_post, post_bytes, width=draw_width,
+                        height=draw_height, reference_layout="RGBA8",
+                        reference_origin="top_left",
+                        actual_layout="BGRA8",
+                        actual_origin="lower_left")["exact"])
+            else:
+                for label, image in (("restore", restore_bytes),
+                                     ("post", post_bytes)):
+                    if not compare_pixels(
+                            omit_images[ordinal], image, width=draw_width,
+                            height=draw_height, reference_layout="RGBA8",
+                            reference_origin="top_left", actual_layout="BGRA8",
+                            actual_origin="lower_left")["exact"]:
+                        problems.append(
+                            f"omission draw {ordinal} {label} differs")
+            for row in (rows[ordinal * 2], rows[ordinal * 2 + 1]):
+                problems.extend(compare_ordered_descriptor(
+                    workload, operation, row["rendering"]))
+            buffers = sorted({item["buffer"] for item in draw["attributes"]
+                              if item["enabled"]})
+            observed_buffers = rows[ordinal * 2 + 1].get("native", {}).get(
+                "buffers", [])
+            if len(buffers) != len(observed_buffers):
+                problems.append(f"draw {ordinal} native buffer count differs")
+            elif len(buffers) == 1:
+                canonical, native = buffers[0], observed_buffers[0]
+                if canonical in buffer_native and buffer_native[canonical] != native:
+                    problems.append(f"draw {ordinal} recreated buffer {canonical}")
+                buffer_native[canonical] = native
+            for binding in draw.get("texture_bindings", []):
+                texture = next(item for item in workload["textures"]
+                               if item["id"] == binding["texture"])
+                owners = [target for target in targets.values()
+                          if target.get("color_texture") == texture["id"]]
+                if not owners:
+                    continue
+                owner = owners[0]
+                producer = max((prior for prior in range(ordinal)
+                                if draws[prior]["target"] == owner["id"]),
+                               default=None)
+                if producer is None:
+                    continue
+                observed_binding = next(
+                    item for item in rows[ordinal * 2 + 1]["rendering"][
+                        "texture_bindings"] if item["unit"] == binding["unit"])
+                observed_texture = next(
+                    item for item in rows[ordinal * 2 + 1]["rendering"][
+                        "textures"] if item["id"] == observed_binding["texture"])
+                level = observed_texture["levels"][0]
+                record = next(item for item in rows[ordinal * 2 + 1][
+                    "rendering"]["resources"] if item["id"] == level["data"])
+                body = admitted_observation(mode_dir / record["blob"],
+                                            mode_dir).read_bytes()
+                exact = compare_pixels(
+                    draw_images[producer][1], body, width=owner["width"],
+                    height=owner["height"], reference_layout="RGBA8",
+                    reference_origin="top_left", actual_layout="RGBA8",
+                    actual_origin="lower_left")["exact"]
+                if not exact:
+                    problems.append(
+                        f"draw {ordinal} sampled attachment payload differs")
+                attachment = rows[producer * 2]["continuity"].get(
+                    "attachment_name")
+                if attachment not in rows[ordinal * 2 + 1].get(
+                        "native", {}).get("textures", []):
+                    problems.append(
+                        f"draw {ordinal} sampled attachment native identity differs")
+        if len(buffer_native) != len(set(buffer_native.values())):
+            problems.append("distinct buffers collapsed to one native allocation")
+        problems.extend(ordered_continuity_problems(rows, draws, workload, mode))
+        last_post = admitted_observation(
+            mode_dir / f"observed-{len(draws) - 1}-post.bgra", mode_dir)
+        if result.read_bytes() != last_post.read_bytes():
+            problems.append(
+                f"ordered GL {mode}: candidate readback differs from the "
+                "trusted final observation")
+        observations[mode] = {"result": result.read_bytes(),
+                              "environment": environment}
+    statistics = {
+        "post_vs_reference": compare_native(
+            reference, observations["draw"]["result"], case, width, height,
+            "lower_left"),
+        "omission_vs_reference": compare_native(
+            omission, observations["omit"]["result"], case, width, height,
+            "lower_left"),
+        "draws": len(draws),
+        "pixels": width * height,
+    }
+    if statistics["post_vs_reference"]["exact"] is False:
+        problems.append("the ordered attachment differs from the pinned reference")
+    if statistics["omission_vs_reference"]["exact"] is False:
+        problems.append("the omission result differs from the pinned omission image")
+    if observations["draw"]["result"] == observations["omit"]["result"]:
+        problems.append("the omission control did not differ from the ordinary result")
+    if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
+        problems.append("the compared extent differs from the pinned case")
+    return {"problems": problems, "statistics": statistics,
+            "environment": observations["draw"]["environment"]}
+
+def run_ordered_metal(case: dict, executable: Path, workdir: Path,
+                      constants: dict, prepared: tuple) -> dict:
+    workload, directory, reference, omission, _draw_images, _omit_images,         _evidence = prepared
+    output = workload_output_target(workload)
+    width, height = output["width"], output["height"]
+    translation, results, environment = execute_metal(
+        case, executable, workdir, constants, directory, ["draw", "draw"])
+    results = [item[0] for item in results]
+    problems = []
+    if results[0] != results[1]:
+        problems.append("two independent ordered Metal executions differ")
+    statistics = {
+        "post_vs_reference": compare_native(
+            reference, results[0], case, width, height, "top_left"),
+        "pixels": width * height,
+    }
+    if statistics["post_vs_reference"]["exact"] is False:
+        problems.append("the ordered Metal attachment differs from the pinned reference")
+    if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
+        problems.append("the compared extent differs from the pinned case")
+    outcome = {"problems": problems, "statistics": statistics,
+               "environment": environment}
+    if translation is not None:
+        outcome["translation"] = translation
+    return outcome
 
 def run_function(case: dict, executable: Path, workdir: Path, constants: dict,
                  prepared: tuple) -> dict:
@@ -1051,7 +1467,6 @@ def run_function(case: dict, executable: Path, workdir: Path, constants: dict,
                            "failed": result["failed"]},
             "environment": {"architecture": "arm64"}}
 
-
 def collect_observations(workdir: Path, output: Path) -> dict:
     """Hash retained observations without following candidate symlinks."""
     observations = {}
@@ -1069,11 +1484,12 @@ def collect_observations(workdir: Path, output: Path) -> dict:
                 "sha256": sha256_file(admitted)}
     return dict(sorted(observations.items()))
 
-
-RUNNERS = {"gl-draw": run_gl, "metal-draw": run_metal, "function": run_function}
+RUNNERS = {"gl-draw": run_gl, "metal-draw": run_metal,
+           "ordered-gl": run_ordered_gl, "ordered-metal": run_ordered_metal,
+           "function": run_function}
 COMPILERS = {"gl-draw": compile_gl, "metal-draw": compile_metal,
+             "ordered-gl": compile_gl, "ordered-metal": compile_metal,
              "function": compile_function}
-
 
 def verdict_for(cases: list[dict], selected: str | None,
                 self_test: bool) -> str:
@@ -1086,7 +1502,6 @@ def verdict_for(cases: list[dict], selected: str | None,
     present = [entry["id"] for entry in cases]
     complete = (sorted(present) == sorted(MANDATORY))
     return "pass" if not failing and complete and not self_test else "fail"
-
 
 def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
             *, validator_commit: str | None = None,
@@ -1162,6 +1577,12 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                             evidence_tier=case["evidence_tier"],
                             expected_sha256=case.get("import_sha256"))
                         prepared = None
+                    elif case["kind"] in ("ordered-gl", "ordered-metal"):
+                        entry["import_record"] = import_binding(
+                            case["workload"], ordered_import_hashes(case),
+                            evidence_tier=case["evidence_tier"],
+                            expected_sha256=case.get("import_sha256"))
+                        prepared = verified_ordered_inputs(case)
                     else:
                         entry["import_record"] = import_binding(
                             case["workload"],
@@ -1256,13 +1677,11 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
     report["verdict"] = verdict_for(report["cases"], selected, self_test)
     return write_report(report, output)
 
-
 def write_report(report: dict, output: Path) -> dict:
     output.mkdir(parents=True, exist_ok=True)
     (output / "qualification.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
-
 
 def summary(report: dict, selected: str | None = None,
             output: Path | None = None) -> dict:
@@ -1285,7 +1704,6 @@ def summary(report: dict, selected: str | None = None,
     if output is not None:
         document["report"] = str((Path(output) / "qualification.json").resolve())
     return document
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -1317,7 +1735,6 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {problem}")
         print(f"verdict: {report['verdict']}")
     return 0 if report["verdict"] in ("pass", "focused-exact") else 1
-
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))

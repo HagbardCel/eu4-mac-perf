@@ -793,6 +793,76 @@ vertex vout vertex_main(vin in [[stage_in]],
         support.assert_refusal(self, "metal", directory, malformed,
                                "invalid_input", "json")
 
+    def test_ordered_program_index_admission(self):
+        support.host(self, "metal")
+        directory, _document, _reference = support.ordered_continuity()
+        program = support.translate(self, directory)
+
+        def nested(index, mutation):
+            def apply(directory, document):
+                artifact = directory / f"program-{index}" / "program.json"
+                body = json.loads(artifact.read_text())
+                mutation(body)
+                artifact.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n")
+            return apply
+
+        def wrong_identity(body):
+            body["stages"]["vertex"]["original_sha256"] = "0" * 64
+
+        def no_orientation(body):
+            for sampler in body["samplers"]:
+                sampler.pop("flip_v", None)
+
+        cases = {
+            "duplicate program entry": (
+                lambda _, document: document["programs"][1].update(program=0),
+                "invalid_input", "duplicated"),
+            "program index outside the table": (
+                lambda _, document: document["programs"][1].update(program=2),
+                "invalid_input", "outside"),
+            "unconfined artifact path": (
+                lambda _, document: document["programs"][0].update(
+                    artifact="../program-0/program.json"),
+                "invalid_input", "unconfined"),
+            "wrong original shader identity": (
+                nested(0, wrong_identity), "invalid_input", "identities"),
+            "missing target-backed orientation": (
+                nested(1, no_orientation), "invalid_input", "orientation"),
+            "missing required program entry": (
+                lambda _, document: document["programs"].pop(1),
+                "unsupported", "no metal program matches"),
+        }
+        for name, (mutation, status, reason) in cases.items():
+            with self.subTest(case=name):
+                support.assert_refusal(self, "metal", directory,
+                                       self.mutate(program, mutation),
+                                       status, reason)
+
+    def test_recorded_partial_clear(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document, _reference = support.ordered_continuity()
+        # One recorded clear with a restricted colour-write mask over the
+        # initialized output: only red and blue may change.
+        document["operations"] = [{
+            "kind": "clear", "target": "output", "mask": 16384,
+            "color": [1, 1, 1, 1], "depth": 1.0, "stencil": 0,
+            "state": support.render_state(color_mask=[1, 0, 1, 1])}]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        self.assert_backend_exact(directory, bytes([255, 0, 255, 255]) * 16)
+
+        # A recorded clear whose scissor leaves the target is refused rather
+        # than converted into an invalid unsigned native rectangle.
+        support.write_workload(directory, document)
+        invalid = json.loads((directory / "workload.json").read_text())
+        invalid["operations"][0]["state"]["scissor"] = {
+            "enabled": True, "box": [-1, 0, 2, 2]}
+        support.write_workload(directory, invalid)
+        program = support.translate(self, directory)
+        support.assert_refusal(self, "metal", directory, program, "unsupported",
+                               "scissor")
+
     def test_srgb_conversion_state(self):
         support.host(self, "gl")
         directory, document = support.copy("tiny-gl", support.scratch(self))
@@ -994,6 +1064,150 @@ vertex vout vertex_main(vin in [[stage_in]],
             self.assertEqual(observed,
                              swapped_digest(out / f"observed-{producer}-post.bgra"))
 
+        # The same serialized workload and resource declarations execute through
+        # Metal over persistent resources. The reference is the same canonical
+        # image; only the native readback origin differs.
+        support.host(self, "metal")
+        program = support.translate(self, directory)
+        metal_out = support.scratch(self)
+        report = replay("metal", directory, metal_out, program=program)
+        self.assertTrue(report["ok"], report)
+        canonical_gl = canonical_pixels(
+            (out / "result.bgra").read_bytes(), width=4, height=4,
+            layout="BGRA8", origin="lower_left")
+        canonical_metal = canonical_pixels(
+            (metal_out / "result.bgra").read_bytes(), width=4, height=4,
+            layout="BGRA8", origin="top_left")
+        self.assertEqual(canonical_metal.tobytes(), canonical_gl.tobytes())
+
+    def assert_backend_exact(self, directory, reference):
+        """Execute one workload on both backends against one canonical image."""
+        for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
+            program = support.translate(self, directory) if backend == "metal" else None
+            out = support.scratch(self)
+            report = replay(backend, directory, out, program=program)
+            self.assertTrue(report["ok"], (backend, report))
+            pixels = canonical_pixels(
+                (out / "result.bgra").read_bytes(), width=4, height=4,
+                layout="BGRA8", origin=origin)
+            self.assertEqual(pixels.tobytes(), reference, backend)
+
+    def test_ordered_resource_continuity(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, _document, reference = support.ordered_continuity()
+        out = support.scratch(self)
+        report = replay("gl", directory, out)
+        self.assertTrue(report["ok"], report)
+        rows = [json.loads(line) for line in report["stdout"].splitlines()
+                if line.strip()]
+        posts = {row["transition"]: row for row in rows if row["phase"] == "post"}
+        self.assertEqual(sorted(posts), list(range(7)))
+        yellow = bytes([255, 255, 0, 255])
+        red = bytes([255, 0, 0, 255])
+        green = bytes([0, 255, 0, 255])
+        magenta = bytes([255, 0, 255, 255])
+        blue = bytes([0, 0, 255, 255])
+        black = bytes([0, 0, 0, 255])
+
+        def observed(transition):
+            return canonical_pixels(
+                (out / f"observed-{transition}-post.bgra").read_bytes(),
+                width=4, height=4, layout="BGRA8", origin="lower_left").tobytes()
+
+        # Each sample preserves the quadrant a previous operation produced.
+        self.assertEqual(observed(1), yellow * 8 + (red * 2 + yellow * 2) * 2)
+        self.assertEqual(observed(3), (yellow * 2 + green * 2) * 2
+                                      + (red * 2 + yellow * 2) * 2)
+        self.assertEqual(observed(5), (yellow * 2 + green * 2) * 2
+                                      + (red * 2 + magenta * 2) * 2)
+        self.assertEqual(observed(6), reference)
+        final = canonical_pixels((out / "result.bgra").read_bytes(), width=4,
+                                 height=4, layout="BGRA8", origin="lower_left")
+        self.assertEqual(final.tobytes(), reference)
+        # The canonical reference is four distinct quadrants, never a uniform
+        # image or a vertically symmetric arrangement.
+        self.assertEqual({reference[index:index + 4]
+                          for index in range(0, len(reference), 4)},
+                         {red, green, magenta, blue})
+
+        # The same workload and resource declarations execute through Metal,
+        # including indexed execution, the index-buffer update, the per-draw
+        # uniform block, the recorded clears and target-backed sampling.
+        program = support.translate(self, directory)
+        metal_out = support.scratch(self)
+        report = replay("metal", directory, metal_out, program=program)
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(canonical_pixels(
+            (metal_out / "result.bgra").read_bytes(), width=4, height=4,
+            layout="BGRA8", origin="top_left").tobytes(), reference)
+
+        # Metal omission is restricted to the established seeded single-draw
+        # domain; an ordered omission would read lazily initialized targets.
+        metal_omission = support.scratch(self)
+        report = replay("metal", directory, metal_omission, program=program,
+                        omit=True)
+        self.assertEqual((report.get("execution"), report["exit_code"]),
+                         ("unsupported", 3), report)
+        self.assertIn("omission", report["reason"])
+
+        # The omission control executes the recorded clears and buffer updates
+        # but no draw: the output keeps the recorded yellow clear. It must
+        # differ from the ordinary result.
+        omission = support.scratch(self)
+        host = support.executable("gl")
+        completed = subprocess.run(
+            [str(host), "--input", str(directory), "--out", str(omission),
+             "--mode", "omit"], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        omitted = canonical_pixels(
+            (omission / "result.bgra").read_bytes(), width=4, height=4,
+            layout="BGRA8", origin="lower_left").tobytes()
+        self.assertEqual(omitted, yellow * 16)
+        self.assertNotEqual(omitted, reference)
+        self.assertNotIn(black, reference)
+
+    def test_blend_and_color_mask_transitions(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, _document, reference = support.blend_transition()
+        self.assert_backend_exact(directory, reference)
+
+    def test_culling_winding_and_state(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, _document, reference = support.cull_sequence()
+        self.assert_backend_exact(directory, reference)
+
+    def test_depth_stencil_continuity(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, _document, reference = support.depth_stencil_sequence()
+        # The fixture establishes ordered depth/stencil continuity at separated,
+        # exactly representable values. It does not establish bit-exact depth
+        # equivalence between GL fixed-point storage and Metal float storage.
+        self.assert_backend_exact(directory, reference)
+
+    def test_single_draw_and_ordered_execution_are_equivalent(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        single_dir, single = support.copy("tiny-gl", support.scratch(self))
+        ordered_dir, ordered = support.copy("tiny-gl", support.scratch(self))
+        support.as_ordered(ordered)
+        support.write_workload(ordered_dir, ordered)
+
+        gl_single = self.execute("gl", single_dir)
+        gl_ordered = self.execute("gl", ordered_dir)
+        self.assertEqual(gl_single, gl_ordered)
+
+        single_program = support.translate(self, single_dir)
+        ordered_program = support.translate(self, ordered_dir)
+        metal_single = self.execute("metal", single_dir, single_program)
+        metal_ordered = self.execute("metal", ordered_dir, ordered_program)
+        self.assertEqual(metal_single, metal_ordered)
+        self.assert_gl_metal_pixels(single_dir, single_program,
+                                    bytes([0, 255, 255, 255]) * 16)
+
     def test_texture_formats_levels_and_sampler_state(self):
         support.host(self, "gl")
         def bgra(rgba):
@@ -1046,6 +1260,15 @@ vertex vout vertex_main(vin in [[stage_in]],
                 support.write_workload(directory, document)
                 out, posts = support.replay_observed(self, directory, 1)
                 self.assertEqual((out / "result.bgra").read_bytes(), expected, name)
+                program = support.translate(self, directory)
+                metal = self.execute("metal", directory, program)
+                canonical_expected = canonical_pixels(
+                    expected, width=4, height=4, layout="BGRA8",
+                    origin="lower_left").tobytes()
+                canonical_metal = canonical_pixels(
+                    metal, width=4, height=4, layout="BGRA8",
+                    origin="top_left").tobytes()
+                self.assertEqual(canonical_metal, canonical_expected, name)
                 if name == "RGBA16F":
                     rendering = posts[0]["rendering"]
                     level = rendering["textures"][0]["levels"][0]
@@ -1096,6 +1319,15 @@ vertex vout vertex_main(vin in [[stage_in]],
         out, posts = support.replay_observed(self, directory, 2)
         self.assertEqual((out / "result.bgra").read_bytes(),
                          (bgra(red) * 2 + bgra(green) * 2) * 4)
+        program = support.translate(self, directory)
+        metal = self.execute("metal", directory, program)
+        canonical_expected = canonical_pixels(
+            (bgra(red) * 2 + bgra(green) * 2) * 4, width=4, height=4,
+            layout="BGRA8", origin="lower_left").tobytes()
+        canonical_metal = canonical_pixels(
+            metal, width=4, height=4, layout="BGRA8",
+            origin="top_left").tobytes()
+        self.assertEqual(canonical_metal, canonical_expected)
         # The sampled resource is one native texture across both draws and its
         # observed levels are the absolute 2 and 3 with the supplied payloads.
         self.assertEqual(posts[0]["native"]["textures"],
@@ -1122,6 +1354,14 @@ vertex vout vertex_main(vin in [[stage_in]],
         refused(lambda d: d["textures"][0]["levels"].pop(), "mip level")
         refused(lambda d: d["textures"][0]["levels"][1].__setitem__(
             "internal_format", 0x8C43), "format")
+        # Metal cannot interpret a later mip with a different channel layout
+        # through the base level's native format.
+        case_doc = json.loads(json.dumps(document))
+        case_doc["textures"][0]["levels"][1]["layout"] = "BGRA8"
+        support.write_workload(directory, case_doc)
+        program = support.translate(self, directory)
+        support.assert_refusal(self, "metal", directory, program, "unsupported",
+                               "pixel representation")
 
     def sampled_workload(self, sampler, level_payloads=None):
         """One 4x4 target, a full-screen quad and a 2D sampled texture."""

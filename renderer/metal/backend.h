@@ -1,9 +1,10 @@
 #ifndef EU4_METAL_BACKEND_H
 #define EU4_METAL_BACKEND_H
 
-/* Metal backend: one draw operation from the same typed workload the OpenGL
- * backend consumes. Preparation assumes the workload passed
- * eu4_workload_validate and only refuses the narrower Metal subset.
+/* Metal backend: ordered execution of the same typed workload the OpenGL
+ * backend consumes. A single draw is the one-operation special case.
+ * Preparation assumes the workload passed eu4_workload_validate and only
+ * refuses the narrower Metal subset.
  *
  * Resource preparation and resource ownership are Metal's. The adapter owns
  * the device, the command queue, command submission and readback.
@@ -47,9 +48,13 @@ typedef struct {
 } Eu4MetalAttribute;
 
 /* One shader-visible sampler at its Metal texture and sampler index. An empty
- * name denotes an unused unit. */
+ * name denotes an unused unit. `flip_v` records that the translated program
+ * samples a render-target-backed texture whose native row origin is the top
+ * while the original GLSL coordinate origin is the bottom, so the derived
+ * fragment stage applies `v = 1 - v` at every sampling site for this sampler. */
 typedef struct {
     char name[EU4_NAME_CAP];
+    bool flip_v;
 } Eu4MetalSampler;
 
 /* One ordinary translated uniform member in the derived layout. `stages` is the
@@ -92,27 +97,34 @@ typedef struct {
 
 typedef struct Eu4MetalResources Eu4MetalResources;
 
-/* Prepare resources from an already validated workload. A NULL `program`
- * selects the manually reconstructed implementation.
+/* Prepare resources from an already validated workload. `programs` is indexed
+ * by canonical program-table index and may contain NULL entries: a NULL entry
+ * selects the manually reconstructed implementation, which is admitted only
+ * when the original shader identities match exactly. `program_count` is the
+ * workload's program-table length (one for the single-draw form).
  *
  * Structural program admission runs before any Metal object is allocated.
  * Compilation, resource creation and executable-interface admission necessarily
- * follow, and can still refuse the operation before any draw is encoded. The
- * caller must keep `workload` and the program's borrowed bytes immutable and
- * alive until metal_release(). */
+ * follow, and can still refuse the workload before any operation is encoded.
+ * The caller must keep `workload` and every supplied program's borrowed bytes
+ * immutable and alive until metal_release(). */
 Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
-                        const Eu4MetalProgram *program,
-                        Eu4MetalResources **out, char *reason,
-                        size_t reason_size);
+                        const Eu4MetalProgram *const *programs,
+                        size_t program_count, Eu4MetalResources **out,
+                        char *reason, size_t reason_size);
 
-/* Encode the draw into `command`. The prepared resources are the execution
- * handle and identify their workload. The caller commits and waits. */
-Eu4Status metal_draw(Eu4MetalResources *resources, id<MTLCommandBuffer> command,
-                     char *reason, size_t reason_size);
+/* Execute the next operation in workload order. The single-draw form is the
+ * one-operation special case: callers execute index 0. Only the next admissible
+ * operation may execute; a failure is sticky and prevents any successor. The
+ * caller owns submission and completion. */
+Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
+                                  id<MTLCommandBuffer> command, char *reason,
+                                  size_t reason_size);
 
 /* The actual render target, so the calling adapter reads what was rendered
  * instead of trusting a backend-provided copy. Rows are top-left. */
-id<MTLTexture> metal_target_texture(Eu4MetalResources *resources);
+id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,
+                                    uint32_t target_index);
 
 void metal_release(Eu4MetalResources *resources);
 
