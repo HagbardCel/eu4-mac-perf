@@ -9,6 +9,14 @@ static NSString *text(const char *value) {
     return [NSString stringWithUTF8String:value != NULL ? value : ""];
 }
 
+static NSString *layout_name(Eu4Layout layout) {
+    switch (layout) {
+        case EU4_LAYOUT_RGBA8: return @"RGBA8";
+        case EU4_LAYOUT_BGRA8: return @"BGRA8";
+        default: return @"RGBA16F";
+    }
+}
+
 static NSArray *numbers(const int32_t *values, size_t count) {
     NSMutableArray *array = [NSMutableArray arrayWithCapacity:count];
     for (size_t i = 0; i < count; i++) [array addObject:@(values[i])];
@@ -123,13 +131,12 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
         for (size_t j = 0; j < texture->level_count; j++) {
             const Eu4TextureLevel *level = &texture->levels[j];
             NSString *data = [NSString stringWithFormat:@"%@-level-%u", identity, level->level];
-            if (level->layout != EU4_LAYOUT_RGBA8 || level->compressed ||
-                !retain_resource(table, payloads, data, resource_path(data), level->data, nil))
+            if (!retain_resource(table, payloads, data, resource_path(data), level->data, nil))
                 return nil;
             [levels addObject:@{@"level": @(level->level), @"width": @(level->width),
                 @"height": @(level->height), @"internal_format": @(level->internal_format),
-                @"layout": @"RGBA8", @"compressed": @NO, @"row_stride": @(level->row_stride),
-                @"data": data}];
+                @"layout": layout_name(level->layout), @"compressed": @(level->compressed),
+                @"row_stride": @(level->row_stride), @"data": data}];
         }
         [textures addObject:@{@"id": identity, @"target": @(texture->target),
                               @"base_level": @(texture->base_level),
@@ -184,12 +191,19 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
                                      @"origin": @"lower_left"};
     }
     const Eu4Draw *d = &w->draw;
+    NSMutableDictionary *draw = [@{@"mode": @(d->mode), @"first": @(d->first),
+        @"count": @(d->count), @"indexed": @(d->indexed),
+        @"base_vertex": @(d->base_vertex), @"instance_count": @(d->instance_count)}
+        mutableCopy];
+    if (d->indexed) {
+        draw[@"index_type"] = @(d->index_type);
+        draw[@"index_offset"] = @(d->index_offset);
+        draw[@"index_buffer"] = [NSString stringWithFormat:@"buffer-%u", d->index_buffer];
+    }
     return @{@"format_version": @1, @"target": target, @"resources": table,
         @"program": @{@"vertex": @{@"source": @"shader-vertex"},
                       @"fragment": @{@"source": @"shader-fragment"}},
-        @"draw": @{@"mode": @(d->mode), @"first": @(d->first), @"count": @(d->count),
-                   @"indexed": @(d->indexed), @"base_vertex": @(d->base_vertex),
-                   @"instance_count": @(d->instance_count)},
+        @"draw": draw,
         @"state": raster_state(&w->state), @"attributes": attributes, @"uniforms": uniforms,
         @"textures": textures, @"texture_bindings": bindings, @"samplers": samplers};
 }

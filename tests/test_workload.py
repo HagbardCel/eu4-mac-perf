@@ -58,13 +58,14 @@ class WorkloadContractTests(unittest.TestCase):
             record = next(r for r in document["resources"] if r["id"] == "vertex-buffer")
             record.update(bytes=len(truncated_vertex), sha256=sha256_bytes(truncated_vertex))
 
-        def indexed(document):
+        def indexed(document, base_vertex=0):
             seed = next(item for item in document["resources"]
                         if item["id"] == "pre-color")
             document["resources"].append(dict(seed, id="index-buffer"))
             document["draw"].update({"indexed": True, "index_type": 5123,
                                      "index_buffer": "index-buffer",
-                                     "index_offset": 0, "base_vertex": 0})
+                                     "index_offset": 0,
+                                     "base_vertex": base_vertex})
 
         cases = {
             "mistyped uniforms collection": (lambda d: d.__setitem__("uniforms", {}),
@@ -154,14 +155,12 @@ class WorkloadContractTests(unittest.TestCase):
             "integer attribute with a float type": (
                 lambda d: d["attributes"][0].__setitem__("integer", True),
                 "invalid_input", "non-integer type"),
-            "valid indexed draw reaching the backend": (indexed, "unsupported",
-                                                        "indexed"),
+            "indexed draw with an unobserved base vertex": (
+                lambda d: indexed(d, base_vertex=1), "unsupported", "base vertex"),
             "instanced draw": (lambda d: d["draw"].__setitem__("instance_count", 2),
                                "unsupported", "instanced"),
-            "floating-point texture": (lambda d: texture(
-                d, 0x881A, False, 2, 2, 16, "RGBA16F"), "unsupported", "format"),
-            "compressed texture": (lambda d: texture(d, 0x83F3, True, 4, 4, 16),
-                                   "unsupported", "format"),
+            "unrepresented texture format": (lambda d: texture(
+                d, 0x8229, False, 2, 2, 8, "RGBA8"), "unsupported", "not represented"),
             "known but unimplemented uniform type": (
                 lambda d: d["uniforms"].append(
                     {"name": "COLOR", "type": "int", "components": 4,
@@ -170,17 +169,12 @@ class WorkloadContractTests(unittest.TestCase):
             "existing attachment without a CPU seed": (
                 lambda d: (d["target"].__setitem__("initialization", "existing"),
                            d["target"].pop("initial_color")),
-                "unsupported", "seeded"),
+                "unsupported", "preceding operation"),
             "existing attachment with clear values": (
                 lambda d: (d["target"].__setitem__("initialization", "existing"),
                            d["target"].pop("initial_color"),
                            d["target"].__setitem__("clear_color", [0, 0, 0, 1])),
                 "invalid_input", "cannot carry cpu initialization"),
-            "clear attachment reaches the backend refusal": (
-                lambda d: (d["target"].__setitem__("initialization", "clear"),
-                           d["target"].pop("initial_color"),
-                           d["target"].__setitem__("clear_color", [0, 0, 0, 1])),
-                "unsupported", "seeded"),
             "legacy constant object reaches the backend refusal": (
                 lambda d: d["program"].__setitem__("constants", {
                     "blob": "shader-vertex", "binding": 1,
@@ -208,3 +202,101 @@ class ResourceResolutionTests(unittest.TestCase):
         with self.assertRaises(EvidenceError) as refused:
             workload_resource(document, directory, identity)
         self.assertIn("exactly one", str(refused.exception))
+
+
+class OrderedWorkloadContractTests(unittest.TestCase):
+    """Temporal and resource references in the ordered form are validated."""
+
+    def setUp(self):
+        support.host(self, "gl")
+
+    def ordered(self):
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        document["programs"] = [dict(document.pop("program"), id="p")]
+        document["targets"] = [dict(document.pop("target"), id="t")]
+        document["operations"] = [{
+            "kind": "draw", "target": "t", "program": "p",
+            "state": document.pop("state"), "draw": document.pop("draw"),
+            "attributes": document.pop("attributes"),
+            "uniforms": [], "samplers": [], "texture_bindings": []}]
+        document["output"] = "t"
+        return directory, document
+
+    def test_ordered_references_are_validated(self):
+        sampler = {"min_filter": 9728, "mag_filter": 9728,
+                   "wrap_s": 33071, "wrap_t": 33071}
+        binding = [{"unit": 0, "texture": "surface", "sampler": sampler}]
+
+        def sampled(document, initialized):
+            document["textures"].append(
+                {"id": "surface", "target": 3553, "base_level": 0,
+                 "max_level": 0, "levels": []})
+            document["targets"][0]["color_texture"] = "surface"
+            if not initialized:
+                document["targets"][0].update(initialization="existing")
+                document["targets"][0].pop("initial_color")
+                document["targets"].append(
+                    {"id": "out", "width": 4, "height": 4,
+                     "internal_format": 32856, "samples": 1, "srgb": False,
+                     "depth_bits": 0, "stencil_bits": 0,
+                     "color_bits": [8, 8, 8, 8], "initialization": "clear",
+                     "clear_color": [0, 0, 0, 1]})
+                document["operations"][0]["target"] = "out"
+            document["operations"][0].update(
+                texture_bindings=binding,
+                samplers=[{"name": "MapSampler", "unit": 0}])
+
+        def indexed(document):
+            document["resources"].append(
+                dict(document["resources"][0], id="indices"))
+            document["operations"][0]["draw"].update(
+                {"indexed": True, "index_type": 5123,
+                 "index_buffer": "indices", "index_offset": 0})
+
+        cases = {
+            "unknown draw target": (
+                lambda d: d["operations"][0].__setitem__("target", "missing"),
+                "invalid_input", "undeclared target"),
+            "update beyond the allocation": (
+                lambda d: d["operations"].append(
+                    {"kind": "buffer_update", "buffer": "vertex-buffer",
+                     "offset": 100, "data": "pre-color"}),
+                "invalid_input", "beyond its buffer extent"),
+            "index update invalidates the draw": (
+                lambda d: (indexed(d), d["operations"].insert(
+                    0, {"kind": "buffer_update", "buffer": "indices",
+                        "offset": 0, "data": "wide"})),
+                "invalid_input", "span runs past"),
+            "sampling uninitialized storage": (
+                lambda d: sampled(d, False), "invalid_input",
+                "before its contents"),
+            "feedback alias": (
+                lambda d: sampled(d, True), "invalid_input",
+                "samples the attachment it writes"),
+            "unevidenced texture update": (
+                lambda d: d["operations"].append({
+                    "kind": "texture_update", "texture": "pre-color",
+                    "level": 0, "width": 2, "height": 2,
+                    "internal_format": 32856, "layout": "RGBA8",
+                    "compressed": False, "row_stride": 8,
+                    "data": "pre-color"}),
+                "unsupported", "texture updates"),
+            "unevidenced texture copy": (
+                lambda d: d["operations"].append(
+                    {"kind": "copy", "source": "t", "texture": "pre-color",
+                     "level": 0, "source_rect": [0, 0, 1, 1],
+                     "offset": [0, 0]}),
+                "unsupported", "transfer semantics"),
+        }
+        wide = b"\xe8\x03"
+        for name, (mutate, status, fragment) in cases.items():
+            with self.subTest(case=name):
+                directory, document = self.ordered()
+                (directory / "blobs/wide.bin").write_bytes(wide)
+                document["resources"].append(
+                    {"id": "wide", "blob": "blobs/wide.bin", "bytes": 2,
+                     "sha256": sha256_bytes(wide)})
+                mutate(document)
+                support.write_workload(directory, document)
+                support.assert_refusal(self, "gl", directory, None, status,
+                                       fragment)

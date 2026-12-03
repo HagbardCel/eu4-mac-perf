@@ -34,9 +34,9 @@ static Eu4Status write_result(const char *out_dir, const void *bytes, size_t siz
  * only the native read; context creation, submission and release stay in the
  * adapter. */
 template <class Read>
-static Eu4Status readback_result(const Eu4Workload *workload, const char *out_dir,
+static Eu4Status readback_result(size_t width, size_t height, const char *out_dir,
                                  Read read, char *reason, size_t reason_size) {
-    size_t bytes = (size_t)workload->target.width * workload->target.height * 4u;
+    size_t bytes = width * height * 4u;
     uint8_t *pixels = (uint8_t *)calloc(bytes, 1);
     if (pixels == NULL) {
         snprintf(reason, reason_size, "out of memory for readback");

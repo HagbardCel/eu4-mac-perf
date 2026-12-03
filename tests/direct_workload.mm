@@ -47,7 +47,7 @@ static void fill_shared_workload(Eu4Workload *workload, NSData *seed,
     *workload = (Eu4Workload){
         .target = {
             .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
-            .color_bits = {8, 8, 8, 8},
+            .color_bits = {8, 8, 8, 8}, .color_texture = -1,
             .initialization = EU4_ATTACHMENT_SEED,
             .initial_layout = EU4_LAYOUT_BGRA8,
             .initial_origin = EU4_ORIGIN_LOWER_LEFT,

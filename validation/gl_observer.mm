@@ -83,8 +83,15 @@ static void boundary(Eu4Draw draw) {
         die_observation(reason);
     }
     write_phase(&observation, 0, @"restore", 0);
-    if (!omit_draw) glDrawArrays((GLenum)draw.mode, draw.first,
-                                 (GLsizei)draw.count);
+    if (!omit_draw) {
+        if (draw.indexed) {
+            glDrawElements((GLenum)draw.mode, (GLsizei)draw.count,
+                           (GLenum)draw.index_type,
+                           (const void *)(uintptr_t)draw.index_offset);
+        } else {
+            glDrawArrays((GLenum)draw.mode, draw.first, (GLsizei)draw.count);
+        }
+    }
     glFinish();
     status = eu4_gl_observe_after(&observation, reason, sizeof(reason));
     if (status != EU4_OK) {
@@ -108,13 +115,14 @@ extern "C" void eu4_observed_draw_arrays(GLenum mode, GLint first, GLsizei count
 
 extern "C" void eu4_observed_draw_elements(GLenum mode, GLsizei count, GLenum type,
                                             const void *indices) {
-    (void)mode;
-    (void)count;
-    (void)type;
-    (void)indices;
-    /* The shared observation retains submission state, not index payloads.
-     * Refuse explicitly rather than allow an unobserved indexed submission. */
-    die_observation("indexed_draw_observation_unsupported");
+    Eu4Draw draw = {.mode = (uint32_t)mode,
+                    .count = (uint32_t)count,
+                    .indexed = true,
+                    .index_type = (uint32_t)type,
+                    .index_offset = (uint32_t)(uintptr_t)indices,
+                    .base_vertex = 0,
+                    .instance_count = 1};
+    boundary(draw);
 }
 
 extern "C" void eu4_observer_configure(const char *output_dir, int omit) {
