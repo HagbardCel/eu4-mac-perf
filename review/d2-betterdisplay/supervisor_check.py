@@ -76,6 +76,8 @@ class Display:
         return {"display_id": self.display_id, "name": "EU4 Test",
                 "origin_x": self.origin_x, "origin_y": self.origin_y,
                 "width": self.width, "height": self.height,
+                "pixel_width": self.pixel_width,
+                "pixel_height": self.pixel_height,
                 "hidpi": False, "main": False}
 
     def contains(self, rect):
@@ -95,12 +97,13 @@ VIRTUAL = {"display_id": 8, "main": False, "active": True, "online": True,
            "pixel_height": 1200, "hidpi": False}
 
 
-def payload(frontmost=9, window=True, onscreen=True):
+def payload(frontmost=9, window=True, onscreen=True, origin_y=0.0):
     windows = []
     if window:
         windows.append({"owner_pid": 4242, "onscreen": onscreen,
                         "x": 1755, "y": 27, "width": 1728, "height": 1117})
-    return {"main_display_id": 1, "displays": [dict(PHYSICAL), dict(VIRTUAL)],
+    virtual = dict(VIRTUAL); virtual["origin_y"] = origin_y
+    return {"main_display_id": 1, "displays": [dict(PHYSICAL), virtual],
             "frontmost_pid": frontmost, "windows": windows}
 
 
@@ -118,16 +121,10 @@ class Lease:
         self.released = True
 
 
-PLACEMENT = Path("/tmp/fake-placement.dylib")
-ISOLATION = Path("/tmp/fake-isolation.dylib")
-PLACEMENT.write_bytes(b"placement")
-ISOLATION.write_bytes(b"isolation")
-
-
 class Session:
-    def __init__(self, restore_result):
-        self.placement_library = PLACEMENT
-        self.isolation_library = ISOLATION
+    def __init__(self, restore_result, placement, isolation):
+        self.placement_library = placement
+        self.isolation_library = isolation
         self.env = {"EU4_DISPLAY_MODE": "background", "EU4_DISPLAY_NAME": "EU4 Test",
                     "EU4_DISPLAY_ID": "8", "EU4_DISPLAY_WINDOW_SIZE": "1728x1117",
                     "EU4_DISPLAY_MARGIN": "27", "SDL_VIDEO_WINDOW_POS": "1755,27",
@@ -201,12 +198,16 @@ def make_case(tmp, *, request_digest_ok=True, scenario="normal"):
 
 def base_ops(tmp, *, capture_dir=None, scenario="normal", clock=None, process=None,
              session_restore=None, identity_raises=False, spawn_called=None,
-             snapshot_impl=None, verify=None):
+             snapshot_impl=None, verify=None, write_receipt=None):
     clock = clock or Clock()
     process = process or Process()
     session_restore = (session_restore if session_restore is not None
                        else {"restored": True, "reason": "restored"})
-    session = Session(session_restore)
+    placement = tmp / "placement.dylib"; placement.write_bytes(b"placement")
+    isolation = tmp / "isolation.dylib"; isolation.write_bytes(b"isolation")
+    sup.APPROVED_PLACEMENT = sha(placement.read_bytes())
+    sup.APPROVED_ISOLATION = sha(isolation.read_bytes())
+    session = Session(session_restore, placement, isolation)
     lease = Lease()
     capture_ref = {"spawn": False}
     samples = {"count": 0}
@@ -224,12 +225,14 @@ def base_ops(tmp, *, capture_dir=None, scenario="normal", clock=None, process=No
         write_traces(run_dir, mode)
         return process
 
-    def snapshot(pid=None):
+    def snapshot(pid=None, deadline=None):
         if pid is None:
             if scenario == "display_changed_before_spawn":
                 changed = payload()
                 changed["displays"][1]["width"] = 1600.0
                 return changed
+            if scenario == "display_changed_origin":
+                return payload(origin_y=50.0)
             return payload()
         samples["count"] += 1
         if scenario == "probe_failure" and samples["count"] == 1:
@@ -240,10 +243,15 @@ def base_ops(tmp, *, capture_dir=None, scenario="normal", clock=None, process=No
         if scenario == "not_onscreen":
             (capture_path() / "observation.json").write_text("{}")
             return payload(window=True, onscreen=False)
+        if scenario == "foreground_unavailable":
+            return payload(frontmost=0)
+        if scenario == "termination_activation" and process.signals:
+            return payload(frontmost=4242)
+        if scenario == "window_absent" and samples["count"] >= 2:
+            (capture_path() / "observation.json").write_text("{}")
+            return payload(window=False)
         if scenario not in ("deadline", "not_onscreen") and samples["count"] >= 2:
             (capture_path() / "observation.json").write_text("{}")
-        if scenario == "activation_and_capture":
-            return payload(frontmost=4242)
         return payload()
 
     capture_box = {"dir": capture_dir}
@@ -271,8 +279,16 @@ def base_ops(tmp, *, capture_dir=None, scenario="normal", clock=None, process=No
         "signal": signal_child,
         "sleep": clock.sleep,
         "clock": clock.clock,
-        "verify": verify or (lambda capture_dir, run_dir: {
-            "admitted": True, "exact": True}),
+        "verify": verify or (
+            (lambda capture_dir, run_dir: (clock.sleep(120), {
+                "admitted": True, "exact": True})[1])
+            if scenario == "normal" else
+            (lambda capture_dir, run_dir: {
+                "admitted": True,
+                "exact": scenario != "scientific_failure"})),
+        "write_receipt": write_receipt or (
+            lambda run_dir, record: (Path(run_dir) / "launch-receipt.json").write_text(
+                json.dumps(record, indent=2, sort_keys=True) + "\n")),
     }, session, lease, process, capture_ref
 
 
@@ -300,6 +316,9 @@ def main():
         check("normal exact", receipt["scientific_exact"] is True, receipt)
         check("normal traces", receipt["traces"]["ok"] is True, receipt)
         check("normal lease released", lease.released, receipt)
+        check("offline verification does not count toward game lifetime",
+              receipt["game_lifetime_seconds"] is not None
+              and receipt["game_lifetime_seconds"] <= 90, receipt)
 
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)
@@ -358,6 +377,9 @@ def main():
         check("deadline fails", receipt["success"] is False, receipt)
         check("deadline recorded", "acquisition_deadline" in receipt["problems"], receipt)
         check("deadline cleaned", receipt["terminated"] is True, receipt)
+        check("deadline game lifetime bounded",
+              receipt["game_lifetime_seconds"] is not None
+              and receipt["game_lifetime_seconds"] <= 90, receipt)
 
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)
@@ -393,6 +415,62 @@ def main():
 
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)
+        receipt, session, lease, process, spawned, *_ = run_case(
+            tmp / "identity_immediate", identity_raises=True)
+        check("identity failure stops acquisition immediately",
+              receipt["samples"] == 0, receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        receipt, *_ = run_case(tmp / "termination_activation",
+                               scenario="termination_activation",
+                               process=Process(ignore_signals=True))
+        check("termination activation fails", receipt["success"] is False, receipt)
+        check("termination activation recorded",
+              "unexpected_activation" in receipt["problems"], receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        receipt, *_ = run_case(tmp / "display_changed_origin",
+                               scenario="display_changed_origin")
+        check("origin change refuses launch", receipt["success"] is False, receipt)
+        check("origin change recorded",
+              "virtual_display_changed" in " ".join(receipt["problems"]), receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        receipt, session, lease, process, *_ = run_case(
+            tmp / "scientific_failure", scenario="scientific_failure")
+        check("operational pass with scientific failure", receipt["success"] is False, receipt)
+        check("operational verdict independent",
+              receipt["operational_success"] is True, receipt)
+        check("scientific verdict separate",
+              receipt["scientific_success"] is False, receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        def broken_receipt(run_dir, record):
+            raise OSError("receipt path unavailable")
+        receipt, *_ = run_case(tmp / "receipt_failure",
+                               write_receipt=broken_receipt)
+        check("receipt failure nonzero result", receipt["success"] is False, receipt)
+        check("receipt failure recorded", receipt["receipt_written"] is False, receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        receipt, *_ = run_case(tmp / "foreground_unavailable",
+                               scenario="foreground_unavailable")
+        check("missing foreground fails",
+              "foreground_unavailable" in receipt["problems"], receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        receipt, *_ = run_case(tmp / "window_absent", scenario="window_absent")
+        check("window disappearance fails",
+              "window_absent" in receipt["problems"], receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
         spawned = []
         receipt, session, lease, process, spawned_flags, *_ = run_case(
             tmp / "display_changed_before_spawn",
@@ -402,6 +480,62 @@ def main():
               "virtual_display_changed" in " ".join(receipt["problems"]), receipt)
         check("changed display no spawn", not spawned, receipt)
         check("changed display restores settings", session.restored, receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        receipt, session, lease, process, spawned, *_ = run_case(
+            tmp / "identity_immediate", identity_raises=True)
+        check("identity failure stops acquisition immediately",
+              receipt["samples"] == 0, receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        receipt, *_ = run_case(tmp / "termination_activation",
+                               scenario="termination_activation",
+                               process=Process(ignore_signals=True))
+        check("termination activation fails", receipt["success"] is False, receipt)
+        check("termination activation recorded",
+              "unexpected_activation" in receipt["problems"], receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        receipt, *_ = run_case(tmp / "display_changed_origin",
+                               scenario="display_changed_origin")
+        check("origin change refuses launch", receipt["success"] is False, receipt)
+        check("origin change recorded",
+              "virtual_display_changed" in " ".join(receipt["problems"]), receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        receipt, session, lease, process, *_ = run_case(
+            tmp / "scientific_failure", scenario="scientific_failure")
+        check("operational pass with scientific failure", receipt["success"] is False, receipt)
+        check("operational verdict independent",
+              receipt["operational_success"] is True, receipt)
+        check("scientific verdict separate",
+              receipt["scientific_success"] is False, receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        def broken_receipt(run_dir, record):
+            raise OSError("receipt path unavailable")
+        receipt, *_ = run_case(tmp / "receipt_failure",
+                               write_receipt=broken_receipt)
+        check("receipt failure nonzero result", receipt["success"] is False, receipt)
+        check("receipt failure recorded", receipt["receipt_written"] is False, receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        receipt, *_ = run_case(tmp / "foreground_unavailable",
+                               scenario="foreground_unavailable")
+        check("missing foreground fails",
+              "foreground_unavailable" in receipt["problems"], receipt)
+
+    with tempfile.TemporaryDirectory() as raw:
+        tmp = Path(raw)
+        receipt, *_ = run_case(tmp / "window_absent", scenario="window_absent")
+        check("window disappearance fails",
+              "window_absent" in receipt["problems"], receipt)
 
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)

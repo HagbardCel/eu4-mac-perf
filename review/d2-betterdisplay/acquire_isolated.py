@@ -47,6 +47,8 @@ APPROVED_CAPTURE = "a92ed17830ba0ce8d8c5f64a0f50754261b0810e6ab1bfe6be9e5de9ebf3
 APPROVED_PLACEMENT = "e039b4a822b0f595e6bc6302d91820dcb8d1b579914389e37ab0638681104f15"
 APPROVED_ISOLATION = "6431077b485ef5f010223fce2ee9701437892f187a65092045c2378607911d61"
 PINNED_REVISION = "23e8b99c79231fe5b9de7844d152edcbfd51bc9a"
+PROBE = PINNED / "benchmark/.build/eu4_display_probe"
+APPROVED_PROBE = "c5d1562540d5c805488731d9c92831d484bd7e244e3cf065b32cf176a0f75c95"
 DEPENDENCIES = {
     "automation/gfx_display.py": "27e36b54ffbbb3d95d57c89d5ff8fafcafaa42099fe0f45fb7f1bf193254f135",
     "automation/launch_lease.py": "89bb7347be70c87b04f6f6deec72bd6971db8d27da92934da197613d74c5966f",
@@ -68,18 +70,33 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def display_signature(display) -> dict:
-    return {"display_id": int(display.display_id),
-            "width": float(display.width), "height": float(display.height),
-            "pixel_width": int(display.pixel_width),
-            "pixel_height": int(display.pixel_height),
-            "hidpi": bool(display.hidpi), "main": False}
+DISPLAY_FIELDS = ("display_id", "main", "origin_x", "origin_y", "width",
+                  "height", "pixel_width", "pixel_height", "hidpi")
 
 
-def physical_signature(record: dict) -> dict:
-    keys = ("display_id", "main", "origin_x", "origin_y", "width", "height",
-            "pixel_width", "pixel_height", "hidpi")
-    return {key: record.get(key) for key in keys}
+def signature(record: dict) -> dict:
+    return {key: record.get(key) for key in DISPLAY_FIELDS}
+
+
+def probe_snapshot(pid: int | None = None, deadline: float | None = None) -> dict:
+    """One bounded call to the verified historical probe; never rebuilds it."""
+    remaining = PROBE_TIMEOUT if deadline is None else deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("observation deadline expired")
+    argv = [str(PROBE), "snapshot"]
+    if pid is not None:
+        argv += ["--pid", str(pid)]
+    completed = subprocess.run(argv, capture_output=True, text=True,
+                               timeout=min(PROBE_TIMEOUT, remaining))
+    if completed.returncode != 0:
+        raise Refusal(f"probe failed: {(completed.stderr or '').strip()[-300:]}")
+    try:
+        payload = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise Refusal(f"probe output is malformed: {error}") from error
+    if not isinstance(payload, dict):
+        raise Refusal("probe output is not an object")
+    return payload
 
 
 def main_display_record(payload: dict) -> dict | None:
@@ -93,8 +110,12 @@ def main_display_record(payload: dict) -> dict | None:
 def sample_problems(payload: dict, context: dict) -> list[str]:
     """Operational failures visible in one probe snapshot."""
     problems = []
-    if int(payload.get("frontmost_pid") or 0) == context["pid"]:
-        problems.append("unexpected_activation")
+    frontmost = payload.get("frontmost_pid")
+    if context["pid"]:
+        if frontmost is None or int(frontmost or 0) == 0:
+            problems.append("foreground_unavailable")
+        elif int(frontmost) == context["pid"]:
+            problems.append("unexpected_activation")
     displays = {int(item.get("display_id") or 0): item
                 for item in payload.get("displays") or []}
     virtual = displays.get(context["virtual_id"])
@@ -103,12 +124,13 @@ def sample_problems(payload: dict, context: dict) -> list[str]:
         problems.append("display_disconnected")
     elif virtual.get("main"):
         problems.append("virtual_display_primary")
-    elif {key: virtual.get(key) for key in context["virtual"]} != context["virtual"]:
+    elif signature(virtual) != context["virtual"]:
         problems.append("virtual_display_changed")
     physical = displays.get(context["physical_id"])
-    if physical is None:
-        problems.append("physical_display_missing")
-    elif physical_signature(physical) != context["physical"]:
+    if (physical is None or not physical.get("active")
+            or not physical.get("online") or physical.get("asleep")):
+        problems.append("physical_display_unavailable")
+    elif signature(physical) != context["physical"]:
         problems.append("physical_display_changed")
     return problems
 
@@ -139,6 +161,23 @@ def window_observation(payload: dict, pid: int, display, window_size) -> tuple:
     return observed, problems
 
 
+def observe_process(payload: dict, process, context: dict, phase: str) -> list[str]:
+    """One classification path for acquisition and termination sampling."""
+    problems = sample_problems(payload, context)
+    placement, window_problems = window_observation(
+        payload, process.pid, context["display"], context["window_size"])
+    if placement is not None:
+        context["seen_window"] = True
+        context["placement"] = placement
+    if phase == "acquisition":
+        problems += window_problems
+        if placement is None and context["seen_window"]:
+            problems.append("window_absent")
+    else:
+        problems += window_problems
+    return problems
+
+
 def parse_jsonl(path: Path) -> list[dict]:
     records = []
     for line in path.read_text().splitlines():
@@ -160,8 +199,8 @@ def trace_verdict(run_dir: Path, display, window_size: tuple) -> dict:
     """Parse the two expected native traces and require positive evidence."""
     problems = []
     directory = run_dir / "display"
-    expected_origin = (int(display.origin_x) + MARGIN,
-                       int(display.origin_y) + MARGIN)
+    expected_origin = gfx_display.window_origin(display, window_size,
+                                                margin=MARGIN)
     detail = {"expected_origin": list(expected_origin),
               "window_size": list(window_size)}
     try:
@@ -174,6 +213,7 @@ def trace_verdict(run_dir: Path, display, window_size: tuple) -> dict:
         detail["window_records"] = len(window_records)
         detail["placed_records"] = len(placed)
         detail["placed_valid"] = bool(valid)
+        detail["window_trace_sha256"] = digest(directory / "window-trace.jsonl")
         if not valid:
             problems.append("window_placement_not_established")
     except (OSError, Refusal) as error:
@@ -185,6 +225,7 @@ def trace_verdict(run_dir: Path, display, window_size: tuple) -> dict:
         detail["appkit_events"] = len(events)
         detail["installed"] = "installed" in events
         detail["yield_focus"] = "yieldFocus" in events
+        detail["appkit_trace_sha256"] = digest(directory / "appkit-trace.jsonl")
         if "installed" not in events:
             problems.append("focus_guard_not_installed")
         if "yieldFocus" in events:
@@ -242,7 +283,10 @@ def stop_owned(process, identity, context, ops, absolute_deadline):
         record["signal_error"] = f"{type(error).__name__}: {error}"
     while process.poll() is None and ops["clock"]() < term_deadline:
         try:
-            problems += sample_problems(ops["snapshot"](process.pid), context)
+            payload = ops["snapshot"](
+                process.pid,
+                min(absolute_deadline, ops["clock"]() + PROBE_TIMEOUT))
+            problems += observe_process(payload, process, context, "termination")
         except Exception as error:  # noqa: BLE001 - probe failure is operational
             if process.poll() is None:
                 problems.append(f"probe_failed:{type(error).__name__}")
@@ -255,7 +299,10 @@ def stop_owned(process, identity, context, ops, absolute_deadline):
             record["signal_error"] = f"{type(error).__name__}: {error}"
     while process.poll() is None and ops["clock"]() < absolute_deadline:
         try:
-            problems += sample_problems(ops["snapshot"](process.pid), context)
+            payload = ops["snapshot"](
+                process.pid,
+                min(absolute_deadline, ops["clock"]() + PROBE_TIMEOUT))
+            problems += observe_process(payload, process, context, "termination")
         except Exception as error:  # noqa: BLE001
             if process.poll() is None:
                 problems.append(f"probe_failed:{type(error).__name__}")
@@ -330,6 +377,8 @@ def admit_dependencies() -> None:
         path = PINNED / f"benchmark/.build/libeu4_display_{name}.dylib"
         if digest(path) != expected:
             raise Refusal(f"display {name} helper does not match its approved digest")
+    if digest(PROBE) != APPROVED_PROBE:
+        raise Refusal("display probe does not match its approved digest")
 
 
 def admit_display():
@@ -340,8 +389,10 @@ def admit_display():
         raise Refusal(f"display service unavailable: {error}") from error
     if display is None:
         raise Refusal("the qualified EU4 Test virtual display is not connected")
-    if (int(display.width), int(display.height)) != MODE:
-        raise Refusal(f"EU4 Test geometry is {display.width}x{display.height}")
+    if ((float(display.width), float(display.height)) != (float(MODE[0]), float(MODE[1]))
+            or (int(display.pixel_width), int(display.pixel_height)) != MODE):
+        raise Refusal(f"EU4 Test geometry is {display.width}x{display.height} "
+                      f"pixels {display.pixel_width}x{display.pixel_height}")
     if display.hidpi or display.main:
         raise Refusal("EU4 Test must be non-HiDPI and not primary")
     record = next((item for item in payload.get("displays") or []
@@ -349,9 +400,8 @@ def admit_display():
     if (record is None or not record.get("active") or not record.get("online")
             or record.get("asleep")):
         raise Refusal("EU4 Test is not an active connected display")
-    if not display.contains((int(display.origin_x) + MARGIN,
-                             int(display.origin_y) + MARGIN,
-                             *WINDOW_SIZE)):
+    origin = gfx_display.window_origin(display, WINDOW_SIZE, margin=MARGIN)
+    if not display.contains((*origin, *WINDOW_SIZE)):
         raise Refusal("the game window does not fit EU4 Test")
     physical = main_display_record(payload)
     if physical is None or not physical.get("main"):
@@ -390,13 +440,16 @@ def default_ops() -> dict:
             executable, output=run_dir, wait=0.0),
         "session": lambda display: gfx_display.BackgroundSession(
             display, window_size=WINDOW_SIZE, focus_guard=True),
-        "snapshot": gfx_display.snapshot,
+        "snapshot": probe_snapshot,
         "spawn": spawn,
         "identity": lambda pid: ProcessIdentity.capture(pid, role="reference"),
         "signal": signal_child,
         "sleep": time.sleep,
         "clock": time.monotonic,
         "verify": verify_capture,
+        "write_receipt": lambda run_dir, receipt: (
+            run_dir / "launch-receipt.json").write_text(
+                json.dumps(receipt, indent=2, sort_keys=True) + "\n"),
     }
 
 
@@ -430,25 +483,30 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
         request = ops["request"](capture_dir)
         ops["dependencies"]()
         display, physical = ops["display"]()
-        settings_path = USER_DATA / "settings.txt"
-        original_settings = settings_path.read_bytes() if settings_path.is_file() else None
         context = {"pid": 0, "virtual_id": display.display_id,
-                   "virtual": display_signature(display),
+                   "virtual": signature(display.as_dict()),
                    "physical_id": int(physical.get("display_id") or 0),
-                   "physical": physical_signature(physical)}
+                   "physical": signature(physical),
+                   "display": display, "window_size": WINDOW_SIZE,
+                   "seen_window": False, "placement": None}
         receipt["display"] = display.as_dict()
         lease = ops["lease"](EXECUTABLE, run_dir)
         receipt["lease"] = {"path": str(lease.path), "identity": lease.identity}
+        settings_path = USER_DATA / "settings.txt"
+        original_settings = settings_path.read_bytes() if settings_path.is_file() else None
         session = ops["session"](display)
+        if (digest(session.placement_library) != APPROVED_PLACEMENT
+                or digest(session.isolation_library) != APPROVED_ISOLATION):
+            raise Refusal("constructed session resolved unapproved helper binaries")
         display_dir = run_dir / "display"
         display_dir.mkdir(parents=True, exist_ok=True)
         session.env["EU4_DISPLAY_WINDOW_TRACE"] = str(
             display_dir / "window-trace.jsonl")
         session.env["EU4_DISPLAY_TRACE"] = str(
             display_dir / "appkit-trace.jsonl")
-        receipt["display_session"] = session.as_dict()
         session.prepare_settings(USER_DATA, run_dir)
-        pre_spawn = ops["snapshot"]()
+        receipt["display_session"] = session.as_dict()
+        pre_spawn = ops["snapshot"](deadline=ops["clock"]() + PROBE_TIMEOUT)
         pre_spawn_problems = sample_problems(pre_spawn, context)
         if pre_spawn_problems:
             raise Refusal("display changed before spawn: " +
@@ -468,6 +526,7 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
         launched = ops["clock"]()
         receipt["launched"] = launched
         context["pid"] = process.pid
+        receipt["samples"] = 0
         receipt["process"] = {"pid": process.pid}
         try:
             identity = ops["identity"](process.pid)
@@ -475,6 +534,7 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
         except Exception as error:  # noqa: BLE001 - owned child still known
             receipt["problems"].append("identity_capture_failed")
             receipt["process"]["identity_error"] = f"{type(error).__name__}: {error}"
+            raise Refusal("identity capture failed")
 
         while True:
             now = ops["clock"]()
@@ -482,18 +542,15 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
                 receipt["problems"].append("acquisition_deadline")
                 break
             try:
-                payload = ops["snapshot"](process.pid)
+                payload = ops["snapshot"](process.pid,
+                                          launched + ACQUISITION_SECONDS)
             except Exception as error:  # noqa: BLE001 - monitoring failure
                 receipt["problems"].append(
                     f"probe_failed:{type(error).__name__}: {error}")
                 break
             samples += 1
-            problems = sample_problems(payload, context)
-            rect, window_problems = window_observation(
-                payload, process.pid, display, WINDOW_SIZE)
-            problems += window_problems
-            if rect is not None:
-                placement = rect
+            problems = observe_process(payload, process, context, "acquisition")
+            placement = context["placement"]
             receipt["problems"].extend(problems)
             if problems:
                 break
@@ -527,6 +584,15 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
         receipt["problems"].extend(stop_problems)
         receipt["termination"] = death
         receipt["terminated"] = stopped
+        reaped_at = ops["clock"]()
+        receipt["reaped_at"] = reaped_at
+        if start is not None:
+            receipt["game_lifetime_seconds"] = reaped_at - start
+            receipt["deadline_violation"] = (
+                not stopped or reaped_at - start > TOTAL_SECONDS)
+        else:
+            receipt["game_lifetime_seconds"] = None
+            receipt["deadline_violation"] = not stopped
         if session is not None and (process is None or stopped):
             try:
                 restore = session.restore()
@@ -542,6 +608,16 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
         elif session is not None:
             receipt["settings_restore_skipped"] = True
             receipt["problems"].append("settings_not_restored_process_alive")
+        if display is not None and stopped:
+            try:
+                final_payload = ops["snapshot"](
+                    deadline=ops["clock"]() + PROBE_TIMEOUT)
+                final_problems = sample_problems(final_payload, context)
+                receipt["post_cleanup_problems"] = final_problems
+                receipt["problems"].extend(final_problems)
+            except Exception as error:  # noqa: BLE001 - final observation required
+                receipt["problems"].append(
+                    f"post_cleanup_probe_failed:{type(error).__name__}: {error}")
         if lease is not None:
             try:
                 lease.release()
@@ -552,15 +628,6 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
             except Exception as error:  # noqa: BLE001
                 receipt["problems"].append(
                     f"lease_release_failed:{type(error).__name__}: {error}")
-        if display is not None and stopped:
-            try:
-                final_payload = ops["snapshot"]()
-                final_problems = sample_problems(final_payload, context)
-                receipt["post_cleanup_problems"] = final_problems
-                receipt["problems"].extend(final_problems)
-            except Exception as error:  # noqa: BLE001 - final observation required
-                receipt["problems"].append(
-                    f"post_cleanup_probe_failed:{type(error).__name__}: {error}")
         if display is not None:
             try:
                 traces = trace_verdict(run_dir, display, WINDOW_SIZE)
@@ -585,22 +652,29 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
         else:
             receipt["capture_admitted"] = False
             receipt["scientific_exact"] = False
-        start = receipt.get("launched")
-        receipt["deadline_violation"] = bool(
-            start is not None and ops["clock"]() - start > TOTAL_SECONDS)
         if receipt["deadline_violation"]:
             receipt["problems"].append("deadline_violation")
-        operational = (not receipt["problems"] and stopped
+        scientific = [item for item in receipt["problems"]
+                      if item.startswith(("capture_not_admitted",
+                                          "development_replay_not_exact",
+                                          "capture_verification_failed"))]
+        operational_problems = [item for item in receipt["problems"]
+                                if item not in scientific]
+        receipt["operational_problems"] = operational_problems
+        receipt["scientific_problems"] = scientific
+        operational = (not operational_problems and stopped
                        and receipt.get("placement") is not None
                        and receipt.get("traces", {}).get("ok") is True)
         receipt["operational_success"] = operational
-        receipt["success"] = bool(operational
-                                  and receipt.get("capture_admitted")
-                                  and receipt.get("scientific_exact"))
+        receipt["scientific_success"] = bool(
+            receipt.get("capture_admitted") and receipt.get("scientific_exact"))
+        receipt["success"] = bool(operational and receipt["scientific_success"])
         try:
-            (run_dir / "launch-receipt.json").write_text(
-                json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+            ops["write_receipt"](run_dir, receipt)
+            receipt["receipt_written"] = True
         except OSError as error:
+            receipt["receipt_written"] = False
+            receipt["success"] = False
             print(f"receipt write failed: {error}", file=sys.stderr)
         for number, handler in previous_handlers.items():
             signal.signal(number, handler)

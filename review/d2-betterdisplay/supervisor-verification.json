@@ -8,32 +8,38 @@
   },
   "harness": {
     "path": "/Users/fabian/eu4-science/research/betterdisplay-procedure-20261203T190424Z/supervisor_check.py",
-    "physical_loc": 420,
-    "sha256": "c46b42a9bef3de0bee18cd71cc20dd3c2c22be2cba02d9d7c71b18cd6a6b47fe"
+    "physical_loc": 554,
+    "sha256": "5072d20428b8772b63c7272b78aa7048cc24d9f887cec55477233591da30551e"
   },
   "result": "all scenarios passed",
   "scenarios": [
-    "normal success admitted and exact",
+    "normal success with offline verification beyond 90 s not counted",
     "capture completion cannot mask activation failure",
-    "identity capture failure cleans owned child",
+    "identity capture failure stops acquisition immediately and cleans",
     "termination failure skips settings restoration",
     "unchanged settings verified and accepted",
     "missing traces fail",
     "empty/malformed traces fail",
     "probe failure fails and cleans",
-    "acquisition deadline fails and cleans",
+    "acquisition deadline fails, cleans and stays within game lifetime",
     "settings restore exception still cleans and writes receipt",
+    "activation during termination fails",
+    "virtual-display origin change refuses launch",
+    "operational pass with scientific failure reports independent verdicts",
+    "receipt write failure yields failure",
+    "missing foreground observation fails",
+    "window disappearance during acquisition fails",
     "yieldFocus trace fails",
     "offscreen window fails",
     "no display provisioning calls in source",
     "direct BackgroundSession reuse",
-    "display change after admission refuses launch without spawn and restores settings",
+    "display geometry change after admission refuses launch without spawn and restores settings",
     "request identity mismatch refused before spawn"
   ],
   "schema": "eu4-supervisor-verification/v1",
   "supervisor": {
     "path": "/Users/fabian/eu4-science/research/betterdisplay-procedure-20261203T190424Z/acquire_isolated.py",
-    "physical_loc": 620,
-    "sha256": "203be8d9dada346c62d18a12a13c7eec714b100a75b6f5d98217a62b557b8c9e"
+    "physical_loc": 694,
+    "sha256": "a6f4d6cba94bb25789f6e2bb3178b747338a23ad356bbbbfdcd8d6424b8be317"
   }
 }
