@@ -249,6 +249,6 @@ required.
 | --- | --- | --- |
 | `tests/direct_workload.mm` | 360 | 634 |
 | `tests/test_capture.py` | 0 | 377 |
-| `tests/test_qualification.py` | 259 | 392 |
+| `tests/test_qualification.py` | 259 | 390 |
 | Other tests | 1 437 | 1 413 |
-| **Total** | **2 056** | **2 816** |
+| **Total** | **2 056** | **2 814** |
