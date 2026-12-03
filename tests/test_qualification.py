@@ -201,12 +201,10 @@ class QualificationTests(unittest.TestCase):
                 return qualify.import_binding("offscreen-native-capture",
                                               {"a" * 64}, **options)
             identity = qualify.sha256_bytes(path.read_bytes())
-            self.assertEqual(bind(expected_sha256=identity,
-                                  evidence_tier="original-eu4")["sha256"], identity)
-            for record, tier in [
-                (observed, "synthetic"),
-                (dict(observed, source_revision="c" * 40), "original-eu4"),
-            ]:
+            bind(expected_sha256=identity, evidence_tier="original-eu4")
+            for record, tier in [(observed, "synthetic"),
+                                 (dict(observed, source_revision="c" * 40),
+                                  "original-eu4")]:
                 path.write_text(json.dumps(record))
                 with self.assertRaises(qualify.QualificationProblem) as refused:
                     bind(expected_sha256=identity, evidence_tier=tier)

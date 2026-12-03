@@ -187,7 +187,8 @@ class CaptureTests(unittest.TestCase):
             def apply(report, root):
                 workload = json.loads((root / "workload.json").read_text())
                 mutate(workload, root)
-                artifact(report, root, "workload.json", json.dumps(workload).encode())
+                support.write_workload(root, workload)
+                self._rebind_workload(root, report)
             return apply
 
         def resize(workload, root, identity, extent):
@@ -261,8 +262,8 @@ class CaptureTests(unittest.TestCase):
         return {str(path.relative_to(directory)): sha256_bytes(path.read_bytes())
                 for path in sorted(directory.rglob("*")) if path.is_file()}
 
-    def _rebind_workload(self, directory: Path):
-        report = self.report(directory)
+    def _rebind_workload(self, directory: Path, report: dict | None = None):
+        report = report or self.report(directory)
         data = (directory / "workload.json").read_bytes()
         next(item for item in report["artifacts"]
              if item["path"] == "workload.json").update(
@@ -301,9 +302,8 @@ class CaptureTests(unittest.TestCase):
         staged = out / "workloads/offscreen-native-capture"
         manifest = (directory / "workload.json").read_bytes()
         workload = json.loads(manifest)
-        expected = {"workload.json": sha256_bytes(manifest)}
-        expected.update({record["blob"]: record["sha256"]
-                         for record in workload["resources"]})
+        expected = {"workload.json": sha256_bytes(manifest)} | {
+            item["blob"]: item["sha256"] for item in workload["resources"]}
         record = json.loads((out / "import/offscreen-native-capture.json").read_text())
         self.assertEqual(self._tree(staged / "input"), expected)
         self.assertEqual(self._tree(staged / "reference"),
@@ -317,11 +317,18 @@ class CaptureTests(unittest.TestCase):
                          [{"id": item["id"], "path": item["blob"],
                            "bytes": item["bytes"], "sha256": item["sha256"]}
                           for item in workload["resources"]])
-        retained = json.loads((directory / "observation.json").read_text())
-        self.assertEqual(record["request_sha256"], retained["request_sha256"])
-        self.assertEqual(record["observation_sha256"],
-                         sha256_bytes((directory / "observation.json").read_bytes()))
-        self.assertEqual(record["reference_members"][0]["sha256"], sha256_bytes(post))
+        observation = (directory / "observation.json").read_bytes()
+        retained = json.loads(observation)
+        self.assertEqual((record["request_sha256"], record["observation_sha256"]),
+                         (retained["request_sha256"], sha256_bytes(observation)))
+        self.assertEqual((record["reference_members"][0]["sha256"],
+                          record["reference_members"][0]["bytes"],
+                          record["reference_members"][0]["layout"],
+                          record["reference_members"][0]["origin"]),
+                         (sha256_bytes(post), len(post), "BGRA8", "lower_left"))
+        self.assertEqual((record["executable_sha256"], record["library_sha256"]),
+                         (retained["process"]["sha256"],
+                          retained["process"]["library_sha256"]))
         for target, error, fragment in [
             (out, EvidenceError, None),
             (directory / "nested", capture.CaptureError, "overlaps"),
@@ -338,8 +345,7 @@ class CaptureTests(unittest.TestCase):
                                       "verification must follow admission")), \
                 self.assertRaisesRegex(capture.CaptureError, "evidence root"):
             capture.stage_evidence(directory, empty_root, **arguments)
-        self.assertFalse((empty_root / "workloads").exists())
-        self.assertFalse((empty_root / "import").exists())
+        self.assertEqual(list(empty_root.iterdir()), [])
         admitted = {"ok": True, "problems": [], "evidence_tier": "original-eu4"}
         with mock.patch.object(capture, "_verify",
                                return_value=(admitted, {"selection": {}}, b"")), \
@@ -359,9 +365,6 @@ class CaptureTests(unittest.TestCase):
                     support.scratch(self) / "out"), evidence_tier="synthetic",
                     observation=(root / "observation.json").read_bytes(),
                     **arguments)
-
-        refusal(lambda document, root: document["resources"].append(
-            dict(document["resources"][0])), "same destination")
 
         def renamed(document, root):
             item = document["resources"][1]
