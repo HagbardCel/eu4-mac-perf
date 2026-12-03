@@ -3,15 +3,10 @@
 #import <Foundation/Foundation.h>
 
 #include "capture/gl_serialize.h"
+#include "sha256.h"
 
 static NSString *text(const char *value) {
     return [NSString stringWithUTF8String:value != NULL ? value : ""];
-}
-
-static NSString *digest(Eu4Bytes bytes) {
-    char hex[65];
-    eu4_capture_hash(bytes.data, bytes.size, hex);
-    return text(hex);
 }
 
 static NSArray *numbers(const int32_t *values, size_t count) {
@@ -51,9 +46,11 @@ NSDictionary *eu4_gl_continuity_record(const Eu4GlObservation *observation,
     };
 }
 
-static void add_resource(NSMutableDictionary *table, NSMutableArray *list,
+static BOOL add_resource(NSMutableDictionary *table, NSMutableArray *list,
                          NSString *identity, Eu4Bytes bytes, NSString *known) {
-    NSString *sha = known != nil ? known : digest(bytes);
+    char hex[65];
+    if (known == nil && !eu4_sha256_bytes(bytes.data, bytes.size, hex)) return NO;
+    NSString *sha = known ?: text(hex);
     table[identity] = @{@"bytes": @(bytes.size), @"sha256": sha};
     if (list != nil) {
         [list addObject:@{
@@ -63,6 +60,7 @@ static void add_resource(NSMutableDictionary *table, NSMutableArray *list,
                                     freeWhenDone:NO],
         }];
     }
+    return YES;
 }
 
 NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase,
@@ -77,19 +75,19 @@ NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase
     NSMutableDictionary *bindings = [NSMutableDictionary dictionary];
     NSMutableDictionary *samplers = [NSMutableDictionary dictionary];
 
-    add_resource(table, resources, @"shader-vertex", workload->program.vertex,
-                 text(workload->program.vertex_identity));
-    add_resource(table, resources, @"shader-fragment", workload->program.fragment,
-                 text(workload->program.fragment_identity));
+    if (!add_resource(table, resources, @"shader-vertex", workload->program.vertex,
+                      text(workload->program.vertex_identity)) ||
+        !add_resource(table, resources, @"shader-fragment", workload->program.fragment,
+                      text(workload->program.fragment_identity))) return nil;
     for (size_t i = 0; i < workload->buffer_count; i++) {
         NSString *identity = [NSString stringWithFormat:@"buffer-%zu", i];
-        add_resource(table, resources, identity, workload->buffers[i].bytes, nil);
+        if (!add_resource(table, resources, identity, workload->buffers[i].bytes, nil)) return nil;
     }
     for (size_t i = 0; i < workload->texture_count; i++) {
         const Eu4Texture *texture = &workload->textures[i];
         const Eu4TextureLevel *level = &texture->levels[0];
         NSString *identity = [NSString stringWithFormat:@"texture-%zu", i];
-        add_resource(table, resources, identity, level->data, nil);
+        if (!add_resource(table, resources, identity, level->data, nil)) return nil;
         textures[identity] = @{
             @"target": @(texture->target),
             @"base_level": @(texture->base_level),
@@ -105,7 +103,7 @@ NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase
     for (size_t i = 0; i < workload->uniform_count; i++) {
         const Eu4Uniform *uniform = &workload->uniforms[i];
         NSString *identity = [NSString stringWithFormat:@"uniform-%zu", i];
-        add_resource(table, resources, identity, uniform->data, nil);
+        if (!add_resource(table, resources, identity, uniform->data, nil)) return nil;
         uniforms[text(uniform->name)] = @{
             @"components": @(uniform->rows),
             @"elements": @(uniform->elements),

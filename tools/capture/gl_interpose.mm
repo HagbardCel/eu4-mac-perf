@@ -12,7 +12,6 @@
 #define GL_SILENCE_DEPRECATION
 #import <Foundation/Foundation.h>
 
-#include <CommonCrypto/CommonDigest.h>
 #include <CoreFoundation/CFNumber.h>
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
@@ -32,6 +31,7 @@
 
 #include "capture/gl_observation.h"
 #include "capture/gl_serialize.h"
+#include "sha256.h"
 
 #define EU4_PATH_CAP 4096
 
@@ -110,7 +110,7 @@ static int hash_file(const char *path, char hex[65]) {
     if (!ok) return 0;
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256_Final(digest, &context);
-    eu4_capture_hex(digest, hex);
+    eu4_sha256_hex(digest, hex);
     return 1;
 }
 
@@ -253,9 +253,9 @@ static void initialise(void) {
              executable_sha.UTF8String);
     snprintf(g_config.library_sha256, sizeof(g_config.library_sha256), "%s",
              library_sha.UTF8String);
-    eu4_capture_hash(request.bytes, request.length, g_config.request_sha256);
     long long value = 0;
     int present = 0;
+    if (!eu4_sha256_bytes(request.bytes, request.length, g_config.request_sha256)) goto invalid;
     if (!read_selector(selection, @"caller_rva", 0, INT64_MAX, &present, &value)) {
         goto invalid;
     }
@@ -417,6 +417,8 @@ static BOOL write_exclusive(int directory, int blobs, NSString *relative,
     NSString *name = nested ? [relative substringFromIndex:6] : relative;
     int parent = nested ? blobs : directory;
     if (parent < 0) return NO;
+    char computed[65];
+    if (artifacts != nil && !eu4_sha256_bytes(data.bytes, data.length, computed)) return NO;
     int descriptor = openat(parent, name.UTF8String,
                             O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
     if (descriptor < 0) return NO;
@@ -435,8 +437,6 @@ static BOOL write_exclusive(int directory, int blobs, NSString *relative,
         return NO;
     }
     if (artifacts != nil) {
-        char computed[65];
-        eu4_capture_hash(data.bytes, data.length, computed);
         [artifacts addObject:@{@"path": relative, @"bytes": @(data.length),
                                @"sha256": text(computed)}];
     }
@@ -456,12 +456,6 @@ static BOOL write_payloads(int directory, const Eu4GlObservation *observation,
                                [NSData dataWithBytesNoCopy:(void *)observation->image[1]
                                                     length:observation->image_bytes[1]
                                               freeWhenDone:NO], artifacts);
-    NSString *context = [NSString stringWithFormat:@"%s\n%s\n%s\n%d\n",
-                         observation->vendor, observation->renderer,
-                         observation->version, (int)observation->context_profile];
-    ok = ok && write_exclusive(directory, blobs, @"observed-context.txt",
-                               [context dataUsingEncoding:NSUTF8StringEncoding],
-                               artifacts);
     for (NSDictionary *resource in resources) {
         if (!ok) break;
         NSString *relative = [NSString stringWithFormat:@"blobs/%@.bin",
@@ -502,8 +496,8 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
             failure = @"request_unavailable";
         } else {
             char digest[65];
-            eu4_capture_hash(request.bytes, request.length, digest);
-            if (strcmp(digest, g_config.request_sha256) != 0) {
+            if (!eu4_sha256_bytes(request.bytes, request.length, digest) ||
+                strcmp(digest, g_config.request_sha256) != 0) {
                 failure = @"request_identity_mismatch";
             }
         }

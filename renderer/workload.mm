@@ -48,13 +48,12 @@ void eu4_workload_set_shader_identities(Eu4Program *program) {
     program->vertex_identity[0] = 0;
     program->fragment_identity[0] = 0;
     if (program->vertex.data != NULL && program->vertex.size > 0) {
-        eu4_io_sha256(program->vertex.data, program->vertex.size,
-                      program->vertex_identity, sizeof(program->vertex_identity));
+        eu4_sha256_bytes(program->vertex.data, program->vertex.size,
+                         program->vertex_identity);
     }
     if (program->fragment.data != NULL && program->fragment.size > 0) {
-        eu4_io_sha256(program->fragment.data, program->fragment.size,
-                      program->fragment_identity,
-                      sizeof(program->fragment_identity));
+        eu4_sha256_bytes(program->fragment.data, program->fragment.size,
+                         program->fragment_identity);
     }
 }
 
@@ -703,8 +702,8 @@ static bool identity_matches(const char *identity, Eu4Bytes source) {
     }
     if (source.data == NULL || source.size == 0) return false;
     char calculated[EU4_HASH_CAP];
-    eu4_io_sha256(source.data, source.size, calculated, sizeof(calculated));
-    return strcmp(identity, calculated) == 0;
+    return eu4_sha256_bytes(source.data, source.size, calculated) &&
+           strcmp(identity, calculated) == 0;
 }
 
 static uint32_t uniform_scalar_size(Eu4UniformScalar scalar) {

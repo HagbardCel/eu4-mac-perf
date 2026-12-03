@@ -11,7 +11,6 @@
  */
 
 #import <Foundation/Foundation.h>
-#import <CommonCrypto/CommonDigest.h>
 
 #include <limits>
 #include <math.h>
@@ -20,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "sha256.h"
 #include "workload.h"
 
 /* One numeric policy for scalars and fixed arrays: JSON numbers only (never
@@ -109,23 +109,6 @@ static inline bool eu4_io_name(NSDictionary *object, NSString *key, char *out,
     return eu4_io_copy_name(object[key], out, size);
 }
 
-static inline bool eu4_io_sha256(const uint8_t *data, size_t size, char *out,
-                                 size_t capacity) {
-    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-    static const char hex[] = "0123456789abcdef";
-    if (capacity < EU4_HASH_CAP || size > UINT32_MAX) {
-        if (capacity > 0) out[0] = 0;
-        return false;
-    }
-    CC_SHA256(data, (CC_LONG)size, digest);
-    for (size_t i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
-        out[2 * i] = hex[digest[i] >> 4];
-        out[2 * i + 1] = hex[digest[i] & 0x0Fu];
-    }
-    out[CC_SHA256_DIGEST_LENGTH * 2] = 0;
-    return true;
-}
-
 /* One file-admission policy for every referenced native input: relative path
  * admission, resolution inside the directory, regular-file and terminal-symlink
  * rejection, declared and actual extent, declared SHA-256 and a 32-bit hashing
@@ -189,8 +172,7 @@ static inline Eu4Status eu4_io_read_file(NSString *directory, NSString *relative
     }
     if (digest != nil) {
         char calculated[EU4_HASH_CAP];
-        if (!eu4_io_sha256((const uint8_t *)data.bytes, data.length,
-                           calculated, sizeof(calculated)) ||
+        if (!eu4_sha256_bytes(data.bytes, data.length, calculated) ||
             [digest caseInsensitiveCompare:
                 [NSString stringWithUTF8String:calculated]] != NSOrderedSame) {
             snprintf(reason, reason_size,
