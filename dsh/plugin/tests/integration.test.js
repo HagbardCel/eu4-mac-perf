@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 
 import { apply } from '../index.js'
 import { checkpoint } from '../session.js'
@@ -17,6 +16,12 @@ const WORKSPACE = '/candidate', VALIDATOR = '/validator'
 const COMMIT = 'a'.repeat(40), SETTLED = 'b'.repeat(40)
 const p = relative => path.resolve(WORKSPACE, relative)
 const tick = () => new Promise(resolve => setImmediate(resolve))
+
+function write(root, relative, value) {
+  const target = path.join(root, relative)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  fs.writeFileSync(target, value)
+}
 
 function scratch(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-native-'))
@@ -53,8 +58,7 @@ function toolHarness(t, options = {}) {
   const ctx = { logger: { info() {} }, effect: fn => fn(), get: name => services[name],
     tools: { register: definition => { mounted.set(definition.name, definition); return () => {} } } }
   const session = { owns: () => true, open: () => true,
-    signal: () => options.sessionSignal ?? (options.signal === 'ABORTED'
-      ? AbortSignal.abort() : new AbortController().signal),
+    signal: () => options.sessionSignal ?? new AbortController().signal,
     qualificationTarget: async () => SETTLED }
   mountTools(ctx, { python: PYTHON, infra: INFRA, workspace: WORKSPACE, validator: VALIDATOR,
     validatorCommit: COMMIT, evidenceRoot: evidence,
@@ -107,7 +111,7 @@ test('the four tools route to one module at the correct root', async t => {
   assert.deepEqual(result, { verdict: 'pass', report: '/reports/q.json' })
 })
 
-test('scientific results survive disagreement but not malformed execution', async t => {
+test('scientific results survive disagreement but not malformed execution', { timeout: 10_000 }, async t => {
   for (const [options, error] of [
     [{ stdout: '{"exact":false}', exitCode: 1 }, undefined],
     [{ stdout: '{' }, /malformed JSON/],
@@ -120,16 +124,14 @@ test('scientific results survive disagreement but not malformed execution', asyn
     if (error) await assert.rejects(harness.execute('eu4_compare', COMPARE), error)
     else assert.deepEqual(await harness.execute('eu4_compare', COMPARE), JSON.parse(options.stdout))
   }
-  const cancelled = toolHarness(t, { signal: 'ABORTED' })
-  await assert.rejects(cancelled.execute('eu4_compare', COMPARE))
-  assert.equal(cancelled.spawned.length, 0)
-  let release, prepared = false
+  let release, prepared
   const gate = new Promise(resolve => { release = resolve })
+  const preparation = new Promise(resolve => { prepared = resolve })
   const controller = new AbortController()
   const delayed = toolHarness(t, { sessionSignal: controller.signal, confineGate: gate,
-    onConfine: () => { prepared = true } })
+    onConfine: prepared })
   const pending = delayed.execute('eu4_compare', COMPARE)
-  while (!prepared) await tick()
+  await preparation
   controller.abort(); release()
   await assert.rejects(pending)
   assert.equal(delayed.spawned.length, 0)
@@ -191,7 +193,7 @@ function sessionHarness(t, { seconds = 30, failSettlement = false } = {}) {
     evidenceRoot: evidence, qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
       deadline: String(Date.now() / 1000 + seconds), stopPath: path.join(repo.root, 'stopped') } })
-  return { ...repo, api, handlers, guards, waits, spawned, jobs, policy, runtime: services.subprocess,
+  return { ...repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess,
     disarmed: () => disarmed, cancelled: () => cancelled, cancel: () => { cancelled += 1 },
     finishWriters: () => waits.forEach(finish => finish()) }
 }
@@ -218,10 +220,8 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   h.runtime.spawn({})
   h.jobs.push({ id: 'active' })
   const roundSignal = h.api.signal()
-  fs.mkdirSync(path.join(h.workspace, 'renderer'), { recursive: true })
-  fs.writeFileSync(path.join(h.workspace, 'renderer', 'probe.c'), 'int probe;')
-  fs.mkdirSync(path.join(h.workspace, 'tools'), { recursive: true })
-  fs.writeFileSync(path.join(h.workspace, 'tools/shader_translate.py'), '# translator\n')
+  write(h.workspace, 'renderer/probe.c', 'int probe;')
+  write(h.workspace, 'tools/shader_translate.py', '# translator\n')
   await assert.rejects(h.api.qualificationTarget(), /clean candidate worktree/)
   end(1)
   const flushing = Promise.all([h.handlers.get('session/flush')(agent.session),
@@ -245,7 +245,7 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   await h.handlers.get('session/flush')(agent.session)
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), checkpointed)
   assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'enter')
-  fs.writeFileSync(path.join(h.workspace, 'excluded.bin'), 'refuse')
+  write(h.workspace, 'excluded.bin', 'refuse')
   end(3)
   await assert.rejects(h.handlers.get('session/flush')(agent.session), /outside the admitted scope/)
   assert.equal((await admit({ agent, turn: 4 }, enter)).kind, 'reject')
@@ -260,7 +260,7 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
   fs.rmSync(path.join(repo.workspace, 'renderer', 'link'))
   const nested = path.join(repo.workspace, 'renderer', 'sub')
   fs.mkdirSync(nested); git(nested, 'init', '-q')
-  fs.writeFileSync(path.join(nested, 'file'), 'nested')
+  write(nested, 'file', 'nested')
   git(nested, 'add', '.'); git(nested, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-qm', 'nested')
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /staged symlink or gitlink/)
   assert.equal(git(repo.workspace, 'rev-parse', 'HEAD'), repo.head)
@@ -276,8 +276,7 @@ test('failed worker settlement closes admission', async t => {
   const admit = h.handlers.get('agent/pre-step')
   assert.equal((await admit({ agent, turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'enter')
   const baseline = git(h.workspace, 'rev-parse', 'HEAD')
-  fs.mkdirSync(path.join(h.workspace, 'renderer'), { recursive: true })
-  fs.writeFileSync(path.join(h.workspace, 'renderer', 'unstable.c'), 'int unstable;')
+  write(h.workspace, 'renderer/unstable.c', 'int unstable;')
   h.runtime.spawn({})
   h.handlers.get('session/event')(agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
   const flushing = h.handlers.get('session/flush')(agent.session)

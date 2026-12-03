@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path'
 import { confined } from './session.js'
 
 const ENVIRONMENT = new Set(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM',
-  'JAVA_HOME', 'GHIDRA_INSTALL', 'EU4_EVIDENCE_ROOT'])
+  'JAVA_HOME', 'GHIDRA_INSTALL'])
 const OPERATIONS = ['resolve', 'function', 'decompile', 'disassemble', 'callers',
   'callees', 'address', 'xrefs', 'pcode']
 
@@ -120,11 +120,9 @@ function freshOutput(config) {
 
 function environment(definition, config) {
   const cleared = Object.fromEntries(Object.keys(process.env).map(key => [key, undefined]))
-  if (definition.privileged) {
-    return { ...cleared, ...config.qualifierEnvironment, EU4_EVIDENCE_ROOT: config.evidenceRoot }
-  }
-  return { ...cleared, ...Object.fromEntries(Object.entries(process.env)
-    .filter(([key]) => ENVIRONMENT.has(key))) }
+  const bound = definition.privileged ? config.qualifierEnvironment
+    : Object.fromEntries(Object.entries(process.env).filter(([key]) => ENVIRONMENT.has(key)))
+  return { ...cleared, ...bound, EU4_EVIDENCE_ROOT: config.evidenceRoot }
 }
 
 export function mountTools(ctx, config) {

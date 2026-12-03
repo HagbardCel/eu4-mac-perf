@@ -110,35 +110,24 @@ def resolve(args) -> dict:
     common = Path(git(candidate, "rev-parse", "--git-common-dir").strip())
     common = (common if common.is_absolute() else candidate / common).resolve()
     home = Path(ENV.get("EU4_DSH_HOME", "~/.local/share/eu4-dsh")).expanduser().resolve()
-    dsh = shutil.which("dsh")
-    if dsh is None:
-        raise SystemExit("run: dsh is not installed")
-    dsh = Path(dsh).resolve()
     evidence = evidence_root()
     if not evidence.is_dir():
         raise SystemExit(f"run: the evidence root is missing: {evidence}")
     return {"candidate": candidate, "validator": validator, "git_dir": git_dir,
             "git_common": common, "home": home, "profile": home / "profiles" / PROFILE,
-            "evidence": evidence, "dsh": dsh}
+            "evidence": evidence}
 
 
 def validate(paths: dict) -> dict:
     roots = writable_roots()
     candidate = paths["candidate"]
-    protected = {
-        "integration checkout": (ROOT, True),
-        "validator checkout": (paths["validator"], True),
-        "dedicated home": (paths["home"], False),
-        "dedicated profile": (paths["profile"], False),
-        "worktree Git metadata": (Path(paths["git_dir"]), False),
-        "shared Git metadata": (paths["git_common"], True),
-        "evidence root": (paths["evidence"], True),
-        "Python executable": (Path(sys.executable), False),
-        "Python installation": (Path(sys.prefix), False),
-        "launcher lock": (paths["home"] / "state/launcher.lock", False),
-        "worktree lock": (Path(paths["git_dir"]) / "eu4-dsh.lock", False),
-    }
-    for name, (path, overlap) in protected.items():
+    protected = ((ROOT, True), (paths["validator"], True), (paths["home"], False),
+                 (paths["profile"], False), (Path(paths["git_dir"]), False),
+                 (paths["git_common"], True), (paths["evidence"], True),
+                 (Path(sys.executable), False), (Path(sys.prefix), False),
+                 (paths["home"] / "state/launcher.lock", False),
+                 (Path(paths["git_dir"]) / "eu4-dsh.lock", False))
+    for path, overlap in protected:
         protect(path, candidate, roots, overlap=overlap)
     report_link = paths["evidence"] / "qualification"
     if report_link.is_symlink():
@@ -154,11 +143,16 @@ def validate(paths: dict) -> dict:
         entries.append(str(protect(Path(item), candidate, roots, overlap=False)))
     if not entries:
         raise SystemExit("run: PATH has no usable executable directory")
+    path = os.pathsep.join(entries)
+    resolved = shutil.which("dsh", path=path)
+    if resolved is None:
+        raise SystemExit("run: dsh is not installed in the validated PATH")
+    dsh = protect(Path(resolved), candidate, roots, overlap=False)
     build = (candidate / ".build").resolve()
     if candidate not in build.parents:
         raise SystemExit("run: candidate .build must resolve strictly inside the candidate")
     return {"qualification_tmp": qualification_tmp, "home": trusted_home,
-            "path": os.pathsep.join(entries)}
+            "path": path, "dsh": dsh}
 
 
 def admit(paths: dict, args) -> dict:
@@ -194,7 +188,7 @@ def compose(paths: dict, environment: dict) -> None:
     link = profile / "node_modules/@eu4/dsh"
     if not link.exists() or link.resolve() != PLUGIN:
         raise SystemExit("run: the EU4 plugin is not linked from the trusted checkout")
-    if run_once([str(paths["dsh"]), "--version"]).strip() != DSH:
+    if run_once([str(paths["dsh"]), "--version"], env=environment).strip() != DSH:
         raise SystemExit(f"run: install the pinned DSH {DSH}")
     rows = dict(re.findall(r"(?ms)^- id: ([^\n]+)\n(.*?)(?=^- id: |\Z)",
                            run_once([str(paths["dsh"]), "--profile", PROFILE, "--dump-config"],
@@ -238,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("run: --minutes must be 1..120 and --port 0..65535")
     paths = resolve(args)
     trusted = validate(paths)
+    paths["dsh"] = trusted["dsh"]
     _locks = [hold_lock(paths["home"] / "state/launcher.lock"),
               hold_lock(Path(paths["git_dir"]) / "eu4-dsh.lock")]
     identity = admit(paths, args)
@@ -256,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
                    "gitDir": paths["git_dir"], "head": identity["head"],
                    "deadline": str(deadline), "stopPath": str(stop)},
     }
-    environment = {**ENV, "DSH_HOME": str(paths["home"]),
+    environment = {**ENV, "PATH": trusted["path"], "DSH_HOME": str(paths["home"]),
                    "DSH_PERMISSION_MODE": "workspace-write",
                    "EU4_DSH_BINDINGS": json.dumps(session),
                    "EU4_EVIDENCE_ROOT": str(paths["evidence"])}
