@@ -79,9 +79,9 @@ python3.14 -m tools.replay --backend metal --input <workload-input-dir> \
 
 Only the documented subset is accepted (see [docs/workload.md](docs/workload.md));
 unsupported programs are refused with the construct named rather than
-translated differently. Translation is a development tool: the exact synthetic
-OpenGL–Metal comparison is not independent qualification, and no
-translated-shader qualification case exists.
+translated differently. The synthetic translated-geometry workload is a
+mandatory independent qualification case; development replay alone is not
+qualification.
 
 ## Acceptance workflow
 

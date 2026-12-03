@@ -44,27 +44,27 @@ independent qualification.
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `a115baf12895cd21456701e00c31e1128336eff2` |
-| Validator commit | `a115baf12895cd21456701e00c31e1128336eff2`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/c1-final-closure/qualification.json` |
-| Report SHA-256 | `e8fbd21248c6e04eea68821797cf727563894a74fc9be2dc8db35ff42959719b` |
+| Candidate commit | `a86542c4b64ddcc9ee340b231ae8f0c1862bf5a6` |
+| Validator commit | `a86542c4b64ddcc9ee340b231ae8f0c1862bf5a6`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/c1-final-2250/qualification.json` |
+| Report SHA-256 | `56e9fef7c2c9b3ff2323b8987ccea5517b2e35743cbe3185d280616aebb51ada` |
 | Verdict | `pass`; `synthetic-gl`, `offscreen`, `sprite`, `translated-geometry` and `constant-buffer` all `exact` |
 
-The translated case executes the materialized candidate translator under the
-existing worker fence with an explicit interpreter and compiler runtime
-closure, admits its output manifest through the shared regular-file/containment
-primitive, and compares the candidate Metal readback exactly against the
-protected synthetic reference. Candidate-generated symlinks and symlinked
-observation directories are refused before trusted reading or hashing.
+Every candidate-generated file consumed by the trusted validator — execution
+reports, result images, GL context/attachment observations and the translated
+manifest — is admitted through `tools.evidence.admitted_output_file` before
+reading or hashing. The report root refuses symlinks, and validator-owned
+diagnostics are created exclusively so a candidate-created destination cannot
+be followed or overwritten. The report records the translator runtime-input
+closure; no `/opt/homebrew` root, home directory or protected evidence root is
+admitted.
 
-The previous successful report at `dea82dd5` is retained at
-`$EU4_EVIDENCE_ROOT/qualification/c1-final-dea82dd5-full/qualification.json` as
-historical evidence.
+Earlier successful reports at `dea82dd5` and `7458646b` are retained as
+historical evidence at their respective paths and were not overwritten.
 
 Operator approval of this validator revision and of the final maintained-LOC
-deviation remains outstanding. Until that approval is recorded, this table
-reports the executed run; it is not restated as an approved qualification
-claim.
+allocation remains outstanding; this table reports the executed run, not an
+approved qualification claim.
 
 ## Acceptance workflow
 

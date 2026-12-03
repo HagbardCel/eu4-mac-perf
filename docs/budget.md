@@ -132,30 +132,26 @@ directly comparable.
 ## Metal program preparation and bounded shader translation
 
 Measured on top of the approved B.1 revision `2a1b5b7d` (7 248 maintained
-lines), against the final corrected source revision. The trusted-validation
-extension is accounted separately from the C.1 rendering implementation.
+lines), against the final qualified source revision. Under the final accounting
+instruction, qualification-specific tests and the output-admission
+infrastructure are part of the trusted-validation work package.
 
 | Responsibility | LOC growth |
 | --- | ---: |
-| C.1 scientific implementation | +608 |
-| C.1 enabling infrastructure | +781 |
-| Tests | +636 |
-| **C.1 implementation subtotal** | **+2 025** |
-| Trusted-validation integration (`validation/qualify.py`, `validation/worker.py`) | +173 |
-| **Overall growth** | **+2 198** |
+| C.1 implementation (scientific, enabling and rendering tests) | +1 929 |
+| Trusted-validation work package (`validation/qualify.py`, `validation/worker.py`, `tools/evidence.py`, `tests/test_qualification.py`) | +321 |
+| **Combined maintained growth** | **+2 250** |
 
-Measured maintained source is 9 446 lines (from 7 248): exactly +2 198.
+Measured maintained source is 9 498 lines (from 7 248): exactly +2 250, the
+target ceiling for this closure. The C.1 implementation alone is 1 929 lines;
+the qualification package's 321 lines include the shared output-admission
+primitive and the qualification-boundary regression controls now attributed to
+it.
 
-Against the proposed phase ceilings, the C.1 implementation is 25 lines above
-+2 000, the trusted-validation integration is 27 lines below +200, and the
-combined growth is 2 lines below +2 200. Both approvals remain explicit
-operator decisions; this document does not grant them. The overall
+Explicit operator approval of this final allocation and of the qualified
+validator revision remains outstanding; neither is self-granted. The overall
 29,500-line repository objective is unchanged.
 
-The trusted validator now admits only the resolved interpreter and compiler
-runtime closure rather than the whole package-manager tree, and rejects
-symlinked or non-regular candidate outputs before reading or hashing them. The
-five-case run at the corrected revision is recorded in [status.md](status.md);
-its successful report supersedes the earlier `dea82dd5` report without
-overwriting it.
+The five-case run at the corrected revision is recorded in [status.md](status.md).
+Its report supersedes earlier reports without overwriting them.
 
