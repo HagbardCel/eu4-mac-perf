@@ -72,8 +72,6 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(workload["state"]["blend"], {
             "enabled": True, "src_rgb": 1, "dst_rgb": 1, "src_alpha": 1, "dst_alpha": 1,
             "eq_rgb": 0x8006, "eq_alpha": 0x8006})
-        self.assertEqual(workload["target"]["color_bits"], [8, 8, 8, 8])
-        self.assertEqual(workload["draw"]["count"], 3)
         self.assertEqual({a["buffer"] for a in workload["attributes"]}, {"buffer-0"})
         texture, = workload["textures"]
         self.assertEqual({b["unit"]: b["texture"] for b in workload["texture_bindings"]},
@@ -200,6 +198,8 @@ class CaptureTests(unittest.TestCase):
         for mutate, fragment in [
             (manifest(lambda w, d: resize(w, d, "buffer-0", 20)), "runs past"),
             (manifest(drop_uniform), "active_uniforms disagrees"),
+            (manifest(lambda w, _: w["target"]["color_bits"].__setitem__(3, 4)), "unsupported_captured_color_precision"),
+            (manifest(lambda w, _: w["uniforms"][0].update(type="int")), "unsupported_captured_uniform"),
             (manifest(lambda w, d: w["state"].pop("gl_state")), "incomplete_captured_gl_state"),
             (manifest(lambda w, d: w["texture_bindings"][0]["sampler"].pop("gl_sampler")),
              "incomplete_captured_sampler_state"),

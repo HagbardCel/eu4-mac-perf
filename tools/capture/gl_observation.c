@@ -398,6 +398,17 @@ static bool capture_texture_levels(uint32_t filter, int32_t base, int32_t max) {
 
 Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
                                  size_t reason_size) {
+    for (size_t i = 0; i < 4; i++)
+        if (workload->target.color_bits[i] != 8)
+            return unsupported(reason, reason_size, "unsupported_captured_color_precision");
+    /* GL_SHADER_SOURCE_LENGTH includes the terminator; retained source excludes it. */
+    if (workload->program.vertex.size >= EU4_GL_MAX_SOURCE_BYTES ||
+        workload->program.fragment.size >= EU4_GL_MAX_SOURCE_BYTES)
+        return unsupported(reason, reason_size, "shader_source_unsupported");
+    for (size_t i = 0; i < workload->buffer_count; i++) {
+        if (workload->buffers[i].bytes.size > EU4_GL_MAX_BUFFER_BYTES)
+            return unsupported(reason, reason_size, "buffer_extent_unsupported");
+    }
     if (workload->program.constant_count != 0)
         return unsupported(reason, reason_size, "unsupported_captured_constant_binding");
     if (!workload->state.gl_captured || workload->state.cull_effect_unobserved)
