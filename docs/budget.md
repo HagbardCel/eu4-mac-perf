@@ -193,3 +193,24 @@ removed ineffective test controls. The remaining difference is concentrated in
 the independent regression suite: the required identity, request-bound,
 resolution, pagination, execution-failure and retention controls are all
 retained. No correctness check or required negative control was removed.
+
+## Metal admission consolidation
+
+Starting commit: `dcefeb6c` (current `redevelopment`).
+
+Measured over the documented extension set, including `.java` and authored
+fixture shaders: 10 616 maintained lines at the starting commit.
+
+| Responsibility | Net |
+| --- | ---: |
+| Metal backend (`renderer/metal/backend.mm`) | −39 |
+| Shared input admission (`renderer/workload_io.h`) | −4 |
+| Tests (`test_rendering`, `test_shader_translation`) | +5 |
+| **Total** | **−38** |
+
+Resulting maintained source is 10 578 lines. The C.1 implementation growth
+against `2a1b5b7d` becomes 1 891 lines (from 1 929); no new allocation is
+requested. The overall 29,500-line objective is unchanged. The small test
+increase is the translated missing-render-state control and the six-command
+provenance assertions; the duplicated Python resource-identity control was
+removed.

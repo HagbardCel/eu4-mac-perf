@@ -126,49 +126,45 @@ static inline bool eu4_io_sha256(const uint8_t *data, size_t size, char *out,
     return true;
 }
 
-/* Resolve a relative reference inside `directory`. Rejects absolute paths,
- * traversal, symlinks and anything that resolves outside the directory. */
-static inline NSString *eu4_io_confined(NSString *directory,
-                                        NSString *relative) {
-    if (directory.length == 0 || relative.length == 0 ||
-        [relative isAbsolutePath]) {
-        return nil;
-    }
-    for (NSString *component in relative.pathComponents) {
-        if ([component isEqualToString:@".."]) return nil;
-    }
-    NSString *path = [directory stringByAppendingPathComponent:relative];
-    NSDictionary *attributes =
-        [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
-    if (attributes == nil) return nil;
-    if (![attributes[NSFileType] isEqualToString:NSFileTypeRegular]) {
-        return nil;
-    }
-    NSString *root = directory.stringByResolvingSymlinksInPath;
-    NSString *resolved = path.stringByResolvingSymlinksInPath;
-    if ([resolved isEqualToString:root] ||
-        [resolved hasPrefix:[root stringByAppendingString:@"/"]] == NO) {
-        return nil;
-    }
-    return path;
-}
-
-/* One file-admission policy for every referenced native input: confined path,
- * regular non-symlink file, declared extent, declared SHA-256, and a 32-bit
- * hashing domain. Returns the retained file bytes through `out`. */
+/* One file-admission policy for every referenced native input: relative path
+ * admission, resolution inside the directory, regular-file and terminal-symlink
+ * rejection, declared and actual extent, declared SHA-256 and a 32-bit hashing
+ * domain. Intermediate symlinks resolving inside the directory are allowed. */
 static inline Eu4Status eu4_io_read_file(NSString *directory, NSString *relative,
                                          NSUInteger expected_size,
                                          NSString *digest, NSData **out,
                                          char *reason, size_t reason_size) {
     if (out != NULL) *out = nil;
-    NSString *path = eu4_io_confined(directory, relative);
-    if (path == nil) {
+    if (directory.length == 0 || relative.length == 0 ||
+        [relative isAbsolutePath]) {
         snprintf(reason, reason_size,
                  "a referenced file is unconfined or resolves outside its directory");
         return EU4_INVALID_INPUT;
     }
+    for (NSString *component in relative.pathComponents) {
+        if ([component isEqualToString:@".."]) {
+            snprintf(reason, reason_size,
+                     "a referenced file is unconfined or resolves outside its directory");
+            return EU4_INVALID_INPUT;
+        }
+    }
+    NSString *path = [directory stringByAppendingPathComponent:relative];
+    NSString *root = directory.stringByResolvingSymlinksInPath;
+    NSString *resolved = path.stringByResolvingSymlinksInPath;
+    if ([resolved isEqualToString:root] ||
+        [resolved hasPrefix:[root stringByAppendingString:@"/"]] == NO) {
+        snprintf(reason, reason_size,
+                 "a referenced file resolves outside its directory");
+        return EU4_INVALID_INPUT;
+    }
     NSDictionary *attributes =
         [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
+    if (attributes == nil ||
+        ![attributes[NSFileType] isEqualToString:NSFileTypeRegular]) {
+        snprintf(reason, reason_size,
+                 "a referenced file is missing, or is not a regular non-symlink file");
+        return EU4_INVALID_INPUT;
+    }
     unsigned long long file_size =
         [attributes[NSFileSize] unsignedLongLongValue];
     if (file_size > UINT32_MAX ||

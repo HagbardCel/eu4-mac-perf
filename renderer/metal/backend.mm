@@ -31,30 +31,16 @@
 
 #include "shaders.metal"
 
-/* The verified original GLSL identities of the reconstructed Sprite program.
- * Admission is by shader source identity, never by case name, caller address
- * or target extent. */
-#define EU4_SPRITE_VERTEX_IDENTITY \
-    "ec699d5ff0c9a9cd8b512dccd0ed8b3c5e4eb88130e53a03dd2e21eedeb5485f"
-#define EU4_SPRITE_FRAGMENT_IDENTITY \
-    "117a1a697ece90d45ae072216e4a16d7a9f461ef8e25caa8ed5e1d73b8f5aa53"
-static const char kSpriteVertexGLSL[] = EU4_SPRITE_VERTEX_IDENTITY;
-static const char kSpriteFragmentGLSL[] = EU4_SPRITE_FRAGMENT_IDENTITY;
-
-/* The Sprite program consumes the first six of the captured seven vec4 values
- * as its uniform block, and one fragment sampler on unit 0. */
-static const char kSpriteVertexEntry[] = "sprite_vs";
-static const char kSpriteFragmentEntry[] = "sprite_fs";
-static const char kSpriteSamplerName[] = "MapSampler";
-
-/* The reconstructed Sprite program is immutable and fully known here. */
+/* Immutable reconstructed Sprite program, selected by verified original
+ * shader identities. It consumes the first six captured vec4 constants
+ * (96 bytes) and one fragment sampler on unit 0. */
 static const Eu4MetalProgram kSpriteProgram = {
     {(const uint8_t *)kSpriteShaderSource, sizeof(kSpriteShaderSource) - 1},
     {(const uint8_t *)kSpriteShaderSource, sizeof(kSpriteShaderSource) - 1},
     "sprite_vs",
     "sprite_fs",
-    EU4_SPRITE_VERTEX_IDENTITY,
-    EU4_SPRITE_FRAGMENT_IDENTITY,
+    "ec699d5ff0c9a9cd8b512dccd0ed8b3c5e4eb88130e53a03dd2e21eedeb5485f",
+    "117a1a697ece90d45ae072216e4a16d7a9f461ef8e25caa8ed5e1d73b8f5aa53",
     {{{""}, 3}, {{""}, 2}},
     1u,
     96u,
@@ -290,21 +276,9 @@ static bool valid_name(const char *name) {
     return name[0] != 0 && memchr(name, 0, EU4_NAME_CAP) != NULL;
 }
 
-static bool valid_identity(const char *identity) {
-    for (size_t i = 0; i < EU4_HASH_CAP - 1; i++) {
-        char digit = identity[i];
-        if (!((digit >= '0' && digit <= '9') ||
-              (digit >= 'a' && digit <= 'f'))) {
-            return false;
-        }
-    }
-    return identity[EU4_HASH_CAP - 1] == 0;
-}
-
 /* Reject a program description that could not be executed, before any GPU
  * resource exists. */
-static Eu4Status validate_program(const Eu4MetalProgram *program,
-                                  bool reconstructed, char *reason,
+static Eu4Status validate_program(const Eu4MetalProgram *program, char *reason,
                                   size_t reason_size) {
     if (program->vertex.data == NULL || program->vertex.size == 0 ||
         program->fragment.data == NULL || program->fragment.size == 0) {
@@ -316,27 +290,17 @@ static Eu4Status validate_program(const Eu4MetalProgram *program,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the Metal program has no stage entry point");
     }
-    if (!valid_identity(program->vertex_identity) ||
-        !valid_identity(program->fragment_identity)) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the Metal program has no original source identity");
-    }
     for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX;
          location++) {
         const Eu4MetalAttribute *attribute = &program->attributes[location];
         if (attribute->components == 0) continue;
         if (attribute->components > 4) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a required vertex attribute has no component count");
+                              "a required vertex attribute has an invalid component count");
         }
-        if (attribute->name[0] != 0) {
-            if (!valid_name(attribute->name)) {
-                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                                  "a required vertex attribute name is invalid");
-            }
-        } else if (reconstructed == false) {
+        if (!valid_name(attribute->name)) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a supplied program requires named attribute linkage");
+                              "a supplied program requires valid named attribute linkage");
         }
     }
     if (program->constants_binding != EU4_METAL_NO_BINDING) {
@@ -367,18 +331,21 @@ static Eu4Status resolve_program(const Eu4Workload *workload,
                                  bool *reconstructed, char *reason,
                                  size_t reason_size) {
     *reconstructed = supplied == NULL;
-    if (supplied != NULL) {
-        *program = supplied;
-        return validate_program(*program, false, reason, reason_size);
-    }
+    *program = *reconstructed ? &kSpriteProgram : supplied;
     const Eu4Program *source = &workload->program;
-    if (strcmp(source->vertex_identity, kSpriteVertexGLSL) != 0 ||
-        strcmp(source->fragment_identity, kSpriteFragmentGLSL) != 0) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "no Metal program matches this shader identity pair");
+    if (memcmp((*program)->vertex_identity, source->vertex_identity,
+               EU4_HASH_CAP) != 0 ||
+        memcmp((*program)->fragment_identity, source->fragment_identity,
+               EU4_HASH_CAP) != 0) {
+        return set_reason(reason, reason_size,
+                          *reconstructed ? EU4_UNSUPPORTED : EU4_INVALID_INPUT,
+                          *reconstructed
+                              ? "no Metal program matches this shader identity pair"
+                              : "the Metal program belongs to different original "
+                                "shader identities");
     }
-    *program = &kSpriteProgram;
-    return validate_program(*program, true, reason, reason_size);
+    return *reconstructed ? EU4_OK
+                          : validate_program(*program, reason, reason_size);
 }
 
 static const Eu4Attribute *enabled_attribute(const Eu4Workload *workload,
@@ -402,12 +369,6 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
     *texture_binding = NULL;
     const Eu4Status mismatch =
         reconstructed ? EU4_UNSUPPORTED : EU4_INVALID_INPUT;
-    if (reconstructed == false &&
-        (strcmp(program->vertex_identity, workload->program.vertex_identity) != 0 ||
-         strcmp(program->fragment_identity, workload->program.fragment_identity) != 0)) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the Metal program belongs to different original shader identities");
-    }
     if (reconstructed == false &&
         program->constants_binding != EU4_METAL_NO_BINDING) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
