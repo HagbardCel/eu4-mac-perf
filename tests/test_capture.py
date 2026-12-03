@@ -254,54 +254,24 @@ class CaptureTests(unittest.TestCase):
             report["continuity"] = ["malformed"]
 
         mutations = {
-            "resource omitted with counts unchanged": (
-                drop_resource, "uniform observation count"),
-            "missing shader resource": (
-                missing_shader, "no retained resource"),
-            "missing attribute field": (
-                lambda report, root: report["before"]["attributes"][
-                    "in_POSITION"].pop("enabled"), "no valid enabled"),
-            "missing texture layout": (
-                lambda report, root: report["before"]["textures"][
-                    "texture-0"].pop("layout"), "no valid layout"),
-            "invalid non-indexed draw": (
-                lambda report, root: report["before"]["draw"].__setitem__(
-                    "indexed", True), "not a supported non-indexed draw"),
-            "unsupported draw without selectors": (
-                unsupported_draw_without_selectors,
-                "outside the supported domain"),
-            "digest changed without size change": (
-                alter_digest, "does not match its declared identity"),
+            "resource omitted with counts unchanged": (drop_resource, "uniform observation count"),
+            "missing shader resource": (missing_shader, "no retained resource"),
+            "missing attribute field": (lambda report, root: report["before"]["attributes"]["in_POSITION"].pop("enabled"), "no valid enabled"),
+            "missing texture layout": (lambda report, root: report["before"]["textures"]["texture-0"].pop("layout"), "no valid layout"),
+            "invalid non-indexed draw": (lambda report, root: report["before"]["draw"].__setitem__("indexed", True), "not a supported non-indexed draw"),
+            "unsupported draw without selectors": (unsupported_draw_without_selectors, "outside the supported domain"),
+            "digest changed without size change": (alter_digest, "does not match its declared identity"),
             "image truncated consistently": (truncate_image, "semantic extent"),
-            "uniform truncated consistently": (
-                truncate_uniform, "wrong payload extent"),
-            "request rebound": (
-                rebind_request, "not bound to the retained request"),
-            "synthetic relabelled original": (
-                relabel, "not the requested executable"),
-            "attachment identity changed": (
-                break_attachment, "continuity failed on attachment_name"),
-            "missing sampler field": (
-                lambda report, root: report["before"]["texture_bindings"]["0"][
-                    "sampler"].pop("wrap_r"), "no valid wrap_r"),
-            "nonfinite sampler state": (
-                lambda report, root: report["before"]["texture_bindings"]["0"][
-                    "sampler"].__setitem__("lod_bias", float("inf")),
-                "no valid lod_bias"),
-            "truthy continuity verdict": (
-                lambda report, root: report["continuity"].__setitem__(
-                    "established", 1), "did not establish continuity"),
-            "malformed continuity object": (
-                malformed_continuity, "continuity is missing or malformed"),
-            "unreferenced texture binding": (
-                lambda report, root: report["before"]["texture_bindings"].__setitem__(
-                    "2", dict(report["before"]["texture_bindings"]["0"])),
-                "texture bindings and sampler units disagree"),
-            "boolean sample count": (
-                lambda report, root: (
-                    report["before"]["continuity"].__setitem__("samples", True),
-                    report["after"].__setitem__("samples", True)),
-                "sample count is invalid"),
+            "uniform truncated consistently": (truncate_uniform, "wrong payload extent"),
+            "request rebound": (rebind_request, "not bound to the retained request"),
+            "synthetic relabelled original": (relabel, "not the requested executable"),
+            "attachment identity changed": (break_attachment, "continuity failed on attachment_name"),
+            "missing sampler field": (lambda report, root: report["before"]["texture_bindings"]["0"]["sampler"].pop("wrap_r"), "no valid wrap_r"),
+            "nonfinite sampler state": (lambda report, root: report["before"]["texture_bindings"]["0"]["sampler"].__setitem__("lod_bias", float("inf")), "no valid lod_bias"),
+            "truthy continuity verdict": (lambda report, root: report["continuity"].__setitem__("established", 1), "did not establish continuity"),
+            "malformed continuity object": (malformed_continuity, "continuity is missing or malformed"),
+            "unreferenced texture binding": (lambda report, root: report["before"]["texture_bindings"].__setitem__("2", dict(report["before"]["texture_bindings"]["0"])), "texture bindings and sampler units disagree"),
+            "boolean sample count": (lambda report, root: (report["before"]["continuity"].__setitem__("samples", True), report["after"].__setitem__("samples", True)), "sample count is invalid"),
         }
         for name, (mutate, fragment) in mutations.items():
             with self.subTest(case=name):

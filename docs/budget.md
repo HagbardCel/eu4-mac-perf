@@ -218,27 +218,27 @@ removed.
 ## Native observation foundation (current measurement)
 
 Physical census includes `.java` and authored shaders. Complete source trees are
-measured independently, and the difference agrees with the maintained-source Git
-diff and with the per-responsibility allocation.
+measured independently. Candidate minus base equals the maintained-source Git
+diff additions minus deletions and equals the per-responsibility allocation.
 
 | Metric | LOC |
 | --- | --- |
 | Exact redevelopment baseline (`bf71a7d8`) | 10 577 |
-| Final implementation | 13 989 |
-| Net change | **+3 412** |
-| Net enabling growth | +2 653 |
-| Net test growth | +759 |
+| Final implementation | 13 969 |
+| Net change | **+3 392** |
+| Net enabling growth | +2 654 |
+| Net test growth | +738 |
 
 | Responsibility | Net |
 | --- | --- |
 | Shared observation, serialisation and qualification consumer | +1 304 |
 | Original-process interception | +617 |
-| Capture preparation and verification | +532 |
+| Capture preparation and verification | +533 |
 | Renderer reuse, qualification adaptation and build | +200 |
-| Tests | +759 |
-| **Total** | **+3 412** |
+| Tests | +738 |
+| **Total** | **+3 392** |
 
-The result is 112 lines above the ~3,300 working target and 2 above the +3,410
+The result is 92 lines above the ~3,300 working target and 18 below the +3,410
 ceiling. The final phase-specific allocation requires explicit operator approval.
 
 ### Test source by file
@@ -246,7 +246,7 @@ ceiling. The final phase-specific allocation requires explicit operator approval
 | File | Baseline | Current |
 | --- | --- | --- |
 | `tests/direct_workload.mm` | 360 | 634 |
-| `tests/test_capture.py` | 0 | 378 |
+| `tests/test_capture.py` | 0 | 357 |
 | `tests/test_qualification.py` | 314 | 390 |
 | Other tests | 1 382 | 1 413 |
-| **Total** | **2 056** | **2 815** |
+| **Total** | **2 056** | **2 794** |
