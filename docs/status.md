@@ -326,7 +326,9 @@ Refused with a precise unsupported result, never approximated:
   integration is implemented and its plugin activates; a model-driven
   multi-round session, two-hour deadline expiry under load and operator
   cancellation during an active scientific worker were not demonstrated in
-  this environment because it has no configured model-provider credential.
+  this environment. The dedicated DSH home already carries the same provider
+  credential references as the normal home, so this is an unexecuted session
+  rather than a missing prerequisite.
   Process-group cancellation and deadline admission are covered by real
   subprocess tests, and the full independent qualification above ran through
   the integration's trusted closure. The dedicated profile was booted against a
@@ -353,4 +355,4 @@ Refused with a precise unsupported result, never approximated:
 | Native observation and capture | not implemented (requires operator authorisation) |
 | Live engine adapters over this workload contract | not implemented |
 | Profiling and performance work | not implemented |
-| Bounded native autonomous development | integration, four scientific tools, fixed deadline, cancellation, Git checkpoints and qualification invocation implemented; a real multi-round model session requires a configured DSH provider credential and remains undemonstrated here |
+| Bounded native autonomous development | integration, four scientific tools, fixed deadline, cancellation, Git checkpoints and qualification invocation implemented; a real multi-round model session remains undemonstrated here; the dedicated DSH home carries the provider credential reference, so this is an execution step rather than a missing dependency |

@@ -22,6 +22,15 @@ template, installs the tracked patch, and links `@eu4/dsh` from this checkout.
 It never touches the user's normal profile and installs no Python dependency,
 model credential or DSH upgrade.
 
+## Provider credentials
+
+DSH separates credential references from secrets. The tracked profile names the
+provider and model and references `OPENCODE_GO_API_KEY`; the value is resolved
+by DSH's credential seam from the dedicated home's `.credentials.yaml` (mode
+600) or the launch environment. The secret is never tracked. The dedicated home
+normally carries the same references as the normal DSH home; export
+`OPENCODE_GO_API_KEY` before `dsh/run.py` if it is absent.
+
 ## Launch one bounded session
 
 ```sh
@@ -139,7 +148,7 @@ Reconnecting to an existing session is not a new authorisation window.
 - `workspace-write` restricts writes; it is not a filesystem-read boundary.
   It is practical containment for cooperative scientific development, not
   protection against arbitrary malicious code.
-- No model credential is provisioned by this directory.
+- This directory does not commit or provision the secret; DSH resolves it from the dedicated home or the launch environment.
 
 ## Verification
 
