@@ -4,13 +4,13 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `8064f39e6e9cfbe61f541303d4466fd2f156970f` |
-| Validator commit | `8064f39e6e9cfbe61f541303d4466fd2f156970f`, clean, distinct checkouts |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/pr323-8064f39e/qualification.json` |
-| Report SHA-256 | `600b562c4f4bcec4225ae0e3a0bbc5f75b16cbe6a10d99bc6e461af4ef7bd793` |
+| Candidate commit | `0b68d6ca05b5d98200281905139f966b882340d3` |
+| Validator commit | `0b68d6ca05b5d98200281905139f966b882340d3`, clean, distinct checkouts |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/final-acceptance-0b68d6ca/qualification.json` |
+| Report SHA-256 | `5288393bce7c4b1fbe422349717a0f44f4f8e8d414fbd78eb3fb605e32d5e686` |
 | Verdict | `pass`, all five mandatory cases `exact` |
-| Environment | macOS build `26A434`, arm64 |
-| Operator approval | Candidate and validator `8064f39e6e9cfbe61f541303d4466fd2f156970f`, approved 2026-12-03 for this final trusted source closure and the five mandatory cases |
+| Environment | macOS build `26A434`, arm64 host; translated x86-64 cases as recorded |
+| Operator approval | Candidate and validator `0b68d6ca05b5d98200281905139f966b882340d3`, final source revision and trusted validator revision approved 2026-12-03; final measured allocation `+3 427` maintained source LOC recorded in [docs/budget.md](budget.md) |
 
 | Case | Result |
 | --- | --- |
