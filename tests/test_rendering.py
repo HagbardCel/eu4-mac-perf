@@ -6,7 +6,6 @@ refusals, and the exact comparison contract.
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import struct
 import subprocess
@@ -407,30 +406,43 @@ class RenderingTests(unittest.TestCase):
         directory, _ = support.copy("tiny-gl", support.scratch(self))
         program = support.translate(self, directory)
 
-        def manifest(change):
-            return lambda directory, document: change(document)
-
+        explicit_buffer_vertex = b"""#include <metal_stdlib>
+using namespace metal;
+struct vin { float2 position [[attribute(0)]]; float3 tint [[attribute(1)]]; };
+struct vout { float3 tint [[user(locn0)]]; float4 position [[position]]; };
+vertex vout vertex_main(vin in [[stage_in]],
+                        constant float4 &extra [[buffer(0)]]) {
+    vout out;
+    out.tint = in.tint;
+    out.position = float4(in.position, 0.0, 1.0) + extra * 1e-30;
+    out.position.z = (out.position.z + out.position.w) * 0.5;
+    return out;
+}
+"""
         cases = {
             "tampered generated source": (
                 self.stage_mutation("fragment",
                                     lambda body: body + b"\n// altered\n",
                                     refresh=False), "invalid_input", "digest"),
-            "different named linkage": (manifest(lambda document: document.__setitem__(
-                "attributes", {"in_POSITION": {"location": 1, "components": 2},
-                               "in_TINT": {"location": 0, "components": 3}})),
+            "different named linkage": (
+                lambda _, document: document.update(attributes={
+                    "in_POSITION": {"location": 1, "components": 2},
+                    "in_TINT": {"location": 0, "components": 3}}),
                 "invalid_input", "linkage"),
-            "fractional attribute location": (manifest(
-                lambda document: document["attributes"]["in_POSITION"].__setitem__(
-                    "location", 0.5)), "invalid_input", "linkage"),
-            "translated constant block": (manifest(lambda document: document.__setitem__(
-                "constants", {"binding": 1, "consumed_bytes": 4})),
+            "fractional attribute location": (
+                lambda _, document: document["attributes"][
+                    "in_POSITION"].update(location=0.5),
+                "invalid_input", "linkage"),
+            "translated constant block": (
+                lambda _, document: document.update(
+                    constants={"binding": 1, "consumed_bytes": 4}),
                 "invalid_input", "constant block"),
-            "invalid entry-point type": (manifest(
-                lambda document: document["stages"]["vertex"].__setitem__(
-                    "entry_point", 3)), "invalid_input", "entry point"),
+            "invalid entry-point type": (
+                lambda _, document: document["stages"]["vertex"].update(
+                    entry_point=3),
+                "invalid_input", "entry point"),
             "explicit buffer at prepared vertex index": (
-                self.stage_mutation("vertex",
-                                    lambda body: self.explicit_buffer_vertex()),
+                self.stage_mutation("vertex", lambda _: explicit_buffer_vertex),
                 "unsupported", "explicit buffer argument"),
         }
         for name, (mutation, status, reason) in cases.items():
@@ -468,21 +480,6 @@ class RenderingTests(unittest.TestCase):
         malformed.write_text("{")
         support.assert_refusal(self, "metal", directory, malformed,
                                "invalid_input", "json")
-
-    def explicit_buffer_vertex(self) -> bytes:
-        return ("""#include <metal_stdlib>
-using namespace metal;
-struct vin { float2 position [[attribute(0)]]; float3 tint [[attribute(1)]]; };
-struct vout { float3 tint [[user(locn0)]]; float4 position [[position]]; };
-vertex vout vertex_main(vin in [[stage_in]],
-                        constant float4 &extra [[buffer(0)]]) {
-    vout out;
-    out.tint = in.tint;
-    out.position = float4(in.position, 0.0, 1.0) + extra * 1e-30;
-    out.position.z = (out.position.z + out.position.w) * 0.5;
-    return out;
-}
-""").encode()
 
     def attribute(self, name: str, location: int, buffer: str,
                   components: int) -> dict:

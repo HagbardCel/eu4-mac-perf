@@ -317,7 +317,7 @@ in the Metal sampler domain 0–15. `format_version` must be `1`.
 
 Admission verifies the format version, each stage's original identity against
 the validated workload, the generated MSL digest against the bytes read, the
-digest and entry point, and the named attribute linkage and widths. Native file
+entry points, and the named attribute linkage and widths. Native file
 admission rejects absolute and traversing paths, refuses a terminal symlink or
 non-regular file, requires the resolved file to remain inside the admitted
 directory, checks the declared extent from metadata and the actual loaded

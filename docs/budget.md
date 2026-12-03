@@ -156,30 +156,6 @@ overall 29,500-line repository objective is unchanged.
 The five-case run at the corrected revision is recorded in [status.md](status.md).
 Its report supersedes earlier reports without overwriting them.
 
-## Metal admission consolidation
-
-Starting commit: `dcefeb6c` (current `redevelopment`).
-
-Measured over the documented extension set at that commit: 10 147 maintained
-lines. The review's recorded 10 616-line baseline uses a different census scope;
-the figures below are the same physical-line measurement used by the rest of
-this document.
-
-| Responsibility | Net |
-| --- | ---: |
-| Metal backend (`renderer/metal/backend.mm`) | −34 |
-| Shared input admission (`renderer/workload_io.h`) | −4 |
-| Tests (`test_rendering`, `test_shader_translation`, `test_qualification`) | +13 |
-| **Total** | **−25** |
-
-Resulting maintained source is 10 122 lines. The C.1 implementation growth
-against `2a1b5b7d` becomes 1 891 lines (from 1 929), within the approved
-combined ceiling; no new allocation is requested. The overall 29,500-line
-objective is unchanged. The additional test lines are the translated
-missing-render-state control, the duplicate Python resource-identity control
-and the six-command provenance assertions; no existing behavioural control was
-removed.
-
 ## Static research addition
 
 Measured against the rebased C.1 integration revision `e4fbaa9c` (9 498
@@ -217,3 +193,24 @@ removed ineffective test controls. The remaining difference is concentrated in
 the independent regression suite: the required identity, request-bound,
 resolution, pagination, execution-failure and retention controls are all
 retained. No correctness check or required negative control was removed.
+
+## Metal admission consolidation
+
+Starting commit: `dcefeb6c` (current `redevelopment`).
+
+Measured over the documented extension set, including `.java` and authored
+fixture shaders: 10 616 maintained lines at the starting commit.
+
+| Responsibility | Net |
+| --- | ---: |
+| Metal backend (`renderer/metal/backend.mm`) | −39 |
+| Shared input admission (`renderer/workload_io.h`) | −4 |
+| Tests (`test_rendering`, `test_shader_translation`) | +6 |
+| **Total** | **−37** |
+
+Resulting maintained source is 10 579 lines. The C.1 implementation growth
+against `2a1b5b7d` becomes 1 892 lines (from 1 929); no new allocation is
+requested. The overall 29,500-line objective is unchanged. The small test
+increase is the translated missing-render-state control and the six-command
+provenance assertions; the duplicated Python resource-identity control was
+removed.

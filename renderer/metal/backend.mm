@@ -31,10 +31,9 @@
 
 #include "shaders.metal"
 
-/* The reconstructed Sprite program is immutable and fully known here. The
- * verified original identities are part of this one descriptor; admission is
- * by shader source identity, never by case name, caller or target extent. */
-/* The reconstructed Sprite program is immutable and fully known here. */
+/* Immutable reconstructed Sprite program, selected by verified original
+ * shader identities. It consumes the first six captured vec4 constants
+ * (96 bytes) and one fragment sampler on unit 0. */
 static const Eu4MetalProgram kSpriteProgram = {
     {(const uint8_t *)kSpriteShaderSource, sizeof(kSpriteShaderSource) - 1},
     {(const uint8_t *)kSpriteShaderSource, sizeof(kSpriteShaderSource) - 1},
@@ -297,15 +296,11 @@ static Eu4Status validate_program(const Eu4MetalProgram *program, char *reason,
         if (attribute->components == 0) continue;
         if (attribute->components > 4) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a required vertex attribute has no component count");
-        }
-        if (attribute->name[0] == 0) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a supplied program requires named attribute linkage");
+                              "a required vertex attribute has an invalid component count");
         }
         if (!valid_name(attribute->name)) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a required vertex attribute name is invalid");
+                              "a supplied program requires valid named attribute linkage");
         }
     }
     if (program->constants_binding != EU4_METAL_NO_BINDING) {

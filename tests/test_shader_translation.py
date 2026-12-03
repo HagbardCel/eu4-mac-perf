@@ -80,19 +80,24 @@ class ShaderTranslationTests(unittest.TestCase):
             self.assertEqual(tool["sha256"], sha256_file(Path(tool["path"])))
         commands = report["commands"]
         self.assertEqual(len(commands), 6)
-        operations = (
-            ("vertex", "glslangValidator", "-S", "original.vert"),
-            ("vertex", "glslangValidator", "-V", "vertex.glsl"),
-            ("vertex", "spirv-cross", "--msl", "vertex.spv"),
-            ("fragment", "glslangValidator", "-S", "original.frag"),
-            ("fragment", "glslangValidator", "-V", "fragment.glsl"),
-            ("fragment", "spirv-cross", "--msl", "fragment.spv"),
-        )
-        for command, (stage, tool, flag, source) in zip(commands, operations):
-            self.assertEqual((command["stage"], command["tool"]),
-                             (stage, tool))
-            self.assertIn(flag, command["arguments"])
-            self.assertIn(str(output.resolve() / source), command["arguments"])
+        for offset, (stage, suffix) in enumerate((
+                ("vertex", "vert"), ("fragment", "frag"))):
+            original, compile_spv, cross = commands[offset * 3:offset * 3 + 3]
+            self.assertEqual(
+                [(command["stage"], command["tool"])
+                 for command in (original, compile_spv, cross)],
+                [(stage, "glslangValidator"), (stage, "glslangValidator"),
+                 (stage, "spirv-cross")])
+            self.assertEqual(
+                original["arguments"][1:],
+                ["-S", suffix,
+                 str(output.resolve() / f"original.{suffix}")])
+            self.assertIn("-V", compile_spv["arguments"])
+            self.assertIn(str(output.resolve() / f"{stage}.glsl"),
+                          compile_spv["arguments"])
+            self.assertIn("--msl", cross["arguments"])
+            self.assertIn(str(output.resolve() / f"{stage}.spv"),
+                          cross["arguments"])
 
     def test_refuses_unsupported_programs(self):
         cases = {

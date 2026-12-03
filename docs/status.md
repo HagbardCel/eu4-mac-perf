@@ -101,7 +101,6 @@ reference is the reconstructed OpenGL execution of the same workload.
 | cross-supplied program artifacts | refused before execution |
 | tampered MSL digest or attribute linkage | refused before execution |
 | explicit shader buffer at a prepared vertex index | refused as an explicit argument |
-| unsupported texture element type at a valid index | refused by pipeline reflection |
 | translated sampler unit 16 | refused by translator admission |
 | duplicate Python resource identity | refused by the shared Python resource reader |
 | translated program with the recorded cull assumption | refused; the exception is Sprite-only |
@@ -110,7 +109,8 @@ reference is the reconstructed OpenGL execution of the same workload.
 The authenticated Sprite workload remains the only Metal workload with original
 EU4 authority; its exactness is recorded in the current qualification results
 below. The translated-geometry case is a synthetic differential observation
-against the trusted OpenGL reference, not an EU4 capture.
+against the mathematically specified pinned reference corroborated by
+reconstructed OpenGL execution, not an EU4 capture.
 
 ## Scientific results of the qualified revision
 
@@ -259,16 +259,18 @@ Refused with a precise unsupported result, never approximated:
   resource in the contract, but only the seeded form is executed.
 - Multi-operation workloads, resource-lifetime reuse and externally owned render
   targets are not implemented.
-- Translated shader execution has no independently qualified case. The exact
-  synthetic OpenGL–Metal comparisons above are development observations, not
-  qualification. A successful translation or Metal compilation is not evidence
-  of semantic equivalence.
+- Translated shader execution is independently qualified for the pinned
+  synthetic translated-geometry workload. No authentic EU4 shader translation
+  is independently qualified. Other translated rendering observations remain
+  development-tested within their documented scope.
 - The translator is bounded: multiple render targets, vertex-stage sampling,
   individual uniforms, matrices, cube/array textures, geometry and compute
   stages and unknown engine macros are refused rather than approximated.
-- Transformed sampled-texture row orientation is not reconstructed. The current
-  translated sampled-texture control uses an orientation-independent texture;
-  the Sprite path keeps its qualified behaviour.
+- Sampled-texture orientation has been established in development for the
+  nonuniform 2 × 2 nearest-sampled texture control. Other texture
+  transformations and broader sampling configurations are not independently
+  qualified. The reconstructed Sprite path retains its separately qualified
+  behaviour.
 - The general shader translator, native capture, live engine adapters,
   multi-frame replay, profiling and native DSH integration are not implemented.
 
@@ -277,7 +279,7 @@ Refused with a precise unsupported result, never approximated:
 | Capability | State |
 | --- | --- |
 | Static Ghidra research | implemented for the read-only query scope above; corpus export, custom databases, graph analysis and whole-program decompilation remain unimplemented |
-| General shader translation | bounded subset implemented and exactly compared in development; general translation and independent qualification not established |
+| General shader translation | bounded subset implemented; pinned synthetic geometry independently qualified. Authentic EU4 shader translation and broader GLSL semantics remain unqualified |
 | Multi-operation rendering and resource lifetimes | not implemented |
 | Complete menu-frame replay | not implemented |
 | Native observation and capture | not implemented (requires operator authorisation) |

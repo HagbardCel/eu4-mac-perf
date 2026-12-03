@@ -149,20 +149,20 @@ static inline Eu4Status eu4_io_read_file(NSString *directory, NSString *relative
         }
     }
     NSString *path = [directory stringByAppendingPathComponent:relative];
-    NSDictionary *attributes =
-        [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
-    if (attributes == nil ||
-        ![attributes[NSFileType] isEqualToString:NSFileTypeRegular]) {
-        snprintf(reason, reason_size,
-                 "a referenced file is missing, or is not a regular non-symlink file");
-        return EU4_INVALID_INPUT;
-    }
     NSString *root = directory.stringByResolvingSymlinksInPath;
     NSString *resolved = path.stringByResolvingSymlinksInPath;
     if ([resolved isEqualToString:root] ||
         [resolved hasPrefix:[root stringByAppendingString:@"/"]] == NO) {
         snprintf(reason, reason_size,
                  "a referenced file resolves outside its directory");
+        return EU4_INVALID_INPUT;
+    }
+    NSDictionary *attributes =
+        [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
+    if (attributes == nil ||
+        ![attributes[NSFileType] isEqualToString:NSFileTypeRegular]) {
+        snprintf(reason, reason_size,
+                 "a referenced file is missing, or is not a regular non-symlink file");
         return EU4_INVALID_INPUT;
     }
     unsigned long long file_size =
