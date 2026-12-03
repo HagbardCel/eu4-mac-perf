@@ -1091,9 +1091,10 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                     translator = None
                     if case.get("translated"):
                         package = prepare_translator_sources(sources)
-                        toolchain = translator_toolchain()
-                        runtime = checked_runtime_inputs(toolchain)
-                        translator = {"package": package, "toolchain": toolchain,
+                        translator_tools = translator_toolchain()
+                        runtime = checked_runtime_inputs(translator_tools)
+                        translator = {"package": package,
+                                      "toolchain": translator_tools,
                                       "runtime_inputs": runtime}
                         report["translator"] = {
                             "source_sha256": sha256_file(
@@ -1101,7 +1102,7 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                             "toolchain": {
                                 name: {"path": path,
                                        "sha256": sha256_file(Path(path))}
-                                for name, path in toolchain.items()},
+                                for name, path in translator_tools.items()},
                             "runtime_inputs": [str(path) for path in runtime]}
                     outcome = RUNNERS[case["kind"]](
                         case, executable, workdir,
