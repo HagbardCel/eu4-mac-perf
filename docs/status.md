@@ -4,6 +4,33 @@
 
 | Record | Value |
 | --- | --- |
+| Candidate commit | `c8aa27c4f70d4badf7af128560155739af2d676d`, clean candidate checkout |
+| Approved validator commit | `c8aa27c4f70d4badf7af128560155739af2d676d`, clean, distinct validator checkout |
+| Operator approval | 2026-12-03, exact frozen revision and trusted source closure; +898 net maintained LOC allocation |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/c2-final-c8aa27c4/qualification.json` |
+| Report SHA-256 | `4e0600e9898022ad1ee3aa33422fa69d3f4b218e19eee513e4e737a365cfd247` |
+| Verdict | Independent `pass`, all six mandatory cases `exact` |
+| Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
+| Protected evidence integrity | All 3,835 protected paths accounted for: 3,819 previously recorded paths plus 16 authorized additions. All admitted identities were preserved. |
+| Final source census | 15,758 physical LOC, including 12,342 implementation and enabling LOC and 3,416 test LOC. [Accounting](budget.md) |
+
+The report retains the per-case build recipes, candidate source digests,
+compiler and SDK identities, executable digests, evidence and import-record
+identities and the native observations that were compared, so the result can be
+reviewed without re-running it. The six mandatory cases are `synthetic-gl`,
+`offscreen`, `sprite`, `translated-geometry`, `translated-bindings` and
+`constant-buffer`; each returned `exact` and the aggregate verdict was `pass`.
+The candidate and validator revisions are identical and both checkouts were
+clean and distinct.
+
+This qualification covers the shader-resource expansion and its changed
+trusted Metal program ABI and adapter closure. It does not establish authentic
+EU4 shader equivalence, which remains outside the translated subset.
+
+### Historical consolidated qualification (five-case scope)
+
+| Record | Value |
+| --- | --- |
 | Candidate commit | `51fe739b691049fd8032494dc48ed8f7b2f592e8`, clean candidate checkout |
 | Approved validator commit | `51fe739b691049fd8032494dc48ed8f7b2f592e8`, clean, distinct validator checkout |
 | Operator approval | 2026-12-03, exact validator revision and source census |
@@ -14,20 +41,8 @@
 | Protected evidence integrity | All five retained references and import records verified. The inventory of 3,819 protected paths was unchanged. |
 | Final source census | 14,860 physical LOC, including 11,760 implementation and enabling LOC and 3,100 test LOC. [Accounting](budget.md) |
 
-The report retains the per-case build recipes, candidate source digests,
-compiler and SDK identities, executable digests, evidence and import-record
-identities and the native observations that were compared, so the result can be
-reviewed without re-running it.
-
-This receipt covers the historical consolidated five-case scope. The
-shader-resource expansion implements a sixth mandatory case,
-`translated-bindings`, and changes the trusted Metal program ABI
-(`renderer/metal/backend.h`) and the trusted execution closure
-(`renderer/adapter_metal.mm`). It cannot reuse the approved validator revision:
-the implemented six-case acceptance set is developed and self-tested here, and
-independent qualification requires explicit approval of the new validator
-revision. Until then the historical five-case receipt remains the only approved
-result.
+This five-case receipt is retained unchanged as the historical consolidated
+baseline. It is not the current authority.
 
 ### Native autonomous demonstration
 

@@ -125,3 +125,24 @@ exists: the work was requested directly, but the budget increase remains an
 explicit operator decision and is reported as outstanding rather than assumed.
 The post-change repository total is 15,758 of the 29,500 maintained physical
 LOC target, leaving 13,742.
+
+## Approved final allocation
+
+Operator approval on 2026-12-03 accepted the shader-resource expansion as
+follows:
+
+| Decision | Approved value |
+| --- | --- |
+| Validator revision | `c8aa27c4f70d4badf7af128560155739af2d676d` |
+| Net maintained LOC against `3fd10fd0` | +898 |
+| Implementation and enabling | 12,342 |
+| Tests | 3,416 |
+| Total maintained source | 15,758 |
+| Architectural target | 29,500 (unchanged) |
+
+The six-case independent qualification reported `pass` with all cases `exact`
+(report `$EU4_EVIDENCE_ROOT/qualification/c2-final-c8aa27c4/qualification.json`,
+SHA-256 `4e0600e9898022ad1ee3aa33422fa69d3f4b218e19eee513e4e737a365cfd247`).
+The receipt commit recorded after qualification changes documentation only; all
+files in the qualified and trusted source closure remain byte-identical to
+`c8aa27c4f70d4badf7af128560155739af2d676d`.
