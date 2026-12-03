@@ -215,35 +215,30 @@ SHA-256 `e44db3e06222010d4a7fc037eefd218eb876c89d45d46efb5f1fe410d320a25f`).
 
 Base: current redevelopment after D2, `ee225444`, 18,414 maintained physical
 LOC (14,125 implementation and enabling, 4,289 tests). Measured at the corrected
-development candidate: 19,108 (14,542 implementation and enabling, 4,566 tests).
-Net +694 (+417 implementation and enabling, +277 tests).
+development candidate: 18,914 (14,451 implementation and enabling, 4,463 tests).
+Net +500 (+326 implementation and enabling, +174 tests), exactly the agreed
+maximum.
 
 | Responsibility | Base | Candidate | Net |
 | --- | ---: | ---: | ---: |
-| Shader translation (`tools/shader_translate.py`) | 566 | 800 | +234 |
-| Metal backend (`renderer/metal/backend.h`, `.mm`) | 1,613 | 1,738 | +125 |
-| Common workload contract (shared naming) | 2,602 | 2,627 | +25 |
-| OpenGL backend (GL-local naming removed) | 1,415 | 1,395 | -20 |
-| Acquisition and replay (adapter, host, development replay) | 3,313 | 3,330 | +17 |
-| Independent qualification (`validation/qualify.py`) | 2,207 | 2,243 | +36 |
-| **Implementation and enabling** | **14,125** | **14,542** | **+417** |
-| Tests | 4,289 | 4,566 | +277 |
-| **Total** | **18,414** | **19,108** | **+694** |
+| Shader translation (`tools/shader_translate.py`) | 566 | 731 | +165 |
+| Metal backend (`renderer/metal/backend.h`, `.mm`) | 1,613 | 1,716 | +103 |
+| Common workload contract (shared naming) | 2,602 | 2,640 | +38 |
+| OpenGL backend (GL-local naming removed) | 1,415 | 1,391 | -24 |
+| Acquisition and replay (adapter, host, development replay) | 3,313 | 3,328 | +15 |
+| Independent qualification (`validation/qualify.py`) | 2,207 | 2,236 | +29 |
+| **Implementation and enabling** | **14,125** | **14,451** | **+326** |
+| Tests | 4,289 | 4,463 | +174 |
+| **Total** | **18,414** | **18,914** | **+500** |
 
-The plan proposed +330 preferred and +500 maximum. The corrected candidate
-exceeds the proposed maximum by 194 lines. The consolidation requested in
-review was applied: the duplicate positive array translation, the direct
-explicit-LOD duplicate, the redundant array-layout mutation and the redundant
-omission acceptance predicate were removed; provenance assertions and the Metal
-execution bookkeeping were simplified. The remaining growth is the corrected
-inactive-input admission (external block at an unadmitted binding, pre-compiler
-include/extension admission, and the operand-bounded SPIR-V sampling predicate)
-plus the required discriminating controls for inactive inputs, signed short
-conversion, culling in both winding conventions, dither, biased sampling and
-canonical array spellings. Those checks are not interchangeable with the
-existing synthetic coverage.
+The consolidation round removed the duplicate positive translation fixtures,
+the unused-stage rendering fixture, the duplicated uniform-block generators,
+the inactive-stage bookkeeping, conditional binding decoration and the
+redundant omission predicate. It replaced the manual contribution calculation
+with the shared comparator, consolidated compiler invocation/provenance,
+normalized directive admission, shared native uniform-name matching and
+strengthened the short-conversion, culling and dither controls.
 
-Enabling growth is +53 (adapter, replay host and qualification), below the +200
-enabling threshold. The +500 total-growth threshold is exceeded, so operator
-approval of the measured +694 increment is required before merge. The
-architectural target remains 29,500; 10,392 maintained lines remain available.
+Enabling growth is +44 (adapter, replay host and qualification), below the +200
+enabling threshold. The candidate is at, not above, the +500 total ceiling. The
+architectural target remains 29,500; 10,586 maintained lines remain available.

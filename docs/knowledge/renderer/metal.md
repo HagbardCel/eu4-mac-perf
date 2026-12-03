@@ -76,13 +76,13 @@ Established semantics:
   manually reconstructed Sprite program retains its pinned "culling disabled"
   assumption and never inherits this path.
 - **Dither.** The qualified legacy CGL context does not dither its 8-bit RGBA8
-  single-sample non-sRGB target. Rendering a spatially varying fill of
-  non-representable fragment values with `GL_DITHER` enabled and disabled
-  produced byte-identical
-  `(R,G,B,A) = (26,51,77,102)` output in every pixel. The captured flag is
-  therefore not an observable operation, and Metal renders the quantized value
-  without a dither stage. This is a driver-context finding, not a claim about
-  other targets or drivers.
+  single-sample non-sRGB target. The maintained differential renders a
+  spatially varying fill whose fragment values are not representable in 8 bits,
+  confirms the recorded dither state was applied in both executions and requires
+  byte-identical output. The earlier constant-fill observation is not the
+  maintained control. The captured flag is not an observable operation in this
+  domain, and Metal renders the quantized value without a dither stage. This is
+  a driver-context finding, not a claim about other targets or drivers.
 - **Fail-closed.** State the pipeline does not implement (depth, stencil, alpha
   test, logic ops, sRGB, polygon offset, non-default depth range, non-fill
   polygon modes) is refused. A program or workload binding that does not match
@@ -163,7 +163,7 @@ format is version 2 and records `original_sha256`, `preprocessed_sha256`,
 | Effective vertex / fragment | `76f4811d…` / `34274bf0…` |
 | Vertex SPIR-V / MSL | `9dc927ef…` / `9a531591…` |
 | Fragment SPIR-V / MSL | `feb5e670…` / `4651f718…` |
-| Program manifest | `fff9233793b6d87e796d71300e61d14cb243b2ab4e10da623dc49f0f46360be7` |
+| Program manifest | `eb8bba6fbd8b5cc0f4dc0f5486c2f276c3a7ad2ebfa3e23d9912475ee76b5191` |
 | Toolchain | glslang 11:16.7.0; spirv-cross 2026-09-16 |
 
 **Rendering comparison.** Translated Metal matches the original EU4 post-draw

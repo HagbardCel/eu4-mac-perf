@@ -286,7 +286,7 @@ $ python3.14 -m tools.compare --reference .../reference/post.bgra --actual "$RUN
 | Effective fragment | `34274bf0603ba4195d65ba56cefec1f7d8c64975358f25e8dae74fcbbe8be8c4` |
 | Vertex SPIR-V / MSL | `9dc927ef…` / `9a531591…` |
 | Fragment SPIR-V / MSL | `feb5e670…` / `4651f718…` |
-| Program manifest | `fff9233793b6d87e796d71300e61d14cb243b2ab4e10da623dc49f0f46360be7` |
+| Program manifest | `eb8bba6fbd8b5cc0f4dc0f5486c2f276c3a7ad2ebfa3e23d9912475ee76b5191` |
 | Toolchain | glslang 11:16.7.0; spirv-cross 2026-09-16 |
 
 The captured ordinary interface is the nine-element `UNIFORM1[0]` array. The

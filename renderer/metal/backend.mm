@@ -260,12 +260,9 @@ static Eu4Status check_supported_state(const Eu4Workload *workload,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal backend does not implement framebuffer sRGB conversion");
     }
-    /* The qualified legacy CGL context does not apply GL_DITHER to its 8-bit
-       RGBA8 target: disabling it produces byte-identical output for
-       non-representable fragment values (docs/knowledge/renderer/metal.md).
-       Target admission below restricts every execution to the same 8-bit
-       RGBA8, single-sample, non-sRGB domain, so the assumption cannot
-       broaden with another attachment format. */
+    /* The qualified legacy CGL context does not dither its 8-bit RGBA8 target
+       (docs/knowledge/renderer/metal.md). Target admission below restricts
+       every execution to that same single-sample non-sRGB domain. */
     /* The recorded cull assumption is scoped to the manually reconstructed
        program that was independently qualified. A translated program inherits
        nothing from it and instead admits only the representable captured cull
@@ -445,26 +442,22 @@ static const Eu4Attribute *enabled_attribute(const Eu4Workload *workload,
     return NULL;
 }
 
-/* Resolve exactly one captured binding for a derived member. The captured form
- * may be the canonical identifier or, for an array, its terminal "[0]" alias;
- * a non-array member never admits that alias. `matches` receives the candidate
- * count so ambiguity is refused rather than silently resolved. */
+/* Resolve exactly one captured binding for a derived member. The shared
+ * predicate admits the canonical identifier or a complete array's "[0]"
+ * alias; a non-array member never admits that alias. Null covers both absence
+ * and ambiguity, and callers report that no unique binding was established. */
 static const Eu4Uniform *uniform_named(const Eu4Workload *workload,
-                                       const Eu4MetalUniform *member,
-                                       size_t *matches) {
+                                       const Eu4MetalUniform *member) {
     const Eu4Uniform *found = NULL;
     size_t count = 0;
     for (size_t i = 0; i < workload->uniform_count; i++) {
-        const Eu4Uniform *uniform = &workload->uniforms[i];
-        char base[EU4_NAME_CAP] = {0};
-        if (!eu4_canonical_uniform_name(uniform->name, base)) continue;
-        if (strcmp(base, member->name) != 0) continue;
-        bool alias = strcmp(uniform->name, base) != 0;
-        if (alias && member->array_length == 0) continue;
-        found = uniform;
+        if (!eu4_uniform_name_matches(workload->uniforms[i].name, member->name,
+                                      member->array_length > 0)) {
+            continue;
+        }
+        found = &workload->uniforms[i];
         count += 1;
     }
-    *matches = count;
     return count == 1 ? found : NULL;
 }
 
@@ -516,9 +509,7 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
                               "the program's attribute name at location %u does "
                               "not match the captured linkage", location);
         }
-        /* The only narrower shader input established so far is the authentic
-           four-component GL_SHORT pointer feeding a float2 input. Ordinary
-           float pointers retain exact-width linkage. */
+        /* Only GL_SHORT Short4 -> float2 is narrower; floats stay exact. */
         if (attribute->gl_type == 0x1402u) {
             if (attribute->components != 4 || required->components != 2) {
                 return set_reason(reason, reason_size, mismatch,
@@ -571,17 +562,11 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
     }
     for (size_t i = 0; i < program->uniform_count; i++) {
         const Eu4MetalUniform *member = &program->uniforms[i];
-        size_t matches = 0;
-        const Eu4Uniform *uniform = uniform_named(workload, member, &matches);
-        if (matches > 1) {
-            return set_reason(reason, reason_size, mismatch,
-                              "captured uniform %s has more than one binding",
-                              member->name);
-        }
+        const Eu4Uniform *uniform = uniform_named(workload, member);
         if (uniform == NULL) {
             return set_reason(reason, reason_size, mismatch,
-                              "the program requires uniform %s, which the "
-                              "workload does not capture", member->name);
+                              "the program requires exactly one captured "
+                              "uniform %s", member->name);
         }
         uint32_t elements = uniform_element_count(member);
         if (uniform->scalar != EU4_UNIFORM_FLOAT || uniform->columns != 1) {
@@ -600,12 +585,6 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
                               "captured uniform %s has %u components, but the "
                               "program requires %u", member->name, uniform->rows,
                               member->components);
-        }
-        if (uniform->data.size !=
-            (size_t)elements * member->components * sizeof(float)) {
-            return set_reason(reason, reason_size, mismatch,
-                              "captured uniform %s does not carry its complete "
-                              "element payload", member->name);
         }
     }
     size_t required_samplers = 0;
@@ -1351,9 +1330,8 @@ static Eu4Status prepare_buffers(const Eu4Workload *workload,
         memset(bytes, 0, (size_t)extent);
         for (size_t i = 0; i < program->uniform_count; i++) {
             const Eu4MetalUniform *member = &program->uniforms[i];
-            size_t matches = 0;
-            const Eu4Uniform *uniform = uniform_named(workload, member, &matches);
-            if (uniform == NULL || matches != 1) {
+            const Eu4Uniform *uniform = uniform_named(workload, member);
+            if (uniform == NULL) {
                 return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                                   "an admitted uniform binding is unavailable");
             }

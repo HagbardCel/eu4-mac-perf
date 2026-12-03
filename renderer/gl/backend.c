@@ -972,13 +972,9 @@ static bool sampler_uniform_type(GLenum type) {
     return type == GL_SAMPLER_2D;
 }
 
-/* Exact native identifier, or the base-name alias of a reflected array. */
+/* Exact native identifier, or the complete-array alias of a reflected array. */
 static bool native_uniform_matches(const Eu4GlUniform *entry, const char *supplied) {
-    if (strcmp(entry->name, supplied) == 0) return true;
-    if (!entry->array) return false;
-    size_t length = strlen(entry->name);
-    return strncmp(entry->name, supplied, length) == 0 &&
-           strcmp(supplied + length, "[0]") == 0;
+    return eu4_uniform_name_matches(supplied, entry->name, entry->array);
 }
 
 /* The represented scalar/vector shape of a native uniform type. */

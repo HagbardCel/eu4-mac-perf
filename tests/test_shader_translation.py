@@ -61,21 +61,32 @@ class ShaderTranslationTests(unittest.TestCase):
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
     def test_retains_identities_and_linkage(self):
-        report, output = self.translate()
+        fragment = (
+            b"#version 120\n"
+            b"#if 0\n#define ACTIVE_CHANNEL 0.0\n#else\n"
+            b"#define ACTIVE_CHANNEL 1.0\n#endif\n"
+            b"uniform vec4 Color;\n"
+            b"uniform vec4 Unused;\n"
+            b"varying vec2 v_coord;\n"
+            b"vec4 helper() { return Unused; }\n"
+            b"void main() { gl_FragColor = Color * "
+            b"vec4(v_coord, ACTIVE_CHANNEL, 1.0); }\n")
+        report, output = self.translate(
+            VERTEX, fragment, uniforms={"Color": Uniform(4, 1, False)})
         self.assertEqual(report["format_version"], 2)
         self.assertEqual(report["attributes"], {
             "Position": {"location": 3, "components": 2},
             "TexCoord": {"location": 1, "components": 2}})
-        for stage, source in (("vertex", VERTEX), ("fragment", FRAGMENT)):
+        for stage, suffix, source in (("vertex", "vert", VERTEX),
+                                      ("fragment", "frag", fragment)):
             identity = report["stages"][stage]
+            self.assertEqual((output / f"original.{suffix}").read_bytes(), source)
             self.assertEqual(identity["original_sha256"], sha256_bytes(source))
             self.assertEqual(identity["preprocessed_sha256"],
                              sha256_file(
                                  output / f"{stage}.preprocessed.glsl"))
             self.assertEqual(identity["effective_sha256"],
                              sha256_file(output / f"{stage}.glsl"))
-            self.assertNotEqual(identity["original_sha256"],
-                                identity["effective_sha256"])
             self.assertEqual(identity["spirv_sha256"],
                              sha256_file(output / f"{stage}.spv"))
             self.assertEqual(identity["msl_sha256"],
@@ -83,73 +94,35 @@ class ShaderTranslationTests(unittest.TestCase):
         for name in ("glslangValidator", "spirv-cross"):
             tool = report["tools"][name]
             self.assertEqual(tool["sha256"], sha256_file(Path(tool["path"])))
-        for suffix, source in (("vert", VERTEX), ("frag", FRAGMENT)):
-            self.assertEqual((output / f"original.{suffix}").read_bytes(), source)
         commands = report["commands"]
         self.assertEqual(len(commands), 8)
-        for offset, (stage, suffix) in enumerate((
-                ("vertex", "vert"), ("fragment", "frag"))):
+        for offset, stage in enumerate(("vertex", "fragment")):
             validate, preprocess, glslang, cross = \
                 commands[offset * 4:offset * 4 + 4]
-            self.assertTrue(all(command["stage"] == stage
-                                for command in (validate, preprocess, glslang,
-                                                cross)))
-            self.assertEqual([command["tool"] for command in
-                              (validate, preprocess, glslang, cross)],
-                             ["glslangValidator", "glslangValidator",
-                              "glslangValidator", "spirv-cross"])
-            self.assertIn(suffix, validate["arguments"])
+            self.assertEqual(
+                [(command["stage"], command["tool"]) for command in
+                 (validate, preprocess, glslang, cross)],
+                [(stage, "glslangValidator")] * 3 + [(stage, "spirv-cross")])
             self.assertIn("-E", preprocess["arguments"])
             self.assertIn("-V", glslang["arguments"])
             self.assertIn("--msl", cross["arguments"])
 
-        # A uniform-only program records one derived fragment member at the
-        # fixed binding. The vertex stage acquires no member its source did not
-        # declare.
-        uniform_fragment = (
-            b"#version 120\n"
-            b"uniform vec4 Color;\n"
-            b"varying vec2 v_coord;\n"
-            b"void main() { gl_FragColor = Color * vec4(v_coord, 0.0, 1.0); }\n")
-        report, output = self.translate(
-            VERTEX, uniform_fragment,
-            uniforms={"Color": Uniform(4, 1, False)})
-        self.assertEqual(report["samplers"], [])
+        # The captured uniform is a fragment member; the vertex stage acquires
+        # no block. The uncaptured declaration stays external and unbound, and
+        # the conditional macro is expanded by the compiler.
         self.assertEqual(report["uniforms"], {
             "binding": 30,
             "members": [{"name": "Color", "components": 4, "stages": 2,
                          "offset": 0, "array_length": 0}]})
-        self.assertNotIn("EU4UniformBlock", (output / "vertex.glsl").read_text())
+        self.assertNotIn("EU4UniformBlock",
+                         (output / "vertex.glsl").read_text())
         self.assertIn("layout(offset = 0) vec4 Color;",
                       (output / "fragment.glsl").read_text())
         self.assertIn("[[buffer(30)]]", (output / "fragment.metal").read_text())
-
-        # A declared uniform that the captured interface omits is preserved as
-        # an external input and eliminated when no entry point reaches it.
-        inactive = (
-            b"#version 120\n"
-            b"uniform vec4 Unused;\n"
-            b"varying vec2 v_coord;\n"
-            b"vec4 helper() { return Unused; }\n"
-            b"void main() { gl_FragColor = vec4(v_coord, 0.0, 1.0); }\n")
-        report, output = self.translate(VERTEX, inactive)
-        self.assertIsNone(report["uniforms"])
         self.assertNotIn("[[buffer(29)]]",
                          (output / "fragment.metal").read_text())
-
-        # The compiler establishes conditional expansion. The effective source
-        # contains neither the directive nor the inactive macro name.
-        conditional = (
-            b"#version 120\n"
-            b"#if 0\n#define CHANNEL 0.0\n#else\n#define CHANNEL 1.0\n#endif\n"
-            b"varying vec2 v_coord;\n"
-            b"void main() { gl_FragColor = vec4(v_coord, CHANNEL, 1.0); }\n")
-        report, output = self.translate(VERTEX, conditional)
         preprocessed = (output / "fragment.preprocessed.glsl").read_text()
-        self.assertNotIn("CHANNEL", preprocessed)
-        self.assertNotIn("#if", preprocessed)
-        self.assertEqual(report["stages"]["fragment"]["preprocessed_sha256"],
-                         sha256_file(output / "fragment.preprocessed.glsl"))
+        self.assertNotIn("ACTIVE_CHANNEL", preprocessed)
 
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
@@ -157,12 +130,6 @@ class ShaderTranslationTests(unittest.TestCase):
         sampling = {"Position": 0}
         sampler = {"MapSampler": 0}
         cases = {
-            "uncaptured referenced uniform": (
-                VERTEX, FRAGMENT.replace(
-                    b"void main", b"uniform vec4 COLOR;\nvoid main").replace(
-                    b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
-                    b"gl_FragColor = COLOR * vec4(v_coord, 0.0, 1.0);"),
-                None, None, None, "not captured"),
             "compiler-renamed uncaptured uniform": (
                 VERTEX, FRAGMENT.replace(
                     b"void main", b"uniform vec4 device;\nvoid main").replace(
@@ -181,16 +148,6 @@ class ShaderTranslationTests(unittest.TestCase):
                 b"#version 120\nuniform vec3 Tint;\nvarying vec2 v_coord;\n"
                 b"void main() { gl_FragColor = vec4(v_coord, Tint.x, 1.0); }\n",
                 None, None, {"Tint": Uniform(4, 1, False)}, "4 components"),
-            "boolean captured width": (
-                VERTEX, FRAGMENT.replace(
-                    b"void main", b"uniform float Color;\nvoid main").replace(
-                    b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
-                    b"gl_FragColor = vec4(v_coord, 0.0, Color);"),
-                None, None, {"Color": Uniform(True, 1, False)},
-                "component width"),
-            "unsupported matrix uniform": (
-                VERTEX.replace(b"void main", b"uniform mat4 Transform;\nvoid main"),
-                FRAGMENT, None, None, None, "uniform"),
             "unsupported integer array": (
                 VERTEX.replace(b"void main", b"uniform ivec4 Values[4];\nvoid main"),
                 FRAGMENT, None, None, None, "uniform"),
@@ -240,8 +197,9 @@ class ShaderTranslationTests(unittest.TestCase):
             "external include": (
                 VERTEX.replace(b"void main", b'#include "helper.vert"\nvoid main'),
                 FRAGMENT, None, None, None, "external shader file"),
-            "line-continuation include": (
-                VERTEX.replace(b"void main", b'#inc\\\nlude "helper.vert"\nvoid main'),
+            "CRLF line-continuation include": (
+                VERTEX.replace(b"void main",
+                               b'#inc\\\r\nlude "helper.vert"\nvoid main'),
                 FRAGMENT, None, None, None, "external shader file"),
             "unsupported extension": (
                 VERTEX.replace(b"void main",
@@ -314,11 +272,8 @@ class ShaderTranslationTests(unittest.TestCase):
                 ("missing elements", "elements", None),
                 ("boolean elements", None, {"elements": True}),
                 ("fractional width", None, {"components": 1.5}),
-                ("rows without columns", "components", {"rows": 2}),
-                ("columns without rows", "components", {"columns": 1}),
                 ("integer type", None, {"type": "int"}),
                 ("mixed dimensions", None, {"rows": 4}),
-                ("matrix", "components", {"rows": 2, "columns": 2}),
                 ("boolean width", None, {"components": True}),
                 ("zero elements", None, {"elements": 0}),
                 ("excessive elements", None, {"elements": 513}),

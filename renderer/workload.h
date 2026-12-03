@@ -433,6 +433,11 @@ void eu4_workload_set_shader_identities(Eu4Program *program);
  * Both backends resolve a workload binding through this one primitive. */
 bool eu4_canonical_uniform_name(const char *name, char base[EU4_NAME_CAP]);
 
+/* Exact canonical name, or a complete array's terminal "[0]" alias; malformed
+ * names and scalar aliases never match. */
+bool eu4_uniform_name_matches(const char *captured, const char *canonical,
+                              bool array);
+
 /* Load and validate one serialized workload from `input_dir`.
  *
  * The loader owns every byte it returns: `workload->owner` retains the

@@ -75,6 +75,14 @@ bool eu4_canonical_uniform_name(const char *name, char base[EU4_NAME_CAP]) {
     return true;
 }
 
+bool eu4_uniform_name_matches(const char *captured, const char *canonical,
+                              bool array) {
+    char base[EU4_NAME_CAP] = {0};
+    return eu4_canonical_uniform_name(captured, base) &&
+           strcmp(base, canonical) == 0 &&
+           (strcmp(captured, base) == 0 || array);
+}
+
 static bool parse_layout(NSString *text, Eu4Layout *out) {
     if ([text isEqualToString:@"RGBA8"]) { *out = EU4_LAYOUT_RGBA8; return true; }
     if ([text isEqualToString:@"BGRA8"]) { *out = EU4_LAYOUT_BGRA8; return true; }

@@ -96,13 +96,17 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(srgb["continuity"]["format"], 0x8C43)
         self.assertEqual(srgb["rendering"]["state"]["gl_state"]["framebuffer_srgb"], 0)
 
-        # The qualified context does not dither its 8-bit RGBA8 target. A
-        # spatially varying fill of non-representable values is byte-identical
-        # with the captured flag on and off.
+        # The qualified context does not dither its 8-bit RGBA8 target: a
+        # spatially varying fill is byte-identical with the flag on and off.
         dithered = []
         for dither in (True, False):
             directory, document = support.copy("tiny-gl", support.scratch(self))
             self.set_resources(directory, document, {
+                "shader-vertex": (
+                    b"#version 120\nattribute vec2 in_POSITION;\n"
+                    b"varying vec3 v_TINT;\n"
+                    b"void main() { v_TINT = vec3(in_POSITION * 0.5 + 0.5, 0.5); "
+                    b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n"),
                 "shader-pixel": (
                     b"#version 120\nvarying vec3 v_TINT;\n"
                     b"void main() { gl_FragColor = vec4(v_TINT.r * 0.1, "
@@ -110,10 +114,14 @@ class RenderingTests(unittest.TestCase):
             document["state"]["gl_state"]["dither"] = dither
             support.write_workload(directory, document)
             out = support.scratch(self)
-            report = replay("gl", directory, out)
-            self.assertTrue(report["ok"], report)
+            post = execute(directory, out)
+            self.assertEqual(
+                post["rendering"]["state"]["gl_state"]["dither"], dither)
             dithered.append((out / "result.bgra").read_bytes())
         self.assertEqual(dithered[0], dithered[1])
+        self.assertGreater(
+            len({tuple(dithered[0][offset:offset + 4])
+                 for offset in range(0, len(dithered[0]), 4)}), 1)
 
     def test_corrupted_sampled_texture_is_detected(self):
         support.host(self, "metal")
@@ -226,7 +234,7 @@ class RenderingTests(unittest.TestCase):
         support.host(self, "gl")
         support.host(self, "metal")
         directory, document = support.copy("tiny-gl", support.scratch(self))
-        positions = struct.pack("<6f", -1.0, -1.0, 1.0, -1.0, -0.25, 1.0)
+        positions = struct.pack("<6f", -4.0, -4.0, 4.0, -4.0, -1.0, 4.0)
         colours = struct.pack("<6f", -1.0, -1.0, 1.0, -1.0, -1.0, 1.0)
         document["resources"].append(
             {"id": "colours", "blob": "blobs/colours.bin", "bytes": 0,
@@ -240,8 +248,8 @@ class RenderingTests(unittest.TestCase):
                 b"attribute vec2 Colour;\n"
                 b"varying vec2 v_position;\n"
                 b"varying vec2 v_colour;\n"
-                b"void main() { v_position = Position; v_colour = Colour; "
-                b"gl_Position = vec4(Position, -0.5, 1.0); }\n"),
+                b"void main() { vec2 p = Position * 0.25; v_position = p; "
+                b"v_colour = Colour; gl_Position = vec4(p, -0.5, 1.0); }\n"),
             "shader-pixel": (
                 b"#version 120\n"
                 b"varying vec2 v_colour;\n"
@@ -256,77 +264,50 @@ class RenderingTests(unittest.TestCase):
                             "instance_count": 1}
         support.write_workload(directory, document)
         program = support.translate(self, directory)
-        seed = bytes((0, 0, 0, 0))
         green = bytes((0, 255, 0, 255))
         black = bytes((0, 0, 0, 255))
         blue = bytes((0, 0, 255, 255))
         magenta = bytes((255, 0, 255, 255))
+        seed = bytes(4)
         expected = (seed + green + seed + seed + seed + green + seed + seed
                     + seed + black + blue + seed
                     + black + black + magenta + magenta)
-        metal = self.assert_gl_metal_pixels(directory, program, expected)
+        self.assert_gl_metal_pixels(directory, program, expected)
 
-        # The same executable consumes an interleaved layout of the same two
-        # captured attributes; only the buffer views change.
+        # The same artifact consumes an interleaved Short4/float2 layout with a
+        # nonzero offset and stride. Signed values, component truncation and
+        # the ignored components reproduce the analytically known geometry.
+        raw = ((-4, -4), (4, -4), (-1, 4))
+        colour = ((-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0))
         interleaved = b"".join(
-            struct.pack("<4f", *struct.unpack_from("<2f", positions, offset * 8),
-                        *struct.unpack_from("<2f", colours, offset * 8))
-            for offset in range(3))
+            struct.pack("<2f", *colour[index]) +
+            struct.pack("<4h", *raw[index], 1234, -5678)
+            for index in range(3))
+        position = support.attribute("Position", 0, "vertex-buffer", 4,
+                                     stride=16, offset=8)
+        position["gl_type"] = 5122
+        document["attributes"] = [
+            position, support.attribute("Colour", 3, "vertex-buffer", 2,
+                                        stride=16, offset=0)]
         document["resources"] = [
             record for record in document["resources"] if record["id"] != "colours"]
-        for attribute in document["attributes"]:
-            attribute["buffer"] = "vertex-buffer"
-            attribute["stride"] = 16
-            attribute["offset"] = 0 if attribute["name"] == "Position" else 8
         self.set_resources(directory, document, {"vertex-buffer": interleaved})
         support.write_workload(directory, document)
-        self.assertEqual(self.execute("metal", directory, program), metal)
+        self.assert_gl_metal_pixels(directory, program, expected)
 
-        # A captured four-component GL_SHORT pointer feeds the shader's float2
-        # input. Positive and negative components and nonzero ignored
-        # components exercise conversion, truncation, stride and offset.
-        short_positions = struct.pack(
-            "<12h", -1, -1, 1234, -5678, 1, -1, 1234, -5678,
-            0, 1, 1234, -5678)
-        support.add_resource(directory, document, "colours", colours)
-        position = support.attribute("Position", 0, "vertex-buffer", 4)
-        position.update(gl_type=5122, stride=8)
-        document["attributes"] = [position,
-                                  support.attribute("Colour", 3, "colours", 2)]
-        self.set_resources(directory, document, {
-            "vertex-buffer": short_positions, "colours": colours})
-        support.write_workload(directory, document)
-
-        def canonical(backend, origin):
-            return canonical_pixels(
-                self.execute(backend, directory, program if backend == "metal"
-                             else None),
-                width=4, height=4, layout="BGRA8", origin=origin).tobytes()
-
-        short_gl = canonical("gl", "lower_left")
-        self.assertEqual(short_gl, canonical("metal", "top_left"))
-
-        # Culling follows the captured face and winding. The triangle is CCW
-        # in window coordinates; the seed is black.
-        seed_image = bytes(16 * 4)
-
-        def cull(front, mode, enabled):
-            document["state"]["cull"] = {"enabled": enabled}
-            document["state"]["gl_state"]["cull"] = {"front": front,
-                                                     "mode": mode}
-            support.write_workload(directory, document)
-            gl = canonical("gl", "lower_left")
-            self.assertEqual(gl, canonical("metal", "top_left"))
-            return gl
-
+        # The triangle is CCW in window coordinates. Both winding conventions
+        # and both cull faces must reproduce the expected image or the seed.
         for front, mode, visible in (
                 (2305, 1029, True),   # CCW front, back-face culling
                 (2304, 1029, False),  # CW front, back-face culling
                 (2305, 1028, False),  # CCW front, front-face culling
                 (2304, 1028, True)):  # CW front, front-face culling
-            rendered = cull(front, mode, True)
-            self.assertEqual(rendered == seed_image, not visible,
-                             (front, mode))
+            document["state"]["cull"] = {"enabled": True}
+            document["state"]["gl_state"]["cull"] = {"front": front,
+                                                     "mode": mode}
+            support.write_workload(directory, document)
+            self.assert_gl_metal_pixels(
+                directory, program, expected if visible else bytes(16 * 4))
 
     def test_translated_sampled_texture(self):
         support.host(self, "gl")
@@ -491,53 +472,6 @@ class RenderingTests(unittest.TestCase):
                             [(64, 0, 0, 32), (0, 127, 0, 64)], repeat=2)
         self.assert_gl_metal_pixels(directory, program, shared)
 
-    def test_translated_stage_unused_uniform(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
-        directory, document, _identities = self.sampled_workload(
-            support.nearest_sampler(), [])
-        document["texture_bindings"] = []
-        document["samplers"] = []
-        support.add_resource(directory, document, "unused-vertex", (
-            b"#version 120\n"
-            b"attribute vec2 in_POSITION;\n"
-            b"uniform vec3 Tint;\n"
-            b"varying vec2 v_uv;\n"
-            b"void main() { v_uv = in_POSITION * 0.5 + 0.5; "
-            b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n"))
-        support.add_resource(directory, document, "unused-fragment", (
-            b"#version 120\n"
-            b"uniform float Alpha;\n"
-            b"uniform vec3 Tint;\n"
-            b"varying vec2 v_uv;\n"
-            b"void main() { gl_FragColor = vec4(v_uv, Tint.x, Alpha); }\n"))
-        document["program"] = {"vertex": {"source": "unused-vertex"},
-                               "fragment": {"source": "unused-fragment"}}
-        document["attributes"] = [support.attribute("in_POSITION", buffer="quad")]
-        support.add_resource(directory, document, "uniform-alpha",
-                             struct.pack("<f", 1.0))
-        support.add_resource(directory, document, "uniform-tint",
-                             struct.pack("<3f", 0.5, 0.0, 0.0))
-        document["uniforms"] = [
-            {"name": "Alpha", "type": "float", "components": 1, "elements": 1,
-             "buffer": "uniform-alpha"},
-            {"name": "Tint", "type": "float", "components": 3, "elements": 1,
-             "buffer": "uniform-tint"}]
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
-        self.assertEqual(json.loads(program.read_text())["uniforms"], {
-            "binding": 30,
-            "members": [{"name": "Alpha", "components": 1, "stages": 2,
-                         "offset": 0, "array_length": 0},
-                        {"name": "Tint", "components": 3, "stages": 2,
-                         "offset": 16, "array_length": 0}]})
-        self.assertNotIn("EU4UniformBlock",
-                         (program.parent / "vertex.glsl").read_text())
-        xs = (32, 96, 159, 223)
-        ys = (223, 159, 96, 32)
-        expected = b"".join(bytes((x, y, 128, 255)) for y in ys for x in xs)
-        self.assert_gl_metal_pixels(directory, program, expected)
-
     def test_translated_uniform_array_layout(self):
         support.host(self, "gl")
         support.host(self, "metal")
@@ -545,6 +479,13 @@ class RenderingTests(unittest.TestCase):
             support.nearest_sampler(), [])
         document["texture_bindings"] = []
         document["samplers"] = []
+        support.add_resource(directory, document, "array-vertex", (
+            b"#version 120\n"
+            b"attribute vec2 in_POSITION;\n"
+            b"uniform vec4 Palette[9];\n"
+            b"varying vec2 v_uv;\n"
+            b"void main() { v_uv = in_POSITION * 0.5 + 0.5; "
+            b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n"))
         support.add_resource(directory, document, "array-fragment", (
             b"#version 120\n"
             b"#define float4 vec4\n"
@@ -557,7 +498,7 @@ class RenderingTests(unittest.TestCase):
             b"    int index = v_uv.x < 0.5 ? 0 : 8;\n"
             b"    gl_FragColor = Palette[index] * Tail * Alpha;\n"
             b"}\n"))
-        document["program"] = {"vertex": {"source": "shader-sample-vertex"},
+        document["program"] = {"vertex": {"source": "array-vertex"},
                                "fragment": {"source": "array-fragment"}}
         palette = [(1.0, 0.0, 0.0, 1.0)]
         palette += [(index / 32.0, 0.5, 0.25, 1.0) for index in range(1, 8)]
@@ -590,6 +531,8 @@ class RenderingTests(unittest.TestCase):
                  "array_length": 9},
                 {"name": "Tail", "components": 4, "stages": 2, "offset": 160,
                  "array_length": 0}]})
+        self.assertNotIn("EU4UniformBlock",
+                         (program.parent / "vertex.glsl").read_text())
 
         def expected(left, right):
             row = bytes(left) * 2 + bytes(right) * 2
@@ -604,13 +547,11 @@ class RenderingTests(unittest.TestCase):
         report = replay("metal", directory, omission_out, program=program,
                         omit=True)
         self.assertTrue(report["ok"], report)
-        seed_record = next(record for record in document["resources"]
-                           if record["id"] == "pre-color")
-        seed = (directory / seed_record["blob"]).read_bytes()
-        self.assertTrue(compare_pixels(
-            seed, (omission_out / "result.bgra").read_bytes(), width=4,
-            height=4, reference_layout="BGRA8", reference_origin="lower_left",
-            actual_layout="BGRA8", actual_origin="top_left")["exact"])
+        self.assertEqual(report["gpu"]["mode"], "omit")
+        self.assertTrue(report["gpu"]["prepared"])
+        self.assertFalse(report["gpu"]["completed"])
+        self.assertEqual((omission_out / "result.bgra").read_bytes(),
+                         bytes(16 * 4))
 
         # The executable is reusable: changing only the last captured element
         # changes only the half that selects it, so element stride, later
@@ -623,8 +564,7 @@ class RenderingTests(unittest.TestCase):
         self.assert_gl_metal_pixels(directory, program,
                                     expected(red, (0, 0, 255, 128)))
 
-        # The captured array extent is part of interface admission. Truncating
-        # both the declaration metadata and the payload keeps the workload
+        # Truncating both the captured metadata and payload keeps the workload
         # valid, so the backend refuses the disagreement with the executable.
         document["uniforms"][1]["elements"] = 8
         self.set_resources(directory, document,

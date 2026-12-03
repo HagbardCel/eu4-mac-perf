@@ -36,16 +36,14 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
         raise EvidenceError(f"host executable not found: {binary}")
     if program is not None and backend != "metal":
         raise EvidenceError("a derived program artifact applies to the Metal backend only")
+    if capture_admission and backend != "gl":
+        raise EvidenceError("capture admission applies to the OpenGL backend only")
     out_dir.mkdir(parents=True, exist_ok=True)
-    command = [str(binary), "--input", str(input_dir), "--out", str(out_dir)]
+    mode = "validate-capture" if capture_admission else "omit" if omit else "draw"
+    command = [str(binary), "--input", str(input_dir), "--out", str(out_dir),
+               "--mode", mode]
     if program is not None:
         command += ["--program", str(program)]
-    if backend == "gl":
-        command += ["--mode",
-                    "validate-capture" if capture_admission
-                    else "omit" if omit else "draw"]
-    elif omit:
-        command += ["--mode", "omit"]
     completed = process.run(command, timeout=timeout)
     report_path = out_dir / "execution.json"
     report = json.loads(report_path.read_text()) if report_path.is_file() else {}

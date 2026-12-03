@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-from tools.compare import canonical_pixels, compare_pixels
+from tools.compare import compare_pixels
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root,
                             legacy_gl_context, sha256_bytes, sha256_file, workload_record, workload_resource)
@@ -954,14 +954,12 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
                                graphics="metal")
         status = native_status(run_dir, completed, f"Metal {mode}", jsonl=False)
         gpu = status.get("gpu", {})
-        if mode == "draw":
-            if gpu.get("completed") is not True:
-                raise QualificationProblem("execution_error",
-                                           "GPU completion was not observed")
-        elif gpu.get("mode") != "omit" or gpu.get("prepared") is not True:
+        if (gpu.get("mode") != mode or gpu.get("prepared") is not True or
+                gpu.get("completed") is not (mode == "draw")):
             raise QualificationProblem(
                 "execution_error",
-                "the omitted execution did not prepare and read back its target")
+                f"the Metal {mode} execution did not report the expected "
+                "preparation and completion states")
         return (admitted_observation(run_dir / "result.bgra", run_dir).read_bytes(),
                 gpu)
 
@@ -990,12 +988,7 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
     }
     if statistics["post_vs_reference"]["exact"] is False:
         problems.append("the rendered attachment differs from the original observation")
-    expected = canonical_pixels(seed, width=width, height=height,
-                                layout=workload["target"]["initial_color"]["layout"],
-                                origin=workload["target"]["initial_color"]["origin"])
-    actual = canonical_pixels(draw_a, width=width, height=height,
-                              layout="BGRA8", origin="top_left")
-    statistics["contribution"] = int((expected != actual).any(axis=2).sum())
+    statistics["contribution"] = compare_seed(draw_a)["mismatched_pixels"]
     if statistics["contribution"] != case["contribution"]:
         problems.append(f"the draw changed {statistics['contribution']} pixels, "
                         f"expected {case['contribution']}")
