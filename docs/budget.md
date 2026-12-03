@@ -71,7 +71,7 @@ The preferred +1,500 total is not reachable without deleting tested capability
 (the indexed, ordered-continuity, texture-format and temporal-refusal groups, or
 the RGBA16F/mip/BC3 execution paths). The remaining growth is concentrated in
 `load_ordered`/`validate_ordered` (representation and temporal validity) and in
-`prepare_transaction`-equivalent backend preparation (persistent buffers,
+backend resource preparation (persistent buffers,
 textures, targets and programs); no duplicate renderer, resource registry or
 second validation path exists.
 
