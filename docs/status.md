@@ -44,10 +44,10 @@ independent qualification.
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `a86542c4b64ddcc9ee340b231ae8f0c1862bf5a6` |
-| Validator commit | `a86542c4b64ddcc9ee340b231ae8f0c1862bf5a6`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/c1-final-2250/qualification.json` |
-| Report SHA-256 | `56e9fef7c2c9b3ff2323b8987ccea5517b2e35743cbe3185d280616aebb51ada` |
+| Candidate commit | `8caeb8b83024cba3c8aa320d8d5d882085f54150` |
+| Validator commit | `8caeb8b83024cba3c8aa320d8d5d882085f54150`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/c1-final-consistency/qualification.json` |
+| Report SHA-256 | `7ed3a8e3c19c467753e0d23d3f5dcde7506c3f80680b79a25abdc45eba14c68a` |
 | Verdict | `pass`; `synthetic-gl`, `offscreen`, `sprite`, `translated-geometry` and `constant-buffer` all `exact` |
 
 Every candidate-generated file consumed by the trusted validator — execution
@@ -59,8 +59,9 @@ be followed or overwritten. The report records the translator runtime-input
 closure; no `/opt/homebrew` root, home directory or protected evidence root is
 admitted.
 
-Earlier successful reports at `dea82dd5` and `7458646b` are retained as
-historical evidence at their respective paths and were not overwritten.
+Earlier successful reports at `dea82dd5`, `7458646b` and `a86542c4` are
+retained as historical evidence at their respective paths and were not
+overwritten.
 
 Operator approval of this validator revision and of the final maintained-LOC
 allocation remains outstanding; this table reports the executed run, not an
