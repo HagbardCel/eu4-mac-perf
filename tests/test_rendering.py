@@ -135,11 +135,11 @@ class RenderingTests(unittest.TestCase):
                 "blend state"),
             "additional uniform binding": (lambda d: d["uniforms"].append(
                 {"name": "UNIFORM0[0]", "type": "float", "components": 4,
-                 "elements": 7, "buffer": "constants"}), "individual uniform"),
+                 "elements": 7, "buffer": "constants"}), "uniform bindings"),
             "additional named sampler": (lambda d: d["samplers"].append(
                 {"name": "ExtraSampler", "unit": 0}), "sampler bindings"),
             "incorrect sampler name": (lambda d: d["samplers"][0].__setitem__(
-                "name", "OtherSampler"), "samples mapsampler"),
+                "name", "OtherSampler"), "not consumed"),
             "multisample target": (lambda d: d["target"].__setitem__(
                 "samples", 4), "single-sample"),
         }
@@ -329,6 +329,16 @@ class RenderingTests(unittest.TestCase):
         support.host(self, "metal")
         directory, document = self.binding_workload()
         program = support.translate(self, directory)
+        artifact = json.loads(program.read_text())
+        self.assertEqual(artifact["samplers"], [
+            {"name": "First", "unit": 3}, {"name": "Second", "unit": 7}])
+        self.assertEqual(artifact["uniforms"], {
+            "binding": 30,
+            "members": [
+                {"name": "Alpha", "components": 1, "stages": 2, "offset": 0},
+                {"name": "Tint", "components": 3, "stages": 3, "offset": 16},
+                {"name": "UVScale", "components": 2, "stages": 1, "offset": 32},
+                {"name": "Weights", "components": 4, "stages": 2, "offset": 48}]})
 
         top_left, top_right = (bytes((0, 32, 191, 96)),
                                bytes((64, 64, 0, 0)))
@@ -337,6 +347,54 @@ class RenderingTests(unittest.TestCase):
         expected = ((top_left * 2 + top_right * 2) * 2 +
                     (bottom_left * 2 + bottom_right * 2) * 2)
         self.assert_gl_metal_pixels(directory, program, expected)
+
+        # The same executable rejects malformed metadata and a reflective
+        # interface that no longer agrees with the admitted layout.
+        mutations = {
+            "shifted uniform offset": (
+                lambda _, d: d["uniforms"]["members"][1].update(offset=20),
+                "invalid_input", "16-byte slot"),
+            "duplicate uniform member": (
+                lambda _, d: d["uniforms"]["members"][1].update(name="Alpha"),
+                "invalid_input", "duplicate uniform"),
+            "zero uniform stage mask": (
+                lambda _, d: d["uniforms"]["members"][1].update(stages=0),
+                "invalid_input", "stage mask"),
+            "inconsistent reflected stage scope": (
+                lambda _, d: d["uniforms"]["members"][1].update(stages=2),
+                "unsupported", "admitted interface"),
+            "uniform buffer index": (
+                lambda _, d: d["uniforms"].update(binding=29),
+                "invalid_input", "invalid uniform binding"),
+            "uniform member count": (
+                lambda _, d: d["uniforms"]["members"].append(
+                    dict(d["uniforms"]["members"][0], name="Extra", offset=64)),
+                "invalid_input", "uniform bindings"),
+            "sampler unit without the workload": (
+                lambda _, d: d["samplers"][1].update(unit=1),
+                "invalid_input", "not consumed"),
+            "different explicit buffer binding": (
+                self.stage_mutation("vertex", lambda body: body.replace(
+                    b"[[buffer(30)]]", b"[[buffer(29)]]")),
+                "unsupported", "explicit buffer argument"),
+            "different reflected uniform type": (
+                self.stage_mutation("vertex", lambda body: body.replace(
+                    b"float3 Tint;", b"float4 Tint;")),
+                "unsupported", "admitted uniform layout"),
+            "unexpected reflected padding member": (
+                self.stage_mutation("vertex", lambda body: body.replace(
+                    b"char _m0_pad[16];",
+                    b"char _m0_pad[8];\n    float _mExtra_pad;")),
+                "unsupported", "unexpected reflected member"),
+            "unconsumed reflected sampler": (
+                self.stage_mutation("fragment", self.drop_second_sampler),
+                "unsupported", "does not consume sampler"),
+        }
+        for name, (mutation, status, reason) in mutations.items():
+            with self.subTest(case=name):
+                support.assert_refusal(
+                    self, "metal", directory, self.mutate(program, mutation),
+                    status, reason)
 
         # Uniform values are prepared resources, not part of the executable:
         # changing Alpha alters only the alpha channel and needs no new
@@ -348,10 +406,28 @@ class RenderingTests(unittest.TestCase):
                    (bytes((64, 96, 0, 16)) * 2 + bytes((0, 127, 0, 32)) * 2) * 2)
         self.assert_gl_metal_pixels(directory, program, varying)
 
+        # Distinct per-unit sampling state and a vertex-stage uniform that
+        # changes the sampled coordinates exercise preparation, not the
+        # executable: unit 3 clamps while unit 7 repeats.
+        self.set_resources(directory, document,
+                           {"uniform-alpha": struct.pack("<f", 0.5),
+                            "uniform-uvscale": struct.pack("<2f", 1.0, 0.5)})
+        document["texture_bindings"][1]["sampler"] = dict(
+            document["texture_bindings"][0]["sampler"], wrap_s=10497)
+        support.write_workload(directory, document)
+        top = (bytes((0, 64, 191, 0)) + bytes((0, 32, 191, 96)) +
+               bytes((64, 64, 0, 0)) + bytes((64, 32, 0, 96)))
+        bottom = (bytes((64, 127, 0, 64)) + bytes((64, 96, 0, 32)) +
+                  bytes((0, 127, 0, 64)) + bytes((0, 96, 0, 32)))
+        wrapped = top * 2 + bottom * 2
+        self.assert_gl_metal_pixels(directory, program, wrapped)
+
         # Two units may reference one canonical texture identity. The executable
         # is unchanged; only resource preparation differs.
         self.set_resources(directory, document,
-                           {"uniform-alpha": struct.pack("<f", 0.5)})
+                           {"uniform-uvscale": struct.pack("<2f", 0.5, 0.5)})
+        document["texture_bindings"][1]["sampler"] = \
+            document["texture_bindings"][0]["sampler"]
         document["texture_bindings"][1]["texture"] = "image"
         document["textures"] = [texture for texture in document["textures"]
                                 if texture["id"] == "image"]
@@ -359,6 +435,12 @@ class RenderingTests(unittest.TestCase):
         shared = ((bytes((0, 0, 191, 96)) * 2 + bytes((64, 127, 0, 0)) * 2) * 2 +
                   (bytes((64, 0, 0, 32)) * 2 + bytes((0, 127, 0, 64)) * 2) * 2)
         self.assert_gl_metal_pixels(directory, program, shared)
+
+    def drop_second_sampler(self, body: bytes) -> bytes:
+        """Make the compiled fragment executable stop using its second unit."""
+        return (body.replace(
+            b"    float4 b = Second.sample(SecondSmplr, in.v_uv);\n", b"")
+                .replace(b"b.y", b"a.y").replace(b"b.w", b"a.w"))
 
     def binding_workload(self):
         """The combined ordinary-uniform and multiple-sampler fixture."""
@@ -542,35 +624,6 @@ vertex vout vertex_main(vin in [[stage_in]],
                 support.assert_refusal(
                     self, "metal", directory,
                     self.mutate(program, mutation), status, reason)
-
-        # A program with an ordinary-uniform layout and multiple samplers is
-        # admitted by the same path; each malformed interface is refused.
-        uniform_directory, _document = self.binding_workload()
-        uniform_program = support.translate(self, uniform_directory)
-        uniform_cases = {
-            "shifted uniform offset": (
-                lambda _, document: document["uniforms"]["members"][1].update(
-                    offset=20), "invalid_input", "16-byte slot"),
-            "duplicate uniform member": (
-                lambda _, document: document["uniforms"]["members"][1].update(
-                    name="Alpha"), "invalid_input", "duplicate uniform"),
-            "incorrect uniform stage mask": (
-                lambda _, document: document["uniforms"]["members"][1].update(
-                    stages=0), "invalid_input", "stage mask"),
-            "sampler unit without the workload": (
-                lambda _, document: document["samplers"][1].update(unit=1),
-                "invalid_input", "does not provide"),
-            "different explicit buffer binding": (
-                self.stage_mutation(
-                    "vertex", lambda body: body.replace(
-                        b"[[buffer(30)]]", b"[[buffer(29)]]")),
-                "unsupported", "explicit buffer argument"),
-        }
-        for name, (mutation, status, reason) in uniform_cases.items():
-            with self.subTest(case=name):
-                support.assert_refusal(
-                    self, "metal", uniform_directory,
-                    self.mutate(uniform_program, mutation), status, reason)
 
         # Reconstructed-only scientific exceptions and unobserved state do not
         # extend to translated programs.

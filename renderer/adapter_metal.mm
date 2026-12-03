@@ -186,23 +186,18 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "two samplers share one Metal unit");
         }
-        for (uint32_t other = 0; other <= EU4_METAL_MAX_SAMPLER_INDEX; other++) {
-            if (strcmp(program->samplers[other].name, name) == 0) {
-                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                                  "two samplers share one shader-visible name");
-            }
-        }
         memcpy(program->samplers[unit].name, name, sizeof(name));
     }
     return EU4_OK;
 }
 
 /* Decode the derived ordinary-uniform layout. Semantic admission belongs to the
- * backend, so this performs JSON-to-typed conversion only. The member array is
- * retained by the returned storage for the program's execution lifetime. */
-static Eu4Status load_uniforms(NSDictionary *record, Eu4MetalProgram *program,
-                               NSMutableData **storage, char *reason,
-                               size_t reason_size) {
+ * backend, so this performs JSON-to-typed conversion and a bound against the
+ * validated workload. The member array is retained by the returned storage for
+ * the program's execution lifetime. */
+static Eu4Status load_uniforms(NSDictionary *record, size_t uniform_bound,
+                               Eu4MetalProgram *program, NSMutableData **storage,
+                               char *reason, size_t reason_size) {
     if (record == nil || record == (id)[NSNull null]) return EU4_OK;
     if (![record isKindOfClass:NSDictionary.class]) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
@@ -214,6 +209,12 @@ static Eu4Status load_uniforms(NSDictionary *record, Eu4MetalProgram *program,
         members.count == 0) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the program uniform layout is incomplete");
+    }
+    if (members.count > uniform_bound ||
+        members.count > SIZE_MAX / sizeof(Eu4MetalUniform)) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the program uniform layout exceeds the workload's "
+                          "uniform bindings");
     }
     NSMutableData *data = [NSMutableData
         dataWithLength:members.count * sizeof(Eu4MetalUniform)];
@@ -246,8 +247,9 @@ static Eu4Status load_uniforms(NSDictionary *record, Eu4MetalProgram *program,
 }
 
 /* Parse a derived program artifact and admit it against the workload. */
-static Eu4Status load_program(const char *path, Eu4MetalProgram *program,
-                              NSData **vertex_data, NSData **fragment_data,
+static Eu4Status load_program(const char *path, size_t uniform_bound,
+                              Eu4MetalProgram *program, NSData **vertex_data,
+                              NSData **fragment_data,
                               NSMutableData **uniform_data, char *reason,
                               size_t reason_size) {
     NSString *artifact = [NSString stringWithUTF8String:path];
@@ -301,8 +303,8 @@ static Eu4Status load_program(const char *path, Eu4MetalProgram *program,
     status = load_samplers(eu4_io_array(document, @"samplers"), program, reason,
                            reason_size);
     if (status != EU4_OK) return status;
-    status = load_uniforms(document[@"uniforms"], program, uniform_data, reason,
-                           reason_size);
+    status = load_uniforms(document[@"uniforms"], uniform_bound, program,
+                           uniform_data, reason, reason_size);
     if (status != EU4_OK) return status;
 
     id constants = document[@"constants"];
@@ -324,9 +326,9 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path
     __attribute__((objc_precise_lifetime)) NSData *fragment_data = nil;
     __attribute__((objc_precise_lifetime)) NSMutableData *uniform_data = nil;
     if (program_path != NULL && program_path[0] != 0) {
-        Eu4Status status = load_program(program_path, &program, &vertex_data,
-                                        &fragment_data, &uniform_data, reason,
-                                        reason_size);
+        Eu4Status status = load_program(program_path, workload->uniform_count,
+                                        &program, &vertex_data, &fragment_data,
+                                        &uniform_data, reason, reason_size);
         if (status != EU4_OK) return status;
         selected = &program;
     }

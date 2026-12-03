@@ -42,7 +42,7 @@ UNIFORM_BINDING = 30
 UNIFORM_SLOT = 16
 TIMEOUT_SECONDS = 60.0
 _TYPES = ("float", "vec2", "vec3", "vec4")
-_TYPE_COMPONENTS = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4}
+_TYPE_COMPONENTS = dict(zip(_TYPES, range(1, len(_TYPES) + 1)))
 _TYPE_NAMES = {components: name for name, components in _TYPE_COMPONENTS.items()}
 EU4_STAGE_VERTEX = 1
 EU4_STAGE_FRAGMENT = 2
@@ -206,11 +206,6 @@ def _unique_identifier(code: str, stem: str) -> str:
     return name
 
 
-def _output_name(code: str) -> str:
-    """Choose an injected fragment-output name that does not collide."""
-    return _unique_identifier(code, "eu4_fragColor")
-
-
 def _link_uniforms(vertex: list[tuple[str, str]],
                    fragment: list[tuple[str, str]],
                    observed: dict[str, int]) -> dict[str, dict]:
@@ -222,18 +217,16 @@ def _link_uniforms(vertex: list[tuple[str, str]],
     captured interface metadata only, never captured values.
     """
     declared: dict[str, tuple[str, int]] = {}
-    for type_name, name in vertex:
-        declared[name] = (type_name, EU4_STAGE_VERTEX)
-    for type_name, name in fragment:
-        previous = declared.get(name)
-        if previous is not None:
-            if previous[0] != type_name:
+    for mask, records in ((EU4_STAGE_VERTEX, vertex),
+                          (EU4_STAGE_FRAGMENT, fragment)):
+        for type_name, name in records:
+            previous = declared.get(name)
+            if previous is not None and previous[0] != type_name:
                 raise TranslationError(
                     f"uniform {name} is {previous[0]} in the vertex stage and "
                     f"{type_name} in the fragment stage")
-            declared[name] = (type_name, previous[1] | EU4_STAGE_FRAGMENT)
-        else:
-            declared[name] = (type_name, EU4_STAGE_FRAGMENT)
+            declared[name] = (type_name,
+                              (previous[1] if previous else 0) | mask)
     missing = sorted(set(declared) - set(observed))
     extra = sorted(set(observed) - set(declared))
     if missing or extra:
@@ -346,15 +339,6 @@ def _run(arguments: list[str], label: str) -> None:
         raise TranslationError(f"{label} failed: {diagnostics[-2000:]}")
 
 
-def _samplers(declared: list[str], units: dict[str, int]) -> dict[str, int]:
-    """Link every declared sampler name to its captured texture unit.
-
-    Two names mapped to one unit are refused by `_link_names`: the derived
-    executable needs one distinct binding per shader-visible sampler name.
-    """
-    return _link_names(declared, units, "sampler bindings", MAX_SAMPLER_UNIT)
-
-
 def translate_program(vertex: bytes, fragment: bytes,
                       attribute_locations: dict[str, int],
                       sampler_units: dict[str, int] | None,
@@ -379,8 +363,8 @@ def translate_program(vertex: bytes, fragment: bytes,
     vertex_attributes = declarations(vertex_records, "attribute")
     vertex_varyings = declarations(vertex_records, "varying")
     fragment_varyings = declarations(fragment_records, "varying")
-    fragment_samplers = [name for _kind, _type, name
-                         in fragment_records.values() if _kind == "sampler"]
+    fragment_samplers = [name for _type, name
+                         in declarations(fragment_records, "sampler")]
     if _FRAGMENT_COLOR.search(fragment_code) is None:
         raise TranslationError("the fragment stage does not write gl_FragColor")
     attributes = _link_names([name for _type, name in vertex_attributes],
@@ -388,14 +372,15 @@ def translate_program(vertex: bytes, fragment: bytes,
     components = dict((name, _TYPE_COMPONENTS[type_name])
                       for type_name, name in vertex_attributes)
     varyings = _link_varyings(vertex_varyings, fragment_varyings)
-    samplers = _samplers(fragment_samplers, sampler_units or {})
+    samplers = _link_names(fragment_samplers, sampler_units or {},
+                           "sampler bindings", MAX_SAMPLER_UNIT)
     uniform_layout = _link_uniforms(
         declarations(vertex_records, "uniform"),
         declarations(fragment_records, "uniform"), uniforms or {})
     uniform_block = (_unique_identifier(vertex_code + "\n" + fragment_code,
                                         "EU4UniformBlock")
                      if uniform_layout else None)
-    fragment_output = _output_name(fragment_code)
+    fragment_output = _unique_identifier(fragment_code, "eu4_fragColor")
     # Compiler resolution follows source admission: an invalid program is
     # refused without depending on an installed toolchain.
     compilers = compilers or {}
@@ -484,19 +469,36 @@ def _observed(records: list[dict], value: str) -> dict[str, int]:
 
 
 def _observed_uniforms(records: list[dict]) -> dict[str, int]:
-    """The captured ordinary-uniform interface, never its values."""
+    """The captured ordinary-uniform interface, never its values.
+
+    The canonical serialized contract represents a scalar or vector either as
+    `components` or as `rows` with one column. Read that metadata exactly: no
+    defaults for missing fields and no mixed dimensional descriptions.
+    """
     observed = {}
     for record in records:
         name = record["name"]
         if not name or name in observed:
             raise TranslationError("an observed uniform name is empty or duplicated")
-        if (record.get("type") != "float" or "rows" in record or
-                "columns" in record or record.get("elements", 1) != 1 or
-                record.get("components") not in (1, 2, 3, 4)):
+        described = "components" if "components" in record else "rows"
+        if ("components" in record) == ("rows" in record or
+                                        "columns" in record):
+            raise TranslationError(
+                f"captured uniform {name} has a mixed dimensional description")
+        if described == "components":
+            components = record["components"]
+        elif type(record["rows"]) is int and type(record["columns"]) is int \
+                and record["columns"] == 1:
+            components = record["rows"]
+        else:
+            components = None
+        if (record.get("type") != "float" or "elements" not in record or
+                type(record["elements"]) is not int or record["elements"] != 1 or
+                type(components) is not int or components not in (1, 2, 3, 4)):
             raise TranslationError(
                 f"captured uniform {name} is outside the supported "
                 "floating-point scalar/vector subset")
-        observed[name] = record["components"]
+        observed[name] = components
     return observed
 
 

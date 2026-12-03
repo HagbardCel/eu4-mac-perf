@@ -33,6 +33,9 @@ extern "C" {
 #define EU4_METAL_MAX_BUFFER_INDEX 30u
 #define EU4_METAL_MAX_SAMPLER_INDEX 15u
 #define EU4_METAL_NO_BINDING UINT32_MAX
+/* The one deterministic buffer index of a translated program's derived
+ * ordinary-uniform block. */
+#define EU4_METAL_UNIFORM_BINDING 30u
 
 /* One required vertex input at its captured location. `components == 0` means
  * the location is absent. The manually reconstructed Sprite program uses

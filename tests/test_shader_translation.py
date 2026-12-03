@@ -100,62 +100,51 @@ class ShaderTranslationTests(unittest.TestCase):
             self.assertIn(str(output.resolve() / f"{stage}.spv"),
                           cross["arguments"])
 
-        # Multiple sampled units and ordinary float uniforms become derived
-        # interface metadata. One program-wide block carries the same offsets
-        # in both stages; a stage declares only what its source declared.
-        uniform_vertex = (
-            b"#version 120\n"
-            b"attribute vec2 Position;\n"
-            b"uniform vec2 UVScale;\n"
-            b"uniform vec3 Tint;\n"
-            b"varying vec2 v_uv;\n"
-            b"varying float v_gain;\n"
-            b"void main() { v_uv = Position * UVScale + vec2(0.5); "
-            b"v_gain = Tint.x + 2.0 * Tint.z; "
-            b"gl_Position = vec4(Position, 0.0, 1.0); }\n")
+        # A uniform-only program records one derived fragment member at the
+        # fixed binding. The vertex stage acquires no member its source did not
+        # declare, and decoration bindings are still requested.
         uniform_fragment = (
             b"#version 120\n"
-            b"uniform sampler2D First;\n"
-            b"uniform sampler2D Second;\n"
-            b"uniform vec3 Tint;\n"
-            b"uniform float Alpha;\n"
-            b"uniform vec4 Weights;\n"
-            b"varying vec2 v_uv;\n"
-            b"varying float v_gain;\n"
-            b"void main() { vec4 a = texture2D(First, v_uv); "
-            b"vec4 b = texture2D(Second, v_uv); "
-            b"gl_FragColor = vec4(a.r * v_gain, b.g * Tint.y, a.b, "
-            b"b.a * Alpha) * Weights; }\n")
+            b"uniform vec4 Color;\n"
+            b"varying vec2 v_coord;\n"
+            b"void main() { gl_FragColor = Color * vec4(v_coord, 0.0, 1.0); }\n")
         report, output = self.translate(
-            uniform_vertex, uniform_fragment, {"Position": 0},
-            {"First": 3, "Second": 7},
-            {"Alpha": 1, "Tint": 3, "UVScale": 2, "Weights": 4})
-        self.assertEqual(report["samplers"], [
-            {"name": "First", "unit": 3}, {"name": "Second", "unit": 7}])
+            VERTEX, uniform_fragment,
+            uniforms={"Color": 4})
+        self.assertEqual(report["samplers"], [])
         self.assertEqual(report["uniforms"], {
             "binding": 30,
-            "members": [
-                {"name": "Alpha", "components": 1, "stages": 2, "offset": 0},
-                {"name": "Tint", "components": 3, "stages": 3, "offset": 16},
-                {"name": "UVScale", "components": 2, "stages": 1, "offset": 32},
-                {"name": "Weights", "components": 4, "stages": 2, "offset": 48}]})
-        vertex_glsl = (output / "vertex.glsl").read_text()
+            "members": [{"name": "Color", "components": 4, "stages": 2,
+                         "offset": 0}]})
+        self.assertNotIn("EU4UniformBlock", (output / "vertex.glsl").read_text())
         fragment_glsl = (output / "fragment.glsl").read_text()
-        for stage_glsl, present, absent in (
-                (vertex_glsl, ("offset = 16) vec3 Tint", "offset = 32) vec2 UVScale"),
-                 ("Alpha", "Weights")),
-                (fragment_glsl, ("offset = 0) float Alpha", "offset = 16) vec3 Tint",
-                 "offset = 48) vec4 Weights"), ("UVScale",))):
-            self.assertIn(
-                "layout(std140, binding = 30) uniform EU4UniformBlock", stage_glsl)
-            for member in present:
-                self.assertIn(member, stage_glsl)
-            for member in absent:
-                self.assertNotIn(member, stage_glsl)
-        self.assertIn("[[buffer(30)]]", (output / "vertex.metal").read_text())
-        self.assertIn("[[texture(7)]]", (output / "fragment.metal").read_text())
+        self.assertIn("layout(std140, binding = 30) uniform EU4UniformBlock",
+                      fragment_glsl)
+        self.assertIn("layout(offset = 0) vec4 Color;", fragment_glsl)
+        self.assertIn("[[buffer(30)]]", (output / "fragment.metal").read_text())
         self.assertIn("--msl-decoration-binding",
                       report["commands"][-1]["arguments"])
+
+        # The captured interface is read through the canonical representation,
+        # without defaults or ambiguous dimensional descriptions.
+        observed = shader_translate._observed_uniforms
+        self.assertEqual(observed([{"name": "Color", "type": "float",
+                                    "components": 4, "elements": 1}]), {"Color": 4})
+        self.assertEqual(observed([{"name": "Scale", "type": "float",
+                                    "rows": 2, "columns": 1,
+                                    "elements": 1}]), {"Scale": 2})
+        for record in (
+                {"name": "Mode", "type": "int", "components": 1, "elements": 1},
+                {"name": "Colors", "type": "float", "components": 4,
+                 "elements": 4},
+                {"name": "Mixed", "type": "float", "components": 4, "rows": 4,
+                 "elements": 1},
+                {"name": "Matrix", "type": "float", "rows": 2, "columns": 2,
+                 "elements": 1},
+                {"name": "Flag", "type": "float", "components": True,
+                 "elements": 1}):
+            with self.assertRaises(shader_translate.TranslationError):
+                observed([record])
 
     def test_refuses_unsupported_programs(self):
         cases = {
