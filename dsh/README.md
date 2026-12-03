@@ -59,8 +59,8 @@ The launcher refuses to start unless:
   the confined `workspace-write`/`never` permission preset;
 - the bound Python interpreter imports NumPy, and the qualifier's `PATH`,
   `HOME` and `TMPDIR` are not candidate-controlled;
-- optional `EU4_GL_HOST`/`EU4_METAL_HOST` overrides name executables inside the
-  candidate's `.build` storage.
+- all trusted paths, the dedicated profile and the actual lock destinations are
+  validated before any file is created.
 
 The launcher imports `tools.evidence.root()` directly, rewrites the profile
 overlay from the tracked file, and binds one JSON session object
@@ -116,8 +116,9 @@ The deadline is `launch + minutes`; it is absolute and monotonic and is never
 refreshed by a round, retry, reconnect or tool call. The first eligible session
 in the bound workspace owns the window. At expiry or after an operator
 cancellation the integration closes admission, disarms native continuation,
-cancels the active round, aborts registered workers and waits for observable
-process-group termination through one memoized settlement per round. Controlled
+cancels the active round, aborts registered workers (including the current
+round's scientific invocations) and waits for observable process-group
+termination through one memoized settlement per round. Controlled
 Git commands all use the same hook, fsmonitor and signing overrides; the
 checkpoint's Git invocation is bounded. The stop
 marker under the dedicated home records admission closure only; it is not a
@@ -126,8 +127,9 @@ sandbox policy and jobs) are required at plugin activation.
 
 A changed round is committed once as an ordinary candidate commit before the
 next round is admitted; unchanged rounds create no commit. The positive
-allowlist is `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt` and
-`requirements.txt`; everything else is refused. The checkpoint also refuses an
+allowlist is `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt`,
+`requirements.txt` and the candidate shader translator
+`tools/shader_translate.py`; everything else is refused. The checkpoint also refuses an
 unexpected branch-history change, active Git operations, unmerged entries,
 dangling or staged symlinks, gitlinks and a dirty post-commit worktree. Git runs
 with a 15-second timeout and with hooks, fsmonitor and GPG signing disabled;
