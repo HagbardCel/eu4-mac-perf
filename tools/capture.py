@@ -15,7 +15,7 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 
-from tools.evidence import (EvidenceError, admit_output, admitted_output_file, sha256_bytes,
+from tools.evidence import (EvidenceError, admit_output, admitted_output_file, legacy_gl_context, sha256_bytes,
                             sha256_file, verified_file, workload_record)
 from tools.replay import replay
 
@@ -254,10 +254,7 @@ def _verify_observation(request: dict, observation: dict,
         if key in selection and selection[key] != value:
             problems.append(f"the observed {key} does not satisfy the request")
 
-    context = _mapping(observation.get("context"), "context", problems)
-    if any(not isinstance(context.get(key), str) or not context[key]
-           for key in ("vendor", "renderer", "version")) or context.get("profile") != 4096:
-        problems.append("the observed legacy context identity is incomplete")
+    legacy_gl_context(observation.get("context"))
 
 
 def _verify_workload(directory: Path, request: dict, observation: dict,
@@ -272,12 +269,27 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     manifest, post = (verified_file(directory, name, artifacts[name]["bytes"],
                                     artifacts[name]["sha256"]) for name in paths)
     with TemporaryDirectory(prefix="eu4-capture-admission-") as output:
-        status = replay("gl", directory, Path(output), timeout=30, validate_only=True)
+        status = replay("gl", directory, Path(output), timeout=30, capture_admission=True)
     if not status["ok"]:
-        problems.append("native workload admission failed: " +
+        problems.append("native capture admission failed: " +
                         str(status.get("reason") or status.get("stderr") or status["exit_code"]))
         return
     workload = json.loads(manifest)
+    attributes, uniforms, samplers = (workload[key] for key in ("attributes", "uniforms", "samplers"))
+    for field, count in (("active_attributes", len(attributes)),
+                         ("active_uniforms", len(uniforms) + len(samplers))):
+        if not _integer(observation.get(field)) or observation[field] != count:
+            problems.append(f"{field} disagrees with acquired descriptors")
+    textures, bindings = workload["textures"], workload["texture_bindings"]
+    if ({item["texture"] for item in bindings} != {item["id"] for item in textures}
+            or {item["unit"] for item in bindings} != {item["unit"] for item in samplers}):
+        problems.append("captured texture resources, bindings and sampler units disagree")
+    resources = {workload["program"][stage]["source"] for stage in ("vertex", "fragment")}
+    resources.update(item["buffer"] for item in attributes + uniforms)
+    resources.update(level["data"] for texture in textures for level in texture["levels"])
+    resources.add(workload["target"]["initial_color"]["blob"])
+    if resources != {item["id"] for item in workload["resources"]}:
+        problems.append("acquired resource declarations differ from consumed resources")
     before = observation["before"]
     target = workload["target"]
     for field in ("width", "height"):
@@ -293,8 +305,6 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     if len(post) != before["width"] * before["height"] * 4:
         problems.append("the post-draw attachment has the wrong semantic extent")
     draw = workload["draw"]
-    if draw["indexed"] or draw["instance_count"] != 1 or draw["mode"] not in (4, 5, 6):
-        problems.append("the retained draw is outside the interception scope")
     for field in ("mode", "first", "count"):
         if field in request["selection"] and draw[field] != request["selection"][field]:
             problems.append(f"the observed {field} does not satisfy the request")

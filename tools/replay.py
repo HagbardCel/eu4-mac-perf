@@ -27,7 +27,7 @@ def executable(backend: str) -> Path:
 
 def replay(backend: str, input_dir: Path, out_dir: Path,
            binary: Path | None = None, program: Path | None = None,
-           *, timeout: float = 120, validate_only: bool = False) -> dict:
+           *, timeout: float = 120, capture_admission: bool = False) -> dict:
     """Run one fresh bounded execution and return its report with the status."""
     out_dir = admit_output(out_dir)
     binary = binary or executable(backend)
@@ -40,7 +40,7 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     if program is not None:
         command += ["--program", str(program)]
     if backend == "gl":
-        command += ["--mode", "validate" if validate_only else "draw"]
+        command += ["--mode", "validate-capture" if capture_admission else "draw"]
     completed = process.run(command, timeout=timeout)
     report_path = out_dir / "execution.json"
     report = json.loads(report_path.read_text()) if report_path.is_file() else {}

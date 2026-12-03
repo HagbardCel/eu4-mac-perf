@@ -22,7 +22,7 @@ import tempfile
 from tools.compare import canonical_pixels, compare_pixels
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root,
-                            sha256_bytes, sha256_file, workload_record, workload_resource)
+                            legacy_gl_context, sha256_bytes, sha256_file, workload_record, workload_resource)
 from validation import function_compare
 from validation import worker
 
@@ -537,6 +537,10 @@ def compare_gl_rows(comparison: dict, workload: dict) -> list[str]:
     observed_attachments = []
     for mode in ("draw", "omit"):
         rows = comparison[mode]
+        for key in ("context", "draw_framebuffer", "read_framebuffer", "attachment_name"):
+            before = rows[0]["continuity"].get(key)
+            if not before or before != rows[1]["continuity"].get(key):
+                problems.append(f"{mode} continuity failed on {key}")
         attachments = []
         for row in rows:
             phase = f"{mode}.{row['phase']}"
@@ -683,11 +687,10 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         restore = admitted_observation(mode_dir / "observed-0-restore.bgra", mode_dir)
         post = admitted_observation(mode_dir / "observed-0-post.bgra", mode_dir)
         result = admitted_observation(mode_dir / "result.bgra", mode_dir)
-        environment = rows[0].pop("context", None)
-        if not isinstance(environment, dict) or set(environment) != {
-                "vendor", "renderer", "version", "profile"}:
-            raise QualificationProblem("execution_error", "missing or malformed GL context")
-        environment["context_profile"] = str(environment.pop("profile"))
+        try:
+            environment = legacy_gl_context(rows[0].pop("context", None))
+        except EvidenceError as refused:
+            raise QualificationProblem("execution_error", str(refused)) from refused
         observed_post = post.read_bytes()
         # The candidate's own readback must agree with the trusted observation;
         # both use BGRA8 lower-left rows.

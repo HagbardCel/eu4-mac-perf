@@ -103,8 +103,11 @@ class QualificationTests(unittest.TestCase):
             workload = json.loads(json.dumps(expected))
             workload["state"]["gl_state"]["stencil"].update(value_mask=255, write_mask=255, ref=255)
             workload["state"]["depth"]["func"] = 0x0207
+            identity = 1 if mode == "draw" else 7
+            witness = dict(attachment, context=hex(identity), draw_framebuffer=identity,
+                           read_framebuffer=identity, attachment_name=identity)
             return {"phase": phase, "submitted": int(mode == "draw" and phase == "post"),
-                    "rendering": workload, "continuity": dict(attachment)}
+                    "rendering": workload, "continuity": witness}
 
         def problems(rows):
             with mock.patch.object(qualify, "blob_bytes", side_effect=lambda w, i:
@@ -133,9 +136,10 @@ class QualificationTests(unittest.TestCase):
                 else:
                     self.assertEqual(result, [])
                     rows["omit"][1]["submitted"] = 1
-                    rows["omit"][1]["continuity"]["attachment_type"] = 0x8D41
-                    self.assertIn("submission witness", " ".join(problems(rows)))
-                    self.assertIn("different attachment", " ".join(problems(rows)))
+                    rows["omit"][1]["continuity"].update(attachment_type=0x8D41, attachment_name=8)
+                    failures = " ".join(problems(rows))
+                    for failure in ("submission witness", "different attachment", "continuity failed on attachment_name"):
+                        self.assertIn(failure, failures)
 
     def test_native_status_pairs(self):
         cases = [

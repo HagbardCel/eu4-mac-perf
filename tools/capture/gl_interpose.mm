@@ -539,6 +539,8 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
         if (failure == nil) {
             Eu4Status status = eu4_workload_validate(&observation.state[0],
                                                      reason, sizeof(reason));
+            if (status == EU4_OK)
+                status = eu4_gl_capture_domain(&observation.state[0], reason, sizeof(reason));
             if (status != EU4_OK) {
                 failure = text(reason);
                 failure_status = status == EU4_UNSUPPORTED ? @"unsupported"
@@ -579,6 +581,8 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
         }
 
         report[@"artifacts"] = artifacts;
+        report[@"active_attributes"] = @(observation.active_attributes[0]);
+        report[@"active_uniforms"] = @(observation.active_uniforms[0]);
         report[@"context"] = eu4_gl_context_record(&observation);
         report[@"before"] = observation.continuity_present[0]
             ? eu4_gl_continuity_record(&observation, 0) : [NSNull null];

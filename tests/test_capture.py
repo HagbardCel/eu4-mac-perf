@@ -26,15 +26,13 @@ FIXTURE = support.FIXTURES / "tiny-gl"
 
 
 class CaptureTests(unittest.TestCase):
-    def prepare(self, **selectors) -> tuple[Path, dict]:
-        binary = support.direct(self, "x86_64")
-        library = support.capture_library(self)
+    def prepare(self, **selectors) -> Path:
         directory = support.scratch(self, prefix="capture-")
-        request = capture.prepare(
-            directory, executable=binary, library=library,
-            **(selectors or {"mode": 4, "first": 0, "count": 3,
-                             "expected_width": 4, "expected_height": 4}))
-        return directory, request
+        capture.prepare(directory, executable=support.direct(self, "x86_64"),
+                        library=support.capture_library(self),
+                        **(selectors or {"mode": 4, "first": 0, "count": 3,
+                                         "expected_width": 4, "expected_height": 4}))
+        return directory
 
     def render(self, *, depth: bool = False, rgb_texture: bool = False,
                environment: dict | None = None) -> Path:
@@ -56,7 +54,7 @@ class CaptureTests(unittest.TestCase):
         return json.loads((directory / "observation.json").read_text())
 
     def test_native_acquisition_controls(self):
-        directory, _ = self.prepare()
+        directory = self.prepare()
         injected = self.render(environment=capture.runtime_environment(directory))
         plain = self.render()
         self._assert_positive(directory, plain, injected)
@@ -65,13 +63,10 @@ class CaptureTests(unittest.TestCase):
         self._assert_current_verification(directory)
 
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
-        report = self.report(directory)
-        self.assertEqual(report["status"], "complete", report)
-        self.assertEqual(report["submission_count"], 1, report)
-        self.assertEqual(report["process"]["architecture"], "x86_64")
         summary = capture.verify(directory)
         self.assertTrue(summary["ok"], summary)
         self.assertEqual(summary["evidence_tier"], "synthetic")
+        self.assertEqual(self.report(directory)["process"]["architecture"], "x86_64")
 
         workload = json.loads((directory / "workload.json").read_text())
         self.assertEqual(workload["state"]["blend"], {
@@ -125,17 +120,17 @@ class CaptureTests(unittest.TestCase):
 
     def _assert_caller(self, directory: Path, plain: Path):
         caller = int(self.report(directory)["process"]["caller_rva"], 16)
-        second, _request = self.prepare(mode=4, first=0, caller_rva=caller,
+        second = self.prepare(mode=4, first=0, caller_rva=caller,
                                         expected_width=4, expected_height=4)
         injected = self.render(environment=capture.runtime_environment(second))
-        report = self.report(second)
-        self.assertTrue(capture.verify(second)["ok"], report)
-        self.assertEqual((second / "observed-0-restore.bgra").read_bytes(),
-                         (plain / "unselected.bgra").read_bytes())
-        self.assertEqual((second / "observed-0-post.bgra").read_bytes(),
-                         (plain / "selected.bgra").read_bytes())
-        self.assertEqual((injected / "final.bgra").read_bytes(),
-                         (plain / "final.bgra").read_bytes())
+        summary = capture.verify(second)
+        self.assertTrue(summary["ok"], summary)
+        for directory, observed, reference in [
+            (second, "observed-0-restore.bgra", "unselected.bgra"),
+            (second, "observed-0-post.bgra", "selected.bgra"),
+            (injected, "final.bgra", "final.bgra"),
+        ]:
+            self.assertEqual((directory / observed).read_bytes(), (plain / reference).read_bytes())
 
     def test_observation_failure_table_still_forwards(self):
         cases = {
@@ -145,7 +140,7 @@ class CaptureTests(unittest.TestCase):
         }
         for name, (options, fragment) in cases.items():
             with self.subTest(case=name):
-                directory, _request = self.prepare()
+                directory = self.prepare()
                 plain = self.render(**options)
                 injected = self.render(environment=capture.runtime_environment(
                     directory), **options)
@@ -157,57 +152,65 @@ class CaptureTests(unittest.TestCase):
                 self.assertEqual((injected / "final.bgra").read_bytes(),
                                  (plain / "final.bgra").read_bytes())
         baseline = self.render()
-        for name in ("occupied artifact", "substituted payload directory"):
-            with self.subTest(case=name):
-                directory, _request = self.prepare()
-                target = None
-                if name == "occupied artifact":
-                    (directory / "observed-0-restore.bgra").write_bytes(b"retained\n")
-                else:
+        for symlink in (False, True):
+            with self.subTest(symlink=symlink):
+                directory = self.prepare()
+                sentinel = directory / "observed-0-restore.bgra"
+                if symlink:
                     target = support.scratch(self, prefix="capture-symlink-")
-                    (target / "sentinel.txt").write_text("keep\n")
-                    shutil.rmtree(directory / "blobs")
+                    sentinel = target / "sentinel.txt"
+                    (directory / "blobs").rmdir()
                     (directory / "blobs").symlink_to(target)
-                injected = self.render(
-                    environment=capture.runtime_environment(directory))
+                sentinel.write_bytes(b"retained")
+                injected = self.render(environment=capture.runtime_environment(directory))
                 report = self.report(directory)
                 self.assertEqual(report["status"], "failed", report)
                 self.assertIn("payload_write_failed", report["reason"])
-                if target is None:
-                    self.assertEqual(
-                        (directory / "observed-0-restore.bgra").read_bytes(),
-                        b"retained\n")
-                else:
-                    self.assertEqual(sorted(item.name for item in target.iterdir()),
-                                     ["sentinel.txt"])
-                    self.assertEqual((target / "sentinel.txt").read_text(), "keep\n")
+                self.assertEqual(sentinel.read_bytes(), b"retained")
+                if symlink:
+                    self.assertEqual(list(target.iterdir()), [sentinel])
                 self.assertEqual((injected / "final.bgra").read_bytes(),
                                  (baseline / "final.bgra").read_bytes())
 
     def _assert_mutations(self, directory: Path):
-        def rehash(record, body):
-            record.update(bytes=len(body), sha256=sha256_bytes(body))
+        def retain(path, data, record):
+            path.write_bytes(data)
+            record.update(bytes=len(data), sha256=sha256_bytes(data))
 
-        def truncate_vertex(report, root):
-            path = root / "workload.json"
-            workload = json.loads(path.read_text())
-            record = workload_record(workload, "buffer-0")
-            payload = root / record["blob"]
-            body = payload.read_bytes()[:20]
-            payload.write_bytes(body)
-            rehash(record, body)
-            path.write_text(json.dumps(workload))
-            rehash(next(a for a in report["artifacts"] if a["path"] == path.name),
-                   path.read_bytes())
+        def artifact(report, root, name, data):
+            retain(root / name, data, next(a for a in report["artifacts"] if a["path"] == name))
 
-        def truncate_post(report, root):
-            path = root / "observed-0-post.bgra"
-            path.write_bytes(b"short")
-            rehash(next(a for a in report["artifacts"] if a["path"] == path.name), b"short")
+        def manifest(mutate):
+            def apply(report, root):
+                workload = json.loads((root / "workload.json").read_text())
+                mutate(workload, root)
+                artifact(report, root, "workload.json", json.dumps(workload).encode())
+            return apply
+
+        def resize(workload, root, identity, extent):
+            record = workload_record(workload, identity)
+            path = root / record["blob"]
+            retain(path, path.read_bytes()[:extent].ljust(extent, b"\0"), record)
+
+        def drop_uniform(workload, root):
+            record = workload_record(workload, workload["uniforms"].pop()["buffer"])
+            workload["resources"].remove(record)
+            (root / record["blob"]).unlink()
 
         for mutate, fragment in [
-            (truncate_vertex, "runs past"),
-            (truncate_post, "wrong semantic extent"),
+            (manifest(lambda w, d: resize(w, d, "buffer-0", 20)), "runs past"),
+            (manifest(drop_uniform), "active_uniforms disagrees"),
+            (manifest(lambda w, d: w["state"].pop("gl_state")), "incomplete_captured_gl_state"),
+            (manifest(lambda w, d: w["texture_bindings"][0]["sampler"].pop("gl_sampler")),
+             "incomplete_captured_sampler_state"),
+            (manifest(lambda w, d: resize(w, d, w["textures"][0]["levels"][0]["data"], 17)),
+             "captured_texture_payload_extent"),
+            (manifest(lambda w, d: w["resources"].append(dict(w["resources"][0], id="extra"))),
+             "declarations differ from consumed resources"),
+            (manifest(lambda w, d: w["texture_bindings"].append(dict(w["texture_bindings"][0], unit=2))),
+             "bindings and sampler units disagree"),
+            (lambda r, d: r["context"].update(vendor=""), "invalid legacy GL context"),
+            (lambda r, d: artifact(r, d, "observed-0-post.bgra", b"short"), "wrong semantic extent"),
             (lambda r, d: (d / "request.json").write_text((d / "request.json").read_text() + "\n"),
              "not bound to the retained request"),
             (lambda r, d: r["process"].update(sha256=capture.target()["sha256"]),
@@ -247,21 +250,16 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(capture.verify(retained)["ok"])
         summary = capture.verify(retained, current=True)
         self.assertFalse(summary["ok"])
-        self.assertTrue(any("installed executable" in item
-                            for item in summary["problems"]))
+        self.assertIn("installed executable", " ".join(summary["problems"]))
 
     def test_malformed_native_request_disables_capture(self):
         baseline = self.render()
-        for name, mutate in (
-                ("fractional", lambda r: r["selection"].__setitem__("count", 3.9)),
-                ("boolean", lambda r: r["selection"].__setitem__("first", False)),
-                ("overflow", lambda r: r["selection"].__setitem__("count", 2**32 + 3)),
-                ("unknown", lambda r: r["selection"].__setitem__("extra", 1))):
-            with self.subTest(case=name):
-                directory, _request = self.prepare()
+        for field, value in (("count", 3.9), ("first", False), ("count", 2**32 + 3), ("extra", 1)):
+            with self.subTest(field=field, value=value):
+                directory = self.prepare()
                 path = directory / "request.json"
-                request = json.loads(path.read_text())
-                mutate(request)
+                request = capture.load_request(directory)
+                request["selection"][field] = value
                 path.write_text(json.dumps(request))
                 injected = self.render(
                     environment=capture.runtime_environment(directory))

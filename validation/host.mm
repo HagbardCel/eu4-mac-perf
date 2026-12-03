@@ -19,13 +19,8 @@
 #endif
 
 #ifdef EU4_HOST_GL
-#ifdef __cplusplus
-extern "C" {
-#endif
-void eu4_observer_configure(const char *output_dir, int omit);
-#ifdef __cplusplus
-}
-#endif
+#include "../tools/capture/gl_observation.h"
+extern "C" void eu4_observer_configure(const char *output_dir, int omit);
 #endif
 
 static NSString *status_name(Eu4Status status) {
@@ -75,7 +70,7 @@ int main(int argc, char **argv) {
         (void)mode;
         if (input == nil || output == nil) {
 #ifdef EU4_HOST_GL
-            fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit|validate\n",
+            fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit|validate-capture\n",
                     argv[0]);
 #else
             fprintf(stderr, "usage: %s --input <dir> --out <dir> [--program <artifact>]\n",
@@ -89,8 +84,8 @@ int main(int argc, char **argv) {
             return 2;
         }
         int omit = [mode isEqualToString:@"omit"] ? 1 : 0;
-        bool validate = [mode isEqualToString:@"validate"];
-        if (!validate && omit == 0 && [mode isEqualToString:@"draw"] == NO) {
+        bool capture_admission = [mode isEqualToString:@"validate-capture"];
+        if (!capture_admission && omit == 0 && [mode isEqualToString:@"draw"] == NO) {
             fprintf(stderr, "unknown mode\n");
             return 2;
         }
@@ -110,9 +105,10 @@ int main(int argc, char **argv) {
         }
         NSDictionary *detail = nil;
 #ifdef EU4_HOST_GL
-        if (validate) {
+        if (capture_admission) {
+            status = eu4_gl_capture_domain(&workload, reason, sizeof(reason));
             eu4_workload_release(&workload);
-            return finish(output, EU4_OK, nil, nil);
+            return finish(output, status, nil, @(reason));
         }
         eu4_observer_configure(output.UTF8String, omit);
         Eu4GlIdentity identity = {};

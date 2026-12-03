@@ -106,43 +106,28 @@ A native capture writes one raw acquisition directory:
 ```
 <fresh-capture-directory>/
     request.json               bounded selection and executable/library digests
-    observation.json           canonical acquisition record bound to the request digest
-    observed-0-restore.bgra    attachment before the selected submission
-    observed-0-post.bgra       attachment after the selected submission
-    observed-context.txt       GL vendor, renderer, version and profile
-    blobs/<resource-id>.bin    shader, buffer, texture level-0 and uniform payloads
+    observation.json           request and process identities, context, active counts,
+                               attachment continuity, workload and post-image identities
+    workload.json              canonical replay descriptors and resource declarations
+    observed-0-restore.bgra    pre-draw attachment declared as a workload resource
+    observed-0-post.bgra       post-draw observation
+    blobs/<resource-id>.bin    consumed shader, buffer, texture and uniform payloads
 ```
 
-The record contains the canonical draw, raster state, target properties,
-attributes, uniforms, texture resources, bindings and sampler names, one
-resource table with digest and byte extent, and the before/after continuity
-witness (context, framebuffer and buffer selections, attachment identity, type,
-level, format, extent, samples, depth/stencil presence and completeness). The
-resource table is the sole authority for rendering-resource identity, extent and
-digest; the separate artifact list retains only the two images and the context
-record. Raw GL object numbers are transaction-local and are not compared across
-processes.
+`tools.capture.verify` verifies the witness, artifact digests and complete
+resource graph. The existing native GL host loads the workload without a
+graphics context and checks that its typed descriptors fit the acquisition
+scope. Active descriptor counts must agree with the native GL queries.
+`--current` also checks the installed executable and interception library.
+Native context, framebuffer and attachment identities establish continuity
+within one process.
 
-`tools.capture.verify` is raw-acquisition verification, not qualification. It
-reuses `tools.evidence.verified_file()` for regular-file admission, relative-path
-confinement and digest/extent verification. It requires active counts to match
-the recorded descriptors, every referenced rendering resource to resolve to one
-retained resource of the required category, texture row-stride/extent
-consistency, the full continuity witness, mandatory draw arguments, the observed
-draw against the request, the prepared executable/library digests and the
-evidence tier derived from the canonical target. The two images and the context
-record are verified separately. Installed executable/library files can
-optionally be re-verified with `--current`; retained evidence is otherwise bound
-by the prepared digests. A missing resource or digest, a consistently rehashed
-payload of the wrong extent, a changed attachment identity, a rebound request or
-a synthetic executable relabelled as the original is refused. The process record
-also retains the macOS build.
-
-The directory is an acquisition artifact, not admitted evidence and not a
-rendering input; nothing in `tools.replay` or either backend consumes it. Raw
-captures are never written into the protected evidence subtrees. Observation
-consumes pending GL errors, so universal transparency is not claimed. No
-authentic original-EU4 acquisition with this implementation has been established.
+The same workload can be replayed through the development host. Raw verification
+checks integrity and acquisition scope. Independent evidence admission and
+qualification require their own provenance and reference checks. Raw capture
+outputs stay outside the protected evidence trees. Native interception has been
+demonstrated with synthetic workloads. Authentic EU4 acquisition remains
+undemonstrated.
 
 ## Identity sources
 

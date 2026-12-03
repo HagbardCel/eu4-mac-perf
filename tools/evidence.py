@@ -25,6 +25,16 @@ def root() -> Path:
     return Path(os.environ.get("EU4_EVIDENCE_ROOT", DEFAULT_ROOT)).expanduser().resolve()
 
 
+def legacy_gl_context(record: object) -> dict:
+    keys = ("vendor", "renderer", "version")
+    if (not isinstance(record, dict) or type(record.get("profile")) is not int
+            or record["profile"] != 4096 or
+            any(not isinstance(record.get(key), str) or not record[key].strip() or "\0" in record[key]
+                for key in keys)):
+        raise EvidenceError("invalid legacy GL context identity")
+    return {**{key: record[key] for key in keys}, "context_profile": str(record["profile"])}
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
