@@ -1,6 +1,4 @@
-/* Ordered Metal execution. The reconstructed Sprite program and translated
- * descriptions resolve into one interface; a single draw is its one-operation
- * case. Resources persist per canonical identity. */
+/* Ordered Metal execution over persistent resources. */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -19,9 +17,7 @@
 
 #include "shaders.metal"
 
-/* Immutable reconstructed Sprite program, selected by verified original
- * shader identities. It consumes the first six captured vec4 constants
- * (96 bytes) and one fragment sampler on unit 0. */
+/* Immutable reconstructed Sprite program. */
 static const Eu4MetalProgram kSpriteProgram = {
     {(const uint8_t *)kSpriteShaderSource, sizeof(kSpriteShaderSource) - 1},
     {(const uint8_t *)kSpriteShaderSource, sizeof(kSpriteShaderSource) - 1},
@@ -38,9 +34,7 @@ static const Eu4MetalProgram kSpriteProgram = {
     EU4_METAL_NO_BINDING,
 };
 
-/* Metal's vertex-buffer index domain is shared by vertex-fetch layouts, the
- * reconstructed Sprite constant block (index 1) and a translated program's
- * derived ordinary-uniform block (index 30). Layout bindings must avoid both. */
+/* Shared Metal vertex/index/uniform buffer domain. */
 static const uint32_t kUniformBinding = EU4_METAL_UNIFORM_BINDING;
 /* setVertexBytes/setFragmentBytes is limited to 4 KiB on macOS. */
 static const size_t kInlineUniformLimit = 4096u;
@@ -87,6 +81,15 @@ struct Eu4MetalProgramState {
 struct Eu4MetalSamplerSlot {
     __strong id<MTLTexture> texture = nil;
     __strong id<MTLSamplerState> sampler = nil;
+};
+
+struct Eu4MetalSamplerConfig {
+    MTLSamplerMinMagFilter min_filter = MTLSamplerMinMagFilterNearest;
+    MTLSamplerMinMagFilter mag_filter = MTLSamplerMinMagFilterNearest;
+    MTLSamplerMipFilter mip_filter = MTLSamplerMipFilterNotMipmapped;
+    MTLSamplerAddressMode wrap_s = MTLSamplerAddressModeClampToEdge;
+    MTLSamplerAddressMode wrap_t = MTLSamplerAddressModeClampToEdge;
+    int32_t required = 0;
 };
 
 struct Eu4MetalVertexAttributeKey {
@@ -203,6 +206,7 @@ struct Eu4MetalResources {
     __strong id<MTLDevice> device = nil;
     std::vector<Eu4MetalTargetEntry> targets;
     std::vector<Eu4MetalTextureEntry> textures;
+    std::vector<int32_t> texture_depths;
     std::vector<Eu4MetalBufferEntry> buffers;
     std::vector<Eu4MetalProgramState> programs;
     std::vector<Eu4MetalPipelineEntry> pipelines;
@@ -505,9 +509,7 @@ static Eu4Status check_supported_state(const Eu4DrawOperation *draw,
                                        const Eu4Target *target, bool reconstructed,
                                        char *reason, size_t reason_size) {
     const Eu4State *state = &draw->state;
-    /* A translated program may not interpret unobserved GL-only state as an
-       established default. The identity-bound reconstructed Sprite program
-       keeps its separately qualified contract. */
+    /* A translated program does not inherit Sprite assumptions. */
     if (state->gl_captured == false && reconstructed == false) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "a translated program requires captured GL render state");
@@ -550,19 +552,11 @@ static Eu4Status check_supported_state(const Eu4DrawOperation *draw,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal backend does not implement framebuffer sRGB conversion");
     }
-    /* The qualified legacy CGL context does not apply GL_DITHER to its 8-bit
-       RGBA8 target: disabling it produces byte-identical output for
-       non-representable fragment values. Target admission restricts every
-       execution to the same 8-bit RGBA8, single-sample, non-sRGB domain, so
-       the assumption cannot broaden with another attachment format. */
-    /* The recorded cull assumption is scoped to the manually reconstructed
-       program that was independently qualified. A translated program inherits
-       nothing from it. */
+    /* The qualified context does not dither its admitted target. */
+    /* The Sprite cull assumption is scoped to that program. */
     if (state->cull) {
         if (reconstructed) {
-            /* The reconstructed Sprite program keeps its separately qualified
-               contract: culling is rendered disabled only for the recorded
-               assumption, and otherwise refused. */
+            /* Sprite keeps its separately qualified cull contract. */
             if (!state->cull_effect_unobserved) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "culling is not reconstructed for the Sprite program");
@@ -711,9 +705,7 @@ static Eu4Status resolve_program(const Eu4Program *source,
                                                                reason_size);
 }
 
-/* Reject a program description that could not be executed, before any GPU
- * resource exists. The native backend independently admits the typed
- * description; it never trusts the translator's metadata. */
+/* Reject an unexecutable description before GPU resources exist. */
 static Eu4Status validate_program_metadata(const Eu4MetalProgram *program,
                                            char *reason, size_t reason_size) {
     if (program->vertex.data == NULL || program->vertex.size == 0 ||
@@ -1450,9 +1442,7 @@ static const Eu4TextureLevel *declared_level(const Eu4Texture *texture,
 }
 
 
-/* The deepest mip level a sampler can actually select, and the exact declared
- * chain required to serve it. Levels retain their canonical absolute indices;
- * the native texture shifts base level to native level zero. */
+/* Required mip depth and chain at canonical absolute levels. */
 static Eu4Status required_mip_depth(const Eu4Texture *texture, size_t index,
                                     const Eu4SamplerState *sampler, int32_t *out,
                                     char *reason, size_t reason_size) {
@@ -1533,11 +1523,13 @@ static Eu4Status texture_pixel_format(const Eu4TextureLevel *level,
 
 /* One persistent native texture per canonical texture resource. A target-backed
  * resource is the target's own colour texture, never a copied snapshot. */
-static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
-                                  size_t reason_size) {
+/* Descriptor capabilities are admitted before any native resource or pipeline
+ * is created. The depths are retained for texture allocation. */
+static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
+                                            char *reason,
+                                            size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
-    /* The maximum chain any referencing sampler can select. */
-    std::vector<int32_t> depths(workload->texture_count, 0);
+    resources->texture_depths.assign(workload->texture_count, 0);
     for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
         Eu4Operation operation = eu4_workload_operation(workload, i);
         if (operation.kind != EU4_OP_DRAW) continue;
@@ -1551,23 +1543,16 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
                 binding->texture_index, &binding->sampler, &depth, reason,
                 reason_size);
             if (status != EU4_OK) return status;
-            if (depth > depths[binding->texture_index]) {
-                depths[binding->texture_index] = depth;
+            if (depth > resources->texture_depths[binding->texture_index]) {
+                resources->texture_depths[binding->texture_index] = depth;
             }
         }
     }
     for (size_t i = 0; i < workload->texture_count; i++) {
         const Eu4Texture *texture = &workload->textures[i];
-        if (texture->level_count == 0) {
-            if (resources->textures[i].texture == nil ||
-                resources->textures[i].owner_target < 0) {
-                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                                  "texture %zu has no levels and no owning target", i);
-            }
-            continue;
-        }
-        const int32_t base = texture->base_level;
-        const Eu4TextureLevel *base_level = declared_level(texture, base);
+        if (texture->level_count == 0) continue;
+        const Eu4TextureLevel *base_level =
+            declared_level(texture, texture->base_level);
         if (base_level == NULL) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "texture %zu has no declared base level", i);
@@ -1581,34 +1566,18 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "the Metal device does not support BC3 textures");
         }
-        const int32_t depth = depths[i];
-        MTLTextureDescriptor *descriptor = [[MTLTextureDescriptor alloc] init];
-        descriptor.textureType = MTLTextureType2D;
-        descriptor.pixelFormat = format;
-        descriptor.width = base_level->width;
-        descriptor.height = base_level->height;
-        descriptor.depth = 1;
-        descriptor.mipmapLevelCount = (NSUInteger)(depth + 1);
-        descriptor.arrayLength = 1;
-        descriptor.sampleCount = 1;
-        descriptor.usage = MTLTextureUsageShaderRead;
-        descriptor.storageMode = MTLStorageModeShared;
-        __strong id<MTLTexture> prepared =
-            [resources->device newTextureWithDescriptor:descriptor];
-        if (prepared == nil) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "sampled texture %zu exceeds the device limits", i);
-        }
-        for (int32_t offset = 0; offset <= depth; offset++) {
-            const Eu4TextureLevel *level = declared_level(texture, base + offset);
+        for (int32_t offset = 0; offset <= resources->texture_depths[i];
+             offset++) {
+            const Eu4TextureLevel *level =
+                declared_level(texture, texture->base_level + offset);
             if (level == NULL) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                  "texture %zu is missing required mip level %d", i,
-                                  (int)(base + offset));
+                                  "texture %zu is missing required mip level %d",
+                                  i, (int)(texture->base_level + offset));
             }
             MTLPixelFormat level_format = MTLPixelFormatInvalid;
-            Eu4Status level_status = texture_pixel_format(level, &level_format,
-                                                          reason, reason_size);
+            Eu4Status level_status = texture_pixel_format(
+                level, &level_format, reason, reason_size);
             if (level_status != EU4_OK) return level_status;
             if (level_format != format) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -1629,6 +1598,51 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
                                   "texture %zu level %d has an unrepresentable extent",
                                   i, (int)level->level);
             }
+        }
+    }
+    return EU4_OK;
+}
+
+static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
+                                  size_t reason_size) {
+    const Eu4Workload *workload = resources->workload;
+    for (size_t i = 0; i < workload->texture_count; i++) {
+        const Eu4Texture *texture = &workload->textures[i];
+        if (texture->level_count == 0) {
+            if (resources->textures[i].texture == nil ||
+                resources->textures[i].owner_target < 0) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "texture %zu has no levels and no owning target", i);
+            }
+            continue;
+        }
+        const Eu4TextureLevel *base_level =
+            declared_level(texture, texture->base_level);
+        MTLPixelFormat format = MTLPixelFormatInvalid;
+        Eu4Status status = texture_pixel_format(base_level, &format, reason,
+                                                reason_size);
+        if (status != EU4_OK) return status;
+        const int32_t depth = resources->texture_depths[i];
+        MTLTextureDescriptor *descriptor = [[MTLTextureDescriptor alloc] init];
+        descriptor.textureType = MTLTextureType2D;
+        descriptor.pixelFormat = format;
+        descriptor.width = base_level->width;
+        descriptor.height = base_level->height;
+        descriptor.depth = 1;
+        descriptor.mipmapLevelCount = (NSUInteger)(depth + 1);
+        descriptor.arrayLength = 1;
+        descriptor.sampleCount = 1;
+        descriptor.usage = MTLTextureUsageShaderRead;
+        descriptor.storageMode = MTLStorageModeShared;
+        __strong id<MTLTexture> prepared =
+            [resources->device newTextureWithDescriptor:descriptor];
+        if (prepared == nil) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "sampled texture %zu exceeds the device limits", i);
+        }
+        for (int32_t offset = 0; offset <= depth; offset++) {
+            const Eu4TextureLevel *level =
+                declared_level(texture, texture->base_level + offset);
             if (level->data.size != 0) {
                 [prepared replaceRegion:MTLRegionMake2D(0, 0, level->width,
                                                         level->height)
@@ -1695,9 +1709,7 @@ static Eu4Status prepare_programs(Eu4MetalResources *resources, char *reason,
     return EU4_OK;
 }
 
-/* A persistent, immutable ordinary-uniform block for one draw. Small blocks
- * use encoder-owned copied bytes at execution; larger ones are prepared here
- * so every encoded draw observes its own values. */
+/* Per-draw immutable ordinary uniforms. */
 static Eu4Status pack_uniforms(Eu4MetalResources *resources,
                                const Eu4DrawOperation *draw,
                                const Eu4MetalProgram *program,
@@ -1748,20 +1760,14 @@ static Eu4Status pack_uniforms(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
-static Eu4Status prepare_sampler_slot(Eu4MetalResources *resources,
-                                      const Eu4TextureBinding *binding,
-                                      bool require_captured,
-                                      Eu4MetalSamplerSlot *slot, char *reason,
-                                      size_t reason_size) {
+static Eu4Status validate_sampler_descriptor(
+    Eu4MetalResources *resources, const Eu4TextureBinding *binding,
+    bool require_captured, Eu4MetalSamplerConfig *config, char *reason,
+    size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
     if (binding->texture_index >= workload->texture_count) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "a texture binding references a missing texture");
-    }
-    slot->texture = resources->textures[binding->texture_index].texture;
-    if (slot->texture == nil) {
-        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                          "a sampled texture was not prepared");
     }
     const Eu4SamplerState *state = &binding->sampler;
     if (require_captured && state->gl_sampler_captured == false) {
@@ -1778,35 +1784,44 @@ static Eu4Status prepare_sampler_slot(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the captured sampling state has no Metal equivalent");
     }
-    MTLSamplerMinMagFilter min_filter = MTLSamplerMinMagFilterNearest;
-    MTLSamplerMinMagFilter mag_filter = MTLSamplerMinMagFilterNearest;
-    MTLSamplerMipFilter mip_filter = MTLSamplerMipFilterNotMipmapped;
-    if (!sampler_filters(state->min_filter, state->mag_filter, &min_filter,
-                         &mag_filter, &mip_filter)) {
+    if (!sampler_filters(state->min_filter, state->mag_filter,
+                         &config->min_filter, &config->mag_filter,
+                         &config->mip_filter)) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the captured sampling filter has no Metal equivalent");
     }
-    MTLSamplerAddressMode wrap_s = MTLSamplerAddressModeClampToEdge;
-    MTLSamplerAddressMode wrap_t = MTLSamplerAddressModeClampToEdge;
-    if (!address_mode(state->wrap_s, &wrap_s) ||
-        !address_mode(state->wrap_t, &wrap_t)) {
+    if (!address_mode(state->wrap_s, &config->wrap_s) ||
+        !address_mode(state->wrap_t, &config->wrap_t)) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the captured address mode has no Metal equivalent");
     }
-    int32_t required = 0;
-    Eu4Status status = required_mip_depth(
-        &workload->textures[binding->texture_index], binding->texture_index,
-        state, &required, reason, reason_size);
+    return required_mip_depth(&workload->textures[binding->texture_index],
+                              binding->texture_index, state, &config->required,
+                              reason, reason_size);
+}
+
+static Eu4Status prepare_sampler_slot(Eu4MetalResources *resources,
+                                      const Eu4TextureBinding *binding,
+                                      bool require_captured,
+                                      Eu4MetalSamplerSlot *slot, char *reason,
+                                      size_t reason_size) {
+    Eu4MetalSamplerConfig config;
+    Eu4Status status = validate_sampler_descriptor(
+        resources, binding, require_captured, &config, reason, reason_size);
     if (status != EU4_OK) return status;
+    slot->texture = resources->textures[binding->texture_index].texture;
+    if (slot->texture == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "a sampled texture was not prepared");
+    }
     MTLSamplerDescriptor *descriptor = [[MTLSamplerDescriptor alloc] init];
-    descriptor.minFilter = min_filter;
-    descriptor.magFilter = mag_filter;
-    descriptor.mipFilter = mip_filter;
-    descriptor.sAddressMode = wrap_s;
-    descriptor.tAddressMode = wrap_t;
-    /* Canonical levels shift base level to native level zero. */
+    descriptor.minFilter = config.min_filter;
+    descriptor.magFilter = config.mag_filter;
+    descriptor.mipFilter = config.mip_filter;
+    descriptor.sAddressMode = config.wrap_s;
+    descriptor.tAddressMode = config.wrap_t;
     descriptor.lodMinClamp = 0.0f;
-    descriptor.lodMaxClamp = (float)required;
+    descriptor.lodMaxClamp = (float)config.required;
     slot->sampler = [resources->device newSamplerStateWithDescriptor:descriptor];
     if (slot->sampler == nil) {
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
@@ -1869,9 +1884,7 @@ static Eu4Status ensure_clear_pipeline(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
-/* Assign compact Metal vertex-buffer slots for one draw. Binding indices are
- * local to the resources simultaneously bound to this draw, not global to the
- * workload. The same (canonical buffer, stride) pair shares one slot. */
+/* Assign compact per-draw vertex slots. */
 static Eu4Status assign_vertex_bindings(const Eu4MetalProgram *program,
                                         const Eu4DrawOperation *draw,
                                         std::vector<uint32_t> *attribute_bindings,
@@ -2170,11 +2183,6 @@ static Eu4Status prepare_draws(Eu4MetalResources *resources, char *reason,
         if (status != EU4_OK) return status;
         for (size_t j = 0; j < draw->texture_binding_count; j++) {
             const Eu4TextureBinding *binding = &draw->texture_bindings[j];
-            if (binding->unit > EU4_METAL_MAX_SAMPLER_INDEX) {
-                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                  "texture unit %u is outside the Metal domain",
-                                  binding->unit);
-            }
             Eu4Status status = prepare_sampler_slot(
                 resources, binding,
                 !resources->programs[draw->program].reconstructed,
@@ -2664,6 +2672,30 @@ static Eu4Status check_clear_supported(const Eu4Workload *workload,
     return EU4_OK;
 }
 
+static Eu4Status check_sampler_descriptors(Eu4MetalResources *resources,
+                                           char *reason, size_t reason_size) {
+    const Eu4Workload *workload = resources->workload;
+    for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
+        Eu4Operation operation = eu4_workload_operation(workload, i);
+        if (operation.kind != EU4_OP_DRAW) continue;
+        const Eu4DrawOperation *draw = &operation.value.draw;
+        const bool captured = !resources->programs[draw->program].reconstructed;
+        for (size_t j = 0; j < draw->texture_binding_count; j++) {
+            const Eu4TextureBinding *binding = &draw->texture_bindings[j];
+            if (binding->unit > EU4_METAL_MAX_SAMPLER_INDEX) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "texture unit %u is outside the Metal domain",
+                                  binding->unit);
+            }
+            Eu4MetalSamplerConfig config;
+            Eu4Status status = validate_sampler_descriptor(
+                resources, binding, captured, &config, reason, reason_size);
+            if (status != EU4_OK) return status;
+        }
+    }
+    return EU4_OK;
+}
+
 static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
                                   size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
@@ -2749,9 +2781,7 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
     return EU4_OK;
 }
 
-/* The adapter always reads the declared output attachment. A clear-initialized
- * output that no operation ever touches would be uninitialized at readback, so
- * the workload is refused rather than read as undefined contents. */
+/* Refuse an output that no operation touches. */
 static Eu4Status check_output_initialization(Eu4MetalResources *resources,
                                              char *reason, size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
@@ -2816,9 +2846,7 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                                   ? workload->target_count : 1);
     resources->programs.resize(expected_programs);
 
-    /* Program identity and the executable interface are admitted before any
-       GPU object exists. A program no operation references imposes no
-       executable requirement. */
+    /* Admit program identity before any GPU object exists. */
     std::vector<bool> used_programs(expected_programs, false);
     for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
         Eu4Operation operation = eu4_workload_operation(workload, i);
@@ -2850,6 +2878,8 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
             eu4_workload_target(workload, (uint32_t)i), i, reason, reason_size);
     }
     if (status == EU4_OK) status = check_operations(resources, reason, reason_size);
+    if (status == EU4_OK) status = check_texture_capabilities(resources, reason, reason_size);
+    if (status == EU4_OK) status = check_sampler_descriptors(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_buffers(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_targets(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_textures(resources, reason, reason_size);

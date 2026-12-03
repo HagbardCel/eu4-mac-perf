@@ -1,17 +1,5 @@
-/* Metal execution adapter: one implementation for development and trust.
- *
- * The adapter owns the device, command submission, completion and readback.
- * When replay is given a derived program artifact (a translated implementation
- * of the workload's original GLSL program), the adapter admits that artifact
- * against the validated workload, verifies the generated MSL bytes and builds a
- * typed program description. The backend never reads files or knows the
- * artifact format.
- *
- * A single-program artifact describes the single-draw form. An ordered workload
- * uses a program index: a small manifest associating canonical program-table
- * indices with existing program artifacts. Both forms identify the artifact
- * through the one --program argument.
- */
+/* Metal execution adapter shared by development replay and qualification.
+ * The backend receives a typed program description and never reads files. */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -66,9 +54,7 @@ static NSString *absolute_path(const char *path) {
     return artifact.stringByStandardizingPath;
 }
 
-/* Read and verify one generated MSL stage through the shared file-admission
- * policy. The declared original identity binds the bytes to the original
- * shader; the declared digest binds them to the translated output. */
+/* Read and verify one generated MSL stage. */
 static Eu4Status load_stage(NSString *directory, NSDictionary *stage,
                             NSData **data_out, Eu4Bytes *bytes, char *entry,
                             char *identity, char *reason, size_t reason_size) {
@@ -135,10 +121,7 @@ static Eu4Status load_attributes(NSDictionary *records, Eu4MetalProgram *program
     return EU4_OK;
 }
 
-/* A sampler record carries its Metal unit, name and the derived texture-origin
- * reconciliation. `flip_v` is required for a translated program's target-backed
- * sampler and false otherwise; an absent field means the unchanged original
- * orientation. */
+/* A sampler record carries its unit, name and orientation. */
 static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
                                char *reason, size_t reason_size) {
     if (records == nil) {
@@ -175,10 +158,7 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
     return EU4_OK;
 }
 
-/* Decode the derived ordinary-uniform layout. Semantic admission belongs to the
- * backend, so this performs JSON-to-typed conversion and a bound against the
- * validated workload. The member array is retained by the returned storage for
- * the program's execution lifetime. */
+/* Decode the ordinary-uniform member table. */
 static Eu4Status load_uniforms(NSDictionary *record, size_t uniform_bound,
                                Eu4MetalProgram *program, NSMutableData **storage,
                                char *reason, size_t reason_size) {
@@ -303,9 +283,7 @@ static Eu4Status load_program(NSString *artifact, size_t uniform_bound,
                                  reason, reason_size);
 }
 
-/* Parse the ordered program index. Entries identify canonical program-table
- * indices; a missing entry leaves that program to the reconstructed Sprite
- * selection, which the backend admits only when the identities match. */
+/* Parse the ordered program index. */
 static Eu4Status load_program_index(NSString *path, size_t program_count,
                                     size_t uniform_bound, Eu4MetalProgram *programs,
                                     NSMutableArray *retained, char *reason,
