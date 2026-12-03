@@ -127,6 +127,26 @@ class QualificationProblem(RuntimeError):
         self.status = status
 
 
+def admitted_observation(path: Path, directory: Path) -> Path:
+    """Admit one candidate-generated file before trusted consumption."""
+    try:
+        return admitted_output_file(Path(path), Path(directory))
+    except EvidenceError as refused:
+        raise QualificationProblem("execution_error", str(refused)) from refused
+
+
+def admit_qualification_output(path: Path | str) -> Path:
+    """Admit the fresh report root; a symlinked root is never followed."""
+    requested = Path(path)
+    if requested.is_symlink():
+        raise QualificationProblem(
+            "execution_error", f"qualification output is a symlink: {requested}")
+    try:
+        return admit_output(requested)
+    except EvidenceError as refused:
+        raise QualificationProblem("execution_error", str(refused)) from refused
+
+
 def git(candidate: Path, *arguments: str) -> str:
     completed = subprocess.run(["git", "-C", str(candidate), *arguments],
                                capture_output=True, text=True)
@@ -513,13 +533,24 @@ def gl_shader_identities(workload: dict) -> dict:
     return identities
 
 
+def _write_diagnostic(path: Path, text: str) -> None:
+    """Create one validator-owned diagnostic; never reuse a candidate path."""
+    try:
+        with path.open("x", encoding="utf-8") as handle:
+            handle.write(text)
+    except FileExistsError as preoccupied:
+        raise QualificationProblem(
+            "execution_error",
+            f"diagnostic destination pre-exists: {path}") from preoccupied
+
+
 def native_status(directory: Path, completed, label: str, *, jsonl: bool) -> dict:
     """Retain diagnostics, read the report and require a consistent status pair."""
     name = "observations.jsonl" if jsonl else "stdout.txt"
     if jsonl or completed.stdout:
-        (directory / name).write_text(completed.stdout)
+        _write_diagnostic(directory / name, completed.stdout)
     if completed.stderr:
-        (directory / "stderr.txt").write_text(completed.stderr)
+        _write_diagnostic(directory / "stderr.txt", completed.stderr)
     try:
         status = read_status(directory)
     except QualificationProblem as unreadable:
@@ -533,7 +564,7 @@ def native_status(directory: Path, completed, label: str, *, jsonl: bool) -> dic
 
 
 def read_status(directory: Path) -> dict:
-    path = directory / "execution.json"
+    path = admitted_observation(directory / "execution.json", directory)
     try:
         status = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError) as error:
@@ -612,19 +643,23 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             raise QualificationProblem(
                 "execution_error",
                 "the trusted observer did not report exactly one draw boundary")
+        context = admitted_observation(mode_dir / "observed-context.txt", mode_dir)
+        restore = admitted_observation(mode_dir / "observed-0-restore.bgra", mode_dir)
+        post = admitted_observation(mode_dir / "observed-0-post.bgra", mode_dir)
+        result = admitted_observation(mode_dir / "result.bgra", mode_dir)
         environment = dict(zip(
             ("vendor", "renderer", "version", "context_profile"),
-            (mode_dir / "observed-context.txt").read_text().splitlines(), strict=True))
-        observed_post = (mode_dir / "observed-0-post.bgra").read_bytes()
+            context.read_text().splitlines(), strict=True))
+        observed_post = post.read_bytes()
         # The candidate's own readback must agree with the trusted observation;
         # both use BGRA8 lower-left rows.
-        if (mode_dir / "result.bgra").read_bytes() != observed_post:
+        if result.read_bytes() != observed_post:
             raise QualificationProblem(
                 "execution_error",
                 f"GL {mode}: candidate readback differs from the trusted observation")
         observations[mode] = {
             "rows": rows, "environment": environment, "readback_matches": True,
-            "restore": (mode_dir / "observed-0-restore.bgra").read_bytes(),
+            "restore": restore.read_bytes(),
             "post": observed_post,
         }
 
@@ -719,6 +754,19 @@ def python_executables() -> tuple[Path, ...]:
     return tuple(paths)
 
 
+def checked_runtime_inputs(toolchain: dict) -> tuple[Path, ...]:
+    """Reject a runtime closure that admits a home, evidence or Homebrew root."""
+    inputs = translator_runtime_inputs(toolchain)
+    forbidden = (Path("/"), Path.home(), root(), Path("/opt/homebrew"))
+    for path in inputs:
+        for scope in forbidden:
+            if path == scope or path in scope.parents:
+                raise QualificationProblem(
+                    "execution_error",
+                    f"translator runtime input {path} is an over-broad scope")
+    return inputs
+
+
 def translator_toolchain() -> dict:
     """Resolve the narrowly required translator executables once per run."""
     toolchain = {"python": sys.executable}
@@ -796,10 +844,7 @@ def translate_case(workload_dir: Path, workdir: Path, translator: dict
             "execution_error",
             "candidate translation failed: "
             + (completed.stderr or completed.stdout).strip()[-3000:])
-    try:
-        program = admitted_output_file(artifact / "program.json", artifact)
-    except EvidenceError as refused:
-        raise QualificationProblem("execution_error", str(refused)) from refused
+    program = admitted_observation(artifact / "program.json", artifact)
     return program, json.loads(program.read_text())
 
 
@@ -830,7 +875,8 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
         if environment.get("completed") is not True:
             raise QualificationProblem("execution_error",
                                        "GPU completion was not observed")
-        results.append((run_dir / "result.bgra").read_bytes())
+        results.append(
+            admitted_observation(run_dir / "result.bgra", run_dir).read_bytes())
 
     problems = []
     if results[0] != results[1]:
@@ -953,10 +999,7 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
             self_test: bool = False) -> dict:
     candidate = candidate.resolve()
     validator_root = REPO_ROOT.resolve()
-    try:
-        output = admit_output(output)
-    except EvidenceError as refused:
-        raise QualificationProblem("execution_error", str(refused)) from refused
+    output = admit_qualification_output(output)
     report = {
         "candidate_commit": commit,
         "validator_commit": git(REPO_ROOT, "rev-parse", "HEAD").strip(),
@@ -1055,13 +1098,15 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                         package = prepare_translator_sources(sources)
                         translator = {"package": package,
                                       "toolchain": translator_toolchain()}
+                        runtime = checked_runtime_inputs(translator["toolchain"])
                         report["translator"] = {
                             "source_sha256": sha256_file(
                                 sources / "tools/shader_translate.py"),
                             "toolchain": {
                                 name: {"path": path,
                                        "sha256": sha256_file(Path(path))}
-                                for name, path in translator["toolchain"].items()}}
+                                for name, path in translator["toolchain"].items()},
+                            "runtime_inputs": [str(path) for path in runtime]}
                     outcome = RUNNERS[case["kind"]](
                         case, executable, workdir,
                         {"toolchain": tools, "sanitizer": tools["sanitizer"],

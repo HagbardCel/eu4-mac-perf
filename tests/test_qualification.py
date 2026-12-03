@@ -1,7 +1,7 @@
 """Independent qualification controls: verdict scope, admission, provenance,
 confinement, trusted interfaces and the shared output policy.
 
-The four-case qualification itself is the separate mandatory acceptance command;
+The five-case qualification itself is the separate mandatory acceptance command;
 this suite checks the machinery around it without running a second
 qualification.
 """
@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -203,14 +204,14 @@ class QualificationTests(unittest.TestCase):
             self.assertNotEqual(confined.returncode, 0)
             self.assertIn("not permitted", confined.stderr.lower())
         with self.subTest(case="interpreted"):
-            import shutil
-            import sys
             allowed_dir = support.scratch(self, prefix="interpreted-allowed-")
             (allowed_dir / "allowed.txt").write_text("allowed\n")
             outside = support.scratch(self, prefix="interpreted-outside-") / "denied.txt"
             outside.write_text("denied\n")
-            glslang = Path(shutil.which("glslangValidator"))
-            spirv = Path(shutil.which("spirv-cross"))
+            writable = support.scratch(self, prefix="interpreted-writable-")
+            toolchain = qualify.translator_toolchain()
+            glslang = Path(toolchain["glslangValidator"])
+            runtime = qualify.checked_runtime_inputs(toolchain)
             script = f"""
 import subprocess
 print('started')
@@ -222,9 +223,8 @@ try: subprocess.run(['/bin/cat', '--version'], capture_output=True); print('chil
 except PermissionError: print('child-denied')
 """
             completed = worker.run(
-                [sys.executable, "-c", script], writable=allowed_dir,
-                readable=(allowed_dir, *qualify.translator_runtime_inputs(
-                    {"glslangValidator": str(glslang), "spirv-cross": str(spirv)})),
+                [sys.executable, "-c", script], writable=writable,
+                readable=(allowed_dir, *runtime),
                 executables=(*qualify.python_executables(), glslang),
                 tools=True, interpreted=True, timeout=60)
             self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -297,3 +297,41 @@ except PermissionError: print('child-denied')
         with self.assertRaises(EvidenceError) as refused:
             admitted_output_file(link, directory)
         self.assertIn("regular output file", str(refused.exception))
+
+        # The actual status reader admits the report before reading it.
+        run = workspace / "run"
+        run.mkdir()
+        external_status = workspace / "external.json"
+        external_status.write_text('{"execution": "completed"}')
+        (run / "execution.json").symlink_to(external_status)
+        with self.assertRaises(qualify.QualificationProblem) as refused:
+            qualify.read_status(run)
+        self.assertIn("regular output file", str(refused.exception))
+        (run / "execution.json").unlink()
+        (run / "execution.json").write_text('{"execution": "completed"}')
+        self.assertEqual(qualify.read_status(run)["execution"], "completed")
+
+        # Validator-owned diagnostics use exclusive creation.
+        (run / "stdout.txt").write_text("candidate")
+        completed = subprocess.CompletedProcess(["host"], 0, "trusted", "")
+        with self.assertRaises(qualify.QualificationProblem) as refused:
+            qualify.native_status(run, completed, "control", jsonl=False)
+        self.assertIn("pre-exists", str(refused.exception))
+
+        # A symlinked observation directory refuses the case.
+        observations = workspace / "observations"
+        observations.mkdir()
+        real = workspace / "real"
+        real.mkdir()
+        (real / "log.txt").write_text("outside\n")
+        (observations / "linkdir").symlink_to(real, target_is_directory=True)
+        with self.assertRaises(qualify.QualificationProblem) as refused:
+            qualify.collect_observations(observations, workspace)
+        self.assertIn("symlink", str(refused.exception))
+
+        # A symlinked report root is never followed.
+        root_link = workspace / "root-link"
+        root_link.symlink_to(directory, target_is_directory=True)
+        with self.assertRaises(qualify.QualificationProblem) as refused:
+            qualify.admit_qualification_output(root_link)
+        self.assertIn("symlink", str(refused.exception))
