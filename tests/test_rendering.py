@@ -650,6 +650,13 @@ vertex vout vertex_main(vin in [[stage_in]],
                          [0, 1, 2, 3, 4, 5])
         self.assertEqual((out / "observed-3-post.bgra").read_bytes(), intermediate)
         self.assertEqual((out / "observed-5-post.bgra").read_bytes(), final)
+        # Process-local resource identity is continuous across the same target's
+        # draw boundaries and distinct from the other target's.
+        names = {row["transition"]: row["continuity"]["attachment_name"]
+                 for row in rows if row["phase"] == "post"}
+        self.assertEqual(len({names[t] for t in (0, 1, 2, 4)}), 1)
+        self.assertEqual(len({names[t] for t in (3, 5)}), 1)
+        self.assertNotEqual(names[0], names[3])
         # Repeated execution of the same admitted input is identical.
         repeated = support.scratch(self)
         self.assertTrue(replay("gl", directory, repeated)["ok"])
