@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 import sys
 
-from tools.evidence import (EvidenceError, admit_output,
+from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
                             sha256_file, verified_file)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -137,8 +137,9 @@ def verify(directory: Path | str, *, current: bool = False) -> dict:
     directory = Path(directory).resolve()
     problems: list[str] = []
     try:
-        request = load_request(directory)
-        retained = request_sha256(directory)
+        request_bytes = (directory / "request.json").read_bytes()
+        retained = sha256_bytes(request_bytes)
+        request = json.loads(request_bytes)
         observation = json.loads((directory / "observation.json").read_text())
     except (OSError, json.JSONDecodeError) as error:
         raise CaptureError(f"capture evidence is unreadable: {error}") from error
@@ -276,6 +277,29 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             not all(_integer(item) and 0 <= item <= 32 for item in color_bits):
         problems.append("the attachment colour precision is malformed")
 
+    context = _mapping(observation.get("context"), "context", problems)
+    for field in ("vendor", "renderer", "version"):
+        if not isinstance(context.get(field), str) or not context[field]:
+            problems.append(f"the context has no {field}")
+    if not _integer(context.get("profile")):
+        problems.append("the context has no valid profile")
+    target_record = _mapping(before.get("target"), "target", problems)
+    for field in ("width", "height", "internal_format", "samples", "srgb",
+                  "color_bits"):
+        if field not in target_record:
+            problems.append(f"the target has no {field}")
+    if target_record.get("internal_format") != before_continuity.get("format"):
+        problems.append("the target format disagrees with the attachment")
+    normalized = 1 if target_record.get("samples") == 1 else target_record.get("samples")
+    observed_samples = 1 if before_continuity.get("samples") in (0, 1) else \
+        before_continuity.get("samples")
+    if normalized != observed_samples:
+        problems.append("the target sample count disagrees with the attachment")
+    draw_record = _mapping(before.get("draw"), "draw", problems)
+    for field in ("mode", "first", "count"):
+        if not _integer(draw_record.get(field)):
+            problems.append(f"the observed draw has no valid {field}")
+
     resources = _mapping(before.get("resources"), "resources", problems)
     for identity, record in resources.items():
         record = _mapping(record, f"resource {identity}", problems)
@@ -307,6 +331,10 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append(f"attribute {name} has no retained buffer")
         else:
             referenced.add(identity)
+        for field in ("location", "components", "gl_type", "stride", "offset",
+                      "normalized", "integer", "divisor"):
+            if not _integer(attribute.get(field)):
+                problems.append(f"attribute {name} has no valid {field}")
         if not _integer(attribute.get("components")) or \
                 not 1 <= attribute["components"] <= 4:
             problems.append(f"attribute {name} has malformed components")
@@ -343,6 +371,10 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             continue
         referenced.add(identity)
         texture = _mapping(textures[identity], f"texture {identity}", problems)
+        for field in ("target", "base_level", "max_level", "level", "width",
+                      "height", "internal_format", "row_stride"):
+            if not _integer(texture.get(field)):
+                problems.append(f"texture {identity} has no valid {field}")
         if not _integer(texture.get("width")) or texture["width"] < 1 or \
                 not _integer(texture.get("height")) or texture["height"] < 1:
             problems.append(f"texture {identity} has a malformed extent")
@@ -362,11 +394,14 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
     for name, unit in samplers.items():
         if not _integer(unit) or str(unit) not in bindings:
             problems.append(f"sampler {name} has no texture binding")
-    if referenced != set(resources):
-        missing = sorted(set(resources) - referenced)
-        if missing:
-            problems.append("retained resources have no descriptor reference: " +
-                            ", ".join(missing))
+    missing = sorted(referenced - set(resources))
+    extra = sorted(set(resources) - referenced)
+    if missing:
+        problems.append("descriptor references have no retained resource: " +
+                        ", ".join(missing))
+    if extra:
+        problems.append("retained resources have no descriptor reference: " +
+                        ", ".join(extra))
 
     artifacts = observation.get("artifacts")
     if not isinstance(artifacts, list):

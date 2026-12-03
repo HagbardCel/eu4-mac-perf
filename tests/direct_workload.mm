@@ -178,11 +178,16 @@ static int read_target(Eu4GlResources *resources, const char *path) {
 
 static int run_capture_control(NSString *input, NSString *output, int depth,
                                int rgb_texture) {
-    NSData *seed = read_blob(input, "blobs/seed.bgra");
-    NSData *vertices = read_blob(input, "blobs/vertex.bin");
-    NSData *texture = read_blob(input, "blobs/capture-texture.rgba");
-    NSData *vertex_source = read_blob(input, "blobs/capture.vert");
-    NSData *fragment_source = read_blob(input, "blobs/capture.frag");
+    NSData *seed __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/seed.bgra");
+    NSData *vertices __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/vertex.bin");
+    NSData *texture __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/capture-texture.rgba");
+    NSData *vertex_source __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/capture.vert");
+    NSData *fragment_source __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/capture.frag");
     if (seed.length != 64 || vertices.length != 120 || texture.length != 16 ||
         vertex_source.length == 0 || fragment_source.length == 0) {
         fprintf(stderr, "capture control fixture inputs are incomplete\n");

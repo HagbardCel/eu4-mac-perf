@@ -748,10 +748,18 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                                        (size_t)count * sizeof(Eu4TextureBinding));
     Eu4Texture *textures = take(observation, (size_t)count * sizeof(Eu4Texture));
     GLuint *texture_names = take(observation, (size_t)count * sizeof(GLuint));
+    GLint max_units = query_int(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS);
+    if (max_units < 1) max_units = 1;
+    int32_t *binding_for_unit =
+        take(observation, (size_t)max_units * sizeof(int32_t));
+    uint32_t *texture_owner = take(observation, (size_t)count * sizeof(uint32_t));
     if (uniforms == NULL || samplers == NULL || bindings == NULL ||
-        textures == NULL || texture_names == NULL) {
+        textures == NULL || texture_names == NULL || binding_for_unit == NULL ||
+        texture_owner == NULL) {
         return execution(reason, reason_size, "out_of_memory");
     }
+    for (GLint unit = 0; unit < max_units; unit++) binding_for_unit[unit] = -1;
+    for (GLint i = 0; i < count; i++) texture_owner[i] = EU4_NO_BUFFER;
     workload->uniforms = uniforms;
     workload->samplers = samplers;
     workload->texture_bindings = bindings;
@@ -789,7 +797,6 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                                    "uniform_location_missing %s", name);
             }
             glGetUniformiv(program, location, &unit);
-            GLint max_units = query_int(GL_MAX_TEXTURE_IMAGE_UNITS);
             if (unit < 0 || unit >= max_units) {
                 return unsupported(reason, reason_size,
                                    "sampler_unit_unsupported %d", (int)unit);
@@ -799,89 +806,79 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                 return unsupported(reason, reason_size,
                                    "sampler_object_state_unobserved %s", name);
             }
-            GLint previous_active = query_int(GL_ACTIVE_TEXTURE);
-            glActiveTexture(GL_TEXTURE0 + (GLenum)unit);
             Eu4Status status = EU4_OK;
-            GLint native = query_int(GL_TEXTURE_BINDING_2D);
-            if (native == 0) {
-                status = unsupported(reason, reason_size, "unbound_sampler %u",
-                                     (unsigned)unit);
-            } else if ((uint32_t)native == attachment) {
-                status = unsupported(reason, reason_size,
-                                     "sampler_binds_attachment %u", (unsigned)unit);
-            }
-            uint32_t texture_index = EU4_NO_BUFFER;
-            Eu4SamplerState sampler = {0};
-            bool sampler_known = false;
-            if (status == EU4_OK) {
-                for (size_t j = 0; j < workload->texture_count; j++) {
-                    if (texture_names[j] == (GLuint)native) {
-                        texture_index = (uint32_t)j;
-                        break;
-                    }
+            if (binding_for_unit[unit] < 0) {
+                GLint previous_active = query_int(GL_ACTIVE_TEXTURE);
+                glActiveTexture(GL_TEXTURE0 + (GLenum)unit);
+                GLint native = query_int(GL_TEXTURE_BINDING_2D);
+                if (native == 0) {
+                    status = unsupported(reason, reason_size, "unbound_sampler %u",
+                                         (unsigned)unit);
+                } else if ((uint32_t)native == attachment) {
+                    status = unsupported(reason, reason_size,
+                                         "sampler_binds_attachment %u",
+                                         (unsigned)unit);
                 }
-                for (size_t j = 0; j < workload->texture_binding_count; j++) {
-                    if (workload->texture_bindings[j].texture_index ==
-                        texture_index) {
-                        sampler = workload->texture_bindings[j].sampler;
-                        sampler_known = true;
-                        break;
-                    }
-                }
-            }
-            if (status == EU4_OK && texture_index == EU4_NO_BUFFER) {
-                status = sampler_params(observation, (uint32_t)unit, &sampler,
-                                        reason, reason_size);
-                sampler_known = true;
+                uint32_t texture_index = EU4_NO_BUFFER;
                 if (status == EU4_OK) {
-                    texture_index = (uint32_t)workload->texture_count;
-                    Eu4TextureLevel *level =
-                        take(observation, sizeof(Eu4TextureLevel));
-                    if (level == NULL) {
-                        status = execution(reason, reason_size, "out_of_memory");
-                    } else {
-                        status = texture_content(
-                            observation, (uint32_t)unit,
-                            (GLfloat)sampler.min_filter,
-                            &workload->textures[texture_index], level, reason,
-                            reason_size);
-                        if (status == EU4_OK) {
-                            workload->textures[texture_index].levels = level;
-                            workload->textures[texture_index].level_count = 1;
-                            texture_names[texture_index] = (GLuint)native;
-                            workload->texture_count++;
+                    for (size_t j = 0; j < workload->texture_count; j++) {
+                        if (texture_names[j] == (GLuint)native) {
+                            texture_index = (uint32_t)j;
+                            break;
                         }
                     }
                 }
-            }
-            if (status == EU4_OK && !sampler_known) {
-                status = sampler_params(observation, (uint32_t)unit, &sampler,
-                                        reason, reason_size);
-            }
-            if (status == EU4_OK) {
-                bool bound = false;
-                for (size_t j = 0; j < workload->texture_binding_count; j++) {
-                    if (workload->texture_bindings[j].unit == (uint32_t)unit) {
-                        bound = true;
-                        break;
+                Eu4SamplerState sampler = {0};
+                if (status == EU4_OK && texture_index != EU4_NO_BUFFER &&
+                    texture_owner[texture_index] != EU4_NO_BUFFER) {
+                    sampler = workload->texture_bindings[
+                        texture_owner[texture_index]].sampler;
+                } else if (status == EU4_OK) {
+                    status = sampler_params(observation, (uint32_t)unit, &sampler,
+                                            reason, reason_size);
+                    if (status == EU4_OK && texture_index == EU4_NO_BUFFER) {
+                        texture_index = (uint32_t)workload->texture_count;
+                        Eu4TextureLevel *level =
+                            take(observation, sizeof(Eu4TextureLevel));
+                        if (level == NULL) {
+                            status = execution(reason, reason_size,
+                                               "out_of_memory");
+                        } else {
+                            status = texture_content(
+                                observation, (uint32_t)unit,
+                                (GLfloat)sampler.min_filter,
+                                &workload->textures[texture_index], level, reason,
+                                reason_size);
+                            if (status == EU4_OK) {
+                                workload->textures[texture_index].levels = level;
+                                workload->textures[texture_index].level_count = 1;
+                                texture_names[texture_index] = (GLuint)native;
+                                workload->texture_count++;
+                            }
+                        }
                     }
                 }
-                if (!bound) {
-                    uint32_t binding_index = (uint32_t)workload->texture_binding_count;
+                if (status == EU4_OK) {
+                    uint32_t binding_index =
+                        (uint32_t)workload->texture_binding_count;
                     workload->texture_bindings[binding_index] = (Eu4TextureBinding){
                         .unit = (uint32_t)unit,
                         .texture_index = texture_index,
                         .sampler = sampler,
                     };
                     workload->texture_binding_count++;
+                    binding_for_unit[unit] = (int32_t)binding_index;
+                    texture_owner[texture_index] = binding_index;
                 }
+                glActiveTexture((GLenum)previous_active);
+            }
+            if (status == EU4_OK) {
                 Eu4SamplerBinding *binding =
                     &workload->samplers[workload->sampler_count];
                 snprintf(binding->name, sizeof(binding->name), "%s", name);
                 binding->unit = (uint32_t)unit;
                 workload->sampler_count++;
             }
-            glActiveTexture((GLenum)previous_active);
             if (status != EU4_OK) return status;
             continue;
         }

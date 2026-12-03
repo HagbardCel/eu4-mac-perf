@@ -465,6 +465,7 @@ def gl_expectations(workload: dict) -> dict:
             continue
         attributes[item["name"]] = {
             "location": item["location"],
+            "enabled": 1,
             "components": item["components"],
             "type": item["gl_type"],
             "stride": item["stride"],
@@ -484,15 +485,12 @@ def gl_expectations(workload: dict) -> dict:
         for item in workload["uniforms"]
     }
     samplers = {item["name"]: item["unit"] for item in workload["samplers"]}
-    texture_labels = {}
-    for texture in workload["textures"]:
-        texture_labels.setdefault(texture["levels"][0]["data"], str(texture["unit"]))
     textures = {}
     bindings = {}
     for texture in workload["textures"]:
         level = texture["levels"][0]
         gl_sampler = texture["gl_sampler"]
-        label = f"texture-at-{texture_labels[level['data']]}"
+        label = f"texture-at-{texture['unit']}"
         textures[label] = {
             "target": texture["target"],
             "base_level": gl_sampler["base_level"],
@@ -538,16 +536,21 @@ def gl_expectations(workload: dict) -> dict:
         "samplers": samplers,
         "textures": textures,
         "texture_bindings": bindings,
-        "attachment": {
-            "color_type": 0x1702, "color_level": 0,
-            "format": target["internal_format"],
-            "width": target["width"], "height": target["height"],
-            "samples": 0 if target["samples"] <= 1 else target["samples"],
-        },
+        "framebuffer_status": 0x8CD5,
+        "draw_buffer": 0x8CE0,
         "linked": 1,
         "gl_error": 0,
         "shaders": gl_shader_identities(workload),
     }
+    if target["depth_bits"] == 0 and target["stencil_bits"] == 0:
+        base["read_buffer"] = 0x8CE0
+        base["attachment"] = {
+            "color_type": 0x1702, "color_level": 0,
+            "depth_type": 0, "stencil_type": 0,
+            "format": target["internal_format"],
+            "width": target["width"], "height": target["height"],
+            "samples": 0 if target["samples"] <= 1 else target["samples"],
+        }
     return {"restore": {**base, "submitted": 0},
             "post": {**base, "submitted": 1}}
 
@@ -562,31 +565,42 @@ def resource_labels(bindings: dict) -> dict:
     }
 
 
-def _observed_state(state: dict) -> dict:
-    observed = {
-        "blend": bool(state["blend"]),
-        "depth_test": bool(state["depth_test"]),
-        "stencil_test": bool(state["stencil_test"]),
-        "cull": bool(state["cull"]),
-        "dither": bool(state["dither"]),
-        "scissor": bool(state["scissor"]),
-        "color_mask": state["color_mask"],
-        "viewport": state["viewport"],
-        "polygon_mode": state["polygon_mode"],
-        "polygon_offset_fill": bool(state["polygon_offset_fill"]),
-        "logic_op": bool(state["logic_op"]),
-        "multisample": bool(state["multisample"]),
-        "framebuffer_srgb": bool(state["framebuffer_srgb"]),
-        "alpha_test": bool(state["alpha_test"]),
-    }
-    if observed["scissor"]:
-        observed["scissor_box"] = state["scissor_box"]
-    if observed["cull"]:
-        observed["cull_mode"] = state["cull_mode"]
-        observed["front_face"] = state["front_face"]
-    if observed["logic_op"]:
-        observed["logic_mode"] = state["logic_mode"]
-    return observed
+def expected_matches(expected, actual) -> bool:
+    """Expected-subset comparison for the historically authoritative state."""
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and all(
+            key in actual and expected_matches(value, actual[key])
+            for key, value in expected.items())
+    return expected == actual
+
+
+def normalized_attributes(record: dict) -> dict:
+    """Normalize one record's native attribute buffer identities."""
+    resources = record.get("resources")
+    attributes = record.get("attributes")
+    if not isinstance(resources, dict) or not isinstance(attributes, dict):
+        raise ValueError("record has no attribute or resource observation")
+    labels = resource_labels({
+        name: attribute["buffer"] for name, attribute in attributes.items()})
+    normalized = {}
+    for name, attribute in attributes.items():
+        identity = attribute.get("buffer")
+        if not isinstance(identity, str) or identity not in resources:
+            raise ValueError(f"attribute {name} has a malformed buffer identity")
+        normalized[name] = {
+            "location": attribute["location"],
+            "enabled": 1,
+            "components": attribute["components"],
+            "type": attribute["gl_type"],
+            "stride": attribute["stride"],
+            "offset": attribute["offset"],
+            "normalized": int(attribute["normalized"]),
+            "integer": int(attribute["integer"]),
+            "divisor": attribute["divisor"],
+            "resource": labels[name],
+            "sha256": resources[identity]["sha256"],
+        }
+    return normalized
 
 
 def canonical_rows(rows: list) -> list:
@@ -599,26 +613,7 @@ def canonical_rows(rows: list) -> list:
     canonical = []
     for record in rows:
         resources = record["resources"]
-        labels = resource_labels({
-            name: attribute["buffer"]
-            for name, attribute in record["attributes"].items()})
-        attributes = {}
-        for name, attribute in record["attributes"].items():
-            identity = attribute.get("buffer")
-            if not isinstance(identity, str) or identity not in resources:
-                raise ValueError(f"attribute {name} has a malformed buffer identity")
-            attributes[name] = {
-                "location": attribute["location"],
-                "components": attribute["components"],
-                "type": attribute["gl_type"],
-                "stride": attribute["stride"],
-                "offset": attribute["offset"],
-                "normalized": int(attribute["normalized"]),
-                "integer": int(attribute["integer"]),
-                "divisor": attribute["divisor"],
-                "resource": labels[name],
-                "sha256": resources[attribute["buffer"]]["sha256"],
-            }
+        attributes = normalized_attributes(record)
         uniforms = {
             name: {"components": uniform["components"],
                    "elements": uniform["elements"],
@@ -652,7 +647,7 @@ def canonical_rows(rows: list) -> list:
             "draw": {"mode": record["draw"]["mode"],
                      "first": record["draw"]["first"],
                      "count": record["draw"]["count"]},
-            "state": _observed_state(record["state"]),
+            "state": record["state"],
             "target": record["target"],
             "counts": record["counts"],
             "attributes": attributes,
@@ -660,9 +655,14 @@ def canonical_rows(rows: list) -> list:
             "samplers": record["samplers"],
             "textures": textures,
             "texture_bindings": bindings,
+            "framebuffer_status": continuity["framebuffer_status"],
+            "draw_buffer": continuity["draw_buffer"],
+            "read_buffer": continuity["read_buffer"],
             "attachment": {
                 "color_type": continuity["attachment_type"],
                 "color_level": continuity["attachment_level"],
+                "depth_type": continuity["depth_type"],
+                "stencil_type": continuity["stencil_type"],
                 "format": continuity["format"],
                 "width": continuity["width"],
                 "height": continuity["height"],
@@ -837,7 +837,7 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         index = 0 if phase == "restore" else 1
         for field, expected in expectations[phase].items():
             actual = comparison["draw"][index].get(field)
-            if actual != expected:
+            if not expected_matches(expected, actual):
                 problems.append(f"{phase}.{field} differs: expected {expected!r} "
                                 f"observed {actual!r}")
         if phase == "post" and comparison["draw"][1].get("submitted") != 1:

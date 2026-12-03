@@ -153,8 +153,14 @@ static int main_image_base(const char *executable, uint64_t *base) {
 static int read_integer(id item, long long low, long long high,
                         long long *value) {
     if (![item isKindOfClass:NSNumber.class]) return 0;
-    if (CFNumberIsFloatType((__bridge CFNumberRef)item)) return 0;
-    long long number = [item longLongValue];
+    CFTypeRef object = (__bridge CFTypeRef)item;
+    if (CFGetTypeID(object) != CFNumberGetTypeID()) return 0;
+    if (CFNumberIsFloatType((CFNumberRef)object)) return 0;
+    long long number = 0;
+    if (!CFNumberGetValue((CFNumberRef)object, kCFNumberSInt64Type, &number)) {
+        return 0;
+    }
+    if ([item compare:@(number)] != NSOrderedSame) return 0;
     if (number < low || number > high) return 0;
     *value = number;
     return 1;
@@ -178,6 +184,10 @@ static int caller_identity(void *caller, const char *executable, uint64_t base,
     char resolved[EU4_PATH_CAP];
     if (realpath(info.dli_fname, resolved) == NULL ||
         strcmp(resolved, executable) != 0) {
+        return 0;
+    }
+    uint64_t caller_base = 0;
+    if (!main_image_base(resolved, &caller_base) || caller_base != base) {
         return 0;
     }
     uint64_t address = (uint64_t)(uintptr_t)caller;
@@ -403,8 +413,7 @@ static NSData *read_relative(int directory, NSString *name) {
 }
 
 static BOOL write_exclusive(int directory, int blobs, NSString *relative,
-                            NSData *data, NSString *known_digest,
-                            NSMutableArray *artifacts) {
+                            NSData *data, NSMutableArray *artifacts) {
     BOOL nested = [relative hasPrefix:@"blobs/"];
     NSString *name = nested ? [relative substringFromIndex:6] : relative;
     int parent = nested ? blobs : directory;
@@ -427,14 +436,10 @@ static BOOL write_exclusive(int directory, int blobs, NSString *relative,
         return NO;
     }
     if (artifacts != nil) {
-        NSString *digest = known_digest;
-        if (digest == nil) {
-            char computed[65];
-            eu4_capture_hash(data.bytes, data.length, computed);
-            digest = text(computed);
-        }
+        char computed[65];
+        eu4_capture_hash(data.bytes, data.length, computed);
         [artifacts addObject:@{@"path": relative, @"bytes": @(data.length),
-                               @"sha256": digest}];
+                               @"sha256": text(computed)}];
     }
     return YES;
 }
@@ -447,23 +452,22 @@ static BOOL write_payloads(int directory, const Eu4GlObservation *observation,
     ok = ok && write_exclusive(directory, blobs, @"observed-0-restore.bgra",
                                [NSData dataWithBytesNoCopy:(void *)observation->image[0]
                                                     length:observation->image_bytes[0]
-                                              freeWhenDone:NO], nil, artifacts);
+                                              freeWhenDone:NO], artifacts);
     ok = ok && write_exclusive(directory, blobs, @"observed-0-post.bgra",
                                [NSData dataWithBytesNoCopy:(void *)observation->image[1]
                                                     length:observation->image_bytes[1]
-                                              freeWhenDone:NO], nil, artifacts);
+                                              freeWhenDone:NO], artifacts);
     NSString *context = [NSString stringWithFormat:@"%s\n%s\n%s\n%d\n",
                          observation->vendor, observation->renderer,
                          observation->version, (int)observation->context_profile];
     ok = ok && write_exclusive(directory, blobs, @"observed-context.txt",
                                [context dataUsingEncoding:NSUTF8StringEncoding],
-                               nil, artifacts);
+                               artifacts);
     for (NSDictionary *resource in resources) {
         if (!ok) break;
         NSString *relative = [NSString stringWithFormat:@"blobs/%@.bin",
                               resource[@"id"]];
-        ok = write_exclusive(directory, blobs, relative, resource[@"data"],
-                             resource[@"sha256"], nil);
+        ok = write_exclusive(directory, blobs, relative, resource[@"data"], nil);
     }
     close(blobs);
     return ok;
@@ -596,7 +600,7 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
                                                                NSJSONWritingSortedKeys
                                                          error:NULL];
         if (directory >= 0 && data != nil) {
-            write_exclusive(directory, -1, @"observation.json", data, nil, nil);
+            write_exclusive(directory, -1, @"observation.json", data, nil);
         } else {
             fprintf(stderr, "eu4 gl capture: cannot write the report\n");
         }

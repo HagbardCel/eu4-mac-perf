@@ -84,24 +84,7 @@ static void write_phase(const Eu4GlObservation *observation, int phase,
     }
 }
 
-typedef struct {
-    GLenum mode;
-    GLint first;
-    GLsizei count;
-    GLenum type;            /* 0 for glDrawArrays */
-    const void *indices;
-} Submit;
-
-static void submit(void *argument) {
-    Submit *call = (Submit *)argument;
-    if (call->type != 0) {
-        glDrawElements(call->mode, call->count, call->type, call->indices);
-    } else {
-        glDrawArrays(call->mode, call->first, call->count);
-    }
-}
-
-static void boundary(Eu4Draw draw, uint32_t index_type, Submit *call) {
+static void boundary(Eu4Draw draw) {
     Eu4GlObservation observation = {0};
     char reason[512] = {0};
     Eu4Status status = eu4_gl_observe_before(&observation, &draw, reason,
@@ -111,15 +94,16 @@ static void boundary(Eu4Draw draw, uint32_t index_type, Submit *call) {
         die_observation(reason);
     }
     if (transition == 0) write_context(&observation);
-    write_phase(&observation, 0, @"restore", index_type, 0);
-    if (!omit_draw) submit(call);
+    write_phase(&observation, 0, @"restore", 0, 0);
+    if (!omit_draw) glDrawArrays((GLenum)draw.mode, draw.first,
+                                 (GLsizei)draw.count);
     glFinish();
     status = eu4_gl_observe_after(&observation, reason, sizeof(reason));
     if (status != EU4_OK) {
         eu4_gl_observation_release(&observation);
         die_observation(reason);
     }
-    write_phase(&observation, 1, @"post", index_type, omit_draw ? 0 : 1);
+    write_phase(&observation, 1, @"post", 0, omit_draw ? 0 : 1);
     eu4_gl_observation_release(&observation);
     transition++;
 }
@@ -131,8 +115,7 @@ extern "C" void eu4_observed_draw_arrays(GLenum mode, GLint first, GLsizei count
                     .indexed = false,
                     .index_buffer = EU4_NO_BUFFER,
                     .instance_count = 1};
-    Submit call = {.mode = mode, .first = first, .count = count};
-    boundary(draw, 0, &call);
+    boundary(draw);
 }
 
 extern "C" void eu4_observed_draw_elements(GLenum mode, GLsizei count, GLenum type,

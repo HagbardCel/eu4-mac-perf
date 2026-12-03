@@ -59,8 +59,6 @@ static void add_resource(NSMutableDictionary *table, NSMutableArray *list,
     if (list != nil) {
         [list addObject:@{
             @"id": identity,
-            @"bytes": @(bytes.size),
-            @"sha256": sha,
             @"data": [NSData dataWithBytesNoCopy:(void *)bytes.data
                                           length:bytes.size
                                     freeWhenDone:NO],

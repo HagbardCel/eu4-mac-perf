@@ -9,7 +9,6 @@ execution path; no second rendering host exists.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,7 +19,7 @@ import unittest
 
 from tests import support
 from tools import capture
-from tools.evidence import sha256_file
+from tools.evidence import sha256_bytes, sha256_file
 
 FIXTURE = support.FIXTURES / "tiny-gl"
 GL_ONE = 1
@@ -200,115 +199,116 @@ class CaptureTests(unittest.TestCase):
             self.assertTrue(capture.verify(target)["ok"])
             return target
 
-        def load(root: Path) -> dict:
-            return json.loads((root / "observation.json").read_text())
-
-        def save(root: Path, report: dict) -> None:
-            (root / "observation.json").write_text(json.dumps(report))
-
-        def rehash_image(root: Path, report: dict, relative: str,
-                         data: bytes) -> None:
+        def replace(root: Path, report: dict, relative: str, data: bytes,
+                    resource: str | None = None) -> None:
             (root / relative).write_bytes(data)
-            for artifact in report["artifacts"]:
-                if artifact["path"] == relative:
-                    artifact["bytes"] = len(data)
-                    artifact["sha256"] = hashlib.sha256(data).hexdigest()
+            record = report["before"]["resources"][resource] if resource else \
+                next(item for item in report["artifacts"]
+                     if item["path"] == relative)
+            record["bytes"] = len(data)
+            record["sha256"] = sha256_bytes(data)
 
-        def rehash_resource(root: Path, report: dict, identity: str,
-                            data: bytes) -> None:
-            (root / f"blobs/{identity}.bin").write_bytes(data)
-            report["before"]["resources"][identity] = {
-                "bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-            }
-
-        def drop_resource(root: Path) -> None:
-            report = load(root)
+        def drop_resource(report: dict, root: Path) -> None:
             report["before"]["uniforms"].pop("u_Scale")
             report["before"]["resources"].pop("uniform-0")
             (root / "blobs/uniform-0.bin").unlink()
-            save(root, report)
 
-        def alter_digest(root: Path) -> None:
+        def alter_digest(report: dict, root: Path) -> None:
             body = bytearray((root / "blobs/buffer-0.bin").read_bytes())
             body[0] ^= 0xFF
             (root / "blobs/buffer-0.bin").write_bytes(bytes(body))
 
-        def truncate_image(root: Path) -> None:
-            report = load(root)
-            rehash_image(root, report, "observed-0-restore.bgra", b"x" * 8)
-            save(root, report)
+        def truncate_image(report: dict, root: Path) -> None:
+            replace(root, report, "observed-0-restore.bgra", b"x" * 8)
 
-        def truncate_uniform(root: Path) -> None:
-            report = load(root)
-            rehash_resource(root, report, "uniform-0", b"\x00\x01")
-            save(root, report)
+        def truncate_uniform(report: dict, root: Path) -> None:
+            replace(root, report, "blobs/uniform-0.bin", b"\x00\x01",
+                    "uniform-0")
 
-        def rebind_request(root: Path) -> None:
+        def rebind_request(report: dict, root: Path) -> None:
             path = root / "request.json"
             request = json.loads(path.read_text())
             request["selection"]["count"] = 4
             path.write_text(json.dumps(request))
 
-        def relabel(root: Path) -> None:
-            report = load(root)
+        def relabel(report: dict, root: Path) -> None:
             report["process"]["sha256"] = capture.target()["sha256"]
-            save(root, report)
 
-        def break_attachment(root: Path) -> None:
-            report = load(root)
+        def break_attachment(report: dict, root: Path) -> None:
             report["after"]["attachment_name"] = 0
-            save(root, report)
 
-        def remove_digest(root: Path) -> None:
-            report = load(root)
-            report["before"]["resources"]["shader-vertex"].pop("sha256")
-            save(root, report)
+        def missing_shader(report: dict, root: Path) -> None:
+            report["before"]["resources"].pop("shader-vertex")
+            (root / "blobs/shader-vertex.bin").unlink()
 
-        def missing_sampler_field(root: Path) -> None:
-            report = load(root)
+        def missing_attribute_field(report: dict, root: Path) -> None:
+            report["before"]["attributes"]["in_POSITION"].pop("location")
+
+        def missing_sampler_field(report: dict, root: Path) -> None:
             report["before"]["texture_bindings"]["0"]["sampler"].pop("wrap_r")
-            save(root, report)
 
-        def malformed(root: Path) -> None:
-            report = load(root)
+        def malformed(report: dict, root: Path) -> None:
             report["before"]["resources"] = []
-            save(root, report)
 
         mutations = {
-            "resource omitted with counts unchanged": (drop_resource,
-                                                       "active count" if False else "uniform observation count"),
-            "digest changed without size change": (alter_digest,
-                                                   "does not match its declared identity"),
+            "resource omitted with counts unchanged": (
+                drop_resource, "uniform observation count"),
+            "missing shader resource": (
+                missing_shader, "no retained resource"),
+            "missing attribute field": (
+                missing_attribute_field, "no valid location"),
+            "digest changed without size change": (
+                alter_digest, "does not match its declared identity"),
             "image truncated consistently": (truncate_image, "semantic extent"),
-            "uniform truncated consistently": (truncate_uniform,
-                                               "wrong payload extent"),
-            "request rebound": (rebind_request,
-                                "not bound to the retained request"),
-            "synthetic relabelled original": (relabel,
-                                              "not the requested executable"),
-            "attachment identity changed": (break_attachment,
-                                            "continuity failed on attachment_name"),
-            "required digest removed": (remove_digest, "valid identity"),
-            "missing sampler field": (missing_sampler_field,
-                                      "no effective wrap_r"),
-            "malformed typed field": (malformed, "resources is missing or malformed"),
+            "uniform truncated consistently": (
+                truncate_uniform, "wrong payload extent"),
+            "request rebound": (
+                rebind_request, "not bound to the retained request"),
+            "synthetic relabelled original": (
+                relabel, "not the requested executable"),
+            "attachment identity changed": (
+                break_attachment, "continuity failed on attachment_name"),
+            "missing sampler field": (missing_sampler_field, "no effective wrap_r"),
+            "malformed typed field": (
+                malformed, "resources is missing or malformed"),
         }
         for name, (mutate, fragment) in mutations.items():
             with self.subTest(case=name):
                 root = copied()
-                mutate(root)
+                report = json.loads((root / "observation.json").read_text())
+                mutate(report, root)
+                (root / "observation.json").write_text(json.dumps(report))
                 summary = capture.verify(root)
                 self.assertFalse(summary["ok"], summary)
                 self.assertIn(fragment, " ".join(summary["problems"]))
         self.assertTrue(capture.verify(directory)["ok"])
 
+    def test_current_file_verification_is_optional(self):
+        scratch = support.scratch(self, prefix="capture-current-")
+        executable = scratch / "executable"
+        executable.write_bytes(b"executable")
+        library = scratch / "library"
+        library.write_bytes(b"library")
+        request = capture.prepare(scratch / "capture", executable=executable,
+                                  library=library, mode=4)
+        problems: list[str] = []
+        capture._verify_request(request, problems, False)
+        self.assertEqual(problems, [])
+        capture._verify_request(request, problems, True)
+        self.assertEqual(problems, [])
+        executable.write_bytes(b"changed")
+        problems = []
+        capture._verify_request(request, problems, False)
+        self.assertEqual(problems, [])
+        capture._verify_request(request, problems, True)
+        self.assertTrue(any("installed executable" in item for item in problems))
+
     def test_malformed_native_request_disables_capture(self):
         baseline = self.render()
         for name, mutate in (
                 ("fractional", lambda r: r["selection"].__setitem__("count", 3.9)),
-                ("boolean", lambda r: r["selection"].__setitem__("count", True)),
-                ("overflow", lambda r: r["selection"].__setitem__("first", 2**63)),
+                ("boolean", lambda r: r["selection"].__setitem__("first", False)),
+                ("overflow", lambda r: r["selection"].__setitem__("count", 2**32 + 3)),
                 ("unknown", lambda r: r["selection"].__setitem__("extra", 1))):
             with self.subTest(case=name):
                 directory, _request = self.prepare()

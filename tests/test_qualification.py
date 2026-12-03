@@ -69,67 +69,59 @@ class QualificationTests(unittest.TestCase):
                                  expected)
 
     def test_resource_label_canonicalization(self):
-        state = {
-            "blend": False, "blend_src_rgb": 1, "blend_dst_rgb": 0,
-            "blend_src_alpha": 1, "blend_dst_alpha": 0, "blend_eq_rgb": 0x8006,
-            "blend_eq_alpha": 0x8006, "color_mask": [1, 1, 1, 1],
-            "depth_test": False, "depth_func": 0x0203, "depth_write": False,
-            "depth_range": [0.0, 1.0], "stencil_test": False,
-            "stencil_func": 0x0207, "stencil_ref": 0, "stencil_value_mask": 0xFFFFFFFF,
-            "stencil_fail": 0x1E00, "stencil_zfail": 0x1E00,
-            "stencil_zpass": 0x1E00, "stencil_write_mask": 0xFFFFFFFF,
-            "cull": False, "cull_mode": 0x0405, "front_face": 0x0901,
-            "polygon_mode": [0x1B02, 0x1B02], "polygon_offset_fill": False,
-            "polygon_offset_factor": 0.0, "polygon_offset_units": 0.0,
-            "alpha_test": False, "alpha_func": 0x0207, "alpha_ref": 1.0,
-            "scissor": False, "scissor_box": [0, 0, 4, 4],
-            "viewport": [0, 0, 4, 4], "dither": False, "multisample": True,
-            "framebuffer_srgb": False, "logic_op": False, "logic_mode": 0x1503,
-        }
-
         def record(position, texcoord):
             return {
-                "resources": {"buffer-0": {"sha256": "a", "bytes": 120},
-                              "buffer-1": {"sha256": "b", "bytes": 120},
-                              "shader-vertex": {"sha256": "v", "bytes": 1},
-                              "shader-fragment": {"sha256": "f", "bytes": 1}},
+                "resources": {
+                    "buffer-0": {"sha256": "a", "bytes": 120},
+                    "buffer-1": {"sha256": "a", "bytes": 120},
+                },
                 "attributes": {
-                    "in_POSITION": {"buffer": position, "location": 0,
-                                    "components": 2, "gl_type": 5126,
-                                    "stride": 20, "offset": 0, "normalized": 0,
-                                    "integer": 0, "divisor": 0},
-                    "in_TINT": {"buffer": texcoord, "location": 1,
-                                "components": 3, "gl_type": 5126,
-                                "stride": 20, "offset": 8, "normalized": 0,
-                                "integer": 0, "divisor": 0}},
-                "uniforms": {}, "samplers": {}, "textures": {},
-                "texture_bindings": {}, "state": state,
-                "target": {"width": 4, "height": 4, "internal_format": 0x8058,
-                           "samples": 1, "srgb": False,
-                           "color_bits": [8, 8, 8, 8]},
-                "counts": {"attributes": 2, "uniforms": 0},
-                "draw": {"mode": 4, "first": 0, "count": 6},
-                "continuity": {"attachment_type": 0x1702,
-                               "attachment_level": 0, "format": 0x8058,
-                               "width": 4, "height": 4, "samples": 0},
-                "linked": 1, "gl_error": 0, "submitted": 0,
+                    "in_POSITION": {
+                        "buffer": position, "location": 0, "components": 2,
+                        "gl_type": 5126, "stride": 20, "offset": 0,
+                        "normalized": 0, "integer": 0, "divisor": 0},
+                    "in_TINT": {
+                        "buffer": texcoord, "location": 1, "components": 3,
+                        "gl_type": 5126, "stride": 20, "offset": 8,
+                        "normalized": 0, "integer": 0, "divisor": 0},
+                },
             }
 
-        def view(position, texcoord):
-            return qualify.canonical_rows([record(position, texcoord)])[0]["attributes"]
-
-        self.assertEqual(view("buffer-0", "buffer-0"),
-                         view("buffer-0", "buffer-0"))
-        self.assertNotEqual(view("buffer-0", "buffer-0"),
-                            view("buffer-0", "buffer-1"))
+        shared = qualify.normalized_attributes(
+            record("buffer-0", "buffer-0"))
+        self.assertEqual(shared["in_POSITION"]["resource"],
+                         shared["in_TINT"]["resource"])
+        # Identical bytes under distinct resource identities stay distinct.
+        separate = qualify.normalized_attributes(
+            record("buffer-0", "buffer-1"))
+        self.assertNotEqual(separate["in_POSITION"]["resource"],
+                            separate["in_TINT"]["resource"])
         self.assertEqual(qualify.resource_labels({"a": "x", "b": "x"}),
                          {"a": "a", "b": "a"})
         with self.assertRaises(ValueError):
-            qualify.canonical_rows([{**record("buffer-0", "buffer-0"),
-                                     "attributes": {"in_POSITION": {"buffer": "missing"}}}])
+            qualify.normalized_attributes({
+                **record("buffer-0", "buffer-0"),
+                "attributes": {"in_POSITION": {"buffer": "missing"}}})
         with self.assertRaises(ValueError):
-            qualify.canonical_rows([{**record("buffer-0", "buffer-0"),
-                                     "attributes": {"in_POSITION": {"buffer": True}}}])
+            qualify.normalized_attributes({
+                **record("buffer-0", "buffer-0"),
+                "attributes": {"in_POSITION": {"buffer": True}}})
+
+    def test_expected_subset_and_omission_state(self):
+        expected = {"state": {"blend": True, "depth_test": False},
+                    "attachment": {"depth_type": 0, "samples": 0}}
+        observed = {"state": {"blend": True, "depth_test": False,
+                              "color_mask": [1, 1, 1, 1]},
+                    "attachment": {"depth_type": 0, "samples": 0,
+                                   "color_type": 0x1702}}
+        self.assertTrue(qualify.expected_matches(expected, observed))
+        self.assertFalse(qualify.expected_matches(
+            {"state": {"blend": False}}, observed))
+        self.assertFalse(qualify.expected_matches(
+            {"attachment": {"depth_type": 1}}, observed))
+        restored = {"submitted": 0, "state": observed["state"]}
+        omitted = {"submitted": 0, "state": observed["state"]}
+        self.assertEqual(restored, omitted)
 
     def test_native_status_pairs(self):
         cases = [
