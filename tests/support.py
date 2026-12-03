@@ -86,8 +86,8 @@ def add_resource(directory: Path, document: dict, identity: str,
     return blob
 
 
-def replay_observed(test, directory):
-    """Replay one workload and return its output, post rows and report."""
+def replay_observed(test, directory, draw_count):
+    """Replay and return the output plus post observations by transition."""
     import json
 
     from tools.replay import replay
@@ -95,10 +95,12 @@ def replay_observed(test, directory):
     out = scratch(test)
     report = replay("gl", directory, out)
     test.assertTrue(report["ok"], report)
-    posts = {row["transition"]: row for row in
+    posts = [row for row in
              (json.loads(line) for line in report["stdout"].splitlines()
-              if line.strip()) if row["phase"] == "post"}
-    return out, posts, report
+              if line.strip()) if row["phase"] == "post"]
+    test.assertEqual([row["transition"] for row in posts],
+                     list(range(draw_count)))
+    return out, {row["transition"]: row for row in posts}
 
 
 def attribute(name: str = "in_POSITION", location: int = 0,

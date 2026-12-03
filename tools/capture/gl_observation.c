@@ -753,15 +753,14 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
        the generalized allocated-level traversal. */
     GLint last_level = native_levels - 1;
     if (observation->scope == EU4_GL_SCOPE_CAPTURE) {
-        if (base_level != 0 ||
-            !capture_texture_levels(min_filter, base_level, max_level)) {
+        if (!capture_texture_levels(min_filter, base_level, max_level)) {
             return unsupported(reason, reason_size,
                                "unsupported_texture_levels %u", unit);
         }
         last_level = 0;
     }
-    Eu4TextureLevel *levels = take(observation,
-                                   (size_t)native_levels * sizeof(Eu4TextureLevel));
+    Eu4TextureLevel *levels = take(
+        observation, (size_t)(last_level + 1) * sizeof(Eu4TextureLevel));
     if (levels == NULL) return execution(reason, reason_size, "out_of_memory");
     size_t allocated = 0;
     PackState pack;

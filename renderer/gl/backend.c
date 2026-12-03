@@ -604,12 +604,11 @@ static Eu4Status prepare_target(const Eu4Target *target, size_t index,
     }
     /* The declared precision must be the precision actually obtained. */
     GLint actual = 0;
-    GLint expected_samples = target->samples > 1 ? (GLint)target->samples : 0;
     glGetIntegerv(GL_SAMPLES, &actual);
-    if (actual != expected_samples) {
+    if (actual != 0) {
         return unsupported(reason, reason_size,
-                           "target sample count is %d, declared %d", (int)actual,
-                           (int)expected_samples);
+                           "target sample count is %d, expected a "
+                           "single-sample target", (int)actual);
     }
     const struct {
         GLenum attachment;

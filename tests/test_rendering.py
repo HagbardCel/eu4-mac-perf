@@ -460,10 +460,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         target.update(internal_format=0x8C43, srgb=True, initialization="clear",
                       clear_color=[0.5, 0.5, 0.5, 1.0], initial_color=None)
         target.pop("initial_color", None)
-        attribute = {"location": 0, "name": "in_POSITION", "enabled": True,
-                     "components": 2, "gl_type": 5126, "normalized": False,
-                     "integer": False, "stride": 20, "offset": 0, "divisor": 0,
-                     "buffer": "vertex-buffer"}
+        attribute = support.attribute(stride=20)
         base = document["operations"][0]
         base.update(attributes=[attribute], uniforms=[
             {"name": "u_Color", "type": "float", "components": 4,
@@ -614,22 +611,19 @@ vertex vout vertex_main(vin in [[stage_in]],
         intermediate = (red + green + black + black
                         + blue + black + black + black
                         + black * 8)
-        out, posts, _report = support.replay_observed(self, directory)
+        out, posts = support.replay_observed(self, directory, 6)
         self.assertEqual((out / "result.bgra").read_bytes(), final)
-        rows = list(posts.values())
-        self.assertEqual(sorted({row["transition"] for row in rows}),
-                         [0, 1, 2, 3, 4, 5])
         self.assertEqual((out / "observed-3-post.bgra").read_bytes(), intermediate)
         self.assertEqual((out / "observed-5-post.bgra").read_bytes(), final)
         # Process-local resource identity is continuous across the same target's
         # draw boundaries and distinct from the other target's.
-        names = {row["transition"]: row["continuity"]["attachment_name"]
-                 for row in rows if row["phase"] == "post"}
+        names = {transition: row["continuity"]["attachment_name"]
+                 for transition, row in posts.items()}
         self.assertEqual(len({names[t] for t in (0, 1, 2, 4)}), 1)
         self.assertEqual(len({names[t] for t in (3, 5)}), 1)
         self.assertNotEqual(names[0], names[3])
-        native = {row["transition"]: row["native"] for row in rows
-                  if row["phase"] == "post"}
+        native = {transition: row["native"]
+                  for transition, row in posts.items()}
         # The vertex buffer is one native object across every scene draw and
         # the buffer update; the sampled texture is the scene attachment.
         self.assertEqual(len({native[t]["buffers"][0] for t in (0, 1, 2, 4)}), 1)
@@ -644,7 +638,6 @@ vertex vout vertex_main(vin in [[stage_in]],
                 body[index], body[index + 2] = body[index + 2], body[index]
             return sha256_bytes(bytes(body))
 
-        posts = {row["transition"]: row for row in rows if row["phase"] == "post"}
         for sample, producer in ((3, 2), (5, 4)):
             level = posts[sample]["rendering"]["textures"][0]["levels"][0]
             observed = next(item["sha256"]
@@ -757,7 +750,7 @@ vertex vout vertex_main(vin in [[stage_in]],
             sample_draw(nearest, [0, 0, 2, 4]),
             sample_draw(mipmapped, [2, 0, 2, 4])]
         support.write_workload(directory, document)
-        out, posts, _report = support.replay_observed(self, directory)
+        out, posts = support.replay_observed(self, directory, 2)
         self.assertEqual((out / "result.bgra").read_bytes(),
                          (bgra(red) * 2 + bgra(green) * 2) * 4)
         rows = posts

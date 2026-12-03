@@ -339,12 +339,8 @@ class OrderedWorkloadContractTests(unittest.TestCase):
         different image and different observed index resources.
         """
         directory, document = self.ordered()
-        quad_zero = [(-1.0, -1.0), (-0.5, -1.0), (-1.0, -0.5),
-                     (-1.0, -0.5), (-0.5, -1.0), (-0.5, -0.5)]
-        quad_one = [(-0.5, -1.0), (0.0, -1.0), (-0.5, -0.5),
-                    (-0.5, -0.5), (0.0, -1.0), (0.0, -0.5)]
-        vertices = b"".join(struct.pack("<2f", *vertex)
-                            for vertex in quad_zero + quad_one)
+        vertices = (support.quad_geometry(-1.0, -1.0, -0.5, -0.5)
+                    + support.quad_geometry(-0.5, -1.0, 0.0, -0.5))
         prefix = struct.pack("<2H", 6, 9)      # valid indices for the other quad
 
         bad = prefix + struct.pack("<6H", 1000, 1000, 1000, 1000, 1000, 1000)
@@ -391,7 +387,7 @@ class OrderedWorkloadContractTests(unittest.TestCase):
             draw(None, "green"),
             draw("indices-b", "blue")]
         support.write_workload(directory, document)
-        out, posts, _report = support.replay_observed(self, directory)
+        out, posts = support.replay_observed(self, directory, 3)
         black = bytes([0, 0, 0, 0])
         green = bytes([0, 255, 0, 255])
         blue = bytes([255, 0, 0, 255])
@@ -400,12 +396,14 @@ class OrderedWorkloadContractTests(unittest.TestCase):
         first_image = (out / "observed-0-post.bgra").read_bytes()
         self.assertEqual(first_image, (bytes([0, 0, 255, 255]) + black
                                        + black * 14))
-        rows = posts
-        self.assertEqual(sorted(rows), [0, 1, 2])
-        first, middle, last = rows[0], rows[1], rows[2]
-        self.assertTrue(first["rendering"]["draw"]["indexed"])
+        first, middle, last = posts[0], posts[1], posts[2]
         self.assertFalse(middle["rendering"]["draw"]["indexed"])
-        self.assertTrue(last["rendering"]["draw"]["indexed"])
+        expected_draw = {"indexed": True, "index_offset": 4,
+                         "index_type": 5123, "base_vertex": 0, "count": 6}
+        for row in (first, last):
+            actual = row["rendering"]["draw"]
+            self.assertEqual({key: actual[key] for key in expected_draw},
+                             expected_draw)
         self.assertNotEqual(first["native"]["buffers"][1],
                             last["native"]["buffers"][1])
 
