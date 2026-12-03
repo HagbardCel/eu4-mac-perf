@@ -19,7 +19,8 @@ from unittest import mock
 
 from tests import support
 from tools.evidence import (EvidenceError, admit_output,
-                            admitted_output_file, root)
+                            admitted_output_file, root, sha256_bytes,
+                            workload_resource)
 from tools.replay import replay
 from validation import qualify
 from validation import worker
@@ -134,6 +135,15 @@ class QualificationTests(unittest.TestCase):
                 report = qualify.qualify(clean, head, self.output(), "synthetic-gl",
                                          **kwargs)
                 self.assertIn(reason, " ".join(report["cases"][0]["problems"]))
+
+        directory = support.scratch(self)
+        (directory / "blob.bin").write_bytes(b"x")
+        record = {"id": "same", "blob": "blob.bin", "bytes": 1,
+                  "sha256": sha256_bytes(b"x")}
+        with self.assertRaises(EvidenceError) as refused:
+            workload_resource({"resources": [record, dict(record)]},
+                              directory, "same")
+        self.assertIn("exactly one resource", str(refused.exception))
 
     def test_provenance_controls(self):
         empty = support.scratch(self, prefix="empty-evidence-")
