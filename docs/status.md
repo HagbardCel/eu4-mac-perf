@@ -86,10 +86,28 @@ was the same argument forced to `GL_FALSE`. Independent re-verification of the
 baseline produced the same 16/16 mismatch and maximum channel error 64, and the
 repaired replay compared exact at 0/16.
 
-Not yet demonstrated: active-worker operator cancellation, fixed-deadline
-expiry with an active worker, the runtime environment and protected
-temporary-storage sentinel controls, and a genuine 120-minute offline
-scientific-development task.
+#### Cancellation controls
+
+Two operator-driven controls were exercised through the same native session
+host and recorded in the session logs:
+
+| Control | Evidence |
+| --- | --- |
+| Operator cancellation | Session `7baa8f3d-9ace-4008-bfb0-319b0e1f668e`, turn 3 aborted with cause `user`; an active foreground `sleep 600` worker (PID 2433) through the DSH bash/subprocess path disappeared after the Stop action; admission-closure marker `stopped-70431fcdaba84e8fa76300ba7918e647` written. |
+| Fixed-deadline expiry | Session `57f3c2b9-4f37-4d98-ae2c-45ffe3375ef3` launched with a two-minute bound; an active foreground `sleep 600` worker (PID 2655) was still running at the 14:10:35Z deadline, turn 1 was aborted, its job settled, the worker disappeared, and marker `stopped-dc941f14771d4d38bff2f16f5f839029` was written at the deadline. |
+
+Both workers used the ordinary DSH foreground shell/subprocess path that the
+scientific tools share; they were not scientific-tool invocations. The session
+logs retain the `job/registered` / `job/settled` records and the aborted
+`turn/end` entries.
+
+The recoverable demonstration evidence is retained: the candidate branch
+`g1-demo-candidate` at repair checkpoint `4300ce95`, its knowledge note,
+the session logs, the qualification report, and both admission-closure markers.
+
+Not yet demonstrated: runtime environment and protected temporary-storage
+sentinel controls through an actual DSH-spawned scientific subprocess, and a
+genuine 120-minute offline scientific-development task.
  The preceding C.1 and static-research
 qualifications below are retained as historical evidence; they are not the
 current authority.
@@ -372,9 +390,10 @@ Refused with a precise unsupported result, never approximated:
   multi-frame replay and profiling are not implemented. Bounded native DSH
   integration is implemented and its plugin activates. A native two-round
   defect-repair and qualification session completed on 2026-12-03; the
-  controlled demonstration is recorded above. Two-hour deadline expiry under
-  load and operator cancellation during an active scientific worker remain
-  undemonstrated.
+  controlled demonstration is recorded above, including operator cancellation
+  and fixed-deadline expiry with an active foreground worker. Runtime
+  environment/temporary-storage sentinel controls and a genuine 120-minute
+  offline task remain.
   Process-group cancellation and deadline admission are covered by real
   subprocess tests, and the full independent qualification above ran through
   the integration's trusted closure. The dedicated profile was booted against a
@@ -401,4 +420,4 @@ Refused with a precise unsupported result, never approximated:
 | Native observation and capture | not implemented (requires operator authorisation) |
 | Live engine adapters over this workload contract | not implemented |
 | Profiling and performance work | not implemented |
-| Bounded native autonomous development | integration, four scientific tools, fixed deadline, cancellation, Git checkpoints and qualification invocation implemented; a native two-round defect-repair and independent qualification completed on 2026-12-03. Active-worker cancellation, deadline expiry under load and a genuine 120-minute offline task remain undemonstrated |
+| Bounded native autonomous development | integration, four scientific tools, fixed deadline, cancellation, Git checkpoints and qualification invocation implemented; a native two-round defect-repair and independent qualification completed on 2026-12-03, with operator cancellation and fixed-deadline expiry of an active worker demonstrated. Runtime environment/temporary-storage sentinel controls and a genuine 120-minute offline task remain |
