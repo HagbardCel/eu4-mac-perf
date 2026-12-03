@@ -10,16 +10,16 @@ lines and 3,100 test lines.
 | Common workload contract | 1,851 | 1,839 | −12 |
 | OpenGL backend | 807 | 807 | 0 |
 | Metal backend | 1,258 | 1,258 | 0 |
-| Acquisition and replay, including native adapters | 3,178 | 2,920 | −258 |
+| Acquisition and replay, including native adapters | 3,178 | 2,931 | −247 |
 | Independent qualification | 2,283 | 2,126 | −157 |
 | Research | 810 | 810 | 0 |
 | Shader translation | 425 | 425 | 0 |
 | Native agent integration | 775 | 793 | +18 |
 | Shared enabling primitives | 417 | 459 | +42 |
 | Build and executable configuration | 162 | 162 | 0 |
-| **Implementation and enabling** | **12,116** | **11,749** | **−367** |
+| **Implementation and enabling** | **12,116** | **11,760** | **−356** |
 | Tests | 3,258 | 3,100 | −158 |
-| **Total** | **15,374** | **14,849** | **−525** |
+| **Total** | **15,374** | **14,860** | **−514** |
 
 Acquisition and replay includes `renderer/adapter*`, `tools/capture*` and
 `tools/replay.py`. Qualification includes `validation/`. Shared primitives
@@ -34,13 +34,13 @@ one line to both revisions. The net change is the same.
 
 | Work package | Implementation net | Test net | Total net | Ceiling |
 | --- | ---: | ---: | ---: | ---: |
-| Workload and capture | −206 | −65 | −271 | −260 |
+| Workload and capture | −195 | −65 | −260 | −260 |
 | Qualification | −132 | −40 | −172 | −135 |
 | Shared native primitives | −47 | 0 | −47 | −20 |
 | Remaining test consolidation | 0 | −65 | −65 | −45 |
 | Native agent integration | +18 | +12 | +30 | +37 |
 | Documentation | 0 | 0 | 0 | 0 |
-| **Total** | **−367** | **−158** | **−525** | **−423** |
+| **Total** | **−356** | **−158** | **−514** | **−423** |
 
 ## Reproduce the census
 
