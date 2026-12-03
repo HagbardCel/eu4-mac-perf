@@ -1313,17 +1313,44 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             for row in (rows[ordinal * 2], rows[ordinal * 2 + 1]):
                 problems.extend(compare_ordered_descriptor(
                     workload, operation, row["rendering"]))
-            buffers = sorted({item["buffer"] for item in draw["attributes"]
-                              if item["enabled"]})
-            observed_buffers = rows[ordinal * 2 + 1].get("native", {}).get(
+            rendering = rows[ordinal * 2 + 1]["rendering"]
+            resource_buffers = [record["id"] for record in
+                                rendering.get("resources", [])
+                                if record["id"].startswith("buffer-")]
+            native_buffers = rows[ordinal * 2 + 1].get("native", {}).get(
                 "buffers", [])
-            if len(buffers) != len(observed_buffers):
+            if len(resource_buffers) != len(native_buffers):
                 problems.append(f"draw {ordinal} native buffer count differs")
-            elif len(buffers) == 1:
-                canonical, native = buffers[0], observed_buffers[0]
-                if canonical in buffer_native and buffer_native[canonical] != native:
-                    problems.append(f"draw {ordinal} recreated buffer {canonical}")
-                buffer_native[canonical] = native
+            else:
+                native_by_resource = dict(zip(resource_buffers, native_buffers))
+                observed_attributes = {item["name"]: item["buffer"]
+                                       for item in rendering.get("attributes", [])}
+                for item in draw["attributes"]:
+                    if not item["enabled"]:
+                        continue
+                    observed = observed_attributes.get(item["name"])
+                    if observed not in native_by_resource:
+                        problems.append(
+                            f"draw {ordinal} attribute buffer identity is missing")
+                        continue
+                    native = native_by_resource[observed]
+                    canonical = item["buffer"]
+                    if canonical in buffer_native and buffer_native[canonical] != native:
+                        problems.append(f"draw {ordinal} recreated buffer {canonical}")
+                    buffer_native[canonical] = native
+                if draw["draw"].get("indexed"):
+                    observed = rendering["draw"].get("index_buffer")
+                    if observed not in native_by_resource:
+                        problems.append(
+                            f"draw {ordinal} index buffer identity is missing")
+                    else:
+                        canonical = draw["draw"]["index_buffer"]
+                        native = native_by_resource[observed]
+                        if (canonical in buffer_native and
+                                buffer_native[canonical] != native):
+                            problems.append(
+                                f"draw {ordinal} recreated index buffer {canonical}")
+                        buffer_native[canonical] = native
             for binding in draw.get("texture_bindings", []):
                 texture = next(item for item in workload["textures"]
                                if item["id"] == binding["texture"])
@@ -1346,13 +1373,14 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                 level = observed_texture["levels"][0]
                 record = next(item for item in rows[ordinal * 2 + 1][
                     "rendering"]["resources"] if item["id"] == level["data"])
-                expected = canonical_pixels(
-                    draw_images[producer][1], width=owner["width"],
-                    height=owner["height"], layout="RGBA8",
-                    origin="top_left")[::-1].tobytes()
-                if sha256_bytes(expected) != record["sha256"]:
-                    problems.append(
-                        f"draw {ordinal} sampled attachment payload differs")
+                if mode == "draw":
+                    expected = canonical_pixels(
+                        draw_images[producer][1], width=owner["width"],
+                        height=owner["height"], layout="RGBA8",
+                        origin="top_left")[::-1].tobytes()
+                    if sha256_bytes(expected) != record["sha256"]:
+                        problems.append(
+                            f"draw {ordinal} sampled attachment payload differs")
                 attachment = rows[producer * 2]["continuity"].get(
                     "attachment_name")
                 if attachment not in rows[ordinal * 2 + 1].get(
