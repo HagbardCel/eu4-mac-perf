@@ -121,8 +121,12 @@ Not done or not qualified: no `workloads/menu-frame` input or mandatory frame
 case was admitted; no authentic frame was executed through the F2 Metal ordered
 path; no authentic E2 translation of the frame's seventeen programs was
 established; no independent qualification of the frame was run. The selected
-Metal observation path is refused rather than approximated. The normalisation,
-converter and receipt are retained under
+Metal observation path is refused rather than approximated. The current F2/E2
+receipt at `ac709990` covers the predecessor revision, not this one: the trusted
+closure changed (workload contract, adapters, observer, comparison), so this
+revision is development-only until it is requalified from an approved validator
+checkout. The normalisation, converter and receipt are retained under
+
 `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and are not protected evidence.
 [Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
 
