@@ -274,6 +274,105 @@ exactly as a change to candidate rendering code does. Documentation-only commits
 leave the closure byte-identical; any change to it requires a new run and a new
 row here.
 
+## Ordered Metal execution — development status
+
+This section records the ordered-Metal change against the corrected E2 candidate
+`91d0744d`. It is **not an independent qualification receipt** and is not an
+aggregate pass. The change alters the trusted Metal ABI, the trusted adapter and
+the qualification runner, so it requires an independently approved validator
+revision and a new mandatory qualification run before it can be claimed as
+qualified.
+
+### Implemented and development-verified
+
+- Ordered workloads execute over persistent resources; the single-draw form is
+  the one-operation case of the same prepared resources and encoder.
+- One persistent native buffer, texture, target and compiled program per
+  canonical identity; one pipeline per distinct program, vertex-layout,
+  attachment-format and blend/colour-mask configuration.
+- Multiple programs through a derived program index keyed by canonical
+  program-table index; a missing entry keeps the reconstructed-Sprite selection
+  only when the original shader identities match.
+- Indexed 16-/32-bit draws, GPU-ordered blit updates, per-operation immutable
+  uniforms and per-operation blend, colour-mask, viewport, scissor, cull and
+  front-face state.
+- Seeded and clear-initialized targets, one initialization per target,
+  `Load`/`Store` continuity, recorded full/partial/scissored colour clears and
+  recorded depth/stencil clears. Depth-only and stencil-only clears are verified
+  not to disturb the other attachment.
+- Direct sampling of a rendered attachment through its one native colour
+  texture. The translator emits one `eu4_target_uv` helper and samples through
+  it exactly once; a target-backed program with an indirect or extra-argument
+  sampling form is refused.
+- Bounded depth/stencil: `Depth32Float` and combined
+  `Depth32Float_Stencil8`, comparison and stencil-operation mapping, stencil
+  comparison and write masks, clamped 8-bit stencil reference, and depth writes
+  only with depth testing enabled. Only 32-bit depth declarations are admitted;
+  equivalence is established at separated values, not for arbitrary depth.
+- RGBA8/BGRA8, RGBA16F and native BC3 sampled textures with base/max mip
+  domains shifted to native level zero. A later mip with a different payload
+  layout is refused rather than reinterpreted through the base format.
+- Draw-local vertex-buffer binding slots: every draw gets compact slots local to
+  its simultaneously bound resources, so resource identity does not enter the
+  pipeline key and the global binding domain is not exhausted.
+- Recorded-clear scissor admission shares the ordinary draw helper; negative and
+  out-of-target rectangles are refused and zero-area rectangles are no-ops.
+- Metal omission is restricted to the established seeded single-draw domain;
+  ordered omission and clear-initialized omission are refused.
+- One prepared execution is bound to one command buffer; a different command
+  buffer is refused.
+- Mip-chain completeness is one shared `draw_semantics.h` calculation used by
+  both backends. The clear shader is compiled only when a partial colour clear
+  needs it, and constituent artifacts are read once.
+
+### Verification actually performed
+
+| Check | Result |
+| --- | --- |
+| Fresh arm64 Release build | Passed, no new warnings |
+| Fresh x86_64 Release build | Passed, no new warnings |
+| `python3.14 -m unittest discover -s tests` | 55 tests passed, 0 skipped |
+| `npm test` in `dsh/plugin` | 6 tests passed |
+| Full ten-case self-test | every case `exact`; aggregate verdict `fail` by construction because a self-test never reports a pass |
+| Focused ordered GL/Metal self-tests | `exact` |
+| Two independent ordered Metal executions | Identical raw results |
+| Ordered GL omission control | Exact independent omission image; differs from the ordinary result |
+| Source census | 21,914 maintained lines; F2 +3,000 over E2 18,914; combined +3,500 over the post-D2 base 18,414 |
+
+The synthetic `ordered-resource-continuity` package remains unchanged and is
+recorded in [docs/evidence.md](evidence.md). The ordered import record is
+re-pinned to the corrected revision; the manifest, final and omission images and
+all 23 reference images retain their original identities.
+
+### Qualification blockers and decisions
+
+1. **Approved validator revision.** `renderer/metal/backend.h`,
+   `renderer/adapter_metal.mm`, `validation/qualify.py` and the shared draw
+   semantics are trusted sources. The existing approved validator cannot
+   qualify this ABI. No aggregate pass is claimed.
+2. **Ten declared cases.** E2’s eight cases remain mandatory; F2 adds
+   `ordered-gl` and `ordered-metal`. The approved receipt covers E2’s eight at
+   `a8cce65c`; the two ordered cases await an approved validator revision.
+3. **Allocation.** F2 is exactly at its +3,000 total ceiling: implementation
+   +2,336 (36 over its +2,300 sub-allocation) and tests +664 (36 under +700).
+   No increase is requested; the sub-allocation imbalance is reported.
+4. **No authentic full-frame claim.** The retained `menu-frame` evidence still
+   has no admitted normalized ordered workload. This change establishes ordered
+   execution and synthetic continuity qualification, not complete authentic
+   frame replay.
+
+### Remaining review items
+
+- Depth/stencil state is still part of the render-pipeline key; a separate
+  depth/stencil state cache would avoid redundant pipeline construction.
+- Texture and sampler descriptor capability refusals still occur during
+  preparation rather than the first admission traversal, though before any
+  operation is encoded.
+- The nontrivial stencil write-mask and depth/stencil target-switch controls and
+  the BC3-unavailable refusal expectation are not added.
+- The ordered culling fixture was removed in favour of E2’s static winding
+  controls; no F2-specific ordered cull transition remains.
+
 ## Historical static-research qualification
 
 | Record | Value |
@@ -341,7 +440,7 @@ Two commands, in this order:
 | Bounded shader translation | `tools/shader_translate.py` | GLSL 1.20 subset (scalar or `vec2`/`vec3`/`vec4` attributes and varyings, ordinary floating-point scalar/vector uniforms and literal one-dimensional float arrays, one `gl_FragColor`, one or more `sampler2D` bindings on captured units, self-contained preprocessing) validated as original GLSL 1.20, preprocessed by the same compiler and then compiled through glslang and SPIRV-Cross. Captured attribute locations and widths, one program-wide varying assignment, captured sampler units, one canonical captured array name, a collision-free fragment-output and uniform-block name, and the OpenGL-to-Metal clip-depth conversion are preserved. External includes, other extensions and surviving unsupported directives are refused; active explicit-LOD, projection, depth-comparison, fetch and gather operations are refused from the generated SPIR-V rather than from unreachable text. Coordinate/orientation built-ins, derivative operations, matrices and non-float uniforms are refused. Sampled units are limited to the Metal sampler domain 0–15. It writes a separate derived artifact (format 2) and never amends the workload. Independently qualified for the mandatory synthetic translated-geometry and translated-bindings workloads and for `offscreen-metal-translated` within the current eight-case scope. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
-| Independent qualification | `validation/` | Eight declared mandatory cases, including the admitted `offscreen-isolated-capture` OpenGL execution and `offscreen-metal-translated`; confined compilation and execution, retained observations, independent Metal draw-omission control. The approved receipt at `a8cce65c` reports all eight `exact` and aggregate `pass`. |
+| Independent qualification | `validation/` | Ten declared mandatory cases, including the admitted `offscreen-isolated-capture` OpenGL execution, `offscreen-metal-translated`, and the two ordered continuity cases; confined compilation and execution, retained observations, independent Metal draw-omission control. The approved receipt at `a8cce65c` reports E2’s eight cases `exact` and aggregate `pass`; `ordered-gl` and `ordered-metal` await an approved validator revision. |
 | Native single-draw observation | `tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` | Implemented. The trusted observer and synthetic acquisition project the same serialized descriptors. Qualification compares applicable state against the pinned input and checks process-local identities across each submission. Observation can lack attachment initialization. |
 | Original-process interception | `tools/capture/gl_interpose.mm` | One prepared request, bounded selection, one-shot claim, exactly-once forwarding, executable/library identity and one directory-descriptor writer. Demonstrated with an injected x86-64 synthetic fixture and, on 2026-12-03, with the pinned original executable: one complete authentic transaction at caller `0xed7ba9`. The isolated BetterDisplay acquisition is published in protected evidence and independently qualified as `offscreen-isolated-capture`; the earlier direct launch remains development evidence. |
 | Capture preparation, verification and staging | `tools/capture.py` | The witness binds process, active counts, attachment continuity, the canonical replay workload and the post-draw observation. Raw verification checks integrity and the supported acquisition scope; original-EU4 admission additionally requires a matched main executable image and a valid nonzero image base, and validates a selected caller when present. Staging consumes the same verified request and observation bytes, requires the authentic tier and an explicit caller selector, enforces the native acquisition layout, refuses control-artifact aliases, copies the canonical input unchanged, separates the validator-only post-draw reference and writes an import record marked unverified. The isolated BetterDisplay acquisition is published in protected evidence and independently qualified; the earlier direct launch remains development evidence with unverified display isolation. Exact development replay remains the reusable check for retained inputs. |
@@ -633,7 +732,7 @@ Refused with a precise unsupported result, never approximated:
 | --- | --- |
 | Static Ghidra research | implemented for the read-only query scope above; corpus export, custom databases, graph analysis and whole-program decompilation remain unimplemented |
 | General shader translation | bounded subset implemented, including preprocessing, ordinary float scalar/vector uniforms, bounded float uniform arrays and multiple sampled textures; all eight mandatory cases, including automatically translated authentic Metal, independently qualified at `a8cce65c`. Broader GLSL semantics remain unqualified |
-| Multi-operation rendering and resource lifetimes | ordered OpenGL execution implemented and development-tested (not independently qualified); Metal refuses; persistent resource lifetimes not implemented |
+| Multi-operation rendering and resource lifetimes | ordered OpenGL and Metal execution implemented and development-tested; persistent resource lifetimes implemented; ordered Metal not independently qualified |
 | Complete menu-frame replay | not implemented |
 | Native observation and capture | bounded isolated-draw acquisition implemented; authentic selected-draw acquisition demonstrated for the documented domain, exact development replay established, isolated BetterDisplay acquisition admitted and independently qualified; complete-frame acquisition, general live integration and autonomous live acquisition remain unimplemented |
 | Live engine adapters over this workload contract | not implemented |

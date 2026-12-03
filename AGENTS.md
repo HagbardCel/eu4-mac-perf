@@ -111,6 +111,12 @@ changes contents without changing identity. Captured intermediate contents must
 not silently replace candidate-produced contents within a claimed
 reconstruction scope.
 
+### Execution continuity invariants
+
+- A backend must preserve resource identity and effective resource contents across ordered operations. Reinitializing resources from captured intermediate data is not faithful execution.
+- GPU-visible updates must preserve execution order, including the values consumed by previously encoded but not yet completed commands.
+- Resource-coordinate conversions must be explicitly derived from the resource representation and executable interface, not from historical case identities or expected images.
+
 Maintain one OpenGL backend and one Metal backend.
 
 Offline replay and eventual live execution must share their rendering semantics and execution implementation. Context creation, presentation, resource acquisition, synchronization and observation may remain adapter-specific.

@@ -1,6 +1,6 @@
 # EU4 scientific workbench
 
-Faithful reconstruction, OpenGL qualification and Metal migration of the Europa Universalis IV renderer on macOS.
+Faithful reconstruction, OpenGL qualification and Metal migration of the Europa Universalis IV renderer on macOS. Both backends execute ordered workloads over persistent resources; a single draw is the one-operation case.
 
 - Architecture and ownership: [docs/architecture.md](docs/architecture.md)
 - Source budget: [docs/budget.md](docs/budget.md)
@@ -49,8 +49,16 @@ python3.14 -m tools.compare --reference <reference> --actual <result.bgra> \
 The compiled native hosts (`eu4-gl-host`, `eu4-metal-host`) are internal
 executors; invoking them directly bypasses the output-admission policy. The
 OpenGL path also writes the trusted observer's restoration and post-draw
-observations. Replay remains a development tool: its result is not independent
-qualification.
+observations for every draw transition in an ordered workload. Replay remains a
+development tool: its result is not independent qualification.
+
+Both backends consume the same serialized workload. An ordered workload
+prepares its persistent buffers, textures, programs and targets once, executes
+draws, clears and buffer updates in their declared order, and reads back the
+declared output target. Metal additionally supports multiple programs in one
+workload through the derived program index, 16/32-bit indexed draws, GPU-ordered
+buffer updates, render-target sampling with explicit orientation, recorded
+full/partial clears, and bounded depth/stencil.
 
 ## Capture one original draw
 
@@ -89,9 +97,11 @@ maintained build.
 
 ## Translate a shader program
 
-`python3.14 -m tools.shader_translate` translates one workload's original GLSL
-program to Metal Shading Language into a fresh derived artifact directory. It
-requires `glslang` and `spirv-cross` (`brew install glslang spirv-cross`):
+`python3.14 -m tools.shader_translate` translates a workload's original GLSL
+programs to Metal Shading Language into a fresh derived artifact directory. For
+an ordered workload it translates each used program once and writes a program
+index; for the single-draw form it writes the one program artifact. It requires
+`glslang` and `spirv-cross` (`brew install glslang spirv-cross`):
 
 ```
 python3.14 -m tools.shader_translate \
@@ -103,9 +113,10 @@ SPIR-V and MSL for each stage plus `program.json`, which records the original,
 preprocessed, effective compiler-input, SPIR-V and MSL identities, the entry
 points, captured attribute locations, the program-wide varying assignment,
 captured sampler name/unit bindings, the derived ordinary-uniform and
-uniform-array layout, and the resolved compiler identities and arguments. It
-does not copy or amend the workload: captured original state and a candidate
-executable stay distinct.
+uniform-array layout, the required `v = 1 - v` orientation for any sampler that
+reads a render-target texture, and the resolved compiler identities and
+arguments. It does not copy or amend the workload: captured original state and a
+candidate executable stay distinct.
 Replay the original workload on OpenGL and the same workload with the translated
 program on Metal:
 
@@ -117,9 +128,16 @@ python3.14 -m tools.replay --backend metal --input <workload-input-dir> \
 
 Only the documented subset is accepted (see [docs/workload.md](docs/workload.md));
 unsupported programs are refused with the construct named rather than
-translated differently. The synthetic translated-geometry workload is a
-mandatory independent qualification case; development replay alone is not
-qualification.
+translated differently. Development replay alone is not qualification.
+
+The mandatory qualification set is: `synthetic-gl`, `offscreen`,
+`offscreen-isolated-capture`, `offscreen-metal-translated`, `sprite`,
+`translated-geometry`, `translated-bindings`, `ordered-gl`, `ordered-metal` and
+`constant-buffer`. The two `ordered-*` cases share the protected synthetic
+`ordered-resource-continuity` input and pin its manifest, final and omission
+images, per-draw restore/post images and reviewed import record. Independent
+qualification requires an approved clean validator revision distinct from the
+candidate. A development `--self-test` never produces an aggregate pass.
 
 ## Static research
 
@@ -224,14 +242,14 @@ python3.14 -m validation.qualify \
   --validator-commit <approved-validator-sha> --out <fresh-dir>
 ```
 
-The mandatory acceptance set is the eight cases in `validation/qualify.py`:
-synthetic OpenGL, authentic offscreen OpenGL, the newly admitted authentic
-isolated-capture OpenGL draw, authentic isolated-capture Metal from the
-automatically translated program, authentic Sprite Metal, synthetic
-translated-geometry Metal, synthetic translated-bindings Metal and the
-reconstructed constant-buffer function. The translated cases run the
-materialized candidate translator in confinement and pass each artifact to the
-same Metal runner; the Metal cases also execute a real omission control.
+The mandatory acceptance set is the ten cases in `validation/qualify.py`:
+synthetic OpenGL, authentic offscreen OpenGL, the authentic isolated-capture
+OpenGL draw, authentic isolated-capture Metal from the automatically translated
+program, authentic Sprite Metal, synthetic translated-geometry Metal, synthetic
+translated-bindings Metal, the ordered OpenGL and ordered Metal continuity
+cases and the reconstructed constant-buffer function. The translated cases run
+the materialized candidate translator in confinement and pass each artifact to
+the same Metal runner; the Metal cases also execute a real omission control.
 
 `--case <name>` gives a focused diagnostic result (`focused-exact` /
 `focused-fail`); a focused result never implies an aggregate pass.
