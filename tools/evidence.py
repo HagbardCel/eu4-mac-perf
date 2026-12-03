@@ -56,16 +56,22 @@ def verified_file(directory: Path, relative: str, size: int,
     return data
 
 
-def workload_resource(document: dict, directory: Path, identity: str) -> bytes:
-    """Read one declared workload resource, verifying confinement and identity."""
+def workload_record(document: dict, identity: str) -> dict:
+    """Resolve exactly one declared workload resource identity."""
     matches = [record for record in document["resources"]
                if record["id"] == identity]
     if len(matches) != 1:
         raise EvidenceError(
             f"expected exactly one resource {identity}, found {len(matches)}")
-    record = matches[0]
+    return matches[0]
+
+
+def workload_resource(document: dict, directory: Path, identity: str) -> bytes:
+    """Read one declared workload resource, verifying confinement and identity."""
+    record = workload_record(document, identity)
     return verified_file(directory, record["blob"], record["bytes"],
                          record["sha256"])
+
 
 def admitted_output_file(path: Path, directory: Path) -> Path:
     """Admit a regular output file confined to its generated directory."""

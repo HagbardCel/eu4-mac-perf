@@ -73,13 +73,14 @@ One implementation observes OpenGL state and resources:
 from effective GL state immediately before submission, so the workload contract
 remains the single authority for rendering semantics; it adds only native
 witnesses and transaction-owned retained storage. `tools/capture/gl_serialize.mm`
-emits one canonical acquisition record whose resource table provides every
-identity, digest and extent once; the capture writer consumes that same table.
-Qualification projects the record into its existing comparison shape in
-`validation/qualify.py`; capture retains the full record and continuity witness.
+projects the canonical serialized descriptors and one resource declaration per
+payload. Capture retains a seeded workload and an acquisition witness that binds
+its digest and the post-draw image. Capture verification reuses the native loader
+without opening a graphics context. Qualification compares the same descriptor
+structure with pinned inputs, selecting applicable state from those inputs.
 
 The trusted qualification consumer (`validation/gl_observer.mm`) observes the
-complete input state before and after submission. The original-process consumer
+applicable rendering state before and after submission. These observations can lack attachment initialization. The original-process consumer
 (`tools/capture/gl_interpose.mm`) observes complete input state before and
 attachment continuity afterwards, forwards exactly once, verifies executable and
 loaded-library identity against the prepared request, and writes through the

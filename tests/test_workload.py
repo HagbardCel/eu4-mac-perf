@@ -10,7 +10,7 @@ from __future__ import annotations
 import unittest
 
 from tests import support
-from tools.evidence import EvidenceError, workload_resource
+from tools.evidence import EvidenceError, sha256_bytes, workload_resource
 from tools.replay import replay
 
 
@@ -40,6 +40,23 @@ class WorkloadContractTests(unittest.TestCase):
                             "internal_format": internal_format, "layout": layout,
                             "compressed": compressed, "row_stride": row_stride,
                             "data": "pre-color"}]}]
+
+        def explicit_texture(document, *, duplicate=False, missing=False):
+            texture(document, 0x8058, False, row_stride=8)
+            item = document["textures"][0]
+            sampler = {key: item.pop(key) for key in ("min_filter", "mag_filter", "wrap_s", "wrap_t")}
+            sampler["gl_sampler"] = gl = item.pop("gl_sampler")
+            item.update(id="surface", base_level=gl.pop("base_level"), max_level=gl.pop("max_level"))
+            document["texture_bindings"] = [{"unit": item.pop("unit"), "sampler": sampler,
+                                             "texture": "missing" if missing else item["id"]}]
+            if duplicate:
+                document["textures"].append(dict(item))
+
+        truncated_vertex = b"\0" * 20
+
+        def truncated_record(document):
+            record = next(r for r in document["resources"] if r["id"] == "vertex-buffer")
+            record.update(bytes=len(truncated_vertex), sha256=sha256_bytes(truncated_vertex))
 
         def indexed(document):
             seed = next(item for item in document["resources"]
@@ -103,6 +120,22 @@ class WorkloadContractTests(unittest.TestCase):
             "boolean supplied as an integer field": (
                 lambda d: d["target"].__setitem__("width", True),
                 "invalid_input", "required field"),
+            "truncated vertex payload with consistent identity": (
+                truncated_record, "invalid_input", "runs past",
+                lambda directory: (directory / "blobs/vertex.bin").write_bytes(truncated_vertex)),
+            "non-indexed draw with index buffer": (
+                lambda d: d["draw"].update(index_buffer="vertex-buffer"), "invalid_input", "index binding"),
+            "non-indexed draw with index offset": (
+                lambda d: d["draw"].update(index_offset=0), "invalid_input", "index binding"),
+            "unknown texture identity": (lambda d: explicit_texture(d, missing=True),
+                                         "invalid_input", "undeclared texture"),
+            "duplicate texture identity": (lambda d: explicit_texture(d, duplicate=True),
+                                           "invalid_input", "duplicate texture identity"),
+            "duplicate binding unit": (
+                lambda d: (explicit_texture(d), d["texture_bindings"].extend(d["texture_bindings"][:1])),
+                "invalid_input", "duplicate texture unit"),
+            "contradictory texture layout": (lambda d: texture(d, 0x8058, False, layout="RGBA16F"),
+                                             "invalid_input", "layout disagrees"),
             "indexed draw without index data": (
                 lambda d: d["draw"].__setitem__("indexed", True),
                 "invalid_input", "index"),

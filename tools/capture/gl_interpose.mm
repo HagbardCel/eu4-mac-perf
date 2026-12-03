@@ -444,26 +444,21 @@ static BOOL write_exclusive(int directory, int blobs, NSString *relative,
 }
 
 static BOOL write_payloads(int directory, const Eu4GlObservation *observation,
-                           NSArray *resources, NSMutableArray *artifacts) {
+                           NSDictionary *payloads, NSMutableArray *artifacts) {
     int blobs = openat(directory, "blobs", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (blobs < 0) return NO;
     BOOL ok = YES;
-    ok = ok && write_exclusive(directory, blobs, @"observed-0-restore.bgra",
-                               [NSData dataWithBytesNoCopy:(void *)observation->image[0]
-                                                    length:observation->image_bytes[0]
-                                              freeWhenDone:NO], artifacts);
-    ok = ok && write_exclusive(directory, blobs, @"observed-0-post.bgra",
-                               [NSData dataWithBytesNoCopy:(void *)observation->image[1]
-                                                    length:observation->image_bytes[1]
-                                              freeWhenDone:NO], artifacts);
-    for (NSDictionary *resource in resources) {
-        if (!ok) break;
-        NSString *relative = [NSString stringWithFormat:@"blobs/%@.bin",
-                              resource[@"id"]];
-        ok = write_exclusive(directory, blobs, relative, resource[@"data"], nil);
+    for (NSString *path in payloads) {
+        if (!write_exclusive(directory, blobs, path, payloads[path], nil)) {
+            ok = NO;
+            break;
+        }
     }
     close(blobs);
-    return ok;
+    NSData *post = [NSData dataWithBytesNoCopy:(void *)observation->image[1]
+                                         length:observation->image_bytes[1]
+                                   freeWhenDone:NO];
+    return ok && write_exclusive(directory, -1, @"observed-0-post.bgra", post, artifacts);
 }
 
 static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
@@ -480,7 +475,7 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
         Identity identity = {};
         NSString *failure = nil;
         NSString *failure_status = @"failed";
-        NSMutableArray *resources = [NSMutableArray array];
+        NSMutableDictionary *payloads = [NSMutableDictionary dictionary];
         NSMutableArray *artifacts = [NSMutableArray array];
         NSMutableDictionary *report = [@{
             @"request_sha256": text(g_config.request_sha256),
@@ -518,7 +513,7 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
                 failure = @"library_identity_mismatch";
             }
         }
-        NSDictionary *before = nil;
+        NSData *manifest = nil;
         if (failure == nil) {
             Eu4Draw draw = {.mode = (uint32_t)mode, .first = (int32_t)first,
                             .count = (uint32_t)count, .indexed = false,
@@ -551,8 +546,11 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
             }
         }
         if (failure == nil) {
-            before = eu4_gl_phase_record(&observation, 0, @"before", 0, 0,
-                                         resources);
+            NSDictionary *workload = eu4_gl_rendering_record(&observation, 0, payloads);
+            if (workload == nil) failure = @"workload_projection_failed";
+            else manifest = [NSJSONSerialization dataWithJSONObject:workload
+                                          options:NSJSONWritingSortedKeys error:NULL];
+            if (manifest == nil && failure == nil) failure = @"workload_serialization_failed";
         }
 
         /* Exactly one forwarding site, reached on every selected path. */
@@ -573,9 +571,8 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
                     @"reason": continuity ?: @""};
                 if (continuity != nil) {
                     failure = continuity;
-                } else if (before == nil ||
-                           !write_payloads(directory, &observation, resources,
-                                           artifacts)) {
+                } else if (!write_payloads(directory, &observation, payloads, artifacts) ||
+                           !write_exclusive(directory, -1, @"workload.json", manifest, artifacts)) {
                     failure = @"payload_write_failed";
                 }
             }
@@ -583,7 +580,8 @@ static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
 
         report[@"artifacts"] = artifacts;
         report[@"context"] = eu4_gl_context_record(&observation);
-        report[@"before"] = before ?: [NSNull null];
+        report[@"before"] = observation.continuity_present[0]
+            ? eu4_gl_continuity_record(&observation, 0) : [NSNull null];
         report[@"after"] = observation.continuity_present[1]
             ? eu4_gl_continuity_record(&observation, 1) : [NSNull null];
         report[@"status"] = failure == nil ? @"complete" : failure_status;

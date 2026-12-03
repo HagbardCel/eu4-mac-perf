@@ -75,7 +75,7 @@ int main(int argc, char **argv) {
         (void)mode;
         if (input == nil || output == nil) {
 #ifdef EU4_HOST_GL
-            fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit\n",
+            fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit|validate\n",
                     argv[0]);
 #else
             fprintf(stderr, "usage: %s --input <dir> --out <dir> [--program <artifact>]\n",
@@ -89,7 +89,8 @@ int main(int argc, char **argv) {
             return 2;
         }
         int omit = [mode isEqualToString:@"omit"] ? 1 : 0;
-        if (omit == 0 && [mode isEqualToString:@"draw"] == NO) {
+        bool validate = [mode isEqualToString:@"validate"];
+        if (!validate && omit == 0 && [mode isEqualToString:@"draw"] == NO) {
             fprintf(stderr, "unknown mode\n");
             return 2;
         }
@@ -109,6 +110,10 @@ int main(int argc, char **argv) {
         }
         NSDictionary *detail = nil;
 #ifdef EU4_HOST_GL
+        if (validate) {
+            eu4_workload_release(&workload);
+            return finish(output, EU4_OK, nil, nil);
+        }
         eu4_observer_configure(output.UTF8String, omit);
         Eu4GlIdentity identity = {};
         status = eu4_replay_gl(&workload, output.UTF8String, &identity, reason,

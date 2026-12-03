@@ -14,7 +14,7 @@ from pathlib import Path
 
 from tests import support
 from tools.compare import canonical_pixels, compare_pixels
-from tools.evidence import root, sha256_bytes, sha256_file
+from tools.evidence import root, sha256_bytes, sha256_file, workload_record
 from tools.replay import replay
 
 
@@ -22,7 +22,7 @@ class RenderingTests(unittest.TestCase):
     def test_public_fixture_rendering_contract(self):
         support.host(self, "gl")
         direct = support.direct(self)
-        fixture = support.REPO_ROOT / "tests/fixtures/tiny-gl"
+        fixture = support.FIXTURES / "tiny-gl"
         expected = bytes([255, 255, 0, 255]) * 16
         digest = sha256_file(fixture / "blobs/vertex.bin")
 
@@ -34,19 +34,17 @@ class RenderingTests(unittest.TestCase):
             post = [row for row in rows
                     if row["phase"] == "post" and row["transition"] == 0]
             self.assertEqual(len(post), 1, rows)
+            self.assertEqual(post[0]["submitted"], 1)
             return post[0]
 
         serialized_dir = support.scratch(self)
         post = execute(fixture, serialized_dir)
         self.assertEqual((serialized_dir / "result.bgra").read_bytes(), expected)
-        self.assertEqual(post["submitted"], 1)
-        attributes = post["attributes"]
-        self.assertEqual(set(attributes), {"in_POSITION", "in_TINT"})
-        for record in attributes.values():
-            self.assertEqual(post["resources"][record["buffer"]]["sha256"], digest)
-        # Interleaved attributes over one declared resource share one buffer.
-        shared = {record["buffer"] for record in attributes.values()}
-        self.assertEqual(len(shared), 1, attributes)
+        rendering = post["rendering"]
+        attributes = rendering["attributes"]
+        self.assertEqual({a["name"] for a in attributes}, {"in_POSITION", "in_TINT"})
+        vertex, = {a["buffer"] for a in attributes}
+        self.assertEqual(workload_record(rendering, vertex)["sha256"], digest)
 
         # The direct-native host must produce the same bytes.
         direct_dir = support.scratch(self)
@@ -77,8 +75,8 @@ class RenderingTests(unittest.TestCase):
         distinct = execute(directory, distinct_dir)
         self.assertEqual((distinct_dir / "result.bgra").read_bytes(), expected)
         identities = {record["buffer"]
-                      for record in distinct["attributes"].values()}
-        self.assertEqual(len(identities), 2, distinct["attributes"])
+                      for record in distinct["rendering"]["attributes"]}
+        self.assertEqual(len(identities), 2, distinct["rendering"]["attributes"])
 
         # Attachment storage format and framebuffer conversion are independent.
         directory, document = support.copy("tiny-gl", support.scratch(self))
@@ -87,7 +85,7 @@ class RenderingTests(unittest.TestCase):
         support.write_workload(directory, document)
         srgb = execute(directory, support.scratch(self))
         self.assertEqual(srgb["continuity"]["format"], 0x8C43)
-        self.assertEqual(srgb["state"]["framebuffer_srgb"], 0)
+        self.assertEqual(srgb["rendering"]["state"]["gl_state"]["framebuffer_srgb"], 0)
 
     def test_corrupted_sampled_texture_is_detected(self):
         support.host(self, "metal")

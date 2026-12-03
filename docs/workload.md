@@ -8,7 +8,7 @@ format.
 ```
 <input-dir>/
 ├── workload.json
-└── blobs/<files>
+└── payload files
 ```
 
 Every byte payload is a blob, declared once in `resources` with its identity.
@@ -142,22 +142,26 @@ natively.
 ## textures, bindings and samplers
 
 ```json
-{"unit": 0, "target": 3553, "target_name": "2D",
- "min_filter": 9729, "mag_filter": 9729, "wrap_s": 33071, "wrap_t": 33071,
- "levels": [{"level": 0, "width": 1235, "height": 175,
-             "internal_format": 32856, "layout": "BGRA8",
-             "compressed": false, "row_stride": 4940, "data": "texture"}],
- "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0, "max_lod": 1000.0,
-                "lod_bias": 0.0, "base_level": 0, "max_level": 1000,
-                "compare_mode": 0, "compare_func": 515, "anisotropy": 1.0}}
+{
+  "textures": [{"id": "image", "target": 3553, "base_level": 0, "max_level": 1000,
+                "levels": [{"level": 0, "width": 1235, "height": 175,
+                            "internal_format": 32856, "layout": "BGRA8", "compressed": false,
+                            "row_stride": 4940, "data": "texture-payload"}]}],
+  "texture_bindings": [{"unit": 0, "texture": "image",
+                        "sampler": {"min_filter": 9729, "mag_filter": 9729,
+                                    "wrap_s": 33071, "wrap_t": 33071,
+                                    "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0,
+                                      "max_lod": 1000.0, "lod_bias": 0.0,
+                                      "compare_mode": 0, "compare_func": 515, "anisotropy": 1.0}}}]
+}
 ```
 
-Each record defines one texture resource and one binding to its `unit`; distinct
-records are distinct resources even when their images match. The typed contract
-separates the image (`levels`, `target`, base/max level), the binding
-(`unit`, `texture_index`) and the sampling state (filters, wrap, LOD, compare,
-anisotropy). The serialized form does not yet reference one resource from
-multiple units.
+Texture IDs identify image resources. Multiple units can reference one ID,
+and distinct IDs can reference the same payload. Each unit appears once.
+Presence of the nested `gl_sampler` group records capture of the additional GL
+parameters. Frozen version 1 manifests without `texture_bindings` still load.
+Each legacy texture entry supplies a distinct resource and its own unit
+binding, with base/max levels in its legacy `gl_sampler` group.
 
 `target` must be `3553` (`GL_TEXTURE_2D`); no other target is represented.
 Supported structural representations are uncompressed RGBA8, RGBA16F and BC3
