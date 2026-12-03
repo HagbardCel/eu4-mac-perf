@@ -59,6 +59,46 @@ such invocations must respect the operator's protected-evidence policy.
 
 No additional sandboxing or authorization machinery is involved.
 
+## Static-research provenance
+
+The pinned executable's Ghidra project is an external research dependency. Its
+recording defaults to `$EU4_EVIDENCE_ROOT/original/ghidra_project.json`;
+`python3.14 -m tools.research --project-metadata <path>` selects another
+recording, such as existing historical metadata. The metadata names
+`project_dir`, `project_name`, `program_name` and `image_base`, and must agree
+with [knowledge/target.json](knowledge/target.json). The project directory and
+its `.gpr`/`.rep` members must already exist; they are never copied into the
+repository or the evidence root.
+
+A query opens that project with `-noanalysis -readOnly` and reports the program
+name, image base, executable SHA-256 and Ghidra version. Its `evidence_tier` is
+`static-analysis`. Every admitted response also carries the normalized query,
+the requested offset and limit for a paginated operation, and the SHA-256 of
+the exact metadata bytes parsed; the metadata path remains a useful locator but
+not an identity. Ghidra's digest identifies the binary imported into the project; it
+does not independently authenticate every byte of a subsequently modified
+database. Independent machine-byte verification against the original Mach-O is
+a stronger requirement and is introduced only when a function qualification
+needs it.
+
+Request bounds are part of the contract: collections allow 1–256 rows (default
+100), decompilation allows 1–16 384 Unicode characters (default 8 000), and an
+offset may equal the result size but not exceed it. A raw Java response above
+256 KiB is refused with a request for a smaller page; stdout and retained
+pretty-printed JSON may differ in size. `decompile` offsets and limits count
+Unicode code points. `resolve` is the only candidate-enumeration operation;
+other function operations return `absent` or `ambiguous` with `match_count` and
+no operation payload, and the caller resolves the exact RVA before repeating.
+
+Exploratory queries produce no retained artifact. `--out <fresh-dir>` admits a
+fresh output directory through `tools.evidence.admit_output()` and writes one
+`query.json`; the protected trees are never writable. Significant acceptance
+observations are retained under `$EU4_EVIDENCE_ROOT/research/`, outside the
+protected `original/` subtree. Established findings belong in
+`docs/knowledge/`, not in a query-artifact store. Opening the project rewrites
+Ghidra's transient `~index.dat`/`~index.bak` metadata; no program content is
+changed.
+
 ## Identity sources
 
 | Artifact           | Identity                                                           |

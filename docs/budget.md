@@ -4,7 +4,7 @@
 
 Count every tracked authored source path once, including blank lines and comments:
 
-`.c .cpp .h .hpp .m .mm .metal .vert .frag .glsl .msl .py .js .sh .S .def .cmake`, plus `CMakeLists.txt`.
+`.c .cpp .h .hpp .m .mm .metal .vert .frag .glsl .msl .java .py .js .sh .S .def .cmake`, plus `CMakeLists.txt`.
 
 Authored shader sources are executable rendering input and are counted wherever
 they live, including fixtures additionally to their test host.
@@ -156,3 +156,40 @@ overall 29,500-line repository objective is unchanged.
 The five-case run at the corrected revision is recorded in [status.md](status.md).
 Its report supersedes earlier reports without overwriting them.
 
+## Static research addition
+
+Measured against the rebased C.1 integration revision `e4fbaa9c` (9 498
+maintained LOC; the canonical C.1 budget section above records the approved
+9 498-line revision).
+
+| Responsibility | Preferred | Practical target | Actual |
+| --- | --- | --- | --- |
+| Python query interface (`tools/research.py`) | 210 | 305–325 | 341 |
+| Ghidra script (`tools/ghidra/QueryProgram.java`) | 330 | 435–455 | 469 |
+| Behavioural tests (`tests/test_research.py`) | 170 | 200–220 | 280 |
+| Shared process supervision (`tools/process.py`) | 40 | 41 | 41 |
+| Net shared changes (`tools/evidence.py`, `validation/worker.py`) | 0 | −13 | −13 |
+| **Net addition** | **750** | **~1 000** | **1 118** |
+| **Repository after this change** | **~10 248** | **~10 498** | **10 616** |
+
+The operator approved the phase-specific D.1 allocation on 2026-12-03:
+
+| D.1 approval | Value |
+| --- | --- |
+| Integration baseline | `e4fbaa9c8fabc444f40b99e2df4d3337fda9d91c` |
+| Baseline maintained LOC | 9 498 |
+| Production and enabling growth | +838 |
+| Test growth | +280 |
+| Approved D.1 net growth | +1 118 |
+| Resulting approved repository | 10 616 |
+| Overall architectural objective | 29 500 (unchanged) |
+
+The exception applies exclusively to D.1 and does not authorize further growth.
+
+This pass replaced the duplicated success/negative resolution admission with
+one collection-count-derived path, consolidated Python invocation handling,
+introduced Java `pageResult()`, removed the duplicate ambiguity diagnostic and
+removed ineffective test controls. The remaining difference is concentrated in
+the independent regression suite: the required identity, request-bound,
+resolution, pagination, execution-failure and retention controls are all
+retained. No correctness check or required negative control was removed.

@@ -15,6 +15,7 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | Metal execution                      | `renderer/metal/`    |
 | Offline shader translation           | `tools/shader_translate.py` |
 | Evidence and offline execution       | `tools/`             |
+| Static reverse engineering           | `tools/research.py`, `tools/ghidra/` |
 | Independent qualification            | `validation/`        |
 
 ## Layers
@@ -75,6 +76,11 @@ identity for an external attachment.
 - One OpenGL backend, one Metal backend. No generic backend class, factory or virtual dispatch layer.
 - Shared mathematical draw semantics live in `renderer/draw_semantics.h`: index decoding, signed base-vertex addition, accessed-vertex and attribute ranges, topology mapping and colour-write masks. There are no separate capture, GL, Metal and replay variants.
 - Shared helpers live with their natural functional owner. There is no `common/`, `core/`, `utils/` or `framework/` layer.
+- Ghidra is an external research dependency, not part of the rendering or
+  qualification runtime. The persistent project stays outside the repository
+  and the evidence root. `tools/research.py` is the one Python query interface
+  and `tools/ghidra/QueryProgram.java` the one Ghidra script; no renderer,
+  adapter, validator or DSH tool reimplements the query path.
 
 ## Capability contract
 
