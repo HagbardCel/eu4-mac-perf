@@ -26,6 +26,7 @@
             workspace: process.env.EU4_NATIVE_WORKSPACE,
             branch: process.env.EU4_NATIVE_BRANCH,
             gitDir: process.env.EU4_NATIVE_GIT_DIR,
+            head: process.env.EU4_NATIVE_HEAD,
             deadline: process.env.EU4_NATIVE_DEADLINE,
             stopPath: process.env.EU4_NATIVE_STOP
           })

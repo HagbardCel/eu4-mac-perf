@@ -1,8 +1,7 @@
 /** Session ownership, deadline, cancellation and Git checkpointing.
  *
- * One DSH session owns the bounded window. The absolute deadline is fixed at
- * launch and is never refreshed. A changed round becomes one ordinary commit
- * before the next round is admitted; unchanged rounds leave HEAD alone.
+ * A changed round becomes one ordinary commit before the next round is
+ * admitted. Qualification consumes the last settled commit; it never commits.
  */
 import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, writeFileSync } from 'node:fs'
@@ -12,11 +11,10 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 const GIT = '/usr/bin/git'
-
+const GIT_TIMEOUT = 15_000
+const SHA = /^[0-9a-f]{40}$/
 const ADMITTED_TREES = ['renderer/', 'tests/', 'docs/knowledge/']
 const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt'])
-const PROTECTED = ['validation/', 'dsh/', 'AGENTS.md', 'docs/budget.md',
-  'docs/architecture.md', 'tools/evidence.py', 'tools/compare.py', 'tools/process.py']
 const CONFLICTS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
 
 export const FOREGROUND_TOOLS = new Set([
@@ -25,136 +23,130 @@ export const FOREGROUND_TOOLS = new Set([
   'eu4_research', 'eu4_replay', 'eu4_compare', 'eu4_qualify',
 ])
 
-export async function checkpoint(config, reason) {
+export async function checkpoint(config, reason, expectedHead) {
   const { workspace, branch, gitDir } = config
-  const symbolic = (await git(workspace, ['symbolic-ref', '--quiet', 'HEAD'])).trim()
-  if (symbolic !== `refs/heads/${branch}`) {
+  if ((await git(workspace, ['rev-parse', 'HEAD'])).trim() !== expectedHead) {
+    throw new Error('checkpoint refuses an unexpected branch-history change')
+  }
+  if ((await git(workspace, ['symbolic-ref', '--quiet', 'HEAD'])).trim() !== `refs/heads/${branch}`) {
     throw new Error(`checkpoint requires the bound branch refs/heads/${branch}`)
   }
-  const resolved = (await git(workspace, ['rev-parse', '--absolute-git-dir'])).trim()
-  if (resolved !== gitDir) throw new Error('checkpoint Git metadata does not match the bound worktree')
+  if ((await git(workspace, ['rev-parse', '--absolute-git-dir'])).trim() !== gitDir) {
+    throw new Error('checkpoint Git metadata does not match the bound worktree')
+  }
   for (const name of CONFLICTS) {
-    if (existsSync(join(gitDir, name))) throw new Error(`checkpoint refuses an active Git operation: ${name}`)
+    if (existsSync(join(gitDir, name))) throw new Error(`checkpoint refuses active Git operation: ${name}`)
   }
   const entries = await status(workspace)
   const paths = new Set()
   for (const entry of entries) {
-    for (const path of [entry.path, entry.oldPath].filter(Boolean)) {
-      if (!admitted(path)) throw new Error(`checkpoint refuses a path outside the admitted scope: ${path}`)
-      paths.add(path)
+    if (!admitted(entry.path)) {
+      throw new Error(`checkpoint refuses a path outside the admitted scope: ${entry.path}`)
     }
-    if (!entry.code.includes('D')) {
-      const target = join(workspace, entry.path)
-      if (existsSync(target) && lstatSync(target).isSymbolicLink()) {
-        throw new Error(`checkpoint refuses a symlink: ${entry.path}`)
-      }
+    paths.add(entry.path)
+    if (entry.code.includes('D')) continue
+    let info
+    try {
+      info = lstatSync(join(workspace, entry.path))
+    } catch (error) {
+      if (error.code === 'ENOENT') continue
+      throw error
+    }
+    if (info.isSymbolicLink()) throw new Error(`checkpoint refuses a symlink: ${entry.path}`)
+  }
+  if (!entries.length) return expectedHead
+  const list = [...paths].sort()
+  await git(workspace, ['add', '-A', '--', ...list])
+  for (const record of (await git(workspace, ['ls-files', '-s', '-z', '--', ...list])).split('\0')) {
+    if (record && ['120000', '160000'].includes(record.slice(0, 6))) {
+      throw new Error(`checkpoint refuses a staged symlink or gitlink: ${record.slice(6)}`)
     }
   }
-  if (!entries.length) return (await git(workspace, ['rev-parse', 'HEAD'])).trim()
-  await git(workspace, ['add', '-A', '--', ...[...paths].sort()])
-  await git(workspace, [
-    '-c', 'user.name=eu4-dsh', '-c', 'user.email=eu4-dsh@localhost',
-    'commit', '--no-verify', '-m', `Candidate checkpoint: ${reason}`,
-  ])
+  await git(workspace, ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+    '-c', 'commit.gpgSign=false', '-c', 'user.name=eu4-dsh',
+    '-c', 'user.email=eu4-dsh@localhost', 'commit', '--no-verify',
+    '-m', `Candidate checkpoint: ${reason}`])
   const head = (await git(workspace, ['rev-parse', 'HEAD'])).trim()
-  if ((await status(workspace)).length) {
-    throw new Error('checkpoint did not leave a clean candidate worktree')
-  }
+  if ((await status(workspace)).length) throw new Error('checkpoint did not leave a clean worktree')
   return head
 }
 
 async function git(workspace, args) {
   const { stdout } = await run(GIT, ['-C', workspace, ...args], {
-    cwd: workspace,
-    maxBuffer: 16 * 1024 * 1024,
+    cwd: workspace, maxBuffer: 16 * 1024 * 1024, timeout: GIT_TIMEOUT,
     env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', HOME: process.env.HOME ?? '/tmp' },
   })
   return stdout
 }
 
 async function status(workspace) {
-  const raw = await git(workspace, ['status', '--porcelain=v1', '-z',
+  const raw = await git(workspace, ['status', '--porcelain=v1', '-z', '--no-renames',
     '--untracked-files=all', '--ignored=no'])
-  const tokens = raw.split('\0')
   const entries = []
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index]
+  for (const token of raw.split('\0')) {
     if (!token) continue
     const code = token.slice(0, 2)
     if (['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(code)) {
       throw new Error(`checkpoint refuses an unmerged path: ${token.slice(3)}`)
     }
-    const entry = { code, path: token.slice(3) }
-    if (code.includes('R') || code.includes('C')) {
-      entry.oldPath = tokens[(index += 1)]
-    }
-    entries.push(entry)
+    entries.push({ code, path: token.slice(3) })
   }
   return entries
 }
 
 function admitted(path) {
   if (!path || path.startsWith('/') || path.split('/').includes('..')) return false
-  if (PROTECTED.some(item => path === item || path.startsWith(item))) return false
   return ADMITTED_FILES.has(path) || ADMITTED_TREES.some(item => path.startsWith(item))
 }
 
 export function createSession(ctx, config) {
-  const { workspace, branch, gitDir, deadline, stopPath } = config
+  const { workspace, branch, gitDir, head, deadline, stopPath } = config
+  for (const name of ['subprocess', 'sandbox', 'sandboxPolicy', 'jobs']) {
+    if (!ctx.get(name)) throw new Error(`the bounded EU4 session requires the ${name} service`)
+  }
   const remaining = Number(deadline) * 1000 - Date.now()
   const expires = performance.now() + remaining
   const stopController = new AbortController()
-  let owner
-  let admittedTurn
-  let pending
-  let writing
-  let failure = !workspace || !branch || !gitDir || !Number.isFinite(remaining)
-    ? new Error('the EU4 session requires a bound workspace, branch, Git metadata and deadline')
-    : undefined
-  let stopped = false
-  let shutdown
-  let round
+  let owner, admittedTurn, pending, writing, stopped = false, shutdown, round
+  let lastSettled = head
+  let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
+    ? new Error('the EU4 session requires a bound initial commit and deadline') : undefined
 
   const expired = () => stopped || performance.now() >= expires || Date.now() >= Number(deadline) * 1000
   const owns = agent => Boolean(owner && agent && agent.session === owner.session)
-  const activeJobs = () => ctx.get('jobs')?.list(owner.session.id)
-    .filter(job => job.finishedAt === undefined) ?? []
+  const activeJobs = () => ctx.get('jobs').list(owner.session.id)
+    .filter(job => job.finishedAt === undefined)
 
-  // A closed job result only proves the shell exited. DSH's subprocess handle
-  // observes the managed process group, which is what checkpointing waits for.
   ctx.effect(() => {
     const runtime = ctx.get('subprocess')
-    if (!runtime) {
-      failure = new Error('the native subprocess service is unavailable')
-      return
-    }
     const spawn = runtime.spawn
     runtime.spawn = function tracked(spec) {
       const current = round
       if (!current) return spawn.call(this, spec)
-      const signal = spec.signal
-        ? AbortSignal.any([spec.signal, current.stop.signal])
-        : current.stop.signal
+      const signal = spec.signal ? AbortSignal.any([spec.signal, current.stop.signal]) : current.stop.signal
       const handle = spawn.call(this, { ...spec, signal })
       const exited = handle.waitForExit().catch(() => false)
-      current.exited = Promise.all([current.exited, exited])
-        .then(([prior, next]) => prior && next)
+      current.exited = Promise.all([current.exited, exited]).then(([prior, next]) => prior && next)
       return handle
     }
     return () => { runtime.spawn = spawn }
   })
 
-  async function settleWriters() {
-    if (!owner) return
-    round?.stop.abort()
-    const registry = ctx.get('jobs')
-    const jobs = activeJobs()
-    for (const job of jobs) registry?.kill(job.id, owner.session.id)
-    await Promise.all(jobs.map(job => registry?.wait(job.id, 15_000, owner.session.id)))
-    if (activeJobs().length) throw new Error('native jobs did not confirm shutdown')
-    if (round && !await Promise.race([round.exited, delay(15_000, false, { ref: false })])) {
-      throw new Error('native shell processes did not confirm shutdown')
-    }
+  function settleRound(current) {
+    if (!current) return Promise.resolve()
+    if (current.settling) return current.settling
+    current.stop.abort()
+    current.settling = (async () => {
+      const registry = ctx.get('jobs')
+      const jobs = activeJobs()
+      for (const job of jobs) registry.kill(job.id, owner.session.id)
+      await Promise.all(jobs.map(job => registry.wait(job.id, 15_000, owner.session.id)))
+      if (activeJobs().length) throw new Error('native jobs did not confirm shutdown')
+      if (!await Promise.race([current.exited, delay(15_000, false, { ref: false })])) {
+        throw new Error('native shell processes did not confirm shutdown')
+      }
+    })().catch(error => { failure ??= error; throw error })
+    return current.settling
   }
 
   async function flush(session) {
@@ -164,15 +156,15 @@ export function createSession(ctx, config) {
     const turn = pending
     writing = (async () => {
       await shutdown
-      await settleWriters()
+      await settleRound(round)
       if (ctx.get('terminals')?.list(owner).length) {
         throw new Error('cannot checkpoint while native terminals remain active')
       }
-      const head = await checkpoint(config, `round ${turn}`)
+      lastSettled = await checkpoint(config, `round ${turn}`, lastSettled)
       pending = undefined
       round = undefined
-      ctx.logger.info(`candidate checkpoint ${head}`)
-    })().catch(error => { failure = error; throw error }).finally(() => { writing = undefined })
+      ctx.logger.info(`candidate checkpoint ${lastSettled}`)
+    })().catch(error => { failure ??= error; throw error }).finally(() => { writing = undefined })
     return writing
   }
 
@@ -181,19 +173,27 @@ export function createSession(ctx, config) {
     stopped = true
     stopController.abort()
     if (stopPath) {
-      try {
-        writeFileSync(stopPath, '', { mode: 0o600 })
-      } catch (error) {
-        ctx.logger.error(error)
-      }
+      try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
     }
     if (!owner) return
-    shutdown = Promise.resolve().then(async () => {
+    shutdown = (async () => {
       ctx.goals.disarm(owner)
       if (cancelTurn) owner.cancel({ kind: 'user' })
-      await settleWriters()
-    })
+      await settleRound(round)
+    })()
     return shutdown
+  }
+
+  async function qualificationTarget() {
+    if (failure) throw failure
+    if (expired()) throw new Error('the bounded scientific session has closed admission')
+    if ((await git(workspace, ['rev-parse', 'HEAD'])).trim() !== lastSettled) {
+      throw new Error('qualification requires the last settled checkpoint; finish the round first')
+    }
+    if ((await status(workspace)).length) {
+      throw new Error('qualification requires a clean candidate worktree; finish the round first')
+    }
+    return lastSettled
   }
 
   ctx.effect(() => {
@@ -235,7 +235,6 @@ export function createSession(ctx, config) {
   ctx.on('agent/pre-step', async ({ agent, turn }, next) => {
     if (expired() || failure || agent.session.header.cwd !== workspace
         || (owner && !owns(agent))) return { kind: 'reject' }
-    // A session that already has history is not the fresh window's owner.
     if (!owner && agent.session.snapshotEvents().some(event => event.type === 'user/message')) {
       return { kind: 'reject' }
     }
@@ -254,12 +253,10 @@ export function createSession(ctx, config) {
   })
 
   ctx.effect(() => ctx.tools.guard(exec => {
-    if (!owns(exec.agent) || admittedTurn === undefined || expired()
-        || pending !== undefined || writing || failure) {
-      return 'the bounded EU4 session has closed admission'
-    }
-    const policy = ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session })
-    if (policy?.mode !== 'workspace-write' || policy.workspaceRoot !== workspace
+    if (!owns(exec.agent) || admittedTurn === undefined || expired() || pending !== undefined
+        || writing || failure) return 'the bounded EU4 session has closed admission'
+    const policy = ctx.get('sandboxPolicy').resolve({ session: exec.agent.session })
+    if (policy.mode !== 'workspace-write' || policy.workspaceRoot !== workspace
         || policy.additionalWritableRoots?.length) {
       return 'the bounded EU4 session requires confined workspace writes'
     }
@@ -281,8 +278,7 @@ export function createSession(ctx, config) {
       signals.push(AbortSignal.timeout(Math.max(1, Math.ceil(remainingMs()))))
       return AbortSignal.any(signals)
     },
-    remainingMs,
-    checkpoint: reason => checkpoint(config, reason),
+    remainingMs, settled: () => lastSettled, qualificationTarget,
   }
 
   function remainingMs() {

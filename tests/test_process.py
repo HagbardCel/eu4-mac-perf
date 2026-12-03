@@ -1,34 +1,31 @@
-"""Bounded process supervision: cancellation and deadline cleanup.
-
-These launch a real Python supervisor through ``tools.process.run`` and check
-that its compiler-like descendants die with it. Mocks would not establish the
-process-group behaviour.
-"""
+"""Bounded process supervision: completion, timeout and external cancellation."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
+
+from tests import support
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHILD = """
 import os, subprocess, sys, time
-sleep = subprocess.Popen(['/bin/sleep', '300'])
-open(sys.argv[1], 'w').write(str(sleep.pid))
+descendant = subprocess.Popen(['/bin/sleep', '300'], stdin=subprocess.DEVNULL,
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+open(sys.argv[1], 'w').write(str(descendant.pid))
 open(sys.argv[2], 'w').write(str(os.getpid()))
-time.sleep(300)
+if sys.argv[3] != 'completion':
+    time.sleep(300)
 """
 SUPERVISOR = """
+import sys
 from tools.process import run
-run([__import__('sys').executable, '-c', {child!r}, *__import__('sys').argv[1:3]],
-    timeout={timeout})
+run([sys.executable, '-c', {child!r}, *sys.argv[1:4]], timeout={timeout})
 """
 
 
@@ -40,55 +37,53 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _wait_gone(pids: list[int], seconds: float = 15) -> None:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline and any(_alive(pid) for pid in pids):
-        time.sleep(0.1)
-    for pid in pids:
-        if _alive(pid):
-            os.kill(pid, signal.SIGKILL)
-    if any(_alive(pid) for pid in pids):
-        raise AssertionError(f"workers survived: {[pid for pid in pids if _alive(pid)]}")
-
-
 class ProcessSupervision(unittest.TestCase):
-    def supervise(self, timeout: float) -> tuple[subprocess.Popen, Path, Path]:
-        scratch = Path(tempfile.mkdtemp(prefix="eu4-process-"))
-        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
-        sleep_pid = scratch / "sleep.pid"
-        child_pid = scratch / "child.pid"
+    def start(self, mode: str, timeout: float) -> tuple[subprocess.Popen, list[int]]:
+        scratch = support.scratch(self, prefix="eu4-process-")
+        sleep_pid, child_pid = scratch / "sleep.pid", scratch / "child.pid"
         supervisor = subprocess.Popen(
             [sys.executable, "-c", SUPERVISOR.format(child=CHILD, timeout=timeout),
-             str(sleep_pid), str(child_pid)],
-            cwd=REPO_ROOT, env={**os.environ, "PYTHONPATH": str(REPO_ROOT)})
-        self.addCleanup(lambda: supervisor.poll() is not None or supervisor.kill())
+             str(sleep_pid), str(child_pid), mode], cwd=REPO_ROOT)
+        self.addCleanup(lambda: supervisor.poll() is None and (supervisor.kill(), supervisor.wait()))
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline and not (sleep_pid.is_file() and child_pid.is_file()):
             time.sleep(0.05)
         self.assertTrue(sleep_pid.is_file() and child_pid.is_file(), "workers did not start")
-        return supervisor, sleep_pid, child_pid
+        return supervisor, [int(sleep_pid.read_text()), int(child_pid.read_text())]
 
-    def test_sigterm_kills_the_worker_group(self) -> None:
-        supervisor, sleep_pid, child_pid = self.supervise(600)
-        pids = [int(sleep_pid.read_text()), int(child_pid.read_text())]
+    def observe(self, pids: list[int]) -> None:
+        deadline = time.monotonic() + 15
+        survivors = pids
+        while time.monotonic() < deadline:
+            survivors = [pid for pid in pids if _alive(pid)]
+            if not survivors:
+                break
+            time.sleep(0.02)
         try:
-            self.assertTrue(all(_alive(pid) for pid in pids))
-            supervisor.send_signal(signal.SIGTERM)
-            self.assertEqual(supervisor.wait(timeout=15), 128 + signal.SIGTERM)
-            _wait_gone(pids)
+            self.assertFalse(survivors, f"workers survived: {survivors}")
         finally:
-            supervisor.poll() is None and supervisor.kill()
+            for pid in survivors:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
-    def test_deadline_kills_the_worker_group(self) -> None:
-        started = time.monotonic()
-        supervisor, sleep_pid, child_pid = self.supervise(0.5)
-        pids = [int(sleep_pid.read_text()), int(child_pid.read_text())]
-        try:
-            self.assertNotEqual(supervisor.wait(timeout=15), 0)
-            self.assertLess(time.monotonic() - started, 15)
-            _wait_gone(pids)
-        finally:
-            supervisor.poll() is None and supervisor.kill()
+    def test_normal_completion_terminates_a_lingering_descendant(self) -> None:
+        supervisor, pids = self.start("completion", 5)
+        self.assertEqual(supervisor.wait(timeout=15), 0)
+        self.observe(pids)
+
+    def test_timeout_terminates_the_worker_group(self) -> None:
+        supervisor, pids = self.start("timeout", 0.5)
+        self.assertNotEqual(supervisor.wait(timeout=15), 0)
+        self.observe(pids)
+
+    def test_sigterm_terminates_the_worker_group(self) -> None:
+        supervisor, pids = self.start("sigterm", 600)
+        self.assertTrue(all(_alive(pid) for pid in pids), "workers are not alive")
+        supervisor.send_signal(signal.SIGTERM)
+        self.assertEqual(supervisor.wait(timeout=15), 128 + signal.SIGTERM)
+        self.observe(pids)
 
 
 if __name__ == "__main__":

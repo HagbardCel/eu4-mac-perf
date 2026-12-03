@@ -69,6 +69,9 @@ def main(argv: list[str] | None = None) -> int:
     except TimeoutError as expired:
         print(f"replay: {expired}", file=sys.stderr)
         return 1
+    except ValueError as invalid:
+        print(f"replay: {invalid}", file=sys.stderr)
+        return 2
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["ok"] else 1
 

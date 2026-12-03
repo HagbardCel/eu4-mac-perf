@@ -135,12 +135,19 @@ framework or tool dispatcher.
 
 One linked candidate worktree, one approved validator revision, the trusted
 integration checkout, the Python interpreter and the evidence root are bound at
-launch. An absolute deadline is fixed at the same point and cannot be refreshed
-by a round, retry, reconnect or tool call. Git owns checkpoints and recovery;
-the qualifier owns scientific acceptance, and an agent declaring its goal
-complete is not a qualification decision. Qualification is invoked from the
+launch. The candidate must not overlap the integration checkout, and trusted
+locations must not sit inside candidate-writable temporary storage. A
+nonblocking lock on the dedicated home and on the candidate's Git worktree
+metadata is held for the process lifetime. An absolute deadline is fixed at the
+same point and cannot be refreshed by a round, retry, reconnect or tool call.
+
+The only automatic Git mutation is the end-of-round checkpoint. Qualification
+consumes the last settled commit; it never creates one. Git owns checkpoints and
+recovery; the qualifier owns scientific acceptance, and an agent declaring its
+goal complete is not a qualification decision. Qualification is invoked from the
 approved clean validator checkout with a fresh trusted output directory; the
 candidate's workspace-write confinement never governs that fixed invocation.
+Model-supplied filesystem paths are always relative to the bound candidate.
 
 ## Qualification
 

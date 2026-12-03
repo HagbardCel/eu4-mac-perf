@@ -38,19 +38,29 @@ The launcher refuses to start unless:
 
 - the candidate is a clean, registered linked worktree on a named branch;
 - the validator is a distinct, clean checkout at exactly the approved commit;
-- the candidate, validator, evidence root and dedicated DSH home do not overlap;
+- the candidate and the integration checkout do not overlap; the candidate,
+  validator, evidence root, dedicated DSH home, trusted interpreter and shared
+  Git metadata are not inside writable temporary storage;
+- trusted components are not inside the candidate, and the candidate is not
+  inside the integration checkout or validator;
 - the profile is provisioned from the tracked patch and `@eu4/dsh` resolves to
   this checkout;
 - the composed profile enables the native goal, goal driver, sandbox and EU4
   rows, disables scheduling, terminals and extra workspace roots, and selects
   the confined `workspace-write`/`never` permission preset;
-- the bound Python interpreter imports NumPy.
+- the bound Python interpreter imports NumPy, and the qualifier's `PATH`,
+  `HOME` and `TMPDIR` are not candidate-controlled;
+- optional `EU4_GL_HOST`/`EU4_METAL_HOST` overrides name executables inside the
+  candidate's `.build` storage.
 
-The launcher resolves the evidence root through `tools.evidence.root()`,
-registers the candidate in the DSH workspace registry, binds the absolute
-deadline and starts the web profile. Provider selection and credentials remain
-native DSH responsibilities; `EU4_DSH_PROVIDER` and `EU4_DSH_MODEL` override the
-default `opencode-go/deepseek-v4.1-flash`.
+The launcher imports `tools.evidence.root()` directly, registers the candidate
+in the DSH workspace registry, binds the initial HEAD, absolute deadline and
+trusted qualifier environment, and starts the web profile. It holds a
+nonblocking lock on the dedicated home and on the candidate's Git worktree
+metadata for the process lifetime, across the `exec`; a second launcher for the
+same active candidate fails without modifying anything. Provider selection and
+credentials remain native DSH responsibilities; `EU4_DSH_PROVIDER` and
+`EU4_DSH_MODEL` override the default `opencode-go/deepseek-v4.1-flash`.
 
 Start a fresh session in the selected workspace and submit a native `/goal`.
 Model rounds are DSH rounds; nothing in this directory drives continuation.
@@ -64,22 +74,28 @@ Model rounds are DSH rounds; nothing in this directory drives continuation.
 | `eu4_compare` | `tools.compare` | trusted integration checkout |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout |
 
-Each tool maps validated arguments to an argument array and spawns the Python
+Each tool maps model arguments to an argument array and spawns the Python
 module through DSH's subprocess service; there is no Python tool dispatcher.
-Valid JSON remains a scientific result even on a nonzero exit: an image
-difference is a disagreement, and an unavailable research status is a capability
-result. Malformed or truncated output is an execution failure.
+Every model-supplied path is interpreted relative to the bound candidate
+workspace (absolute evidence paths remain absolute); `.build/` is the normal
+scratch location for development output. Only completed JSON objects are
+accepted: exit 0 or 1 returns the scientific result, a signalled process is an
+interruption, and malformed, truncated, scalar/array or unexpectedly exited
+output is an execution failure.
 
 `eu4_replay` executes the candidate checkout and its development hosts. It is
 not independent qualification, which runs from the approved validator checkout
 with its own compilation and observation.
 
-`eu4_qualify` takes only an optional `--case`. The candidate worktree, checkpoint
-commit, validator checkout, approved validator commit and a fresh trusted output
-directory are bound by the launcher. The tool checkpoints the current round
-first and requires a clean worktree. Its fixed module root and restricted
-environment are not a general privileged command interface; if the deployment
-cannot establish that separation, run qualification manually instead.
+`eu4_qualify` takes only an optional `--case`. It submits the last settled
+checkpoint, never the uncommitted state of the current round: the candidate
+worktree must be clean and HEAD must equal the last successful end-of-round
+commit, otherwise the tool returns a precise diagnostic. The candidate,
+validator, commit identities and fresh trusted output directory are bound by
+the launcher; the result includes the retained `qualification.json` location.
+Its fixed module root and bound environment are not a general privileged
+command interface; if the deployment cannot establish that separation, run
+qualification manually instead.
 
 ## Deadline, cancellation, checkpoints
 
@@ -88,17 +104,20 @@ refreshed by a round, retry, reconnect or tool call. The first eligible session
 in the bound workspace owns the window. At expiry or after an operator
 cancellation the integration closes admission, disarms native continuation,
 cancels the active round, aborts registered workers and waits for observable
-process-group termination. A stop marker is written under the dedicated home;
-its path is printed at launch.
+process-group termination through one memoized settlement per round. The stop
+marker under the dedicated home records admission closure only; it is not a
+shutdown receipt. The services used by the bounded session (subprocess, sandbox,
+sandbox policy and jobs) are required at plugin activation.
 
 A changed round is committed once as an ordinary candidate commit before the
-next round is admitted. Unchanged rounds create no commit. Admitted paths are
-`renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt` and
-`requirements.txt`; `validation/`, `dsh/`, `AGENTS.md`, `docs/architecture.md`,
-`docs/budget.md`, `tools/evidence.py`, `tools/compare.py` and
-`tools/process.py` are protected. Unexpected paths, active Git operations,
-unmerged entries, symlinks and a dirty post-commit worktree fail the checkpoint
-and close continuation while preserving every file.
+next round is admitted; unchanged rounds create no commit. The positive
+allowlist is `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt` and
+`requirements.txt`; everything else is refused. The checkpoint also refuses an
+unexpected branch-history change, active Git operations, unmerged entries,
+dangling or staged symlinks, gitlinks and a dirty post-commit worktree. Git runs
+with a 15-second timeout and with hooks, fsmonitor and GPG signing disabled;
+failure preserves every file and closes continuation. This is the only
+automatic Git mutation path.
 
 Recovery is ordinary Git and DSH inspection:
 

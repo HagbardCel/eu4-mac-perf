@@ -1316,7 +1316,8 @@ def write_report(report: dict, output: Path) -> dict:
     return report
 
 
-def summary(report: dict, selected: str | None = None) -> dict:
+def summary(report: dict, selected: str | None = None,
+            output: Path | None = None) -> dict:
     """The machine-readable presentation of an existing report.
 
     It re-states the report's own verdict and case statuses; it is deliberately
@@ -1329,14 +1330,17 @@ def summary(report: dict, selected: str | None = None) -> dict:
         if entry.get("problems"):
             case["problems"] = list(entry["problems"])
         cases.append(case)
-    return {
-        "candidate_commit": report.get("candidate_commit"),
-        "validator_commit": report.get("validator_commit"),
-        "independent": report.get("independent"),
+    document = {
+        "candidate_commit": report["candidate_commit"],
+        "validator_commit": report["validator_commit"],
+        "independent": report["independent"],
         "focused": report.get("focused", selected is not None),
-        "verdict": report.get("verdict", "fail"),
+        "verdict": report["verdict"],
         "cases": cases,
     }
+    if output is not None:
+        document["report"] = str((Path(output) / "qualification.json").resolve())
+    return document
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1361,7 +1365,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"qualification refused: {problem.status}: {problem}")
         return 2
     if arguments.json_summary:
-        print(json.dumps(summary(report, arguments.case), sort_keys=True))
+        print(json.dumps(summary(report, arguments.case, arguments.out), sort_keys=True))
         return 0 if report["verdict"] in ("pass", "focused-exact") else 1
     for entry in report["cases"]:
         print(f"{entry['id']}: {entry['status']}")

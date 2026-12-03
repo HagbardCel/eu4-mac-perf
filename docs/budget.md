@@ -262,52 +262,50 @@ still required.
 ## Native agent integration addition (G.1)
 
 Measured against the current `redevelopment` base `bf71a7d8` (10,577 maintained
-LOC by the documented extension set). The proposed G.1 allocation was 935
-preferred / 950 / 1,100 maximum; it was explicitly an estimate, not an approved
-budget. The branch is rebased onto `redevelopment` after the D.1 merge.
+LOC by the documented extension set). The original G.1 proposal was 935
+preferred / 950 / 1,100 maximum; it was an estimate, not an approved budget.
 
 | Responsibility | Proposed | Actual |
 | --- | --- | --- |
-| DSH plugin entry and package configuration | 30 | 47 |
-| Native scientific tools and invocation | 165 | 211 |
-| Session lifecycle and admission | 145 | 170 |
+| DSH plugin entry and package configuration | 30 | 39 |
+| Native scientific tools and invocation | 165 | 183 |
+| Session lifecycle and admission | 145 | 166 |
 | Git checkpointing | 65 | 121 |
 | Trusted launcher | 140 | 245 |
-| Provisioning and profile | 65 | 95 |
-| Shared process generalization, net | 30 | 57 |
-| Replay bounded execution, net | 0 | 5 |
-| Qualification summary CLI | 25 | 28 |
-| **Enabling infrastructure** | **665** | **979** |
-| Node integration tests | 180 | 315 |
-| Python process tests | 75 | 95 |
-| Qualification summary coverage | 15 | 23 |
-| **Tests** | **270** | **433** |
-| **Net addition, counted set** | **935** | **1,412** |
-| Net addition without executable configuration | — | 1,331 |
-| **Repository after this change, counted set** | — | **11,989** |
+| Provisioning and profile | 65 | 96 |
+| Shared process generalization, net | 30 | 40 |
+| Replay bounded execution, net | 0 | 8 |
+| Qualification summary CLI | 25 | 32 |
+| **Enabling infrastructure** | **665** | **930** |
+| Node integration tests | 180 | 284 |
+| Python process tests (transferred from D.1) | 75 | 90 |
+| Qualification summary coverage | 15 | 31 |
+| Tests removed from `tests/test_research.py` | 0 | −34 |
+| **Tests, net** | **270** | **371** |
+| **Net addition** | **935** | **1,301** |
+| **Repository after this change** | — | **11,878** |
 
-The addition is 312 lines (28 %) above the proposed 1,100 maximum and 462 lines
-above the 950 preferred estimate, so the operator must approve the deviation
-before merge. Counting the 65-line profile overlay and 16-line plugin manifest
-adds 81 lines under the executable-configuration clarification below; the
-standard extension set alone is 1,331 net.
+The correction pass removed 111 lines from the reviewed 1,412 (−7.9 %): it
+replaced the two checkpoint entry paths with one settled checkpoint, consolidated
+worker settlement, moved process cleanup coverage into the shared process test,
+and removed duplicated CLI validation. The residual is 201 above the proposed
+1,100 maximum and 251 above the 1,050 preferred figure. The remaining overrun is
+the trust-boundary work the review required:
 
-The overrun is concentrated in:
+- launcher overlap enforcement, trusted temporary-storage checks, bound
+  qualifier environment and lifetime locks (+50 over the original launcher
+  estimate);
+- the single settled-checkpoint contract, staged file-type admission, bounded
+  Git and unexpected-HEAD refusal (+56 over the checkpoint estimate);
+- independent tool-routing, environment-isolation, malformed-result, path
+  admission, cancellation and real Git sequencing controls (+71 over the test
+  estimate).
 
-- the launcher's startup admission (candidate/validator/profile/evidence
-  separation), 105 above its estimate;
-- the checkpoint (NUL status parsing, protected-path admission, conflict and
-  clean-worktree checks), 56 above;
-- behaviour tests that exercise real subprocess-group cancellation, real Git
-  worktree checkpointing and argument-binding refusals, 163 above.
-
-No scientific production path was added. The scientific source closure is
-unchanged except for the shared process supervisor, the replay timeout and the
-qualification summary presentation, all integrated rather than duplicated. The
-alternative to the process and checkpoint tests would be mocks, which cannot
-establish process-group termination or real commit sequencing; the acceptance
-checklist explicitly rejects that substitute. No formatting was compressed and
-no test was weakened to reach the proposed figures.
+No correctness check, negative control or independent regression was removed to
+reach the proposed bound, and no formatting was compressed. The operator must
+approve the residual 1,301-line addition before merge; if the bound is binding,
+the only remaining removals are required validation branches or independent
+tests, which the review asked to strengthen.
 
 ### Accounting correction
 
