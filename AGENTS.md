@@ -82,6 +82,9 @@ Do not select rendering behavior based on a case identifier, caller RVA, scene, 
 
 Do not maintain obsolete compatibility interfaces unless a concrete, approved consumer requires them. Any temporary compatibility mechanism must have an explicit retirement condition.
 
+Immutable evidence can justify a narrow compatibility adapter. Convert at the
+boundary into the canonical representation and share validation and execution.
+
 Remove superseded implementations and their redundant tests when their replacement is established.
 
 ## 4. Permanent architectural boundaries
@@ -97,6 +100,11 @@ Maintain one canonical owner per responsibility.
 - Comparison code evaluates observations.
 - Independent qualification owns reference selection, trusted execution and qualification decisions.
 - Scientific knowledge records established findings and uncertainty.
+
+The canonical typed and serialized workload contracts own rendering inputs.
+Acquisition witnesses retain provenance and observation continuity. Consumers
+reuse canonical workload admission. Keep resource identity separate from
+payload identity across native state, serialization and comparison.
 
 Maintain one OpenGL backend and one Metal backend.
 
@@ -254,6 +262,9 @@ Any nonzero tolerance requires explicit scientific justification, a defined scop
 The candidate implementation must not determine its own scientific correctness.
 
 The trusted qualifier owns mandatory case selection, input verification, reference identity, independent build, applicable observations, comparison rules and final verdict.
+
+Compare all applicable captured state against the trusted input. Verify state
+restoration independently of agreement between executions and final pixels.
 
 Candidate execution receives only the required inputs and a bounded output destination.
 

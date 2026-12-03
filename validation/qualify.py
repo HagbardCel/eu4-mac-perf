@@ -22,7 +22,7 @@ import tempfile
 from tools.compare import canonical_pixels, compare_pixels
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root,
-                            sha256_bytes, sha256_file, workload_resource)
+                            legacy_gl_context, sha256_bytes, sha256_file, workload_record, workload_resource)
 from validation import function_compare
 from validation import worker
 
@@ -281,27 +281,11 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
                          "-o", str(observation)],
                         directory=build_dir, readable=readable,
                         linker=Path(tools["linker"])))
-    observer = build_dir / "observer.o"
-    recipe.append(build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
-                         "-fobjc-arc",
-                         "-I", str(REPO_ROOT / "renderer"),
-                         "-I", str(REPO_ROOT / "tools"), "-c",
-                         str(REPO_ROOT / "validation/gl_observer.mm"),
-                         "-o", str(observer)],
-                        directory=build_dir, readable=readable,
-                        linker=Path(tools["linker"])))
-    serializer = build_dir / "serializer.o"
-    recipe.append(build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
-                         "-fobjc-arc",
-                         "-I", str(REPO_ROOT / "renderer"),
-                         "-I", str(REPO_ROOT / "tools"), "-c",
-                         str(REPO_ROOT / "tools/capture/gl_serialize.mm"),
-                         "-o", str(serializer)],
-                        directory=build_dir, readable=readable,
-                        linker=Path(tools["linker"])))
     executable, link = compile_host(
         candidate_sources, build_dir, architecture, tools, "gl-host", "EU4_HOST_GL",
-        [str(observation), str(observer), str(serializer),
+        ["-I", str(REPO_ROOT / "tools"), str(observation),
+         str(REPO_ROOT / "validation/gl_observer.mm"),
+         str(REPO_ROOT / "tools/capture/gl_serialize.mm"),
          str(REPO_ROOT / "validation/host.mm"),
          str(REPO_ROOT / "renderer/adapter_gl.mm"),
          str(REPO_ROOT / "renderer/workload.mm"), str(object_path)], "OpenGL")
@@ -363,13 +347,6 @@ def input_dir(name: str) -> Path:
     return path
 
 
-def resource_sha256(workload: dict, identity: str) -> str:
-    for resource in workload["resources"]:
-        if resource["id"] == identity:
-            return resource["sha256"]
-    raise QualificationProblem("invalid_provenance", f"unknown resource {identity}")
-
-
 def blob_bytes(workload: dict, identity: str) -> bytes:
     try:
         return workload_resource(workload, input_dir(workload["name"]), identity)
@@ -424,285 +401,173 @@ def compare_native(reference: bytes, actual: bytes, case: dict, width: int,
                           actual_layout="BGRA8", actual_origin=actual_origin)
 
 
-def _expected_state(workload: dict) -> dict:
+def resource_labels(bindings: dict) -> dict:
+    """Use the first binding as a process-independent resource identity."""
+    representatives = {}
+    return {name: None if identity is None else representatives.setdefault(identity, name)
+            for name, identity in sorted(bindings.items())}
+
+
+def canonical_rendering(workload: dict, *, expected: bool = False) -> dict:
+    """Normalize descriptors and payload identities from either source."""
+    def digest(identity):
+        return workload_record(workload, identity)["sha256"]
+
+    def bound_resources(records, key, reference):
+        return resource_labels({item[key]: item[reference] for item in records})
+
+    attributes = [item for item in workload["attributes"] if item["enabled"]]
+    labels = bound_resources(attributes, "name", "buffer")
+    textures = workload["textures"]
+    bindings = workload.get("texture_bindings")
+    if bindings is None:
+        # Frozen manifests represent one distinct texture resource per unit.
+        legacy, textures, bindings = textures, [], []
+        for item in legacy:
+            gl = dict(item["gl_sampler"])
+            identity = str(item["unit"])
+            textures.append({"id": identity, "target": item["target"], "levels": item["levels"],
+                             "base_level": gl.pop("base_level"), "max_level": gl.pop("max_level")})
+            sampler = {key: item[key] for key in ("min_filter", "mag_filter", "wrap_s", "wrap_t")}
+            bindings.append({"unit": item["unit"], "texture": identity,
+                             "sampler": {**sampler, "gl_sampler": gl}})
+    units = bound_resources(bindings, "unit", "texture")
+    texture_labels = {item["texture"]: units[item["unit"]] for item in bindings}
+    texture_ids = {item["id"] for item in textures}
+    if texture_ids != set(texture_labels) or len(texture_ids) != len(textures):
+        raise ValueError("invalid texture identity or binding observation")
+
+    shader_digests = {}
+    for stage in ("vertex", "fragment"):
+        identity = workload["program"][stage]["source"]
+        if expected:
+            # The GL compiler adapter supplies a trailing newline to the driver.
+            body = blob_bytes(workload, identity)
+            shader_digests[stage] = sha256_bytes(body if body.endswith(b"\n") else body + b"\n")
+        else:
+            shader_digests[stage] = digest(identity)
+
+    target = workload["target"]
+    target_fields = ("width", "height", "internal_format", "samples", "srgb",
+                     "color_bits", "depth_bits", "stencil_bits")
+    return {
+        "draw": workload["draw"],
+        "target": {field: target[field] for field in target_fields},
+        "counts": (len(attributes), len(workload["uniforms"]), len(workload["samplers"]),
+                   len(bindings)),
+        "attributes": {item["name"]: {**item, "buffer": labels[item["name"]],
+                                     "sha256": digest(item["buffer"])} for item in attributes},
+        "uniforms": {item["name"]: {
+            "type": item["type"], "rows": item.get("rows", item.get("components")),
+            "columns": item.get("columns", 1), "elements": item["elements"],
+            "sha256": digest(item["buffer"])} for item in workload["uniforms"]},
+        "samplers": {item["name"]: item["unit"] for item in workload["samplers"]},
+        "textures": {texture_labels[item["id"]]: {
+            "target": item["target"], "base_level": item["base_level"],
+            "max_level": item["max_level"],
+            "levels": [{**level, "data": digest(level["data"])} for level in item["levels"]],
+        } for item in textures},
+        "texture_bindings": {item["unit"]: {"texture": units[item["unit"]],
+                                          "sampler": item["sampler"]} for item in bindings},
+        "shaders": shader_digests,
+    }
+
+
+def applicable_state(workload: dict) -> dict:
+    """Select applicable paths using only the pinned rendering input."""
     state = workload["state"]
     gl = state["gl_state"]
-    expected = {
-        "blend": bool(state["blend"]["enabled"]),
-        "depth_test": bool(state["depth"]["test"]),
-        "stencil_test": bool(state["stencil"]["test"]),
-        "cull": bool(state["cull"]["enabled"]),
-        "dither": bool(gl["dither"]),
-        "scissor": bool(state["scissor"]["enabled"]),
-        "color_mask": state["color_mask"],
-        "viewport": state["viewport"],
-        "polygon_mode": gl["polygon"]["mode"],
-        "polygon_offset_fill": bool(gl["polygon"]["offset_fill"]),
-        "logic_op": bool(gl["logic_op"]["enabled"]),
-        "multisample": bool(gl["multisample"]),
-        "framebuffer_srgb": bool(gl["framebuffer_srgb"]),
-        "alpha_test": bool(gl["alpha_test"]["enabled"]),
-    }
-    if expected["scissor"]:
-        expected["scissor_box"] = state["scissor"]["box"]
-    if expected["cull"]:
-        expected["cull_mode"] = gl["cull"]["mode"]
-        expected["front_face"] = gl["cull"]["front"]
-    if expected["logic_op"]:
-        expected["logic_mode"] = gl["logic_op"]["mode"]
-    return expected
+    groups = [
+        (("blend",), "enabled", (), ("src_rgb", "dst_rgb", "src_alpha", "dst_alpha",
+                                      "eq_rgb", "eq_alpha")),
+        (("depth",), "test", (), ("func", "write")),
+        (("stencil",), "test", (), ()),
+        (("cull",), "enabled", (), ()),
+        (("scissor",), "enabled", (), ("box",)),
+        (("gl_state", "polygon"), "offset_fill", ("mode",), ("offset_factor", "offset_units")),
+        (("gl_state", "alpha_test"), "enabled", (), ("func", "ref")),
+        (("gl_state", "logic_op"), "enabled", (), ("mode",)),
+    ]
+    result = {(key,): state[key] for key in ("viewport", "color_mask")}
+    result.update({("gl_state", key): gl[key]
+                   for key in ("dither", "multisample", "framebuffer_srgb")})
+    for path, enabled, always, active in groups:
+        record = state_at(state, path)
+        for key in (enabled, *always, *(active if record[enabled] else ())):
+            result[(*path, key)] = record[key]
+    result.update({("gl_state", "depth", key): gl["depth"][key] for key in ("near", "far")})
+    if state["cull"]["enabled"] and not state["cull"].get("effect_unobserved"):
+        result.update({("gl_state", "cull", key): gl["cull"][key] for key in ("mode", "front")})
+    if state["stencil"]["test"]:
+        result.update({("gl_state", "stencil", key): gl["stencil"][key]
+                       for key in ("func", "ref", "value_mask", "write_mask", "fail", "zfail", "zpass")})
+    return result
 
 
-def gl_expectations(workload: dict) -> dict:
-    """The canonical restored-state contract derived from typed input."""
-    target = workload["target"]
-    attributes = {}
-    buffer_labels = resource_labels({
-        item["name"]: item["buffer"]
-        for item in workload["attributes"] if item.get("enabled")})
-    for item in workload["attributes"]:
-        if not item.get("enabled"):
-            continue
-        attributes[item["name"]] = {
-            "location": item["location"],
-            "enabled": 1,
-            "components": item["components"],
-            "type": item["gl_type"],
-            "stride": item["stride"],
-            "offset": item["offset"],
-            "normalized": int(item["normalized"]),
-            "integer": int(item.get("integer", 0)),
-            "divisor": item.get("divisor", 0),
-            "resource": buffer_labels[item["name"]],
-            "sha256": resource_sha256(workload, item["buffer"]),
-        }
-    uniforms = {
-        item["name"]: {
-            "components": item["components"],
-            "elements": item["elements"],
-            "sha256": resource_sha256(workload, item["buffer"]),
-        }
-        for item in workload["uniforms"]
-    }
-    samplers = {item["name"]: item["unit"] for item in workload["samplers"]}
-    textures = {}
-    bindings = {}
-    for texture in workload["textures"]:
-        level = texture["levels"][0]
-        gl_sampler = texture["gl_sampler"]
-        label = f"texture-at-{texture['unit']}"
-        textures[label] = {
-            "target": texture["target"],
-            "base_level": gl_sampler["base_level"],
-            "max_level": gl_sampler["max_level"],
-            "level": level["level"],
-            "width": level["width"],
-            "height": level["height"],
-            "internal_format": level["internal_format"],
-            "row_stride": level["row_stride"],
-            "sha256": resource_sha256(workload, level["data"]),
-        }
-        bindings[str(texture["unit"])] = {
-            "texture": label,
-            "sampler": {
-                "min_filter": texture["min_filter"],
-                "mag_filter": texture["mag_filter"],
-                "wrap_s": texture["wrap_s"],
-                "wrap_t": texture["wrap_t"],
-                "wrap_r": gl_sampler["wrap_r"],
-                "min_lod": gl_sampler["min_lod"],
-                "max_lod": gl_sampler["max_lod"],
-                "lod_bias": gl_sampler["lod_bias"],
-                "compare_mode": gl_sampler["compare_mode"],
-                "compare_func": gl_sampler["compare_func"],
-                "anisotropy": gl_sampler["anisotropy"],
-            },
-        }
-    base = {
-        "draw": {"mode": workload["draw"]["mode"],
-                 "first": workload["draw"]["first"],
-                 "count": workload["draw"]["count"]},
-        "state": _expected_state(workload),
-        "target": {
-            "width": target["width"], "height": target["height"],
-            "internal_format": target["internal_format"],
-            "samples": target["samples"], "srgb": bool(target.get("srgb", False)),
-            "color_bits": target["color_bits"],
-        },
-        "counts": {"attributes": len(attributes),
-                   "uniforms": len(uniforms) + len(samplers)},
-        "attributes": attributes,
-        "uniforms": uniforms,
-        "samplers": samplers,
-        "textures": textures,
-        "texture_bindings": bindings,
-        "framebuffer_status": 0x8CD5,
-        "draw_buffer": 0x8CE0,
-        "linked": 1,
-        "gl_error": 0,
-        "shaders": gl_shader_identities(workload),
-    }
-    if target["depth_bits"] == 0 and target["stencil_bits"] == 0:
-        base["read_buffer"] = 0x8CE0
-        base["attachment"] = {
-            "color_type": 0x1702, "color_level": 0,
-            "depth_type": 0, "stencil_type": 0,
-            "format": target["internal_format"],
-            "width": target["width"], "height": target["height"],
-            "samples": 0 if target["samples"] <= 1 else target["samples"],
-        }
-    return {"restore": {**base, "submitted": 0},
-            "post": {**base, "submitted": 1}}
+def state_at(state: dict, path: tuple):
+    for key in path:
+        state = state.get(key) if isinstance(state, dict) else None
+    return state
 
 
-def resource_labels(bindings: dict) -> dict:
-    """Pure canonicalization: first name per identity, None stays unbound."""
-    representatives = {}
-    return {
-        name: (None if identity is None
-               else representatives.setdefault(identity, name))
-        for name, identity in sorted(bindings.items())
-    }
+def effective_state_value(path: tuple, value, stencil_bits: int):
+    # Only the attached stencil bit planes participate in comparison and writes.
+    if path[:2] == ("gl_state", "stencil") and isinstance(value, int):
+        limit = (1 << stencil_bits) - 1
+        if path[-1] in ("value_mask", "write_mask"):
+            return value & limit
+        if path[-1] == "ref":
+            return min(max(value, 0), limit)
+    return value
 
 
-def compare_gl_rows(comparison: dict, expectations: dict) -> list[str]:
-    """Compare restored/post rows and complete omission agreement."""
+def compare_gl_rows(comparison: dict, workload: dict) -> list[str]:
+    """Compare both executions independently to trusted restored state."""
+    expected = canonical_rendering(workload, expected=True)
+    state = applicable_state(workload)
+    target = expected["target"]
+    continuity = {"framebuffer_status": 0x8CD5, "draw_buffer": 0x8CE0,
+                  "format": target["internal_format"], "width": target["width"],
+                  "height": target["height"],
+                  "samples": 0 if target["samples"] <= 1 else target["samples"]}
+    if target["depth_bits"] == target["stencil_bits"] == 0:
+        continuity.update(read_buffer=0x8CE0, attachment_type=0x1702, attachment_level=0,
+                          depth_type=0, stencil_type=0)
     problems = []
-    draw = comparison["draw"]
-    for phase in ("restore", "post"):
-        index = 0 if phase == "restore" else 1
-        for field, expected in expectations[phase].items():
-            actual = draw[index].get(field)
-            if field == "state":
-                observed = actual if isinstance(actual, dict) else {}
-                if any(observed.get(key) != value
-                       for key, value in expected.items()):
-                    problems.append(f"{phase}.state differs: expected {expected!r} "
-                                    f"observed {actual!r}")
-            elif actual != expected:
-                problems.append(f"{phase}.{field} differs: expected {expected!r} "
-                                f"observed {actual!r}")
-    if comparison["omit"] != [{**draw[0], "submitted": 0},
-                              {**draw[1], "submitted": 0}]:
-        problems.append("the omission control observed restored state that the "
-                        "normal control did not")
+    observed_attachments = []
+    for mode in ("draw", "omit"):
+        rows = comparison[mode]
+        for key in ("context", "draw_framebuffer", "read_framebuffer", "attachment_name"):
+            before = rows[0]["continuity"].get(key)
+            if not before or before != rows[1]["continuity"].get(key):
+                problems.append(f"{mode} continuity failed on {key}")
+        attachments = []
+        for row in rows:
+            phase = f"{mode}.{row['phase']}"
+            rendering = row["rendering"]
+            actual = canonical_rendering(rendering)
+            for key, value in expected.items():
+                if actual[key] != value:
+                    problems.append(f"{phase}.{key} differs: expected {value!r} observed {actual[key]!r}")
+            bits = target["stencil_bits"]
+            for path, value in state.items():
+                seen = state_at(rendering.get("state"), path)
+                if effective_state_value(path, seen, bits) != effective_state_value(path, value, bits):
+                    problems.append(f"{phase}.state.{'.'.join(path)} differs: "
+                                    f"expected {value!r} observed {seen!r}")
+            witness = row["continuity"]
+            for key, value in continuity.items():
+                if witness.get(key) != value:
+                    problems.append(f"{phase}.{key} differs: expected {value!r} observed {witness.get(key)!r}")
+            attachments.append({key: witness[key] for key in
+                                ("read_buffer", "attachment_type", "attachment_level",
+                                 "depth_type", "stencil_type")})
+            if row["submitted"] != int(mode == "draw" and row["phase"] == "post"):
+                problems.append(f"{phase} has an incorrect submission witness")
+        observed_attachments.append(attachments)
+    if observed_attachments[0] != observed_attachments[1]:
+        problems.append("the omission control observed a different attachment")
     return problems
-
-
-def normalized_attributes(record: dict) -> dict:
-    """Normalize one record's native attribute buffer identities."""
-    resources = record.get("resources")
-    attributes = record.get("attributes")
-    if not isinstance(resources, dict) or not isinstance(attributes, dict):
-        raise ValueError("record has no attribute or resource observation")
-    labels = resource_labels({
-        name: attribute["buffer"] for name, attribute in attributes.items()})
-    normalized = {}
-    for name, attribute in attributes.items():
-        identity = attribute.get("buffer")
-        if not isinstance(identity, str) or identity not in resources:
-            raise ValueError(f"attribute {name} has a malformed buffer identity")
-        normalized[name] = {
-            "location": attribute["location"],
-            "enabled": attribute["enabled"],
-            "components": attribute["components"],
-            "type": attribute["gl_type"],
-            "stride": attribute["stride"],
-            "offset": attribute["offset"],
-            "normalized": int(attribute["normalized"]),
-            "integer": int(attribute["integer"]),
-            "divisor": attribute["divisor"],
-            "resource": labels[name],
-            "sha256": resources[identity]["sha256"],
-        }
-    return normalized
-
-
-def canonical_rows(rows: list) -> list:
-    """Normalize native identifiers into the canonical comparison record.
-
-    Native buffer, texture and uniform names are transaction-local. They are
-    replaced by sharing labels or resource digests so draw and omission rows can
-    be compared exactly, including across separate processes.
-    """
-    canonical = []
-    for record in rows:
-        resources = record["resources"]
-        attributes = normalized_attributes(record)
-        uniforms = {
-            name: {"components": uniform["components"],
-                   "elements": uniform["elements"],
-                   "sha256": resources[uniform["resource"]]["sha256"]}
-            for name, uniform in record["uniforms"].items()
-        }
-        texture_labels = {}
-        bindings = {}
-        for unit in sorted(record["texture_bindings"], key=int):
-            binding = record["texture_bindings"][unit]
-            label = texture_labels.setdefault(
-                binding["texture"], f"texture-at-{unit}")
-            bindings[unit] = {
-                "texture": label,
-                "sampler": {
-                    field: binding["sampler"][field] for field in
-                    ("min_filter", "mag_filter", "wrap_s", "wrap_t", "wrap_r",
-                     "min_lod", "max_lod", "lod_bias", "compare_mode",
-                     "compare_func", "anisotropy")},
-            }
-        textures = {}
-        for identity, texture in record["textures"].items():
-            label = texture_labels.setdefault(identity, f"texture-at-{identity}")
-            textures[label] = {
-                field: texture[field] for field in
-                ("target", "base_level", "max_level", "level", "width",
-                 "height", "internal_format", "row_stride")}
-            textures[label]["sha256"] = resources[identity]["sha256"]
-        continuity = record["continuity"]
-        canonical.append({
-            "draw": {"mode": record["draw"]["mode"],
-                     "first": record["draw"]["first"],
-                     "count": record["draw"]["count"]},
-            "state": record["state"],
-            "target": record["target"],
-            "counts": record["counts"],
-            "attributes": attributes,
-            "uniforms": uniforms,
-            "samplers": record["samplers"],
-            "textures": textures,
-            "texture_bindings": bindings,
-            "framebuffer_status": continuity["framebuffer_status"],
-            "draw_buffer": continuity["draw_buffer"],
-            "read_buffer": continuity["read_buffer"],
-            "attachment": {
-                "color_type": continuity["attachment_type"],
-                "color_level": continuity["attachment_level"],
-                "depth_type": continuity["depth_type"],
-                "stencil_type": continuity["stencil_type"],
-                "format": continuity["format"],
-                "width": continuity["width"],
-                "height": continuity["height"],
-                "samples": continuity["samples"],
-            },
-            "linked": record["linked"],
-            "gl_error": record["gl_error"],
-            "submitted": record["submitted"],
-            "shaders": {
-                "vertex": resources["shader-vertex"]["sha256"],
-                "pixel": resources["shader-fragment"]["sha256"],
-            },
-        })
-    return canonical
-
-
-def gl_shader_identities(workload: dict) -> dict:
-    """GL reports shader source with a trailing newline even when none was supplied."""
-    identities = {}
-    for stage, key in (("vertex", "vertex"), ("fragment", "pixel")):
-        body = blob_bytes(workload, workload["program"][stage]["source"])
-        if not body.endswith(b"\n"):
-            body += b"\n"
-        identities[key] = sha256_bytes(body)
-    return identities
 
 
 def _write_diagnostic(path: Path, text: str) -> None:
@@ -791,7 +656,6 @@ def seed_from_workload(workload: dict) -> bytes:
 def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
            prepared: tuple) -> dict:
     workload, directory, reference, seed, _evidence = prepared
-    expectations = gl_expectations(workload)
     width, height = workload["target"]["width"], workload["target"]["height"]
     seed_declaration = workload["target"]["initial_color"]
     translated = case["architecture"] == "x86_64"
@@ -823,11 +687,10 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         restore = admitted_observation(mode_dir / "observed-0-restore.bgra", mode_dir)
         post = admitted_observation(mode_dir / "observed-0-post.bgra", mode_dir)
         result = admitted_observation(mode_dir / "result.bgra", mode_dir)
-        environment = rows[0].pop("context", None)
-        if not isinstance(environment, dict) or set(environment) != {
-                "vendor", "renderer", "version", "profile"}:
-            raise QualificationProblem("execution_error", "missing or malformed GL context")
-        environment["context_profile"] = str(environment.pop("profile"))
+        try:
+            environment = legacy_gl_context(rows[0].pop("context", None))
+        except EvidenceError as refused:
+            raise QualificationProblem("execution_error", str(refused)) from refused
         observed_post = post.read_bytes()
         # The candidate's own readback must agree with the trusted observation;
         # both use BGRA8 lower-left rows.
@@ -842,44 +705,33 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         }
 
     draw, omission = observations["draw"], observations["omit"]
+    for observation in observations.values():
+        check_environment(observation["environment"], case.get("environment"))
     try:
-        comparison = {mode: canonical_rows(observation["rows"])
-                      for mode, observation in observations.items()}
-    except (ValueError, KeyError, TypeError) as malformed:
+        problems = compare_gl_rows({mode: item["rows"] for mode, item in observations.items()},
+                                   workload)
+    except (EvidenceError, ValueError, KeyError, TypeError) as malformed:
         raise QualificationProblem(
             "execution_error", f"malformed GL resource observation: {malformed}") from malformed
-    for mode, observation in observations.items():
-        check_environment(observation["environment"], case.get("environment"))
-    problems = compare_gl_rows(comparison, expectations)
+
+    def compare_seed(actual: bytes, layout="BGRA8", origin="lower_left") -> dict:
+        return compare_pixels(
+            seed, actual, width=width, height=height,
+            reference_layout=seed_declaration["layout"],
+            reference_origin=seed_declaration["origin"],
+            actual_layout=layout, actual_origin=origin)
 
     statistics = {
-        "restore_vs_seed": compare_pixels(
-            seed, draw["restore"], width=width, height=height,
-            reference_layout=seed_declaration["layout"],
-            reference_origin=seed_declaration["origin"],
-            actual_layout="BGRA8", actual_origin="lower_left"),
+        "restore_vs_seed": compare_seed(draw["restore"]),
         "post_vs_reference": compare_native(reference, draw["post"], case, width,
                                             height, "lower_left"),
-        "omitted_restore_vs_seed": compare_pixels(
-            seed, omission["restore"], width=width, height=height,
-            reference_layout=seed_declaration["layout"],
-            reference_origin=seed_declaration["origin"],
-            actual_layout="BGRA8", actual_origin="lower_left"),
-        "omitted_post_vs_seed": compare_pixels(
-            seed, omission["post"], width=width, height=height,
-            reference_layout=seed_declaration["layout"],
-            reference_origin=seed_declaration["origin"],
-            actual_layout="BGRA8", actual_origin="lower_left"),
+        "omitted_restore_vs_seed": compare_seed(omission["restore"]),
+        "omitted_post_vs_seed": compare_seed(omission["post"]),
         "omitted_post_vs_reference": compare_native(reference, omission["post"],
-                                                    case, width, height,
-                                                    "lower_left"),
+                                                    case, width, height, "lower_left"),
     }
-    changed = compare_pixels(
-        seed, reference, width=width, height=height,
-        reference_layout=seed_declaration["layout"],
-        reference_origin=seed_declaration["origin"],
-        actual_layout=case["reference"]["layout"],
-        actual_origin=case["reference"]["origin"])["mismatched_pixels"]
+    changed = compare_seed(reference, case["reference"]["layout"],
+                           case["reference"]["origin"])["mismatched_pixels"]
     statistics["draw_changes"] = changed
     if statistics["restore_vs_seed"]["exact"] is False:
         problems.append("the seeded attachment was not restored exactly")

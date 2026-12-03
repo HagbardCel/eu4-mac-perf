@@ -414,73 +414,81 @@ static Eu4Status load_levels(Eu4Loader *loader, NSArray *records,
         }, reason, size);
 }
 
-static Eu4Status load_textures(Eu4Loader *loader, Eu4Workload *workload,
-                               NSArray *records, char *reason, size_t size) {
-    if (records == nil) return fail(reason, size, @"textures must be an array");
-    if (records.count == 0) return EU4_OK;
-    Eu4Texture *textures = (Eu4Texture *)calloc(records.count, sizeof(Eu4Texture));
-    Eu4TextureBinding *bindings =
-        (Eu4TextureBinding *)calloc(records.count, sizeof(Eu4TextureBinding));
-    if (textures == NULL || bindings == NULL) {
-        free(textures);
-        free(bindings);
-        return fail(reason, size, @"out of memory");
-    }
-    /* Hand both arrays to the workload immediately: every later failure is then
-       released by eu4_workload_release() together with the loaded levels. */
-    workload->textures = textures;
-    workload->texture_count = records.count;
-    workload->texture_bindings = bindings;
-    workload->texture_binding_count = records.count;
+static bool load_texture_sampler(NSDictionary *record, Eu4SamplerState *sampler) {
+    if (!eu4_io_field(record, @"min_filter", &sampler->min_filter) ||
+        !eu4_io_field(record, @"mag_filter", &sampler->mag_filter) ||
+        !eu4_io_field(record, @"wrap_s", &sampler->wrap_s) ||
+        !eu4_io_field(record, @"wrap_t", &sampler->wrap_t)) return false;
+    sampler->wrap_r = sampler->wrap_t;
+    id gl = record[@"gl_sampler"];
+    if (gl == nil) return true;
+    sampler->gl_sampler_captured = true;
+    return [gl isKindOfClass:NSDictionary.class] &&
+           eu4_io_field(gl, @"wrap_r", &sampler->wrap_r) &&
+           eu4_io_field(gl, @"min_lod", &sampler->min_lod) &&
+           eu4_io_field(gl, @"max_lod", &sampler->max_lod) &&
+           eu4_io_field(gl, @"lod_bias", &sampler->lod_bias) &&
+           eu4_io_field(gl, @"compare_mode", &sampler->compare_mode) &&
+           eu4_io_field(gl, @"compare_func", &sampler->compare_func) &&
+           eu4_io_field(gl, @"anisotropy", &sampler->anisotropy);
+}
 
-    for (NSUInteger i = 0; i < records.count; i++) {
-        NSDictionary *record = records[i];
-        Eu4Texture *texture = &textures[i];
-        Eu4TextureBinding *binding = &bindings[i];
-        NSDictionary *gl_sampler = nil;
-        NSString *target_name = nil;
-        if (![record isKindOfClass:NSDictionary.class] ||
-            eu4_io_field(record, @"unit", &binding->unit) == false ||
-            eu4_io_field(record, @"target", &texture->target) == false ||
-            eu4_io_field(record, @"min_filter", &binding->sampler.min_filter) == false ||
-            eu4_io_field(record, @"mag_filter", &binding->sampler.mag_filter) == false ||
-            eu4_io_field(record, @"wrap_s", &binding->sampler.wrap_s) == false ||
-            eu4_io_field(record, @"wrap_t", &binding->sampler.wrap_t) == false) {
-            return fail(reason, size, @"texture %lu is missing a required field",
-                        (unsigned long)i);
-        }
-        binding->texture_index = (uint32_t)i;
-        binding->sampler.wrap_r = binding->sampler.wrap_t;
-        if (record[@"gl_sampler"] != nil) {
-            gl_sampler = record[@"gl_sampler"];
-            if (![gl_sampler isKindOfClass:NSDictionary.class] ||
-                eu4_io_field(gl_sampler, @"wrap_r", &binding->sampler.wrap_r) == false ||
-                eu4_io_field(gl_sampler, @"min_lod", &binding->sampler.min_lod) == false ||
-                eu4_io_field(gl_sampler, @"max_lod", &binding->sampler.max_lod) == false ||
-                eu4_io_field(gl_sampler, @"lod_bias", &binding->sampler.lod_bias) == false ||
-                eu4_io_field(gl_sampler, @"base_level", &texture->base_level) == false ||
-                eu4_io_field(gl_sampler, @"max_level", &texture->max_level) == false ||
-                eu4_io_field(gl_sampler, @"compare_mode", &binding->sampler.compare_mode) == false ||
-                eu4_io_field(gl_sampler, @"compare_func", &binding->sampler.compare_func) == false ||
-                eu4_io_field(gl_sampler, @"anisotropy", &binding->sampler.anisotropy) == false) {
-                return fail(reason, size, @"texture %lu has an incomplete gl_sampler group",
-                            (unsigned long)i);
+static Eu4Status load_textures(Eu4Loader *loader, Eu4Workload *workload,
+                               NSDictionary *root, char *reason, size_t size) {
+    NSArray *records = eu4_io_array(root, @"textures");
+    bool explicit_bindings = root[@"texture_bindings"] != nil;
+    NSMutableDictionary *indices = [NSMutableDictionary dictionary];
+    Eu4Status status = decode_records(
+        records, &workload->textures, &workload->texture_count, @"textures",
+        [&](NSDictionary *record, Eu4Texture &texture, NSUInteger i) {
+            if (explicit_bindings) {
+                NSString *identity = eu4_io_string(record, @"id");
+                if (identity.length == 0 || !eu4_io_field(record, @"base_level", &texture.base_level) ||
+                    !eu4_io_field(record, @"max_level", &texture.max_level)) {
+                    return fail(reason, size, @"texture %lu has an incomplete resource descriptor",
+                                (unsigned long)i);
+                }
+                if (indices[identity] != nil)
+                    return fail(reason, size, @"duplicate texture identity %@", identity);
+                indices[identity] = @(i);
+            } else if (record[@"gl_sampler"] != nil) {
+                id gl = record[@"gl_sampler"];
+                if (![gl isKindOfClass:NSDictionary.class] ||
+                    !eu4_io_field(gl, @"base_level", &texture.base_level) ||
+                    !eu4_io_field(gl, @"max_level", &texture.max_level)) {
+                    return fail(reason, size, @"legacy texture has incomplete mip level limits");
+                }
             }
-            binding->sampler.gl_sampler_captured = true;
-        }
-        target_name = eu4_io_string(record, @"target_name");
-        if (texture->target == GL_TEXTURE_2D) {
-            if (target_name != nil && [target_name isEqualToString:@"2D"] == NO) {
-                return fail(reason, size, @"texture %lu target disagrees with target_name",
-                            (unsigned long)i);
+            if (!eu4_io_field(record, @"target", &texture.target))
+                return fail(reason, size, @"texture %lu has no target", (unsigned long)i);
+            NSString *target_name = eu4_io_string(record, @"target_name");
+            if (texture.target == GL_TEXTURE_2D && target_name != nil &&
+                ![target_name isEqualToString:@"2D"])
+                return fail(reason, size, @"texture target disagrees with target_name");
+            return load_levels(loader, eu4_io_array(record, @"levels"),
+                               &texture.levels, &texture.level_count, reason, size);
+        }, reason, size);
+    if (status != EU4_OK) return status;
+    return decode_records(
+        explicit_bindings ? eu4_io_array(root, @"texture_bindings") : records,
+        &workload->texture_bindings, &workload->texture_binding_count, @"texture binding",
+        [&](NSDictionary *record, Eu4TextureBinding &binding, NSUInteger i) {
+            if (explicit_bindings) {
+                NSString *identity = eu4_io_string(record, @"texture");
+                NSNumber *index = identity != nil ? indices[identity] : nil;
+                if (index == nil)
+                    return fail(reason, size, @"texture binding references an undeclared texture");
+                binding.texture_index = index.unsignedIntValue;
+            } else {
+                binding.texture_index = (uint32_t)i;
             }
-        }
-        Eu4Status status = load_levels(loader, eu4_io_array(record, @"levels"),
-                                       &texture->levels, &texture->level_count,
-                                       reason, size);
-        if (status != EU4_OK) return status;
-    }
-    return EU4_OK;
+            id sampler = explicit_bindings ? record[@"sampler"] : record;
+            if (![sampler isKindOfClass:NSDictionary.class] ||
+                !eu4_io_field(record, @"unit", &binding.unit) ||
+                !load_texture_sampler(sampler, &binding.sampler))
+                return fail(reason, size, @"texture binding %lu has incomplete state", (unsigned long)i);
+            return EU4_OK;
+        }, reason, size);
 }
 
 static Eu4Status load_samplers(NSArray *records, Eu4SamplerBinding **out,
@@ -1267,8 +1275,7 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
     status = load_uniforms(&loader, workload, eu4_io_array(root, @"uniforms"),
                            reason, reason_size);
     if (status != EU4_OK) return status;
-    status = load_textures(&loader, workload, eu4_io_array(root, @"textures"),
-                           reason, reason_size);
+    status = load_textures(&loader, workload, root, reason, reason_size);
     if (status != EU4_OK) return status;
     status = load_samplers(eu4_io_array(root, @"samplers"), &workload->samplers,
                            &workload->sampler_count, reason, reason_size);

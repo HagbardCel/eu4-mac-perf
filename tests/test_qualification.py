@@ -8,7 +8,6 @@ qualification.
 
 from __future__ import annotations
 
-import contextlib
 import io
 import json
 import os
@@ -32,9 +31,6 @@ MANDATORY_IDS = ("constant-buffer", "offscreen", "sprite", "synthetic-gl",
 
 
 class QualificationTests(unittest.TestCase):
-    def output(self) -> Path:
-        return support.scratch(self, prefix="qualification-out-")
-
     def worktree(self) -> Path:
         path = support.scratch(self, prefix="worktree-") / "candidate"
         qualify.git(support.REPO_ROOT, "worktree", "add", "--detach", str(path),
@@ -45,118 +41,105 @@ class QualificationTests(unittest.TestCase):
         return path
 
     def test_verdict_scope(self):
-        def entries(statuses=None):
-            statuses = statuses or {}
-            return [{"id": name, "status": statuses.get(name, "exact")}
-                    for name in MANDATORY_IDS]
-
-        table = [
-            (entries(), None, False, "pass"),
-            (entries({"offscreen": "different"}), None, False, "fail"),
-            (entries()[:-1], None, False, "fail"),
-            (entries() + [{"id": "synthetic-gl", "status": "exact"}], None,
-             False, "fail"),
-            (entries(), None, True, "fail"),
-            (entries()[:1], entries()[0]["id"], False, "focused-exact"),
-            ([{"id": "synthetic-gl", "status": "different"}], "synthetic-gl",
-             False, "focused-fail"),
-            ([{"id": "offscreen", "status": "exact"}], "synthetic-gl",
-             False, "focused-fail"),
+        full = [{"id": name, "status": "exact"} for name in MANDATORY_IDS]
+        one = full[:1]
+        different = [dict(one[0], status="different")]
+        for cases, selected, self_test, verdict in [
+            (full, None, False, "pass"),
+            (different + full[1:], None, False, "fail"),
+            (full[:-1], None, False, "fail"),
+            (full + one, None, False, "fail"),
+            (full, None, True, "fail"),
+            (one, one[0]["id"], False, "focused-exact"),
+            (different, one[0]["id"], False, "focused-fail"),
+            (one, "offscreen", False, "focused-fail"),
             ([], "synthetic-gl", False, "focused-fail"),
-        ]
-        for entries_, selected, self_test, expected in table:
-            with self.subTest(selected=selected, self_test=self_test,
-                              count=len(entries_), expected=expected):
-                self.assertEqual(qualify.verdict_for(entries_, selected, self_test),
-                                 expected)
+        ]:
+            with self.subTest(selected=selected, verdict=verdict):
+                self.assertEqual(qualify.verdict_for(cases, selected, self_test), verdict)
 
     def test_resource_label_canonicalization(self):
-        def record(position, texcoord):
-            return {
-                "resources": {
-                    "buffer-0": {"sha256": "a", "bytes": 120},
-                    "buffer-1": {"sha256": "a", "bytes": 120},
-                },
-                "attributes": {
-                    "in_POSITION": {
-                        "buffer": position, "location": 0, "enabled": 1,
-                        "components": 2, "gl_type": 5126, "stride": 20,
-                        "offset": 0, "normalized": 0, "integer": 0,
-                        "divisor": 0},
-                    "in_TINT": {
-                        "buffer": texcoord, "location": 1, "enabled": 1,
-                        "components": 3, "gl_type": 5126, "stride": 20,
-                        "offset": 8, "normalized": 0, "integer": 0,
-                        "divisor": 0},
-                },
-            }
+        workload = json.loads((support.FIXTURES / "tiny-gl/workload.json").read_text())
+        texture = {"id": "tex-a", "target": 3553, "base_level": 0, "max_level": 0,
+                   "levels": [{"data": "pre-color"}]}
+        workload["textures"] = [texture]
+        workload["texture_bindings"] = [{"unit": unit, "texture": "tex-a", "sampler": {}}
+                                        for unit in (0, 1)]
+        shared = qualify.canonical_rendering(workload)
+        for binding in workload["texture_bindings"]:
+            binding["texture"] = "tex-b"
+        texture["id"] = "tex-b"
+        buffer = next(r for r in workload["resources"] if r["id"] == "vertex-buffer")
+        buffer["id"] = "another-buffer"
+        for attribute in workload["attributes"]:
+            attribute["buffer"] = buffer["id"]
+        self.assertEqual(qualify.canonical_rendering(workload), shared)
+        workload["textures"].append(dict(texture, id="tex-c"))
+        workload["texture_bindings"][1]["texture"] = "tex-c"
+        workload["resources"].append(dict(buffer, id="duplicate-bytes"))
+        workload["attributes"][1]["buffer"] = "duplicate-bytes"
+        separate = qualify.canonical_rendering(workload)
+        for field in ("attributes", "textures", "texture_bindings"):
+            self.assertNotEqual(separate[field], shared[field])
+        workload["attributes"][1]["buffer"] = "missing"
+        with self.assertRaises(EvidenceError):
+            qualify.canonical_rendering(workload)
 
-        shared = qualify.normalized_attributes(
-            record("buffer-0", "buffer-0"))
-        self.assertEqual(shared["in_POSITION"]["resource"],
-                         shared["in_TINT"]["resource"])
-        self.assertEqual(shared, qualify.normalized_attributes(
-            record("buffer-1", "buffer-1")))
-        # Identical bytes under distinct resource identities stay distinct.
-        separate = qualify.normalized_attributes(
-            record("buffer-0", "buffer-1"))
-        self.assertNotEqual(separate["in_POSITION"]["resource"],
-                            separate["in_TINT"]["resource"])
-        with self.assertRaises(ValueError):
-            qualify.normalized_attributes({
-                **record("buffer-0", "buffer-0"),
-                "attributes": {"in_POSITION": {"buffer": "missing"}}})
+    def test_expected_state_and_omission(self):
+        fixture = support.FIXTURES / "tiny-gl"
+        expected = json.loads((fixture / "workload.json").read_text())
+        expected["state"]["blend"]["enabled"] = True
+        expected["state"]["depth"]["test"] = False
+        expected["texture_bindings"] = []
+        expected["target"]["stencil_bits"] = 8
+        expected["state"]["stencil"]["test"] = True
+        expected["state"]["gl_state"]["stencil"]["ref"] = 511
+        attachment = {"framebuffer_status": 0x8CD5, "draw_buffer": 0x8CE0,
+                      "read_buffer": 0x8CE0, "format": 0x8058, "width": 4,
+                      "height": 4, "samples": 0, "attachment_type": 0x1702,
+                      "attachment_level": 0, "depth_type": 0, "stencil_type": 0x8D41}
 
+        def observed(mode, phase):
+            workload = json.loads(json.dumps(expected))
+            workload["state"]["gl_state"]["stencil"].update(value_mask=255, write_mask=255, ref=255)
+            workload["state"]["depth"]["func"] = 0x0207
+            identity = 1 if mode == "draw" else 7
+            witness = dict(attachment, context=hex(identity), draw_framebuffer=identity,
+                           read_framebuffer=identity, attachment_name=identity)
+            return {"phase": phase, "submitted": int(mode == "draw" and phase == "post"),
+                    "rendering": workload, "continuity": witness}
 
-    def test_expected_subset_and_omission_state(self):
-        def rows(state=None, attributes=None, attachment=None,
-                 submitted=(0, 1)):
-            base = {
-                "state": state if state is not None else {"blend": True},
-                "attributes": attributes if attributes is not None else
-                    {"position": {"location": 0}},
-                "attachment": attachment if attachment is not None else
-                    {"depth_type": 0},
-            }
-            return ([dict(base, submitted=submitted[0]),
-                     dict(base, submitted=submitted[1])],
-                    [dict(base, submitted=0), dict(base, submitted=0)])
+        def problems(rows):
+            with mock.patch.object(qualify, "blob_bytes", side_effect=lambda w, i:
+                                   qualify.workload_resource(w, fixture, i)):
+                return qualify.compare_gl_rows(rows, expected)
 
-        expectations = {
-            "restore": {"state": {"blend": True},
-                        "attributes": {"position": {"location": 0}},
-                        "attachment": {"depth_type": 0}, "submitted": 0},
-            "post": {"state": {"blend": True},
-                     "attributes": {"position": {"location": 0}},
-                     "attachment": {"depth_type": 0}, "submitted": 1},
-        }
-        draw, omit = rows(state={"blend": True, "blend_src_rgb": 1})
-        self.assertEqual(qualify.compare_gl_rows(
-            {"draw": draw, "omit": omit}, expectations), [])
-        draw, omit = rows(attachment={"depth_type": 1})
-        problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},
-                                           expectations)
-        self.assertTrue(any("attachment" in item for item in problems))
-        draw, omit = rows(attributes={})
-        problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},
-                                           expectations)
-        self.assertTrue(any("attributes" in item for item in problems))
-        extra = {"position": {"location": 0}, "unexpected": {"location": 2}}
-        draw, omit = rows(attributes=extra)
-        problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},
-                                           expectations)
-        self.assertTrue(any("attributes" in item for item in problems))
-        draw, omit = rows(state={"blend": True, "blend_src_rgb": 1})
-        omit[0]["state"] = {"blend": True, "blend_src_rgb": 0}
-        omit[1]["state"] = {"blend": True, "blend_src_rgb": 0}
-        problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},
-                                           expectations)
-        self.assertTrue(any("omission control" in item for item in problems))
-        draw, omit = rows()
-        omit[1]["submitted"] = 1
-        problems = qualify.compare_gl_rows({"draw": draw, "omit": omit},
-                                           expectations)
-        self.assertTrue(any("omission control" in item for item in problems))
+        for mutate, error in [
+            (lambda r: None, ""),
+            (lambda r: r["rendering"]["state"]["blend"].update(src_rgb=0), "blend.src_rgb"),
+            (lambda r: r["rendering"]["state"]["blend"].pop("eq_alpha"), "blend.eq_alpha"),
+            (lambda r: r["rendering"]["state"]["gl_state"]["stencil"].update(value_mask=127),
+             "stencil.value_mask"),
+            (lambda r: r["rendering"]["attributes"].pop(), "attributes"),
+            (lambda r: r["rendering"]["attributes"].append(
+                dict(r["rendering"]["attributes"][0], name="unexpected")), "attributes"),
+        ]:
+            with self.subTest(error=error):
+                rows = {mode: [observed(mode, phase) for phase in ("restore", "post")]
+                        for mode in ("draw", "omit")}
+                rows["omit"][1]["rendering"]["state"]["depth"]["func"] = 0x0201
+                for row in rows["draw"] + rows["omit"]:
+                    mutate(row)
+                result = problems(rows)
+                if error:
+                    self.assertTrue(any(error in item for item in result), result)
+                else:
+                    self.assertEqual(result, [])
+                    rows["omit"][1]["submitted"] = 1
+                    rows["omit"][1]["continuity"].update(attachment_type=0x8D41, attachment_name=8)
+                    failures = " ".join(problems(rows))
+                    for failure in ("submission witness", "different attachment", "continuity failed on attachment_name"):
+                        self.assertIn(failure, failures)
 
     def test_native_status_pairs(self):
         cases = [
@@ -179,30 +162,20 @@ class QualificationTests(unittest.TestCase):
     def test_admission_refusals(self):
         clean, dirty = self.worktree(), self.worktree()
         (dirty / "untracked.txt").write_text("dirty\n")
-        for name, checkout, commit, reason in (
-                ("candidate commit mismatch", clean, "0" * 40, "requested commit"),
-                ("dirty candidate", dirty,
-                 qualify.git(support.REPO_ROOT, "rev-parse", "HEAD").strip(),
-                 "dirty")):
-            with self.subTest(case=name):
-                with self.assertRaises(qualify.QualificationProblem) as refused:
-                    qualify.materialise(checkout, commit, support.scratch(self))
-                self.assertIn(reason, str(refused.exception))
-        head = qualify.git(support.REPO_ROOT, "rev-parse", "HEAD").strip()
-        for name, patch_root, kwargs, reason in (
-                ("missing approved validator", None, {"validator_commit": None},
-                 "requires an approved"),
-                ("wrong approved validator revision", None,
-                 {"validator_commit": "0" * 40}, "not the approved"),
-                ("dirty validator", dirty, {"validator_commit": head},
-                 "validator worktree is dirty"),
-                ("same checkout", clean, {"validator_commit": head},
-                 "same checkout")):
-            with self.subTest(case=name), (
-                    mock.patch.object(qualify, "REPO_ROOT", patch_root)
-                    if patch_root else contextlib.nullcontext()):
-                report = qualify.qualify(clean, head, self.output(), "synthetic-gl",
-                                         **kwargs)
+        head = qualify.git(clean, "rev-parse", "HEAD").strip()
+        for checkout, commit, reason in [(clean, "0" * 40, "requested commit"),
+                                         (dirty, head, "dirty")]:
+            with self.assertRaisesRegex(qualify.QualificationProblem, reason):
+                qualify.materialise(checkout, commit, support.scratch(self))
+        for validator, approved, reason in [
+            (support.REPO_ROOT, None, "requires an approved"),
+            (support.REPO_ROOT, "0" * 40, "not the approved"),
+            (dirty, head, "validator worktree is dirty"),
+            (clean, head, "same checkout"),
+        ]:
+            with self.subTest(reason=reason), mock.patch.object(qualify, "REPO_ROOT", validator):
+                report = qualify.qualify(clean, head, support.scratch(self), "synthetic-gl",
+                                         validator_commit=approved)
                 self.assertIn(reason, " ".join(report["cases"][0]["problems"]))
 
     def test_provenance_controls(self):
@@ -218,8 +191,7 @@ class QualificationTests(unittest.TestCase):
         source = root() / "workloads/synthetic-gl"
         if not source.is_dir():
             self.skipTest("synthetic evidence is absent")
-        if qualify.git(support.REPO_ROOT, "status", "--porcelain").strip():
-            self.skipTest("the candidate worktree must be clean for this refusal")
+        candidate = self.worktree()
         tampered = support.scratch(self, prefix="tampered-evidence-")
         shutil.copytree(source, tampered / "workloads/synthetic-gl")
         (tampered / "import").mkdir()
@@ -233,8 +205,8 @@ class QualificationTests(unittest.TestCase):
                 mock.patch.object(qualify, "toolchain",
                                   side_effect=AssertionError(
                                       "invalid evidence must be refused before compilation")):
-            report = qualify.qualify(support.REPO_ROOT, qualify.git(
-                support.REPO_ROOT, "rev-parse", "HEAD").strip(), self.output(),
+            report = qualify.qualify(candidate, qualify.git(
+                candidate, "rev-parse", "HEAD").strip(), support.scratch(self),
                 "synthetic-gl", self_test=True)
         self.assertEqual(report["verdict"], "focused-fail")
         self.assertEqual(report["cases"][0]["id"], "synthetic-gl")
@@ -317,7 +289,7 @@ except PermissionError: print('child-denied')
         self.assertIn("trusted interface", str(refused.exception))
 
     def test_json_summary_cli_contract(self):
-        output = self.output()
+        output = support.scratch(self)
         for extra, expected, code in (
                 ([], {"verdict": "pass", "focused": False,
                       "cases": [{"id": "synthetic-gl", "status": "exact"}]}, 0),
@@ -341,31 +313,19 @@ except PermissionError: print('child-denied')
         for name in ("workloads", "import", "original"):
             (evidence / name).mkdir()
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(evidence)}):
-            for destination in (evidence / "workloads", evidence / "import",
-                                evidence / "original",
-                                evidence / "workloads/future/out"):
-                with self.subTest(case=destination.relative_to(evidence).as_posix()):
-                    with self.assertRaises(EvidenceError) as refused:
-                        admit_output(destination)
-                    self.assertIn("protected evidence", str(refused.exception))
+            for tree in ("workloads", "import", "original"):
+                with self.assertRaisesRegex(EvidenceError, "protected evidence"):
+                    admit_output(evidence / tree / "future/out")
             self.assertEqual(admit_output(evidence / "qualification/out"),
                              (evidence / "qualification/out").resolve())
-            with self.assertRaises(qualify.QualificationProblem) as refused:
-                qualify.qualify(support.REPO_ROOT, qualify.git(
-                    support.REPO_ROOT, "rev-parse", "HEAD").strip(),
-                    evidence / "workloads/out", "synthetic-gl", self_test=True)
-            self.assertIn("protected evidence", str(refused.exception))
-            with self.assertRaises(EvidenceError) as refused:
+            with self.assertRaisesRegex(qualify.QualificationProblem, "protected evidence"):
+                qualify.qualify(support.REPO_ROOT, "", evidence / "workloads/out",
+                                "synthetic-gl", self_test=True)
+            with self.assertRaisesRegex(EvidenceError, "protected evidence"):
                 replay("gl", support.FIXTURES / "tiny-gl", evidence / "import/out")
-            self.assertIn("protected evidence", str(refused.exception))
-            executable = support.scratch(self) / "executable"
-            executable.write_bytes(b"executable")
-            library = support.scratch(self) / "library"
-            library.write_bytes(b"library")
-            with self.assertRaises(EvidenceError) as refused:
-                capture.prepare(evidence / "original/out", executable=executable,
-                                library=library)
-            self.assertIn("protected evidence", str(refused.exception))
+            with self.assertRaisesRegex(EvidenceError, "protected evidence"):
+                capture.prepare(evidence / "original/out")
+
         sentinel = support.scratch(self, prefix="occupied-")
         (sentinel / "sentinel.txt").write_text("keep\n")
         with self.assertRaises(EvidenceError):

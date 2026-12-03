@@ -25,6 +25,16 @@ def root() -> Path:
     return Path(os.environ.get("EU4_EVIDENCE_ROOT", DEFAULT_ROOT)).expanduser().resolve()
 
 
+def legacy_gl_context(record: object) -> dict:
+    keys = ("vendor", "renderer", "version")
+    if (not isinstance(record, dict) or type(record.get("profile")) is not int
+            or record["profile"] != 4096 or
+            any(not isinstance(record.get(key), str) or not record[key].strip() or "\0" in record[key]
+                for key in keys)):
+        raise EvidenceError("invalid legacy GL context identity")
+    return {**{key: record[key] for key in keys}, "context_profile": str(record["profile"])}
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -56,16 +66,22 @@ def verified_file(directory: Path, relative: str, size: int,
     return data
 
 
-def workload_resource(document: dict, directory: Path, identity: str) -> bytes:
-    """Read one declared workload resource, verifying confinement and identity."""
+def workload_record(document: dict, identity: str) -> dict:
+    """Resolve exactly one declared workload resource identity."""
     matches = [record for record in document["resources"]
                if record["id"] == identity]
     if len(matches) != 1:
         raise EvidenceError(
             f"expected exactly one resource {identity}, found {len(matches)}")
-    record = matches[0]
+    return matches[0]
+
+
+def workload_resource(document: dict, directory: Path, identity: str) -> bytes:
+    """Read one declared workload resource, verifying confinement and identity."""
+    record = workload_record(document, identity)
     return verified_file(directory, record["blob"], record["bytes"],
                          record["sha256"])
+
 
 def admitted_output_file(path: Path, directory: Path) -> Path:
     """Admit a regular output file confined to its generated directory."""

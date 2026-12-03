@@ -47,14 +47,13 @@ static void die_observation(const char *reason) {
 
 static void write_phase(const Eu4GlObservation *observation, int phase,
                         NSString *label, int submitted) {
-    NSDictionary *record = eu4_gl_phase_record(observation, phase, label,
-                                               transition, submitted, nil);
-    if (record == nil) die(8, @"observation exceeds the resource hashing domain");
-    if (transition == 0 && phase == 0) {
-        NSMutableDictionary *first = [record mutableCopy];
-        first[@"context"] = eu4_gl_context_record(observation);
-        record = first;
-    }
+    NSDictionary *rendering = eu4_gl_rendering_record(observation, phase, nil);
+    if (rendering == nil) die(8, @"could not serialize observed rendering descriptors");
+    NSMutableDictionary *record = [@{@"rendering": rendering, @"phase": label,
+        @"transition": @(transition), @"submitted": @(submitted),
+        @"continuity": eu4_gl_continuity_record(observation, phase)} mutableCopy];
+    if (transition == 0 && phase == 0)
+        record[@"context"] = eu4_gl_context_record(observation);
     NSData *row = [NSJSONSerialization dataWithJSONObject:record options:0
                                                    error:NULL];
     if (row == nil || fwrite(row.bytes, 1, row.length, stdout) != row.length ||

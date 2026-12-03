@@ -80,6 +80,7 @@ typedef struct {
      * The capture adapter records only attachment continuity afterwards. */
     Eu4Workload state[2];
     bool state_present[2];
+    int32_t active_attributes[2], active_uniforms[2];
 
     Eu4GlContinuity continuity[2];
     bool continuity_present[2];
@@ -105,6 +106,9 @@ Eu4Status eu4_gl_observe_after(Eu4GlObservation *observation, char *reason,
  * them again would add readbacks without establishing anything new. */
 Eu4Status eu4_gl_observe_continuity(Eu4GlObservation *observation, char *reason,
                                     size_t reason_size);
+
+/* Acquisition scope for an already admitted workload. No GL queries. */
+Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason, size_t size);
 
 /* Free every allocation held by the observation. */
 void eu4_gl_observation_release(Eu4GlObservation *observation);

@@ -46,191 +46,150 @@ NSDictionary *eu4_gl_continuity_record(const Eu4GlObservation *observation,
     };
 }
 
-static BOOL add_resource(NSMutableDictionary *table, NSMutableArray *list,
-                         NSString *identity, Eu4Bytes bytes, NSString *known) {
+static BOOL retain_resource(NSMutableArray *table, NSMutableDictionary *payloads,
+                            NSString *identity, NSString *path, Eu4Bytes bytes,
+                            NSString *known) {
     char hex[65];
     if (known == nil && !eu4_sha256_bytes(bytes.data, bytes.size, hex)) return NO;
-    NSString *sha = known ?: text(hex);
-    table[identity] = @{@"bytes": @(bytes.size), @"sha256": sha};
-    if (list != nil) {
-        [list addObject:@{
-            @"id": identity,
-            @"data": [NSData dataWithBytesNoCopy:(void *)bytes.data
-                                          length:bytes.size
-                                    freeWhenDone:NO],
-        }];
-    }
+    [table addObject:@{@"id": identity, @"blob": path, @"bytes": @(bytes.size),
+                       @"sha256": known ?: text(hex)}];
+    if (payloads != nil)
+        payloads[path] = [NSData dataWithBytesNoCopy:(void *)bytes.data length:bytes.size
+                                      freeWhenDone:NO];
     return YES;
 }
 
-NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase,
-                                  NSString *label, unsigned transition,
-                                  int submitted, NSMutableArray *resources) {
-    const Eu4Workload *workload = &observation->state[phase];
-    const Eu4State *state = &workload->state;
-    NSMutableDictionary *table = [NSMutableDictionary dictionary];
-    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
-    NSMutableDictionary *uniforms = [NSMutableDictionary dictionary];
-    NSMutableDictionary *textures = [NSMutableDictionary dictionary];
-    NSMutableDictionary *bindings = [NSMutableDictionary dictionary];
-    NSMutableDictionary *samplers = [NSMutableDictionary dictionary];
+static NSString *resource_path(NSString *identity) {
+    return [NSString stringWithFormat:@"blobs/%@.bin", identity];
+}
 
-    if (!add_resource(table, resources, @"shader-vertex", workload->program.vertex,
-                      text(workload->program.vertex_identity)) ||
-        !add_resource(table, resources, @"shader-fragment", workload->program.fragment,
-                      text(workload->program.fragment_identity))) return nil;
-    for (size_t i = 0; i < workload->buffer_count; i++) {
-        NSString *identity = [NSString stringWithFormat:@"buffer-%zu", i];
-        if (!add_resource(table, resources, identity, workload->buffers[i].bytes, nil)) return nil;
-    }
-    for (size_t i = 0; i < workload->texture_count; i++) {
-        const Eu4Texture *texture = &workload->textures[i];
-        const Eu4TextureLevel *level = &texture->levels[0];
-        NSString *identity = [NSString stringWithFormat:@"texture-%zu", i];
-        if (!add_resource(table, resources, identity, level->data, nil)) return nil;
-        textures[identity] = @{
-            @"target": @(texture->target),
-            @"base_level": @(texture->base_level),
-            @"max_level": @(texture->max_level),
-            @"level": @(level->level),
-            @"width": @(level->width),
-            @"height": @(level->height),
-            @"internal_format": @(level->internal_format),
-            @"layout": @(level->layout),
-            @"row_stride": @(level->row_stride),
-        };
-    }
-    for (size_t i = 0; i < workload->uniform_count; i++) {
-        const Eu4Uniform *uniform = &workload->uniforms[i];
-        NSString *identity = [NSString stringWithFormat:@"uniform-%zu", i];
-        if (!add_resource(table, resources, identity, uniform->data, nil)) return nil;
-        uniforms[text(uniform->name)] = @{
-            @"components": @(uniform->rows),
-            @"elements": @(uniform->elements),
-            @"resource": identity,
-        };
-    }
-    for (size_t i = 0; i < workload->attribute_count; i++) {
-        const Eu4Attribute *attribute = &workload->attributes[i];
-        if (!attribute->enabled) continue;
-        attributes[text(attribute->name)] = @{
-            @"buffer": [NSString stringWithFormat:@"buffer-%u",
-                        attribute->buffer_index],
-            @"location": @(attribute->location),
-            @"enabled": @1,
-            @"components": @(attribute->components),
-            @"gl_type": @(attribute->gl_type),
-            @"stride": @(attribute->stride),
-            @"offset": @(attribute->offset),
-            @"normalized": @(attribute->normalized ? 1 : 0),
-            @"integer": @(attribute->integer ? 1 : 0),
-            @"divisor": @(attribute->divisor),
-        };
-    }
-    for (size_t i = 0; i < workload->texture_binding_count; i++) {
-        const Eu4TextureBinding *binding = &workload->texture_bindings[i];
-        const Eu4SamplerState *sampler = &binding->sampler;
-        bindings[@(binding->unit).stringValue] = @{
-            @"texture": [NSString stringWithFormat:@"texture-%u",
-                         binding->texture_index],
-            @"sampler": @{
-                @"min_filter": @(sampler->min_filter),
-                @"mag_filter": @(sampler->mag_filter),
-                @"wrap_s": @(sampler->wrap_s),
-                @"wrap_t": @(sampler->wrap_t),
-                @"wrap_r": @(sampler->wrap_r),
-                @"min_lod": @(sampler->min_lod),
-                @"max_lod": @(sampler->max_lod),
-                @"lod_bias": @(sampler->lod_bias),
-                @"compare_mode": @(sampler->compare_mode),
-                @"compare_func": @(sampler->compare_func),
-                @"anisotropy": @(sampler->anisotropy),
-            },
-        };
-    }
-    for (size_t i = 0; i < workload->sampler_count; i++) {
-        samplers[text(workload->samplers[i].name)] = @(workload->samplers[i].unit);
-    }
+static NSDictionary *raster_state(const Eu4State *s) {
     return @{
-        @"phase": label,
-        @"transition": @(transition),
-        @"submitted": @(submitted),
-        @"gl_error": @0,
-        @"linked": @1,
-        @"draw": @{
-            @"mode": @(workload->draw.mode),
-            @"first": @(workload->draw.first),
-            @"count": @(workload->draw.count),
-            @"index_type": @(workload->draw.index_type),
-            @"indexed": @(workload->draw.indexed),
-            @"index_buffer": @(workload->draw.index_buffer),
-            @"index_offset": @(workload->draw.index_offset),
-            @"base_vertex": @(workload->draw.base_vertex),
-            @"instance_count": @(workload->draw.instance_count),
+        @"blend": @{@"enabled": @(s->blend), @"src_rgb": @(s->blend_src_rgb),
+                    @"dst_rgb": @(s->blend_dst_rgb), @"src_alpha": @(s->blend_src_alpha),
+                    @"dst_alpha": @(s->blend_dst_alpha), @"eq_rgb": @(s->blend_eq_rgb),
+                    @"eq_alpha": @(s->blend_eq_alpha)},
+        @"color_mask": @[@(s->color_mask[0]), @(s->color_mask[1]),
+                         @(s->color_mask[2]), @(s->color_mask[3])],
+        @"depth": @{@"test": @(s->depth_test), @"func": @(s->depth_func),
+                    @"write": @(s->depth_write)},
+        @"stencil": @{@"test": @(s->stencil_test)},
+        @"cull": @{@"enabled": @(s->cull)},
+        @"scissor": @{@"enabled": @(s->scissor), @"box": numbers(s->scissor_box, 4)},
+        @"viewport": numbers(s->viewport, 4),
+        @"gl_state": @{
+            @"depth": @{@"near": @(s->depth_range[0]), @"far": @(s->depth_range[1])},
+            @"stencil": @{@"func": @(s->stencil_func), @"ref": @(s->stencil_ref),
+                          @"value_mask": @(s->stencil_value_mask),
+                          @"write_mask": @(s->stencil_write_mask), @"fail": @(s->stencil_fail),
+                          @"zfail": @(s->stencil_zfail), @"zpass": @(s->stencil_zpass)},
+            @"cull": @{@"mode": @(s->cull_mode), @"front": @(s->front_face)},
+            @"polygon": @{@"mode": @[@(s->polygon_mode_front), @(s->polygon_mode_back)],
+                          @"offset_fill": @(s->polygon_offset_fill),
+                          @"offset_factor": @(s->polygon_offset_factor),
+                          @"offset_units": @(s->polygon_offset_units)},
+            @"alpha_test": @{@"enabled": @(s->alpha_test), @"func": @(s->alpha_func),
+                             @"ref": @(s->alpha_ref)},
+            @"logic_op": @{@"enabled": @(s->logic_op), @"mode": @(s->logic_mode)},
+            @"dither": @(s->dither), @"multisample": @(s->multisample),
+            @"framebuffer_srgb": @(s->framebuffer_srgb),
         },
-        @"state": @{
-            @"blend": @(state->blend),
-            @"blend_src_rgb": @(state->blend_src_rgb),
-            @"blend_dst_rgb": @(state->blend_dst_rgb),
-            @"blend_src_alpha": @(state->blend_src_alpha),
-            @"blend_dst_alpha": @(state->blend_dst_alpha),
-            @"blend_eq_rgb": @(state->blend_eq_rgb),
-            @"blend_eq_alpha": @(state->blend_eq_alpha),
-            @"color_mask": @[@(state->color_mask[0]), @(state->color_mask[1]),
-                             @(state->color_mask[2]), @(state->color_mask[3])],
-            @"depth_test": @(state->depth_test),
-            @"depth_func": @(state->depth_func),
-            @"depth_write": @(state->depth_write),
-            @"depth_range": @[@(state->depth_range[0]), @(state->depth_range[1])],
-            @"stencil_test": @(state->stencil_test),
-            @"stencil_func": @(state->stencil_func),
-            @"stencil_ref": @(state->stencil_ref),
-            @"stencil_value_mask": @(state->stencil_value_mask),
-            @"stencil_fail": @(state->stencil_fail),
-            @"stencil_zfail": @(state->stencil_zfail),
-            @"stencil_zpass": @(state->stencil_zpass),
-            @"stencil_write_mask": @(state->stencil_write_mask),
-            @"cull": @(state->cull),
-            @"cull_mode": @(state->cull_mode),
-            @"front_face": @(state->front_face),
-            @"polygon_mode": @[@(state->polygon_mode_front),
-                               @(state->polygon_mode_back)],
-            @"polygon_offset_fill": @(state->polygon_offset_fill),
-            @"polygon_offset_factor": @(state->polygon_offset_factor),
-            @"polygon_offset_units": @(state->polygon_offset_units),
-            @"alpha_test": @(state->alpha_test),
-            @"alpha_func": @(state->alpha_func),
-            @"alpha_ref": @(state->alpha_ref),
-            @"scissor": @(state->scissor),
-            @"scissor_box": numbers(state->scissor_box, 4),
-            @"viewport": numbers(state->viewport, 4),
-            @"dither": @(state->dither),
-            @"multisample": @(state->multisample),
-            @"framebuffer_srgb": @(state->framebuffer_srgb),
-            @"logic_op": @(state->logic_op),
-            @"logic_mode": @(state->logic_mode),
-        },
-        @"target": @{
-            @"width": @(workload->target.width),
-            @"height": @(workload->target.height),
-            @"internal_format": @(workload->target.internal_format),
-            @"samples": @(workload->target.samples),
-            @"srgb": @(workload->target.srgb),
-            @"color_bits": @[@(workload->target.color_bits[0]),
-                             @(workload->target.color_bits[1]),
-                             @(workload->target.color_bits[2]),
-                             @(workload->target.color_bits[3])],
-        },
-        @"counts": @{
-            @"attributes": @(workload->attribute_count),
-            @"uniforms": @(workload->uniform_count + workload->sampler_count),
-        },
-        @"attributes": attributes,
-        @"uniforms": uniforms,
-        @"samplers": samplers,
-        @"textures": textures,
-        @"texture_bindings": bindings,
-        @"resources": table,
-        @"continuity": eu4_gl_continuity_record(observation, phase),
     };
+}
+
+NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int phase,
+                                       NSMutableDictionary *payloads) {
+    const Eu4Workload *w = &observation->state[phase];
+    NSMutableArray *table = [NSMutableArray array];
+    NSMutableArray *attributes = [NSMutableArray array];
+    NSMutableArray *uniforms = [NSMutableArray array];
+    NSMutableArray *textures = [NSMutableArray array];
+    NSMutableArray *bindings = [NSMutableArray array];
+    NSMutableArray *samplers = [NSMutableArray array];
+
+    if (!retain_resource(table, payloads, @"shader-vertex", resource_path(@"shader-vertex"),
+                         w->program.vertex, text(w->program.vertex_identity)) ||
+        !retain_resource(table, payloads, @"shader-fragment", resource_path(@"shader-fragment"),
+                         w->program.fragment, text(w->program.fragment_identity))) return nil;
+    for (size_t i = 0; i < w->buffer_count; i++) {
+        NSString *identity = [NSString stringWithFormat:@"buffer-%zu", i];
+        if (!retain_resource(table, payloads, identity, resource_path(identity),
+                             w->buffers[i].bytes, nil)) return nil;
+    }
+    for (size_t i = 0; i < w->texture_count; i++) {
+        const Eu4Texture *texture = &w->textures[i];
+        NSString *identity = [NSString stringWithFormat:@"texture-%zu", i];
+        NSMutableArray *levels = [NSMutableArray array];
+        for (size_t j = 0; j < texture->level_count; j++) {
+            const Eu4TextureLevel *level = &texture->levels[j];
+            NSString *data = [NSString stringWithFormat:@"%@-level-%u", identity, level->level];
+            if (level->layout != EU4_LAYOUT_RGBA8 || level->compressed ||
+                !retain_resource(table, payloads, data, resource_path(data), level->data, nil))
+                return nil;
+            [levels addObject:@{@"level": @(level->level), @"width": @(level->width),
+                @"height": @(level->height), @"internal_format": @(level->internal_format),
+                @"layout": @"RGBA8", @"compressed": @NO, @"row_stride": @(level->row_stride),
+                @"data": data}];
+        }
+        [textures addObject:@{@"id": identity, @"target": @(texture->target),
+                              @"base_level": @(texture->base_level),
+                              @"max_level": @(texture->max_level), @"levels": levels}];
+    }
+    for (size_t i = 0; i < w->uniform_count; i++) {
+        const Eu4Uniform *u = &w->uniforms[i];
+        NSString *identity = [NSString stringWithFormat:@"uniform-%zu", i];
+        if (u->scalar != EU4_UNIFORM_FLOAT ||
+            !retain_resource(table, payloads, identity, resource_path(identity), u->data, nil))
+            return nil;
+        [uniforms addObject:@{@"name": text(u->name), @"type": @"float",
+                              @"rows": @(u->rows), @"columns": @(u->columns),
+                              @"elements": @(u->elements), @"buffer": identity}];
+    }
+    for (size_t i = 0; i < w->attribute_count; i++) {
+        const Eu4Attribute *a = &w->attributes[i];
+        [attributes addObject:@{@"name": text(a->name), @"location": @(a->location),
+            @"enabled": @(a->enabled), @"components": @(a->components), @"gl_type": @(a->gl_type),
+            @"stride": @(a->stride), @"offset": @(a->offset), @"normalized": @(a->normalized),
+            @"integer": @(a->integer), @"divisor": @(a->divisor),
+            @"buffer": [NSString stringWithFormat:@"buffer-%u", a->buffer_index]}];
+    }
+    for (size_t i = 0; i < w->texture_binding_count; i++) {
+        const Eu4TextureBinding *b = &w->texture_bindings[i];
+        const Eu4SamplerState *s = &b->sampler;
+        NSMutableDictionary *sampler = [@{@"min_filter": @(s->min_filter),
+            @"mag_filter": @(s->mag_filter), @"wrap_s": @(s->wrap_s), @"wrap_t": @(s->wrap_t)}
+            mutableCopy];
+        if (s->gl_sampler_captured)
+            sampler[@"gl_sampler"] = @{@"wrap_r": @(s->wrap_r), @"min_lod": @(s->min_lod),
+                @"max_lod": @(s->max_lod), @"lod_bias": @(s->lod_bias),
+                @"compare_mode": @(s->compare_mode), @"compare_func": @(s->compare_func),
+                @"anisotropy": @(s->anisotropy)};
+        [bindings addObject:@{@"unit": @(b->unit), @"sampler": sampler,
+                              @"texture": [NSString stringWithFormat:@"texture-%u",
+                                           b->texture_index]}];
+    }
+    for (size_t i = 0; i < w->sampler_count; i++)
+        [samplers addObject:@{@"name": text(w->samplers[i].name), @"unit": @(w->samplers[i].unit)}];
+
+    const Eu4Target *t = &w->target;
+    NSMutableDictionary *target = [@{@"width": @(t->width), @"height": @(t->height),
+        @"internal_format": @(t->internal_format), @"samples": @(t->samples),
+        @"srgb": @(t->srgb), @"depth_bits": @(t->depth_bits), @"stencil_bits": @(t->stencil_bits),
+        @"color_bits": @[@(t->color_bits[0]), @(t->color_bits[1]),
+                         @(t->color_bits[2]), @(t->color_bits[3])]} mutableCopy];
+    if (payloads != nil) {
+        if (!retain_resource(table, payloads, @"pre-color", @"observed-0-restore.bgra",
+                             t->initial_color, nil)) return nil;
+        target[@"initial_color"] = @{@"blob": @"pre-color", @"layout": @"BGRA8",
+                                     @"origin": @"lower_left"};
+    }
+    const Eu4Draw *d = &w->draw;
+    return @{@"format_version": @1, @"target": target, @"resources": table,
+        @"program": @{@"vertex": @{@"source": @"shader-vertex"},
+                      @"fragment": @{@"source": @"shader-fragment"}},
+        @"draw": @{@"mode": @(d->mode), @"first": @(d->first), @"count": @(d->count),
+                   @"indexed": @(d->indexed), @"base_vertex": @(d->base_vertex),
+                   @"instance_count": @(d->instance_count)},
+        @"state": raster_state(&w->state), @"attributes": attributes, @"uniforms": uniforms,
+        @"textures": textures, @"texture_bindings": bindings, @"samplers": samplers};
 }
