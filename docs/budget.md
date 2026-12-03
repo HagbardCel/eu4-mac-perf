@@ -242,3 +242,11 @@ strengthened the short-conversion, culling and dither controls.
 Enabling growth is +44 (adapter, replay host and qualification), below the +200
 enabling threshold. The candidate is at, not above, the +500 total ceiling. The
 architectural target remains 29,500; 10,586 maintained lines remain available.
+
+The measured +500 increment was independently qualified at `a8cce65c` with
+candidate and validator clean and distinct: all eight mandatory cases `exact`,
+aggregate verdict `pass`, report
+`$EU4_EVIDENCE_ROOT/qualification/e2-final-a8cce65c/qualification.json`, SHA-256
+`e1d43be0b47e6bde869dd12616376581cc545cf8fc65c152f6666e20a15e6d56`. The
+qualified source closure is `a8cce65c`; a documentation-only receipt update
+does not change that closure.

@@ -312,12 +312,27 @@ SHA-256 `eb8b3bb9…`) is verified and pinned. The authoritative automatically
 translated Metal case is `offscreen-metal-translated` on this acquisition; the
 historical `offscreen` translation remains the development control.
 
-Repeatability and omission were exercised on the historical workload: two
-independent Metal executions produced byte-identical results
-(`621b9510…`), the reconstructed OpenGL and translated Metal canonical images
-are identical, and omitting the draw returned the seeded attachment unchanged.
-These are development results; the independent qualification receipt is
-pending an approved validator revision.
+Independent qualification at `a8cce65c`: candidate and validator are
+`a8cce65cf8aaf10d269fb2ab21f2772330faa6a4` in clean, distinct checkouts. All
+eight mandatory cases returned `exact` and the aggregate verdict is `pass`.
+The report is
+`$EU4_EVIDENCE_ROOT/qualification/e2-final-a8cce65c/qualification.json`,
+SHA-256
+`e1d43be0b47e6bde869dd12616376581cc545cf8fc65c152f6666e20a15e6d56`.
+The qualifier verified the pinned workload, reference, seed and import-record
+identities for every case and performed no writes under the protected evidence
+root. `offscreen-metal-translated` and the admitted `offscreen-isolated-capture`
+OpenGL case both matched the original EU4 reference exactly; every Metal case
+was byte-identical across two executions and preserved the seed under omission.
+The same translated artifact also reproduced the historical `offscreen`
+reference exactly as the supplementary development control.
+
+The maintained dither differential was reproduced independently on the x86-64
+OpenGL host: legacy CGL context `Apple M5 Max`, `2.1 Metal - 91.7`, profile
+`4096`; the spatially varying control produced 16 distinct colours,
+byte-identical results with `GL_DITHER` on and off (result SHA-256
+`4aeadff98646bc9f225565bacfddca436e6bfbed4e6d48f41bd6345c0cf4a3ad` in both
+states) and an exact 0/16-pixel comparison.
 
 ### sprite
 

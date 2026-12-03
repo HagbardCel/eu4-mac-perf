@@ -193,9 +193,13 @@ depth-comparison, fetch or gather image operations; matrix, integer and boolean
 uniforms; cube/array/3D textures; multiple fragment outputs; vertex-stage
 sampling; external includes and extensions other than
 `GL_ARB_shader_texture_lod`; `GL_FRONT_AND_BACK` culling; depth/stencil, sRGB,
-polygon-offset, alpha-test and logic-operation state. The new
-`offscreen-metal-translated` mandatory case is declared; independent
-qualification awaits an approved validator revision.
+polygon-offset, alpha-test and logic-operation state. The
+`offscreen-metal-translated` mandatory case is independently qualified at
+`a8cce65c`: all eight mandatory cases are `exact`, aggregate `pass`, report
+`$EU4_EVIDENCE_ROOT/qualification/e2-final-a8cce65c/qualification.json`
+(SHA-256 `e1d43be0…`). The dither differential was also reproduced on the
+x86-64 host: 16 distinct colours and byte-identical output with the flag on and
+off.
 
 ## Historical reconstruction context
 
