@@ -33,7 +33,7 @@ validator implementation: the workload contract, loader, shared input
 primitives and draw semantics (`renderer/workload.h`, `renderer/workload.mm`,
 `renderer/workload_io.h`, `renderer/draw_semantics.h`), the native adapter headers and implementations
 (`renderer/adapter*.h`, `renderer/adapter_*.mm`), the trusted observer
-(`validation/gl_observer.c`), the validator implementation in `validation/`,
+(`validation/gl_observer.mm`, `tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` and their headers), the validator implementation in `validation/`,
 `tools/process.py` (the shared process-group supervisor used by the
 validator) and `tools/compare.py` with `tools/evidence.py`. The approved validator commit
 identifies these sources; a change to any of them requires requalification
@@ -109,6 +109,9 @@ Two commands, in this order:
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
 | Independent qualification | `validation/` | The five mandatory cases, confined compilation and execution, retained observations. |
+| Native single-draw observation | `tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` | One canonical acquisition record: effective `Eu4State`, target, attributes, uniforms, texture resources/bindings/sampler names and one resource table with digest and extent. Shared by qualification and capture. |
+| Original-process interception | `tools/capture/gl_interpose.mm` | One prepared request, bounded selection, one-shot claim, exactly-once forwarding, executable/library identity and one directory-descriptor writer. Exercised only by an injected x86-64 synthetic fixture; original caller identity and authentic acquisition remain unverified. |
+| Capture preparation and verification | `tools/capture.py` | Bounded request, identities, fresh admission, and canonical resource completeness/extent verification. Raw acquisition only; no qualification verdict. |
 | Static Ghidra research | `tools/research.py`, `tools/ghidra/QueryProgram.java` | Read-only on-demand queries against the persistent project for the pinned executable: exact symbol/RVA resolution, function identity and body ranges, decompilation, disassembly, callers, callees, static address inspection, xrefs and P-code. Ghidra records imported-program identity, not every database byte. |
 
 ## Development observations of this revision
@@ -295,6 +298,9 @@ Refused with a precise unsupported result, never approximated:
   transformations and broader sampling configurations are not independently
   qualified. The reconstructed Sprite path retains its separately qualified
   behaviour.
+- Native capture requires the recorded legacy CGL profile and is limited to one non-indexed triangle/strip/fan draw, filled polygons, one single-sample RGBA8 colour attachment at level 0 without depth or stencil, 2D RGBA8 sampled textures at level 0, float-vector uniforms, buffer-backed float attributes and identity pixel transfer. Unsupported attachment, texture, attribute, uniform, sampler-object, blend-constant, clip-plane, polygon-rasterization and pixel-transfer state is refused.
+- Observation consumes pending GL errors through `glGetError()`; a pre-existing, draw-induced or observation-induced error invalidates the record. Universal transparency is not claimed.
+- No authentic original-EU4 acquisition with this implementation has been established. A raw capture directory is an acquisition artifact, not a workload or admitted evidence; materialisation, publication, full-frame, indexed/instanced and asynchronous capture remain unimplemented.
 - The general shader translator, native capture, live engine adapters,
   multi-frame replay, profiling and native DSH integration are not implemented.
 

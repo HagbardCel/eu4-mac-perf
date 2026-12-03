@@ -66,6 +66,32 @@ a single shader. `EU4_ATTACHMENT_EXISTING`
 records initialization intent only until the resource-lifecycle work provides an
 identity for an external attachment.
 
+## Observation and acquisition boundary
+
+One implementation observes OpenGL state and resources:
+`tools/capture/gl_observation.c`. It constructs the canonical typed workload
+from effective GL state immediately before submission, so the workload contract
+remains the single authority for rendering semantics; it adds only native
+witnesses and transaction-owned retained storage. `tools/capture/gl_serialize.mm`
+emits one canonical acquisition record whose resource table provides every
+identity, digest and extent once; the capture writer consumes that same table.
+Qualification projects the record into its existing comparison shape in
+`validation/qualify.py`; capture retains the full record and continuity witness.
+
+The trusted qualification consumer (`validation/gl_observer.mm`) observes the
+complete input state before and after submission. The original-process consumer
+(`tools/capture/gl_interpose.mm`) observes complete input state before and
+attachment continuity afterwards, forwards exactly once, verifies executable and
+loaded-library identity against the prepared request, and writes through the
+admitted request directory descriptor with exclusive creation. Python
+preparation remains the protected-evidence admission authority; bypassing it is
+unsupported. Process-local GL object numbers are transaction-local and are not
+compared across independent qualification processes.
+
+The renderer exposes the shared bind-before-submit operation (`gl_bind`) and the
+legacy context helper, so the native capture fixture reuses ordinary prepared
+resources instead of implementing a second renderer.
+
 ## Boundaries
 
 - The backend consumes typed rendering state. It does not read workload files, evidence layouts, expected outputs, comparison code or qualification policy.

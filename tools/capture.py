@@ -18,7 +18,7 @@ from tools.evidence import EvidenceError, admit_output, sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET_PATH = REPO_ROOT / "docs/knowledge/target.json"
-DEFAULT_LIBRARY = REPO_ROOT / ".build/arm64/libeu4-gl-capture.dylib"
+DEFAULT_LIBRARY = REPO_ROOT / ".build/x86_64/libeu4-gl-capture.dylib"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SELECTORS = {"caller_rva": (0, 2**63 - 1), "mode": (0, 0xFFFF),
              "first": (0, 0x7FFFFFFF), "count": (1, 0x7FFFFFFF),
@@ -323,8 +323,6 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append(f"texture binding {unit} has no retained texture")
             continue
         texture = _mapping(textures[identity], f"texture {identity}", problems)
-        if texture.get("width") != texture.get("height"):
-            pass
         if not _integer(texture.get("width")) or texture["width"] < 1 or \
                 not _integer(texture.get("height")) or texture["height"] < 1:
             problems.append(f"texture {identity} has a malformed extent")

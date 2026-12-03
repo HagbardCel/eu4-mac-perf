@@ -152,8 +152,11 @@ The qualified source closure is:
   (`renderer/workload.h`, `renderer/workload.mm`, `renderer/workload_io.h`),
   and shared draw semantics (`renderer/draw_semantics.h`);
 - the trusted native adapter headers and implementations (`renderer/adapter*.h`,
-  `renderer/adapter_*.mm`) and the trusted observer
-  (`validation/gl_observer.c`), and the translated-program runtime closure;
+  `renderer/adapter_*.mm`), the trusted observer (`validation/gl_observer.mm`)
+  and the shared observation and serialisation it compiles
+  (`tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` and their
+  headers);
+- the translated-program runtime closure;
 - the validator implementation in `validation/`;
 - `tools/process.py` (the shared process-group supervisor used by the validator),
   `tools/compare.py` and `tools/evidence.py`.

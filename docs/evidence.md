@@ -99,6 +99,44 @@ protected `original/` subtree. Established findings belong in
 Ghidra's transient `~index.dat`/`~index.bak` metadata; no program content is
 changed.
 
+## Raw acquisition artifacts
+
+A native capture writes one raw acquisition directory:
+
+```
+<fresh-capture-directory>/
+    request.json               bounded selection and executable/library digests
+    observation.json           canonical acquisition record bound to the request digest
+    observed-0-restore.bgra    attachment before the selected submission
+    observed-0-post.bgra       attachment after the selected submission
+    observed-context.txt       GL vendor, renderer, version and profile
+    blobs/<resource-id>.bin    shader, buffer, texture level-0 and uniform payloads
+```
+
+The record contains the canonical draw, raster state, target properties,
+attributes, uniforms, texture resources, bindings and sampler names, one
+resource table with digest and byte extent, and the before/after continuity
+witness (context, framebuffer and buffer selections, attachment identity, type,
+level, format, extent, samples, depth/stencil presence and completeness). Raw GL
+object numbers are transaction-local and are not compared across processes.
+
+`tools.capture.verify` is raw-acquisition verification, not qualification. It
+requires active counts to match the recorded descriptors, every referenced
+resource to have a valid digest and extent, texture row-stride/extent
+consistency, the full continuity witness, the observed draw against the request,
+recomputed executable/library digests, the evidence tier derived from the
+canonical target, and exactly the required relative artifacts with matching
+bytes and hashes. A missing resource or digest, a consistently rehashed payload
+of the wrong extent, a changed attachment identity, a rebound request or a
+synthetic executable relabelled as the original is refused. The process record
+also retains the macOS build.
+
+The directory is an acquisition artifact, not admitted evidence and not a
+rendering input; nothing in `tools.replay` or either backend consumes it. Raw
+captures are never written into the protected evidence subtrees. Observation
+consumes pending GL errors, so universal transparency is not claimed. No
+authentic original-EU4 acquisition with this implementation has been established.
+
 ## Identity sources
 
 | Artifact           | Identity                                                           |

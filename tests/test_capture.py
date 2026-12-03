@@ -57,10 +57,14 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return output
 
-    def valid_capture(self) -> tuple[Path, Path, Path]:
+    def capture_only(self) -> tuple[Path, Path]:
         directory, _request = self.prepare()
-        plain = self.render()
         injected = self.render(environment=capture.runtime_environment(directory))
+        return directory, injected
+
+    def valid_capture(self) -> tuple[Path, Path, Path]:
+        directory, injected = self.capture_only()
+        plain = self.render()
         return directory, plain, injected
 
     def report(self, directory: Path) -> dict:
@@ -188,7 +192,7 @@ class CaptureTests(unittest.TestCase):
                                  (baseline / "final.bgra").read_bytes())
 
     def test_acquisition_verification_mutations(self):
-        directory, _plain, _injected = self.valid_capture()
+        directory, _injected = self.capture_only()
         self.assertTrue(capture.verify(directory)["ok"])
 
         def copied() -> Path:
@@ -257,7 +261,7 @@ class CaptureTests(unittest.TestCase):
 
         def malformed(root: Path) -> None:
             report = load(root)
-            report["before"]["attributes"] = []
+            report["before"]["resources"] = []
             save(root, report)
 
         mutations = {
@@ -275,7 +279,7 @@ class CaptureTests(unittest.TestCase):
             "attachment identity changed": (break_attachment,
                                             "continuity failed on attachment_name"),
             "required digest removed": (remove_digest, "valid identity"),
-            "malformed typed field": (malformed, "attribute observation count"),
+            "malformed typed field": (malformed, "resources is missing or malformed"),
         }
         for name, (mutate, fragment) in mutations.items():
             with self.subTest(case=name):
@@ -285,6 +289,18 @@ class CaptureTests(unittest.TestCase):
                 self.assertFalse(summary["ok"], summary)
                 self.assertIn(fragment, " ".join(summary["problems"]))
         self.assertTrue(capture.verify(directory)["ok"])
+
+    def test_malformed_native_request_disables_capture(self):
+        directory, _request = self.prepare()
+        path = directory / "request.json"
+        request = json.loads(path.read_text())
+        request["selection"]["count"] = 3.9
+        path.write_text(json.dumps(request))
+        baseline = self.render()
+        injected = self.render(environment=capture.runtime_environment(directory))
+        self.assertFalse((directory / "observation.json").exists())
+        self.assertEqual((injected / "final.bgra").read_bytes(),
+                         (baseline / "final.bgra").read_bytes())
 
     def test_preparation_controls_without_native_builds(self):
         scratch = support.scratch(self, prefix="capture-prepare-")
