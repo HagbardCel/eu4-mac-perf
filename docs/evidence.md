@@ -236,11 +236,25 @@ Historical source: `.local/m5/experiments/sprite-gl-ref-09/` in the primary chec
   (manifest SHA-256 `c44f1cb49a9c07ddcddfdeadcb978cf230b45bd427d44bcc3334513b32e711de`).
 - Identity: pinned in `validation/qualify.py`; bound by
   `import/translated-bindings.json`.
-- Scope: synthetic translated Metal execution only. It establishes the derived
-  uniform layout (16-byte slots at offsets 0/16/32/48, stage masks 2/3/1/2),
-  multiple non-contiguous sampled units, shared texture identity preparation,
-  uniform-value independence from the executable and exact alpha preservation.
-  It establishes nothing about authentic EU4 shader equivalence.
+- Scope: synthetic translated Metal execution only. The mandatory case
+  executes the original workload with its original uniform values and two
+  distinct textures; it establishes the four uniform widths and their
+  stage-specific declarations, the deterministic derived layout (16-byte slots
+  at offsets 0/16/32/48, stage masks 2/3/1/2), multiple non-contiguous sampled
+  units and alpha preservation. It establishes nothing about authentic EU4
+  shader equivalence.
+
+| Property | Verification mechanism |
+| --- | --- |
+| Four uniform widths and stage-specific declarations | Mandatory synthetic qualification |
+| Deterministic derived uniform layout | Artifact inspection, reflection and mandatory synthetic qualification |
+| Multiple non-contiguous sampled units | Mandatory synthetic qualification |
+| Alpha preservation | Mandatory synthetic qualification |
+| Uniform-value independence from the executable | Development differential |
+| Shared texture identity | Development differential |
+| Different per-unit sampler states | Development differential |
+| Exactly one GPU texture allocation per shared identity | Implementation inspection; not established by pixel comparison |
+| Authentic EU4 shader equivalence | Not established |
 
 ### constant-buffer
 
@@ -350,29 +364,6 @@ report artifacts that carry them:
 - Scientific scope: original OpenGL Simple draw observation with descriptor, pre- and post-draw BGRA, vertex input, operation records, shader-input digest, the recorded Metal candidate and window-presentation evidence.
 - Known limitations: the recorded candidate is candidate output, not an original observation; window visibility is separate from attachment equality.
 - Normalized workload: not yet implemented.
-
-### Authentic offscreen translation gate
-
-The retained authentic offscreen program is the intended first authentic
-translation target. Translating it through the public interface against the
-pinned workload refuses it before compilation:
-
-```
-$ python3.14 -m tools.shader_translate --input <offscreen input> --out <fresh-dir>
-translation refused: captured uniform UNIFORM1[0] is outside the supported
-floating-point scalar/vector subset
-```
-
-| Identity | Value |
-| --- | --- |
-| Workload manifest | `798a38e6de22e30541ea225f0242af72c943209cf1734eed805a7303ac693f08` |
-| Original vertex source | `daa5cc914bf99d3d648b406df66944008f094d039f29352302344a871f95e7c2`, 18,623 bytes |
-| Original fragment source | `4b21816285bcd71041a2c52b8e9b2cc86db71947e6201d455a54b38863c6d4eb`, 18,226 bytes |
-
-The captured uniform is a nine-element array, and both sources contain
-preprocessor directives. The translator refuses the unsupported construct
-rather than rewriting the original program, so there is no authentic translated
-Metal observation and no `offscreen-metal-translated` qualification case.
 
 ### sprite
 

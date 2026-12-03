@@ -187,11 +187,12 @@ python3.14 -m validation.qualify \
   --validator-commit <approved-validator-sha> --out <fresh-dir>
 ```
 
-The mandatory acceptance set is the five cases in `validation/qualify.py`:
+The mandatory acceptance set is the six cases in `validation/qualify.py`:
 synthetic OpenGL, authentic offscreen OpenGL, authentic Sprite Metal, synthetic
-translated-geometry Metal and the reconstructed constant-buffer function. The
-translated case runs the materialized candidate translator in confinement and
-passes its artifact to the same Metal runner.
+translated-geometry Metal, synthetic translated-bindings Metal and the
+reconstructed constant-buffer function. The translated cases run the
+materialized candidate translator in confinement and pass each artifact to the
+same Metal runner.
 
 `--case <name>` gives a focused diagnostic result (`focused-exact` /
 `focused-fail`); a focused result never implies an aggregate pass.

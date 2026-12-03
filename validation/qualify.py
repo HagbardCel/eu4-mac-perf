@@ -1145,10 +1145,11 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                                            "sha256": sha256_file(Path(path))}
                                     for name, path in translator_tools.items()},
                                 "runtime_inputs": [str(path) for path in runtime]}
+                    runner = {"toolchain": tools, "sanitizer": tools["sanitizer"]}
+                    if case.get("translated"):
+                        runner["translator"] = translator
                     outcome = RUNNERS[case["kind"]](
-                        case, executable, workdir,
-                        {"toolchain": tools, "sanitizer": tools["sanitizer"],
-                         "translator": translator}, prepared)
+                        case, executable, workdir, runner, prepared)
                     entry.update(
                         status="exact" if not outcome["problems"] else "different",
                         statistics=outcome["statistics"],

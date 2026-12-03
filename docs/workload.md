@@ -347,21 +347,31 @@ member record per uniform (name, component width, stage mask and offset).
 Admission verifies the format version, each stage's original identity against
 the validated workload, the generated MSL digest against the bytes read, the
 entry points, the named attribute linkage and widths, the sampler table (unique
-names and units in the Metal domain) and the derived uniform layout (one
+names and units in the Metal domain), that a decoded member table cannot exceed
+the validated workload's uniform count, and the derived uniform layout (one
 16-byte slot per member in deterministic name order, nonempty names, widths
-1–4, a valid stage mask, a valid buffer index, and no buffer index shared with
-the reconstructed constant block). Native file admission rejects absolute and
-traversing paths, refuses a terminal symlink or non-regular file, requires the
-resolved file to remain inside the admitted directory, checks the declared
-extent from metadata and the actual loaded extent, and verifies the digest
-before retaining the bytes. The backend additionally verifies the typed
-description's identities and linkage against the workload. It then verifies the
-compiled vertex function's active attributes and, through Metal pipeline
-reflection, distinguishes implicit vertex-fetch bindings from explicit shader
-arguments, checks the required constant extent, checks each declared uniform
-member's name, offset, width and stage scope against the reflected struct, and
-checks every declared sampler's texture type, element type, array length, depth
-and read access in both directions.
+1–4, a nonzero valid stage mask, and the fixed Metal buffer index 30). A
+supplied translated program cannot declare the reconstructed constant block.
+Native file admission rejects absolute and traversing paths, refuses a terminal
+symlink or non-regular file, requires the resolved file to remain inside the
+admitted directory, checks the declared extent from metadata and the actual
+loaded extent, and verifies the digest before retaining the bytes. The backend
+additionally verifies the typed description's identities and linkage against
+the workload. It then verifies the compiled vertex function's active attributes
+and, through Metal pipeline reflection, distinguishes implicit vertex-fetch
+bindings from explicit shader arguments, checks the required constant extent,
+checks each declared uniform member's name, offset, width and stage scope
+against the reflected struct, and checks every declared sampler's texture type,
+element type, array length, depth and read access in both directions.
+
+The reflected uniform extent must be read-only, nonzero, within the prepared
+buffer and large enough for every member that stage requires. Compiler-generated
+holes are admitted only in the concrete representation emitted by the supported
+SPIRV-Cross toolchain: a byte array named `_m<N>_pad` with unit stride, entirely
+inside a gap between admitted members. Any other unexpected reflected member is
+refused, as is padding that overlaps an admitted value or exceeds the buffer.
+The two stages may report different struct sizes because they declare different
+members of the program-wide layout.
 
 The native adapter converts this artifact into typed program data and passes it
 to the Metal backend; the backend never reads the artifact, the workload

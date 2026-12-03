@@ -688,9 +688,9 @@ static Eu4Status check_vertex_attributes(id<MTLFunction> function,
 
 /* Verify the compiled program's active resource interface against what was
  * prepared, distinguishing explicit shader arguments from implicit vertex
- * fetches. A successful library compile or pipeline creation does not by
- * itself establish that every runtime resource the executable reads was
- * supplied by the typed description, nor that it reads what it declares. */
+ * fetches. A successful compile or pipeline creation does not establish that
+ * every runtime resource the executable reads was supplied, nor that it reads
+ * what it declares. */
 static bool constant_argument_admitted(id<MTLBinding> binding,
                                        const Eu4MetalResources *resources,
                                        bool reconstructed) {
@@ -701,14 +701,10 @@ static bool constant_argument_admitted(id<MTLBinding> binding,
            buffer.bufferDataSize <= resources->constants.length;
 }
 
+/* MTLDataTypeFloat..MTLDataTypeFloat4 are the consecutive scalar widths. */
 static uint32_t float_data_type_components(MTLDataType type) {
-    switch (type) {
-        case MTLDataTypeFloat: return 1;
-        case MTLDataTypeFloat2: return 2;
-        case MTLDataTypeFloat3: return 3;
-        case MTLDataTypeFloat4: return 4;
-        default: return 0;
-    }
+    uint32_t components = (uint32_t)type - (uint32_t)MTLDataTypeFloat + 1;
+    return components <= 4 ? components : 0;
 }
 
 static const Eu4MetalUniform *uniform_member_named(
@@ -721,15 +717,8 @@ static const Eu4MetalUniform *uniform_member_named(
     return NULL;
 }
 
-static bool ranges_overlap(uint64_t start, uint64_t length,
-                           uint64_t other_start, uint64_t other_length) {
-    return start < other_start + other_length &&
-           other_start < start + length;
-}
-
-/* The supported SPIRV-Cross output represents a hole in a uniform block as a
- * byte array named `_m<N>_pad`. Confirm that concrete representation: a name
- * alone does not establish that a member is harmless padding. */
+/* SPIRV-Cross represents a uniform-block hole as a byte array named
+ * `_m<N>_pad`; confirm that representation rather than the name alone. */
 static bool padding_member(MTLStructMember *member) {
     const char *name = member.name.UTF8String;
     if (name == NULL || strncmp(name, "_m", 2) != 0) return false;
@@ -826,7 +815,8 @@ static Eu4Status admit_uniform_argument(id<MTLBinding> binding,
             const Eu4MetalUniform *other = &program->uniforms[i];
             if ((other->stages & stage) == 0) continue;
             uint64_t other_extent = other->components * sizeof(float);
-            if (ranges_overlap(start, length, other->offset, other_extent)) {
+            if (start < other->offset + other_extent &&
+                other->offset < start + length) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "the compiled uniform padding overlaps an "
                                   "admitted member");
@@ -844,10 +834,8 @@ static Eu4Status admit_uniform_argument(id<MTLBinding> binding,
     return EU4_OK;
 }
 
-/* Both stages admit an explicit buffer argument through the same operation.
- * The reconstructed Sprite constant block keeps its separately qualified
- * contract; a supplied translated program can only be the derived uniform
- * block. Implicit vertex-fetch bindings remain a different interface. */
+/* The Sprite constant block keeps its separately qualified contract; a
+ * supplied translated program can only be the derived uniform block. */
 static Eu4Status admit_buffer_argument(id<MTLBinding> binding,
                                        const Eu4MetalResources *resources,
                                        const Eu4MetalProgram *program,
@@ -943,18 +931,15 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
         }
     }
     if (reconstructed) return EU4_OK;
-    for (size_t i = 0; i < program->uniform_count; i++) {
-        const Eu4MetalUniform *member = &program->uniforms[i];
-        if ((member->stages & EU4_STAGE_VERTEX) && uniform_seen[0] == false) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "the compiled vertex function does not consume the "
-                              "required uniform block");
-        }
-        if ((member->stages & EU4_STAGE_FRAGMENT) && uniform_seen[1] == false) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "the compiled fragment function does not consume the "
-                              "required uniform block");
-        }
+    if ((resources->uniform_stages & EU4_STAGE_VERTEX) && !uniform_seen[0]) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the compiled vertex function does not consume the "
+                          "required uniform block");
+    }
+    if ((resources->uniform_stages & EU4_STAGE_FRAGMENT) && !uniform_seen[1]) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the compiled fragment function does not consume the "
+                          "required uniform block");
     }
     for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
         if (program->samplers[unit].name[0] == 0) continue;

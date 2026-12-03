@@ -225,16 +225,12 @@ static Eu4Status load_uniforms(NSDictionary *record, size_t uniform_bound,
     Eu4MetalUniform *decoded = (Eu4MetalUniform *)data.mutableBytes;
     for (NSUInteger i = 0; i < members.count; i++) {
         id item = members[i];
-        if (![item isKindOfClass:NSDictionary.class]) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a program uniform member is invalid");
-        }
-        NSDictionary *member = (NSDictionary *)item;
-        if (!eu4_io_name(member, @"name", decoded[i].name,
+        if (![item isKindOfClass:NSDictionary.class] ||
+            !eu4_io_name(item, @"name", decoded[i].name,
                          sizeof(decoded[i].name)) ||
-            !eu4_io_field(member, @"components", &decoded[i].components) ||
-            !eu4_io_field(member, @"stages", &decoded[i].stages) ||
-            !eu4_io_field(member, @"offset", &decoded[i].offset)) {
+            !eu4_io_field(item, @"components", &decoded[i].components) ||
+            !eu4_io_field(item, @"stages", &decoded[i].stages) ||
+            !eu4_io_field(item, @"offset", &decoded[i].offset)) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "a program uniform member is invalid");
         }
