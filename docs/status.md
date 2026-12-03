@@ -2,18 +2,17 @@
 
 ## Current approved qualification
 
-The receipt applies to the merged G.1 source closure. The consolidated closure
-requires its own operator-approved validator revision and independent receipt.
-
 | Record | Value |
 | --- | --- |
-| Candidate commit | `5546aa31dfb093c2243a98e2c8c290ce1931bf19` |
-| Validator commit | `5546aa31dfb093c2243a98e2c8c290ce1931bf19`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/g1-5546aa31-20261203T152933Z/qualification.json` |
-| Report SHA-256 | `f507f2dbd6b9c45eaeb4e10d4897097a763d6d023fa5f933a16f161f781d914e` |
-| Verdict | `pass`, all five mandatory cases `exact` |
-| Environment | macOS arm64 |
-| Operator approval | Approved 2026-12-03: validator revision `5546aa31` and the `+1,369` maintained-LOC exception (15,373 total). Inherited base approved at `8064f39e`. |
+| Candidate commit | `51fe739b691049fd8032494dc48ed8f7b2f592e8`, clean candidate checkout |
+| Approved validator commit | `51fe739b691049fd8032494dc48ed8f7b2f592e8`, clean, distinct validator checkout |
+| Operator approval | 2026-12-03, exact validator revision and source census |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/consolidation-51fe739-20261203T173926Z/qualification.json` |
+| Report SHA-256 | `0e9db19c8cd8936e66ae734fb5de4aa8800126e86a741123b867e3861a69271f` |
+| Verdict | Independent `pass`, all five mandatory cases `exact` |
+| Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
+| Protected evidence integrity | All five retained references and import records verified. The inventory of 3,819 protected paths was unchanged. |
+| Final source census | 14,860 physical LOC, including 11,760 implementation and enabling LOC and 3,100 test LOC. [Accounting](budget.md) |
 
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
@@ -225,15 +224,20 @@ reconstructed OpenGL execution, not an EU4 capture.
 
 ## Scientific results of the qualified revision
 
-| Case | Evidence tier | Result |
-| --- | --- | --- |
-| synthetic OpenGL draw | synthetic fixture | exact, 0 / 16 pixels differ |
-| authentic selected OpenGL draw | original-eu4 | exact, 0 / 482 112 pixels differ, alpha included |
-| OpenGL omission control | original-eu4 | seed restored exactly, omission preserves it, omission differs from the observation at exactly the draw's 482 112-pixel contribution, zero submitted draws |
-| GL readback agreement | original-eu4 | the candidate's own readback equals the trusted observer's post-draw attachment bytes for normal and omission execution |
-| authentic Sprite draw (Metal) | original-eu4 | exact, 0 / 1 930 176 pixels differ, alpha included; contribution 157 254 pixels; two independent executions byte-identical |
-| synthetic translated geometry (Metal vs specified reference) | synthetic fixture | exact, 0 / 16 pixels differ; contribution 8 pixels |
-| `_GfxSetConstantBuffer` | emulated-original | 414 / 414 rows |
+| Case | Evidence tier | Extent | Exact result | Draw contribution |
+| --- | --- | --- | --- | --- |
+| Synthetic OpenGL | Synthetic fixture | 4 × 4 | 0 / 16 pixels differ | 16 pixels |
+| EU4 offscreen OpenGL | Original EU4 | 864 × 558 | 0 / 482,112 pixels differ | 482,112 pixels |
+| EU4 Sprite Metal | Original EU4 | 1728 × 1117 | 0 / 1,930,176 pixels differ | 157,254 pixels |
+| Translated Metal geometry | Synthetic fixture | 4 × 4 | 0 / 16 pixels differ | 8 pixels |
+| `_GfxSetConstantBuffer` | Emulated original | 414 rows | 414 match, 0 failures | |
+
+Each OpenGL draw submitted once and each omission submitted zero times.
+Seed restoration and omission preservation were exact in both cases. Omission
+differed from the reference at precisely the draw contribution shown above.
+Applicable restored state and process-local attachment continuity passed. The
+candidate readback matched the trusted post-draw observation byte for byte in
+draw and omission. Each Metal case produced identical bytes in both executions.
 
 Applicable scope:
 
