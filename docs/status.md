@@ -4,18 +4,29 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `22ece016fcf622562b61debb856dbb1f77e35724` |
-| Validator commit | `22ece016fcf622562b61debb856dbb1f77e35724`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/static-research-22ece016/qualification.json` |
-| Report SHA-256 | `9e19b63a23ee69ba0f0f75a5e620dd25178560795de0d7851ef13cfebdcac13a` |
+| Candidate commit | `8064f39e6e9cfbe61f541303d4466fd2f156970f` |
+| Validator commit | `8064f39e6e9cfbe61f541303d4466fd2f156970f`, clean, distinct checkouts |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/pr323-8064f39e/qualification.json` |
+| Report SHA-256 | `600b562c4f4bcec4225ae0e3a0bbc5f75b16cbe6a10d99bc6e461af4ef7bd793` |
 | Verdict | `pass`, all five mandatory cases `exact` |
-| Operator approval | Validator `22ece016fcf622562b61debb856dbb1f77e35724`, approved 2026-12-03 for the current trusted source closure and five mandatory cases |
+| Environment | macOS build `26A434`, arm64 |
+| Operator approval | Candidate and validator `8064f39e6e9cfbe61f541303d4466fd2f156970f`, approved 2026-12-03 for this final trusted source closure and the five mandatory cases |
+
+| Case | Result |
+| --- | --- |
+| synthetic OpenGL | exact, 16 / 16 pixels |
+| authentic offscreen OpenGL | exact, 482 112 / 482 112 pixels; contribution 482 112 |
+| authentic Sprite Metal | exact, 1 930 176 / 1 930 176 pixels; contribution 157 254; two executions byte-identical |
+| translated geometry Metal | exact, 16 / 16 pixels; contribution 8 |
+| constant-buffer function | exact, 414 / 414 rows |
+| omission, observer and readback controls | pass |
 
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
 identities and the native observations that were compared, so the result can be
-reviewed without re-running it. The C.1 qualification run below is retained as
-historical evidence and is distinct from this current D.1 qualification.
+reviewed without re-running it. The preceding C.1 and static-research
+qualifications below are retained as historical evidence; they are not the
+current authority.
 
 The qualified source closure is the candidate `ALLOWLIST` **plus** the trusted
 validator implementation: the workload contract, loader, shared input
@@ -29,6 +40,20 @@ identifies these sources; a change to any of them requires requalification
 exactly as a change to candidate rendering code does. Documentation-only commits
 leave the closure byte-identical; any change to it requires a new run and a new
 row here.
+
+## Historical static-research qualification
+
+| Record | Value |
+| --- | --- |
+| Candidate commit | `22ece016fcf622562b61debb856dbb1f77e35724` |
+| Validator commit | `22ece016fcf622562b61debb856dbb1f77e35724`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/static-research-22ece016/qualification.json` |
+| Report SHA-256 | `9e19b63a23ee69ba0f0f75a5e620dd25178560795de0d7851ef13cfebdcac13a` |
+| Verdict | `pass`, all five mandatory cases `exact` |
+| Operator approval | Validator `22ece016fcf622562b61debb856dbb1f77e35724`, approved 2026-12-03 for that trusted source closure and five mandatory cases |
+
+This receipt covers the static-research closure and is retained as historical
+evidence. It is not the current authoritative qualification.
 
 ## Historical Metal shader translation qualification
 
@@ -207,10 +232,9 @@ inspection cannot recover pointers populated at runtime. The decompiled
 `_GfxSetConstantBuffer` body agrees with the reviewed contract (21 instructions,
 three writes relative to `*RDI`, `R9D == -1` length path).
 
-The independent qualification at `22ece016` covers the trusted source closure.
-The final research cleanup at `653a6758` changes only research and test sources
-outside that closure, so the qualification remains authoritative; only the
-research acceptance was repeated.
+The historical qualification at `22ece016` covered the static-research closure.
+It is retained as evidence and is not the current authority; the current
+authoritative receipt is recorded at the top of this document.
 
 ## Backend-specific refusals
 
