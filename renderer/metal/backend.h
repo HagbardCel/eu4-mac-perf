@@ -53,7 +53,7 @@ typedef struct {
 } Eu4MetalSampler;
 
 /* One ordinary translated uniform member in the derived 16-byte-slot layout.
- * `stages` is the original declaration's stage mask. */
+ * `stages` is the source-reference-derived required stage mask. */
 typedef struct {
     char name[EU4_NAME_CAP];
     uint32_t components;

@@ -145,7 +145,7 @@ class ShaderTranslationTests(unittest.TestCase):
             "captured uniform width": (
                 VERTEX,
                 b"#version 120\nuniform vec3 Tint;\nvarying vec2 v_coord;\n"
-                b"void main() { gl_FragColor = vec4(v_coord, Tint.x); }\n",
+                b"void main() { gl_FragColor = vec4(v_coord, Tint.x, 1.0); }\n",
                 None, None, {"Tint": 4}, "4 components"),
             "boolean captured width": (
                 VERTEX, FRAGMENT.replace(
