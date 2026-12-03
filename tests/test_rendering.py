@@ -6,6 +6,7 @@ refusals, and the exact comparison contract.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import struct
 import subprocess
@@ -94,6 +95,33 @@ class RenderingTests(unittest.TestCase):
         srgb = execute(directory, support.scratch(self))
         self.assertEqual(srgb["continuity"]["format"], 0x8C43)
         self.assertEqual(srgb["rendering"]["state"]["gl_state"]["framebuffer_srgb"], 0)
+
+        # The qualified context does not dither its 8-bit RGBA8 target: a
+        # spatially varying fill is byte-identical with the flag on and off.
+        dithered = []
+        for dither in (True, False):
+            directory, document = support.copy("tiny-gl", support.scratch(self))
+            self.set_resources(directory, document, {
+                "shader-vertex": (
+                    b"#version 120\nattribute vec2 in_POSITION;\n"
+                    b"varying vec3 v_TINT;\n"
+                    b"void main() { v_TINT = vec3(in_POSITION * 0.5 + 0.5, 0.5); "
+                    b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n"),
+                "shader-pixel": (
+                    b"#version 120\nvarying vec3 v_TINT;\n"
+                    b"void main() { gl_FragColor = vec4(v_TINT.r * 0.1, "
+                    b"v_TINT.g * 0.2, 0.3, 0.4); }\n")})
+            document["state"]["gl_state"]["dither"] = dither
+            support.write_workload(directory, document)
+            out = support.scratch(self)
+            post = execute(directory, out)
+            self.assertEqual(
+                post["rendering"]["state"]["gl_state"]["dither"], dither)
+            dithered.append((out / "result.bgra").read_bytes())
+        self.assertEqual(dithered[0], dithered[1])
+        self.assertGreater(
+            len({tuple(dithered[0][offset:offset + 4])
+                 for offset in range(0, len(dithered[0]), 4)}), 1)
 
     def test_corrupted_sampled_texture_is_detected(self):
         support.host(self, "metal")
@@ -206,7 +234,7 @@ class RenderingTests(unittest.TestCase):
         support.host(self, "gl")
         support.host(self, "metal")
         directory, document = support.copy("tiny-gl", support.scratch(self))
-        positions = struct.pack("<6f", -1.0, -1.0, 1.0, -1.0, -0.25, 1.0)
+        positions = struct.pack("<6f", -4.0, -4.0, 4.0, -4.0, -1.0, 4.0)
         colours = struct.pack("<6f", -1.0, -1.0, 1.0, -1.0, -1.0, 1.0)
         document["resources"].append(
             {"id": "colours", "blob": "blobs/colours.bin", "bytes": 0,
@@ -220,8 +248,8 @@ class RenderingTests(unittest.TestCase):
                 b"attribute vec2 Colour;\n"
                 b"varying vec2 v_position;\n"
                 b"varying vec2 v_colour;\n"
-                b"void main() { v_position = Position; v_colour = Colour; "
-                b"gl_Position = vec4(Position, -0.5, 1.0); }\n"),
+                b"void main() { vec2 p = Position * 0.25; v_position = p; "
+                b"v_colour = Colour; gl_Position = vec4(p, -0.5, 1.0); }\n"),
             "shader-pixel": (
                 b"#version 120\n"
                 b"varying vec2 v_colour;\n"
@@ -236,31 +264,50 @@ class RenderingTests(unittest.TestCase):
                             "instance_count": 1}
         support.write_workload(directory, document)
         program = support.translate(self, directory)
-        seed = bytes((0, 0, 0, 0))
         green = bytes((0, 255, 0, 255))
         black = bytes((0, 0, 0, 255))
         blue = bytes((0, 0, 255, 255))
         magenta = bytes((255, 0, 255, 255))
+        seed = bytes(4)
         expected = (seed + green + seed + seed + seed + green + seed + seed
                     + seed + black + blue + seed
                     + black + black + magenta + magenta)
-        metal = self.assert_gl_metal_pixels(directory, program, expected)
+        self.assert_gl_metal_pixels(directory, program, expected)
 
-        # The same executable consumes an interleaved layout of the same two
-        # captured attributes; only the buffer views change.
+        # The same artifact consumes an interleaved Short4/float2 layout with a
+        # nonzero offset and stride. Signed values, component truncation and
+        # the ignored components reproduce the analytically known geometry.
+        raw = ((-4, -4), (4, -4), (-1, 4))
+        colour = ((-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0))
         interleaved = b"".join(
-            struct.pack("<4f", *struct.unpack_from("<2f", positions, offset * 8),
-                        *struct.unpack_from("<2f", colours, offset * 8))
-            for offset in range(3))
+            struct.pack("<2f", *colour[index]) +
+            struct.pack("<4h", *raw[index], 1234, -5678)
+            for index in range(3))
+        position = support.attribute("Position", 0, "vertex-buffer", 4,
+                                     stride=16, offset=8)
+        position["gl_type"] = 5122
+        document["attributes"] = [
+            position, support.attribute("Colour", 3, "vertex-buffer", 2,
+                                        stride=16, offset=0)]
         document["resources"] = [
             record for record in document["resources"] if record["id"] != "colours"]
-        for attribute in document["attributes"]:
-            attribute["buffer"] = "vertex-buffer"
-            attribute["stride"] = 16
-            attribute["offset"] = 0 if attribute["name"] == "Position" else 8
         self.set_resources(directory, document, {"vertex-buffer": interleaved})
         support.write_workload(directory, document)
-        self.assertEqual(self.execute("metal", directory, program), metal)
+        self.assert_gl_metal_pixels(directory, program, expected)
+
+        # The triangle is CCW in window coordinates. Both winding conventions
+        # and both cull faces must reproduce the expected image or the seed.
+        for front, mode, visible in (
+                (2305, 1029, True),   # CCW front, back-face culling
+                (2304, 1029, False),  # CW front, back-face culling
+                (2305, 1028, False),  # CCW front, front-face culling
+                (2304, 1028, True)):  # CW front, front-face culling
+            document["state"]["cull"] = {"enabled": True}
+            document["state"]["gl_state"]["cull"] = {"front": front,
+                                                     "mode": mode}
+            support.write_workload(directory, document)
+            self.assert_gl_metal_pixels(
+                directory, program, expected if visible else bytes(16 * 4))
 
     def test_translated_sampled_texture(self):
         support.host(self, "gl")
@@ -318,10 +365,14 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(artifact["uniforms"], {
             "binding": 30,
             "members": [
-                {"name": "Alpha", "components": 1, "stages": 2, "offset": 0},
-                {"name": "Tint", "components": 3, "stages": 3, "offset": 16},
-                {"name": "UVScale", "components": 2, "stages": 1, "offset": 32},
-                {"name": "Weights", "components": 4, "stages": 2, "offset": 48}]})
+                {"name": "Alpha", "components": 1, "stages": 2, "offset": 0,
+                 "array_length": 0},
+                {"name": "Tint", "components": 3, "stages": 3, "offset": 16,
+                 "array_length": 0},
+                {"name": "UVScale", "components": 2, "stages": 1, "offset": 32,
+                 "array_length": 0},
+                {"name": "Weights", "components": 4, "stages": 2, "offset": 48,
+                 "array_length": 0}]})
 
         expected = image_rows([(0, 32, 191, 96), (64, 64, 0, 0)],
                               [(64, 96, 0, 32), (0, 127, 0, 64)], repeat=2)
@@ -333,7 +384,7 @@ class RenderingTests(unittest.TestCase):
             lambda _, d: d["uniforms"]["members"][index].update(update))
         mutations = {
             "shifted uniform offset": (member(1, offset=20), "invalid_input",
-                                       "16-byte slot"),
+                                       "16-byte-slot"),
             "duplicate uniform member": (member(1, name="Alpha"),
                                          "invalid_input", "duplicate uniform"),
             "zero uniform stage mask": (member(1, stages=0), "invalid_input",
@@ -421,52 +472,134 @@ class RenderingTests(unittest.TestCase):
                             [(64, 0, 0, 32), (0, 127, 0, 64)], repeat=2)
         self.assert_gl_metal_pixels(directory, program, shared)
 
-    def test_translated_stage_unused_uniform(self):
+    def test_translated_uniform_array_layout(self):
         support.host(self, "gl")
         support.host(self, "metal")
         directory, document, _identities = self.sampled_workload(
             support.nearest_sampler(), [])
         document["texture_bindings"] = []
         document["samplers"] = []
-        support.add_resource(directory, document, "unused-vertex", (
+        support.add_resource(directory, document, "array-vertex", (
             b"#version 120\n"
             b"attribute vec2 in_POSITION;\n"
-            b"uniform vec3 Tint;\n"
+            b"uniform vec4 Palette[9];\n"
             b"varying vec2 v_uv;\n"
             b"void main() { v_uv = in_POSITION * 0.5 + 0.5; "
             b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n"))
-        support.add_resource(directory, document, "unused-fragment", (
+        support.add_resource(directory, document, "array-fragment", (
             b"#version 120\n"
+            b"#define float4 vec4\n"
+            b"#define PALETTE_LENGTH 9\n"
             b"uniform float Alpha;\n"
-            b"uniform vec3 Tint;\n"
+            b"uniform float4 Palette[PALETTE_LENGTH];\n"
+            b"uniform vec4 Tail;\n"
             b"varying vec2 v_uv;\n"
-            b"void main() { gl_FragColor = vec4(v_uv, Tint.x, Alpha); }\n"))
-        document["program"] = {"vertex": {"source": "unused-vertex"},
-                               "fragment": {"source": "unused-fragment"}}
-        document["attributes"] = [support.attribute("in_POSITION", buffer="quad")]
+            b"void main() {\n"
+            b"    int index = v_uv.x < 0.5 ? 0 : 8;\n"
+            b"    gl_FragColor = Palette[index] * Tail * Alpha;\n"
+            b"}\n"))
+        document["program"] = {"vertex": {"source": "array-vertex"},
+                               "fragment": {"source": "array-fragment"}}
+        palette = [(1.0, 0.0, 0.0, 1.0)]
+        palette += [(index / 32.0, 0.5, 0.25, 1.0) for index in range(1, 8)]
+        palette += [(0.0, 1.0, 0.0, 1.0)]
+
+        def palette_payload(values):
+            return b"".join(struct.pack("<4f", *value) for value in values)
+
+        values = palette_payload(palette)
         support.add_resource(directory, document, "uniform-alpha",
                              struct.pack("<f", 1.0))
-        support.add_resource(directory, document, "uniform-tint",
-                             struct.pack("<3f", 0.5, 0.0, 0.0))
+        support.add_resource(directory, document, "uniform-palette", values)
+        support.add_resource(directory, document, "uniform-tail",
+                             struct.pack("<4f", 1.0, 1.0, 1.0, 0.5))
         document["uniforms"] = [
             {"name": "Alpha", "type": "float", "components": 1, "elements": 1,
              "buffer": "uniform-alpha"},
-            {"name": "Tint", "type": "float", "components": 3, "elements": 1,
-             "buffer": "uniform-tint"}]
+            {"name": "Palette", "type": "float", "components": 4,
+             "elements": 9, "buffer": "uniform-palette"},
+            {"name": "Tail", "type": "float", "components": 4, "elements": 1,
+             "buffer": "uniform-tail"}]
         support.write_workload(directory, document)
         program = support.translate(self, directory)
         self.assertEqual(json.loads(program.read_text())["uniforms"], {
             "binding": 30,
-            "members": [{"name": "Alpha", "components": 1, "stages": 2,
-                         "offset": 0},
-                        {"name": "Tint", "components": 3, "stages": 2,
-                         "offset": 16}]})
+            "members": [
+                {"name": "Alpha", "components": 1, "stages": 2, "offset": 0,
+                 "array_length": 0},
+                {"name": "Palette", "components": 4, "stages": 2, "offset": 16,
+                 "array_length": 9},
+                {"name": "Tail", "components": 4, "stages": 2, "offset": 160,
+                 "array_length": 0}]})
         self.assertNotIn("EU4UniformBlock",
                          (program.parent / "vertex.glsl").read_text())
-        xs = (32, 96, 159, 223)
-        ys = (223, 159, 96, 32)
-        expected = b"".join(bytes((x, y, 128, 255)) for y in ys for x in xs)
-        self.assert_gl_metal_pixels(directory, program, expected)
+
+        def expected(left, right):
+            row = bytes(left) * 2 + bytes(right) * 2
+            return row * 4
+
+        red, green = (255, 0, 0, 128), (0, 255, 0, 128)
+        self.assert_gl_metal_pixels(directory, program, expected(red, green))
+
+        # Omission prepares the real target and program, skips the draw and
+        # reads the prepared attachment itself.
+        omission_out = support.scratch(self)
+        report = replay("metal", directory, omission_out, program=program,
+                        omit=True)
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(report["gpu"]["mode"], "omit")
+        self.assertTrue(report["gpu"]["prepared"])
+        self.assertFalse(report["gpu"]["completed"])
+        self.assertEqual((omission_out / "result.bgra").read_bytes(),
+                         bytes(16 * 4))
+
+        # The executable is reusable: changing only the last captured element
+        # changes only the half that selects it, so element stride, later
+        # elements and the following member are all exercised.
+        changed = list(palette)
+        changed[8] = (0.0, 0.0, 1.0, 1.0)
+        self.set_resources(directory, document,
+                           {"uniform-palette": palette_payload(changed)})
+        support.write_workload(directory, document)
+        self.assert_gl_metal_pixels(directory, program,
+                                    expected(red, (0, 0, 255, 128)))
+
+        # Truncating both the captured metadata and payload keeps the workload
+        # valid, so the backend refuses the disagreement with the executable.
+        document["uniforms"][1]["elements"] = 8
+        self.set_resources(directory, document,
+                           {"uniform-palette": values[:128]})
+        support.write_workload(directory, document)
+        support.assert_refusal(self, "metal", directory, program,
+                               "invalid_input", "requires 9")
+        document["uniforms"][1]["elements"] = 9
+        self.set_resources(directory, document, {"uniform-palette": values})
+        support.write_workload(directory, document)
+
+        member = lambda index, **update: (
+            lambda _, d: d["uniforms"]["members"][index].update(update))
+        mutations = {
+            "derived array length": (
+                member(1, array_length=8), "invalid_input", "16-byte-slot"),
+            "reflected array length": (
+                self.stage_mutation("fragment", lambda body: body.replace(
+                    b"float4 Palette[9]", b"float4 Palette[8]")),
+                "unsupported", "admitted layout"),
+            "reflected element type": (
+                self.stage_mutation(
+                    "fragment",
+                    lambda body: re.sub(
+                        rb"(\w+)\.Palette\[index\]",
+                        rb"float4(\1.Palette[index])",
+                        body.replace(b"float4 Palette[9]",
+                                     b"int4 Palette[9]"))),
+                "unsupported", "admitted layout"),
+        }
+        for name, (mutation, status, reason) in mutations.items():
+            with self.subTest(case=name):
+                support.assert_refusal(
+                    self, "metal", directory, self.mutate(program, mutation),
+                    status, reason)
 
     def binding_workload(self):
         """The combined ordinary-uniform and multiple-sampler fixture."""
@@ -638,11 +771,17 @@ vertex vout vertex_main(vin in [[stage_in]],
                     self.mutate(program, mutation), status, reason)
 
         # Reconstructed-only scientific exceptions and unobserved state do not
-        # extend to translated programs.
+        # extend to translated programs. A translated program applies its
+        # captured cull state and refuses only the unrepresentable values; it
+        # never inherits the Sprite assumption.
+        def unrepresentable_cull(document):
+            document["state"]["cull"] = {"enabled": True,
+                                         "effect_unobserved": True}
+            document["state"]["gl_state"]["cull"]["mode"] = 0x0408
+
         for name, mutate, reason in (
-                ("culling", lambda document: document["state"].__setitem__(
-                    "cull", {"enabled": True, "effect_unobserved": True}),
-                 "culling"),
+                ("unrepresentable cull face", unrepresentable_cull,
+                 "cull face"),
                 ("missing gl state", lambda document: document["state"].pop(
                     "gl_state"), "captured gl render state")):
             with self.subTest(case=name):

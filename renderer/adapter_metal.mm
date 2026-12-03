@@ -32,9 +32,9 @@ static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
 }
 
 static Eu4Status replay(const Eu4Workload *workload,
-                        const Eu4MetalProgram *program, const char *out_dir,
-                        Eu4MetalIdentity *identity, char *reason,
-                        size_t reason_size) {
+                        const Eu4MetalProgram *program, bool omit,
+                        const char *out_dir, Eu4MetalIdentity *identity,
+                        char *reason, size_t reason_size) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (device == nil) {
         snprintf(reason, reason_size, "no Metal device is available");
@@ -52,7 +52,7 @@ static Eu4Status replay(const Eu4Workload *workload,
     Eu4MetalResources *resources = NULL;
     Eu4Status status = metal_prepare(device, workload, program, &resources,
                                      reason, reason_size);
-    if (status == EU4_OK) {
+    if (status == EU4_OK && !omit) {
         id<MTLCommandBuffer> command = [queue commandBuffer];
         status = metal_draw(resources, command, reason, reason_size);
         if (status == EU4_OK) {
@@ -230,7 +230,8 @@ static Eu4Status load_uniforms(NSDictionary *record, size_t uniform_bound,
                          sizeof(decoded[i].name)) ||
             !eu4_io_field(item, @"components", &decoded[i].components) ||
             !eu4_io_field(item, @"stages", &decoded[i].stages) ||
-            !eu4_io_field(item, @"offset", &decoded[i].offset)) {
+            !eu4_io_field(item, @"offset", &decoded[i].offset) ||
+            !eu4_io_field(item, @"array_length", &decoded[i].array_length)) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "a program uniform member is invalid");
         }
@@ -267,7 +268,7 @@ static Eu4Status load_program(const char *path, size_t uniform_bound,
     }
     NSDictionary *document = (NSDictionary *)root;
     uint32_t format = 0;
-    if (!eu4_io_field(document, @"format_version", &format) || format != 1u) {
+    if (!eu4_io_field(document, @"format_version", &format) || format != 2u) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the program artifact format version is not supported");
     }
@@ -314,8 +315,9 @@ static Eu4Status load_program(const char *path, size_t uniform_bound,
 }
 
 Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path,
-                           const char *out_dir, Eu4MetalIdentity *identity,
-                           char *reason, size_t reason_size) {
+                           bool omit, const char *out_dir,
+                           Eu4MetalIdentity *identity, char *reason,
+                           size_t reason_size) {
     if (workload->operations != NULL) {
         snprintf(reason, reason_size,
                  "ordered workloads are executed by the OpenGL backend");
@@ -333,5 +335,6 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path
         if (status != EU4_OK) return status;
         selected = &program;
     }
-    return replay(workload, selected, out_dir, identity, reason, reason_size);
+    return replay(workload, selected, omit, out_dir, identity, reason,
+                  reason_size);
 }

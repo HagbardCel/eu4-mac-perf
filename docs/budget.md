@@ -210,3 +210,43 @@ base and is not counted again in the +898 integrated increment. Independent
 six-case qualification passed with all cases `exact`
 (`$EU4_EVIDENCE_ROOT/qualification/integrated-c55b2071/qualification.json`,
 SHA-256 `e44db3e06222010d4a7fc037eefd218eb876c89d45d46efb5f1fe410d320a25f`).
+
+## Authentic shader translation (E2, development)
+
+Base: current redevelopment after D2, `ee225444`, 18,414 maintained physical
+LOC (14,125 implementation and enabling, 4,289 tests). Measured at the corrected
+development candidate: 18,914 (14,451 implementation and enabling, 4,463 tests).
+Net +500 (+326 implementation and enabling, +174 tests), exactly the agreed
+maximum.
+
+| Responsibility | Base | Candidate | Net |
+| --- | ---: | ---: | ---: |
+| Shader translation (`tools/shader_translate.py`) | 566 | 731 | +165 |
+| Metal backend (`renderer/metal/backend.h`, `.mm`) | 1,613 | 1,716 | +103 |
+| Common workload contract (shared naming) | 2,602 | 2,640 | +38 |
+| OpenGL backend (GL-local naming removed) | 1,415 | 1,391 | -24 |
+| Acquisition and replay (adapter, host, development replay) | 3,313 | 3,328 | +15 |
+| Independent qualification (`validation/qualify.py`) | 2,207 | 2,236 | +29 |
+| **Implementation and enabling** | **14,125** | **14,451** | **+326** |
+| Tests | 4,289 | 4,463 | +174 |
+| **Total** | **18,414** | **18,914** | **+500** |
+
+The consolidation round removed the duplicate positive translation fixtures,
+the unused-stage rendering fixture, the duplicated uniform-block generators,
+the inactive-stage bookkeeping, conditional binding decoration and the
+redundant omission predicate. It replaced the manual contribution calculation
+with the shared comparator, consolidated compiler invocation/provenance,
+normalized directive admission, shared native uniform-name matching and
+strengthened the short-conversion, culling and dither controls.
+
+Enabling growth is +44 (adapter, replay host and qualification), below the +200
+enabling threshold. The candidate is at, not above, the +500 total ceiling. The
+architectural target remains 29,500; 10,586 maintained lines remain available.
+
+The measured +500 increment was independently qualified at `a8cce65c` with
+candidate and validator clean and distinct: all eight mandatory cases `exact`,
+aggregate verdict `pass`, report
+`$EU4_EVIDENCE_ROOT/qualification/e2-final-a8cce65c/qualification.json`, SHA-256
+`e1d43be0b47e6bde869dd12616376581cc545cf8fc65c152f6666e20a15e6d56`. The
+qualified source closure is `a8cce65c`; a documentation-only receipt update
+does not change that closure.

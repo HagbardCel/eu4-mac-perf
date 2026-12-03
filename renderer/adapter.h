@@ -40,10 +40,13 @@ typedef struct {
 /* Replay on Metal. A non-NULL `program_path` names a derived program artifact
  * (a translated executable implementation of the workload's original GLSL
  * program) that the adapter verifies and parses; the backend never does.
- * NULL selects the manually reconstructed implementation. */
+ * NULL selects the manually reconstructed implementation. `omit` prepares the
+ * real target, program and resources, then skips the draw so the readback is
+ * the prepared attachment itself. */
 Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path,
-                           const char *out_dir, Eu4MetalIdentity *identity,
-                           char *reason, size_t reason_size);
+                           bool omit, const char *out_dir,
+                           Eu4MetalIdentity *identity, char *reason,
+                           size_t reason_size);
 
 #ifdef __cplusplus
 }

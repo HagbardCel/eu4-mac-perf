@@ -75,6 +75,11 @@ changed and none were removed. The receipt is
 Earlier "3,819" and "3,835" figures are historical operator path counts whose
 scope cannot be reproduced and are not used as integrity evidence.
 
+The authentic-translation work performed no writes under the evidence root; it
+only read the admitted bytes. A subsequent external
+`ordered-resource-continuity` admission raised the current tree to 3,816
+regular files; it is outside this work and this work does not depend on it.
+
 ## Ordered authentic workloads
 
 The retained `original/rendering/menu-frame/` collection remains the principal
@@ -252,16 +257,22 @@ Raw acquisition: `$EU4_EVIDENCE_ROOT/acquisitions/offscreen-betterdisplay-integr
 
 Operational receipt: `$EU4_EVIDENCE_ROOT/research/offscreen-isolated-capture-20261203T220645Z/receipt.json`, SHA-256 `fa8be43c…`. The isolated run was independently qualified as the seventh mandatory case; the report is `qualification/d2-isolated-20261203T220837Z/qualification.json`.
 
-### Authentic offscreen translation gate
+### Authentic offscreen automatic translation
 
-The retained authentic offscreen program is the intended first authentic
-translation target. Translating it through the public interface against the
-pinned workload refuses it before compilation:
+The retained authentic offscreen program is the first authentic automatic
+translation target. The original stages are validated and preprocessed by
+glslang, scanned through their effective interfaces, rewritten to GLSL 450 and
+compiled to SPIR-V and MSL through the ordinary public translator. Development
+execution on 2026-12-03 produced an exact Metal image:
 
 ```
-$ python3.14 -m tools.shader_translate --input <offscreen input> --out <fresh-dir>
-translation refused: captured uniform UNIFORM1[0] is outside the supported
-floating-point scalar/vector subset
+$ python3.14 -m tools.shader_translate --input "$EU4_EVIDENCE_ROOT/workloads/offscreen/input" --out "$RUN/program"
+$ python3.14 -m tools.replay --backend metal --input ... --program "$RUN/program/program.json" --out "$RUN/metal"
+$ python3.14 -m tools.compare --reference .../reference/post.bgra --actual "$RUN/metal/result.bgra" \
+    --width 864 --height 558 --reference-layout RGBA8 --reference-origin lower_left \
+    --actual-layout BGRA8 --actual-origin top_left
+{"exact": true, "mismatched_pixels": 0, "mismatched_channels": 0,
+ "alpha_mismatches": 0, "max_channel_error": 0, "pixels": 482112}
 ```
 
 | Identity | Value |
@@ -269,11 +280,59 @@ floating-point scalar/vector subset
 | Workload manifest | `798a38e6de22e30541ea225f0242af72c943209cf1734eed805a7303ac693f08` |
 | Original vertex source | `daa5cc914bf99d3d648b406df66944008f094d039f29352302344a871f95e7c2`, 18,623 bytes |
 | Original fragment source | `4b21816285bcd71041a2c52b8e9b2cc86db71947e6201d455a54b38863c6d4eb`, 18,226 bytes |
+| Preprocessed vertex | `4115d4d7ee03a9eac7e7c965efa2c9b49ee847d45fbe112d9b370b7579dae404` |
+| Preprocessed fragment | `c76f54a153762cd588ff275e794b9837dddb84aca7e2e2ca5bcaac01957ecaf5` |
+| Effective vertex | `76f4811d5f58a8e60f691d7103568e17d171d9c65a8d3f3366ebee2c6d055b67` |
+| Effective fragment | `34274bf0603ba4195d65ba56cefec1f7d8c64975358f25e8dae74fcbbe8be8c4` |
+| Vertex SPIR-V / MSL | `9dc927ef…` / `9a531591…` |
+| Fragment SPIR-V / MSL | `feb5e670…` / `4651f718…` |
+| Program manifest | `eb8bba6fbd8b5cc0f4dc0f5486c2f276c3a7ad2ebfa3e23d9912475ee76b5191` |
+| Toolchain | glslang 11:16.7.0; spirv-cross 2026-09-16 |
 
-The captured uniform is a nine-element array, and both sources contain
-preprocessor directives. The translator refuses the unsupported construct
-rather than rewriting the original program, so there is no authentic translated
-Metal observation and no `offscreen-metal-translated` qualification case.
+The captured ordinary interface is the nine-element `UNIFORM1[0]` array. The
+effective sources also declare `UNIFORM0[23]`, which the original program does
+not report active. It is preserved as an external uniform block at binding 29,
+outside the admitted executable description and without any prepared buffer;
+the compiler eliminates every reference and the generated entry signature does
+not bind that index. If the executable consumed it, translation would refuse
+the bound block and native Metal reflection would independently refuse the
+unexpected explicit argument. The preprocessor expands the engine's type
+aliases and conditional branches, including the
+`GL_ARB_shader_texture_lod` environment; the admitted executable uses only
+implicit 2D sampling without image operands. Helper functions with explicit-LOD
+text that no entry point reaches are eliminated before the generated SPIR-V,
+and the translator refuses any such operation that is actually executable.
+
+The same artifact was also executed against the newly admitted D2 acquisition
+(`workloads/offscreen-isolated-capture`), whose original source identities
+match and whose texture content differs. It reproduced that acquisition's
+reference exactly (0 / 482,112 pixels), and its reconstructed OpenGL execution
+is exact as well. The import record (`import/offscreen-isolated-capture.json`,
+SHA-256 `eb8b3bb9…`) is verified and pinned. The authoritative automatically
+translated Metal case is `offscreen-metal-translated` on this acquisition; the
+historical `offscreen` translation remains the development control.
+
+Independent qualification at `a8cce65c`: candidate and validator are
+`a8cce65cf8aaf10d269fb2ab21f2772330faa6a4` in clean, distinct checkouts. All
+eight mandatory cases returned `exact` and the aggregate verdict is `pass`.
+The report is
+`$EU4_EVIDENCE_ROOT/qualification/e2-final-a8cce65c/qualification.json`,
+SHA-256
+`e1d43be0b47e6bde869dd12616376581cc545cf8fc65c152f6666e20a15e6d56`.
+The qualifier verified the pinned workload, reference, seed and import-record
+identities for every case and performed no writes under the protected evidence
+root. `offscreen-metal-translated` and the admitted `offscreen-isolated-capture`
+OpenGL case both matched the original EU4 reference exactly; every Metal case
+was byte-identical across two executions and preserved the seed under omission.
+The same translated artifact also reproduced the historical `offscreen`
+reference exactly as the supplementary development control.
+
+The maintained dither differential was reproduced independently on the x86-64
+OpenGL host: legacy CGL context `Apple M5 Max`, `2.1 Metal - 91.7`, profile
+`4096`; the spatially varying control produced 16 distinct colours,
+byte-identical results with `GL_DITHER` on and off (result SHA-256
+`4aeadff98646bc9f225565bacfddca436e6bfbed4e6d48f41bd6345c0cf4a3ad` in both
+states) and an exact 0/16-pixel comparison.
 
 ### sprite
 

@@ -67,14 +67,13 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--program"]) program = value;
             else if ([flag isEqualToString:@"--mode"]) mode = value;
         }
-        (void)mode;
         if (input == nil || output == nil) {
 #ifdef EU4_HOST_GL
             fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit|validate-capture\n",
                     argv[0]);
 #else
-            fprintf(stderr, "usage: %s --input <dir> --out <dir> [--program <artifact>]\n",
-                    argv[0]);
+            fprintf(stderr, "usage: %s --input <dir> --out <dir> [--program <artifact>] "
+                    "--mode draw|omit\n", argv[0]);
 #endif
             return 2;
         }
@@ -118,12 +117,19 @@ int main(int argc, char **argv) {
                                 @"renderer": @(identity.renderer),
                                 @"version": @(identity.version)}};
 #else
+        if (![mode isEqualToString:@"draw"] && ![mode isEqualToString:@"omit"]) {
+            fprintf(stderr, "unknown mode\n");
+            return 2;
+        }
+        bool omit = [mode isEqualToString:@"omit"];
         Eu4MetalIdentity identity = {};
         status = eu4_replay_metal(&workload,
                                   program != nil ? program.UTF8String : NULL,
-                                  output.UTF8String, &identity, reason,
+                                  omit, output.UTF8String, &identity, reason,
                                   sizeof(reason));
-        detail = @{@"gpu": @{@"completed": @(status == EU4_OK),
+        detail = @{@"gpu": @{@"mode": omit ? @"omit" : @"draw",
+                             @"prepared": @(status == EU4_OK),
+                             @"completed": @(!omit && status == EU4_OK),
                              @"device": @(identity.device)}};
 #endif
         eu4_workload_release(&workload);

@@ -98,12 +98,14 @@ python3.14 -m tools.shader_translate \
   --input <workload-input-dir> --out <fresh-artifact-dir>
 ```
 
-The artifact holds the effective GLSL, SPIR-V and MSL for each stage plus
-`program.json`, which records the original, effective compiler-input, SPIR-V and
-MSL identities, the entry points, captured attribute locations, the program-wide
-varying assignment, captured sampler name/unit bindings, the derived
-ordinary-uniform layout, and the resolved compiler identities and arguments. It does not copy or amend the
-workload: captured original state and a candidate executable stay distinct.
+The artifact holds the original and preprocessed GLSL, the effective GLSL,
+SPIR-V and MSL for each stage plus `program.json`, which records the original,
+preprocessed, effective compiler-input, SPIR-V and MSL identities, the entry
+points, captured attribute locations, the program-wide varying assignment,
+captured sampler name/unit bindings, the derived ordinary-uniform and
+uniform-array layout, and the resolved compiler identities and arguments. It
+does not copy or amend the workload: captured original state and a candidate
+executable stay distinct.
 Replay the original workload on OpenGL and the same workload with the translated
 program on Metal:
 
@@ -222,12 +224,14 @@ python3.14 -m validation.qualify \
   --validator-commit <approved-validator-sha> --out <fresh-dir>
 ```
 
-The mandatory acceptance set is the six cases in `validation/qualify.py`:
-synthetic OpenGL, authentic offscreen OpenGL, authentic Sprite Metal, synthetic
+The mandatory acceptance set is the eight cases in `validation/qualify.py`:
+synthetic OpenGL, authentic offscreen OpenGL, the newly admitted authentic
+isolated-capture OpenGL draw, authentic isolated-capture Metal from the
+automatically translated program, authentic Sprite Metal, synthetic
 translated-geometry Metal, synthetic translated-bindings Metal and the
 reconstructed constant-buffer function. The translated cases run the
 materialized candidate translator in confinement and pass each artifact to the
-same Metal runner.
+same Metal runner; the Metal cases also execute a real omission control.
 
 `--case <name>` gives a focused diagnostic result (`focused-exact` /
 `focused-fail`); a focused result never implies an aggregate pass.

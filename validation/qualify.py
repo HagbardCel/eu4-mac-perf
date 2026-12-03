@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-from tools.compare import canonical_pixels, compare_pixels
+from tools.compare import compare_pixels
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root,
                             legacy_gl_context, sha256_bytes, sha256_file, workload_record, workload_resource)
@@ -155,6 +155,18 @@ CASES = {
         "reference_sha256": function_compare.PINNED_REFERENCE_SHA256,
         "cases": 414,
     },
+}
+
+# One authoritative authentic workload, executed by the Metal backend from an
+# automatically translated program. The OpenGL driver/context expectation does
+# not apply to the Metal execution.
+CASES["offscreen-metal-translated"] = {
+    **{key: CASES["offscreen-isolated-capture"][key] for key in (
+        "evidence_tier", "workload", "input_sha256", "import_sha256", "reference",
+        "seed", "pixels", "contribution", "macos_build")},
+    "kind": "metal-draw",
+    "translated": True,
+    "architecture": "arm64",
 }
 
 MANDATORY = tuple(CASES)
@@ -929,42 +941,59 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
             directory, workdir, constants["translator"])
     readable = (directory, program.parent) if program is not None else (directory,)
 
-    results = []
-    environment = {}
-    for run in range(2):
-        run_dir = workdir / f"run-{run}"
+    def execute(mode: str, name: str) -> tuple[bytes, dict]:
+        run_dir = workdir / name
         run_dir.mkdir()
-        command = [str(executable), "--input", str(directory), "--out", str(run_dir)]
+        command = [str(executable), "--input", str(directory),
+                   "--out", str(run_dir)]
         if program is not None:
             command += ["--program", str(program)]
+        if mode == "omit":
+            command += ["--mode", "omit"]
         completed = worker.run(command, writable=run_dir, readable=readable,
                                graphics="metal")
-        status = native_status(run_dir, completed, "Metal", jsonl=False)
-        environment = status.get("gpu", {})
-        if environment.get("completed") is not True:
-            raise QualificationProblem("execution_error",
-                                       "GPU completion was not observed")
-        results.append(
-            admitted_observation(run_dir / "result.bgra", run_dir).read_bytes())
+        status = native_status(run_dir, completed, f"Metal {mode}", jsonl=False)
+        gpu = status.get("gpu", {})
+        if (gpu.get("mode") != mode or gpu.get("prepared") is not True or
+                gpu.get("completed") is not (mode == "draw")):
+            raise QualificationProblem(
+                "execution_error",
+                f"the Metal {mode} execution did not report the expected "
+                "preparation and completion states")
+        return (admitted_observation(run_dir / "result.bgra", run_dir).read_bytes(),
+                gpu)
+
+    draw_a, environment = execute("draw", "run-0")
+    draw_b, _unused = execute("draw", "run-1")
+    omission, _unused = execute("omit", "omit")
 
     problems = []
-    if results[0] != results[1]:
+    if draw_a != draw_b:
         problems.append("two independent executions produced different raw results")
+    seed_declaration = workload["target"]["initial_color"]
+
+    def compare_seed(actual: bytes) -> dict:
+        return compare_pixels(
+            seed, actual, width=width, height=height,
+            reference_layout=seed_declaration["layout"],
+            reference_origin=seed_declaration["origin"],
+            actual_layout="BGRA8", actual_origin="top_left")
+
     statistics = {
-        "post_vs_reference": compare_native(reference, results[0], case, width,
+        "post_vs_reference": compare_native(reference, draw_a, case, width,
                                             height, "top_left"),
+        "omitted_post_vs_seed": compare_seed(omission),
+        "omitted_post_vs_reference": compare_native(
+            reference, omission, case, width, height, "top_left"),
     }
     if statistics["post_vs_reference"]["exact"] is False:
         problems.append("the rendered attachment differs from the original observation")
-    expected = canonical_pixels(seed, width=width, height=height,
-                                layout=workload["target"]["initial_color"]["layout"],
-                                origin=workload["target"]["initial_color"]["origin"])
-    actual = canonical_pixels(results[0], width=width, height=height,
-                              layout="BGRA8", origin="top_left")
-    statistics["contribution"] = int((expected != actual).any(axis=2).sum())
+    statistics["contribution"] = compare_seed(draw_a)["mismatched_pixels"]
     if statistics["contribution"] != case["contribution"]:
         problems.append(f"the draw changed {statistics['contribution']} pixels, "
                         f"expected {case['contribution']}")
+    if statistics["omitted_post_vs_seed"]["exact"] is False:
+        problems.append("the omission control did not preserve the seed image")
     if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
         problems.append("the compared extent differs from the pinned case")
     statistics["pixels"] = statistics["post_vs_reference"]["pixels"]

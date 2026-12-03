@@ -261,49 +261,76 @@ A translated program's binding requirements are carried by its artifact, never
 inferred from declaration order. In the supported subset it consumes the
 captured vertex attributes at their captured locations, zero or more
 `sampler2D` bindings resolved by captured sampler name and texture unit, and
-ordinary floating-point scalar/vector uniforms packed into one derived buffer.
-A workload that supplies any capture the program does not consume, or omits
-one it requires, is refused rather than having extra state silently ignored.
-Sampler bindings must close exactly in both directions: every translated
-sampler name/unit needs its captured sampler and texture binding, and every
-captured sampler and texture binding must be consumed by the program.
+ordinary floating-point scalar/vector uniforms and one-dimensional float arrays
+packed into one derived buffer. A workload that supplies any capture the
+program does not consume, or omits one it requires, is refused rather than
+having extra state silently ignored. Sampler bindings must close exactly in
+both directions: every translated sampler name/unit needs its captured sampler
+and texture binding, and every captured sampler and texture binding must be
+consumed by the program.
 
-Ordinary uniforms are packed into one deterministic derived buffer:
-uniforms are ordered by name, each occupies a 16-byte slot, and member `i`
-starts at offset `16 × i`. Captured payload bytes are copied into the leading
-`components × 4` bytes of the slot; the remaining bytes are zero. The derived
-block is bound at Metal buffer index 30 in every consuming stage. Only
-`float`, `vec2`, `vec3` and `vec4` declarations in either stage are supported,
-and a uniform declared in both stages must have the same type; one captured
-value then serves both stages. Matrix, integer, boolean and array uniforms
-remain outside the translated subset. Uniform values are resource payload, not
-executable metadata: changing them never requires retranslating the program.
+Ordinary uniforms are packed into one deterministic derived buffer: members are
+ordered by canonical name and each element occupies one 16-byte slot. A
+non-array member has `array_length == 0`, occupies one slot and starts at
+`16 × Σ max(1, array_length)` over the preceding members. Captured payload
+bytes are copied element by element into the leading `components × 4` bytes of
+each slot; the remaining bytes are zero. The derived block is bound at Metal
+buffer index 30 in every consuming stage. Only `float`, `vec2`, `vec3` and
+`vec4` declarations and literal one-dimensional arrays of those types are
+supported; the capture contract bounds one array at 512 elements, and a uniform
+declared in both stages must have the same type and extent. Matrix, integer and
+boolean declarations remain outside the translated subset. Uniform values are
+resource payload, not executable metadata: changing them never requires
+retranslating the program.
 
-A member's derived stage mask contains a stage bit only when that stage both
+The captured active interface is the authority for which declared uniforms
+exist in the original executable. A captured array name is either the canonical
+identifier or its terminal `[0]` alias; both normalize to one binding, and two
+records that normalize to one name are refused. The original declaration
+establishes whether the uniform is an array; an explicit `[0]` alias for a
+scalar declaration is refused. A declared ordinary uniform that the captured
+active interface omits is inactive in the original program. It is preserved as
+an external uniform block at binding 29, outside the derived executable
+description and without any prepared buffer. The compiler establishes whether
+the executable consumes it: if the generated entry interface binds that block,
+translation is refused, and native Metal reflection independently refuses the
+unexpected explicit argument. No captured value is fabricated for an inactive
+uniform.
+
+A member's derived stage mask contains a stage bit only when that stage
 declares the uniform and references its identifier outside the recognized
-interface declarations. This is a deliberately conservative source-level check
-for the bounded subset, not compiler liveness analysis: a reference in
-unreachable code still requires the binding, and refusal is preferred to
-weakening reflected-interface admission. A stage with no required member emits
-no uniform block. Original declaration linkage and type agreement are still
-validated for every declaration, including one that is not referenced.
+interface declarations. A stage with no required member emits no uniform block.
+Original declaration linkage, type and extent agreement are still validated for
+every declaration.
 
 ## Bounded shader translation
 
 `tools/shader_translate.py` translates one original GLSL 1.20 program to Metal
-Shading Language through glslang and SPIRV-Cross. It rewrites only these
+Shading Language through glslang and SPIRV-Cross. The original bytes are
+retained and hashed unchanged; the original stage is validated as GLSL 1.20 and
+then preprocessed by glslang (`glslangValidator -E`), and every later scan and
+rewrite operates on that effective source. The original program was compiled by
+the Apple OpenGL implementation; glslang is a different compiler. Exact
+rendering of the captured workloads demonstrates equivalence for those
+programs, not universal preprocessor equivalence. External includes and any
+extension other than the recorded `GL_ARB_shader_texture_lod` environment are
+refused before either compiler invocation, with conservative handling of line
+splices and comments. It rewrites only these
 constructs:
 
 | Original construct   | Effective compiler input                       |
 | -------------------- | ---------------------------------------------- |
 | `#version 120`       | `#version 450`                                 |
+| `#extension GL_ARB_shader_texture_lod` | removed; GLSL 450 core spelling is used |
+| Compiler line markers | removed                                        |
 | Vertex `attribute`   | `layout(location = <captured>) in`             |
 | Vertex `varying`     | `layout(location = <program-wide>) out`        |
 | Fragment `varying`   | `layout(location = <program-wide>) in`         |
 | `gl_FragColor`       | `layout(location = 0) out vec4 <collision-free name>` |
 | Sampled texture      | `layout(binding = <captured unit>) uniform sampler2D` |
-| Ordinary float uniform | `layout(offset = <16-byte slot>)` member of one program-wide `layout(std140, binding = 30)` block |
-| `texture2D`          | `texture`                                      |
+| Ordinary float uniform or array | `layout(offset = <cumulative slot>)` member of one program-wide `layout(std140, binding = 30)` block |
+| Inactive declared ordinary uniform | external block at binding 29, outside the executable interface |
+| Legacy `texture2D`/`texture2DLod`/`texture2DProj`/`texture2DGrad`/`textureCube` spellings | the GLSL 450 operation with the same arguments |
 
 Attribute locations are the captured `attributes` locations, never declaration
 order; sparse locations stay sparse. Varying locations are one deterministic
@@ -312,17 +339,26 @@ matching vertex output of the same type is refused before compilation. Captured
 sampler units are preserved exactly, including non-contiguous units, instead of
 being compressed into declaration order.
 
-Before rewriting, the original source is validated as GLSL 1.20 with the same
-compiler. The subset admits scalar and `vec2`/`vec3`/`vec4` attributes and
-varyings, ordinary `float`/`vec2`/`vec3`/`vec4` uniforms, one `gl_FragColor`
-output, one or more `sampler2D` bindings on captured units, and no preprocessor
-transformation. Any other preprocessor directive, uniform declaration (matrix,
-integer, boolean or array), stage-interface form, sampling builtin or output is
-refused with the construct named, as is any coordinate- or
-orientation-dependent built-in (`gl_FragCoord`, `gl_FrontFacing` and similar)
-or derivative operation (`dFdx`/`dFdy`/`fwidth`) whose translation semantics
-have not been established. Refusal is deliberate: silently selecting a
-different preprocessor branch would not translate the original program.
+The subset admits scalar and `vec2`/`vec3`/`vec4` attributes and varyings,
+ordinary `float`/`vec2`/`vec3`/`vec4` uniforms and literal one-dimensional
+float arrays, one `gl_FragColor` output, one or more `sampler2D` bindings on
+captured units, and self-contained preprocessing: macro definition and
+expansion, conditional compilation, and the recorded
+`GL_ARB_shader_texture_lod` extension. External includes and external shader
+files, command-line macro definitions, any other extension, any other
+preprocessor directive surviving preprocessing, and unsupported original GLSL
+versions are refused. The original extension environment is used for original
+validation and preprocessing; the effective program does not preserve a
+different branch. Any other uniform declaration (matrix, integer or boolean),
+stage-interface form, sampling builtin or output is refused with the construct
+named, as is any coordinate- or orientation-dependent built-in
+(`gl_FragCoord`, `gl_FrontFacing` and similar) or derivative operation
+(`dFdx`/`dFdy`/`fwidth`) whose translation semantics have not been established.
+Image operations outside the admitted implicit-LOD 2D sample are refused from
+the generated SPIR-V instruction stream, so an operation in unreachable helper
+code that the compiler eliminates is not mistaken for executable behaviour.
+Refusal is deliberate: silently selecting a different preprocessor branch or
+substituting `NO_SHADER_TEXTURE_LOD` would not translate the original program.
 
 OpenGL clip space is `[-w, w]` in depth while Metal's is `[0, w]`. The
 translator applies that conversion once to the generated vertex executable. It
@@ -341,23 +377,28 @@ the workload:
 
 ```json
 {
-  "format_version": 1,
+  "format_version": 2,
   "attributes": {"in_POSITION": {"location": 0, "components": 2}},
   "varyings": {},
   "samplers": [{"name": "First", "unit": 3}, {"name": "Second", "unit": 7}],
   "uniforms": {
     "binding": 30,
     "members": [
-      {"name": "Alpha", "components": 1, "stages": 2, "offset": 0},
-      {"name": "Tint", "components": 3, "stages": 3, "offset": 16}
+      {"name": "Alpha", "components": 1, "stages": 2, "offset": 0,
+       "array_length": 0},
+      {"name": "Tint", "components": 3, "stages": 3, "offset": 16,
+       "array_length": 0},
+      {"name": "Palette", "components": 4, "stages": 2, "offset": 32,
+       "array_length": 9}
     ]
   },
   "constants": null,
   "fragment_output": {"name": "eu4_fragColor", "location": 0},
   "stages": {
     "vertex":   {"source": "vertex.metal", "entry_point": "vertex_main",
-                 "original_sha256": "...", "effective_sha256": "...",
-                 "spirv_sha256": "...", "msl_sha256": "...", ...},
+                 "original_sha256": "...", "preprocessed_sha256": "...",
+                 "effective_sha256": "...", "spirv_sha256": "...",
+                 "msl_sha256": "...", ...},
     "fragment": {"source": "fragment.metal", "entry_point": "fragment_main", ...}
   },
   "tools": {"glslangValidator": {"path": "...", "sha256": "...", "version": "..."},
