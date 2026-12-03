@@ -105,8 +105,8 @@ The qualified source closure is:
 
 - the candidate `ALLOWLIST` in `validation/qualify.py`, including the bounded
   translator (`tools/shader_translate.py`);
-- the trusted workload contract and loader (`renderer/workload.h`,
-  `renderer/workload.mm`);
+- the trusted workload contract, loader and shared input primitives
+  (`renderer/workload.h`, `renderer/workload.mm`, `renderer/workload_io.h`);
 - the trusted native adapter headers and implementations (`renderer/adapter*.h`,
   `renderer/adapter_*.mm`) and the trusted observer
   (`validation/gl_observer.c`), and the translated-program runtime closure;

@@ -832,8 +832,7 @@ def translate_case(workload_dir: Path, workdir: Path, translator: dict
         "--spirv-cross-path", toolchain["spirv-cross"]]
     completed = worker.run(
         command, writable=artifact,
-        readable=(workload_dir, package,
-                  *translator_runtime_inputs(toolchain)),
+        readable=(workload_dir, package, *translator["runtime_inputs"]),
         environment={"PYTHONPATH": str(package)},
         executables=(*python_executables(),
                      Path(toolchain["glslangValidator"]),
@@ -965,11 +964,7 @@ def collect_observations(workdir: Path, output: Path) -> dict:
                     "execution_error",
                     f"observation directory is a symlink: {base / name}")
         for name in files:
-            path = base / name
-            try:
-                admitted = admitted_output_file(path, workdir)
-            except EvidenceError as refused:
-                raise QualificationProblem("execution_error", str(refused)) from refused
+            admitted = admitted_observation(base / name, workdir)
             observations[admitted.relative_to(output.resolve()).as_posix()] = {
                 "bytes": admitted.stat().st_size,
                 "sha256": sha256_file(admitted)}
@@ -1096,16 +1091,17 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                     translator = None
                     if case.get("translated"):
                         package = prepare_translator_sources(sources)
-                        translator = {"package": package,
-                                      "toolchain": translator_toolchain()}
-                        runtime = checked_runtime_inputs(translator["toolchain"])
+                        toolchain = translator_toolchain()
+                        runtime = checked_runtime_inputs(toolchain)
+                        translator = {"package": package, "toolchain": toolchain,
+                                      "runtime_inputs": runtime}
                         report["translator"] = {
                             "source_sha256": sha256_file(
                                 sources / "tools/shader_translate.py"),
                             "toolchain": {
                                 name: {"path": path,
                                        "sha256": sha256_file(Path(path))}
-                                for name, path in translator["toolchain"].items()},
+                                for name, path in toolchain.items()},
                             "runtime_inputs": [str(path) for path in runtime]}
                     outcome = RUNNERS[case["kind"]](
                         case, executable, workdir,

@@ -282,7 +282,9 @@ except PermissionError: print('child-denied')
         workspace = support.scratch(self, prefix="output-admission-")
         run = workspace / "run"
         run.mkdir()
-        (run / "execution.json").symlink_to(workspace / "external.json")
+        outside = workspace / "external.json"
+        outside.write_text('{"execution": "completed"}')
+        (run / "execution.json").symlink_to(outside)
         with self.assertRaises(qualify.QualificationProblem) as refused:
             qualify.read_status(run)
         self.assertIn("regular output file", str(refused.exception))
@@ -294,6 +296,7 @@ except PermissionError: print('child-denied')
         with self.assertRaises(qualify.QualificationProblem) as refused:
             qualify.native_status(run, completed, "control", jsonl=False)
         self.assertIn("pre-exists", str(refused.exception))
+        self.assertEqual((run / "stdout.txt").read_text(), "candidate")
 
         observations = workspace / "observations"
         observations.mkdir()
