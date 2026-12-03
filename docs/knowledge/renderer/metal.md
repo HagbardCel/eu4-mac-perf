@@ -1,5 +1,81 @@
 # Faithful Metal backend
 
+## Maintained redevelopment backend
+
+The maintained backend executes one typed draw from `Eu4Workload` with a typed
+executable description from `renderer/metal/backend.h`. Two producers resolve
+into that one description: the manually reconstructed Sprite program, admitted
+by the verified original GLSL identities, and a translated implementation
+supplied by the native adapter from a derived artifact. One shared Metal
+compilation path, one pipeline constructor, one prepared-resource owner and one
+draw encoder serve both; there is no second renderer path.
+
+Established semantics:
+
+- **Source identity.** The Sprite program is selected by the SHA-256 of its
+  original vertex and fragment GLSL, never by case name, extent or caller. A
+  derived artifact records the same original identities, and the adapter
+  refuses it unless they equal the validated workload's identities; it also
+  verifies the generated MSL digest before execution.
+- **Bindings.** The typed description carries one record per required
+  attribute (name, captured location and width), a Sprite-only constant binding
+  and consumed prefix, and at most one sampled texture at a captured unit in
+  the Metal sampler domain 0–15. Captured textures resolve by sampler name and
+  captured texture unit; units are never inferred from declaration order.
+  Workload and program linkage are compared by name, location and width.
+- **Executable interface.** The compiled vertex function's active attributes
+  must be declared float inputs of the admitted width. After pipeline
+  construction, Metal reflection distinguishes implicit vertex-fetch bindings
+  from explicit shader arguments: translated programs accept only implicit
+  vertex fetch; the Sprite path accepts its known constant argument and checks
+  the reflected required extent against the prepared block. Fragment textures
+  must be one read-only, non-depth, non-array `texture2d<float>` at the admitted
+  index, with a matching read-only sampler. Unsupported explicit arguments,
+  resource types or unprepared bindings are refused.
+- **Vertex data.** Enabled attributes are grouped by captured buffer identity and
+  effective stride; each distinct captured buffer is uploaded once and assigned
+  a Metal vertex-buffer index that avoids the program's constant binding.
+- **Seed images.** Captured RGBA8/BGRA8 seeds with either row origin are
+  accepted. A single traversal reverses rows where needed and exchanges red and
+  blue for RGBA8 input, preserving alpha; the target remains
+  `MTLPixelFormatBGRA8Unorm`.
+- **Clip space.** OpenGL depth clip space is `[-w, w]`; Metal's is `[0, w]`.
+  SPIRV-Cross applies the conversion once in the translated vertex executable.
+  The manually reconstructed Sprite shader is left unchanged because its
+  emitted position is the reconstructed one.
+- **Linkage.** Captured attribute locations and one program-wide varying
+  assignment are applied to both stages before compilation.
+- **Fail-closed.** State the pipeline does not implement (depth, stencil, alpha
+  test, logic ops, sRGB, polygon offset, dithering, non-default depth range,
+  non-fill polygon modes) is refused. The pinned Sprite cull exception is
+  permitted only through the manually reconstructed program; translated
+  programs never inherit it. A program or workload binding that does not match
+  is refused rather than ignored.
+
+Development controls (not independent qualification) compare the reconstructed
+OpenGL execution with the Metal execution of the same workload: the generic
+`tiny-gl` fixture and a changed fragment source, an asymmetric triangle with
+sparse attribute locations, two varyings declared in different orders, split
+and interleaved vertex layouts, an OpenGL-visible `z = -0.5` vertex, all four
+seed layout/origin combinations with a partially painted target, a four-texel
+texture sampled through captured unit 3 with an exact expected image,
+cross-supplied artifacts, tampered digests, linkage mismatches, explicit
+buffers at prepared and unprepared indices, an unsupported texture element type,
+the sampler-domain limit, and the Sprite-only culling exception. The authenticated Sprite result remains at its
+recorded qualified revision; see [docs/status.md](../../status.md).
+
+Limitations: no depth/stencil, culling, sRGB, polygon offset, alpha test, logic
+operations or presentation; one colour attachment; single-level uncompressed
+2D textures; sampled-texture origin is established only for the nearest-sampled
+2 × 2 control; no multiple render targets, vertex-stage sampling, individual
+uniforms, matrices, cube/array textures, geometry or compute stages.
+
+## Historical reconstruction context
+
+The sections below record the historical frame-replay implementation and its
+evidence. They are retained as scientific and provenance references; the
+maintained execution path is the one described above.
+
 The correctness backend executes captured OpenGL work through Metal and
 compares it with the original sealed frame. Qualification covers the named
 workload or checkpoint prefix.

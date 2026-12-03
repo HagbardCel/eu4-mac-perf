@@ -51,6 +51,38 @@ OpenGL path also writes the trusted observer's restoration and post-draw
 observations. Replay remains a development tool: its result is not independent
 qualification.
 
+## Translate a shader program
+
+`python3.14 -m tools.shader_translate` translates one workload's original GLSL
+program to Metal Shading Language into a fresh derived artifact directory. It
+requires `glslang` and `spirv-cross` (`brew install glslang spirv-cross`):
+
+```
+python3.14 -m tools.shader_translate \
+  --input <workload-input-dir> --out <fresh-artifact-dir>
+```
+
+The artifact holds the effective GLSL, SPIR-V and MSL for each stage plus
+`program.json`, which records the original, effective compiler-input, SPIR-V and
+MSL identities, the entry points, captured attribute locations, the program-wide
+varying assignment, captured sampler name/unit bindings, and the
+resolved compiler identities and arguments. It does not copy or amend the
+workload: captured original state and a candidate executable stay distinct.
+Replay the original workload on OpenGL and the same workload with the translated
+program on Metal:
+
+```
+python3.14 -m tools.replay --backend gl --input <workload-input-dir> --out <fresh-dir>
+python3.14 -m tools.replay --backend metal --input <workload-input-dir> \
+  --program <artifact-dir>/program.json --out <fresh-dir>
+```
+
+Only the documented subset is accepted (see [docs/workload.md](docs/workload.md));
+unsupported programs are refused with the construct named rather than
+translated differently. The synthetic translated-geometry workload is a
+mandatory independent qualification case; development replay alone is not
+qualification.
+
 ## Acceptance workflow
 
 Two commands, in this order:
@@ -71,12 +103,13 @@ the worker fence.
 
 The qualified source closure is:
 
-- the candidate `ALLOWLIST` in `validation/qualify.py`;
-- the trusted workload contract and loader (`renderer/workload.h`,
-  `renderer/workload.mm`);
+- the candidate `ALLOWLIST` in `validation/qualify.py`, including the bounded
+  translator (`tools/shader_translate.py`);
+- the trusted workload contract, loader and shared input primitives
+  (`renderer/workload.h`, `renderer/workload.mm`, `renderer/workload_io.h`);
 - the trusted native adapter headers and implementations (`renderer/adapter*.h`,
   `renderer/adapter_*.mm`) and the trusted observer
-  (`validation/gl_observer.c`);
+  (`validation/gl_observer.c`), and the translated-program runtime closure;
 - the validator implementation in `validation/`;
 - `tools/compare.py` and `tools/evidence.py`.
 
@@ -88,6 +121,12 @@ python3.14 -m validation.qualify \
   --candidate <candidate-worktree> --commit <full-commit-sha> \
   --validator-commit <approved-validator-sha> --out <fresh-dir>
 ```
+
+The mandatory acceptance set is the five cases in `validation/qualify.py`:
+synthetic OpenGL, authentic offscreen OpenGL, authentic Sprite Metal, synthetic
+translated-geometry Metal and the reconstructed constant-buffer function. The
+translated case runs the materialized candidate translator in confinement and
+passes its artifact to the same Metal runner.
 
 `--case <name>` gives a focused diagnostic result (`focused-exact` /
 `focused-fail`); a focused result never implies an aggregate pass.

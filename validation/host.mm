@@ -63,12 +63,14 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
+        NSString *program = nil;
         NSString *mode = @"draw";
         for (int i = 1; i + 1 < argc; i += 2) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
             NSString *value = [NSString stringWithUTF8String:argv[i + 1]];
             if ([flag isEqualToString:@"--input"]) input = value;
             else if ([flag isEqualToString:@"--out"]) output = value;
+            else if ([flag isEqualToString:@"--program"]) program = value;
             else if ([flag isEqualToString:@"--mode"]) mode = value;
         }
         if (input == nil || output == nil) {
@@ -76,11 +78,21 @@ int main(int argc, char **argv) {
             fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit\n",
                     argv[0]);
 #else
-            fprintf(stderr, "usage: %s --input <dir> --out <dir>\n", argv[0]);
+            fprintf(stderr, "usage: %s --input <dir> --out <dir> [--program <artifact>]\n",
+                    argv[0]);
 #endif
             return 2;
         }
+#ifdef EU4_HOST_GL
+        if (program != nil) {
+            fprintf(stderr, "a derived program artifact applies to the Metal backend only\n");
+            return 2;
+        }
+#endif
         int omit = [mode isEqualToString:@"omit"] ? 1 : 0;
+#ifndef EU4_HOST_GL
+        (void)omit;
+#endif
 #ifdef EU4_HOST_GL
         if (omit == 0 && [mode isEqualToString:@"draw"] == NO) {
             fprintf(stderr, "unknown mode\n");
@@ -112,7 +124,9 @@ int main(int argc, char **argv) {
                                 @"version": @(identity.version)}};
 #else
         Eu4MetalIdentity identity = {};
-        status = eu4_replay_metal(&workload, output.UTF8String, &identity, reason,
+        status = eu4_replay_metal(&workload,
+                                  program != nil ? program.UTF8String : NULL,
+                                  output.UTF8String, &identity, reason,
                                   sizeof(reason));
         detail = @{@"gpu": @{@"completed": @(status == EU4_OK),
                              @"device": @(identity.device)}};

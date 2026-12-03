@@ -26,14 +26,18 @@ def executable(backend: str) -> Path:
 
 
 def replay(backend: str, input_dir: Path, out_dir: Path,
-           binary: Path | None = None) -> dict:
+           binary: Path | None = None, program: Path | None = None) -> dict:
     """Run one fresh execution and return its report with the process status."""
     out_dir = admit_output(out_dir)
     binary = binary or executable(backend)
     if not binary.is_file():
         raise EvidenceError(f"host executable not found: {binary}")
+    if program is not None and backend != "metal":
+        raise EvidenceError("a derived program artifact applies to the Metal backend only")
     out_dir.mkdir(parents=True, exist_ok=True)
     command = [str(binary), "--input", str(input_dir), "--out", str(out_dir)]
+    if program is not None:
+        command += ["--program", str(program)]
     if backend == "gl":
         command += ["--mode", "draw"]
     completed = subprocess.run(command, capture_output=True, text=True)
@@ -51,9 +55,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backend", required=True, choices=("gl", "metal"))
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--program", type=Path,
+                        help="derived program artifact for the Metal backend")
     arguments = parser.parse_args(argv)
     try:
-        report = replay(arguments.backend, arguments.input, arguments.out)
+        report = replay(arguments.backend, arguments.input, arguments.out,
+                        program=arguments.program)
     except EvidenceError as refused:
         print(refused, file=sys.stderr)
         return 2

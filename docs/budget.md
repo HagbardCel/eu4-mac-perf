@@ -128,3 +128,31 @@ commit that introduced them; documentation-only commits do not change them.
 Earlier figures in this repository were measured with an extension set that
 omitted authored shader sources and before the final correction, so they are not
 directly comparable.
+
+## Metal program preparation and bounded shader translation
+
+Measured on top of the approved B.1 revision `2a1b5b7d` (7 248 maintained
+lines), against the final qualified source revision. Under the final accounting
+instruction, qualification-specific tests and the output-admission
+infrastructure are part of the trusted-validation work package.
+
+| Responsibility | LOC growth |
+| --- | ---: |
+| C.1 implementation (scientific, enabling and rendering tests) | +1 929 |
+| Trusted-validation work package (`validation/qualify.py`, `validation/worker.py`, `tools/evidence.py`, `tests/test_qualification.py`) | +321 |
+| **Combined maintained growth** | **+2 250** |
+
+Measured maintained source is 9 498 lines (from 7 248): exactly +2 250, the
+target ceiling for this closure. The C.1 implementation alone is 1 929 lines;
+the qualification package's 321 lines include the shared output-admission
+primitive and the qualification-boundary regression controls now attributed to
+it.
+
+The operator approved this phase-specific allocation on 2026-12-03: combined
+maintained-source increase +2,250 LOC against `2a1b5b7d` (9,498 maintained
+LOC), split +1,929 C.1 implementation and +321 trusted-validation package. The
+overall 29,500-line repository objective is unchanged.
+
+The five-case run at the corrected revision is recorded in [status.md](status.md).
+Its report supersedes earlier reports without overwriting them.
+

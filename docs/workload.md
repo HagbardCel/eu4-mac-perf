@@ -223,6 +223,124 @@ and its constant block at buffer index 1 consuming exactly 96 bytes. Additional 
 program and are refused rather than ignored; the backend rejects them instead of
 performing shader reflection.
 
+A derived executable implementation is deliberately not part of this format.
+The workload records captured original state only; translated MSL is a
+candidate executable artifact with its own directory and identity, passed to
+the native adapter separately.
+
+A translated program's binding requirements are carried by its artifact, never
+inferred from declaration order. In the supported subset it consumes the
+captured vertex attributes at their captured locations, an optional constant
+block at the captured binding with at least the declared consumed prefix, and
+an optional single `sampler2D` resolved by captured sampler name and texture
+unit. A workload that supplies any capture the program does not consume, or
+omits one it requires, is refused rather than having extra state silently
+ignored. Individual `glUniform*` bindings are not consumed by the translated
+subset.
+
+## Bounded shader translation
+
+`tools/shader_translate.py` translates one original GLSL 1.20 program to Metal
+Shading Language through glslang and SPIRV-Cross. It rewrites only these
+constructs:
+
+| Original construct   | Effective compiler input                       |
+| -------------------- | ---------------------------------------------- |
+| `#version 120`       | `#version 450`                                 |
+| Vertex `attribute`   | `layout(location = <captured>) in`             |
+| Vertex `varying`     | `layout(location = <program-wide>) out`        |
+| Fragment `varying`   | `layout(location = <program-wide>) in`         |
+| `gl_FragColor`       | `layout(location = 0) out vec4 <collision-free name>` |
+| Sampled texture      | `layout(binding = <captured unit>) uniform sampler2D` |
+| `texture2D`          | `texture`                                      |
+
+Attribute locations are the captured `attributes` locations, never declaration
+order; sparse locations stay sparse. Varying locations are one deterministic
+program-wide assignment applied to both stages, and a fragment input without a
+matching vertex output of the same type is refused before compilation. Captured
+sampler units are preserved exactly, including non-contiguous units, instead of
+being compressed into declaration order.
+
+Before rewriting, the original source is validated as GLSL 1.20 with the same
+compiler. The subset admits scalar and `vec2`/`vec3`/`vec4` attributes and
+varyings, one `gl_FragColor` output, one `sampler2D` on a captured unit, and no
+preprocessor transformation. Any other preprocessor directive, uniform
+declaration, stage-interface form, sampling builtin or output is refused with
+the construct named, as is any coordinate- or orientation-dependent built-in
+(`gl_FragCoord`, `gl_FrontFacing` and similar) or derivative operation
+(`dFdx`/`dFdy`/`fwidth`) whose translation semantics have not been established. Refusal is deliberate: silently selecting
+a different preprocessor branch would not translate the original program.
+
+OpenGL clip space is `[-w, w]` in depth while Metal's is `[0, w]`. The
+translator applies that conversion once to the generated vertex executable. It
+is not applied to the already qualified manually reconstructed Sprite program.
+
+Translated execution also requires captured GL render state; a workload without
+it is refused rather than defaulting the unobserved properties. The OpenGL
+execution path admits one active scalar/vector float input per captured
+attribute and refuses active matrix or array inputs, whose additional occupied
+locations the submission model does not represent.
+
+## Derived program artifact
+
+The translator writes one fresh artifact directory and does not copy or amend
+the workload:
+
+```json
+{
+  "format_version": 1,
+  "attributes": {"in_POSITION": {"location": 0, "components": 2}},
+  "varyings": {},
+  "samplers": [{"name": "MapSampler", "unit": 3}],
+  "constants": null,
+  "fragment_output": {"name": "eu4_fragColor", "location": 0},
+  "stages": {
+    "vertex":   {"source": "vertex.metal", "entry_point": "vertex_main",
+                 "original_sha256": "...", "effective_sha256": "...",
+                 "spirv_sha256": "...", "msl_sha256": "...", ...},
+    "fragment": {"source": "fragment.metal", "entry_point": "fragment_main", ...}
+  },
+  "tools": {"glslangValidator": {"path": "...", "sha256": "...", "version": "..."},
+            "spirv-cross": {"path": "...", "sha256": "...", "version": "..."}},
+  "commands": [...]
+}
+```
+
+`program.json` is both the executable description and the translation report.
+Each stage retains the original source, effective compiler input, GLSL, SPIR-V
+and MSL identities; the validated original sources are also written as
+`original.vert` and `original.frag`. `attributes` is the authoritative named
+attribute record set (location and width); `constants` is `null` for the
+supported translated subset; `samplers` contains zero or one captured name/unit
+binding; the captured unit is the Metal texture and sampler index and must be
+in the Metal sampler domain 0–15. `format_version` must be `1`.
+
+Admission verifies the format version, each stage's original identity against
+the validated workload, the generated MSL digest against the bytes read, the
+digest and entry point, and the named attribute linkage and widths. Stage
+sources must be regular, non-symlink files confined to the artifact directory,
+and their bytes must match the recorded digest; the reader rejects an extent
+outside its hashing domain before loading the file. The backend
+additionally verifies the typed description's identities and linkage against
+the workload. It then verifies the compiled vertex function's active attributes
+and, through Metal pipeline reflection, distinguishes implicit vertex-fetch
+bindings from explicit shader arguments, checks the required constant extent,
+and checks the fragment texture's type, element type, array length, depth and
+read access.
+
+The native adapter converts this artifact into typed program data and passes it
+to the Metal backend; the backend never reads the artifact, the workload
+directory or a compiler. Replay passes it explicitly with `--program`:
+
+```
+python3.14 -m tools.shader_translate --input <workload-input-dir> --out <fresh-artifact-dir>
+python3.14 -m tools.replay --backend metal --input <workload-input-dir> \
+  --program <artifact-dir>/program.json --out <fresh-output-dir>
+```
+
+The artifact is candidate-produced data. It is not evidence, and it does not
+amend the immutable workload or protected references.
+
 ## draw
 
 ```json

@@ -1,7 +1,7 @@
 """Independent qualification controls: verdict scope, admission, provenance,
 confinement, trusted interfaces and the shared output policy.
 
-The four-case qualification itself is the separate mandatory acceptance command;
+The five-case qualification itself is the separate mandatory acceptance command;
 this suite checks the machinery around it without running a second
 qualification.
 """
@@ -13,16 +13,19 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import unittest
 from unittest import mock
 
 from tests import support
-from tools.evidence import EvidenceError, admit_output, root
+from tools.evidence import (EvidenceError, admit_output,
+                            admitted_output_file, root)
 from tools.replay import replay
 from validation import qualify
 from validation import worker
 
-MANDATORY_IDS = ("constant-buffer", "offscreen", "sprite", "synthetic-gl")
+MANDATORY_IDS = ("constant-buffer", "offscreen", "sprite", "synthetic-gl",
+                 "translated-geometry")
 
 
 class QualificationTests(unittest.TestCase):
@@ -200,6 +203,32 @@ class QualificationTests(unittest.TestCase):
                 writable=build, linker=Path(tools["linker"]))
             self.assertNotEqual(confined.returncode, 0)
             self.assertIn("not permitted", confined.stderr.lower())
+        with self.subTest(case="interpreted"):
+            allowed = support.scratch(self, prefix="interpreted-allowed-")
+            (allowed / "allowed.txt").write_text("allowed\n")
+            outside = support.scratch(self, prefix="interpreted-outside-") / "denied.txt"
+            outside.write_text("denied\n")
+            toolchain = qualify.translator_toolchain()
+            glslang = Path(toolchain["glslangValidator"])
+            script = f"""
+import subprocess
+print('read', open({str(allowed / "allowed.txt")!r}).read().strip())
+try: open({str(outside)!r}).read(); print('outside-allowed')
+except PermissionError: print('outside-denied')
+print('compiler', subprocess.run([{str(glslang)!r}, '--version'], capture_output=True).returncode)
+try: subprocess.run(['/bin/cat', '--version'], capture_output=True); print('child-allowed')
+except PermissionError: print('child-denied')
+"""
+            completed = worker.run(
+                [sys.executable, "-c", script],
+                writable=support.scratch(self, prefix="interpreted-writable-"),
+                readable=(allowed, *qualify.checked_runtime_inputs(toolchain)),
+                executables=(*qualify.python_executables(), glslang),
+                tools=True, interpreted=True, timeout=60)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            for marker in ("read allowed", "outside-denied",
+                           "compiler 0", "child-denied"):
+                self.assertIn(marker, completed.stdout)
 
     def test_trusted_interfaces_cannot_be_redefined(self):
         interfaces = ("renderer/engine/gfx_set_constant_buffer.hpp",
@@ -248,3 +277,38 @@ class QualificationTests(unittest.TestCase):
         not_a_directory.write_text("x\n")
         with self.assertRaises(EvidenceError):
             admit_output(not_a_directory)
+
+    def test_generated_output_file_admission(self):
+        workspace = support.scratch(self, prefix="output-admission-")
+        run = workspace / "run"
+        run.mkdir()
+        outside = workspace / "external.json"
+        outside.write_text('{"execution": "completed"}')
+        (run / "execution.json").symlink_to(outside)
+        with self.assertRaises(qualify.QualificationProblem) as refused:
+            qualify.read_status(run)
+        self.assertIn("regular output file", str(refused.exception))
+        (run / "execution.json").unlink()
+        (run / "execution.json").write_text('{"execution": "completed"}')
+
+        (run / "stdout.txt").write_text("candidate")
+        completed = subprocess.CompletedProcess(["host"], 0, "trusted", "")
+        with self.assertRaises(qualify.QualificationProblem) as refused:
+            qualify.native_status(run, completed, "control", jsonl=False)
+        self.assertIn("pre-exists", str(refused.exception))
+        self.assertEqual((run / "stdout.txt").read_text(), "candidate")
+
+        observations = workspace / "observations"
+        observations.mkdir()
+        real = workspace / "real"
+        real.mkdir()
+        (observations / "linkdir").symlink_to(real, target_is_directory=True)
+        with self.assertRaises(qualify.QualificationProblem) as refused:
+            qualify.collect_observations(observations, workspace)
+        self.assertIn("symlink", str(refused.exception))
+
+        root_link = workspace / "root-link"
+        root_link.symlink_to(run, target_is_directory=True)
+        with self.assertRaises(qualify.QualificationProblem) as refused:
+            qualify.admit_qualification_output(root_link)
+        self.assertIn("symlink", str(refused.exception))
