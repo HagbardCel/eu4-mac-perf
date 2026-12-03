@@ -129,9 +129,10 @@ operation and CLI, and the pinned import-record identity in qualification. The
 
 The authentic qualification case is not yet added. It is executable case data
 inside `validation/qualify.py` and will add approximately 15–20 physical lines,
-taking enabling growth above the 200-line threshold. Adding it therefore
-requires explicit approval; the case will not be moved into an uncounted
-representation.
+taking enabling growth above the 200-line threshold. On 2026-12-03 the operator
+approved D2 enabling growth up to +225 physical maintained lines, including
+that case; the expected final enabling total is 215–220. The case will not be
+moved into an uncounted representation.
 
 ## Reproduce the census
 
