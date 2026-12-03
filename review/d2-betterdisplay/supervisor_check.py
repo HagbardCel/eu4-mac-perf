@@ -36,9 +36,10 @@ class Clock:
 class Process:
     pid = 4242
 
-    def __init__(self, ignore_signals=False):
+    def __init__(self, ignore_signals=False, ignore_term=False):
         self.returncode = None
         self.ignore_signals = ignore_signals
+        self.ignore_term = ignore_term
         self.signals = []
 
     def poll(self):
@@ -46,8 +47,11 @@ class Process:
 
     def send_signal(self, number):
         self.signals.append(number)
-        if not self.ignore_signals:
-            self.returncode = -int(number)
+        if self.ignore_signals:
+            return
+        if self.ignore_term and number == 15:
+            return
+        self.returncode = -int(number)
 
 
 class Identity:
@@ -171,6 +175,8 @@ def make_case(tmp, *, request_digest_ok=True, scenario="normal"):
     run = tmp / "run"
     capture.parent.mkdir(parents=True, exist_ok=True)
     capture.mkdir()
+    (capture / "blobs").mkdir()
+    sup.APPROVED_CAPTURE_DIR = capture.resolve()
     user = tmp / "user"
     user.mkdir()
     (user / "settings.txt").write_text("original-settings\n")
@@ -247,6 +253,10 @@ def base_ops(tmp, *, capture_dir=None, scenario="normal", clock=None, process=No
             return payload(frontmost=0)
         if scenario == "termination_activation" and process.signals:
             return payload(frontmost=4242)
+        if scenario == "termination_off_display" and process.signals:
+            changed = payload()
+            changed["windows"][0].update(x=0, y=1000)
+            return changed
         if scenario == "window_absent" and samples["count"] >= 2:
             (capture_path() / "observation.json").write_text("{}")
             return payload(window=False)
@@ -335,6 +345,8 @@ def main():
         check("identity failure fails", receipt["success"] is False, receipt)
         check("identity failure cleaned child", receipt["terminated"] is True, receipt)
         check("identity failure restored settings", session.restored, receipt)
+        check("identity failure stops acquisition immediately",
+              receipt["samples"] == 0, receipt)
 
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)
@@ -420,14 +432,21 @@ def main():
         check("identity failure stops acquisition immediately",
               receipt["samples"] == 0, receipt)
 
-    with tempfile.TemporaryDirectory() as raw:
-        tmp = Path(raw)
-        receipt, *_ = run_case(tmp / "termination_activation",
-                               scenario="termination_activation",
-                               process=Process(ignore_signals=True))
-        check("termination activation fails", receipt["success"] is False, receipt)
-        check("termination activation recorded",
-              "unexpected_activation" in receipt["problems"], receipt)
+    for name, scenario, fragment in [
+        ("termination_activation", "termination_activation",
+         "unexpected_activation"),
+        ("termination_off_display", "termination_off_display",
+         "window_outside_display"),
+    ]:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            receipt, session, *_ = run_case(
+                tmp / name, scenario=scenario,
+                process=Process(ignore_term=True))
+            check(f"{name} fails", receipt["success"] is False, receipt)
+            check(f"{name} recorded", fragment in receipt["problems"], receipt)
+            check(f"{name} eventually cleaned", receipt["terminated"] is True, receipt)
+            check(f"{name} restored settings", session.restored, receipt)
 
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)
@@ -483,62 +502,6 @@ def main():
 
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)
-        receipt, session, lease, process, spawned, *_ = run_case(
-            tmp / "identity_immediate", identity_raises=True)
-        check("identity failure stops acquisition immediately",
-              receipt["samples"] == 0, receipt)
-
-    with tempfile.TemporaryDirectory() as raw:
-        tmp = Path(raw)
-        receipt, *_ = run_case(tmp / "termination_activation",
-                               scenario="termination_activation",
-                               process=Process(ignore_signals=True))
-        check("termination activation fails", receipt["success"] is False, receipt)
-        check("termination activation recorded",
-              "unexpected_activation" in receipt["problems"], receipt)
-
-    with tempfile.TemporaryDirectory() as raw:
-        tmp = Path(raw)
-        receipt, *_ = run_case(tmp / "display_changed_origin",
-                               scenario="display_changed_origin")
-        check("origin change refuses launch", receipt["success"] is False, receipt)
-        check("origin change recorded",
-              "virtual_display_changed" in " ".join(receipt["problems"]), receipt)
-
-    with tempfile.TemporaryDirectory() as raw:
-        tmp = Path(raw)
-        receipt, session, lease, process, *_ = run_case(
-            tmp / "scientific_failure", scenario="scientific_failure")
-        check("operational pass with scientific failure", receipt["success"] is False, receipt)
-        check("operational verdict independent",
-              receipt["operational_success"] is True, receipt)
-        check("scientific verdict separate",
-              receipt["scientific_success"] is False, receipt)
-
-    with tempfile.TemporaryDirectory() as raw:
-        tmp = Path(raw)
-        def broken_receipt(run_dir, record):
-            raise OSError("receipt path unavailable")
-        receipt, *_ = run_case(tmp / "receipt_failure",
-                               write_receipt=broken_receipt)
-        check("receipt failure nonzero result", receipt["success"] is False, receipt)
-        check("receipt failure recorded", receipt["receipt_written"] is False, receipt)
-
-    with tempfile.TemporaryDirectory() as raw:
-        tmp = Path(raw)
-        receipt, *_ = run_case(tmp / "foreground_unavailable",
-                               scenario="foreground_unavailable")
-        check("missing foreground fails",
-              "foreground_unavailable" in receipt["problems"], receipt)
-
-    with tempfile.TemporaryDirectory() as raw:
-        tmp = Path(raw)
-        receipt, *_ = run_case(tmp / "window_absent", scenario="window_absent")
-        check("window disappearance fails",
-              "window_absent" in receipt["problems"], receipt)
-
-    with tempfile.TemporaryDirectory() as raw:
-        tmp = Path(raw)
         spawned = []
         receipt, *_ = run_case(tmp / "request_mismatch", request_digest_ok=False,
                                spawn_called=spawned)
@@ -546,6 +509,18 @@ def main():
         check("request mismatch before spawn", not spawned, receipt)
         check("request mismatch recorded",
               any("request identity" in item for item in receipt["problems"]), receipt)
+
+    deadline = __import__("time").monotonic() - 1.0
+    try:
+        sup.probe_snapshot(deadline=deadline)
+        check("expired probe deadline refused", False, {})
+    except TimeoutError:
+        check("expired probe deadline refused", True, {})
+    payload = sup.probe_snapshot(deadline=__import__("time").monotonic() + 5.0)
+    check("real bounded probe returns displays",
+          isinstance(payload, dict) and "displays" in payload, payload)
+    check("probe identity enforced",
+          sup.digest(sup.PROBE) == sup.APPROVED_PROBE, {})
 
     print("all supervisor scenarios passed")
 

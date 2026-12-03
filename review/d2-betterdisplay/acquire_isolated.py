@@ -29,6 +29,7 @@ sys.path.insert(0, str(REPO))
 from automation import gfx_display, launch_lease
 from automation.gfx_session import ProcessIdentity
 from tools import capture, compare, replay
+from tools.evidence import PROTECTED_TREES, root as evidence_root
 
 EXECUTABLE = Path("/Applications/EuropaUniversalisIV/eu4.app/Contents/MacOS/eu4")
 USER_DATA = Path.home() / "Documents/Paradox Interactive/Europa Universalis IV"
@@ -48,6 +49,8 @@ APPROVED_PLACEMENT = "e039b4a822b0f595e6bc6302d91820dcb8d1b579914389e37ab0638681
 APPROVED_ISOLATION = "6431077b485ef5f010223fce2ee9701437892f187a65092045c2378607911d61"
 PINNED_REVISION = "23e8b99c79231fe5b9de7844d152edcbfd51bc9a"
 PROBE = PINNED / "benchmark/.build/eu4_display_probe"
+APPROVED_CAPTURE_DIR = Path(
+    "/Users/fabian/eu4-science/acquisitions/offscreen-betterdisplay-integrated-20261203T214122Z")
 APPROVED_PROBE = "c5d1562540d5c805488731d9c92831d484bd7e244e3cf065b32cf176a0f75c95"
 DEPENDENCIES = {
     "automation/gfx_display.py": "27e36b54ffbbb3d95d57c89d5ff8fafcafaa42099fe0f45fb7f1bf193254f135",
@@ -175,7 +178,8 @@ def observe_process(payload: dict, process, context: dict, phase: str) -> list[s
             problems.append("window_absent")
     else:
         problems += [item for item in window_problems
-                     if item == "window_outside_display"]
+                     if item in ("window_outside_display",
+                                 "window_dimension_changed")]
     return problems
 
 
@@ -286,12 +290,12 @@ def stop_owned(process, identity, context, ops, absolute_deadline):
         try:
             payload = ops["snapshot"](
                 process.pid,
-                min(absolute_deadline, ops["clock"]() + PROBE_TIMEOUT))
+                min(term_deadline, ops["clock"]() + PROBE_TIMEOUT))
             problems += observe_process(payload, process, context, "termination")
         except Exception as error:  # noqa: BLE001 - probe failure is operational
             if process.poll() is None:
                 problems.append(f"probe_failed:{type(error).__name__}")
-        ops["sleep"](0.2)
+        ops["sleep"](max(0.0, min(0.2, term_deadline - ops["clock"]())))
     if process.poll() is None:
         try:
             ops["signal"](process, identity, signal.SIGKILL)
@@ -307,7 +311,7 @@ def stop_owned(process, identity, context, ops, absolute_deadline):
         except Exception as error:  # noqa: BLE001
             if process.poll() is None:
                 problems.append(f"probe_failed:{type(error).__name__}")
-        ops["sleep"](0.1)
+        ops["sleep"](max(0.0, min(0.1, absolute_deadline - ops["clock"]())))
     stopped = process.poll() is not None
     record.update(outcome="exited" if stopped else "unreaped",
                   returncode=process.returncode)
@@ -343,6 +347,24 @@ def verify_capture(capture_dir: Path, run_dir: Path) -> dict:
     result["comparison"] = comparison
     result["exact"] = comparison["exact"]
     return result
+
+
+def admit_destinations(capture_dir: Path, run_dir: Path) -> None:
+    if capture_dir != APPROVED_CAPTURE_DIR:
+        raise Refusal("capture directory is not the prepared destination")
+    blobs = capture_dir / "blobs"
+    if not blobs.is_dir() or any(blobs.iterdir()):
+        raise Refusal("capture blob directory is not a fresh native directory")
+    evidence = evidence_root()
+    if run_dir == evidence:
+        raise Refusal("run directory must not be the evidence root")
+    for tree in PROTECTED_TREES:
+        protected = (evidence / tree).resolve()
+        if run_dir == protected or protected in run_dir.parents:
+            raise Refusal("run directory is inside protected evidence")
+    if (run_dir == capture_dir or capture_dir in run_dir.parents
+            or run_dir in capture_dir.parents):
+        raise Refusal("run directory overlaps the capture directory")
 
 
 def admit_request(capture_dir: Path) -> dict:
@@ -457,6 +479,7 @@ def default_ops() -> dict:
 def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
     capture_dir = Path(capture_dir).resolve()
     run_dir = Path(run_dir).resolve()
+    admit_destinations(capture_dir, run_dir)
     run_dir.mkdir(parents=True, exist_ok=False)
     receipt = {"schema": "eu4-betterdisplay-launch/v1",
                "capture": str(capture_dir), "run": str(run_dir),
@@ -471,17 +494,21 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
     stopped = False
     context = {}
     original_settings = None
-    cleaning = {"active": False}
+    interrupted = {"requested": False}
     previous_handlers = {}
 
     def interrupt(_signum, _frame):
-        if not cleaning["active"]:
-            raise KeyboardInterrupt
+        interrupted["requested"] = True
+
+    def checkpoint() -> None:
+        if interrupted["requested"]:
+            raise Refusal("interrupted")
 
     for number in (signal.SIGINT, signal.SIGTERM):
         previous_handlers[number] = signal.signal(number, interrupt)
     try:
         request = ops["request"](capture_dir)
+        checkpoint()
         ops["dependencies"]()
         display, physical = ops["display"]()
         context = {"pid": 0, "virtual_id": display.display_id,
@@ -499,6 +526,8 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
         if (digest(session.placement_library) != APPROVED_PLACEMENT
                 or digest(session.isolation_library) != APPROVED_ISOLATION):
             raise Refusal("constructed session resolved unapproved helper binaries")
+        if digest(PROBE) != APPROVED_PROBE:
+            raise Refusal("display probe changed during session construction")
         display_dir = run_dir / "display"
         display_dir.mkdir(parents=True, exist_ok=True)
         session.env["EU4_DISPLAY_WINDOW_TRACE"] = str(
@@ -512,6 +541,7 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
         if pre_spawn_problems:
             raise Refusal("display changed before spawn: " +
                           ", ".join(pre_spawn_problems))
+        checkpoint()
         environment = compose_environment(session, request, capture_dir)
         receipt["environment"] = {key: value for key, value in environment.items()
                                   if key.startswith(("EU4_", "SDL_VIDEO_"))
@@ -538,6 +568,7 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
             raise Refusal("identity capture failed")
 
         while True:
+            checkpoint()
             now = ops["clock"]()
             if now >= launched + ACQUISITION_SECONDS:
                 receipt["problems"].append("acquisition_deadline")
@@ -560,7 +591,9 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
                 break
             if process.poll() is not None:
                 break
-            ops["sleep"](SAMPLE_SECONDS)
+            ops["sleep"](max(0.0, min(SAMPLE_SECONDS,
+                                      launched + ACQUISITION_SECONDS
+                                      - ops["clock"]())))
         if not observation and (capture_dir / "observation.json").is_file():
             observation = True
         receipt["samples"] = samples
@@ -571,7 +604,6 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
     except BaseException as error:
         receipt["problems"].append(f"{type(error).__name__}: {error}")
     finally:
-        cleaning["active"] = True
         for number in previous_handlers:
             signal.signal(number, lambda *_args: None)
         start = receipt.get("launched")
@@ -585,15 +617,20 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
         receipt["problems"].extend(stop_problems)
         receipt["termination"] = death
         receipt["terminated"] = stopped
-        reaped_at = ops["clock"]()
-        receipt["reaped_at"] = reaped_at
-        if start is not None:
-            receipt["game_lifetime_seconds"] = reaped_at - start
-            receipt["deadline_violation"] = (
-                not stopped or reaped_at - start > TOTAL_SECONDS)
+        if stopped:
+            reaped_at = ops["clock"]()
+            receipt["reaped_at"] = reaped_at
+            if start is not None:
+                receipt["game_lifetime_seconds"] = reaped_at - start
+                receipt["deadline_violation"] = (
+                    reaped_at - start > TOTAL_SECONDS)
+            else:
+                receipt["game_lifetime_seconds"] = None
+                receipt["deadline_violation"] = False
         else:
+            receipt["reaped_at"] = None
             receipt["game_lifetime_seconds"] = None
-            receipt["deadline_violation"] = process is not None and not stopped
+            receipt["deadline_violation"] = process is not None
         if session is not None and (process is None or stopped):
             try:
                 restore = session.restore()
