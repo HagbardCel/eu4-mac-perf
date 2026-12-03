@@ -425,7 +425,7 @@ Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
     }
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *a = &workload->attributes[i];
-        if (!a->enabled || !a->name[0] || a->integer || a->divisor || a->gl_type != GL_FLOAT)
+        if (!a->enabled || !a->name[0] || a->integer || a->divisor)
             return unsupported(reason, reason_size, "unsupported_captured_attribute");
     }
     for (size_t i = 0; i < workload->uniform_count; i++) {
