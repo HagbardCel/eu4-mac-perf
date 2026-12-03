@@ -2,15 +2,15 @@
 
 The architectural target is 29,500 maintained physical lines. The consolidated
 baseline was 14,860 (11,760 implementation and enabling, 3,100 tests). Ordered
-OpenGL execution adds 2,394 maintained lines: 1,566 implementation and enabling
-and 828 tests, for 17,254 total. This exceeds the proposed +2,000 ceiling by
-394 lines; the deviation is itemised below and requires an allocation decision.
+OpenGL execution adds 2,391 maintained lines: 1,563 implementation and enabling
+and 828 tests, for 17,251 total. This exceeds the proposed +2,000 ceiling by
+391 lines; the deviation is itemised below and requires an allocation decision.
 
 | Responsibility | Consolidated | Ordered execution | Net |
 | --- | ---: | ---: | ---: |
 | Engine reconstruction | 150 | 150 | 0 |
 | Common workload contract | 1,839 | 2,598 | +759 |
-| OpenGL backend | 807 | 1,443 | +636 |
+| OpenGL backend | 807 | 1,440 | +633 |
 | Metal backend | 1,258 | 1,258 | 0 |
 | Acquisition and replay, including native adapters | 2,931 | 3,052 | +121 |
 | Independent qualification | 2,126 | 2,141 | +15 |
@@ -19,9 +19,9 @@ and 828 tests, for 17,254 total. This exceeds the proposed +2,000 ceiling by
 | Native agent integration | 793 | 793 | 0 |
 | Shared enabling primitives | 459 | 494 | +35 |
 | Build and executable configuration | 162 | 162 | 0 |
-| **Implementation and enabling** | **11,760** | **13,326** | **+1,566** |
+| **Implementation and enabling** | **11,760** | **13,323** | **+1,563** |
 | Tests | 3,100 | 3,928 | +828 |
-| **Total** | **14,860** | **17,254** | **+2,394** |
+| **Total** | **14,860** | **17,251** | **+2,391** |
 
 Acquisition and replay includes `renderer/adapter*`, `tools/capture*` and
 `tools/replay.py`. Qualification includes `validation/`. Shared primitives
@@ -43,14 +43,14 @@ exceeds that ceiling and shifts the distribution:
 | Component | Preferred | Maximum | Actual |
 | --- | ---: | ---: | ---: |
 | Canonical workload and ordered validation | +320 | +430 | +759 |
-| OpenGL backend | +440 | +570 | +636 |
+| OpenGL backend | +440 | +570 | +633 |
 | Shared observation primitives | +220 | +300 | +97 |
 | Replay adapter and native host | +80 | +100 | +24 |
 | Qualification interface | +100 | +130 | +15 |
 | Shared enabling primitives | 0 | 0 | +35 |
 | Build and enabling | +20 | +30 | 0 |
 | Tests | +320 | +440 | +828 |
-| **Total** | **+1,500** | **+2,000** | **+2,394** |
+| **Total** | **+1,500** | **+2,000** | **+2,391** |
 
 The workload contract and the OpenGL backend exceeded their individual
 allocations because the ordered representation, temporal validation, the
