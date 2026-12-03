@@ -1046,8 +1046,13 @@ vertex vout vertex_main(vin in [[stage_in]],
         metal_single = self.execute("metal", single_dir, single_program)
         metal_ordered = self.execute("metal", ordered_dir, ordered_program)
         self.assertEqual(metal_single, metal_ordered)
-        self.assert_gl_metal_pixels(single_dir, single_program,
-                                    bytes([0, 255, 255, 255]) * 16)
+        expected = bytes([0, 255, 255, 255]) * 16
+        self.assertEqual(canonical_pixels(
+            gl_single, width=4, height=4, layout="BGRA8",
+            origin="lower_left").tobytes(), expected)
+        self.assertEqual(canonical_pixels(
+            metal_single, width=4, height=4, layout="BGRA8",
+            origin="top_left").tobytes(), expected)
 
     def test_texture_formats_levels_and_sampler_state(self):
         support.host(self, "gl")
