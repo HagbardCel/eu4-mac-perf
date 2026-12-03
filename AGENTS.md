@@ -41,6 +41,33 @@ Do not optimize for architectural sophistication, extensibility, hypothetical fu
 
 Do not build frameworks in anticipation of their consumers.
 
+### Zero tolerance for technical debt
+
+Identified technical debt is a completion blocker, not an item to defer to an unspecified future change.
+
+Before a change is considered complete, eliminate all identified technical debt within its approved scope, including:
+
+- Duplicated scientific semantics, validation, execution paths and substantive orchestration.
+- Unnecessary abstractions, representations, dependencies and compatibility mechanisms.
+- Dead code, unused parameters, obsolete helpers and superseded implementations.
+- Redundant computations, resource allocations, compiler invocations and filesystem operations.
+- Tests that do not protect a distinct, credible behavioural invariant.
+- Missing regression controls for identified material failure mechanisms.
+- Contradictory, obsolete or unnecessarily duplicated documentation.
+- Temporary workarounds and incomplete implementations presented as established functionality.
+
+Do not defer identified remediation merely because the implementation passes its current tests or qualification cases.
+
+When technical debt is discovered during implementation or review, resolve it within the current approved scope before completion. If resolving it requires a material scope expansion or operator decision, explicitly report the blocker and obtain approval rather than silently accepting the debt.
+
+Technical debt discovered in already integrated code must be addressed through a bounded corrective change. Preserve scientific evidence and qualification requirements when doing so.
+
+A deliberate and documented capability limitation is not technical debt when unsupported functionality is correctly refused. Do not implement speculative capabilities merely to eliminate such limitations.
+
+Prefer the simplest complete implementation. Do not introduce a technical-debt registry, additional governance framework or speculative abstraction to enforce this policy.
+
+The target is the implementation that would have been written had all currently established knowledge been available from the beginning.
+
 ## 3. Functionality-driven development
 
 Organize code and tests exclusively by permanent functionality.
@@ -359,6 +386,7 @@ A change is complete only when:
 - Unnecessary parallel implementations are absent.
 - The source budget is measured and reconciled.
 - All material limitations and deviations are reported.
+- All identified technical debt within the approved scope has been eliminated; no known unnecessary implementation, ineffective regression control or contradictory documentation remains.
 
 The final implementation report must state:
 

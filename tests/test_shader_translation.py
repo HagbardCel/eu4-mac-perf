@@ -80,12 +80,19 @@ class ShaderTranslationTests(unittest.TestCase):
             self.assertEqual(tool["sha256"], sha256_file(Path(tool["path"])))
         commands = report["commands"]
         self.assertEqual(len(commands), 6)
-        for offset, suffix in ((0, "vert"), (3, "frag")):
-            command = commands[offset]
-            self.assertEqual(command["tool"], "glslangValidator")
-            self.assertEqual(command["arguments"][1:],
-                             ["-S", suffix,
-                              str(output.resolve() / f"original.{suffix}")])
+        operations = (
+            ("vertex", "glslangValidator", "-S", "original.vert"),
+            ("vertex", "glslangValidator", "-V", "vertex.glsl"),
+            ("vertex", "spirv-cross", "--msl", "vertex.spv"),
+            ("fragment", "glslangValidator", "-S", "original.frag"),
+            ("fragment", "glslangValidator", "-V", "fragment.glsl"),
+            ("fragment", "spirv-cross", "--msl", "fragment.spv"),
+        )
+        for command, (stage, tool, flag, source) in zip(commands, operations):
+            self.assertEqual((command["stage"], command["tool"]),
+                             (stage, tool))
+            self.assertIn(flag, command["arguments"])
+            self.assertIn(str(output.resolve() / source), command["arguments"])
 
     def test_refuses_unsupported_programs(self):
         cases = {

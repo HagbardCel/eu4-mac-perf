@@ -336,18 +336,21 @@ static Eu4Status resolve_program(const Eu4Workload *workload,
                                  bool *reconstructed, char *reason,
                                  size_t reason_size) {
     *reconstructed = supplied == NULL;
-    if (supplied != NULL) {
-        *program = supplied;
-        return validate_program(*program, reason, reason_size);
-    }
+    *program = *reconstructed ? &kSpriteProgram : supplied;
     const Eu4Program *source = &workload->program;
-    if (strcmp(source->vertex_identity, kSpriteProgram.vertex_identity) != 0 ||
-        strcmp(source->fragment_identity, kSpriteProgram.fragment_identity) != 0) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "no Metal program matches this shader identity pair");
+    if (memcmp((*program)->vertex_identity, source->vertex_identity,
+               EU4_HASH_CAP) != 0 ||
+        memcmp((*program)->fragment_identity, source->fragment_identity,
+               EU4_HASH_CAP) != 0) {
+        return set_reason(reason, reason_size,
+                          *reconstructed ? EU4_UNSUPPORTED : EU4_INVALID_INPUT,
+                          *reconstructed
+                              ? "no Metal program matches this shader identity pair"
+                              : "the Metal program belongs to different original "
+                                "shader identities");
     }
-    *program = &kSpriteProgram;
-    return EU4_OK;
+    return *reconstructed ? EU4_OK
+                          : validate_program(*program, reason, reason_size);
 }
 
 static const Eu4Attribute *enabled_attribute(const Eu4Workload *workload,
@@ -371,14 +374,6 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
     *texture_binding = NULL;
     const Eu4Status mismatch =
         reconstructed ? EU4_UNSUPPORTED : EU4_INVALID_INPUT;
-    if (reconstructed == false &&
-        (memcmp(program->vertex_identity, workload->program.vertex_identity,
-                EU4_HASH_CAP) != 0 ||
-         memcmp(program->fragment_identity, workload->program.fragment_identity,
-                EU4_HASH_CAP) != 0)) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the Metal program belongs to different original shader identities");
-    }
     if (reconstructed == false &&
         program->constants_binding != EU4_METAL_NO_BINDING) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,

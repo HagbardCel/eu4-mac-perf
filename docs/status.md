@@ -30,7 +30,7 @@ exactly as a change to candidate rendering code does. Documentation-only commits
 leave the closure byte-identical; any change to it requires a new run and a new
 row here.
 
-## C.1 qualification run
+## Historical Metal shader translation qualification
 
 | Record | Value |
 | --- | --- |
@@ -80,7 +80,7 @@ Two commands, in this order:
 | Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's structural controls on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
 | Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Preparation uploads one GL buffer per workload buffer resource and one GL texture per canonical texture resource. Draw and readback take the prepared resources as the execution handle. Admission refuses indexed and instanced draws, integer and instance-rate attributes, consumed constant bindings without an implemented submission path, non-float/non-vector uniforms, compressed or floating-point sampled textures, non-seeded attachments and seed images whose origin it cannot represent. |
 | Metal execution | `renderer/metal/backend.mm`, `renderer/metal/backend.h`, `renderer/metal/shaders.metal` | The reconstructed Sprite program and supplied translated programs resolve into one typed program description and one pipeline, resource-preparation and draw path; colour-only, single-sample, non-indexed. The description carries the original shader identities, one record per required attribute (name, captured location and width), an optional Sprite-only constant binding and an optional single sampler from captured units 0–15. Admission checks those against the workload, attributes are grouped by captured buffer identity and effective stride, and each captured buffer is uploaded once. Metal reflection distinguishes implicit vertex-fetch bindings from explicit shader arguments, verifies required constant extents and the fragment texture's dimensionality, element type, array length, depth and access mode, and the compiled vertex function's active attribute types are checked against the admitted interface. The Sprite interface remains float3/float2 at locations 0/1, one `MapSampler` on unit 0 and a 96-byte constant prefix; its recorded cull assumption is scoped to that path only. Seed images accept RGBA8/BGRA8 in either row origin. |
-| Bounded shader translation | `tools/shader_translate.py` | GLSL 1.20 subset (scalar or `vec2`/`vec3`/`vec4` attributes and varyings, one `gl_FragColor`, one `sampler2D` on a captured unit, no preprocessor transformation) validated as original GLSL 1.20 and then compiled through glslang and SPIRV-Cross. Captured attribute locations and widths, one program-wide varying assignment, captured sampler units, a collision-free fragment-output name and the OpenGL-to-Metal clip-depth conversion are preserved. Coordinate/orientation built-ins and derivative operations are refused. Sampled units are limited to the Metal sampler domain 0–15. It writes a separate derived artifact and never amends the workload. Independently qualified for the mandatory synthetic translated-geometry workload against the trusted OpenGL reference. This does not establish authentic EU4 shader equivalence or general GLSL translation correctness. |
+| Bounded shader translation | `tools/shader_translate.py` | GLSL 1.20 subset (scalar or `vec2`/`vec3`/`vec4` attributes and varyings, one `gl_FragColor`, one `sampler2D` on a captured unit, no preprocessor transformation) validated as original GLSL 1.20 and then compiled through glslang and SPIRV-Cross. Captured attribute locations and widths, one program-wide varying assignment, captured sampler units, a collision-free fragment-output name and the OpenGL-to-Metal clip-depth conversion are preserved. Coordinate/orientation built-ins and derivative operations are refused. Sampled units are limited to the Metal sampler domain 0–15. It writes a separate derived artifact and never amends the workload. Independently qualified for the mandatory synthetic translated-geometry workload against a mathematically specified reference corroborated by reconstructed OpenGL execution. This does not establish authentic EU4 shader equivalence or general GLSL translation correctness. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
 | Independent qualification | `validation/` | The five mandatory cases, confined compilation and execution, retained observations. |
@@ -94,22 +94,18 @@ reference is the reconstructed OpenGL execution of the same workload.
 
 | Control | Result |
 | --- | --- |
-| generic translated `tiny-gl` program | exact OpenGL–Metal, including the two-attribute varying interface |
 | changed original fragment source with a comment-separated expression | exact; correct token separation and a collision-free output name both observable |
-| asymmetric geometry with two varying streams declared in different order | exact; at least three distinct colours |
-| OpenGL `z = -0.5` vertex | exact; only the translated clip-space conversion makes Metal admit it |
-| two distinct vertex-buffer views | exact |
+| asymmetric geometry with sparse attribute locations, two varying streams declared in different order, negative original clip depth, and split/interleaved buffer layouts | exact expected image; one GL reference and byte-identical Metal layouts |
 | four seed layouts/origins (RGBA8/BGRA8 × lower/upper) | exact against the canonical reference, including a partially painted target |
 | 2 × 2 sampled texture at captured unit 3 | exact expected image; each texel forms one uniform 2 × 2 quadrant; incompatible element type and missing captured sampler state refused |
-| split and interleaved vertex layouts | one GL reference; both Metal layouts exact and byte-identical |
 | cross-supplied program artifacts | refused before execution |
 | tampered MSL digest or attribute linkage | refused before execution |
-| compiled function reading an unprepared buffer | refused by pipeline reflection |
 | explicit shader buffer at a prepared vertex index | refused as an explicit argument |
 | unsupported texture element type at a valid index | refused by pipeline reflection |
 | translated sampler unit 16 | refused by translator admission |
 | duplicate Python resource identity | refused by the shared Python resource reader |
 | translated program with the recorded cull assumption | refused; the exception is Sprite-only |
+| translated program with missing captured render state | refused; unobserved state is not defaulted |
 
 The authenticated Sprite workload remains the only Metal workload with original
 EU4 authority; its exactness is recorded in the current qualification results
@@ -125,7 +121,7 @@ against the trusted OpenGL reference, not an EU4 capture.
 | OpenGL omission control | original-eu4 | seed restored exactly, omission preserves it, omission differs from the observation at exactly the draw's 482 112-pixel contribution, zero submitted draws |
 | GL readback agreement | original-eu4 | the candidate's own readback equals the trusted observer's post-draw attachment bytes for normal and omission execution |
 | authentic Sprite draw (Metal) | original-eu4 | exact, 0 / 1 930 176 pixels differ, alpha included; contribution 157 254 pixels; two independent executions byte-identical |
-| synthetic translated geometry (Metal vs trusted OpenGL) | synthetic fixture | exact, 0 / 16 pixels differ; contribution 8 pixels |
+| synthetic translated geometry (Metal vs specified reference) | synthetic fixture | exact, 0 / 16 pixels differ; contribution 8 pixels |
 | `_GfxSetConstantBuffer` | emulated-original | 414 / 414 rows |
 
 Applicable scope:

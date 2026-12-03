@@ -317,10 +317,11 @@ in the Metal sampler domain 0–15. `format_version` must be `1`.
 
 Admission verifies the format version, each stage's original identity against
 the validated workload, the generated MSL digest against the bytes read, the
-digest and entry point, and the named attribute linkage and widths. Stage
-sources must be regular, non-symlink files confined to the artifact directory,
-and their bytes must match the recorded digest; the reader rejects an extent
-outside its hashing domain before loading the file. The backend
+digest and entry point, and the named attribute linkage and widths. Native file
+admission rejects absolute and traversing paths, refuses a terminal symlink or
+non-regular file, requires the resolved file to remain inside the admitted
+directory, checks the declared extent from metadata and the actual loaded
+extent, and verifies the digest before retaining the bytes. The backend
 additionally verifies the typed description's identities and linkage against
 the workload. It then verifies the compiled vertex function's active attributes
 and, through Metal pipeline reflection, distinguishes implicit vertex-fetch
@@ -339,7 +340,8 @@ python3.14 -m tools.replay --backend metal --input <workload-input-dir> \
 ```
 
 The artifact is candidate-produced data. It is not evidence, and it does not
-amend the immutable workload or protected references.
+amend the immutable workload or protected references. Qualification scope and
+current results are recorded in [docs/status.md](status.md).
 
 ## draw
 

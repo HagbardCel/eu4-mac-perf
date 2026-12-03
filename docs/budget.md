@@ -156,23 +156,29 @@ overall 29,500-line repository objective is unchanged.
 The five-case run at the corrected revision is recorded in [status.md](status.md).
 Its report supersedes earlier reports without overwriting them.
 
-## Post-merge Metal admission consolidation
+## Metal admission consolidation
 
-The fourth review's bounded follow-up reduces maintained source by 17 lines
-against the C.1 integration:
+Starting commit: `dcefeb6c` (current `redevelopment`).
+
+Measured over the documented extension set at that commit: 10 147 maintained
+lines. The review's recorded 10 616-line baseline uses a different census scope;
+the figures below are the same physical-line measurement used by the rest of
+this document.
 
 | Responsibility | Net |
 | --- | ---: |
-| Metal backend and shared input boundary | −33 |
-| Rendering, qualification and workload tests | +16 |
-| **Total** | **−17** |
+| Metal backend (`renderer/metal/backend.mm`) | −34 |
+| Shared input admission (`renderer/workload_io.h`) | −4 |
+| Tests (`test_rendering`, `test_shader_translation`, `test_qualification`) | +13 |
+| **Total** | **−25** |
 
-The C.1 implementation growth is therefore 1 900 lines (from 1 929), and the
-repository is 10 130 maintained lines. The approved combined ceiling is
-unaffected; no new allocated growth is requested. The change does not alter the
-capability contract, but it changes candidate rendering code and the trusted
-input header, so the recorded five-case qualification no longer applies and a
-new independent run is required.
+Resulting maintained source is 10 122 lines. The C.1 implementation growth
+against `2a1b5b7d` becomes 1 891 lines (from 1 929), within the approved
+combined ceiling; no new allocation is requested. The overall 29,500-line
+objective is unchanged. The additional test lines are the translated
+missing-render-state control, the duplicate Python resource-identity control
+and the six-command provenance assertions; no existing behavioural control was
+removed.
 
 ## Static research addition
 

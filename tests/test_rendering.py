@@ -179,12 +179,6 @@ class RenderingTests(unittest.TestCase):
         support.host(self, "gl")
         support.host(self, "metal")
         baseline, _ = support.copy("tiny-gl", support.scratch(self))
-        baseline_program = support.translate(self, baseline)
-        metal_baseline = self.execute("metal", baseline, baseline_program)
-        expected_baseline = bytes((0, 255, 255, 255)) * 16
-        self.assertEqual(canonical_pixels(
-            metal_baseline, width=4, height=4, layout="BGRA8",
-            origin="top_left").tobytes(), expected_baseline)
 
         # The changed source exercises a local identifier that collides with
         # the injected output name and a block comment between tokens.
@@ -327,7 +321,6 @@ class RenderingTests(unittest.TestCase):
         program = support.translate(self, directory)
         gl = self.execute("gl", directory)
         metal = self.execute("metal", directory, program)
-        self.assertTrue(self.compare(gl, metal)["exact"])
         red, green, blue, yellow = (
             texels[index:index + 4] for index in range(0, len(texels), 4))
         # canonical_pixels is top-left: the top half samples the uploaded
@@ -336,9 +329,12 @@ class RenderingTests(unittest.TestCase):
         expected += expected
         expected += red * 2 + green * 2
         expected += red * 2 + green * 2
-        pixels = canonical_pixels(gl, width=4, height=4, layout="BGRA8",
-                                  origin="lower_left")
-        self.assertEqual(pixels.tobytes(), expected)
+        self.assertEqual(canonical_pixels(
+            gl, width=4, height=4, layout="BGRA8",
+            origin="lower_left").tobytes(), expected)
+        self.assertEqual(canonical_pixels(
+            metal, width=4, height=4, layout="BGRA8",
+            origin="top_left").tobytes(), expected)
 
         # The reflected texture interface is part of executable admission.
         unsupported_texture = (
@@ -418,30 +414,30 @@ class RenderingTests(unittest.TestCase):
             "tampered generated source": (
                 self.stage_mutation("fragment",
                                     lambda body: body + b"\n// altered\n",
-                                    refresh=False), 2, "digest"),
+                                    refresh=False), "invalid_input", "digest"),
             "different named linkage": (manifest(lambda document: document.__setitem__(
                 "attributes", {"in_POSITION": {"location": 1, "components": 2},
                                "in_TINT": {"location": 0, "components": 3}})),
-                2, "linkage"),
+                "invalid_input", "linkage"),
             "fractional attribute location": (manifest(
                 lambda document: document["attributes"]["in_POSITION"].__setitem__(
-                    "location", 0.5)), 2, "linkage"),
+                    "location", 0.5)), "invalid_input", "linkage"),
             "translated constant block": (manifest(lambda document: document.__setitem__(
-                "constants", {"binding": 1, "consumed_bytes": 4})), 2, "constant block"),
+                "constants", {"binding": 1, "consumed_bytes": 4})),
+                "invalid_input", "constant block"),
             "invalid entry-point type": (manifest(
                 lambda document: document["stages"]["vertex"].__setitem__(
-                    "entry_point", 3)), 2, "entry point"),
+                    "entry_point", 3)), "invalid_input", "entry point"),
             "explicit buffer at prepared vertex index": (
                 self.stage_mutation("vertex",
                                     lambda body: self.explicit_buffer_vertex()),
-                3, "explicit buffer argument"),
+                "unsupported", "explicit buffer argument"),
         }
-        for name, (mutation, code, reason) in cases.items():
+        for name, (mutation, status, reason) in cases.items():
             with self.subTest(case=name):
                 support.assert_refusal(
                     self, "metal", directory,
-                    self.mutate(program, mutation),
-                    {2: "invalid_input", 3: "unsupported"}[code], reason)
+                    self.mutate(program, mutation), status, reason)
 
         # Reconstructed-only scientific exceptions and unobserved state do not
         # extend to translated programs.
@@ -461,10 +457,10 @@ class RenderingTests(unittest.TestCase):
 
         # A source reached through a symlink is not admitted.
         escaped = self.mutate(program, lambda directory, document: None)
-        target = support.scratch(self) / "outside.metal"
-        target.write_bytes((escaped.parent / "vertex.metal").read_bytes())
-        (escaped.parent / "vertex.metal").unlink()
-        os.symlink(target, escaped.parent / "vertex.metal")
+        source = escaped.parent / "vertex.metal"
+        target = escaped.parent / "actual-vertex.metal"
+        source.rename(target)
+        source.symlink_to(target.name)
         support.assert_refusal(self, "metal", directory, escaped,
                                "invalid_input", "regular non-symlink")
 
@@ -501,12 +497,6 @@ vertex vout vertex_main(vin in [[stage_in]],
         report = replay(backend, directory, out, program=program)
         self.assertTrue(report["ok"], report)
         return (out / "result.bgra").read_bytes()
-
-    def compare(self, reference: bytes, actual: bytes) -> dict:
-        return compare_pixels(
-            reference, actual, width=4, height=4,
-            reference_layout="BGRA8", reference_origin="lower_left",
-            actual_layout="BGRA8", actual_origin="top_left")
 
     def set_resources(self, directory: Path, document: dict,
                       updates: dict[str, bytes]) -> None:
