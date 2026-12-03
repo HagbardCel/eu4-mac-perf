@@ -1,0 +1,171 @@
+# Native DSH integration
+
+DSH owns the model, `/goal`, continuation, sessions and the standard tools. This
+directory adds only the bounded session, the four scientific tools and the Git
+checkpoint. Scientific implementation stays in `tools/` and `validation/`, and
+the workbench remains fully usable without DSH.
+
+Permanent ownership is recorded in [docs/architecture.md](../docs/architecture.md)
+and the operational limits in [docs/status.md](../docs/status.md).
+
+## Provision
+
+Install the pinned DSH `0.2.2-rc.5`, then:
+
+```sh
+./dsh/provision.sh
+```
+
+The dedicated home defaults to `~/.local/share/eu4-dsh` and can be changed with
+`EU4_DSH_HOME`. Provisioning creates the `eu4` profile from the shipped `web`
+template and links `@eu4/dsh` from this checkout. The launcher installs the
+tracked profile overlay before each launch, so provisioning does not need to
+copy it.
+It never touches the user's normal profile and installs no Python dependency,
+model credential or DSH upgrade.
+
+## Provider credentials
+
+DSH separates credential references from secrets. The tracked profile names the
+provider and model and references `OPENCODE_GO_API_KEY`; the value is resolved
+by DSH's credential seam from the dedicated home's `.credentials.yaml` (mode
+600) or the launch environment. The secret is never tracked. The dedicated home
+normally carries the same references as the normal DSH home; export
+`OPENCODE_GO_API_KEY` before `dsh/run.py` if it is absent.
+
+## Launch one bounded session
+
+```sh
+python3.14 dsh/run.py \
+    --workspace <linked-candidate-worktree> \
+    --validator <clean-trusted-validator-checkout> \
+    --validator-commit <approved-full-sha> \
+    --minutes 120 \
+    --port 0
+```
+
+`--minutes` is 1..120 and defaults to 120. `--port 0` selects an available port.
+The launcher refuses to start unless:
+
+- the candidate is a clean, registered linked worktree on a named branch;
+- the validator is a distinct, clean checkout at exactly the approved commit;
+- the candidate and the integration checkout do not overlap; the candidate,
+  validator, evidence root, dedicated DSH home, trusted interpreter and shared
+  Git metadata are not inside writable temporary storage;
+- trusted components are not inside the candidate, and the candidate is not
+  inside the integration checkout or validator;
+- the profile is provisioned from the tracked patch and `@eu4/dsh` resolves to
+  this checkout;
+- the composed profile enables the native goal, goal driver, sandbox and EU4
+  rows, disables scheduling, terminals and extra workspace roots, and selects
+  the confined `workspace-write`/`never` permission preset;
+- the bound Python interpreter imports NumPy, and the qualifier's `PATH`,
+  `HOME` and `TMPDIR` are not candidate-controlled;
+- all trusted paths, the dedicated profile and the actual lock destinations are
+  validated before any file is created.
+
+The launcher imports `tools.evidence.root()` directly, rewrites the profile
+overlay from the tracked file, and binds one JSON session object
+(`EU4_DSH_BINDINGS`) containing the interpreter, integration root, validator,
+evidence root, trusted qualifier environment and native session identity. It
+holds nonblocking locks on the dedicated home and the candidate's Git worktree
+metadata before final admission and profile composition, for the process
+lifetime across `exec`; a second launcher for the same active candidate fails
+without modifying anything. The qualifier's `TMPDIR` is a protected directory
+under the dedicated home, and the `qualification/` report directory is rejected
+if it is a symbolic link. Provider selection and
+credentials remain native DSH responsibilities; `EU4_DSH_PROVIDER` and
+`EU4_DSH_MODEL` override the default `opencode-go/deepseek-v4.1-flash`.
+
+Start a fresh session in the selected workspace and submit a native `/goal`.
+Model rounds are DSH rounds; nothing in this directory drives continuation.
+
+## Scientific tools
+
+| Tool | Implementation | Execution root |
+| --- | --- | --- |
+| `eu4_research` | `tools.research` | trusted integration checkout |
+| `eu4_replay` | `tools.replay` | candidate worktree |
+| `eu4_compare` | `tools.compare` | trusted integration checkout |
+| `eu4_qualify` | `validation.qualify` | approved validator checkout |
+
+Each tool maps model arguments to an argument array and spawns the Python
+module through DSH's subprocess service; there is no Python tool dispatcher.
+Every model-supplied path is interpreted relative to the bound candidate
+workspace (absolute evidence paths remain absolute); `.build/` is the normal
+scratch location for development output. Only completed JSON objects are
+accepted: exit 0 or 1 returns the scientific result, a signalled process is an
+interruption, and malformed, truncated, scalar/array or unexpectedly exited
+output is an execution failure.
+
+`eu4_replay` executes the candidate checkout and its development hosts. It is
+not independent qualification, which runs from the approved validator checkout
+with its own compilation and observation.
+
+`eu4_qualify` takes only an optional `--case`. It submits the last settled
+checkpoint, never the uncommitted state of the current round: the candidate
+worktree must be clean and HEAD must equal the last successful end-of-round
+commit, otherwise the tool returns a precise diagnostic. The candidate,
+validator, commit identities and fresh trusted output directory are bound by
+the launcher; the result includes the retained `qualification.json` location.
+Its fixed module root and bound environment are not a general privileged
+command interface; if the deployment cannot establish that separation, run
+qualification manually instead.
+
+## Deadline, cancellation, checkpoints
+
+The deadline is `launch + minutes`; it is absolute and monotonic and is never
+refreshed by a round, retry, reconnect or tool call. The first eligible session
+in the bound workspace owns the window. At expiry or after an operator
+cancellation the integration closes admission, disarms native continuation,
+cancels the active round, aborts registered workers (including the current
+round's scientific invocations) and waits for observable process-group
+termination through one memoized settlement per round. Controlled
+Git commands all use the same hook, fsmonitor and signing overrides; the
+checkpoint's Git invocation is bounded. The stop
+marker under the dedicated home records admission closure only; it is not a
+shutdown receipt. The services used by the bounded session (subprocess, sandbox,
+sandbox policy and jobs) are required at plugin activation.
+
+A changed round is committed once as an ordinary candidate commit before the
+next round is admitted; unchanged rounds create no commit. The positive
+allowlist is `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt`,
+`requirements.txt` and the candidate shader translator
+`tools/shader_translate.py`; everything else is refused. The checkpoint also refuses an
+unexpected branch-history change, active Git operations, unmerged entries,
+dangling or staged symlinks, gitlinks and a dirty post-commit worktree. Git runs
+with a 15-second timeout and with hooks, fsmonitor and GPG signing disabled;
+failure preserves every file and closes continuation. This is the only
+automatic Git mutation path.
+
+Recovery is ordinary Git and DSH inspection:
+
+```sh
+git -C <workspace> status
+git -C <workspace> log --oneline -10
+git -C <workspace> diff
+```
+
+Inspect prior workers and retained changes, then start a fresh bounded session.
+Reconnecting to an existing session is not a new authorisation window.
+
+## Honest limits
+
+- Offline retained evidence only. Live EU4 launch, capture, profiling, agent
+  delegation and automatic promotion are outside this integration.
+- Workers deliberately detached beyond DSH's process-group observation, or
+  killed by an unconditional `SIGKILL`, are outside the cancellation guarantee.
+- `workspace-write` restricts writes; it is not a filesystem-read boundary.
+  It is practical containment for cooperative scientific development, not
+  protection against arbitrary malicious code.
+- This directory does not commit or provision the secret; DSH resolves it from the dedicated home or the launch environment.
+
+## Verification
+
+```sh
+python3.14 -m unittest discover -s tests -v
+node --test dsh/plugin/tests/
+```
+
+The full acceptance gate remains the independent qualification command in
+[README.md](../README.md#qualify).

@@ -9,6 +9,8 @@ qualification.
 from __future__ import annotations
 
 import contextlib
+import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -313,6 +315,26 @@ except PermissionError: print('child-denied')
         with self.assertRaises(qualify.QualificationProblem) as refused:
             qualify.materialise(candidate, commit, support.scratch(self))
         self.assertIn("trusted interface", str(refused.exception))
+
+    def test_json_summary_cli_contract(self):
+        output = self.output()
+        for extra, expected, code in (
+                ([], {"verdict": "pass", "focused": False,
+                      "cases": [{"id": "synthetic-gl", "status": "exact"}]}, 0),
+                (["--case", "synthetic-gl"], {"verdict": "focused-fail", "focused": True,
+                                              "cases": [{"id": "synthetic-gl", "status": "different"}]}, 1)):
+            report = {"candidate_commit": "c" * 40, "validator_commit": "v" * 40,
+                      "independent": True, **expected}
+            with mock.patch.object(qualify, "qualify", return_value=report), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                self.assertEqual(qualify.main([
+                    "--candidate", str(support.REPO_ROOT), "--commit", "c" * 40,
+                    "--out", str(output), "--validator-commit", "v" * 40,
+                    "--json-summary", *extra]), code)
+            self.assertEqual(json.loads(stdout.getvalue()), {
+                **expected, "candidate_commit": "c" * 40, "validator_commit": "v" * 40,
+                "independent": True,
+                "report": str((output / "qualification.json").resolve())})
 
     def test_output_policy(self):
         evidence = support.scratch(self, prefix="evidence-root-")

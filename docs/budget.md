@@ -9,6 +9,12 @@ Count every tracked authored source path once, including blank lines and comment
 Authored shader sources are executable rendering input and are counted wherever
 they live, including fixtures additionally to their test host.
 
+Authored operational configuration is counted too: maintained `.yml`/`.yaml`
+profile or execution overlays, and `package.json` manifests that decide which
+maintained plugin code loads. This is a narrow correction for the native DSH
+integration, not a general instruction to count every configuration or data
+format.
+
 Excluded: documentation (`*.md`, `docs/`), immutable evidence, generated outputs, and declarative test data.
 
 Executable logic must not be moved into JSON, Markdown, generated code or external scripts to avoid counting it.
@@ -252,3 +258,47 @@ still required.
 | `tests/test_qualification.py` | 314 | 390 |
 | Other tests | 1 382 | 1 413 |
 | **Total** | **2 056** | **2 829** |
+
+## Native agent integration addition (G.1)
+
+Measured against the current `redevelopment` base `c464bdc2` (14,004 maintained
+LOC by the documented extension set). The original G.1 proposal was 935
+preferred / 950 / 1,100 maximum; the final merge instruction targeted
+approximately 1,350 and allowed a slight excess to be reported.
+
+| Responsibility | Proposed | Actual |
+| --- | --- | --- |
+| DSH plugin entry and package configuration | 30 | 30 |
+| Native scientific tools and invocation | 165 | 183 |
+| Session lifecycle, identity and checkpointing | 210 | 299 |
+| Trusted launcher | 140 | 272 |
+| Provisioning and profile | 65 | 80 |
+| Shared process generalization, net | 30 | 40 |
+| Replay bounded execution, net | 0 | 8 |
+| Qualification summary CLI | 25 | 28 |
+| **Enabling infrastructure** | **665** | **940** |
+| Node integration tests | 180 | 313 |
+| Python process tests (transferred from D.1) | 75 | 100 |
+| Launcher trusted-path tests | 0 | 28 |
+| Qualification summary coverage | 15 | 22 |
+| Tests removed from `tests/test_research.py` | 0 | −34 |
+| **Tests, net** | **270** | **429** |
+| **Net addition** | **935** | **1,369** |
+| **Repository after this change** | — | **15,373** |
+
+The final pass bound DSH through the validated PATH, admitted the executable
+through the same trusted-path check, used the validated PATH for version,
+composition and execution, replaced descriptive protected-path labels with
+direct pairs, made `config.evidenceRoot` the sole evidence authority, and
+consolidated the Node and process tests around one fixture/preparation boundary.
+
+The measured 1,369 is 19 above the 1,350 target, 119 above the 1,250 exception
+ceiling and 269 above the 1,100 preferred maximum. Per the final instruction, no
+further reduction cycle was initiated. The operator approved the `+1,369`
+exception and validator revision `5546aa31` on 2026-12-03; the resulting
+maintained repository total is **15,373**.
+
+Accounting corrections: executable DSH configuration is 62 lines (53-line
+profile overlay and 9-line plugin manifest); the launcher is 132 lines above its
+original 140-line allocation; net tests are 159 above the original 270-line
+allocation. The overall 29,500 target is unchanged.

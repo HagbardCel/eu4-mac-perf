@@ -1,0 +1,313 @@
+/** Native tool routing, result admission, checkpoint sequencing and closure. */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+
+import { apply } from '../index.js'
+import { checkpoint } from '../session.js'
+import { mountTools } from '../tools.js'
+
+const INFRA = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../..')
+const PYTHON = process.env.EU4_DSH_PYTHON ?? '/usr/bin/python3'
+const WORKSPACE = '/candidate', VALIDATOR = '/validator'
+const COMMIT = 'a'.repeat(40), SETTLED = 'b'.repeat(40)
+const p = relative => path.resolve(WORKSPACE, relative)
+const tick = () => new Promise(resolve => setImmediate(resolve))
+
+function write(root, relative, value) {
+  const target = path.join(root, relative)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  fs.writeFileSync(target, value)
+}
+
+function scratch(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-native-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  return root
+}
+
+function setEnv(t, key, value) {
+  const previous = process.env[key]
+  process.env[key] = value
+  t.after(() => previous === undefined ? delete process.env[key] : process.env[key] = previous)
+}
+
+function toolHarness(t, options = {}) {
+  const root = scratch(t), evidence = path.join(root, 'evidence')
+  fs.mkdirSync(evidence)
+  const mounted = new Map(), spawned = [], confined = []
+  const services = {
+    sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: WORKSPACE }) },
+    sandbox: { confine: async argv => {
+      options.onConfine?.()
+      if (options.confineGate) await options.confineGate
+      confined.push(argv)
+      return { argv }
+    } },
+    subprocess: { spawn(spec) {
+      spawned.push(spec)
+      return { done: Promise.resolve({ exitCode: options.exitCode ?? 0, signal: options.signal ?? null }),
+        collected: { stdout: { readFrom: () => ({ text: options.stdout ?? '{}', lossy: !!options.lossy }) },
+          stderr: { readFrom: () => ({ text: options.stderr ?? '', lossy: false }) } },
+        waitForExit: () => Promise.resolve(true) }
+    } },
+  }
+  const ctx = { logger: { info() {} }, effect: fn => fn(), get: name => services[name],
+    tools: { register: definition => { mounted.set(definition.name, definition); return () => {} } } }
+  const session = { owns: () => true, open: () => true,
+    signal: () => options.sessionSignal ?? new AbortController().signal,
+    qualificationTarget: async () => SETTLED }
+  mountTools(ctx, { python: PYTHON, infra: INFRA, workspace: WORKSPACE, validator: VALIDATOR,
+    validatorCommit: COMMIT, evidenceRoot: evidence,
+    qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session })
+  return { root, evidence, spawned, confined, execute: (name, args) => mounted.get(name).execute(args,
+    { agent: {}, signal: new AbortController().signal }) }
+}
+
+const COMPARE = { reference: 'evidence/ref.bgra', actual: '.build/result.bgra', width: 16,
+  height: 1, reference_layout: 'BGRA8', reference_origin: 'lower_left',
+  actual_layout: 'BGRA8', actual_origin: 'top_left' }
+
+test('the four tools route to one module at the correct root', async t => {
+  setEnv(t, 'G1_SENTINEL', 'leak')
+  for (const [name, args, module, cwd, expected] of [
+    ['eu4_research', { operation: 'decompile', target: 'f', offset: 1, limit: 2, timeout: 3, out: 'out/r' },
+      'tools.research', INFRA, ['decompile', 'f', '--offset', '1', '--limit', '2', '--timeout', '3', '--out', p('out/r')]],
+    ['eu4_replay', { backend: 'metal', input: 'in', out: '.build/out', program: '.build/prog', timeout: 4 },
+      'tools.replay', WORKSPACE, ['--backend', 'metal', '--input', p('in'), '--out', p('.build/out'),
+        '--program', p('.build/prog'), '--timeout', '4']],
+    ['eu4_compare', COMPARE, 'tools.compare', INFRA, ['--reference', p(COMPARE.reference),
+      '--actual', p(COMPARE.actual), '--width', '16', '--height', '1', '--reference-layout', 'BGRA8',
+      '--reference-origin', 'lower_left', '--actual-layout', 'BGRA8', '--actual-origin', 'top_left']],
+  ]) {
+    const harness = toolHarness(t, { stdout: '{"status":"present"}' })
+    await harness.execute(name, args)
+    const spawn = harness.spawned[0]
+    assert.deepEqual(spawn.argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', module])
+    assert.deepEqual(spawn.argv.slice(6), expected)
+    assert.equal(spawn.cwd, cwd)
+    assert.equal(spawn.env.G1_SENTINEL, undefined)
+    assert.equal(harness.confined.length, 1)
+  }
+  setEnv(t, 'JAVA_HOME', '/java')
+  const harness = toolHarness(t, { stdout: '{"verdict":"pass","report":"/reports/q.json"}' })
+  const result = await harness.execute('eu4_qualify', { case: 'synthetic-gl',
+    candidate: '/evil', commit: 'deadbeef', validator_commit: 'c'.repeat(40), out: '/tmp/x' })
+  const argv = harness.spawned[0].argv
+  const value = flag => argv[argv.indexOf(flag) + 1]
+  assert.deepEqual(argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', 'validation.qualify'])
+  assert.deepEqual([value('--candidate'), value('--commit'), value('--validator-commit'), value('--case')],
+    [WORKSPACE, SETTLED, COMMIT, 'synthetic-gl'])
+  assert.ok(argv.includes('--json-summary'))
+  assert.ok(value('--out').startsWith(`${harness.evidence}/qualification/`))
+  assert.equal(harness.spawned[0].cwd, VALIDATOR)
+  assert.equal(harness.confined.length, 0)
+  assert.equal(harness.spawned[0].env.JAVA_HOME, undefined)
+  assert.deepEqual([harness.spawned[0].env.PATH, harness.spawned[0].env.HOME,
+    harness.spawned[0].env.TMPDIR], ['/usr/bin:/bin', harness.root, harness.root])
+  assert.deepEqual(result, { verdict: 'pass', report: '/reports/q.json' })
+})
+
+test('scientific results survive disagreement but not malformed execution', { timeout: 10_000 }, async t => {
+  for (const [options, error] of [
+    [{ stdout: '{"exact":false}', exitCode: 1 }, undefined],
+    [{ stdout: '{' }, /malformed JSON/],
+    [{ lossy: true }, /response limit/],
+    [{ stdout: '{"a":1}', exitCode: 2 }, /unexpected status/],
+    [{ stdout: '[1]' }, /non-object/],
+    [{ signal: 'SIGTERM' }, /interrupted/],
+  ]) {
+    const harness = toolHarness(t, options)
+    if (error) await assert.rejects(harness.execute('eu4_compare', COMPARE), error)
+    else assert.deepEqual(await harness.execute('eu4_compare', COMPARE), JSON.parse(options.stdout))
+  }
+  let release, prepared
+  const gate = new Promise(resolve => { release = resolve })
+  const preparation = new Promise(resolve => { prepared = resolve })
+  const controller = new AbortController()
+  const delayed = toolHarness(t, { sessionSignal: controller.signal, confineGate: gate,
+    onConfine: prepared })
+  const pending = delayed.execute('eu4_compare', COMPARE)
+  await preparation
+  controller.abort(); release()
+  await assert.rejects(pending)
+  assert.equal(delayed.spawned.length, 0)
+})
+
+function git(cwd, ...args) {
+  return execFileSync('/usr/bin/git', ['-C', cwd, ...args],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
+function repository(t) {
+  const root = scratch(t), repo = path.join(root, 'repo'), workspace = path.join(root, 'candidate')
+  fs.mkdirSync(repo)
+  git(repo, 'init', '-q')
+  git(repo, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'start')
+  git(repo, 'worktree', 'add', '-qb', 'candidate', workspace)
+  const gitDir = git(workspace, 'rev-parse', '--absolute-git-dir')
+  const head = git(workspace, 'rev-parse', 'HEAD')
+  return { root, workspace, gitDir, head, config: { workspace, branch: 'candidate', gitDir, head } }
+}
+
+function agentFor(workspace, cancel = () => {}) {
+  return { session: { id: 'fixture', header: { cwd: workspace }, snapshotEvents: () => [] },
+    status: 'running', cancel }
+}
+
+function sessionHarness(t, { seconds = 30, failSettlement = false } = {}) {
+  const repo = repository(t), evidence = path.join(repo.root, 'evidence')
+  fs.mkdirSync(evidence)
+  const disposers = [], handlers = new Map(), guards = [], waits = [], spawned = [], jobs = []
+  let disarmed = 0, cancelled = 0
+  const policy = { mode: 'workspace-write', workspaceRoot: repo.workspace }
+  const services = {
+    sandboxPolicy: { resolve: () => policy },
+    sandbox: { confine: async argv => ({ argv }) },
+    subprocess: { spawn(spec) {
+      spawned.push(spec)
+      let finish
+      const exit = new Promise(resolve => { finish = resolve })
+      waits.push(() => finish(!failSettlement))
+      return { done: Promise.resolve({ exitCode: 0, signal: null }), collected: {},
+        waitForExit: () => { spec.called = (spec.called ?? 0) + 1; return exit } }
+    } },
+    jobs: {
+      list: () => jobs.filter(job => job.finishedAt === undefined),
+      kill: id => { const job = jobs.find(item => item.id === id); if (job) job.killed = true },
+      wait: async id => { const job = jobs.find(item => item.id === id); if (job) job.finishedAt = Date.now() },
+    },
+    terminals: { list: () => [] },
+  }
+  const ctx = { logger: { info() {}, error() {} }, effect: fn => { disposers.push(fn()) },
+    get: name => services[name],
+    tools: { register: () => () => {}, guard: fn => { guards.push(fn); return () => {} } },
+    goals: { disarm: () => { disarmed += 1 } }, agents: { currentInitiator: () => undefined },
+    sessions: { flush: session => handlers.get('session/flush')(session) },
+    on: (name, handler) => handlers.set(name, handler) }
+  t.after(() => { for (const dispose of disposers.reverse()) dispose?.() })
+  const api = apply(ctx, { python: PYTHON, infra: INFRA, validator: VALIDATOR, validatorCommit: COMMIT,
+    evidenceRoot: evidence, qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
+    native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
+      deadline: String(Date.now() / 1000 + seconds), stopPath: path.join(repo.root, 'stopped') } })
+  return { ...repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess,
+    disarmed: () => disarmed, cancelled: () => cancelled, cancel: () => { cancelled += 1 },
+    finishWriters: () => waits.forEach(finish => finish()) }
+}
+
+test('one changed round settles, checkpoints, admits and exposes the settled target', async t => {
+  const h = sessionHarness(t)
+  const agent = agentFor(h.workspace, h.cancel)
+  const enter = async () => ({ kind: 'enter' })
+  const admit = h.handlers.get('agent/pre-step')
+  const end = turn => h.handlers.get('session/event')(agent.session,
+    { type: 'turn/end', data: { turn, reason: { kind: 'stop' } } })
+  assert.equal(await h.api.qualificationTarget(), h.head)
+  assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
+  assert.equal((await admit({ agent: agentFor(h.workspace), turn: 1 }, enter)).kind, 'reject')
+  h.policy.mode = 'danger-full-access'
+  assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: {} }), /confined/)
+  h.policy.mode = 'workspace-write'
+  h.policy.additionalWritableRoots = ['/tmp']
+  assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: {} }), /confined/)
+  delete h.policy.additionalWritableRoots
+  assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: { run_in_background: true } }), /foreground/)
+  assert.equal(h.guards.at(-1)({ agent, name: 'eu4_replay', arguments: {} }), undefined)
+  const baseline = git(h.workspace, 'rev-parse', 'HEAD')
+  h.runtime.spawn({})
+  h.jobs.push({ id: 'active' })
+  const roundSignal = h.api.signal()
+  write(h.workspace, 'renderer/probe.c', 'int probe;')
+  write(h.workspace, 'tools/shader_translate.py', '# translator\n')
+  await assert.rejects(h.api.qualificationTarget(), /clean candidate worktree/)
+  end(1)
+  const flushing = Promise.all([h.handlers.get('session/flush')(agent.session),
+    h.handlers.get('session/flush')(agent.session)])
+  const nextRound = admit({ agent, turn: 2 }, enter)
+  assert.equal(await Promise.race([nextRound.then(() => 'entered'), tick().then(() => 'pending')]), 'pending')
+  assert.equal(roundSignal.aborted, true)
+  assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), baseline)
+  h.finishWriters()
+  await flushing
+  assert.equal((await nextRound).kind, 'enter')
+  assert.equal(git(h.workspace, 'rev-list', '--count', `${baseline}..HEAD`), '1')
+  assert.deepEqual(git(h.workspace, 'show', '--pretty=format:', '--name-only', 'HEAD').split('\n').sort(),
+    ['renderer/probe.c', 'tools/shader_translate.py'])
+  assert.equal(h.spawned[0].called, 1)
+  assert.equal(h.jobs[0].killed, true)
+  assert.ok(h.jobs[0].finishedAt)
+  const checkpointed = git(h.workspace, 'rev-parse', 'HEAD')
+  assert.equal(await h.api.qualificationTarget(), checkpointed)
+  end(2)
+  await h.handlers.get('session/flush')(agent.session)
+  assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), checkpointed)
+  assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'enter')
+  write(h.workspace, 'excluded.bin', 'refuse')
+  end(3)
+  await assert.rejects(h.handlers.get('session/flush')(agent.session), /outside the admitted scope/)
+  assert.equal((await admit({ agent, turn: 4 }, enter)).kind, 'reject')
+  assert.ok(fs.existsSync(path.join(h.workspace, 'excluded.bin')))
+})
+
+test('checkpoint admission refuses dangling links, gitlinks and moved history', async t => {
+  const repo = repository(t)
+  fs.mkdirSync(path.join(repo.workspace, 'renderer'))
+  fs.symlinkSync('/missing-target', path.join(repo.workspace, 'renderer', 'link'))
+  await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /symlink/)
+  fs.rmSync(path.join(repo.workspace, 'renderer', 'link'))
+  const nested = path.join(repo.workspace, 'renderer', 'sub')
+  fs.mkdirSync(nested); git(nested, 'init', '-q')
+  write(nested, 'file', 'nested')
+  git(nested, 'add', '.'); git(nested, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-qm', 'nested')
+  await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /staged symlink or gitlink/)
+  assert.equal(git(repo.workspace, 'rev-parse', 'HEAD'), repo.head)
+  git(repo.workspace, 'reset', '-q')
+  fs.rmSync(nested, { recursive: true, force: true })
+  git(repo.workspace, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'unexpected')
+  await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /branch-history change/)
+})
+
+test('failed worker settlement closes admission', async t => {
+  const h = sessionHarness(t, { failSettlement: true })
+  const agent = agentFor(h.workspace, h.cancel)
+  const admit = h.handlers.get('agent/pre-step')
+  assert.equal((await admit({ agent, turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'enter')
+  const baseline = git(h.workspace, 'rev-parse', 'HEAD')
+  write(h.workspace, 'renderer/unstable.c', 'int unstable;')
+  h.runtime.spawn({})
+  h.handlers.get('session/event')(agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
+  const flushing = h.handlers.get('session/flush')(agent.session)
+  h.finishWriters()
+  await assert.rejects(flushing, /did not confirm shutdown/)
+  assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), baseline)
+  assert.equal((await admit({ agent, turn: 2 }, async () => ({ kind: 'enter' }))).kind, 'reject')
+})
+
+test('deadline and operator cancellation close admission through one settlement', { timeout: 10_000 }, async t => {
+  for (const trigger of ['deadline', 'operator']) {
+    const h = sessionHarness(t, { seconds: trigger === 'deadline' ? 0.3 : 30 })
+    let cancelled
+    const cancelledPromise = new Promise(resolve => { cancelled = resolve })
+    const agent = agentFor(h.workspace, () => { h.cancel(); cancelled() })
+    const enter = async () => ({ kind: 'enter' })
+    const admit = h.handlers.get('agent/pre-step')
+    assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
+    h.runtime.spawn({})
+    h.jobs.push({ id: 'active' })
+    if (trigger === 'deadline') await cancelledPromise
+    else h.handlers.get('session/event')(agent.session,
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+    h.finishWriters()
+    await tick()
+    assert.equal(h.spawned[0].signal.aborted, true)
+    assert.equal(h.jobs[0].killed, true)
+    assert.equal(h.disarmed(), 1)
+    assert.equal(h.cancelled(), trigger === 'deadline' ? 1 : 0)
+    assert.equal(h.api.open(), false)
+    assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'reject')
+    assert.match(h.guards.at(-1)({ agent, name: 'eu4_qualify', arguments: {} }), /closed admission/)
+  }
+})

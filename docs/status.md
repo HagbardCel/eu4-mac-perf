@@ -21,10 +21,117 @@
 | constant-buffer function | exact, 414 / 414 rows |
 | omission, observer and readback controls | pass |
 
+The inherited `redevelopment` closure remains approved at
+`8064f39e6e9cfbe61f541303d4466fd2f156970f`. This branch additionally changes
+trusted closure sources (`tools/process.py`, `tools/replay.py` and
+`validation/qualify.py`), so it was qualified separately from a distinct, clean
+validator checkout at its own revision. Operator approval of the G.1 merge
+revision remains pending.
+
+### G.1 native integration acceptance
+
+| Record | Value |
+| --- | --- |
+| Candidate commit | `5546aa31dfb093c2243a98e2c8c290ce1931bf19` |
+| Validator commit | `5546aa31dfb093c2243a98e2c8c290ce1931bf19`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/g1-5546aa31-20261203T152933Z/qualification.json` |
+| Report SHA-256 | `f507f2dbd6b9c45eaeb4e10d4897097a763d6d023fa5f933a16f161f781d914e` |
+| Verdict | `pass`, all five mandatory cases `exact` |
+| Environment | macOS arm64 |
+| Operator approval | Approved 2026-12-03: validator revision `5546aa31` and the `+1,369` maintained-LOC exception (15,373 total). Inherited base approved at `8064f39e`. |
+
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
 identities and the native observations that were compared, so the result can be
-reviewed without re-running it. The preceding C.1 and static-research
+reviewed without re-running it.
+
+### Native autonomous demonstration
+
+Executed 2026-12-03 on a disposable linked candidate (`g1-demo-candidate`) with
+the pinned DSH runtime and the dedicated home. A bounded 60-minute session
+received one native `/goal`; no manual tool invocation or substitute model
+adapter was used.
+
+| Record | Value |
+| --- | --- |
+| Session | `7baa8f3d-9ace-4008-bfb0-319b0e1f668e` |
+| Goal | `goal-0353bebb-7c74-4e31-915d-6ece7db06094` |
+| Starting candidate | `6385f9074cb5dd33bf77863de08a2314742ce865` (injected defect) |
+| Settled checkpoint | `4300ce952f51fd3c96a785e8ed1182ed4eb25991` |
+| Validator | `e2546d25928f132a8d6a4379a305febf7ca8cdd0` |
+| Native turns / steps / tool calls | 2 / 47 / 59 |
+| Qualification report | `$EU4_EVIDENCE_ROOT/qualification/dsh-1796305702721-010c10b2/qualification.json` |
+| Report SHA-256 | `a20518a1f74f397a9d64c3bfe974fd64d290b1f72faf7feff029d13fe0e5ab03` |
+| Verdict | `pass`, all five mandatory cases `exact` |
+
+The agent established the discrepancy before editing: a baseline replay
+produced 16/16 mismatched pixels (maximum channel error 64) with the observer
+recording `color_mask [0,1,1,1]`; the retained expected pixel is
+`(191,128,64,255)`, and the defective replay produced `(191,128,0,255)`. It
+corrected the single `glColorMask` argument, rebuilt the hosts, confirmed the
+post-fix replay was exact with `color_mask [1,1,1,1]`, and ran the focused
+rendering tests (9/9). It recorded the finding in the candidate worktree's
+`docs/knowledge/renderer/gl_colour_mask.md`, allowed the changed round to
+checkpoint as `4300ce95`, and requested independent qualification in the next
+native round. The native goal completed after that qualification passed.
+
+The agent's own full-suite attempt inside the confined candidate session could
+not run the qualification test fixture: `git worktree add` into shared Git
+metadata and `sandbox-exec` were denied by containment. That is the intended
+separation, not a scientific failure. The native `eu4_qualify` tool ran from
+the approved validator checkout and passed.
+
+The correction is one argument in `renderer/gl/backend.c`; the starting defect
+was the same argument forced to `GL_FALSE`. Independent re-verification of the
+baseline produced the same 16/16 mismatch and maximum channel error 64, and the
+repaired replay compared exact at 0/16.
+
+#### Cancellation controls
+
+Two operator-driven controls were exercised through the same native session
+host and recorded in the session logs:
+
+| Control | Evidence |
+| --- | --- |
+| Operator cancellation | Session `7baa8f3d-9ace-4008-bfb0-319b0e1f668e`, turn 3 aborted with cause `user`; an active foreground `sleep 600` worker (PID 2433) through the DSH bash/subprocess path disappeared after the Stop action; admission-closure marker `stopped-70431fcdaba84e8fa76300ba7918e647` written. |
+| Fixed-deadline expiry | Session `57f3c2b9-4f37-4d98-ae2c-45ffe3375ef3` launched with a two-minute bound; an active foreground `sleep 600` worker (PID 2655) was still running at the 14:10:35Z deadline, turn 1 was aborted, its job settled, the worker disappeared, and marker `stopped-dc941f14771d4d38bff2f16f5f839029` was written at the deadline. |
+
+Both workers used the ordinary DSH foreground shell/subprocess path that the
+scientific tools share; they were not scientific-tool invocations. The session
+logs retain the `job/registered` / `job/settled` records and the aborted
+`turn/end` entries.
+
+#### Runtime isolation diagnostic
+
+A disposable diagnostic checkout at `5546aa31` and a disposable diagnostic
+validator at `641ba4d4` (not an approved scientific validator) exercised the
+actual native tool path:
+
+| Control | Result |
+| --- | --- |
+| Ordinary worker sentinel | `EU4_DIAG_SENTINEL` was absent (`null`) |
+| Ordinary candidate scratch write | succeeded |
+| Ordinary write into trusted qualification temporary storage | `PermissionError` |
+| Ordinary evidence root | bound `EU4_EVIDENCE_ROOT` value, not a worker override |
+| Ordinary PATH / HOME | validated 19-entry canonical PATH; `/Users/fabian` |
+| Privileged PATH / HOME | the same validated 19-entry PATH; `/Users/fabian` |
+| Privileged worker sentinel | absent (`null`) |
+| Privileged `TMPDIR` | `…/eu4-dsh/state/qualification-tmp` |
+| Privileged trusted temporary write | succeeded |
+| Native replay cancellation | active diagnostic host PID 5026; Stop action; host and replay supervisor disappeared; admission-closure marker `stopped-e2c934b0e2ea40e8a09f7e5c0face2d3` written |
+
+The ordinary and privileged diagnostics are retained at
+`$EU4_EVIDENCE_ROOT/qualification/dsh-1796308067731-68d8dc5d/`.
+
+The recoverable demonstration evidence is retained: the candidate branch
+`g1-demo-candidate` at repair checkpoint `4300ce95` (starting defect
+`6385f907`), its knowledge note, the session logs, the qualification report,
+and both admission-closure markers.
+
+The comprehensive genuine scientific-development task under the default
+120-minute bound is deferred to the final redevelopment-wide acceptance; it is
+not a G.1 merge requirement.
+ The preceding C.1 and static-research
 qualifications below are retained as historical evidence; they are not the
 current authority.
 
@@ -113,6 +220,7 @@ Two commands, in this order:
 | Original-process interception | `tools/capture/gl_interpose.mm` | One prepared request, bounded selection, one-shot claim, exactly-once forwarding, executable/library identity and one directory-descriptor writer. Exercised only by an injected x86-64 synthetic fixture; original caller identity and authentic acquisition remain unverified. |
 | Capture preparation and verification | `tools/capture.py` | Bounded request, identities, fresh admission, and canonical resource completeness/extent verification. Raw acquisition only; no qualification verdict. |
 | Static Ghidra research | `tools/research.py`, `tools/ghidra/QueryProgram.java` | Read-only on-demand queries against the persistent project for the pinned executable: exact symbol/RVA resolution, function identity and body ranges, decompilation, disassembly, callers, callees, static address inspection, xrefs and P-code. Ghidra records imported-program identity, not every database byte. |
+| Bounded native DSH integration | `dsh/` | One pinned DSH plugin exposes `eu4_research`, `eu4_replay`, `eu4_compare` and `eu4_qualify` over the existing Python CLIs; DSH owns model interaction, `/goal` continuation and sessions. The launcher binds one clean linked candidate, an approved validator revision, trusted environment and evidence root, excludes candidate/integration/temporary-storage overlap, holds lifetime home/worktree locks and fixes an absolute 1–120 minute deadline. The settled end-of-round checkpoint is the only automatic Git mutation; qualification consumes that SHA. Model paths are candidate-relative. |
 
 ## Development observations of this revision
 
@@ -300,9 +408,29 @@ Refused with a precise unsupported result, never approximated:
   behaviour.
 - Native capture requires the recorded legacy CGL profile and is limited to one non-indexed triangle/strip/fan draw, filled polygons, one single-sample RGBA8 colour attachment at level 0 without depth or stencil, 2D RGBA8 sampled textures at level 0, float-vector uniforms, buffer-backed float attributes and identity pixel transfer. Unsupported attachment, texture, attribute, uniform, sampler-object, blend-constant, clip-plane, polygon-rasterization and pixel-transfer state is refused.
 - Observation consumes pending GL errors through `glGetError()`; a pre-existing, draw-induced or observation-induced error invalidates the record. Universal transparency is not claimed.
-- No authentic original-EU4 acquisition with this implementation has been established. A raw capture directory is an acquisition artifact, not a workload or admitted evidence; materialisation, publication, full-frame, indexed/instanced and asynchronous capture remain unimplemented.
-- The general shader translator, native capture, live engine adapters,
-  multi-frame replay, profiling and native DSH integration are not implemented.
+- Bounded native capture infrastructure is implemented, but authentic original-EU4 acquisition remains undemonstrated. A raw capture directory is an acquisition artifact, not a workload or admitted evidence; full-frame, indexed/instanced and asynchronous capture remain unimplemented.
+- The general shader translator, authentic live capture, live engine adapters,
+  multi-frame replay and profiling are not implemented.
+- Bounded native DSH integration is implemented and its plugin activates. A
+  native two-round defect-repair and qualification session completed on
+  2026-12-03; the controlled demonstration is recorded above, including
+  operator cancellation and fixed-deadline expiry with an active foreground
+  worker. Runtime environment and protected temporary-storage controls are now
+  demonstrated; the comprehensive genuine 120-minute task is deferred to final
+  redevelopment-wide acceptance. Process-group cancellation and deadline
+  admission are covered by real subprocess tests, and the full independent
+  qualification above ran through the integration's trusted closure. The dedicated profile was booted against a
+  clean candidate and validator; a five-minute window wrote its admission-closure
+  stop marker at the fixed deadline. A second launcher for the same active
+  candidate was refused while both the home and worktree-metadata locks were
+  held by the running DSH process across `exec`. The marker records admission
+  closure, not proved worker termination. Static research reports
+  `status: unavailable` when the host has no Java runtime; that is a capability
+  result, not a tool crash.
+- The integration is offline only. It exposes no live capture, launch,
+  profiling, delegation or automatic promotion. `workspace-write` confines
+  writes, not reads, so it is practical containment for cooperative scientific
+  development rather than protection against arbitrary malicious code.
 
 ## Outstanding functionality
 
@@ -312,7 +440,7 @@ Refused with a precise unsupported result, never approximated:
 | General shader translation | bounded subset implemented; pinned synthetic geometry independently qualified. Authentic EU4 shader translation and broader GLSL semantics remain unqualified |
 | Multi-operation rendering and resource lifetimes | not implemented |
 | Complete menu-frame replay | not implemented |
-| Native observation and capture | not implemented (requires operator authorisation) |
+| Native observation and capture | bounded capture infrastructure implemented; authentic original-EU4 acquisition remains undemonstrated (requires operator authorisation) |
 | Live engine adapters over this workload contract | not implemented |
 | Profiling and performance work | not implemented |
-| Native DSH integration and autonomous sessions | not implemented |
+| Bounded native autonomous development | integration, four scientific tools, fixed deadline, cancellation, Git checkpoints and qualification invocation implemented; a native two-round defect-repair and independent qualification completed on 2026-12-03, with operator cancellation, fixed-deadline expiry and runtime environment/temporary-storage isolation demonstrated. The comprehensive genuine 120-minute task is deferred to final redevelopment-wide acceptance |

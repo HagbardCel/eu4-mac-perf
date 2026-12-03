@@ -1,37 +1,77 @@
 """Bounded subprocess execution with process-group cleanup.
 
-One owner for process creation, timeout handling and process-group termination.
-Callers own their command, environment and policy.
-
-Ordinary descendants that remain in the process group are terminated when
-execution completes, times out or raises an exception inside the supervising
-process. A descendant that deliberately detaches into another session is not
-covered.
+One owner for process creation, timeout, cancellation, termination and reaping.
+Ordinary descendants in the process group are terminated on completion,
+timeout, error or cancellation; a deliberately detached process is not covered.
+An external ``SIGTERM`` records cancellation, cleans the group and exits 143.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import signal
 import subprocess
+import threading
+import time
+
+INTERVAL = 0.25
 
 
 def run(command, *, timeout: float, cwd=None, env=None,
         stdin_text: str | None = None) -> subprocess.CompletedProcess:
-    """Run one command in its own process group and clean up ordinary children."""
+    """Run one command in its own process group and always clean it up.
+
+    Cancellation or the deadline kills the whole group, so descendants of the
+    launcher cannot survive it. Raises TimeoutError on the deadline and exits
+    with status 143 when the supervisor is terminated.
+    """
+    if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout) or timeout <= 0):
+        raise ValueError("timeout must be finite and positive")
     command = [str(argument) for argument in command]
-    with subprocess.Popen(
-            command, cwd=cwd, env=env,
-            stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            start_new_session=True, text=True) as child:
-        try:
-            stdout, stderr = child.communicate(input=stdin_text, timeout=timeout)
-        except subprocess.TimeoutExpired as expired:
-            raise TimeoutError(f"process exceeded {timeout}s") from expired
-        finally:
-            _terminate_group(child)
+    cancelled = False
+    previous = None
+    main_thread = threading.current_thread() is threading.main_thread()
+    if main_thread:
+        previous = signal.getsignal(signal.SIGTERM)
+
+        def record(_signum, _frame):
+            nonlocal cancelled
+            cancelled = True
+
+        signal.signal(signal.SIGTERM, record)
+    try:
+        if cancelled:
+            raise SystemExit(128 + signal.SIGTERM)
+        deadline = time.monotonic() + timeout
+        with subprocess.Popen(
+                command, cwd=cwd, env=env,
+                stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                start_new_session=True, text=True) as child:
+            try:
+                first = stdin_text
+                while True:
+                    if cancelled:
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError(f"process exceeded {timeout}s")
+                    try:
+                        stdout, stderr = child.communicate(
+                            input=first, timeout=min(INTERVAL, remaining))
+                        break
+                    except subprocess.TimeoutExpired:
+                        first = None
+            finally:
+                _terminate_group(child)
+        if cancelled:
+            raise SystemExit(128 + signal.SIGTERM)
         return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
 
 
 def _terminate_group(child: subprocess.Popen) -> None:

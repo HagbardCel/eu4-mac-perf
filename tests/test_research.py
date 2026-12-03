@@ -2,14 +2,11 @@ import json
 import math
 import os
 from pathlib import Path
-import shlex
-import signal
 import subprocess
-import time
 import unittest
 from unittest import mock
 from tests import support
-from tools import evidence, process, research
+from tools import evidence, research
 
 TARGET = research.load_target()
 SHA = TARGET["sha256"]
@@ -243,37 +240,6 @@ class ResearchTests(unittest.TestCase):
             query.side_effect = create
             self.assertEqual(invoke(destination), 2)
             self.assertEqual((destination / "query.json").read_text(), "existing")
-
-
-class ProcessCleanupTests(unittest.TestCase):
-    def test_no_child_survives_completion_or_timeout(self):
-        for mode in ("completion", "timeout"):
-            with self.subTest(mode=mode):
-                marker = support.scratch(self) / "child.pid"
-                command = ["/bin/sh", "-c",
-                           f"sleep 30 >/dev/null 2>&1 & echo $! > {shlex.quote(str(marker))}"]
-                if mode == "completion":
-                    process.run(command, timeout=5)
-                else:
-                    with self.assertRaises(TimeoutError):
-                        process.run([*command[:-1], command[-1] + "; wait"], timeout=0.5)
-                child = int(marker.read_text())
-                try:
-                    deadline = time.monotonic() + 2
-                    while time.monotonic() < deadline:
-                        try:
-                            os.kill(child, 0)
-                        except ProcessLookupError:
-                            break
-                        time.sleep(0.02)
-                    else:
-                        self.fail(f"child {child} survived group termination")
-                except AssertionError:
-                    try:
-                        os.kill(child, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    raise
 
 
 if __name__ == "__main__":

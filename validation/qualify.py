@@ -1316,6 +1316,29 @@ def write_report(report: dict, output: Path) -> dict:
     return report
 
 
+def summary(report: dict, selected: str | None = None,
+            output: Path | None = None) -> dict:
+    """The machine-readable presentation of an existing report.
+
+    It re-states the report's own verdict and case statuses; it is deliberately
+    not a second verdict function. Case problems are retained when present
+    because they describe observed differences, not protected expected outputs.
+    """
+    document = {
+        "candidate_commit": report["candidate_commit"],
+        "validator_commit": report["validator_commit"],
+        "independent": report["independent"],
+        "focused": report.get("focused", selected is not None),
+        "verdict": report["verdict"],
+        "cases": [{"id": entry["id"], "status": entry["status"],
+                   **({"problems": list(entry["problems"])} if entry.get("problems") else {})}
+                  for entry in report["cases"]],
+    }
+    if output is not None:
+        document["report"] = str((Path(output) / "qualification.json").resolve())
+    return document
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--candidate", required=True, type=Path)
@@ -1326,6 +1349,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="approved validator revision; required for independent runs")
     parser.add_argument("--self-test", action="store_true",
                         help="development self-test; never reports an aggregate pass")
+    parser.add_argument("--json-summary", action="store_true",
+                        help="print the existing report as one machine-readable summary")
     arguments = parser.parse_args(argv)
     try:
         report = qualify(arguments.candidate, arguments.commit, arguments.out,
@@ -1335,11 +1360,14 @@ def main(argv: list[str] | None = None) -> int:
     except QualificationProblem as problem:
         print(f"qualification refused: {problem.status}: {problem}")
         return 2
-    for entry in report["cases"]:
-        print(f"{entry['id']}: {entry['status']}")
-        for problem in entry["problems"]:
-            print(f"  {problem}")
-    print(f"verdict: {report['verdict']}")
+    if arguments.json_summary:
+        print(json.dumps(summary(report, arguments.case, arguments.out), sort_keys=True))
+    else:
+        for entry in report["cases"]:
+            print(f"{entry['id']}: {entry['status']}")
+            for problem in entry["problems"]:
+                print(f"  {problem}")
+        print(f"verdict: {report['verdict']}")
     return 0 if report["verdict"] in ("pass", "focused-exact") else 1
 
 
