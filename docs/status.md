@@ -21,11 +21,24 @@
 | constant-buffer function | exact, 414 / 414 rows |
 | omission, observer and readback controls | pass |
 
-This run is the G.1 acceptance run: it exercises the generalized process
-supervisor and the machine-readable qualification summary through the trusted
-worker. It remains subject to the operator's approval of the merge revision;
-a different merge revision requires its own run exactly like any closure
-change.
+The inherited `redevelopment` closure remains approved at
+`8064f39e6e9cfbe61f541303d4466fd2f156970f`. This branch additionally changes
+trusted closure sources (`tools/process.py`, `tools/replay.py` and
+`validation/qualify.py`), so it was qualified separately from a distinct, clean
+validator checkout at its own revision. Operator approval of the G.1 merge
+revision remains pending.
+
+### G.1 native integration acceptance
+
+| Record | Value |
+| --- | --- |
+| Candidate commit | `b24ec0d0e8873722616da6d95c96219b8ac5b960` |
+| Validator commit | `b24ec0d0e8873722616da6d95c96219b8ac5b960`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/g1-b24ec0d0-20261203T123422Z/qualification.json` |
+| Report SHA-256 | `fed4e6f54ecc5f169a128d3e8aa2c1983745a8c1369e96a1223e06f035d8b6da` |
+| Verdict | `pass`, all five mandatory cases `exact` |
+| Environment | macOS arm64 |
+| Operator approval | pending for the G.1 merge revision; inherited base approved at `8064f39e` |
 
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record

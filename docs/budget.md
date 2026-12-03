@@ -261,9 +261,10 @@ still required.
 
 ## Native agent integration addition (G.1)
 
-Measured against the rebased static-research base `d8045d75` (8,388 maintained
-LOC). The proposed G.1 allocation was 935 preferred / 950 / 1,100 maximum; it
-was explicitly an estimate, not an approved budget.
+Measured against the current `redevelopment` base `bf71a7d8` (10,577 maintained
+LOC by the documented extension set). The proposed G.1 allocation was 935
+preferred / 950 / 1,100 maximum; it was explicitly an estimate, not an approved
+budget. The branch is rebased onto `redevelopment` after the D.1 merge.
 
 | Responsibility | Proposed | Actual |
 | --- | --- | --- |
@@ -273,35 +274,40 @@ was explicitly an estimate, not an approved budget.
 | Git checkpointing | 65 | 121 |
 | Trusted launcher | 140 | 245 |
 | Provisioning and profile | 65 | 95 |
-| Shared process generalization, net | 30 | 52 |
+| Shared process generalization, net | 30 | 57 |
 | Replay bounded execution, net | 0 | 5 |
 | Qualification summary CLI | 25 | 28 |
-| **Enabling infrastructure** | **665** | **974** |
+| **Enabling infrastructure** | **665** | **979** |
 | Node integration tests | 180 | 315 |
 | Python process tests | 75 | 95 |
 | Qualification summary coverage | 15 | 23 |
 | **Tests** | **270** | **433** |
-| **Net addition** | **935** | **1,407** |
-| **Repository after this change** | — | **9,793** |
+| **Net addition, counted set** | **935** | **1,412** |
+| Net addition without executable configuration | — | 1,331 |
+| **Repository after this change, counted set** | — | **11,989** |
 
-The addition is 307 lines (28 %) above the proposed 1,100 maximum and 472 lines
-above the preferred estimate, so the operator must approve the deviation before
-merge. The overrun is concentrated in:
+The addition is 312 lines (28 %) above the proposed 1,100 maximum and 462 lines
+above the 950 preferred estimate, so the operator must approve the deviation
+before merge. Counting the 65-line profile overlay and 16-line plugin manifest
+adds 81 lines under the executable-configuration clarification below; the
+standard extension set alone is 1,331 net.
+
+The overrun is concentrated in:
 
 - the launcher's startup admission (candidate/validator/profile/evidence
   separation), 105 above its estimate;
 - the checkpoint (NUL status parsing, protected-path admission, conflict and
   clean-worktree checks), 56 above;
-- behavioural tests that exercise real subprocess-group cancellation, real Git
+- behaviour tests that exercise real subprocess-group cancellation, real Git
   worktree checkpointing and argument-binding refusals, 163 above.
 
 No scientific production path was added. The scientific source closure is
-unchanged except for the shared process supervisor and the replay timeout, both
-integrated rather than duplicated. The alternative to the process and checkpoint
-tests would be mocks, which cannot establish process-group termination or
-real commit sequencing; the acceptance checklist explicitly rejects that
-substitute. No formatting was compressed and no test was weakened to reach the
-proposed figures.
+unchanged except for the shared process supervisor, the replay timeout and the
+qualification summary presentation, all integrated rather than duplicated. The
+alternative to the process and checkpoint tests would be mocks, which cannot
+establish process-group termination or real commit sequencing; the acceptance
+checklist explicitly rejects that substitute. No formatting was compressed and
+no test was weakened to reach the proposed figures.
 
 ### Accounting correction
 
