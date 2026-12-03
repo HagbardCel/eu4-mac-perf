@@ -20,12 +20,10 @@ from tools.compare import canonical_pixels, compare_pixels
 from tools.evidence import root, sha256_bytes, sha256_file, workload_record
 from tools.replay import replay
 
-
 def image_rows(*rows: list[tuple[int, ...]], repeat: int = 1) -> bytes:
     """Repeat each pixel horizontally and each generated row vertically."""
     return b"".join(
         b"".join(bytes(pixel) * repeat for pixel in row) * 2 for row in rows)
-
 
 class RenderingTests(unittest.TestCase):
     def test_public_fixture_rendering_contract(self):
