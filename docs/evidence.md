@@ -159,8 +159,15 @@ The same workload can be replayed through the development host. Raw verification
 checks integrity and acquisition scope. Independent evidence admission and
 qualification require their own provenance and reference checks. Raw capture
 outputs stay outside the protected evidence trees. Native interception has been
-demonstrated with synthetic workloads. Authentic EU4 acquisition remains
-undemonstrated.
+demonstrated with synthetic workloads and with the pinned original executable.
+On 2026-12-03 one bounded original run produced a complete one-submission
+acquisition at caller `0xed7ba9`: executable `b3d38876…`, x86-64, macOS
+`26A434`, library `33ca4581…`, attachment 447 level 0 RGBA8 864 × 558 without
+depth or stencil. The raw acquisition is retained at
+`$EU4_EVIDENCE_ROOT/acquisitions/offscreen-20261203T180847Z` and its staged
+input/reference package at
+`$EU4_EVIDENCE_ROOT/staging/offscreen-native-capture-20261203T181658Z`; both
+are outside the protected trees pending operator admission.
 
 ### Evidence staging and admission
 

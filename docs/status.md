@@ -271,7 +271,7 @@ Two commands, in this order:
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
 | Independent qualification | `validation/` | The six declared mandatory cases, confined compilation and execution, retained observations. The approved receipt covers the earlier five-case scope; the sixth awaits an approved validator revision. |
 | Native single-draw observation | `tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` | Implemented. The trusted observer and synthetic acquisition project the same serialized descriptors. Qualification compares applicable state against the pinned input and checks process-local identities across each submission. Observation can lack attachment initialization. |
-| Original-process interception | `tools/capture/gl_interpose.mm` | One prepared request, bounded selection, one-shot claim, exactly-once forwarding, executable/library identity and one directory-descriptor writer. Demonstrated with an injected x86-64 synthetic fixture. Authentic EU4 acquisition remains undemonstrated. |
+| Original-process interception | `tools/capture/gl_interpose.mm` | One prepared request, bounded selection, one-shot claim, exactly-once forwarding, executable/library identity and one directory-descriptor writer. Demonstrated with an injected x86-64 synthetic fixture and, on 2026-12-03, with the pinned original executable: one complete authentic transaction at caller `0xed7ba9`. The retained acquisition is staged outside protected evidence; independent qualification of it is pending operator admission and validator approval. |
 | Capture preparation, verification and staging | `tools/capture.py` | The witness binds process, active counts, attachment continuity, the canonical replay workload and the post-draw observation. Raw verification checks integrity and the supported acquisition scope; original-EU4 admission additionally requires a matched main executable image, a nonzero image base and a selected caller identity. Staging requires that tier and an explicit caller selector, copies the canonical input unchanged, separates the validator-only post-draw reference and writes an import record marked unverified. Authentic acquisition remains undemonstrated; staging is exercised against the synthetic native acquisition. Independent evidence admission is a separate operator decision. |
 | Static Ghidra research | `tools/research.py`, `tools/ghidra/QueryProgram.java` | Read-only on-demand queries against the persistent project for the pinned executable: exact symbol/RVA resolution, function identity and body ranges, decompilation, disassembly, callers, callees, static address inspection, xrefs and P-code. Ghidra records imported-program identity, not every database byte. |
 | Bounded native DSH integration | `dsh/` | One pinned DSH plugin exposes `eu4_research`, `eu4_replay`, `eu4_compare` and `eu4_qualify` over the existing Python CLIs; DSH owns model interaction, `/goal` continuation and sessions. The launcher binds one clean linked candidate, an approved validator revision, trusted environment and evidence root, excludes candidate/integration/temporary-storage overlap, holds lifetime home/worktree locks and fixes an absolute 1–120 minute deadline. The settled end-of-round checkpoint is the only automatic Git mutation; qualification consumes that SHA. The implemented native integration was demonstrated at G.1. Model paths are admitted inside the candidate workspace. |
@@ -315,6 +315,27 @@ EU4 authority; its exactness is recorded in the current qualification results
 above. The translated-geometry case is a synthetic differential observation
 against the mathematically specified pinned reference corroborated by
 reconstructed OpenGL execution, not an EU4 capture.
+
+### Authentic acquisition with the maintained recorder
+
+One bounded, operator-authorized run on 2026-12-03 executed the pinned x86-64
+original under Rosetta and produced a complete acquisition through the
+maintained interposer and shared observer. The witness records the pinned
+executable digest, architecture `x86_64`, macOS build `26A434`, the prepared
+library digest, `main_image_matched`, image base `0x100000000`, caller RVA
+`0xed7ba9`, one submission, attachment continuity and legacy profile `4096`.
+The selected attachment is texture 447 level 0, RGBA8, 864 × 558, no depth or
+stencil. Development replay of the staged workload is exact against the
+authentic post-draw image (0/482,112 pixels, alpha included; the trusted
+observer's post-draw image is byte-identical), and the draw contribution is
+482,112 pixels. The focused, non-independent diagnostic of the candidate case
+is `focused-exact`, including draw restoration, one submission, exact post
+image, zero submissions for omission and seed-preserving omission.
+
+This is development evidence, not independent qualification: the staged package
+is awaiting operator admission and the case has not been added to the mandatory
+set or run from an approved validator revision. No synthetic record was
+relabelled as authentic.
 
 ## Scientific results of the qualified revision
 

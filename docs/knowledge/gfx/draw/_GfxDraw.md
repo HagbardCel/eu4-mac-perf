@@ -54,9 +54,22 @@ Indirect call instructions in the body: 2. An indirect site is not a resolved ca
 - The maintained redevelopment implementation interposes one `glDrawArrays`
   import through Darwin's `__DATA,__interpose` section, forwards the real call
   exactly once and preserves the GL state it observes. An injected x86-64
-  synthetic fixture establishes that dispatch and forwarding form, not the
-  original caller identity: selecting the known `_GfxDraw` return site and any
-  authentic acquisition remain unverified.
+  synthetic fixture establishes that dispatch and forwarding form.
+- `development` (2026-12-03): the maintained recorder observed one authentic
+  transaction from the pinned x86-64 original under Rosetta (macOS build
+  `26A434`). The selected caller was `0xed7ba9`, the arguments `(5, 0, 4)`,
+  and the attachment was a single 864×558 RGBA8 texture (object 447, level 0,
+  no depth or stencil) in the same legacy CGL context before and after. The
+  witness records exactly one submission, `main_image_matched`, a nonzero
+  image base and continuity established. Vertex shader `daa5cc91…`, fragment
+  shader `4b218162…` and the pre-draw attachment `e139eeac…` are byte-identical
+  to the retained historical offscreen case; the sampled texture
+  (`106b8cd4…`) differs, as its contents are process- and time-dependent.
+  Replaying the acquired workload through the existing OpenGL host reproduced
+  the authentic post-draw image exactly (0/482,112 pixels, alpha included),
+  and the trusted observer's post-draw image was byte-identical. The pair
+  remains staged outside protected evidence pending operator admission; it is
+  not yet an independently qualified case. [Status](../../../status.md)
 - The independently qualified original transaction at caller `0xed7ba9`
   uses one nonindexed `glDrawArrays(5, 0, 4)` on a single 864×558 RGBA8
   texture attachment. The immutable candidate matched required linked
