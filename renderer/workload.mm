@@ -24,6 +24,8 @@
 
 #define GL_TEXTURE_2D 0x0DE1u
 #define GL_RGBA8 0x8058u
+#define GL_RGB8 0x1907u
+#define GL_TEXTURE_CUBE_MAP 0x8513u
 #define GL_SRGB8_ALPHA8 0x8C43u
 #define GL_RGBA16F 0x881Au
 #define GL_COMPRESSED_RGBA_S3TC_DXT5_EXT 0x83F3u
@@ -333,19 +335,39 @@ static Eu4Status load_attributes(Eu4Loader *loader, Eu4Workload *workload,
         [&](NSDictionary *record, Eu4Attribute &item, NSUInteger i) {
             if (eu4_io_field(record, @"location", &item.location) == false ||
                 eu4_io_field(record, @"enabled", &item.enabled) == false ||
-                eu4_io_field(record, @"normalized", &item.normalized) == false ||
-                eu4_io_field(record, @"integer", &item.integer) == false ||
-                eu4_io_field(record, @"components", &item.components) == false ||
-                eu4_io_field(record, @"gl_type", &item.gl_type) == false ||
-                eu4_io_field(record, @"stride", &item.stride) == false ||
-                eu4_io_field(record, @"offset", &item.offset) == false ||
-                eu4_io_field(record, @"divisor", &item.divisor) == false) {
+                eu4_io_field(record, @"components", &item.components) == false) {
                 return fail(reason, size, @"attribute %lu is missing a required field",
                             (unsigned long)i);
             }
             if (record[@"name"] != nil &&
                 eu4_io_name(record, @"name", item.name, sizeof(item.name)) == false) {
                 return fail(reason, size, @"attribute %lu has an invalid name",
+                            (unsigned long)i);
+            }
+            id constant = record[@"constant_value"];
+            if (constant != nil) {
+                if (!eu4_io_array_values(record, @"constant_value",
+                                         item.constant_value, 4)) {
+                    return fail(reason, size,
+                                @"attribute %lu constant value is not four numbers",
+                                (unsigned long)i);
+                }
+                item.constant = true;
+                if (record[@"buffer"] != nil || item.enabled) {
+                    return fail(reason, size,
+                                @"attribute %lu is both a constant and an array",
+                                (unsigned long)i);
+                }
+                item.buffer_index = EU4_NO_BUFFER;
+                return EU4_OK;
+            }
+            if (eu4_io_field(record, @"normalized", &item.normalized) == false ||
+                eu4_io_field(record, @"integer", &item.integer) == false ||
+                eu4_io_field(record, @"gl_type", &item.gl_type) == false ||
+                eu4_io_field(record, @"stride", &item.stride) == false ||
+                eu4_io_field(record, @"offset", &item.offset) == false ||
+                eu4_io_field(record, @"divisor", &item.divisor) == false) {
+                return fail(reason, size, @"attribute %lu is missing a required field",
                             (unsigned long)i);
             }
             id buffer = record[@"buffer"];
@@ -432,11 +454,38 @@ static Eu4Status load_level(Eu4Loader *loader, NSDictionary *record,
         return fail(reason, size, @"texture level %lu has an invalid layout",
                     (unsigned long)i);
     }
+    NSArray *faces = record[@"faces"];
+    if (faces != nil) {
+        if (![faces isKindOfClass:NSArray.class] ||
+            faces.count != EU4_MAX_CUBE_FACES) {
+            return fail(reason, size,
+                        @"texture level %lu does not have six cube faces",
+                        (unsigned long)i);
+        }
+        item->face_count = EU4_MAX_CUBE_FACES;
+        bool seen[EU4_MAX_CUBE_FACES] = {false};
+        for (NSUInteger f = 0; f < faces.count; f++) {
+            NSDictionary *face = faces[f];
+            uint32_t index = 0;
+            if (![face isKindOfClass:NSDictionary.class] ||
+                eu4_io_field(face, @"face", &index) == false ||
+                index >= EU4_MAX_CUBE_FACES || seen[index] ||
+                resource_bytes(loader, face, @"data", &item->faces[index]) == false) {
+                return fail(reason, size,
+                            @"texture level %lu has an invalid cube face",
+                            (unsigned long)i);
+            }
+            seen[index] = true;
+        }
+        return EU4_OK;
+    }
+    item->face_count = 1;
     if (resource_bytes(loader, record, @"data", &item->data) == false) {
         return fail(reason, size,
                     @"texture level %lu references an undeclared blob",
                     (unsigned long)i);
     }
+    item->faces[0] = item->data;
     return EU4_OK;
 }
 
@@ -1195,11 +1244,16 @@ static Eu4Status level_payload(const Eu4TextureLevel *level, uint64_t *payload,
         return fail(reason, size,
                     @"texture level has an invalid or unrepresentable extent");
     }
-    if (level->data.data == NULL) {
-        return fail(reason, size, @"texture level has no backing storage");
-    }
     /* The declared payload encoding must agree with the internal format. */
     switch (level->internal_format) {
+        case GL_RGB8:
+            if (level->compressed ||
+                (level->layout != EU4_LAYOUT_RGBA8 &&
+                 level->layout != EU4_LAYOUT_BGRA8)) {
+                return fail(reason, size,
+                            @"texture level layout disagrees with its format");
+            }
+            break;
         case GL_RGBA8:
         case GL_SRGB8_ALPHA8:
             if (level->compressed ||
@@ -1236,8 +1290,18 @@ static Eu4Status level_payload(const Eu4TextureLevel *level, uint64_t *payload,
         return fail(reason, size,
                     @"texture level row stride disagrees with its width");
     }
-    if (level->data.size < (size_t)extent) {
-        return fail(reason, size, @"texture level payload is too small");
+    uint32_t faces = level->face_count == 0 ? 1u : level->face_count;
+    if (faces != 1 && faces != EU4_MAX_CUBE_FACES) {
+        return fail(reason, size, @"texture level has an invalid face count");
+    }
+    for (uint32_t face = 0; face < faces; face++) {
+        Eu4Bytes data = faces == 1 ? level->data : level->faces[face];
+        if (data.data == NULL) {
+            return fail(reason, size, @"texture level face has no backing storage");
+        }
+        if (data.size < (size_t)extent) {
+            return fail(reason, size, @"texture level payload is too small");
+        }
     }
     *payload = extent;
     return EU4_OK;
@@ -1265,7 +1329,8 @@ static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
     }
     for (size_t i = 0; i < count; i++) {
         const Eu4Texture *texture = &textures[i];
-        if (texture->target != GL_TEXTURE_2D) {
+        if (texture->target != GL_TEXTURE_2D &&
+            texture->target != GL_TEXTURE_CUBE_MAP) {
             return unsupported(reason, reason_size,
                                @"texture %zu target 0x%x is not represented", i,
                                texture->target);
@@ -1290,6 +1355,18 @@ static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
             uint64_t payload = 0;
             Eu4Status status = level_payload(level, &payload, reason, reason_size);
             if (status != EU4_OK) return status;
+            uint32_t faces = level->face_count == 0 ? 1u : level->face_count;
+            if (texture->target == GL_TEXTURE_CUBE_MAP &&
+                faces != EU4_MAX_CUBE_FACES) {
+                return fail(reason, reason_size,
+                            @"texture %zu cube level %u does not have six faces",
+                            i, level->level);
+            }
+            if (texture->target == GL_TEXTURE_2D && faces != 1) {
+                return fail(reason, reason_size,
+                            @"texture %zu 2D level %u has cube faces", i,
+                            level->level);
+            }
         }
     }
     return EU4_OK;
@@ -1510,6 +1587,27 @@ static Eu4Status validate_draw_descriptor(const Eu4Workload *workload,
         if (item->components < 1 || item->components > 4) {
             return fail(reason, reason_size,
                         @"attribute %zu has an invalid component count", i);
+        }
+        if (item->constant) {
+            if (item->enabled || item->buffer_index != EU4_NO_BUFFER) {
+                return fail(reason, reason_size,
+                            @"constant attribute %zu also reads an array", i);
+            }
+            if (item->normalized || item->integer) {
+                return fail(reason, reason_size,
+                            @"constant attribute %zu declares array conversion", i);
+            }
+            if (!usable_name(item->name, sizeof(item->name))) {
+                return fail(reason, reason_size,
+                            @"constant attribute %zu has no GLSL name", i);
+            }
+            for (size_t c = 0; c < 4; c++) {
+                if (!isfinite(item->constant_value[c])) {
+                    return fail(reason, reason_size,
+                                @"constant attribute %zu has a non-finite value", i);
+                }
+            }
+            continue;
         }
         int type_width = eu4_gfx_gl_type_size(item->gl_type);
         if (type_width == 0) {

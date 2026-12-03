@@ -114,6 +114,11 @@ typedef struct {
     int32_t offset;
     uint32_t divisor;
     uint32_t buffer_index;      /* EU4_NO_BUFFER when a disabled attribute reads nothing */
+    /* A disabled attribute whose current value the shader consumes. The
+       captured generic value is supplied with glVertexAttrib4f; it is not a
+       vertex array and carries no stride or offset. */
+    bool constant;
+    float constant_value[4];
 } Eu4Attribute;
 
 /* Scalar family of a uniform payload. The serialized "type": "float" form and
@@ -135,6 +140,8 @@ typedef struct {
     Eu4Bytes data;
 } Eu4Uniform;
 
+#define EU4_MAX_CUBE_FACES 6
+
 typedef struct {
     uint32_t level;
     uint32_t width;
@@ -143,7 +150,9 @@ typedef struct {
     Eu4Layout layout;           /* byte order of uncompressed uploaded rows */
     bool compressed;
     uint32_t row_stride;
-    Eu4Bytes data;
+    Eu4Bytes data;              /* 2D: the single image */
+    uint32_t face_count;        /* 1 for a 2D level, 6 for a cube level */
+    Eu4Bytes faces[EU4_MAX_CUBE_FACES]; /* cube faces; faces[0] == data for 2D */
 } Eu4TextureLevel;
 
 typedef struct {

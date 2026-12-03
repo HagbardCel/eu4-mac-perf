@@ -32,7 +32,7 @@ qualified inputs remain byte-identical.
 | Field | Meaning |
 | --- | --- |
 | `width`, `height` | Colour attachment extent in pixels: positive, and within the signed GL dimension domain. |
-| `internal_format` | GL internal format of the attachment; a seeded attachment currently requires RGBA8. |
+| `internal_format` | GL internal format of the attachment; a seeded attachment currently requires RGBA8. RGB8 attachments are executed when their captured payload is supplied as RGBA8 rows (the acquisition readback encoding). |
 | `samples` | Normalized sample count: `1` means a single-sample target. |
 | `depth_bits`, `stencil_bits` | Attachment precision; `0` means absent. |
 | `color_bits` | `[r, g, b, a]` precision. |
@@ -121,7 +121,12 @@ Metal Sprite program requires exactly one binding at index 1 consuming exactly
 ```
 
 One entry per captured vertex attribute. `buffer` names a declared resource; a
-disabled attribute may omit it, in which case it reads nothing. An `integer`
+disabled attribute may omit it, in which case it reads nothing. A disabled
+attribute that the shader consumes may instead carry
+`"constant_value": [r, g, b, a]`; it is a generic vertex-attribute value, not an
+array, and the backend applies it with `glVertexAttrib4f`. A constant record has
+`enabled: false`, a name, a location, a component count and no buffer. Supplying
+both a constant value and a buffer, or marking it enabled, is invalid. An `integer`
 attribute must declare an integer component type (signed/unsigned byte, short
 or int); `GL_FLOAT` and the other floating-point types are contradictory with
 integer submission. `normalized` requires an integer component type and cannot
@@ -180,7 +185,19 @@ parameters. Frozen version 1 manifests without `texture_bindings` still load.
 Each legacy texture entry supplies a distinct resource and its own unit
 binding, with base/max levels in its legacy `gl_sampler` group.
 
-`target` must be `3553` (`GL_TEXTURE_2D`); no other target is represented.
+`target` must be `3553` (`GL_TEXTURE_2D`) or `34067` (`GL_TEXTURE_CUBE_MAP`). A
+cube resource declares six faces per level:
+
+```json
+{"level": 0, "width": 2, "height": 2, "internal_format": 32856,
+ "layout": "RGBA8", "compressed": false, "row_stride": 8,
+ "faces": [{"face": 0, "data": "cube-face-0"}, "...", {"face": 5, "data": "cube-face-5"}]}
+```
+
+Each face names a declared resource and all six faces must be present. The
+binding, sampler state and uniform interface use the texture's target; a
+target-backed attachment remains 2D-only. The OpenGL backend executes cube
+resources; Metal refuses them.
 Supported structural representations are uncompressed RGBA8, RGBA16F and BC3
 (DXT5):
 
@@ -500,6 +517,29 @@ workloads.
 The artifact is candidate-produced data. It is not evidence, and it does not
 amend the immutable workload or protected references. Qualification scope and
 current results are recorded in [docs/status.md](status.md).
+
+## Execution observations
+
+`tools.replay --observe <operation>:<target>` (repeatable) asks the native
+adapter to retain one target after the named operation. The adapter reads it
+through the same readback path as the final result and writes
+`observations.json`:
+
+```json
+{"format_version": 1, "execution": "completed",
+ "observations": [{"operation": 5, "target": 0, "width": 1728, "height": 1117,
+                   "layout": "BGRA8", "origin": "lower_left",
+                   "sha256": "…", "file": "observation-….bgra"}]}
+```
+
+Observation files are content-addressed; the manifest keeps every
+operation/target boundary. A selected readback does not change subsequent
+rendering. The trusted observer's state observation is limited to the selected
+operations; a non-selected draw is forwarded without observation. The exact
+ordered comparator (`tools.compare.compare_observations`) treats a missing
+observation as incomplete, detects duplicates and unexpected identities, and
+reports the earliest observed divergence together with the contiguous verified
+prefix and any unobserved intervals.
 
 ## draw
 

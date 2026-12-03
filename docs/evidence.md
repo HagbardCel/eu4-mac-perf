@@ -86,15 +86,28 @@ path.
 ## Ordered authentic workloads
 
 The retained `original/rendering/menu-frame/` collection remains the principal
-ordered-workload target, with its recorded event-stream and image identities
-unchanged. No normalised ordered input has been admitted into `workloads/` yet;
-the converter, the disposition of every source event and the protected
-intermediate references belong to the evidence-admission work. The execution
-implementation does not read or reinterpret the historical event format, and it
-does not replace candidate-produced intermediate contents with captured
-snapshots. A captured-state replay therefore remains distinguishable from a
-causally reconstructed one, and neither is claimed before an admitted input and
-independent qualification exist.
+ordered-workload target, with its recorded event-stream (`47bda04c…`) and image
+(`ff2f4e2b…`) identities unchanged. A development normalisation and receipt are
+retained at:
+
+```
+$EU4_EVIDENCE_ROOT/research/g2/menu-frame/
+    convert_menu_frame.py        one-time converter (not a runtime dependency)
+    menu-frame-conversion.json   source, converter and workload identities, event dispositions,
+                                 reconstruction boundary, protected references, assumptions
+    input/                       canonical ordered workload (331 operations, six targets)
+    reference/                   captured intermediate and final observations
+```
+
+The converter disposes every one of the 326 source events: 317 draws, seven
+initial clears folded into target initialization, one mid-frame clear, one clear
+of a never-reused target, and 13 inferred ordered buffer updates. The five
+sampled offscreen textures are target-backed and are not re-uploaded from
+captured snapshots. The four offscreen observations 431, 432, 443 and 447 match
+exactly; 433 differs by at most two channel steps and the final frame differs on
+18,603 pixels. The full frame is therefore **not admitted** into `workloads/`,
+no `menu-frame` mandatory case exists, and no independent qualification is
+claimed. [Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
 
 Framebuffer-to-texture transfers have no admitted execution semantics: no
 currently admitted canonical workload exercises the relevant transfer

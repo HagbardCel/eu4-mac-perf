@@ -835,8 +835,8 @@ fragment float4 direct_fragment() {
         }
 
         Eu4GlIdentity identity = {};
-        Eu4Status status = eu4_replay_gl(&workload, output.UTF8String, &identity,
-                                         reason, sizeof(reason));
+        Eu4Status status = eu4_replay_gl(&workload, output.UTF8String, NULL,
+                                         &identity, reason, sizeof(reason));
         if (status != EU4_OK) {
             fprintf(stderr, "direct workload: status %d: %s\n", (int)status, reason);
             return status == EU4_UNSUPPORTED ? 3 : 4;

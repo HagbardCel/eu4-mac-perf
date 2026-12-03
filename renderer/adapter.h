@@ -11,6 +11,7 @@
  */
 
 #include <stddef.h>
+#include <stdio.h>
 
 #include "workload.h"
 
@@ -24,6 +25,51 @@ typedef struct {
     char version[256];
 } Eu4GlIdentity;
 
+/* One requested execution observation: after the operation at `operation`
+ * completes, the adapter reads `target` through the existing readback path.
+ * The schedule is optional data, not a second execution model. */
+typedef struct {
+    uint32_t operation;
+    uint32_t target;
+} Eu4Observation;
+
+typedef struct {
+    const Eu4Observation *items;
+    size_t count;
+} Eu4ObservationSchedule;
+
+/* The one admission rule for an optional observation schedule. The schedule is
+ * strictly increasing so a caller cannot observe an operation twice or request
+ * an operation/target outside the workload. */
+static inline Eu4Status eu4_observation_schedule_check(
+    const Eu4Workload *workload, const Eu4ObservationSchedule *schedule,
+    char *reason, size_t reason_size) {
+    if (schedule == NULL || schedule->count == 0) return EU4_OK;
+    if (schedule->items == NULL) {
+        snprintf(reason, reason_size, "an observation schedule has no items");
+        return EU4_INVALID_INPUT;
+    }
+    size_t operations = eu4_workload_operation_count(workload);
+    size_t targets = workload->operations != NULL ? workload->target_count : 1;
+    for (size_t i = 0; i < schedule->count; i++) {
+        const Eu4Observation *observation = &schedule->items[i];
+        if (observation->operation >= operations ||
+            observation->target >= targets) {
+            snprintf(reason, reason_size,
+                     "observation %zu names an operation or target outside the workload",
+                     i);
+            return EU4_INVALID_INPUT;
+        }
+        if (i > 0 && observation->operation <= schedule->items[i - 1].operation) {
+            snprintf(reason, reason_size,
+                     "observation %zu is not in strictly increasing operation order",
+                     i);
+            return EU4_INVALID_INPUT;
+        }
+    }
+    return EU4_OK;
+}
+
 /* Create the legacy CGL context both development replay and the native test
  * control use. The returned handles are owned by the caller. */
 Eu4Status eu4_gl_context_open(void **context, void **pixel_format, char *reason,
@@ -31,6 +77,7 @@ Eu4Status eu4_gl_context_open(void **context, void **pixel_format, char *reason,
 void eu4_gl_context_close(void *context, void *pixel_format);
 
 Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
+                        const Eu4ObservationSchedule *observations,
                         Eu4GlIdentity *identity, char *reason, size_t reason_size);
 
 typedef struct {
@@ -45,6 +92,7 @@ typedef struct {
  * the prepared attachment itself. */
 Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path,
                            bool omit, const char *out_dir,
+                           const Eu4ObservationSchedule *observations,
                            Eu4MetalIdentity *identity, char *reason,
                            size_t reason_size);
 

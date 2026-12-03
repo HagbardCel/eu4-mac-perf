@@ -446,11 +446,19 @@ static Eu4Status replay(const Eu4Workload *workload,
 
 Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path,
                            bool omit, const char *out_dir,
+                           const Eu4ObservationSchedule *observations,
                            Eu4MetalIdentity *identity, char *reason,
                            size_t reason_size) {
     if (workload == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no workload was supplied");
+    }
+    if (observations != NULL && observations->count > 0) {
+        /* The prepared Metal execution is bound to one command buffer, so a
+           selected intermediate readback would require a second completion
+           boundary the backend does not admit. */
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "Metal selected observation requires a second completion boundary");
     }
     if (omit) {
         if (workload->operations != NULL) {

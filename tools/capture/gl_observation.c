@@ -437,7 +437,8 @@ Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
     }
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *a = &workload->attributes[i];
-        if (!a->enabled || !a->name[0] || a->integer || a->divisor)
+        if ((!a->enabled && !a->constant) || !a->name[0] || a->integer ||
+            a->divisor)
             return unsupported(reason, reason_size, "unsupported_captured_attribute");
     }
     for (size_t i = 0; i < workload->uniform_count; i++) {
@@ -610,10 +611,22 @@ static Eu4Status collect_buffers_and_attributes(Eu4GlObservation *observation,
         GLuint index = (GLuint)location;
         glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &enabled);
         if (enabled != GL_TRUE) {
-            status = unsupported(reason, reason_size,
-                                 "unobserved_constant_attribute %s",
-                                 attribute->name);
-            break;
+            attribute->location = (uint32_t)location;
+            attribute->enabled = false;
+            attribute->constant = true;
+            attribute->normalized = false;
+            attribute->integer = false;
+            attribute->components = shader_type == GL_FLOAT ? 1u
+                                    : shader_type == GL_FLOAT_VEC2 ? 2u
+                                    : shader_type == GL_FLOAT_VEC3 ? 3u : 4u;
+            attribute->gl_type = GL_FLOAT;
+            attribute->stride = 0;
+            attribute->offset = 0;
+            attribute->divisor = 0;
+            attribute->buffer_index = EU4_NO_BUFFER;
+            glGetVertexAttribfv(index, GL_CURRENT_VERTEX_ATTRIB,
+                                attribute->constant_value);
+            continue;
         }
         glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_SIZE, &components);
         glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_TYPE, &gl_type);

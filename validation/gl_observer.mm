@@ -30,6 +30,13 @@
 static const char *output;
 static int omit_draw;
 static unsigned transition;
+/* An empty selection observes every draw (the single-draw contract). A
+ * non-empty selection observes only the named operation indices, which keeps
+ * an ordered run's retained evidence proportional to its declared schedule. */
+static const uint32_t *selected_operations;
+static size_t selected_count;
+static uint32_t current_operation;
+static bool observe_current = true;
 
 static void die(int code, NSString *message) {
     fprintf(stderr, "%s\n", message.UTF8String);
@@ -50,6 +57,7 @@ static void write_phase(const Eu4GlObservation *observation, int phase,
     NSDictionary *rendering = eu4_gl_rendering_record(observation, phase, nil);
     if (rendering == nil) die(8, @"could not serialize observed rendering descriptors");
     NSMutableDictionary *record = [@{@"rendering": rendering, @"phase": label,
+        @"operation": @(current_operation),
         @"transition": @(transition), @"submitted": @(submitted),
         @"continuity": eu4_gl_continuity_record(observation, phase),
         @"native": eu4_gl_native_record(observation, phase)} mutableCopy];
@@ -75,6 +83,18 @@ static void write_phase(const Eu4GlObservation *observation, int phase,
 }
 
 static void boundary(Eu4Draw draw) {
+    if (!observe_current) {
+        if (!omit_draw) {
+            if (draw.indexed) {
+                glDrawElements((GLenum)draw.mode, (GLsizei)draw.count,
+                               (GLenum)draw.index_type,
+                               (const void *)(uintptr_t)draw.index_offset);
+            } else {
+                glDrawArrays((GLenum)draw.mode, draw.first, (GLsizei)draw.count);
+            }
+        }
+        return;
+    }
     Eu4GlObservation observation = {0};
     char reason[512] = {0};
     Eu4Status status = eu4_gl_observe_before(&observation, &draw, reason,
@@ -132,10 +152,36 @@ extern "C" void eu4_observed_draw_elements(GLenum mode, GLsizei count, GLenum ty
     boundary(draw);
 }
 
-extern "C" void eu4_observer_configure(const char *output_dir, int omit) {
+extern "C" void eu4_observer_configure(const char *output_dir, int omit,
+                                       const uint32_t *operations,
+                                       size_t count) {
     if (output_dir == NULL || output_dir[0] == 0) {
         die(2, @"the observer needs an output directory");
     }
+    if (count > 0 && operations == NULL) {
+        die(2, @"the observer selection has no operations");
+    }
     output = output_dir;
     omit_draw = omit;
+    selected_operations = operations;
+    selected_count = count;
+    observe_current = count == 0;
+}
+
+/* The one operation/observation coordination point. The adapter sets the
+ * operation before executing it; a draw boundary then observes only when the
+ * declared schedule selects it. Clears and updates have no draw boundary. */
+extern "C" void eu4_observer_operation(uint32_t operation) {
+    current_operation = operation;
+    if (selected_count == 0) {
+        observe_current = true;
+        return;
+    }
+    observe_current = false;
+    for (size_t i = 0; i < selected_count; i++) {
+        if (selected_operations[i] == operation) {
+            observe_current = true;
+            break;
+        }
+    }
 }

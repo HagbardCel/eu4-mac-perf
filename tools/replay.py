@@ -28,7 +28,8 @@ def executable(backend: str) -> Path:
 def replay(backend: str, input_dir: Path, out_dir: Path,
            binary: Path | None = None, program: Path | None = None,
            *, timeout: float = 120, capture_admission: bool = False,
-           omit: bool = False) -> dict:
+           omit: bool = False,
+           observations: list[tuple[int, int]] | None = None) -> dict:
     """Run one fresh bounded execution and return its report with the status."""
     out_dir = admit_output(out_dir)
     binary = binary or executable(backend)
@@ -44,6 +45,8 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
                "--mode", mode]
     if program is not None:
         command += ["--program", str(program)]
+    for operation, target in observations or ():
+        command += ["--observe", f"{operation}:{target}"]
     completed = process.run(command, timeout=timeout)
     report_path = out_dir / "execution.json"
     report = json.loads(report_path.read_text()) if report_path.is_file() else {}
@@ -62,10 +65,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--program", type=Path,
                         help="derived program artifact for the Metal backend")
     parser.add_argument("--timeout", type=float, default=120)
+    parser.add_argument("--observe", action="append", default=[],
+                        metavar="OPERATION:TARGET",
+                        help="retain one observed target after the operation")
     arguments = parser.parse_args(argv)
+    observations = []
+    for value in arguments.observe:
+        try:
+            operation, target = value.split(":", 1)
+            observations.append((int(operation), int(target)))
+        except ValueError as invalid:
+            parser.error(f"invalid --observe {value!r}: {invalid}")
     try:
         report = replay(arguments.backend, arguments.input, arguments.out,
-                        program=arguments.program, timeout=arguments.timeout)
+                        program=arguments.program, timeout=arguments.timeout,
+                        observations=observations)
     except EvidenceError as refused:
         print(refused, file=sys.stderr)
         return 2

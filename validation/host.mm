@@ -9,6 +9,7 @@
 #import <Foundation/Foundation.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "adapter.h"
@@ -20,7 +21,9 @@
 
 #ifdef EU4_HOST_GL
 #include "../tools/capture/gl_observation.h"
-extern "C" void eu4_observer_configure(const char *output_dir, int omit);
+extern "C" void eu4_observer_configure(const char *output_dir, int omit,
+                                       const uint32_t *operations,
+                                       size_t count);
 #endif
 
 static NSString *status_name(Eu4Status status) {
@@ -59,6 +62,7 @@ int main(int argc, char **argv) {
         NSString *output = nil;
         NSString *program = nil;
         NSString *mode = @"draw";
+        NSMutableArray<NSString *> *observe_arguments = [NSMutableArray array];
         for (int i = 1; i + 1 < argc; i += 2) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
             NSString *value = [NSString stringWithUTF8String:argv[i + 1]];
@@ -66,14 +70,18 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--out"]) output = value;
             else if ([flag isEqualToString:@"--program"]) program = value;
             else if ([flag isEqualToString:@"--mode"]) mode = value;
+            else if ([flag isEqualToString:@"--observe"]) {
+                [observe_arguments addObject:value];
+            }
         }
         if (input == nil || output == nil) {
 #ifdef EU4_HOST_GL
-            fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit|validate-capture\n",
-                    argv[0]);
+            fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit|validate-capture "
+                    "[--observe <operation>:<target> ...]\n", argv[0]);
 #else
             fprintf(stderr, "usage: %s --input <dir> --out <dir> [--program <artifact>] "
-                    "--mode draw|omit\n", argv[0]);
+                    "--mode draw|omit [--observe <operation>:<target> ...]\n",
+                    argv[0]);
 #endif
             return 2;
         }
@@ -102,17 +110,55 @@ int main(int argc, char **argv) {
             return finish(output, status, nil,
                           [NSString stringWithUTF8String:reason]);
         }
+        size_t observation_count = observe_arguments.count;
+        Eu4Observation *observations = observation_count > 0
+            ? (Eu4Observation *)calloc(observation_count, sizeof(Eu4Observation))
+            : NULL;
+        uint32_t *selected_operations = observation_count > 0
+            ? (uint32_t *)calloc(observation_count, sizeof(uint32_t))
+            : NULL;
+        size_t selected_count = 0;
+        if (observation_count > 0 &&
+            (observations == NULL || selected_operations == NULL)) {
+            free(observations);
+            free(selected_operations);
+            eu4_workload_release(&workload);
+            return finish(output, EU4_EXECUTION_ERROR, nil,
+                          @"out of memory for the observation schedule");
+        }
+        for (size_t i = 0; i < observation_count; i++) {
+            unsigned operation = 0, target = 0;
+            if (sscanf(observe_arguments[i].UTF8String, "%u:%u", &operation,
+                       &target) != 2) {
+                free(observations);
+                free(selected_operations);
+                eu4_workload_release(&workload);
+                return finish(output, EU4_INVALID_INPUT, nil,
+                              @"an observation argument is not <operation>:<target>");
+            }
+            observations[i].operation = operation;
+            observations[i].target = target;
+            bool seen = false;
+            for (size_t j = 0; j < selected_count; j++) {
+                if (selected_operations[j] == operation) seen = true;
+            }
+            if (!seen) selected_operations[selected_count++] = operation;
+        }
+        Eu4ObservationSchedule schedule = {observations, observation_count};
         NSDictionary *detail = nil;
 #ifdef EU4_HOST_GL
         if (capture_admission) {
             status = eu4_gl_capture_domain(&workload, reason, sizeof(reason));
+            free(observations);
+            free(selected_operations);
             eu4_workload_release(&workload);
             return finish(output, status, nil, @(reason));
         }
-        eu4_observer_configure(output.UTF8String, omit);
+        eu4_observer_configure(output.UTF8String, omit, selected_operations,
+                               selected_count);
         Eu4GlIdentity identity = {};
-        status = eu4_replay_gl(&workload, output.UTF8String, &identity, reason,
-                               sizeof(reason));
+        status = eu4_replay_gl(&workload, output.UTF8String, &schedule, &identity,
+                               reason, sizeof(reason));
         detail = @{@"driver": @{@"vendor": @(identity.vendor),
                                 @"renderer": @(identity.renderer),
                                 @"version": @(identity.version)}};
@@ -125,13 +171,15 @@ int main(int argc, char **argv) {
         Eu4MetalIdentity identity = {};
         status = eu4_replay_metal(&workload,
                                   program != nil ? program.UTF8String : NULL,
-                                  omit, output.UTF8String, &identity, reason,
-                                  sizeof(reason));
+                                  omit, output.UTF8String, &schedule, &identity,
+                                  reason, sizeof(reason));
         detail = @{@"gpu": @{@"mode": omit ? @"omit" : @"draw",
                              @"prepared": @(status == EU4_OK),
                              @"completed": @(!omit && status == EU4_OK),
                              @"device": @(identity.device)}};
 #endif
+        free(observations);
+        free(selected_operations);
         eu4_workload_release(&workload);
         return finish(output, status, detail,
                       [NSString stringWithUTF8String:reason]);

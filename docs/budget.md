@@ -286,3 +286,34 @@ F2's gross source changes are 4,207 additions and 1,211 deletions. The third
 review round corrected the candidate-relative OpenGL header dependency and
 strengthened the depth/stencil clear and target-switch controls while retaining
 all three allocations.
+
+## G2 authentic frame development
+
+Measured against the integrated `aec62e48` baseline. D2, E2 and F2 are not
+merged into this baseline; the G2 change is the enabling and scientific work
+that the integrated architecture supports, not the full phase.
+
+| Responsibility | Base `aec62e48` | G2 | Net |
+| --- | ---: | ---: | ---: |
+| Observation schedule, adapter and host | — | — | +220 |
+| Trusted observer selection | — | — | +46 |
+| Ordered comparison | — | — | +145 |
+| Replay CLI | — | — | +14 |
+| **Enabling infrastructure** | — | — | **+409** |
+| RGB8 attachment and depth renderbuffer | — | — | +36 |
+| Constant vertex attributes | — | — | +118 |
+| Cube textures and observation capture | — | — | +19 |
+| **Scientific corrections** | — | — | **+173** |
+| Tests | — | — | +246 |
+| **Total** | **18,043** | **18,871** | **+828** |
+
+The measured total is 14,490 implementation and enabling and 4,381 test lines
+(18,871), against the G2 proposal's preferred +950 and ceiling +1,600. The
+enabling and scientific shares are below their preferred allocations; tests are
+above the preferred +230 but below the +350 ceiling. The one-time converter and
+the retained workload/receipt are outside the census under
+`$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and are not a runtime dependency.
+
+The full-frame development differential is not exact, so this is development
+growth, not qualified capability. The frame is not admitted and no `menu-frame`
+mandatory qualification case exists. [Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).

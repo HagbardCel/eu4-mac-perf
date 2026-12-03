@@ -93,6 +93,58 @@ additions and remaining boundaries are:
   supports it; declared mip chains are shifted so the canonical base level is
   native level zero, with sampler LOD clamps derived per operation.
 
+## Observation selection
+
+The native adapter takes an optional schedule of `(operation, target)` requests.
+After the requested operation completes against the persistent resources, the
+adapter reads the target through the same readback path used for the final
+result and retains the image with a SHA-256 identity in `observations.json`. The
+schedule is data, not a second execution model: the same prepared resources
+continue, and a selected readback does not change subsequent rendering. The
+trusted observer's state observation is limited to the same operation
+selection; a non-selected draw is forwarded without observation. A missing
+observation is an incomplete comparison, never an exact one. The Metal adapter
+establishes a command-buffer completion boundary for each selected observation
+and reads the prepared target; this selected readback is development-only and
+is not part of the independently qualified Metal receipt.
+
+## Constant vertex attributes
+
+An active shader input may be supplied by a generic vertex-attribute value
+rather than an array. The canonical attribute records `enabled: false`,
+`constant_value: [r, g, b, a]` and no buffer. Linkage includes every named
+attribute (array or generic), and the draw applies the value with
+`glVertexAttrib4f` after the array state is reset. The Metal pipeline refuses a
+constant attribute precisely. The trusted observer captures the current generic
+value for an active disabled input and serializes the same typed descriptor.
+
+## Cube textures
+
+A cube texture resource declares `target: 0x8513` and six faces per level; the
+captured RGBA8 rows are uploaded to each face. The binding, sampler state and
+uniform interface use the texture's own target, so one unit can sample a 2D or
+cube resource. Target-backed attachment storage remains 2D only. Cube levels are
+represented because the retained menu frame samples a skybox; the Metal pipeline
+does not execute cube textures.
+
+## RGB8 attachments
+
+The retained terrain prepass writes a `GL_RGB8` colour attachment with a depth
+renderbuffer. The OpenGL backend allocates the declared `RGB8` storage, checks
+the obtained attachment precision, and reads it back as BGRA8 (alpha 255). The
+captured RGB8 payload rows are stored as RGBA8, matching the acquisition
+readback encoding. This is a target/output format, not a claim that every RGB8
+texture form is represented; Metal still admits RGBA8 targets only.
+
+## Authentic frame development result
+
+The retained 326-event menu frame was normalised and executed on OpenGL as a
+development diagnostic. Offscreen textures 431, 432, 443 and 447 are reproduced
+exactly; the terrain-prepass texture 433 differs by at most two channel steps and
+the final frame differs on 18,603 pixels. The full frame is not admitted or
+qualified. [Authentic menu-frame reconstruction](menu_frame_reconstruction.md)
+records the boundary, dispositions and remaining gaps.
+
 ## Not established
 
 No retained ordered original workload has been admitted, so none of these
@@ -108,3 +160,9 @@ Framebuffer-to-texture transfers, texture updates, nonzero base vertices,
 instancing, multisampled attachments, ordered and clear-initialized Metal
 omission, and general depth/stencil precision equivalence have no execution
 record here; those operations are refused or their scope is bounded explicitly.
+
+The full authentic frame is not exact, and the final-frame divergence's owner is
+unresolved. The trusted observer does not yet observe cube-sampler draws. The
+selected Metal observation path is development-only, not independently
+qualified.
+

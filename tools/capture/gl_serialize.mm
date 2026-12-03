@@ -167,11 +167,21 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
     }
     for (size_t i = 0; i < w->attribute_count; i++) {
         const Eu4Attribute *a = &w->attributes[i];
-        [attributes addObject:@{@"name": text(a->name), @"location": @(a->location),
-            @"enabled": @(a->enabled), @"components": @(a->components), @"gl_type": @(a->gl_type),
-            @"stride": @(a->stride), @"offset": @(a->offset), @"normalized": @(a->normalized),
-            @"integer": @(a->integer), @"divisor": @(a->divisor),
-            @"buffer": [NSString stringWithFormat:@"buffer-%u", a->buffer_index]}];
+        NSMutableDictionary *entry = [@{@"name": text(a->name),
+            @"location": @(a->location), @"enabled": @(a->enabled),
+            @"components": @(a->components), @"gl_type": @(a->gl_type),
+            @"stride": @(a->stride), @"offset": @(a->offset),
+            @"normalized": @(a->normalized), @"integer": @(a->integer),
+            @"divisor": @(a->divisor)} mutableCopy];
+        if (a->constant) {
+            entry[@"constant_value"] = @[@(a->constant_value[0]),
+                @(a->constant_value[1]), @(a->constant_value[2]),
+                @(a->constant_value[3])];
+        } else if (a->enabled) {
+            entry[@"buffer"] = [NSString stringWithFormat:@"buffer-%u",
+                                a->buffer_index];
+        }
+        [attributes addObject:entry];
     }
     for (size_t i = 0; i < w->texture_binding_count; i++) {
         const Eu4TextureBinding *b = &w->texture_bindings[i];

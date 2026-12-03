@@ -83,6 +83,49 @@ verdict `pass`. The dither differential was also reproduced on the x86-64
 OpenGL host with the recorded legacy context: 16 distinct colours, byte-identical
 output with `GL_DITHER` on and off, and an exact 0/16-pixel comparison.
 
+## Phase G2 — ordered authentic frame (development)
+
+Baseline: the updated `redevelopment` at `11909891`, which integrates D2, E2
+and F2 (ordered Metal execution and authentic shader translation). The current
+F2/E2 receipt at `ac709990` covers the predecessor revision, not this one: the
+trusted closure changed (workload contract, adapters, observer, comparison), so
+this revision is development-only until it is requalified from an approved
+validator checkout.
+
+Implemented on this baseline:
+
+| Capability | Result |
+| --- | --- |
+| Optional adapter observation schedule (`operation`, `target`) | OpenGL reads the selected target through the same `gl_read_target` path after the operation and retains `observations.json` with per-boundary SHA-256 identities; the trusted observer observes only the selected operations. The Metal adapter refuses a selected intermediate readback precisely: the prepared execution is bound to one command buffer, so a second completion boundary is not admitted. |
+| Exact ordered comparison | `tools.compare.compare_observations` reports matching, divergent, missing, duplicate, incompatible and unexpected observations, the earliest observed mismatch, the contiguous verified prefix and sparse intervals. |
+| Constant vertex attributes | A disabled active input carries a captured `constant_value`; the GL backend applies `glVertexAttrib4f`, the observer captures it, and Metal refuses it precisely. |
+| Cube textures | Six faces per level, a cube binding/sampler interface and GL execution; Metal refuses. |
+| RGB8 attachments and depth renderbuffers | The retained terrain prepass format executes on OpenGL; attachment precision is checked. |
+
+Authentic development result (retained 326-event menu frame, x86-64 legacy CGL):
+
+| Observation | Result |
+| --- | --- |
+| textures 431, 432, 443, 447 after their producers | `exact` |
+| texture 433 after the terrain prepass | 571,007 pixels differ, maximum channel error 2 |
+| final framebuffer | 18,603 pixels differ (1%), maximum channel error 231 |
+
+The four exact offscreen observations establish causal resource continuity on
+authentic input. The texture-433 residual is bounded by the retained evidence
+(decoded compressed fallback and an unestablished `other` internal format). The
+final-frame residual is not explained by 433; its earliest attributable
+boundary is the bloom composite, where the retained textures, uniform, state and
+geometry match the capture exactly. That is an open scientific gap.
+
+Not done or not qualified: no `workloads/menu-frame` input or mandatory frame
+case was admitted; no authentic frame was executed through the F2 Metal ordered
+path; no authentic E2 translation of the frame's seventeen programs was
+established; no independent qualification of the frame was run. The selected
+Metal observation path is refused rather than approximated. The normalisation,
+converter and receipt are retained under
+`$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and are not protected evidence.
+[Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
+
 ## Ordered OpenGL execution — historical development controls
 
 The OpenGL backend now executes the ordered form of the workload contract in
@@ -122,6 +165,8 @@ Established and refused:
 | Mipmapped sampling without the consumed levels | Refused; mipmaps are never generated. |
 | Ordered workloads on Metal | Implemented and independently qualified within the synthetic `ordered-resource-continuity` case; see the current receipt and [ordered execution](knowledge/renderer/ordered_execution.md). |
 | Authentic ordered workload (`menu-frame`) | Not admitted yet. The retained identities are unchanged; normalisation and reference selection belong to the evidence-ownership work. No final-image or intermediate claim is made. |
+| Authentic ordered workload (`menu-frame`) | Normalised as a development diagnostic and executed on OpenGL. Four offscreen intermediates are exact; texture 433 differs by at most two channel steps and the final frame on 18,603 pixels. Not admitted and not qualified. See [the G2 development section](#phase-g2--ordered-authentic-frame-development). |
+
 
 ### Native autonomous demonstration
 
