@@ -19,7 +19,7 @@ and 560 tests, for 16,856 total.
 | Shared enabling primitives | 459 | 459 | 0 |
 | Build and executable configuration | 162 | 162 | 0 |
 | **Implementation and enabling** | **11,760** | **13,196** | **+1,436** |
-| Tests | 3,100 | 3,578 | +478 |
+| Tests | 3,100 | 3,660 | +560 |
 | **Total** | **14,860** | **16,856** | **+1,996** |
 
 Acquisition and replay includes `renderer/adapter*`, `tools/capture*` and
