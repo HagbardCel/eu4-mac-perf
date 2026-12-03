@@ -86,23 +86,23 @@ workload format; the only new artifact field is additive within
 
 | Responsibility | Consolidated | Current | Net |
 | --- | ---: | ---: | ---: |
-| Shader translation | 425 | 545 | +120 |
-| Metal backend | 1,258 | 1,606 | +348 |
+| Shader translation | 425 | 566 | +141 |
+| Metal backend | 1,258 | 1,607 | +349 |
 | Acquisition and replay | 2,931 | 2,996 | +65 |
 | Independent qualification | 2,126 | 2,153 | +27 |
-| **Implementation and enabling** | **11,760** | **12,320** | **+560** |
-| Tests | 3,100 | 3,396 | +296 |
-| **Total** | **14,860** | **15,716** | **+856** |
+| **Implementation and enabling** | **11,760** | **12,342** | **+582** |
+| Tests | 3,100 | 3,416 | +316 |
+| **Total** | **14,860** | **15,758** | **+898** |
 
 The Metal-backend growth is `renderer/metal/backend.h` (+21) and
-`renderer/metal/backend.mm` (+327), with the Sprite shader unchanged;
+`renderer/metal/backend.mm` (+328), with the Sprite shader unchanged;
 acquisition and replay growth is `renderer/adapter_metal.mm` (+65). Test growth
-is `tests/test_rendering.py` (+221) and `tests/test_shader_translation.py`
-(+75); no test method was removed and the Python method count is 44.
+is `tests/test_rendering.py` (+236) and `tests/test_shader_translation.py`
+(+80); no test method was removed and the Python method count is 44.
 
-Measured net growth is +856: **206 above the original +650 preference, 156
-above the revised +700 target, 81 above the upper end of the final suggested
-+750–775 range, and 44 below the proposed +900 ceiling**. The final
+Measured net growth is +898: **248 above the original +650 preference, 198
+above the revised +700 target, 123 above the upper end of the final suggested
++750–775 range, and 2 below the revised +900 ceiling**. The final
 corrective pass removed the
 dynamic reflection match state and repeated name/padding scans (ordered
 traversal), dropped the redundant prepared uniform binding and unused sampled
@@ -110,11 +110,12 @@ resource index, removed repeated sampled admission checks, simplified canonical
 metadata extraction, and shared the sampled-quad fixture and expected-image
 construction. It also fixed a supported configuration found during review: a
 uniform declared in a stage that never reads it is legitimately absent from
-that stage's compiled interface, so admission now requires the executable to
-consume the block somewhere rather than in every declaring stage, with a
-regression control; the metadata extractor also refuses a missing uniform name
-deliberately. Those corrections and controls account for the increase over the
-previous measured +821. No unique coverage, useful comment or
+that stage's compiled interface. The translator now derives each member's stage
+mask from actual source references and emits only the required members; strict
+stage-specific reflection completeness is restored, with positive and
+missing-stage negative controls. The metadata extractor also refuses a missing
+uniform name deliberately. Those corrections and controls account for the
+increase over the previous measured +821. No unique coverage, useful comment or
 executable logic outside the census was removed.
 
 Net growth remains above the standing +500 approval threshold, and the
@@ -122,5 +123,5 @@ consolidated baseline ceilings of 14,950 total LOC and 3,100 test LOC are both
 exceeded. No separately recorded operator approval of the revised allocation
 exists: the work was requested directly, but the budget increase remains an
 explicit operator decision and is reported as outstanding rather than assumed.
-The post-change repository total is 15,716 of the 29,500 maintained physical
-LOC target, leaving 13,784.
+The post-change repository total is 15,758 of the 29,500 maintained physical
+LOC target, leaving 13,742.

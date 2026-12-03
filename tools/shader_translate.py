@@ -197,6 +197,13 @@ def _link_varyings(vertex: list[tuple[str, str]],
     return {name: index for index, name in enumerate(names)}
 
 
+def _referenced_identifiers(code: str, records: dict[int, tuple]) -> set[str]:
+    """Identifiers outside declarations, conservatively required."""
+    body = "\n".join(line for number, line in enumerate(code.splitlines())
+                      if number not in records)
+    return set(_IDENTIFIER.findall(body))
+
+
 def _unique_identifier(code: str, stem: str) -> str:
     """Choose a generated identifier that does not collide with the source."""
     identifiers = set(_IDENTIFIER.findall(code))
@@ -206,27 +213,32 @@ def _unique_identifier(code: str, stem: str) -> str:
     return name
 
 
-def _link_uniforms(vertex: list[tuple[str, str]],
+def _link_uniforms(vertex: list[tuple[str, str]], vertex_referenced: set[str],
                    fragment: list[tuple[str, str]],
+                   fragment_referenced: set[str],
                    observed: dict[str, int]) -> dict[str, dict]:
     """Merge both stages' ordinary uniforms and fix one derived layout.
 
     A uniform declared in both stages must have one identical original type.
-    Layout is deterministic and independent of declaration order: uniforms are
-    ordered by name and each occupies one 16-byte slot. The translator reads
-    captured interface metadata only, never captured values.
+    A stage requires a member only when it declares and references it; an
+    unreferenced declaration receives no stage bit and is not emitted. Layout
+    is deterministic: ordered by name, one 16-byte slot each. The translator
+    reads captured interface metadata only, never captured values.
     """
-    declared: dict[str, tuple[str, int]] = {}
-    for mask, records in ((EU4_STAGE_VERTEX, vertex),
-                          (EU4_STAGE_FRAGMENT, fragment)):
+    declared: dict[str, str] = {}
+    required: dict[str, int] = {}
+    for mask, records, referenced in (
+            (EU4_STAGE_VERTEX, vertex, vertex_referenced),
+            (EU4_STAGE_FRAGMENT, fragment, fragment_referenced)):
         for type_name, name in records:
             previous = declared.get(name)
-            if previous is not None and previous[0] != type_name:
+            if previous is not None and previous != type_name:
                 raise TranslationError(
-                    f"uniform {name} is {previous[0]} in the vertex stage and "
+                    f"uniform {name} is {previous} in the vertex stage and "
                     f"{type_name} in the fragment stage")
-            declared[name] = (type_name,
-                              (previous[1] if previous else 0) | mask)
+            declared[name] = type_name
+            if name in referenced:
+                required[name] = required.get(name, 0) | mask
     missing = sorted(set(declared) - set(observed))
     extra = sorted(set(observed) - set(declared))
     if missing or extra:
@@ -236,7 +248,11 @@ def _link_uniforms(vertex: list[tuple[str, str]],
             + (f"; unexpected {extra}" if extra else ""))
     layout = {}
     for index, name in enumerate(sorted(declared)):
-        type_name, stages = declared[name]
+        type_name = declared[name]
+        stages = required.get(name, 0)
+        if stages == 0:
+            raise TranslationError(
+                f"uniform {name} is not referenced by any translated stage")
         components = _TYPE_COMPONENTS[type_name]
         if type(observed[name]) is not int or observed[name] != components:
             raise TranslationError(
@@ -265,6 +281,7 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
              uniform_block: str | None,
              fragment_output: str) -> str:
     output = ["#version 450"]
+    stage_mask = EU4_STAGE_FRAGMENT if stage == "fragment" else EU4_STAGE_VERTEX
     if stage == "fragment":
         output.append(f"layout(location = 0) out vec4 {fragment_output};")
     members = []
@@ -280,7 +297,8 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                 output.append(
                     f"layout(location = {attributes[name]}) in {type_name} {name};")
             elif kind == "uniform":
-                members.append(name)
+                if uniforms[name]["stages"] & stage_mask:
+                    members.append(name)
             else:
                 qualifier = "out" if stage == "vertex" else "in"
                 output.append(
@@ -376,7 +394,10 @@ def translate_program(vertex: bytes, fragment: bytes,
                            "sampler bindings", MAX_SAMPLER_UNIT)
     uniform_layout = _link_uniforms(
         declarations(vertex_records, "uniform"),
-        declarations(fragment_records, "uniform"), uniforms or {})
+        _referenced_identifiers(vertex_code, vertex_records),
+        declarations(fragment_records, "uniform"),
+        _referenced_identifiers(fragment_code, fragment_records),
+        uniforms or {})
     uniform_block = (_unique_identifier(vertex_code + "\n" + fragment_code,
                                         "EU4UniformBlock")
                      if uniform_layout else None)

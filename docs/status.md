@@ -227,7 +227,7 @@ reference is the reconstructed OpenGL execution of the same workload.
 | rehashed MSL with an unexpected `_mExtra_pad` floating-point member | refused; only validated byte-array padding is admitted |
 | rehashed fragment MSL that no longer samples the second declared unit | refused; declared sampler completeness is checked in both directions |
 | distinct per-unit sampler state (unit 3 clamps, unit 7 repeats) with a vertex-stage UVScale change | exact expected image in OpenGL and Metal |
-| uniform declared in a stage that never reads it | exact expected image; the compiler may omit that stage's block, and the program still consumes the block in the other stage |
+| uniform declared in a stage that never reads it | exact expected image; the translator derives a fragment-only stage mask and emits no vertex block, and the derived block is still required where referenced |
 | cross-supplied program artifacts | refused before execution |
 | tampered MSL digest or attribute linkage | refused before execution |
 | explicit shader buffer at a prepared vertex index | refused as an explicit argument |

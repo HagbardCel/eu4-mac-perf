@@ -370,6 +370,13 @@ class RenderingTests(unittest.TestCase):
                     b"    float4 b = Second.sample(SecondSmplr, in.v_uv);\n",
                     b"").replace(b"b.y", b"a.y").replace(b"b.w", b"a.w")),
                 "unsupported", "does not consume sampler"),
+            "missing required vertex uniform block": (
+                self.stage_mutation("vertex", lambda b: b.replace(
+                    b", constant EU4UniformBlock& _16 [[buffer(30)]]", b"")
+                    .replace(b"(in.Position * _16.UVScale)",
+                             b"(in.Position * float2(0.5, 0.5))")
+                    .replace(b"_16.Tint.x + (2.0 * _16.Tint.z)", b"1.0")),
+                "unsupported", "required vertex uniform block"),
         }
         for name, (mutation, status, reason) in mutations.items():
             with self.subTest(case=name):
@@ -448,6 +455,14 @@ class RenderingTests(unittest.TestCase):
                 b"void main() { gl_FragColor = vec4(v_uv, Tint.x, Alpha); }\n")})
         support.write_workload(directory, document)
         program = support.translate(self, directory)
+        self.assertEqual(json.loads(program.read_text())["uniforms"], {
+            "binding": 30,
+            "members": [{"name": "Alpha", "components": 1, "stages": 2,
+                         "offset": 0},
+                        {"name": "Tint", "components": 3, "stages": 2,
+                         "offset": 16}]})
+        self.assertNotIn("EU4UniformBlock",
+                         (program.parent / "vertex.glsl").read_text())
         xs = (32, 96, 159, 223)
         ys = (223, 159, 96, 32)
         expected = b"".join(bytes((x, y, 128, 255)) for y in ys for x in xs)

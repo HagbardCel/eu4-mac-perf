@@ -143,11 +143,15 @@ class ShaderTranslationTests(unittest.TestCase):
                 FRAGMENT.replace(b"void main", b"uniform vec3 Tint;\nvoid main"),
                 None, None, {"Tint": 3}, "uniform Tint is vec2"),
             "captured uniform width": (
-                VERTEX.replace(b"void main", b"uniform vec3 Tint;\nvoid main"),
-                FRAGMENT, None, None, {"Tint": 4}, "4 components"),
+                VERTEX,
+                b"#version 120\nuniform vec3 Tint;\nvarying vec2 v_coord;\n"
+                b"void main() { gl_FragColor = vec4(v_coord, Tint.x); }\n",
+                None, None, {"Tint": 4}, "4 components"),
             "boolean captured width": (
                 VERTEX, FRAGMENT.replace(
-                    b"void main", b"uniform vec4 Color;\nvoid main"),
+                    b"void main", b"uniform float Color;\nvoid main").replace(
+                    b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
+                    b"gl_FragColor = vec4(v_coord, 0.0, Color);"),
                 None, None, {"Color": True}, "components"),
             "unsupported matrix uniform": (
                 VERTEX.replace(b"void main", b"uniform mat4 Transform;\nvoid main"),
@@ -232,22 +236,23 @@ class ShaderTranslationTests(unittest.TestCase):
                                     "elements": 1}]), {"Scale": 2})
         base = {"name": "Color", "type": "float", "components": 4,
                 "elements": 1}
-        for name, changes in (
-                ("missing name", {"name": None}),
-                ("missing elements", {"elements": None}),
-                ("boolean elements", {"elements": True}),
-                ("fractional width", {"components": 1.5}),
-                ("rows without columns", {"components": None, "rows": 2}),
-                ("columns without rows", {"components": None, "columns": 1}),
-                ("integer type", {"type": "int"}),
-                ("array", {"elements": 4}),
-                ("mixed dimensions", {"rows": 4}),
-                ("matrix", {"components": None, "rows": 2, "columns": 2}),
-                ("boolean width", {"components": True})):
+        for name, removed, changes in (
+                ("missing name", "name", None),
+                ("missing elements", "elements", None),
+                ("boolean elements", None, {"elements": True}),
+                ("fractional width", None, {"components": 1.5}),
+                ("rows without columns", "components", {"rows": 2}),
+                ("columns without rows", "components", {"columns": 1}),
+                ("integer type", None, {"type": "int"}),
+                ("array", None, {"elements": 4}),
+                ("mixed dimensions", None, {"rows": 4}),
+                ("matrix", "components", {"rows": 2, "columns": 2}),
+                ("boolean width", None, {"components": True})):
             record = dict(base)
-            record.update(changes)
-            if changes.get("components", 0) is None:
-                record.pop("components")
+            if removed is not None:
+                record.pop(removed)
+            if changes is not None:
+                record.update(changes)
             with self.subTest(case=name), \
                     self.assertRaises(shader_translate.TranslationError):
                 observed([record])

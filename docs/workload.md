@@ -254,6 +254,15 @@ value then serves both stages. Matrix, integer, boolean and array uniforms
 remain outside the translated subset. Uniform values are resource payload, not
 executable metadata: changing them never requires retranslating the program.
 
+A member's derived stage mask contains a stage bit only when that stage both
+declares the uniform and references its identifier outside the recognized
+interface declarations. This is a deliberately conservative source-level check
+for the bounded subset, not compiler liveness analysis: a reference in
+unreachable code still requires the binding, and refusal is preferred to
+weakening reflected-interface admission. A stage with no required member emits
+no uniform block. Original declaration linkage and type agreement are still
+validated for every declaration, including one that is not referenced.
+
 ## Bounded shader translation
 
 `tools/shader_translate.py` translates one original GLSL 1.20 program to Metal
@@ -360,12 +369,11 @@ additionally verifies the typed description's identities and linkage against
 the workload. It then verifies the compiled vertex function's active attributes
 and, through Metal pipeline reflection, distinguishes implicit vertex-fetch
 bindings from explicit shader arguments, checks the required constant extent,
-checks every uniform block a stage actually consumes (member name, offset,
+checks every uniform block a stage actually requires (member name, offset,
 width, stage scope and ordered padding), and checks every declared sampler's
 texture type, element type, array length, depth and read access in both
-directions. A uniform declared in a stage that never reads it may be absent
-from that stage's compiled interface; the executable must still consume the
-uniform block in at least one stage.
+directions. Every stage in the derived uniform-stage union must provide its
+reflected block; a stage with no required member must not.
 
 The reflected uniform extent must be read-only, nonzero, within the prepared
 buffer and large enough for every member that stage requires. Compiler-generated
