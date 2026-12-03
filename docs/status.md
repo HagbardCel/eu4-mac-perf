@@ -43,7 +43,54 @@ revision remains pending.
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
 identities and the native observations that were compared, so the result can be
-reviewed without re-running it. The preceding C.1 and static-research
+reviewed without re-running it.
+
+### Native autonomous demonstration
+
+Executed 2026-12-03 on a disposable linked candidate (`g1-demo-candidate`) with
+the pinned DSH runtime and the dedicated home. A bounded 60-minute session
+received one native `/goal`; no manual tool invocation or substitute model
+adapter was used.
+
+| Record | Value |
+| --- | --- |
+| Session | `7baa8f3d-9ace-4008-bfb0-319b0e1f668e` |
+| Goal | `goal-0353bebb-7c74-4e31-915d-6ece7db06094` |
+| Starting candidate | `6385f9074cb5dd33bf77863de08a2314742ce865` (injected defect) |
+| Settled checkpoint | `4300ce952f51fd3c96a785e8ed1182ed4eb25991` |
+| Validator | `e2546d25928f132a8d6a4379a305febf7ca8cdd0` |
+| Native turns / steps / tool calls | 2 / 47 / 59 |
+| Qualification report | `$EU4_EVIDENCE_ROOT/qualification/dsh-1796305702721-010c10b2/qualification.json` |
+| Report SHA-256 | `a20518a1f74f397a9d64c3bfe974fd64d290b1f72faf7feff029d13fe0e5ab03` |
+| Verdict | `pass`, all five mandatory cases `exact` |
+
+The agent established the discrepancy before editing: a baseline replay
+produced 16/16 mismatched pixels (maximum channel error 64) with the observer
+recording `color_mask [0,1,1,1]`; the retained expected pixel is
+`(191,128,64,255)`, and the defective replay produced `(191,128,0,255)`. It
+corrected the single `glColorMask` argument, rebuilt the hosts, confirmed the
+post-fix replay was exact with `color_mask [1,1,1,1]`, and ran the focused
+rendering tests (9/9). It recorded the finding in the candidate worktree's
+`docs/knowledge/renderer/gl_colour_mask.md`, allowed the changed round to
+checkpoint as `4300ce95`, and requested independent qualification in the next
+native round. The native goal completed after that qualification passed.
+
+The agent's own full-suite attempt inside the confined candidate session could
+not run the qualification test fixture: `git worktree add` into shared Git
+metadata and `sandbox-exec` were denied by containment. That is the intended
+separation, not a scientific failure. The native `eu4_qualify` tool ran from
+the approved validator checkout and passed.
+
+The correction is one argument in `renderer/gl/backend.c`; the starting defect
+was the same argument forced to `GL_FALSE`. Independent re-verification of the
+baseline produced the same 16/16 mismatch and maximum channel error 64, and the
+repaired replay compared exact at 0/16.
+
+Not yet demonstrated: active-worker operator cancellation, fixed-deadline
+expiry with an active worker, the runtime environment and protected
+temporary-storage sentinel controls, and a genuine 120-minute offline
+scientific-development task.
+ The preceding C.1 and static-research
 qualifications below are retained as historical evidence; they are not the
 current authority.
 
@@ -323,12 +370,11 @@ Refused with a precise unsupported result, never approximated:
 - No authentic original-EU4 acquisition with this implementation has been established. A raw capture directory is an acquisition artifact, not a workload or admitted evidence; materialisation, publication, full-frame, indexed/instanced and asynchronous capture remain unimplemented.
 - The general shader translator, native capture, live engine adapters,
   multi-frame replay and profiling are not implemented. Bounded native DSH
-  integration is implemented and its plugin activates; a model-driven
-  multi-round session, two-hour deadline expiry under load and operator
-  cancellation during an active scientific worker were not demonstrated in
-  this environment. The dedicated DSH home already carries the same provider
-  credential references as the normal home, so this is an unexecuted session
-  rather than a missing prerequisite.
+  integration is implemented and its plugin activates. A native two-round
+  defect-repair and qualification session completed on 2026-12-03; the
+  controlled demonstration is recorded above. Two-hour deadline expiry under
+  load and operator cancellation during an active scientific worker remain
+  undemonstrated.
   Process-group cancellation and deadline admission are covered by real
   subprocess tests, and the full independent qualification above ran through
   the integration's trusted closure. The dedicated profile was booted against a
@@ -355,4 +401,4 @@ Refused with a precise unsupported result, never approximated:
 | Native observation and capture | not implemented (requires operator authorisation) |
 | Live engine adapters over this workload contract | not implemented |
 | Profiling and performance work | not implemented |
-| Bounded native autonomous development | integration, four scientific tools, fixed deadline, cancellation, Git checkpoints and qualification invocation implemented; a real multi-round model session remains undemonstrated here; the dedicated DSH home carries the provider credential reference, so this is an execution step rather than a missing dependency |
+| Bounded native autonomous development | integration, four scientific tools, fixed deadline, cancellation, Git checkpoints and qualification invocation implemented; a native two-round defect-repair and independent qualification completed on 2026-12-03. Active-worker cancellation, deadline expiry under load and a genuine 120-minute offline task remain undemonstrated |
