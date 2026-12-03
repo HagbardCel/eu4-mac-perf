@@ -108,6 +108,29 @@ and reduced the ordered continuity fixture to shared geometry, attribute,
 sampler and target construction. No behavioural control was removed, and no
 maintained construction was moved outside the source census.
 
+## Authentic acquisition admission and staging
+
+The acquisition-admission and evidence-staging work adds 371 physical lines
+against the rebased redevelopment baseline (`aec62e48`), within its 500-line
+ceiling. Net enabling growth is 217 lines; test growth is 154 lines after
+consolidating the staging and provenance controls into the existing native
+acquisition test.
+
+| Responsibility | Rebased baseline | Now | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and replay | 3,135 | 3,313 | +178 |
+| Independent qualification | 2,168 | 2,207 | +39 |
+| Tests | 4,135 | 4,289 | +154 |
+| **Total** | **18,043** | **18,414** | **+371** |
+
+Enabling growth covers original-EU4 provenance predicates, the staging
+operation and CLI, and the pinned import-record identity in qualification. The
+29,500-line architectural target leaves 11,086 lines.
+
+The authentic qualification case is registered as executable case data in
+`validation/qualify.py`; the operator approved D2 enabling growth up to +225
+physical maintained lines, and the final enabling growth is +217.
+
 ## Reproduce the census
 
 Run this from the checkout being measured. Count blank lines, comments and a

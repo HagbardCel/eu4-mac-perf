@@ -63,14 +63,17 @@ No additional sandboxing or authorization machinery is involved.
 
 ## Protected-evidence inventory
 
-The consolidation acceptance recorded "3,819 protected paths" but did not
-retain the manifest or its digest. The current tree contains 3,750 regular files
-under `original/`, `workloads/` and `import/` (3,838 paths including
-directories); the earlier count's scope cannot be reproduced from the retained
-report, so the difference is not evidence of a change. This work performed no
-writes under the evidence root. A path-and-SHA-256 manifest digest is the
-procedure that should be recorded in future qualification receipts; cardinality
-alone does not establish integrity.
+Protected integrity is bound by path-and-SHA-256 manifests, not cardinality.
+Before the isolated publication the three protected subtrees contained 3,750
+regular files (manifest `04ecc268cabc0099cab855b8b072b6394b3ec07ea6379e2cdbd1c34ab807d053`);
+after admission they contain 3,769 regular files (manifest
+`e2a1359cd46f0180e97a479cc2ede79400b5c406bec046f194aadbb5b0445995`). The
+publication added exactly 19 authorized paths; no pre-existing file digest
+changed and none were removed. The receipt is
+`research/protected-publication-receipt-isolated.json`, SHA-256
+`358e89ea74cda3bb024f7e6d04861fd6186c178a464ae64ebc7c35169ddc7263`.
+Earlier "3,819" and "3,835" figures are historical operator path counts whose
+scope cannot be reproduced and are not used as integrity evidence.
 
 ## Ordered authentic workloads
 
@@ -156,11 +159,49 @@ Native context, framebuffer and attachment identities establish continuity
 within one process.
 
 The same workload can be replayed through the development host. Raw verification
-checks integrity and acquisition scope. Independent evidence admission and
-qualification require their own provenance and reference checks. Raw capture
-outputs stay outside the protected evidence trees. Native interception has been
-demonstrated with synthetic workloads. Authentic EU4 acquisition remains
-undemonstrated.
+checks integrity and acquisition scope. A raw acquisition is an acquisition
+package, not admitted evidence: it retains both candidate input and the
+protected post-draw reference, so it must never be passed directly to candidate
+qualification. Independent evidence admission and qualification require their
+own provenance and reference checks. Raw capture outputs stay outside the
+protected evidence trees. Native interception has been
+demonstrated with synthetic workloads and with the pinned original executable.
+On 2026-12-03 one bounded original run produced a complete one-submission
+acquisition at caller `0xed7ba9`: executable `b3d38876…`, x86-64, macOS
+`26A434`, library `33ca4581…`, attachment 447 level 0 RGBA8 864 × 558 without
+depth or stencil. The run was launched directly, not through the documented
+BetterDisplay background procedure, so display isolation is unverified for this
+acquisition; the rendering observation is unaffected and remains retained
+development evidence. The later isolated acquisition is published under
+protected evidence and independently qualified as
+`offscreen-isolated-capture`. The raw direct-launch acquisition remains at
+`$EU4_EVIDENCE_ROOT/acquisitions/offscreen-20261203T180847Z`; its staged package
+is outside the protected trees and is not admitted.
+
+### Evidence staging and admission
+
+`python3.14 -m tools.capture stage` is the one operation that separates a
+verified raw acquisition into the protected layout. It requires the
+`original-eu4` tier, an explicitly selected caller in the request and a full
+acquisition source revision, and it consumes the same request and observation
+bytes that passed verification. It then copies the canonical `workload.json`,
+every declared resource at its native acquisition path
+(`observed-0-restore.bgra` for the seed and `blobs/<resource-id>.bin`
+otherwise), copies `observed-0-post.bgra` to
+`workloads/<name>/reference/post.bgra`, and writes `import/<name>.json` with
+the request, observation, executable, library, manifest, seed and reference
+identities. Each resource is read through the admitted-file primitive and
+refused if it aliases a control artifact. The record is written with
+`verified: false`; the staging command does not claim operator admission.
+The acquisition source must be quiescent: the original process has exited and
+no acquisition file is still being written.
+
+Publication into `workloads/`, `import/` and `original/` remains an
+operator-controlled review outside the candidate: review the acquisition
+witness, the staged import record and the native identities, retain the
+immutable raw acquisition, deploy the staged package into new protected paths
+and pin the final import-record digest in the trusted case data. No maintained
+command writes protected evidence or replaces an existing protected file.
 
 ## Identity sources
 
@@ -194,6 +235,22 @@ Historical source: `.local/r3-original-evidence/`, locator key `74c3f427-1fed-45
 | Original post-draw observation | `63c6d8c04571f84843ead7f8326b441ce85dcbc98ca9d6625003fdfdb593aad0` |
 
 Selected draw: `_GfxDraw`, caller RVA `0xed7ba9`, `glDrawArrays(5, 0, 4)`, texture 447 level 0, RGBA8, 864 × 558, x86-64 legacy CGL under Rosetta.
+
+### offscreen-isolated-capture (authentic EU4, BetterDisplay)
+
+Raw acquisition: `$EU4_EVIDENCE_ROOT/acquisitions/offscreen-betterdisplay-integrated-20261203T214122Z`, retained under `$EU4_EVIDENCE_ROOT/original/rendering/offscreen-isolated-capture/` and published as workload `offscreen-isolated-capture`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Request | `37e45b7dcf3b63151157b887b65892ef5f091e7d2653b4505fc1ee753b068138` |
+| Observation | `9c90d932930be94631e9e3b43459685ad3ccb132606568dd9fdb5ef14a937f90` |
+| Canonical workload | `4ca5a49d72b5ad17935e96d06c4eab6465bfdf4a818e844127e209106fbe2b7d` |
+| Seed | `e139eeac793146caccdfa4f6735bc1d16e81a96c57916084e501ffec5acd1c2a` |
+| Authentic reference | `c1ea2b48a041d2397c4c250691877afe10837c32c8fa2cff004705bb3e3736f6` |
+| Reviewed import record | `eb8b3bb99f24a6b36112aff5f083215c32905c2e50c9509c94c16be0abec8c1f` |
+| Capture library | `a92ed17830ba0ce8d8c5f64a0f50754261b0810e6ab1bfe6be9e5de9ebf3e89a` |
+
+Operational receipt: `$EU4_EVIDENCE_ROOT/research/offscreen-isolated-capture-20261203T220645Z/receipt.json`, SHA-256 `fa8be43c…`. The isolated run was independently qualified as the seventh mandatory case; the report is `qualification/d2-isolated-20261203T220837Z/qualification.json`.
 
 ### Authentic offscreen translation gate
 

@@ -81,6 +81,25 @@ CASES = {
                         "version": "2.1 Metal - 91.7", "context_profile": "4096"},
         "macos_build": "26A434",
     },
+    "offscreen-isolated-capture": {
+        "kind": "gl-draw",
+        "evidence_tier": "original-eu4",
+        "workload": "offscreen-isolated-capture",
+        "input_sha256": "4ca5a49d72b5ad17935e96d06c4eab6465bfdf4a818e844127e209106fbe2b7d",
+        "architecture": "x86_64",
+        "reference": {"member": "post.bgra", "layout": "BGRA8",
+                      "origin": "lower_left",
+                      "sha256": "c1ea2b48a041d2397c4c250691877afe10837c32c8fa2cff004705bb3e3736f6"},
+        "seed": {"sha256": "e139eeac793146caccdfa4f6735bc1d16e81a96c57916084e501ffec5acd1c2a",
+                 "layout": "BGRA8", "origin": "lower_left"},
+        "pixels": 482112,
+        "contribution": 482112,
+        "environment": {"vendor": "Apple", "renderer": "Apple M5 Max",
+                        "version": "2.1 Metal - 91.7",
+                        "context_profile": "4096"},
+        "macos_build": "26A434",
+        "import_sha256": "eb8b3bb99f24a6b36112aff5f083215c32905c2e50c9509c94c16be0abec8c1f",
+    },
     "sprite": {
         "kind": "metal-draw",
         "evidence_tier": "original-eu4",
@@ -340,22 +359,38 @@ def compile_function(candidate_sources: Path, build_dir: Path,
     return executable, [recipe]
 
 
-def import_binding(name: str, required: set[str]) -> dict:
-    """Bind the reviewed import record to the identities the case pins."""
+def import_binding(name: str, required: set[str], *,
+                   expected_sha256: str | None = None,
+                   evidence_tier: str | None = None) -> dict:
+    """Bind the reviewed import record to the case's pinned identities.
+
+    An expected identity pins the exact reviewed record; the record is read and
+    hashed once. This does not prove that a capture happened.
+    """
     path = root() / "import" / f"{name}.json"
     if not path.is_file():
         raise QualificationProblem("missing_evidence", f"no import record for {name}")
-    record = json.loads(path.read_text())
+    data = path.read_bytes()
+    identity = sha256_bytes(data)
+    if expected_sha256 is not None and identity != expected_sha256:
+        raise QualificationProblem(
+            "invalid_provenance",
+            f"import record for {name} does not match its pinned identity")
+    record = json.loads(data)
     if record.get("verified") is not True:
         raise QualificationProblem("invalid_provenance",
                                    f"import record for {name} is not verified")
+    if evidence_tier is not None and record.get("evidence_tier") != evidence_tier:
+        raise QualificationProblem(
+            "invalid_provenance",
+            f"import record for {name} does not declare the case evidence tier")
     declared = {entry["sha256"] for entry in record.get("reference_members", [])}
     declared |= {entry["sha256"] for entry in record.get("source_members", [])}
     if set(required) - declared:
         raise QualificationProblem(
             "invalid_provenance",
             f"import record for {name} does not bind the pinned observation identities")
-    return {"path": path.name, "sha256": sha256_file(path),
+    return {"path": path.name, "sha256": identity,
             "source_revision": record.get("source_revision"),
             "evidence_tier": record.get("evidence_tier")}
 
@@ -1094,12 +1129,16 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                     if case["kind"] == "function":
                         entry["import_record"] = import_binding(
                             "constant-buffer",
-                            {case["scenarios_sha256"], case["reference_sha256"]})
+                            {case["scenarios_sha256"], case["reference_sha256"]},
+                            evidence_tier=case["evidence_tier"],
+                            expected_sha256=case.get("import_sha256"))
                         prepared = None
                     else:
                         entry["import_record"] = import_binding(
                             case["workload"],
-                            {case["reference"]["sha256"], case["seed"]["sha256"]})
+                            {case["reference"]["sha256"], case["seed"]["sha256"]},
+                            evidence_tier=case["evidence_tier"],
+                            expected_sha256=case.get("import_sha256"))
                         prepared = verified_case_inputs(case)
                     require_applicable(case)
                     if tools is None:

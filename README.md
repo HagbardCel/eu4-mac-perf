@@ -52,6 +52,41 @@ OpenGL path also writes the trusted observer's restoration and post-draw
 observations. Replay remains a development tool: its result is not independent
 qualification.
 
+## Capture one original draw
+
+Capture is an operator-side procedure. `prepare` writes a bounded request,
+`verify` checks a completed acquisition, and `stage` separates a verified
+original acquisition into the protected input/reference layout. Nothing here
+launches EU4: a live acquisition requires explicit operator authorization and
+the historical operator-controlled launch procedure.
+
+```
+python3.14 -m tools.capture prepare --out <fresh-dir> \
+  --library .build/x86_64/libeu4-gl-capture.dylib --require-target \
+  --caller-rva 0xed7ba9 --mode 5 --first 0 --count 4 \
+  --expected-width 864 --expected-height 558
+
+python3.14 -m tools.capture verify --out <acquisition-dir> [--current]
+
+python3.14 -m tools.capture stage --input <acquisition-dir> \
+  --out <fresh-staging-dir> --name <case> --acquisition-revision <full-commit>
+```
+
+`verify` is raw-acquisition admission, not qualification: it checks the
+witness, the complete resource graph and native workload validity.
+`stage` additionally requires the `original-eu4` tier and an explicitly
+selected caller, then writes candidate-readable `input/`, validator-only
+`reference/post.bgra` and an import record marked `verified: false`. A raw
+acquisition package retains both candidate input and the protected reference,
+so it must not be passed directly to candidate qualification. Operator review
+and publication into the protected evidence trees are not automated. See
+[docs/evidence.md](docs/evidence.md).
+
+An authorized live launch must use the established BetterDisplay background
+isolation procedure described in [AGENTS.md](AGENTS.md); the pinned external
+implementation lives in the historical revision and is not part of the
+maintained build.
+
 ## Translate a shader program
 
 `python3.14 -m tools.shader_translate` translates one workload's original GLSL

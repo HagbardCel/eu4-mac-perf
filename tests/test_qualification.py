@@ -26,8 +26,9 @@ from tools.replay import replay
 from validation import qualify
 from validation import worker
 
-MANDATORY_IDS = ("constant-buffer", "offscreen", "sprite", "synthetic-gl",
-                 "translated-bindings", "translated-geometry")
+MANDATORY_IDS = ("constant-buffer", "offscreen", "offscreen-isolated-capture",
+                 "sprite", "synthetic-gl", "translated-bindings",
+                 "translated-geometry")
 
 
 class QualificationTests(unittest.TestCase):
@@ -188,6 +189,28 @@ class QualificationTests(unittest.TestCase):
             qualify.require_applicable(dict(qualify.CASES["offscreen"],
                                             macos_build="impossible"))
         self.assertEqual(refused.exception.status, "inapplicable_environment")
+        identity_root = support.scratch(self, prefix="identity-evidence-")
+        (identity_root / "import").mkdir()
+        observed = {"reference_members": [{"sha256": "a" * 64}],
+                    "source_members": [], "verified": True,
+                    "evidence_tier": "original-eu4",
+                    "source_revision": "b" * 40}
+        path = identity_root / "import/offscreen-native-capture.json"
+        path.write_text(json.dumps(observed))
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(identity_root)}):
+            def bind(**options):
+                return qualify.import_binding("offscreen-native-capture",
+                                              {"a" * 64}, **options)
+            identity = qualify.sha256_bytes(path.read_bytes())
+            binding = bind(expected_sha256=identity, evidence_tier="original-eu4")
+            self.assertEqual(binding["sha256"], identity)
+            for record, tier in [(observed, "synthetic"),
+                                 (dict(observed, source_revision="c" * 40),
+                                  "original-eu4")]:
+                path.write_text(json.dumps(record))
+                with self.assertRaises(qualify.QualificationProblem) as refused:
+                    bind(expected_sha256=identity, evidence_tier=tier)
+                self.assertEqual(refused.exception.status, "invalid_provenance")
         source = root() / "workloads/synthetic-gl"
         if not source.is_dir():
             self.skipTest("synthetic evidence is absent")

@@ -16,10 +16,11 @@ import shutil
 import struct
 import subprocess
 import unittest
+from unittest import mock
 
 from tests import support
 from tools import capture
-from tools.evidence import sha256_bytes, workload_record
+from tools.evidence import EvidenceError, sha256_bytes, workload_record
 from tools.replay import replay
 
 FIXTURE = support.FIXTURES / "tiny-gl"
@@ -61,6 +62,7 @@ class CaptureTests(unittest.TestCase):
         self._assert_caller(directory, plain)
         self._assert_mutations(directory)
         self._assert_current_verification(directory)
+        self._assert_staging(directory)
 
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         summary = capture.verify(directory)
@@ -185,7 +187,8 @@ class CaptureTests(unittest.TestCase):
             def apply(report, root):
                 workload = json.loads((root / "workload.json").read_text())
                 mutate(workload, root)
-                artifact(report, root, "workload.json", json.dumps(workload).encode())
+                support.write_workload(root, workload)
+                self._rebind_workload(root, report)
             return apply
 
         def resize(workload, root, identity, extent):
@@ -254,6 +257,134 @@ class CaptureTests(unittest.TestCase):
         summary = capture.verify(retained, current=True)
         self.assertFalse(summary["ok"])
         self.assertIn("installed executable", " ".join(summary["problems"]))
+
+    def _tree(self, directory: Path) -> dict:
+        return {str(path.relative_to(directory)): sha256_bytes(path.read_bytes())
+                for path in sorted(directory.rglob("*")) if path.is_file()}
+
+    def _rebind_workload(self, directory: Path, report: dict | None = None):
+        report = report or self.report(directory)
+        data = (directory / "workload.json").read_bytes()
+        next(item for item in report["artifacts"]
+             if item["path"] == "workload.json").update(
+            bytes=len(data), sha256=sha256_bytes(data))
+        return report
+
+    def test_authentic_process_predicates(self):
+        base = {"architecture": "x86_64", "main_image_matched": True,
+                "image_base": "0x100000000", "caller_rva": "0xed7ba9"}
+        no_caller = {key: value for key, value in base.items() if key != "caller_rva"}
+        no_base = {key: value for key, value in base.items() if key != "image_base"}
+        for process, fragment in [
+            (base, None), (no_caller, None),
+            (dict(base, main_image_matched=False), "does not identify"),
+            (dict(base, image_base="0x0"), "records no image base"),
+            (no_base, "records no image base"),
+            (dict(base, image_base="0x10000000000000000"), "records no image base"),
+            (dict(base, caller_rva="0xzz"), "malformed caller"),
+            (dict(base, architecture="arm64"), "observed as x86_64"),
+        ]:
+            problems = []
+            capture._verify_original_process(process, problems)
+            self.assertEqual(problems == [], fragment is None, process)
+            if fragment:
+                self.assertIn(fragment, " ".join(problems))
+
+    def _assert_staging(self, directory: Path):
+        before = self._tree(directory)
+        post = (directory / "observed-0-post.bgra").read_bytes()
+        arguments = {"name": "offscreen-native-capture",
+                     "acquisition_revision": "b" * 40}
+        out = support.scratch(self) / "staging"
+        capture._stage(directory, capture.admit_output(out), evidence_tier="synthetic",
+                       observation=(directory / "observation.json").read_bytes(),
+                       **arguments)
+        staged = out / "workloads/offscreen-native-capture"
+        manifest = (directory / "workload.json").read_bytes()
+        workload = json.loads(manifest)
+        expected = {"workload.json": sha256_bytes(manifest)} | {
+            item["blob"]: item["sha256"] for item in workload["resources"]}
+        record = json.loads((out / "import/offscreen-native-capture.json").read_text())
+        self.assertEqual(self._tree(staged / "input"), expected)
+        self.assertEqual(self._tree(staged / "reference"),
+                         {"post.bgra": sha256_bytes(post)})
+        self.assertEqual(self._tree(directory), before)
+        self.assertEqual((record["verified"], record["evidence_tier"],
+                          record["source_revision"]),
+                         (False, "synthetic", "b" * 40))
+        self.assertEqual(record["source_manifest_sha256"], sha256_bytes(manifest))
+        self.assertEqual(record["source_members"],
+                         [{"id": item["id"], "path": item["blob"],
+                           "bytes": item["bytes"], "sha256": item["sha256"]}
+                          for item in workload["resources"]])
+        observation = (directory / "observation.json").read_bytes()
+        retained = json.loads(observation)
+        self.assertEqual((record["request_sha256"], record["observation_sha256"]),
+                         (retained["request_sha256"], sha256_bytes(observation)))
+        self.assertEqual((record["reference_members"][0]["sha256"],
+                          record["reference_members"][0]["bytes"],
+                          record["reference_members"][0]["layout"],
+                          record["reference_members"][0]["origin"]),
+                         (sha256_bytes(post), len(post), "BGRA8", "lower_left"))
+        self.assertEqual((record["executable_sha256"], record["library_sha256"]),
+                         (retained["process"]["sha256"],
+                          retained["process"]["library_sha256"]))
+        for target, error, fragment in [
+            (out, EvidenceError, None),
+            (directory / "nested", capture.CaptureError, "overlaps"),
+            (support.scratch(self) / "refused", capture.CaptureError,
+             "only an original-EU4"),
+        ]:
+            with self.assertRaisesRegex(error, fragment) if fragment else \
+                    self.assertRaises(error):
+                capture.stage_evidence(directory, target, **arguments)
+        empty_root = support.scratch(self)
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(empty_root)}), \
+                mock.patch.object(capture, "_verify",
+                                  side_effect=AssertionError(
+                                      "verification must follow admission")), \
+                self.assertRaisesRegex(capture.CaptureError, "evidence root"):
+            capture.stage_evidence(directory, empty_root, **arguments)
+        self.assertEqual(list(empty_root.iterdir()), [])
+        admitted = {"ok": True, "problems": [], "evidence_tier": "original-eu4"}
+        with mock.patch.object(capture, "_verify",
+                               return_value=(admitted, {"selection": {}}, b"")), \
+                self.assertRaisesRegex(capture.CaptureError, "explicit caller"):
+            capture.stage_evidence(directory, support.scratch(self) / "out",
+                                   **arguments)
+
+        def refusal(mutate, fragment):
+            root = support.scratch(self) / "copy"
+            shutil.copytree(directory, root)
+            document = json.loads((root / "workload.json").read_text())
+            mutate(document, root)
+            support.write_workload(root, document)
+            report = self._rebind_workload(root)
+            (root / "observation.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(capture.CaptureError, fragment):
+                capture._stage(root, capture.admit_output(
+                    support.scratch(self) / "out"), evidence_tier="synthetic",
+                    observation=(root / "observation.json").read_bytes(),
+                    **arguments)
+
+        def renamed(document, root):
+            item = document["resources"][1]
+            (root / "blobs/renamed.bin").write_bytes(
+                (root / item["blob"]).read_bytes())
+            item["blob"] = "blobs/renamed.bin"
+
+        refusal(renamed, "native acquisition path")
+
+        def seed_alias(document, root):
+            seed = next(item for item in document["resources"]
+                        if item["id"] == document["target"]["initial_color"]["blob"])
+            (root / seed["blob"]).unlink()
+            os.link(root / "observed-0-post.bgra", root / seed["blob"])
+            self.assertTrue(os.path.samefile(root / seed["blob"],
+                                             root / "observed-0-post.bgra"))
+            seed.update(bytes=len(post), sha256=sha256_bytes(post))
+
+        refusal(seed_alias, "aliases a control artifact")
 
     def test_malformed_native_request_disables_capture(self):
         baseline = self.render()
