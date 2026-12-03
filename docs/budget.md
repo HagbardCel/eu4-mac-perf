@@ -294,8 +294,9 @@ consolidated the Node and process tests around one fixture/preparation boundary.
 
 The measured 1,369 is 19 above the 1,350 target, 119 above the 1,250 exception
 ceiling and 269 above the 1,100 preferred maximum. Per the final instruction, no
-further reduction cycle was initiated; the exact allocation is reported and
-operator approval is requested.
+further reduction cycle was initiated. The operator approved the `+1,369`
+exception and validator revision `5546aa31` on 2026-12-03; the resulting
+maintained repository total is **15,373**.
 
 Accounting corrections: executable DSH configuration is 62 lines (53-line
 profile overlay and 9-line plugin manifest); the launcher is 132 lines above its

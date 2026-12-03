@@ -38,7 +38,7 @@ revision remains pending.
 | Report SHA-256 | `f507f2dbd6b9c45eaeb4e10d4897097a763d6d023fa5f933a16f161f781d914e` |
 | Verdict | `pass`, all five mandatory cases `exact` |
 | Environment | macOS arm64 |
-| Operator approval | pending for the G.1 merge revision; inherited base approved at `8064f39e` |
+| Operator approval | Approved 2026-12-03: validator revision `5546aa31` and the `+1,369` maintained-LOC exception (15,373 total). Inherited base approved at `8064f39e`. |
 
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
