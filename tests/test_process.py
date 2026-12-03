@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -12,7 +11,6 @@ import unittest
 
 from tests import support
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
 CHILD = """
 import os, subprocess, sys, time
 descendant = subprocess.Popen(['/bin/sleep', '300'], stdin=subprocess.DEVNULL,
@@ -53,15 +51,29 @@ class ProcessSupervision(unittest.TestCase):
         sleep_pid, child_pid = scratch / "sleep.pid", scratch / "child.pid"
         supervisor = subprocess.Popen(
             [sys.executable, "-c", SUPERVISOR.format(child=CHILD, timeout=timeout),
-             str(sleep_pid), str(child_pid), mode], cwd=REPO_ROOT)
+             str(sleep_pid), str(child_pid), mode], cwd=support.REPO_ROOT)
+
+        def cleanup(pids=()):
+            if supervisor.poll() is None:
+                supervisor.terminate()
+                try:
+                    supervisor.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    supervisor.kill()
+                    supervisor.wait()
+            for pid in pids:
+                kill(pid)
+
         deadline = time.monotonic() + 15
-        while time.monotonic() < deadline and not (sleep_pid.is_file() and child_pid.is_file()):
-            time.sleep(0.05)
-        self.assertTrue(sleep_pid.is_file() and child_pid.is_file(), "workers did not start")
-        pids = [int(sleep_pid.read_text()), int(child_pid.read_text())]
-        self.addCleanup(lambda: supervisor.poll() is None and (supervisor.kill(), supervisor.wait()))
-        self.addCleanup(lambda: [kill(pid) for pid in pids if alive(pid)])
-        return supervisor, pids
+        try:
+            while time.monotonic() < deadline and not (sleep_pid.is_file() and child_pid.is_file()):
+                time.sleep(0.05)
+            self.assertTrue(sleep_pid.is_file() and child_pid.is_file(), "workers did not start")
+            pids = [int(sleep_pid.read_text()), int(child_pid.read_text())]
+        except BaseException:
+            cleanup()
+            raise
+        return supervisor, pids, cleanup
 
     def observe(self, pids: list[int]) -> None:
         deadline = time.monotonic() + 15
@@ -77,12 +89,15 @@ class ProcessSupervision(unittest.TestCase):
         for mode, timeout, expected in (("completion", 5, 0), ("timeout", 0.5, 42),
                                         ("sigterm", 600, 128 + signal.SIGTERM)):
             with self.subTest(mode=mode):
-                supervisor, pids = self.start(mode, timeout)
-                if mode == "sigterm":
-                    self.assertTrue(all(alive(pid) for pid in pids), "workers are not alive")
-                    supervisor.send_signal(signal.SIGTERM)
-                self.assertEqual(supervisor.wait(timeout=15), expected)
-                self.observe(pids)
+                supervisor, pids, cleanup = self.start(mode, timeout)
+                try:
+                    if mode == "sigterm":
+                        self.assertTrue(all(alive(pid) for pid in pids), "workers are not alive")
+                        supervisor.send_signal(signal.SIGTERM)
+                    self.assertEqual(supervisor.wait(timeout=15), expected)
+                    self.observe(pids)
+                finally:
+                    cleanup(pids)
 
 
 if __name__ == "__main__":

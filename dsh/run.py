@@ -15,7 +15,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -31,13 +30,16 @@ REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-pol
 DISABLED = ("schedule", "terminal-controller", "workspace-files", "ui-deliverables",
             "ui-sidebar-terminal")
 
+sys.path.insert(0, str(ROOT))
+from tools import process as bounded_run  # noqa: E402
+from tools.evidence import root as evidence_root  # noqa: E402
+
 
 def run_once(command: list[str], *, env: dict | None = None, cwd: Path = ROOT,
              timeout: float = 60) -> str:
     try:
-        completed = subprocess.run(command, cwd=cwd, env=env, capture_output=True,
-                                   text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
+        completed = bounded_run.run(command, cwd=cwd, env=env, timeout=timeout)
+    except TimeoutError:
         raise SystemExit(f"run: {' '.join(command)} exceeded {timeout}s")
     if completed.returncode:
         raise SystemExit(f"run: {' '.join(command)} failed: {completed.stderr.strip()}")
@@ -65,7 +67,7 @@ def protect(path: Path, candidate: Path, roots: set[Path], *, overlap: bool) -> 
 
 
 def writable_roots() -> set[Path]:
-    roots = {Path("/tmp"), Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()}
+    roots = {Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()}
     roots.update(Path(ENV[name]).expanduser().resolve()
                  for name in ("TMPDIR", "TMP", "TEMP") if ENV.get(name))
     return roots
@@ -108,12 +110,60 @@ def resolve(args) -> dict:
     common = Path(git(candidate, "rev-parse", "--git-common-dir").strip())
     common = (common if common.is_absolute() else candidate / common).resolve()
     home = Path(ENV.get("EU4_DSH_HOME", "~/.local/share/eu4-dsh")).expanduser().resolve()
+    evidence = evidence_root()
+    if not evidence.is_dir():
+        raise SystemExit(f"run: the evidence root is missing: {evidence}")
     return {"candidate": candidate, "validator": validator, "git_dir": git_dir,
-            "git_common": common, "home": home, "profile": home / "profiles" / PROFILE}
+            "git_common": common, "home": home, "profile": home / "profiles" / PROFILE,
+            "evidence": evidence}
+
+
+def validate(paths: dict) -> dict:
+    roots = writable_roots()
+    candidate = paths["candidate"]
+    protected = {
+        "integration checkout": (ROOT, True),
+        "validator checkout": (paths["validator"], True),
+        "dedicated home": (paths["home"], False),
+        "dedicated profile": (paths["profile"], False),
+        "worktree Git metadata": (Path(paths["git_dir"]), False),
+        "shared Git metadata": (paths["git_common"], True),
+        "evidence root": (paths["evidence"], True),
+        "Python executable": (Path(sys.executable), False),
+        "Python installation": (Path(sys.prefix), False),
+        "launcher lock": (paths["home"] / "state/launcher.lock", False),
+        "worktree lock": (Path(paths["git_dir"]) / "eu4-dsh.lock", False),
+    }
+    for name, (path, overlap) in protected.items():
+        protect(path, candidate, roots, overlap=overlap)
+    report_link = paths["evidence"] / "qualification"
+    if report_link.is_symlink():
+        raise SystemExit(f"run: qualification report directory is a symlink: {report_link}")
+    protect(report_link, candidate, roots, overlap=True)
+    qualification_tmp = protect(paths["home"] / "state/qualification-tmp",
+                                candidate, roots, overlap=False)
+    trusted_home = protect(Path(ENV.get("HOME", "/tmp")), candidate, roots, overlap=False)
+    entries = []
+    for item in ENV.get("PATH", "/usr/bin:/bin").split(os.pathsep):
+        if not item:
+            continue
+        entry = protect(Path(item), candidate, roots, overlap=False)
+        if any(entry == root or root in entry.parents for root in roots):
+            raise SystemExit(f"run: PATH entry is in writable temporary storage: {entry}")
+        entries.append(str(entry))
+    if not entries:
+        raise SystemExit("run: PATH has no usable executable directory")
+    build = (candidate / ".build").resolve()
+    if build != candidate and candidate not in build.parents:
+        raise SystemExit("run: candidate .build resolves outside the candidate")
+    return {"qualification_tmp": qualification_tmp, "home": trusted_home,
+            "path": os.pathsep.join(entries)}
 
 
 def admit(paths: dict, args) -> dict:
     candidate, validator = paths["candidate"], paths["validator"]
+    if git(candidate, "rev-parse", "--absolute-git-dir").strip() != paths["git_dir"]:
+        raise SystemExit("run: candidate Git metadata changed during admission")
     branch = git(candidate, "symbolic-ref", "--quiet", "HEAD").strip()
     if not branch.startswith("refs/heads/"):
         raise SystemExit("run: candidate must be on a named branch")
@@ -135,56 +185,7 @@ def admit(paths: dict, args) -> dict:
     return {"branch": branch.removeprefix("refs/heads/"), "head": head}
 
 
-def trusted_setup(paths: dict) -> dict:
-    roots = writable_roots()
-    candidate = paths["candidate"]
-    sys.path.insert(0, str(ROOT))
-    from tools.evidence import root
-    evidence = root()
-    if not evidence.is_dir():
-        raise SystemExit(f"run: the evidence root is missing: {evidence}")
-    for path, overlap in ((ROOT, True), (paths["validator"], True), (paths["home"], False),
-                          (evidence, True), (Path(sys.executable), False),
-                          (Path(sys.prefix), False), (paths["git_common"], True)):
-        protect(path, candidate, roots, overlap=overlap)
-    report_link = evidence / "qualification"
-    if report_link.is_symlink():
-        raise SystemExit(f"run: qualification report directory is a symlink: {report_link}")
-    report_root = protect(report_link, candidate, roots, overlap=True)
-    qualification_tmp = protect(paths["home"] / "state/qualification-tmp",
-                                candidate, roots, overlap=False)
-    qualification_tmp.mkdir(parents=True, exist_ok=True)
-    trusted_home = Path(ENV.get("HOME", "/tmp")).resolve()
-    if trusted_home == candidate or candidate in trusted_home.parents:
-        raise SystemExit(f"run: HOME is candidate-controlled: {trusted_home}")
-    entries = []
-    for item in ENV.get("PATH", "/usr/bin:/bin").split(os.pathsep):
-        if not item:
-            continue
-        entry = Path(item).expanduser().resolve()
-        if entry == candidate or candidate in entry.parents:
-            raise SystemExit(f"run: PATH entry is candidate-controlled: {entry}")
-        if any(entry == root or root in entry.parents for root in roots):
-            raise SystemExit(f"run: PATH entry is in writable temporary storage: {entry}")
-        entries.append(str(entry))
-    if not entries:
-        raise SystemExit("run: PATH has no usable executable directory")
-    build = (candidate / ".build").resolve()
-    if build != candidate and candidate not in build.parents:
-        raise SystemExit("run: candidate .build resolves outside the candidate")
-    overrides = {}
-    for key in ("EU4_GL_HOST", "EU4_METAL_HOST"):
-        if ENV.get(key):
-            path = Path(ENV[key]).expanduser().resolve(strict=True)
-            if build not in path.parents or not path.is_file():
-                raise SystemExit(f"run: {key} must be an executable inside the candidate build")
-            overrides[key] = str(path)
-    return {"evidence": evidence, "report_root": report_root, "home": trusted_home,
-            "qualification_tmp": qualification_tmp, "path": os.pathsep.join(entries),
-            "overrides": overrides}
-
-
-def compose(paths: dict, bindings: dict) -> None:
+def compose(paths: dict, environment: dict) -> None:
     profile = paths["profile"]
     if not profile.is_dir():
         raise SystemExit("run: the dedicated profile is absent; run dsh/provision.sh")
@@ -196,7 +197,7 @@ def compose(paths: dict, bindings: dict) -> None:
         raise SystemExit(f"run: install the pinned DSH {DSH}")
     rows = dict(re.findall(r"(?ms)^- id: ([^\n]+)\n(.*?)(?=^- id: |\Z)",
                            run_once(["dsh", "--profile", PROFILE, "--dump-config"],
-                                    env=bindings)))
+                                    env=environment)))
     for name in REQUIRED:
         row = rows.get(name, "")
         if not row or re.search(r"(?m)^  disabled: (?!false\s*$)", row):
@@ -235,52 +236,39 @@ def main(argv: list[str] | None = None) -> int:
     if not 1 <= args.minutes <= 120 or not 0 <= args.port <= 65535:
         raise SystemExit("run: --minutes must be 1..120 and --port 0..65535")
     paths = resolve(args)
-    locks = []
-    try:
-        locks.append(hold_lock(paths["home"] / "state/launcher.lock"))
-        locks.append(hold_lock(Path(paths["git_dir"]) / "eu4-dsh.lock"))
-        identity = admit(paths, args)
-        trusted = trusted_setup(paths)
-        deadline = time.time() + args.minutes * 60
-        stop = paths["home"] / "state" / f"stopped-{uuid.uuid4().hex}"
-        session = {
-            "python": sys.executable, "infra": str(ROOT),
-            "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,
-            "evidenceRoot": str(trusted["evidence"]),
-            "qualifierEnvironment": {
-                "PATH": trusted["path"], "HOME": str(trusted["home"]),
-                "TMPDIR": str(trusted["qualification_tmp"]), "LC_ALL": "C",
-            },
-            "native": {
-                "workspace": str(paths["candidate"]), "branch": identity["branch"],
-                "gitDir": paths["git_dir"], "head": identity["head"],
-                "deadline": str(deadline), "stopPath": str(stop),
-            },
-        }
-        environment = {
-            **ENV, "DSH_HOME": str(paths["home"]),
-            "DSH_PERMISSION_MODE": "workspace-write",
-            "EU4_DSH_BINDINGS": json.dumps(session),
-            "EU4_EVIDENCE_ROOT": str(trusted["evidence"]),
-            **trusted["overrides"],
-        }
-        if subprocess.run([session["python"], "-E", "-s", "-c", "import numpy"],
-                          capture_output=True).returncode:
-            raise SystemExit(f"run: {session['python']} cannot import numpy; launch with python3.14")
-        compose(paths, environment)
-        register_workspace(paths["home"], paths["candidate"])
-        print(f"Native candidate {identity['head']} on {identity['branch']}\n"
-              f"Worktree {paths['candidate']}\n"
-              f"Validator {paths['validator']} at {args.validator_commit}\n"
-              f"Python {session['python']}, evidence {trusted['evidence']}\n"
-              f"Deadline {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline))}, "
-              f"stop marker {stop}", flush=True)
-        os.execvpe("dsh", ["dsh", "--profile", PROFILE, "--port", str(args.port)], environment)
-        return 0
-    except SystemExit:
-        for descriptor in locks:
-            os.close(descriptor)
-        raise
+    trusted = validate(paths)
+    _locks = [hold_lock(paths["home"] / "state/launcher.lock"),
+              hold_lock(Path(paths["git_dir"]) / "eu4-dsh.lock")]
+    identity = admit(paths, args)
+    trusted["qualification_tmp"].mkdir(parents=True, exist_ok=True)
+    python = sys.executable
+    run_once([python, "-E", "-s", "-c", "import numpy"], timeout=30)
+    deadline = time.time() + args.minutes * 60
+    stop = paths["home"] / "state" / f"stopped-{uuid.uuid4().hex}"
+    session = {
+        "python": python, "infra": str(ROOT),
+        "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,
+        "evidenceRoot": str(paths["evidence"]),
+        "qualifierEnvironment": {"PATH": trusted["path"], "HOME": str(trusted["home"]),
+                                 "TMPDIR": str(trusted["qualification_tmp"]), "LC_ALL": "C"},
+        "native": {"workspace": str(paths["candidate"]), "branch": identity["branch"],
+                   "gitDir": paths["git_dir"], "head": identity["head"],
+                   "deadline": str(deadline), "stopPath": str(stop)},
+    }
+    environment = {**ENV, "DSH_HOME": str(paths["home"]),
+                   "DSH_PERMISSION_MODE": "workspace-write",
+                   "EU4_DSH_BINDINGS": json.dumps(session),
+                   "EU4_EVIDENCE_ROOT": str(paths["evidence"])}
+    compose(paths, environment)
+    register_workspace(paths["home"], paths["candidate"])
+    print(f"Native candidate {identity['head']} on {identity['branch']}\n"
+          f"Worktree {paths['candidate']}\n"
+          f"Validator {paths['validator']} at {args.validator_commit}\n"
+          f"Python {python}, evidence {paths['evidence']}\n"
+          f"Deadline {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline))}, "
+          f"stop marker {stop}", flush=True)
+    os.execvpe("dsh", ["dsh", "--profile", PROFILE, "--port", str(args.port)], environment)
+    return 0
 
 
 if __name__ == "__main__":

@@ -16,7 +16,8 @@ const GIT_OPTIONS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=fal
   '-c', 'commit.gpgSign=false']
 const SHA = /^[0-9a-f]{40}$/
 const ADMITTED_TREES = ['renderer/', 'tests/', 'docs/knowledge/']
-const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt'])
+const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt',
+  'tools/shader_translate.py'])
 const CONFLICTS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
 
 const FOREGROUND_TOOLS = new Set([
@@ -104,8 +105,13 @@ function admitted(path) {
   return ADMITTED_FILES.has(path) || ADMITTED_TREES.some(item => path.startsWith(item))
 }
 
+export function confined(policy, workspace) {
+  return policy.mode === 'workspace-write' && policy.workspaceRoot === workspace
+    && !policy.additionalWritableRoots?.length
+}
+
 export function createSession(ctx, config) {
-  const { workspace, branch, gitDir, head, deadline, stopPath } = config
+  const { workspace, head, deadline, stopPath } = config
   for (const name of ['subprocess', 'sandbox', 'sandboxPolicy', 'jobs']) {
     if (!ctx.get(name)) throw new Error(`the bounded EU4 session requires the ${name} service`)
   }
@@ -119,6 +125,8 @@ export function createSession(ctx, config) {
 
   const expired = () => stopped || performance.now() >= expires || Date.now() >= Number(deadline) * 1000
   const owns = agent => Boolean(owner && agent && agent.session === owner.session)
+  const admitted = () => !expired() && admittedTurn !== undefined && pending === undefined
+    && !writing && !failure && !stopController.signal.aborted
   const activeJobs = () => ctx.get('jobs').list(owner.session.id)
     .filter(job => job.finishedAt === undefined)
 
@@ -260,11 +268,8 @@ export function createSession(ctx, config) {
   })
 
   ctx.effect(() => ctx.tools.guard(exec => {
-    if (!owns(exec.agent) || admittedTurn === undefined || expired() || pending !== undefined
-        || writing || failure) return 'the bounded EU4 session has closed admission'
-    const policy = ctx.get('sandboxPolicy').resolve({ session: exec.agent.session })
-    if (policy.mode !== 'workspace-write' || policy.workspaceRoot !== workspace
-        || policy.additionalWritableRoots?.length) {
+    if (!owns(exec.agent) || !admitted()) return 'the bounded EU4 session has closed admission'
+    if (!confined(ctx.get('sandboxPolicy').resolve({ session: exec.agent.session }), workspace)) {
       return 'the bounded EU4 session requires confined workspace writes'
     }
     const args = exec.arguments ?? {}
@@ -277,10 +282,10 @@ export function createSession(ctx, config) {
 
   return {
     owns,
-    open: () => !expired() && admittedTurn !== undefined && pending === undefined
-      && !writing && !failure && !stopController.signal.aborted,
+    open: admitted,
     signal: execSignal => {
       const signals = [stopController.signal]
+      if (round) signals.push(round.stop.signal)
       if (execSignal) signals.push(execSignal)
       signals.push(AbortSignal.timeout(Math.max(1, Math.ceil(remainingMs()))))
       return AbortSignal.any(signals)

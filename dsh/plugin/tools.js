@@ -8,8 +8,10 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
+import { confined } from './session.js'
+
 const ENVIRONMENT = new Set(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM',
-  'JAVA_HOME', 'GHIDRA_INSTALL', 'EU4_EVIDENCE_ROOT', 'EU4_GL_HOST', 'EU4_METAL_HOST'])
+  'JAVA_HOME', 'GHIDRA_INSTALL', 'EU4_EVIDENCE_ROOT'])
 const OPERATIONS = ['resolve', 'function', 'decompile', 'disassemble', 'callers',
   'callees', 'address', 'xrefs', 'pcode']
 
@@ -149,8 +151,7 @@ async function invoke(ctx, config, definition, args, exec) {
   let spawned = command
   if (!definition.privileged) {
     const policy = ctx.get('sandboxPolicy').resolve({ session: exec.agent.session })
-    if (policy.mode !== 'workspace-write' || policy.workspaceRoot !== config.workspace
-        || policy.additionalWritableRoots?.length) {
+    if (!confined(policy, config.workspace)) {
       throw new Error('scientific tools require confined workspace writes')
     }
     spawned = (await ctx.get('sandbox').confine(command, policy, signal)).argv

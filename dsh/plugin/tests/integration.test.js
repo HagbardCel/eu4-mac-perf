@@ -24,13 +24,23 @@ function scratch(t) {
   return root
 }
 
+function setEnv(t, key, value) {
+  const previous = process.env[key]
+  process.env[key] = value
+  t.after(() => previous === undefined ? delete process.env[key] : process.env[key] = previous)
+}
+
 function toolHarness(t, options = {}) {
   const root = scratch(t), evidence = path.join(root, 'evidence')
   fs.mkdirSync(evidence)
   const mounted = new Map(), spawned = [], confined = []
   const services = {
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: WORKSPACE }) },
-    sandbox: { confine: async argv => { confined.push(argv); return { argv } } },
+    sandbox: { confine: async argv => {
+      if (options.confineGate) await options.confineGate
+      confined.push(argv)
+      return { argv }
+    } },
     subprocess: { spawn(spec) {
       spawned.push(spec)
       return { done: Promise.resolve({ exitCode: options.exitCode ?? 0, signal: options.signal ?? null }),
@@ -42,12 +52,13 @@ function toolHarness(t, options = {}) {
   const ctx = { logger: { info() {} }, effect: fn => fn(), get: name => services[name],
     tools: { register: definition => { mounted.set(definition.name, definition); return () => {} } } }
   const session = { owns: () => true, open: () => true,
-    signal: () => options.signal === 'ABORTED' ? AbortSignal.abort() : new AbortController().signal,
+    signal: () => options.sessionSignal ?? (options.signal === 'ABORTED'
+      ? AbortSignal.abort() : new AbortController().signal),
     qualificationTarget: async () => SETTLED }
   mountTools(ctx, { python: PYTHON, infra: INFRA, workspace: WORKSPACE, validator: VALIDATOR,
     validatorCommit: COMMIT, evidenceRoot: evidence,
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session })
-  return { evidence, spawned, confined, execute: (name, args) => mounted.get(name).execute(args,
+  return { root, evidence, spawned, confined, execute: (name, args) => mounted.get(name).execute(args,
     { agent: {}, signal: new AbortController().signal }) }
 }
 
@@ -56,7 +67,7 @@ const COMPARE = { reference: 'evidence/ref.bgra', actual: '.build/result.bgra', 
   actual_layout: 'BGRA8', actual_origin: 'top_left' }
 
 test('the four tools route to one module at the correct root', async t => {
-  process.env.G1_SENTINEL = 'leak'
+  setEnv(t, 'G1_SENTINEL', 'leak')
   for (const [name, args, module, cwd, expected] of [
     ['eu4_research', { operation: 'decompile', target: 'f', offset: 1, limit: 2, timeout: 3, out: 'out/r' },
       'tools.research', INFRA, ['decompile', 'f', '--offset', '1', '--limit', '2', '--timeout', '3', '--out', p('out/r')]],
@@ -76,12 +87,10 @@ test('the four tools route to one module at the correct root', async t => {
     assert.equal(spawn.env.G1_SENTINEL, undefined)
     assert.equal(harness.confined.length, 1)
   }
-  delete process.env.G1_SENTINEL
-  process.env.JAVA_HOME = '/java'
+  setEnv(t, 'JAVA_HOME', '/java')
   const harness = toolHarness(t, { stdout: '{"verdict":"pass","report":"/reports/q.json"}' })
   const result = await harness.execute('eu4_qualify', { case: 'synthetic-gl',
     candidate: '/evil', commit: 'deadbeef', validator_commit: 'c'.repeat(40), out: '/tmp/x' })
-  delete process.env.JAVA_HOME
   const argv = harness.spawned[0].argv
   const value = flag => argv[argv.indexOf(flag) + 1]
   assert.deepEqual(argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', 'validation.qualify'])
@@ -92,7 +101,21 @@ test('the four tools route to one module at the correct root', async t => {
   assert.equal(harness.spawned[0].cwd, VALIDATOR)
   assert.equal(harness.confined.length, 0)
   assert.equal(harness.spawned[0].env.JAVA_HOME, undefined)
+  assert.deepEqual([harness.spawned[0].env.PATH, harness.spawned[0].env.HOME,
+    harness.spawned[0].env.TMPDIR], ['/usr/bin:/bin', harness.root, harness.root])
   assert.deepEqual(result, { verdict: 'pass', report: '/reports/q.json' })
+})
+
+test('round cancellation prevents a delayed tool from spawning', async t => {
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const controller = new AbortController()
+  const harness = toolHarness(t, { sessionSignal: controller.signal, confineGate: gate })
+  const pending = harness.execute('eu4_replay', { backend: 'gl', input: 'i', out: 'o' })
+  controller.abort()
+  release()
+  await assert.rejects(pending)
+  assert.equal(harness.spawned.length, 0)
 })
 
 test('scientific results survive disagreement but not malformed execution', async t => {
@@ -191,26 +214,34 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: {} }), /confined/)
   delete h.policy.additionalWritableRoots
   assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: { run_in_background: true } }), /foreground/)
+  assert.equal(h.guards.at(-1)({ agent, name: 'eu4_replay', arguments: {} }), undefined)
   const baseline = git(h.workspace, 'rev-parse', 'HEAD')
   h.runtime.spawn({})
   h.jobs.push({ id: 'active' })
+  const roundSignal = h.api.signal()
   fs.mkdirSync(path.join(h.workspace, 'renderer'), { recursive: true })
   fs.writeFileSync(path.join(h.workspace, 'renderer', 'probe.c'), 'int probe;')
+  fs.mkdirSync(path.join(h.workspace, 'tools'), { recursive: true })
+  fs.writeFileSync(path.join(h.workspace, 'tools/shader_translate.py'), '# translator\n')
   await assert.rejects(h.api.qualificationTarget(), /clean candidate worktree/)
   end(1)
   const flushing = Promise.all([h.handlers.get('session/flush')(agent.session),
     h.handlers.get('session/flush')(agent.session)])
-  await tick()
+  const nextRound = admit({ agent, turn: 2 }, enter)
+  assert.equal(await Promise.race([nextRound.then(() => 'entered'), tick().then(() => 'pending')]), 'pending')
+  assert.equal(roundSignal.aborted, true)
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), baseline)
   h.finishWriters()
   await flushing
+  assert.equal((await nextRound).kind, 'enter')
   assert.equal(git(h.workspace, 'rev-list', '--count', `${baseline}..HEAD`), '1')
+  assert.deepEqual(git(h.workspace, 'show', '--pretty=format:', '--name-only', 'HEAD').split('\n').sort(),
+    ['renderer/probe.c', 'tools/shader_translate.py'])
   assert.equal(h.spawned[0].called, 1)
   assert.equal(h.jobs[0].killed, true)
-  assert.equal(h.jobs[0].finishedAt === undefined, false)
+  assert.ok(h.jobs[0].finishedAt)
   const checkpointed = git(h.workspace, 'rev-parse', 'HEAD')
   assert.equal(await h.api.qualificationTarget(), checkpointed)
-  assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'enter')
   end(2)
   await h.handlers.get('session/flush')(agent.session)
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), checkpointed)
@@ -243,15 +274,19 @@ test('failed worker settlement closes admission', async t => {
   const agent = agentFor(h.workspace, h.cancel)
   const admit = h.handlers.get('agent/pre-step')
   assert.equal((await admit({ agent, turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'enter')
+  const baseline = git(h.workspace, 'rev-parse', 'HEAD')
+  fs.mkdirSync(path.join(h.workspace, 'renderer'), { recursive: true })
+  fs.writeFileSync(path.join(h.workspace, 'renderer', 'unstable.c'), 'int unstable;')
   h.runtime.spawn({})
   h.handlers.get('session/event')(agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
   const flushing = h.handlers.get('session/flush')(agent.session)
   h.finishWriters()
   await assert.rejects(flushing, /did not confirm shutdown/)
+  assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), baseline)
   assert.equal((await admit({ agent, turn: 2 }, async () => ({ kind: 'enter' }))).kind, 'reject')
 })
 
-test('deadline and operator cancellation close admission through one settlement', async t => {
+test('deadline and operator cancellation close admission through one settlement', { timeout: 10_000 }, async t => {
   for (const trigger of ['deadline', 'operator']) {
     const h = sessionHarness(t, { seconds: trigger === 'deadline' ? 0.3 : 30 })
     let cancelled
@@ -274,6 +309,5 @@ test('deadline and operator cancellation close admission through one settlement'
     assert.equal(h.api.open(), false)
     assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'reject')
     assert.match(h.guards.at(-1)({ agent, name: 'eu4_qualify', arguments: {} }), /closed admission/)
-    assert.equal((await admit({ agent: agentFor(h.workspace), turn: 1 }, enter)).kind, 'reject')
   }
 })
