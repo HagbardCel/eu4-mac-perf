@@ -30,7 +30,6 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
-#include "capture/gl_digest.h"
 #include "capture/gl_observation.h"
 #include "capture/gl_serialize.h"
 

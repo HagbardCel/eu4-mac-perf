@@ -218,53 +218,41 @@ removed.
 ## Native observation foundation (current measurement)
 
 This is the authoritative current measurement using the documented extension set
-including `.java`. It does not alter earlier approved budgets.
-
-The inherited baseline accounting is reconciled here: the earlier 10,108 figure
-omitted `.java`; the current redevelopment baseline at `bf71a7d8` is 10,577
-lines, a 469-line difference that is entirely `tools/ghidra/QueryProgram.java`.
-Both the base and final figures below use the same census.
+including `.java` and authored shaders. The inherited 10,108 baseline omitted
+`.java`; the exact `bf71a7d8` baseline is 10,577, a 469-line difference that is
+`tools/ghidra/QueryProgram.java`.
 
 | Metric | LOC |
 | --- | --- |
-| Current redevelopment baseline (`bf71a7d8`, without `.java`) | 10 108 |
-| Current redevelopment baseline (`bf71a7d8`, with `.java`) | 10 577 |
-| Final implementation | 13 874 |
-| Net change | **+3 297** |
-| Net enabling growth | +2 594 |
-| Net test growth | +703 |
+| Exact redevelopment baseline (`bf71a7d8`) | 10 577 |
+| Final implementation | 13 872 |
+| Net change | **+3 295** |
+| Net enabling growth | +2 595 |
+| Net test growth | +700 |
 
 | Responsibility | Net |
 | --- | --- |
-| Shared observation, serialisation and qualification consumer | +1 305 |
-| Original-process interception | +638 |
-| Capture preparation and verification | +447 |
+| Shared observation, serialisation and qualification consumer | +1 307 |
+| Original-process interception | +630 |
+| Capture preparation and verification | +471 |
 | Renderer reuse, qualification adaptation and build | +198 |
-| Tests | +703 |
-| **Total** | **+3 297** |
+| Tests | +700 |
+| **Total** | **+3 295** |
 
-The mandated consolidation is implemented: one canonical record and resource
-table, one resource enumeration used by metadata and writer, qualification
-comparison on canonical records (no legacy native projection), `gl_bind()` and
-context reuse, shared typed native fixture, shared evidence file verification,
-strict request decoding and transaction-level error finalization. The measured
-total is nevertheless 597 lines above the proposed +2 700 review threshold and
-797 above the +2 500 target.
-
-The remaining difference is concentrated in the required checks and controls,
-not in duplicated native representations: canonical verification, exact
-qualification comparison, the four native failure mechanisms, caller and
-request controls, and the verification mutation table. Reaching the target
-would require removing one of those admitted checks; this change does not do so.
-The implementation therefore needs explicit operator approval for the measured
-growth.
+The final corrections restored the historically authoritative qualification
+invariants (framebuffer completeness, draw/read buffers, absent depth/stencil,
+enabled attributes), corrected texture-resource identity to one resource per
+serialized texture record, consolidated acquisition verification, and tightened
+request and caller handling. The measured total is 2 lines below the previous
++3 297 figure and 145 above the ~3 150 upper target. Reaching the target would
+require removing admitted checks or controls; this change does not do so.
 
 ### Test source by file
 
 | File | Baseline | Current |
 | --- | --- | --- |
-| `tests/direct_workload.mm` | 360 | 629 |
+| `tests/direct_workload.mm` | 360 | 634 |
 | `tests/test_capture.py` | 0 | 352 |
-| `tests/test_qualification.py` | 259 | 260 |
-| Other tests | 1 437 | 1 518 |
-| **Total** | **2 056** | **2 759** |
+| `tests/test_qualification.py` | 259 | 262 |
+| Other tests | 1 437 | 1 508 |
+| **Total** | **2 056** | **2 756** |

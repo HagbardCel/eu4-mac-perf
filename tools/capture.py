@@ -98,10 +98,6 @@ def load_request(directory: Path | str) -> dict:
     return json.loads((Path(directory) / "request.json").read_text())
 
 
-def request_sha256(directory: Path | str) -> str:
-    return sha256_file(Path(directory) / "request.json")
-
-
 def runtime_environment(directory: Path | str) -> dict:
     request = load_request(directory)
     return {"DYLD_INSERT_LIBRARIES": request["library"]["path"],
@@ -269,14 +265,6 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             len(state.get("depth_range")) != 2 or \
             not all(_number(item) for item in state["depth_range"]):
         problems.append("the depth range is malformed")
-    target_record = _mapping(before.get("target"), "target", problems)
-    if target_record.get("width") != width or target_record.get("height") != height:
-        problems.append("the target declaration disagrees with the attachment")
-    color_bits = target_record.get("color_bits")
-    if not isinstance(color_bits, list) or len(color_bits) != 4 or \
-            not all(_integer(item) and 0 <= item <= 32 for item in color_bits):
-        problems.append("the attachment colour precision is malformed")
-
     context = _mapping(observation.get("context"), "context", problems)
     for field in ("vendor", "renderer", "version"):
         if not isinstance(context.get(field), str) or not context[field]:
@@ -288,6 +276,12 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
                   "color_bits"):
         if field not in target_record:
             problems.append(f"the target has no {field}")
+    if target_record.get("width") != width or target_record.get("height") != height:
+        problems.append("the target declaration disagrees with the attachment")
+    color_bits = target_record.get("color_bits")
+    if not isinstance(color_bits, list) or len(color_bits) != 4 or \
+            not all(_integer(item) and 0 <= item <= 32 for item in color_bits):
+        problems.append("the attachment colour precision is malformed")
     if target_record.get("internal_format") != before_continuity.get("format"):
         problems.append("the target format disagrees with the attachment")
     normalized = 1 if target_record.get("samples") == 1 else target_record.get("samples")
@@ -295,11 +289,6 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
         before_continuity.get("samples")
     if normalized != observed_samples:
         problems.append("the target sample count disagrees with the attachment")
-    draw_record = _mapping(before.get("draw"), "draw", problems)
-    for field in ("mode", "first", "count"):
-        if not _integer(draw_record.get(field)):
-            problems.append(f"the observed draw has no valid {field}")
-
     resources = _mapping(before.get("resources"), "resources", problems)
     for identity, record in resources.items():
         record = _mapping(record, f"resource {identity}", problems)

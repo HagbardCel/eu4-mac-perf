@@ -2,7 +2,6 @@
 
 #import <Foundation/Foundation.h>
 
-#include "capture/gl_digest.h"
 #include "capture/gl_serialize.h"
 
 static NSString *text(const char *value) {
