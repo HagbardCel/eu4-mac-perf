@@ -395,10 +395,13 @@ def admit_dependencies() -> None:
     for relative, expected in DEPENDENCIES.items():
         if digest(PINNED / relative) != expected:
             raise Refusal(f"dependency {relative} does not match its approved digest")
+    helpers = {
+        "placement": PINNED / "benchmark/.build/libeu4_display_placement.dylib",
+        "isolation": PINNED / "benchmark/.build/libeu4_display_isolate.dylib",
+    }
     for name, expected in (("placement", APPROVED_PLACEMENT),
                            ("isolation", APPROVED_ISOLATION)):
-        path = PINNED / f"benchmark/.build/libeu4_display_{name}.dylib"
-        if digest(path) != expected:
+        if digest(helpers[name]) != expected:
             raise Refusal(f"display {name} helper does not match its approved digest")
     if digest(PROBE) != APPROVED_PROBE:
         raise Refusal("display probe does not match its approved digest")
