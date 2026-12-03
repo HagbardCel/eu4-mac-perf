@@ -592,7 +592,7 @@ def run(capture_dir: Path, run_dir: Path, ops: dict) -> dict:
                 not stopped or reaped_at - start > TOTAL_SECONDS)
         else:
             receipt["game_lifetime_seconds"] = None
-            receipt["deadline_violation"] = not stopped
+            receipt["deadline_violation"] = process is not None and not stopped
         if session is not None and (process is None or stopped):
             try:
                 restore = session.restore()
