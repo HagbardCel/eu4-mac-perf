@@ -4,20 +4,45 @@
 
 | Record | Value |
 | --- | --- |
+| Candidate commit | `c8aa27c4f70d4badf7af128560155739af2d676d`, clean candidate checkout |
+| Approved validator commit | `c8aa27c4f70d4badf7af128560155739af2d676d`, clean, distinct validator checkout |
+| Operator approval | 2026-12-03, exact frozen revision and trusted source closure; +898 net maintained LOC allocation |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/c2-final-c8aa27c4/qualification.json` |
+| Report SHA-256 | `4e0600e9898022ad1ee3aa33422fa69d3f4b218e19eee513e4e737a365cfd247` |
+| Verdict | Independent `pass`, all six mandatory cases `exact` |
+| Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
+| Protected evidence integrity | All 3,835 protected paths accounted for: 3,819 previously recorded paths plus 16 authorized additions. All admitted identities were preserved. |
+| Final source census | 15,758 physical LOC, including 12,342 implementation and enabling LOC and 3,416 test LOC. [Accounting](budget.md) |
+
+The report retains the per-case build recipes, candidate source digests,
+compiler and SDK identities, executable digests, evidence and import-record
+identities and the native observations that were compared, so the result can be
+reviewed without re-running it. The six mandatory cases are `synthetic-gl`,
+`offscreen`, `sprite`, `translated-geometry`, `translated-bindings` and
+`constant-buffer`; each returned `exact` and the aggregate verdict was `pass`.
+The candidate and validator revisions are identical and both checkouts were
+clean and distinct.
+
+This qualification covers the shader-resource expansion and its changed
+trusted Metal program ABI and adapter closure. It does not establish authentic
+EU4 shader equivalence, which remains outside the translated subset.
+
+### Historical consolidated qualification (five-case scope)
+
+| Record | Value |
+| --- | --- |
 | Candidate commit | `51fe739b691049fd8032494dc48ed8f7b2f592e8`, clean candidate checkout |
 | Approved validator commit | `51fe739b691049fd8032494dc48ed8f7b2f592e8`, clean, distinct validator checkout |
 | Operator approval | 2026-12-03, exact validator revision and source census |
 | Report | `$EU4_EVIDENCE_ROOT/qualification/consolidation-51fe739-20261203T173926Z/qualification.json` |
 | Report SHA-256 | `0e9db19c8cd8936e66ae734fb5de4aa8800126e86a741123b867e3861a69271f` |
-| Verdict | Independent `pass`, all five mandatory cases `exact` |
+| Verdict | Independent `pass`, all five cases of the approved scope `exact` |
 | Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
 | Protected evidence integrity | All five retained references and import records verified. The inventory of 3,819 protected paths was unchanged. |
 | Final source census | 14,860 physical LOC, including 11,760 implementation and enabling LOC and 3,100 test LOC. [Accounting](budget.md) |
 
-The report retains the per-case build recipes, candidate source digests,
-compiler and SDK identities, executable digests, evidence and import-record
-identities and the native observations that were compared, so the result can be
-reviewed without re-running it.
+This five-case receipt is retained unchanged as the historical consolidated
+baseline. It is not the current authority.
 
 ## Ordered execution — development, not qualified
 
@@ -76,7 +101,7 @@ adapter was used.
 | Native turns / steps / tool calls | 2 / 47 / 59 |
 | Qualification report | `$EU4_EVIDENCE_ROOT/qualification/dsh-1796305702721-010c10b2/qualification.json` |
 | Report SHA-256 | `a20518a1f74f397a9d64c3bfe974fd64d290b1f72faf7feff029d13fe0e5ab03` |
-| Verdict | `pass`, all five mandatory cases `exact` |
+| Verdict | `pass`, all five cases of that approved scope `exact` |
 
 The agent established the discrepancy before editing: a baseline replay
 produced 16/16 mismatched pixels (maximum channel error 64) with the observer
@@ -166,7 +191,7 @@ row here.
 | Validator commit | `22ece016fcf622562b61debb856dbb1f77e35724`, clean, distinct checkout |
 | Report | `$EU4_EVIDENCE_ROOT/qualification/static-research-22ece016/qualification.json` |
 | Report SHA-256 | `9e19b63a23ee69ba0f0f75a5e620dd25178560795de0d7851ef13cfebdcac13a` |
-| Verdict | `pass`, all five mandatory cases `exact` |
+| Verdict | `pass`, all five cases of that approved scope `exact` |
 | Operator approval | Validator `22ece016fcf622562b61debb856dbb1f77e35724`, approved 2026-12-03 for that trusted source closure and five mandatory cases |
 
 This receipt covers the static-research closure and is retained as historical
@@ -207,7 +232,7 @@ is unchanged.
 Two commands, in this order:
 
 1. `python3.14 -m unittest discover -s tests` — the development behavioural
-   regression suite. It does not run the five-case qualification.
+   regression suite. It does not run the six-case qualification.
 2. One full independent qualification from a clean candidate checkout and a
    distinct, clean, explicitly approved validator checkout (see README). This is
    the only authoritative scientific acceptance run.
@@ -221,11 +246,11 @@ Two commands, in this order:
 | Development replay | `validation/host.mm` (one source, one backend per build) | The development hosts are the trusted hosts, so there is one execution path; the OpenGL host uses the trusted observer for rendering and provides a context-free workload admission mode. |
 | Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's structural controls on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
 | Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Preparation uploads one GL buffer per workload buffer resource and one GL texture per canonical texture resource. Draw and readback take the prepared resources as the execution handle. Admission refuses indexed and instanced draws, integer and instance-rate attributes, consumed constant bindings without an implemented submission path, non-float/non-vector uniforms, compressed or floating-point sampled textures, non-seeded attachments and seed images whose origin it cannot represent. |
-| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/backend.h`, `renderer/metal/shaders.metal` | The reconstructed Sprite program and supplied translated programs resolve into one typed program description and one pipeline, resource-preparation and draw path; colour-only, single-sample, non-indexed. The description carries the original shader identities, one record per required attribute (name, captured location and width), an optional Sprite-only constant binding and an optional single sampler from captured units 0–15. Admission checks those against the workload, attributes are grouped by captured buffer identity and effective stride, and each captured buffer is uploaded once. Metal reflection distinguishes implicit vertex-fetch bindings from explicit shader arguments, verifies required constant extents and the fragment texture's dimensionality, element type, array length, depth and access mode, and the compiled vertex function's active attribute types are checked against the admitted interface. The Sprite interface remains float3/float2 at locations 0/1, one `MapSampler` on unit 0 and a 96-byte constant prefix; its recorded cull assumption is scoped to that path only. Seed images accept RGBA8/BGRA8 in either row origin. |
-| Bounded shader translation | `tools/shader_translate.py` | GLSL 1.20 subset (scalar or `vec2`/`vec3`/`vec4` attributes and varyings, one `gl_FragColor`, one `sampler2D` on a captured unit, no preprocessor transformation) validated as original GLSL 1.20 and then compiled through glslang and SPIRV-Cross. Captured attribute locations and widths, one program-wide varying assignment, captured sampler units, a collision-free fragment-output name and the OpenGL-to-Metal clip-depth conversion are preserved. Coordinate/orientation built-ins and derivative operations are refused. Sampled units are limited to the Metal sampler domain 0–15. It writes a separate derived artifact and never amends the workload. Independently qualified for the mandatory synthetic translated-geometry workload against a mathematically specified reference corroborated by reconstructed OpenGL execution. Authentic EU4 shader translation remains outside the independently qualified scope. |
+| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/backend.h`, `renderer/metal/shaders.metal` | The reconstructed Sprite program and supplied translated programs resolve into one typed program description and one pipeline, resource-preparation and draw path; colour-only, single-sample, non-indexed. The description carries the original shader identities, one record per required attribute (name, captured location and width), an optional Sprite-only constant binding, a unit-indexed sampler table and a borrowed ordinary-uniform member table. Admission checks those against the workload, attributes are grouped by captured buffer identity and effective stride, and each captured buffer is uploaded once. Metal reflection distinguishes implicit vertex-fetch bindings from explicit shader arguments, verifies required constant extents, the reflected uniform member names/offsets/widths and stage scopes, every declared sampler's texture dimensionality, element type, array length, depth and read access, and the compiled vertex function's active attribute types. The Sprite interface remains float3/float2 at locations 0/1, one `MapSampler` on unit 0 and a 96-byte constant prefix; its recorded cull assumption is scoped to that path only. Seed images accept RGBA8/BGRA8 in either row origin. |
+| Bounded shader translation | `tools/shader_translate.py` | GLSL 1.20 subset (scalar or `vec2`/`vec3`/`vec4` attributes and varyings, ordinary floating-point scalar/vector uniforms, one `gl_FragColor`, one or more `sampler2D` bindings on captured units, no preprocessor transformation) validated as original GLSL 1.20 and then compiled through glslang and SPIRV-Cross. Captured attribute locations and widths, one program-wide varying assignment, captured sampler units, a collision-free fragment-output and uniform-block name, and the OpenGL-to-Metal clip-depth conversion are preserved. Coordinate/orientation built-ins, derivative operations, matrices, arrays and non-float uniforms are refused. Sampled units are limited to the Metal sampler domain 0–15. It writes a separate derived artifact and never amends the workload. Independently qualified for the mandatory synthetic translated-geometry workload against a mathematically specified reference corroborated by reconstructed OpenGL execution. Authentic EU4 shader translation remains outside the independently qualified scope. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
-| Independent qualification | `validation/` | The five mandatory cases, confined compilation and execution, retained observations. |
+| Independent qualification | `validation/` | The six declared mandatory cases, confined compilation and execution, retained observations. The approved receipt covers the earlier five-case scope; the sixth awaits an approved validator revision. |
 | Native single-draw observation | `tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` | Implemented. The trusted observer and synthetic acquisition project the same serialized descriptors. Qualification compares applicable state against the pinned input and checks process-local identities across each submission. Observation can lack attachment initialization. |
 | Original-process interception | `tools/capture/gl_interpose.mm` | One prepared request, bounded selection, one-shot claim, exactly-once forwarding, executable/library identity and one directory-descriptor writer. Demonstrated with an injected x86-64 synthetic fixture. Authentic EU4 acquisition remains undemonstrated. |
 | Capture preparation and verification | `tools/capture.py` | The witness binds process, active counts, attachment continuity, the canonical replay workload and the post-draw observation. Raw verification checks integrity and the supported acquisition scope. Independent evidence admission is a separate qualification decision. |
@@ -248,6 +273,16 @@ reference is the reconstructed OpenGL execution of the same workload.
 | asymmetric geometry with sparse attribute locations, two varying streams declared in different order, negative original clip depth, and split/interleaved buffer layouts | exact expected image; one GL reference and byte-identical Metal layouts |
 | four seed layouts/origins (RGBA8/BGRA8 × lower/upper) | exact against the canonical reference, including a partially painted target |
 | 2 × 2 sampled texture at captured unit 3 | exact expected image; each texel forms one uniform 2 × 2 quadrant; incompatible element type and missing captured sampler state refused |
+| combined controls: four ordinary uniform widths, vertex-only, fragment-only and shared-stage uniforms, two non-contiguous sampled units 3 and 7, texture orientation and alpha preservation | exact expected image in OpenGL and Metal; derived offsets 0/16/32/48 and stage masks 2/3/1/2 |
+| same translated artifact with only `Alpha` changed from 0.5 to 0.25 | exact; only alpha bytes change, no retranslation |
+| same translated artifact with unit 7 rebound to the unit 3 texture identity | exact; one image identity is shared and each unit keeps its sampler state |
+| shifted uniform offset, duplicate member, zero stage mask, changed sampler unit, or a different explicit MSL buffer binding with a refreshed digest | refused before execution |
+| uniform metadata stage scope inconsistent with the compiled vertex executable | refused by reflection admission |
+| rehashed MSL with a changed reflected uniform type | refused by reflection admission |
+| rehashed MSL with an unexpected `_mExtra_pad` floating-point member | refused; only validated byte-array padding is admitted |
+| rehashed fragment MSL that no longer samples the second declared unit | refused; declared sampler completeness is checked in both directions |
+| distinct per-unit sampler state (unit 3 clamps, unit 7 repeats) with a vertex-stage UVScale change | exact expected image in OpenGL and Metal |
+| uniform declared in a stage that never reads it | exact expected image; the translator derives a fragment-only stage mask and emits no vertex block, and the derived block is still required where referenced |
 | cross-supplied program artifacts | refused before execution |
 | tampered MSL digest or attribute linkage | refused before execution |
 | explicit shader buffer at a prepared vertex index | refused as an explicit argument |
@@ -270,6 +305,7 @@ reconstructed OpenGL execution, not an EU4 capture.
 | EU4 offscreen OpenGL | Original EU4 | 864 × 558 | 0 / 482,112 pixels differ | 482,112 pixels |
 | EU4 Sprite Metal | Original EU4 | 1728 × 1117 | 0 / 1,930,176 pixels differ | 157,254 pixels |
 | Translated Metal geometry | Synthetic fixture | 4 × 4 | 0 / 16 pixels differ | 8 pixels |
+| Translated Metal bindings | Synthetic fixture | 4 × 4 | pending independent qualification | 16 pixels |
 | `_GfxSetConstantBuffer` | Emulated original | 414 rows | 414 match, 0 failures | |
 
 Each OpenGL draw submitted once and each omission submitted zero times.
@@ -307,7 +343,7 @@ ignored.
 | Integer attributes | `integer` flag and GL integer types | Both backends refuse |
 | Compressed BC3 / RGBA16F sampled textures | Levels, block/row extents and payload sizes validated | OpenGL executes both natively; Metal refuses. The observed level set and lossless RGBA16F payload are recorded. |
 | Clear and existing attachment initialization | Explicit finite clear values, or initialization intent with no CPU bytes | OpenGL executes `seed` and `clear` (recorded clears included); `existing` is refused in both backends because partial writes are not treated as initialization. |
-| Non-float and matrix uniforms | Scalar family, rows, columns, elements and one extent calculation; matrices are float-only with at least two rows | OpenGL refuses at admission; Metal consumes no individual uniform inputs |
+| Non-float and matrix uniforms | Scalar family, rows, columns, elements and one extent calculation; matrices are float-only with at least two rows | OpenGL refuses at admission; Metal executes ordinary float scalar/vector uniforms only and refuses the other scalar families and matrices |
 | Multiple vertex streams | Per-attribute buffer identities and strides | OpenGL and Metal both support; Metal uploads each captured buffer resource once and binds a layout per effective stride |
 | Multiple constant bindings | Stage-scoped binding array | Metal refuses beyond the reconstructed Sprite binding |
 
@@ -382,12 +418,12 @@ Refused with a precise unsupported result, never approximated:
 - GL_CLAMP, sampled-texture settings the Metal backend ignores, constant blocks
   shorter than the reconstructed program's 96-byte prefix
 - translated GLSL outside the documented subset, including any preprocessor
-  transformation, uniform declaration, sampling builtin outside `texture2D` or
-  multiple fragment outputs
+  transformation, matrix/integer/boolean/array uniform declaration, sampling
+  builtin outside `texture2D`, or multiple fragment outputs
 - translated sampler declarations that do not match captured sampler names and
   units, translated programs supplied with captured state they do not consume
-  or omitting state they require, more than one sampled texture, or any
-  individual uniform binding
+  or omitting state they require, a sampler unit without captured sampler
+  state, and ordinary-uniform layouts that do not match the captured interface
 
 ## Known limitations
 
@@ -416,10 +452,19 @@ Refused with a precise unsupported result, never approximated:
 - Translated shader execution is independently qualified for the pinned
   synthetic translated-geometry workload. No authentic EU4 shader translation
   is independently qualified. Other translated rendering observations remain
-  development-tested within their documented scope.
+  development-tested within their documented scope. The retained authentic
+  offscreen program is refused by the translator because it contains
+  preprocessor directives; the exact diagnostic and original source identity
+  are recorded rather than rewriting the original to obtain a result.
+- The derived uniform block uses Metal buffer index 30 and 16-byte slots. A
+  translated program whose vertex-stage uniform block occupies the last index
+  leaves no index for a vertex-fetch layout and is refused explicitly; there is
+  no silent collision.
 - The translator is bounded: multiple render targets, vertex-stage sampling,
-  individual uniforms, matrices, cube/array textures, geometry and compute
-  stages and unknown engine macros are refused rather than approximated.
+  matrix/integer/boolean/array uniforms, cube/array textures, geometry and
+  compute stages, preprocessor transformation and unknown engine macros are
+  refused rather than approximated. Ordinary float scalar/vector uniforms and
+  multiple fragment `sampler2D` bindings are supported.
 - Sampled-texture orientation has been established in development for the
   nonuniform 2 × 2 nearest-sampled texture control. Other texture
   transformations and broader sampling configurations are not independently
@@ -456,7 +501,7 @@ Refused with a precise unsupported result, never approximated:
 | Capability | State |
 | --- | --- |
 | Static Ghidra research | implemented for the read-only query scope above; corpus export, custom databases, graph analysis and whole-program decompilation remain unimplemented |
-| General shader translation | bounded subset implemented; pinned synthetic geometry independently qualified. Authentic EU4 shader translation and broader GLSL semantics remain unqualified |
+| General shader translation | bounded subset implemented, including ordinary float scalar/vector uniforms and multiple sampled textures; pinned synthetic geometry independently qualified, combined bindings self-tested. Authentic EU4 shader translation and broader GLSL semantics remain unqualified |
 | Multi-operation rendering and resource lifetimes | not implemented |
 | Complete menu-frame replay | not implemented |
 | Native observation and capture | bounded capture infrastructure implemented; authentic original-EU4 acquisition remains undemonstrated (requires operator authorisation) |

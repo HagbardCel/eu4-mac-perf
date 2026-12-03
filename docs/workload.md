@@ -259,13 +259,34 @@ the native adapter separately.
 
 A translated program's binding requirements are carried by its artifact, never
 inferred from declaration order. In the supported subset it consumes the
-captured vertex attributes at their captured locations, an optional constant
-block at the captured binding with at least the declared consumed prefix, and
-an optional single `sampler2D` resolved by captured sampler name and texture
-unit. A workload that supplies any capture the program does not consume, or
-omits one it requires, is refused rather than having extra state silently
-ignored. Individual `glUniform*` bindings are not consumed by the translated
-subset.
+captured vertex attributes at their captured locations, zero or more
+`sampler2D` bindings resolved by captured sampler name and texture unit, and
+ordinary floating-point scalar/vector uniforms packed into one derived buffer.
+A workload that supplies any capture the program does not consume, or omits
+one it requires, is refused rather than having extra state silently ignored.
+Sampler bindings must close exactly in both directions: every translated
+sampler name/unit needs its captured sampler and texture binding, and every
+captured sampler and texture binding must be consumed by the program.
+
+Ordinary uniforms are packed into one deterministic derived buffer:
+uniforms are ordered by name, each occupies a 16-byte slot, and member `i`
+starts at offset `16 × i`. Captured payload bytes are copied into the leading
+`components × 4` bytes of the slot; the remaining bytes are zero. The derived
+block is bound at Metal buffer index 30 in every consuming stage. Only
+`float`, `vec2`, `vec3` and `vec4` declarations in either stage are supported,
+and a uniform declared in both stages must have the same type; one captured
+value then serves both stages. Matrix, integer, boolean and array uniforms
+remain outside the translated subset. Uniform values are resource payload, not
+executable metadata: changing them never requires retranslating the program.
+
+A member's derived stage mask contains a stage bit only when that stage both
+declares the uniform and references its identifier outside the recognized
+interface declarations. This is a deliberately conservative source-level check
+for the bounded subset, not compiler liveness analysis: a reference in
+unreachable code still requires the binding, and refusal is preferred to
+weakening reflected-interface admission. A stage with no required member emits
+no uniform block. Original declaration linkage and type agreement are still
+validated for every declaration, including one that is not referenced.
 
 ## Bounded shader translation
 
@@ -281,6 +302,7 @@ constructs:
 | Fragment `varying`   | `layout(location = <program-wide>) in`         |
 | `gl_FragColor`       | `layout(location = 0) out vec4 <collision-free name>` |
 | Sampled texture      | `layout(binding = <captured unit>) uniform sampler2D` |
+| Ordinary float uniform | `layout(offset = <16-byte slot>)` member of one program-wide `layout(std140, binding = 30)` block |
 | `texture2D`          | `texture`                                      |
 
 Attribute locations are the captured `attributes` locations, never declaration
@@ -292,13 +314,15 @@ being compressed into declaration order.
 
 Before rewriting, the original source is validated as GLSL 1.20 with the same
 compiler. The subset admits scalar and `vec2`/`vec3`/`vec4` attributes and
-varyings, one `gl_FragColor` output, one `sampler2D` on a captured unit, and no
-preprocessor transformation. Any other preprocessor directive, uniform
-declaration, stage-interface form, sampling builtin or output is refused with
-the construct named, as is any coordinate- or orientation-dependent built-in
-(`gl_FragCoord`, `gl_FrontFacing` and similar) or derivative operation
-(`dFdx`/`dFdy`/`fwidth`) whose translation semantics have not been established. Refusal is deliberate: silently selecting
-a different preprocessor branch would not translate the original program.
+varyings, ordinary `float`/`vec2`/`vec3`/`vec4` uniforms, one `gl_FragColor`
+output, one or more `sampler2D` bindings on captured units, and no preprocessor
+transformation. Any other preprocessor directive, uniform declaration (matrix,
+integer, boolean or array), stage-interface form, sampling builtin or output is
+refused with the construct named, as is any coordinate- or
+orientation-dependent built-in (`gl_FragCoord`, `gl_FrontFacing` and similar)
+or derivative operation (`dFdx`/`dFdy`/`fwidth`) whose translation semantics
+have not been established. Refusal is deliberate: silently selecting a
+different preprocessor branch would not translate the original program.
 
 OpenGL clip space is `[-w, w]` in depth while Metal's is `[0, w]`. The
 translator applies that conversion once to the generated vertex executable. It
@@ -320,7 +344,14 @@ the workload:
   "format_version": 1,
   "attributes": {"in_POSITION": {"location": 0, "components": 2}},
   "varyings": {},
-  "samplers": [{"name": "MapSampler", "unit": 3}],
+  "samplers": [{"name": "First", "unit": 3}, {"name": "Second", "unit": 7}],
+  "uniforms": {
+    "binding": 30,
+    "members": [
+      {"name": "Alpha", "components": 1, "stages": 2, "offset": 0},
+      {"name": "Tint", "components": 3, "stages": 3, "offset": 16}
+    ]
+  },
   "constants": null,
   "fragment_output": {"name": "eu4_fragColor", "location": 0},
   "stages": {
@@ -340,23 +371,43 @@ Each stage retains the original source, effective compiler input, GLSL, SPIR-V
 and MSL identities; the validated original sources are also written as
 `original.vert` and `original.frag`. `attributes` is the authoritative named
 attribute record set (location and width); `constants` is `null` for the
-supported translated subset; `samplers` contains zero or one captured name/unit
-binding; the captured unit is the Metal texture and sampler index and must be
-in the Metal sampler domain 0–15. `format_version` must be `1`.
+supported translated subset; `samplers` contains zero or more captured
+name/unit bindings, each unit being the Metal texture and sampler index in the
+Metal sampler domain 0–15; `uniforms` is `null`/absent when the program has no
+ordinary uniforms, otherwise it declares the derived buffer binding and one
+member record per uniform (name, component width, stage mask and offset).
+`format_version` must be `1`; the new fields are additive.
 
 Admission verifies the format version, each stage's original identity against
 the validated workload, the generated MSL digest against the bytes read, the
-entry points, and the named attribute linkage and widths. Native file
-admission rejects absolute and traversing paths, refuses a terminal symlink or
-non-regular file, requires the resolved file to remain inside the admitted
-directory, checks the declared extent from metadata and the actual loaded
-extent, and verifies the digest before retaining the bytes. The backend
+entry points, the named attribute linkage and widths, the sampler table (unique
+names and units in the Metal domain), that a decoded member table cannot exceed
+the validated workload's uniform count, and the derived uniform layout (one
+16-byte slot per member in deterministic name order, nonempty names, widths
+1–4, a nonzero valid stage mask, and the fixed Metal buffer index 30). A
+supplied translated program cannot declare the reconstructed constant block.
+Native file admission rejects absolute and traversing paths, refuses a terminal
+symlink or non-regular file, requires the resolved file to remain inside the
+admitted directory, checks the declared extent from metadata and the actual
+loaded extent, and verifies the digest before retaining the bytes. The backend
 additionally verifies the typed description's identities and linkage against
 the workload. It then verifies the compiled vertex function's active attributes
 and, through Metal pipeline reflection, distinguishes implicit vertex-fetch
 bindings from explicit shader arguments, checks the required constant extent,
-and checks the fragment texture's type, element type, array length, depth and
-read access.
+checks every uniform block a stage actually requires (member name, offset,
+width, stage scope and ordered padding), and checks every declared sampler's
+texture type, element type, array length, depth and read access in both
+directions. Every stage in the derived uniform-stage union must provide its
+reflected block; a stage with no required member must not.
+
+The reflected uniform extent must be read-only, nonzero, within the prepared
+buffer and large enough for every member that stage requires. Compiler-generated
+holes are admitted only in the concrete representation emitted by the supported
+SPIRV-Cross toolchain: a byte array named `_m<N>_pad` with unit stride, entirely
+inside a gap between admitted members. Any other unexpected reflected member is
+refused, as is padding that overlaps an admitted value or exceeds the buffer.
+The two stages may report different struct sizes because they declare different
+members of the program-wide layout.
 
 The native adapter converts this artifact into typed program data and passes it
 to the Metal backend; the backend never reads the artifact, the workload

@@ -66,8 +66,8 @@ python3.14 -m tools.shader_translate \
 The artifact holds the effective GLSL, SPIR-V and MSL for each stage plus
 `program.json`, which records the original, effective compiler-input, SPIR-V and
 MSL identities, the entry points, captured attribute locations, the program-wide
-varying assignment, captured sampler name/unit bindings, and the
-resolved compiler identities and arguments. It does not copy or amend the
+varying assignment, captured sampler name/unit bindings, the derived
+ordinary-uniform layout, and the resolved compiler identities and arguments. It does not copy or amend the
 workload: captured original state and a candidate executable stay distinct.
 Replay the original workload on OpenGL and the same workload with the translated
 program on Metal:
@@ -187,11 +187,12 @@ python3.14 -m validation.qualify \
   --validator-commit <approved-validator-sha> --out <fresh-dir>
 ```
 
-The mandatory acceptance set is the five cases in `validation/qualify.py`:
+The mandatory acceptance set is the six cases in `validation/qualify.py`:
 synthetic OpenGL, authentic offscreen OpenGL, authentic Sprite Metal, synthetic
-translated-geometry Metal and the reconstructed constant-buffer function. The
-translated case runs the materialized candidate translator in confinement and
-passes its artifact to the same Metal runner.
+translated-geometry Metal, synthetic translated-bindings Metal and the
+reconstructed constant-buffer function. The translated cases run the
+materialized candidate translator in confinement and pass each artifact to the
+same Metal runner.
 
 `--case <name>` gives a focused diagnostic result (`focused-exact` /
 `focused-fail`); a focused result never implies an aggregate pass.
