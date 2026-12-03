@@ -237,6 +237,18 @@ FILL_COLOUR_FRAGMENT = (
     b"void main() { gl_FragColor = u_Color; }\n")
 
 
+def ordered_fixture(destination: Path | None, prefix: str) -> tuple[Path, dict]:
+    """A fresh ordered document over the canonical tiny-gl defaults."""
+    root = destination or Path(tempfile.mkdtemp(prefix=prefix))
+    directory, document = copy("tiny-gl", root)
+    for key in ("target", "program", "draw", "attributes", "uniforms",
+                "samplers", "texture_bindings", "state"):
+        document.pop(key, None)
+    document["resources"] = []
+    document["textures"] = []
+    return directory, document
+
+
 def ordered_continuity(destination: Path | None = None) -> tuple[Path, dict, bytes]:
     """One analytically specified ordered continuity workload.
 
@@ -251,13 +263,7 @@ def ordered_continuity(destination: Path | None = None) -> tuple[Path, dict, byt
     """
     import struct
 
-    root = destination or Path(tempfile.mkdtemp(prefix="eu4-ordered-"))
-    directory, document = copy("tiny-gl", root)
-    # Start from a clean single-draw document and rebuild the ordered form.
-    for key in ("target", "program", "draw", "attributes", "uniforms",
-                "samplers", "texture_bindings", "state"):
-        document.pop(key, None)
-    document["resources"] = []
+    directory, document = ordered_fixture(destination, "eu4-ordered-")
     quad = quad_geometry()
     fill_quad = quad_geometry(-1.0, -1.0, 0.0, 0.0)
     add_resource(directory, document, "fill-vertices", fill_quad)
@@ -389,12 +395,7 @@ def depth_stencil_sequence(destination: Path | None = None) -> tuple[Path, dict,
     """
     import struct
 
-    root = destination or Path(tempfile.mkdtemp(prefix="eu4-depth-"))
-    directory, document = copy("tiny-gl", root)
-    for key in ("target", "program", "draw", "attributes", "uniforms",
-                "samplers", "texture_bindings", "state"):
-        document.pop(key, None)
-    document["resources"] = []
+    directory, document = ordered_fixture(destination, "eu4-depth-")
     add_resource(directory, document, "fill-vertices",
                  quad_geometry(-1.0, -1.0, 0.0, 0.0))
     add_resource(directory, document, "quad", quad_geometry())
@@ -519,12 +520,7 @@ def blend_transition(destination: Path | None = None) -> tuple[Path, dict, bytes
     leaked, the right half would keep the red destination instead.
     """
     import struct
-    root = destination or Path(tempfile.mkdtemp(prefix="eu4-blend-"))
-    directory, document = copy("tiny-gl", root)
-    for key in ("target", "program", "draw", "attributes", "uniforms",
-                "samplers", "texture_bindings", "state"):
-        document.pop(key, None)
-    document["resources"] = []
+    directory, document = ordered_fixture(destination, "eu4-blend-")
     add_resource(directory, document, "quad", quad_geometry())
     add_resource(directory, document, "shader-fill-vertex", FILL_VERTEX)
     add_resource(directory, document, "shader-fill-fragment",
@@ -582,12 +578,7 @@ def cull_sequence(destination: Path | None = None) -> tuple[Path, dict, bytes]:
     primitive is specified independently of either backend.
     """
     import struct
-    root = destination or Path(tempfile.mkdtemp(prefix="eu4-cull-"))
-    directory, document = copy("tiny-gl", root)
-    for key in ("target", "program", "draw", "attributes", "uniforms",
-                "samplers", "texture_bindings", "state"):
-        document.pop(key, None)
-    document["resources"] = []
+    directory, document = ordered_fixture(destination, "eu4-cull-")
     vertices = struct.pack(
         "<24f",
         # Bottom-left quadrant: two counter-clockwise triangles.
