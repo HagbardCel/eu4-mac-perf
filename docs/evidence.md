@@ -63,14 +63,17 @@ No additional sandboxing or authorization machinery is involved.
 
 ## Protected-evidence inventory
 
-The consolidation acceptance recorded "3,819 protected paths" but did not
-retain the manifest or its digest. The current tree contains 3,750 regular files
-under `original/`, `workloads/` and `import/` (3,838 paths including
-directories); the earlier count's scope cannot be reproduced from the retained
-report, so the difference is not evidence of a change. This work performed no
-writes under the evidence root. A path-and-SHA-256 manifest digest is the
-procedure that should be recorded in future qualification receipts; cardinality
-alone does not establish integrity.
+Protected integrity is bound by path-and-SHA-256 manifests, not cardinality.
+Before the isolated publication the three protected subtrees contained 3,750
+regular files (manifest `04ecc268cabc0099cab855b8b072b6394b3ec07ea6379e2cdbd1c34ab807d053`);
+after admission they contain 3,769 regular files (manifest
+`e2a1359cd46f0180e97a479cc2ede79400b5c406bec046f194aadbb5b0445995`). The
+publication added exactly 19 authorized paths; no pre-existing file digest
+changed and none were removed. The receipt is
+`research/protected-publication-receipt-isolated.json`, SHA-256
+`358e89ea74cda3bb024f7e6d04861fd6186c178a464ae64ebc7c35169ddc7263`.
+Earlier "3,819" and "3,835" figures are historical operator path counts whose
+scope cannot be reproduced and are not used as integrity evidence.
 
 ## Ordered authentic workloads
 
@@ -168,12 +171,12 @@ acquisition at caller `0xed7ba9`: executable `b3d38876…`, x86-64, macOS
 `26A434`, library `33ca4581…`, attachment 447 level 0 RGBA8 864 × 558 without
 depth or stencil. The run was launched directly, not through the documented
 BetterDisplay background procedure, so display isolation is unverified for this
-acquisition; the rendering observation is unaffected and remains development
-evidence. The raw acquisition is retained at
-`$EU4_EVIDENCE_ROOT/acquisitions/offscreen-20261203T180847Z` and its staged
-input/reference package at
-`$EU4_EVIDENCE_ROOT/staging/offscreen-native-capture-20261203T184045Z`; both
-are outside the protected trees pending operator admission.
+acquisition; the rendering observation is unaffected and remains retained
+development evidence. The later isolated acquisition is published under
+protected evidence and independently qualified as
+`offscreen-isolated-capture`. The raw direct-launch acquisition remains at
+`$EU4_EVIDENCE_ROOT/acquisitions/offscreen-20261203T180847Z`; its staged package
+is outside the protected trees and is not admitted.
 
 ### Evidence staging and admission
 
