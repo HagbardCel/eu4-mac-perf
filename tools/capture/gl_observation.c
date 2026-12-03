@@ -732,8 +732,8 @@ static Eu4Status sampler_params(Eu4GlObservation *observation, uint32_t unit,
  * level domain preserves absolute level numbers and skips gaps. Tight packing
  * is restored on every path. */
 static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
-                                 Eu4Texture *texture, char *reason,
-                                 size_t reason_size) {
+                                 uint32_t min_filter, Eu4Texture *texture,
+                                 char *reason, size_t reason_size) {
     GLint base_level = 0, max_level = 0;
     glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, &base_level);
     glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, &max_level);
@@ -749,13 +749,24 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
     if (base_level < 0 || max_level < base_level) {
         return unsupported(reason, reason_size, "unsupported_texture_levels %u", unit);
     }
+    /* Acquisition keeps its original level-zero scope; full observation retains
+       the generalized allocated-level traversal. */
+    GLint last_level = native_levels - 1;
+    if (observation->scope == EU4_GL_SCOPE_CAPTURE) {
+        if (base_level != 0 ||
+            !capture_texture_levels(min_filter, base_level, max_level)) {
+            return unsupported(reason, reason_size,
+                               "unsupported_texture_levels %u", unit);
+        }
+        last_level = 0;
+    }
     Eu4TextureLevel *levels = take(observation,
                                    (size_t)native_levels * sizeof(Eu4TextureLevel));
     if (levels == NULL) return execution(reason, reason_size, "out_of_memory");
     size_t allocated = 0;
     PackState pack;
     begin_tight_pack(&pack);
-    for (GLint level = 0; level < native_levels; level++) {
+    for (GLint level = 0; level <= last_level; level++) {
         GLint width = 0, height = 0, format = 0;
         glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_WIDTH, &width);
         glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_HEIGHT, &height);
@@ -766,6 +777,11 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
         }
         glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_INTERNAL_FORMAT,
                                  &format);
+        if (observation->scope == EU4_GL_SCOPE_CAPTURE && format != GL_RGBA8) {
+            end_tight_pack(&pack);
+            return unsupported(reason, reason_size,
+                               "unsupported_texture_format %u", unit);
+        }
         uint32_t row_bytes = 0;
         uint64_t payload = 0;
         if (!eu4_gfx_texture_extent((uint32_t)format, (uint32_t)width,
@@ -927,6 +943,7 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                         texture_index = (uint32_t)workload->texture_count;
                         status = texture_content(
                             observation, (uint32_t)unit,
+                            sampler.min_filter,
                             &workload->textures[texture_index], reason,
                             reason_size);
                         if (status == EU4_OK) {

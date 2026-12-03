@@ -246,6 +246,10 @@ static Eu4Status decode_records(NSArray *records, T **out, size_t *count,
     return EU4_OK;
 }
 
+static Eu4Status register_identity(NSMutableDictionary *indices, NSString *identity,
+                                   NSUInteger index, NSString *kind, char *reason,
+                                   size_t size);
+
 static Eu4Status load_program(Eu4Loader *loader, NSDictionary *object,
                               Eu4Program *program, char *reason, size_t size) {
     NSDictionary *vertex = object[@"vertex"];
@@ -473,9 +477,9 @@ static Eu4Status load_texture_resources(Eu4Loader *loader, Eu4Workload *workload
                             @"texture %lu has an incomplete resource descriptor",
                             (unsigned long)i);
             }
-            if (indices[identity] != nil)
-                return fail(reason, size, @"duplicate texture identity %@", identity);
-            indices[identity] = @(i);
+            Eu4Status status = register_identity(indices, identity, i, @"texture",
+                                                 reason, size);
+            if (status != EU4_OK) return status;
             return load_texture_body(loader, record, &texture, i, reason, size);
         }, reason, size);
 }
@@ -735,6 +739,20 @@ static Eu4Status resolve_reference(NSDictionary *indices, id value, NSString *wh
     return EU4_OK;
 }
 
+static Eu4Status register_identity(NSMutableDictionary *indices, NSString *identity,
+                                   NSUInteger index, NSString *kind, char *reason,
+                                   size_t size) {
+    if (identity.length == 0) {
+        return fail(reason, size, @"%@ %lu has no identity", kind,
+                    (unsigned long)index);
+    }
+    if (indices[identity] != nil) {
+        return fail(reason, size, @"duplicate %@ identity %@", kind, identity);
+    }
+    indices[identity] = @(index);
+    return EU4_OK;
+}
+
 static Eu4Status load_programs(Eu4Loader *loader, Eu4Workload *workload,
                                NSArray *records, NSMutableDictionary *indices,
                                char *reason, size_t size) {
@@ -742,12 +760,9 @@ static Eu4Status load_programs(Eu4Loader *loader, Eu4Workload *workload,
         records, &workload->programs, &workload->program_count, @"program",
         [&](NSDictionary *record, Eu4Program &program, NSUInteger i) {
             NSString *identity = eu4_io_string(record, @"id");
-            if (identity.length == 0)
-                return fail(reason, size, @"program %lu has no identity",
-                            (unsigned long)i);
-            if (indices[identity] != nil)
-                return fail(reason, size, @"duplicate program identity %@", identity);
-            indices[identity] = @(i);
+            Eu4Status status = register_identity(indices, identity, i, @"program",
+                                                 reason, size);
+            if (status != EU4_OK) return status;
             return load_program(loader, record, &program, reason, size);
         }, reason, size);
 }
@@ -759,13 +774,10 @@ static Eu4Status load_targets(Eu4Loader *loader, Eu4Workload *workload,
         records, &workload->targets, &workload->target_count, @"target",
         [&](NSDictionary *record, Eu4Target &target, NSUInteger i) {
             NSString *identity = eu4_io_string(record, @"id");
-            if (identity.length == 0)
-                return fail(reason, size, @"target %lu has no identity",
-                            (unsigned long)i);
-            if (indices[identity] != nil)
-                return fail(reason, size, @"duplicate target identity %@", identity);
-            indices[identity] = @(i);
-            Eu4Status status = load_target(loader, record, &target, reason, size);
+            Eu4Status status = register_identity(indices, identity, i, @"target",
+                                                 reason, size);
+            if (status != EU4_OK) return status;
+            status = load_target(loader, record, &target, reason, size);
             if (status != EU4_OK) return status;
             if (record[@"color_texture"] != nil) {
                 NSString *texture = eu4_io_string(record, @"color_texture");
@@ -1256,6 +1268,19 @@ static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
     }
     return EU4_OK;
 }
+/* Resource tables shared by both admitted forms. */
+static Eu4Status validate_resource_tables(const Eu4Workload *workload,
+                                          bool storage_only_allowed, char *reason,
+                                          size_t reason_size) {
+    Eu4Status status = validate_texture_set(workload->textures,
+                                            workload->texture_count,
+                                            storage_only_allowed, reason,
+                                            reason_size);
+    if (status != EU4_OK) return status;
+    return validate_buffers(workload->buffers, workload->buffer_count, reason,
+                            reason_size);
+}
+
 
 static Eu4Status validate_uniform_set(const Eu4Uniform *uniforms, size_t count,
                                       char *reason, size_t reason_size) {
@@ -1564,16 +1589,8 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     if (workload->output_target >= workload->target_count) {
         return fail(reason, reason_size, @"ordered workload output is not a target");
     }
-    if ((workload->buffer_count > 0 && workload->buffers == NULL) ||
-        (workload->texture_count > 0 && workload->textures == NULL)) {
-        return fail(reason, reason_size, @"ordered resource descriptors are missing");
-    }
-    Eu4Status status = validate_texture_set(workload->textures,
-                                            workload->texture_count, true, reason,
-                                            reason_size);
-    if (status != EU4_OK) return status;
-    status = validate_buffers(workload->buffers, workload->buffer_count, reason,
-                              reason_size);
+    Eu4Status status = validate_resource_tables(workload, true, reason,
+                                                reason_size);
     if (status != EU4_OK) return status;
     for (size_t i = 0; i < workload->program_count; i++) {
         status = validate_program_descriptor(&workload->programs[i], reason,
@@ -1776,11 +1793,7 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
     if (status != EU4_OK) return status;
     status = validate_program_descriptor(&workload->program, reason, reason_size);
     if (status != EU4_OK) return status;
-    status = validate_texture_set(workload->textures, workload->texture_count,
-                                  false, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = validate_buffers(workload->buffers, workload->buffer_count, reason,
-                              reason_size);
+    status = validate_resource_tables(workload, false, reason, reason_size);
     if (status != EU4_OK) return status;
     Eu4DrawOperation draw = eu4_workload_single_draw_view(workload);
     return validate_draw_operation(workload, &draw, NULL, 0, reason, reason_size);

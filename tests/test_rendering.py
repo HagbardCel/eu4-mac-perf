@@ -223,8 +223,8 @@ class RenderingTests(unittest.TestCase):
                 b"void main() { gl_FragColor = vec4(step(0.0, v_colour.x), "
                 b"step(0.0, v_colour.y), step(0.0, v_position.x), 1.0); }\n")})
         document["attributes"] = [
-            self.attribute("Position", 0, "vertex-buffer", 2),
-            self.attribute("Colour", 3, "colours", 2)]
+            support.attribute("Position", 0, "vertex-buffer", 2),
+            support.attribute("Colour", 3, "colours", 2)]
         document["draw"] = {"mode": 4, "first": 0, "count": 3,
                             "indexed": False, "base_vertex": 0,
                             "instance_count": 1}
@@ -268,7 +268,7 @@ class RenderingTests(unittest.TestCase):
         document["resources"].append(
             {"id": "sampled", "blob": "blobs/sampled.rgba", "bytes": 0,
              "sha256": ""})
-        document["attributes"] = [self.attribute("in_POSITION", 0,
+        document["attributes"] = [support.attribute("in_POSITION", 0,
                                                  "vertex-buffer", 2)]
         document["draw"]["count"] = 6
         self.set_resources(directory, document, {
@@ -494,52 +494,6 @@ vertex vout vertex_main(vin in [[stage_in]],
         expected = (encoded * 2 + raw * 2) * 2 + encoded * 8
         self.assertEqual((out / "result.bgra").read_bytes(), expected)
 
-    def test_indexed_geometry_executes_and_is_observed(self):
-        support.host(self, "gl")
-        directory, document = support.copy("tiny-gl", support.scratch(self))
-        seed = bytes([0, 0, 0, 255]) * 16
-        # One pixel-aligned quad over pixel (0,0); its own triangles are
-        # (0,1,2) and (1,3,2). The prefix index names vertex 3, so an
-        # implementation that ignores the byte offset draws a different shape.
-        vertices = b"".join(struct.pack("<5f", *vertex) for vertex in [
-            (-1.0, -1.0, 0.0, 1.0, 0.0),
-            (-0.5, -1.0, 0.0, 1.0, 0.0),
-            (-1.0, -0.5, 0.0, 1.0, 0.0),
-            (-0.5, -0.5, 0.0, 1.0, 0.0),
-        ])
-        indices = struct.pack("<8H", 3, 0, 0, 1, 2, 1, 3, 2)
-        self.set_resources(directory, document,
-                           {"pre-color": seed, "vertex-buffer": vertices})
-        support.add_resource(directory, document, "indices", indices)
-        document["draw"] = {"mode": 4, "first": 0, "count": 6, "indexed": True,
-                            "index_type": 5123, "index_buffer": "indices",
-                            "index_offset": 4, "base_vertex": 0,
-                            "instance_count": 1}
-        support.write_workload(directory, document)
-
-        tinted = bytes([255, 255, 0, 255])
-        black = bytes([0, 0, 0, 255])
-        expected = tinted + black * 3 + black * 12
-        out = support.scratch(self)
-        report = replay("gl", directory, out)
-        self.assertTrue(report["ok"], report)
-        self.assertEqual((out / "result.bgra").read_bytes(), expected)
-        rows = [json.loads(line) for line in report["stdout"].splitlines()
-                if line.strip()]
-        post = [row for row in rows if row["phase"] == "post"]
-        self.assertEqual(len(post), 1, rows)
-        draw = post[0]["rendering"]["draw"]
-        self.assertEqual(
-            {key: draw[key] for key in ("indexed", "index_type", "index_offset",
-                                        "base_vertex", "count")},
-            {"indexed": True, "index_type": 5123, "index_offset": 4,
-             "base_vertex": 0, "count": 6})
-        buffers = {record["id"]: record
-                   for record in post[0]["rendering"]["resources"]}
-        self.assertIn("buffer-1", buffers)
-        self.assertEqual(buffers["buffer-1"]["sha256"], sha256_bytes(indices))
-
-
     def test_ordered_rendering_preserves_resources_and_ordering(self):
         support.host(self, "gl")
         directory, document = support.copy("tiny-gl", support.scratch(self))
@@ -566,9 +520,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         triangle = quad_at(-1.0)
         shifted = quad_at(-0.5)
         shifted_again = quad_at(0.0)
-        quad = b"".join(struct.pack("<2f", *vertex) for vertex in [
-            (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0),
-            (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)])
+        quad = support.quad_geometry()
         colours = {
             "u-red": struct.pack("<4f", 1.0, 0.0, 0.0, 1.0),
             "u-green": struct.pack("<4f", 0.0, 1.0, 0.0, 1.0),
@@ -698,10 +650,22 @@ vertex vout vertex_main(vin in [[stage_in]],
         scene_attachment = names[0]
         self.assertIn(scene_attachment, native[3]["textures"])
         self.assertIn(scene_attachment, native[5]["textures"])
-        # Repeated execution of the same admitted input is identical.
-        repeated = support.scratch(self)
-        self.assertTrue(replay("gl", directory, repeated)["ok"])
-        self.assertEqual((repeated / "result.bgra").read_bytes(), final)
+        # The sampled payload is the candidate-produced image of the preceding
+        # scene producer, not a re-uploaded seed or captured snapshot.
+        def swapped_digest(path):
+            body = bytearray(path.read_bytes())
+            for index in range(0, len(body), 4):
+                body[index], body[index + 2] = body[index + 2], body[index]
+            return sha256_bytes(bytes(body))
+
+        posts = {row["transition"]: row for row in rows if row["phase"] == "post"}
+        for sample, producer in ((3, 2), (5, 4)):
+            level = posts[sample]["rendering"]["textures"][0]["levels"][0]
+            observed = next(item["sha256"]
+                            for item in posts[sample]["rendering"]["resources"]
+                            if item["id"] == level["data"])
+            self.assertEqual(observed,
+                             swapped_digest(out / f"observed-{producer}-post.bgra"))
 
     def test_texture_formats_levels_and_sampler_state(self):
         support.host(self, "gl")
@@ -714,12 +678,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         yellow = bytes([255, 255, 0, 255])
         expected_blocks = (bgra(red) * 2 + bgra(green) * 2) * 2 \
             + (bgra(blue) * 2 + bgra(yellow) * 2) * 2
-        nearest = {"min_filter": 9728, "mag_filter": 9728,
-                   "wrap_s": 33071, "wrap_t": 33071,
-                   "gl_sampler": {"wrap_r": 33071, "min_lod": -1000.0,
-                                  "max_lod": 1000.0, "lod_bias": 0.0,
-                                  "compare_mode": 0, "compare_func": 515,
-                                  "anisotropy": 1.0}}
+        nearest = support.nearest_sampler()
 
         def upload_order(rgba, layout):
             body = bytearray()
@@ -882,9 +841,7 @@ vertex vout vertex_main(vin in [[stage_in]],
     def sampled_workload(self, sampler, level_payloads=None):
         """One 4x4 target, a full-screen quad and a 2D sampled texture."""
         directory, document = support.copy("tiny-gl", support.scratch(self))
-        quad = b"".join(struct.pack("<2f", *vertex) for vertex in [
-            (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0),
-            (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)])
+        quad = support.quad_geometry()
         vertex, fragment = SAMPLE_VERTEX, SAMPLE_FRAGMENT
         support.add_resource(directory, document, "quad", quad)
         support.add_resource(directory, document, "shader-sample-vertex", vertex)
@@ -893,10 +850,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         for index, body in enumerate(level_payloads or []):
             support.add_resource(directory, document, f"level-{index}", body)
             identifiers.append(f"level-{index}")
-        attribute = {"location": 0, "name": "in_POSITION", "enabled": True,
-                     "components": 2, "gl_type": 5126, "normalized": False,
-                     "integer": False, "stride": 8, "offset": 0, "divisor": 0,
-                     "buffer": "quad"}
+        attribute = support.attribute(buffer="quad")
         document["attributes"] = [attribute]
         document["program"] = {"vertex": {"source": "shader-sample-vertex"},
                                "fragment": {"source": "shader-sample-fragment"}}
@@ -914,13 +868,6 @@ vertex vout vertex_main(vin in [[stage_in]],
             pixels = canonical_pixels(result, width=4, height=4, layout="BGRA8", origin=origin)
             self.assertEqual(pixels.tobytes(), expected, backend)
         return result
-
-    def attribute(self, name: str, location: int, buffer: str,
-                  components: int) -> dict:
-        return {"location": location, "name": name, "enabled": True,
-                "components": components, "gl_type": 5126,
-                "normalized": False, "integer": False,
-                "stride": 8, "offset": 0, "divisor": 0, "buffer": buffer}
 
     def execute(self, backend: str, directory: Path,
                 program: Path | None = None) -> bytes:

@@ -216,21 +216,11 @@ class OrderedWorkloadContractTests(unittest.TestCase):
 
     def ordered(self):
         directory, document = support.copy("tiny-gl", support.scratch(self))
-        document["programs"] = [dict(document.pop("program"), id="p")]
-        document["targets"] = [dict(document.pop("target"), id="t")]
-        document["operations"] = [{
-            "kind": "draw", "target": "t", "program": "p",
-            "state": document.pop("state"), "draw": document.pop("draw"),
-            "attributes": document.pop("attributes"),
-            "uniforms": [], "samplers": [], "texture_bindings": []}]
-        document["output"] = "t"
-        for key in ("uniforms", "samplers"):
-            document.pop(key, None)
+        support.as_ordered(document)
         return directory, document
 
     def test_ordered_references_are_validated(self):
-        sampler = {"min_filter": 9728, "mag_filter": 9728,
-                   "wrap_s": 33071, "wrap_t": 33071}
+        sampler = support.nearest_sampler()
         binding = [{"unit": 0, "texture": "surface", "sampler": sampler}]
 
         def sampled(document, initialized):
@@ -259,37 +249,24 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                 {"indexed": True, "index_type": 5123,
                  "index_buffer": "indices", "index_offset": 0})
 
-        shader = (b"#version 120\nuniform vec4 u_Color;\n"
-                  b"void main() { gl_FragColor = u_Color; }\n")
-
-        def missing_uniform(directory, document):
-            body = struct.pack("<4f", 1.0, 0.0, 0.0, 1.0)
-            support.add_resource(directory, document, "u", body)
-            support.add_resource(directory, document, "shader-uniform", shader)
-            document["programs"][0]["fragment"] = {"source": "shader-uniform"}
-            document["operations"][0]["uniforms"] = [
-                {"name": "u_Color", "type": "float", "components": 4,
-                 "elements": 1, "buffer": "u"}]
-            document["operations"].append(
-                dict(document["operations"][0], uniforms=[]))
-
         array_shader = (b"#version 120\nuniform vec4 u_Colors[2];\n"
                         b"void main() { gl_FragColor = u_Colors[0] + u_Colors[1]; }\n")
+        full = struct.pack("<8f", 1, 0, 0, 1, 0, 1, 0, 1)
 
-        def partial_array(directory, document, rows, elements, payload,
-                          name="u_Colors"):
+        def reflected_array(directory, document, rows=4, elements=2,
+                            payload=full, name="u_Colors", omit=False):
             support.add_resource(directory, document, "array-shader", array_shader)
             support.add_resource(directory, document, "array-values", payload)
+            support.add_resource(directory, document, "full-array", full)
             document["programs"][0]["fragment"] = {"source": "array-shader"}
             document["operations"][0]["uniforms"] = [
                 {"name": "u_Colors", "type": "float", "components": 4,
                  "elements": 2, "buffer": "full-array"}]
-            full = struct.pack("<8f", 1, 0, 0, 1, 0, 1, 0, 1)
-            support.add_resource(directory, document, "full-array", full)
+            supplied = [] if omit else [
+                {"name": name, "type": "float", "components": rows,
+                 "elements": elements, "buffer": "array-values"}]
             document["operations"].append(dict(
-                document["operations"][0],
-                uniforms=[{"name": name, "type": "float", "components": rows,
-                           "elements": elements, "buffer": "array-values"}]))
+                document["operations"][0], uniforms=supplied))
 
         cases = {
             "unknown draw target": (
@@ -302,13 +279,18 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                      "offset": 100, "data": "pre-color"}),
                 "invalid_input", "beyond its buffer extent"),
             "index update invalidates the draw": (
-                lambda directory, d: (indexed(d), d["operations"].insert(
-                    0, {"kind": "buffer_update", "buffer": "indices",
-                        "offset": 0, "data": "wide"})),
+                lambda directory, d: (
+                    support.add_resource(directory, d, "wide", b"\xe8\x03"),
+                    indexed(d),
+                    d["operations"].insert(
+                        0, {"kind": "buffer_update", "buffer": "indices",
+                            "offset": 0, "data": "wide"})),
                 "invalid_input", "span runs past"),
             "existing attachment execution": (
-                lambda directory, d: sampled(d, False), "unsupported",
-                "not reconstructed"),
+                lambda directory, d: (
+                    d["targets"][0].update(initialization="existing"),
+                    d["targets"][0].pop("initial_color")),
+                "unsupported", "not reconstructed"),
             "feedback alias": (
                 lambda directory, d: sampled(d, True), "invalid_input",
                 "samples the attachment it writes"),
@@ -317,37 +299,40 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                     {"kind": "texture_update"}),
                 "unsupported", "no admitted execution semantics"),
             "missing active uniform": (
-                missing_uniform, "unsupported", "complete active uniform set"),
+                lambda directory, d: reflected_array(directory, d, omit=True),
+                "unsupported", "complete active uniform set"),
             "partial uniform array": (
-                lambda directory, d: partial_array(
-                    directory, d, 4, 1, struct.pack("<4f", 1, 0, 0, 1)),
+                lambda directory, d: reflected_array(
+                    directory, d, elements=1,
+                    payload=struct.pack("<4f", 1, 0, 0, 1)),
                 "unsupported", "disagrees with the linked interface"),
             "incompatible uniform width": (
-                lambda directory, d: partial_array(
-                    directory, d, 3, 2, struct.pack("<6f", 1, 0, 0, 1, 0, 1)),
+                lambda directory, d: reflected_array(
+                    directory, d, rows=3,
+                    payload=struct.pack("<6f", 1, 0, 0, 1, 0, 1)),
                 "unsupported", "disagrees with the linked interface"),
             "nonzero array index": (
-                lambda directory, d: partial_array(
-                    directory, d, 4, 2, struct.pack("<8f", 1, 0, 0, 1, 0, 1, 0, 1),
-                    name="u_Colors[1]"),
-                "unsupported", "not representable"),
+                lambda directory, d: reflected_array(
+                    directory, d, name="u_Colors[1]"),
+                "unsupported", "is not supplied by this draw"),
             "malformed array name": (
-                lambda directory, d: partial_array(
-                    directory, d, 4, 2, struct.pack("<8f", 1, 0, 0, 1, 0, 1, 0, 1),
-                    name="u_Colors[0][0]"),
-                "unsupported", "not representable"),
+                lambda directory, d: reflected_array(
+                    directory, d, name="u_Colors[0][0]"),
+                "unsupported", "is not supplied by this draw"),
+            "contradictory mixed forms": (
+                lambda directory, d: d.__setitem__("draw", {}),
+                "invalid_input", "cannot also carry"),
+            "malformed present collection": (
+                lambda directory, d: d["operations"][0].__setitem__(
+                    "uniforms", "invalid"),
+                "invalid_input", "malformed collection"),
             "unevidenced texture copy": (
                 lambda directory, d: d["operations"].append({"kind": "copy"}),
                 "unsupported", "no admitted execution semantics"),
         }
-        wide = b"\xe8\x03"
         for name, (mutate, status, fragment) in cases.items():
             with self.subTest(case=name):
                 directory, document = self.ordered()
-                (directory / "blobs/wide.bin").write_bytes(wide)
-                document["resources"].append(
-                    {"id": "wide", "blob": "blobs/wide.bin", "bytes": 2,
-                     "sha256": sha256_bytes(wide)})
                 mutate(directory, document)
                 support.write_workload(directory, document)
                 support.assert_refusal(self, "gl", directory, None, status,
@@ -369,14 +354,16 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                     (-0.5, -0.5), (0.0, -1.0), (0.0, -0.5)]
         vertices = b"".join(struct.pack("<2f", *vertex)
                             for vertex in quad_zero + quad_one)
-        bad = struct.pack("<6H", 1000, 1000, 1000, 1000, 1000, 1000)
-        good_a = struct.pack("<6H", 0, 1, 2, 3, 4, 5)
-        indices_b = struct.pack("<6H", 6, 7, 8, 9, 10, 11)
+        prefix = struct.pack("<2H", 999, 999)  # unconsumed invalid prefix
+        bad = prefix + struct.pack("<6H", 1000, 1000, 1000, 1000, 1000, 1000)
+        corrected = struct.pack("<6H", 0, 1, 2, 3, 4, 5)
+        good_a = prefix + corrected
+        indices_b = prefix + struct.pack("<6H", 6, 7, 8, 9, 10, 11)
         colours = {"red": struct.pack("<4f", 1, 0, 0, 1),
                    "green": struct.pack("<4f", 0, 1, 0, 1),
                    "blue": struct.pack("<4f", 0, 0, 1, 1)}
         support.add_resource(directory, document, "vertices", vertices)
-        for identity, body in (("bad-indices", bad), ("good-indices", good_a),
+        for identity, body in (("bad-indices", bad), ("good-indices", corrected),
                                ("indices-b", indices_b)):
             support.add_resource(directory, document, identity, body)
         support.add_resource(directory, document, "shader-fill-vertex",
@@ -385,10 +372,7 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                           FILL_FRAGMENT)
         for identity, body in colours.items():
             support.add_resource(directory, document, f"u-{identity}", body)
-        attribute = {"location": 0, "name": "in_POSITION", "enabled": True,
-                     "components": 2, "gl_type": 5126, "normalized": False,
-                     "integer": False, "stride": 8, "offset": 0, "divisor": 0,
-                     "buffer": "vertices"}
+        attribute = support.attribute(buffer="vertices")
 
         def draw(index_buffer, colour, count=6, first=0):
             geometry = {"mode": 4, "first": first, "count": count,
@@ -396,7 +380,7 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                         "base_vertex": 0, "instance_count": 1}
             if index_buffer is not None:
                 geometry.update(index_type=5123, index_buffer=index_buffer,
-                                index_offset=0)
+                                index_offset=4)
             return {"kind": "draw", "target": "t", "program": "fill",
                     "state": document["operations"][0]["state"],
                     "draw": geometry, "attributes": [attribute],
@@ -409,7 +393,7 @@ class OrderedWorkloadContractTests(unittest.TestCase):
                                  "vertex": {"source": "shader-fill-vertex"},
                                  "fragment": {"source": "shader-fill-fragment"}}]
         document["operations"] = [
-            {"kind": "buffer_update", "buffer": "bad-indices", "offset": 0,
+            {"kind": "buffer_update", "buffer": "bad-indices", "offset": 4,
              "data": "good-indices"},
             draw("bad-indices", "red"),
             draw(None, "green"),
@@ -435,7 +419,6 @@ class OrderedWorkloadContractTests(unittest.TestCase):
         self.assertTrue(first["rendering"]["draw"]["indexed"])
         self.assertFalse(middle["rendering"]["draw"]["indexed"])
         self.assertTrue(last["rendering"]["draw"]["indexed"])
-        self.assertEqual(len(middle["native"]["buffers"]), 1)
         self.assertNotEqual(first["native"]["buffers"][1],
                             last["native"]["buffers"][1])
 

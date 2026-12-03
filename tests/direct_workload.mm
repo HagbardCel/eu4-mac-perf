@@ -400,19 +400,20 @@ int main(int argc, char **argv) {
 
         /* Ordered execution control: invalid initial index bytes are corrected
          * by operation 0 and consumed by operation 1. */
-        float ordered_vertices[15] = {
-            -1.0f, -1.0f, 0.0f, 1.0f, 0.0f,
-            -0.5f, -1.0f, 0.0f, 1.0f, 0.0f,
-            -1.0f, -0.5f, 0.0f, 1.0f, 0.0f};
         uint16_t bad_indices[3] = {1000, 1000, 1000};
         uint16_t good_indices[3] = {0, 1, 2};
         uint16_t original_bad[3];
         memcpy(original_bad, bad_indices, sizeof(bad_indices));
-        Eu4Buffer ordered_buffers[3] = {
-            {{(const uint8_t *)ordered_vertices, sizeof(ordered_vertices)}},
-            {{(const uint8_t *)bad_indices, sizeof(bad_indices)}},
-            {{(const uint8_t *)good_indices, sizeof(good_indices)}}};
-        Eu4Attribute ordered_attributes[2] = {attributes[0], attributes[1]};
+        Eu4Buffer ordered_buffers[2] = {
+            workload.buffers[0],
+            {{(const uint8_t *)bad_indices, sizeof(bad_indices)}}};
+        Eu4DrawOperation draw = eu4_workload_single_draw_view(&workload);
+        draw.draw.indexed = true;
+        draw.draw.index_type = 0x1403u;
+        draw.draw.index_buffer = 1;
+        draw.draw.index_offset = 0;
+        draw.draw.count = 3;
+        draw.draw.base_vertex = 0;
         Eu4Operation ordered_operations[2] = {};
         ordered_operations[0].kind = EU4_OP_BUFFER_UPDATE;
         ordered_operations[0].value.buffer_update.buffer = 1;
@@ -420,68 +421,60 @@ int main(int argc, char **argv) {
         ordered_operations[0].value.buffer_update.data =
             (Eu4Bytes){(const uint8_t *)good_indices, sizeof(good_indices)};
         ordered_operations[1].kind = EU4_OP_DRAW;
-        Eu4DrawOperation *ordered_draw = &ordered_operations[1].value.draw;
-        ordered_draw->target = 0;
-        ordered_draw->program = 0;
-        ordered_draw->draw =
-            (Eu4Draw){.mode = 4, .first = 0, .count = 3, .indexed = true,
-                      .index_type = 0x1403u, .index_buffer = 1,
-                      .index_offset = 0, .base_vertex = 0,
-                      .instance_count = 1};
-        ordered_draw->state = workload.state;
-        ordered_draw->attributes = ordered_attributes;
-        ordered_draw->attribute_count = 2;
-        Eu4Target ordered_target = workload.target;
-        ordered_target.color_texture = -1;
-        Eu4Program ordered_program = workload.program;
+        ordered_operations[1].value.draw = draw;
         Eu4Workload ordered = {
-            .buffers = ordered_buffers, .buffer_count = 3,
-            .attributes = ordered_attributes, .attribute_count = 2,
-            .targets = &ordered_target, .target_count = 1,
-            .programs = &ordered_program, .program_count = 1,
+            .buffers = ordered_buffers, .buffer_count = 2,
+            .attributes = draw.attributes, .attribute_count = draw.attribute_count,
+            .targets = &workload.target, .target_count = 1,
+            .programs = &workload.program, .program_count = 1,
             .operations = ordered_operations, .operation_count = 2,
             .output_target = 0};
-        if (eu4_workload_validate(&ordered, reason, sizeof(reason)) != EU4_OK ||
-            eu4_workload_validate(&ordered, reason, sizeof(reason)) != EU4_OK ||
-            memcmp(original_bad, bad_indices, sizeof(bad_indices)) != 0) {
-            fprintf(stderr, "repeated ordered validation changed initial bytes: %s\n",
-                    reason);
-            failures++;
-        }
-
-        void *cursor_context = NULL, *cursor_format = NULL;
-        if (eu4_gl_context_open(&cursor_context, &cursor_format, reason,
-                                sizeof(reason)) != EU4_OK) {
-            fprintf(stderr, "ordered control has no native context: %s\n", reason);
+        bool ordered_valid =
+            eu4_workload_validate(&ordered, reason, sizeof(reason)) == EU4_OK &&
+            eu4_workload_validate(&ordered, reason, sizeof(reason)) == EU4_OK &&
+            memcmp(original_bad, bad_indices, sizeof(bad_indices)) == 0;
+        if (!ordered_valid) {
+            fprintf(stderr, "ordered control validation failed: %s\n", reason);
             failures++;
         } else {
-            CGLSetCurrentContext((CGLContextObj)cursor_context);
-            Eu4GlResources *cursor = NULL;
-            if (gl_prepare(&ordered, &cursor, reason, sizeof(reason)) != EU4_OK) {
-                fprintf(stderr, "ordered control preparation failed: %s\n", reason);
+            void *cursor_context = NULL, *cursor_format = NULL;
+            if (eu4_gl_context_open(&cursor_context, &cursor_format, reason,
+                                    sizeof(reason)) != EU4_OK) {
+                fprintf(stderr, "ordered control has no native context: %s\n",
+                        reason);
                 failures++;
             } else {
-                if (gl_execute_operation(cursor, 1, reason, sizeof(reason)) !=
-                    EU4_INVALID_INPUT) {
-                    fprintf(stderr, "a skipped operation was admitted\n");
+                CGLSetCurrentContext((CGLContextObj)cursor_context);
+                Eu4GlResources *cursor = NULL;
+                if (gl_prepare(&ordered, &cursor, reason, sizeof(reason)) !=
+                    EU4_OK) {
+                    fprintf(stderr, "ordered control preparation failed: %s\n",
+                            reason);
                     failures++;
+                } else {
+                    const struct {
+                        size_t index;
+                        Eu4Status expected;
+                    } sequence[] = {{1, EU4_INVALID_INPUT}, {0, EU4_OK},
+                                    {0, EU4_INVALID_INPUT}, {1, EU4_OK}};
+                    for (size_t step = 0;
+                         step < sizeof(sequence) / sizeof(sequence[0]); step++) {
+                        Eu4Status observed = gl_execute_operation(
+                            cursor, sequence[step].index, reason,
+                            sizeof(reason));
+                        if (observed != sequence[step].expected) {
+                            fprintf(stderr,
+                                    "ordered control step %zu: expected %d, got %d (%s)\n",
+                                    step, (int)sequence[step].expected,
+                                    (int)observed, reason);
+                            failures++;
+                            break;
+                        }
+                    }
                 }
-                if (gl_execute_operation(cursor, 0, reason, sizeof(reason)) != EU4_OK) {
-                    fprintf(stderr, "the first operation was refused: %s\n", reason);
-                    failures++;
-                }
-                if (gl_execute_operation(cursor, 0, reason, sizeof(reason)) !=
-                    EU4_INVALID_INPUT) {
-                    fprintf(stderr, "a repeated operation was admitted\n");
-                    failures++;
-                }
-                if (gl_execute_operation(cursor, 1, reason, sizeof(reason)) != EU4_OK) {
-                    fprintf(stderr, "the indexed operation was refused: %s\n", reason);
-                    failures++;
-                }
+                gl_release(cursor);
+                eu4_gl_context_close(cursor_context, cursor_format);
             }
-            gl_release(cursor);
-            eu4_gl_context_close(cursor_context, cursor_format);
         }
         Trial trial;
         auto reset = [&] {
@@ -543,6 +536,8 @@ int main(int argc, char **argv) {
                [](Trial &t) { t.workload.draw.base_vertex = 1; });
         reject("missing buffer reference", "missing buffer",
                [](Trial &t) { t.attributes[0].buffer_index = 1; });
+        reject("single-draw texture alias", "alias a texture",
+               [](Trial &t) { t.workload.target.color_texture = 0; });
 
         reset();
         trial.workload.program.constants = constants;

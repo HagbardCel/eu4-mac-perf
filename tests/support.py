@@ -86,6 +86,32 @@ def add_resource(directory: Path, document: dict, identity: str,
     return blob
 
 
+def attribute(name: str = "in_POSITION", location: int = 0,
+              buffer: str = "vertex-buffer", components: int = 2,
+              stride: int = 8, offset: int = 0) -> dict:
+    return {"location": location, "name": name, "enabled": True,
+            "components": components, "gl_type": 5126, "normalized": False,
+            "integer": False, "stride": stride, "offset": offset, "divisor": 0,
+            "buffer": buffer}
+
+
+def quad_geometry() -> bytes:
+    import struct
+
+    return b"".join(struct.pack("<2f", *vertex) for vertex in [
+        (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0),
+        (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)])
+
+
+def nearest_sampler() -> dict:
+    return {"min_filter": 9728, "mag_filter": 9728,
+            "wrap_s": 33071, "wrap_t": 33071,
+            "gl_sampler": {"wrap_r": 33071, "min_lod": -1000.0,
+                           "max_lod": 1000.0, "lod_bias": 0.0,
+                           "compare_mode": 0, "compare_func": 515,
+                           "anisotropy": 1.0}}
+
+
 def as_ordered(document: dict, target: str = "t", program: str = "p") -> dict:
     """Convert one single-draw document into the one-operation ordered form."""
     document["programs"] = [dict(document.pop("program"), id=program)]

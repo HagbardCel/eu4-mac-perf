@@ -2,26 +2,27 @@
 
 The architectural target is 29,500 maintained physical lines. The consolidated
 baseline was 14,860 (11,760 implementation and enabling, 3,100 tests). Ordered
-OpenGL execution adds 2,391 maintained lines: 1,563 implementation and enabling
-and 828 tests, for 17,251 total. This exceeds the proposed +2,000 ceiling by
-391 lines; the deviation is itemised below and requires an allocation decision.
+OpenGL execution adds 2,337 maintained lines: 1,558 implementation and enabling
+and 779 tests, for 17,197 total. This exceeds the proposed +2,000 ceiling by
+337 lines and the review objective of +2,100 by 237 lines; the deviation is
+itemised below and reported for operator review.
 
 | Responsibility | Consolidated | Ordered execution | Net |
 | --- | ---: | ---: | ---: |
 | Engine reconstruction | 150 | 150 | 0 |
 | Common workload contract | 1,839 | 2,598 | +759 |
-| OpenGL backend | 807 | 1,440 | +633 |
+| OpenGL backend | 807 | 1,418 | +611 |
 | Metal backend | 1,258 | 1,258 | 0 |
-| Acquisition and replay, including native adapters | 2,931 | 3,052 | +121 |
+| Acquisition and replay, including native adapters | 2,931 | 3,069 | +138 |
 | Independent qualification | 2,126 | 2,141 | +15 |
 | Research | 810 | 810 | 0 |
 | Shader translation | 425 | 425 | 0 |
 | Native agent integration | 793 | 793 | 0 |
 | Shared enabling primitives | 459 | 494 | +35 |
 | Build and executable configuration | 162 | 162 | 0 |
-| **Implementation and enabling** | **11,760** | **13,323** | **+1,563** |
-| Tests | 3,100 | 3,928 | +828 |
-| **Total** | **14,860** | **17,251** | **+2,391** |
+| **Implementation and enabling** | **11,760** | **13,318** | **+1,558** |
+| Tests | 3,100 | 3,879 | +779 |
+| **Total** | **14,860** | **17,197** | **+2,337** |
 
 Acquisition and replay includes `renderer/adapter*`, `tools/capture*` and
 `tools/replay.py`. Qualification includes `validation/`. Shared primitives
@@ -43,14 +44,14 @@ exceeds that ceiling and shifts the distribution:
 | Component | Preferred | Maximum | Actual |
 | --- | ---: | ---: | ---: |
 | Canonical workload and ordered validation | +320 | +430 | +759 |
-| OpenGL backend | +440 | +570 | +633 |
-| Shared observation primitives | +220 | +300 | +97 |
+| OpenGL backend | +440 | +570 | +611 |
+| Shared observation primitives | +220 | +300 | +114 |
 | Replay adapter and native host | +80 | +100 | +24 |
 | Qualification interface | +100 | +130 | +15 |
 | Shared enabling primitives | 0 | 0 | +35 |
 | Build and enabling | +20 | +30 | 0 |
-| Tests | +320 | +440 | +828 |
-| **Total** | **+1,500** | **+2,000** | **+2,391** |
+| Tests | +320 | +440 | +779 |
+| **Total** | **+1,500** | **+2,000** | **+2,337** |
 
 The workload contract and the OpenGL backend exceeded their individual
 allocations because the ordered representation, temporal validation, the
@@ -92,12 +93,17 @@ temporal/effective-byte validation, execution-order and repeated-validation
 controls, strict uniform admission, and framebuffer sRGB conversion. No
 behavioural control was removed to meet the target.
 
-A further 150–250 lines could be removed by converting the synthetic ordered
-and texture test documents into fixture JSON data (excluded from the census,
-as `tests/fixtures/` already is). That migration is not taken here because it
-would move reviewable input construction out of the tests into opaque data
-files and risks weakening the independently specified expectations; it should
-be an explicit decision.
+This pass also preserved the original acquisition domain: capture-scope
+observation retains only the level-zero content and its original sampler
+applicability checks, while full observation keeps the generalized level
+traversal. The capability probes, duplicate single-draw views and program scans,
+duplicate validators, duplicate test bodies and the standalone indexed test were
+removed; uniform matching and clear submission each have one implementation.
+
+No maintained synthetic workload construction was moved into excluded fixture
+JSON, and no behavioural control was removed to meet the target. The remaining
+deviation consists of the reflected uniform interface, native-level observation,
+the ordered direct-native control and the retained scientific regressions.
 
 ## Reproduce the census
 
