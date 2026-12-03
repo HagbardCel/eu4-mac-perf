@@ -13,6 +13,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+
+import numpy as np
 from pathlib import Path
 import shutil
 import subprocess
@@ -1237,6 +1239,58 @@ def ordered_continuity_problems(rows: list[dict], draws: list[dict],
         problems.append(f"{mode} distinct targets share one attachment")
     return problems
 
+def target_image_at(workload: dict, target_id: str, operation_index: int,
+                    draw_images: list) -> bytes:
+    """The owner target's analytically reconstructed canonical image."""
+    targets = {item["id"]: item for item in workload["targets"]}
+    target = targets[target_id]
+    width, height = target["width"], target["height"]
+    if target["initialization"] == "seed":
+        seed = target["initial_color"]
+        image = canonical_pixels(blob_bytes(workload, seed["blob"]),
+                                 width=width, height=height,
+                                 layout=seed["layout"], origin=seed["origin"]).copy()
+    elif target["initialization"] == "clear":
+        colour = [int(round(max(0.0, min(1.0, value)) * 255))
+                  for value in target["clear_color"]]
+        image = np.zeros((height, width, 4), dtype=np.uint8)
+        image[:, :] = colour
+    else:
+        raise QualificationProblem(
+            "invalid_provenance",
+            "an existing target has no analytic initial image")
+    draws = ordered_draws(workload)
+    by_operation = {draw["operation_index"]: index
+                    for index, draw in enumerate(draws)}
+    for index, operation in enumerate(workload["operations"][:operation_index]):
+        if operation.get("target") != target_id:
+            continue
+        if operation.get("kind") == "draw":
+            ordinal = by_operation[index]
+            image = canonical_pixels(draw_images[ordinal][1], width=width,
+                                     height=height, layout="RGBA8",
+                                     origin="top_left").copy()
+        elif operation.get("kind") == "clear":
+            if not (operation.get("mask", 0) & 0x4000):
+                continue
+            clear = operation
+            if clear["state"]["color_mask"] == [0, 0, 0, 0]:
+                continue
+            box = clear["state"].get("scissor") or {}
+            if box.get("enabled"):
+                x, y, w, h = box["box"]
+            else:
+                x, y, w, h = 0, 0, width, height
+            top = height - y - h
+            colours = [int(round(max(0.0, min(1.0, value)) * 255))
+                       for value in clear["color"]]
+            for row in range(max(0, top), min(height, top + h)):
+                for column in range(max(0, x), min(width, x + w)):
+                    for channel in range(4):
+                        if clear["state"]["color_mask"][channel]:
+                            image[row, column, channel] = colours[channel]
+    return image.tobytes()
+
 def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                    prepared: tuple) -> dict:
     workload, directory, reference, omission, draw_images, omit_images,         _evidence = prepared
@@ -1375,9 +1429,10 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                     "rendering"]["resources"] if item["id"] == level["data"])
                 if mode == "draw":
                     expected = canonical_pixels(
-                        draw_images[producer][1], width=owner["width"],
-                        height=owner["height"], layout="RGBA8",
-                        origin="top_left")[::-1].tobytes()
+                        target_image_at(workload, owner["id"],
+                                        draw["operation_index"], draw_images),
+                        width=owner["width"], height=owner["height"],
+                        layout="RGBA8", origin="top_left")[::-1].tobytes()
                     if sha256_bytes(expected) != record["sha256"]:
                         problems.append(
                             f"draw {ordinal} sampled attachment payload differs")
