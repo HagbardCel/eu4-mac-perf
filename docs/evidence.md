@@ -8,6 +8,8 @@ $EU4_EVIDENCE_ROOT/
 │   ├── synthetic-gl/{input,reference}/
 │   ├── offscreen/{input,reference}/
 │   ├── sprite/{input,reference}/
+│   ├── translated-bindings/{input,reference}/
+│   ├── translated-geometry/{input,reference}/
 │   └── constant-buffer/{input,reference}/
 ├── import/                   one import record per workload: source revision, hashes, transformations
 ├── original/                 retained original evidence, read-only
@@ -162,6 +164,29 @@ Historical source: `.local/r3-original-evidence/`, locator key `74c3f427-1fed-45
 
 Selected draw: `_GfxDraw`, caller RVA `0xed7ba9`, `glDrawArrays(5, 0, 4)`, texture 447 level 0, RGBA8, 864 × 558, x86-64 legacy CGL under Rosetta.
 
+### Authentic offscreen translation gate
+
+The retained authentic offscreen program is the intended first authentic
+translation target. Translating it through the public interface against the
+pinned workload refuses it before compilation:
+
+```
+$ python3.14 -m tools.shader_translate --input <offscreen input> --out <fresh-dir>
+translation refused: captured uniform UNIFORM1[0] is outside the supported
+floating-point scalar/vector subset
+```
+
+| Identity | Value |
+| --- | --- |
+| Workload manifest | `798a38e6de22e30541ea225f0242af72c943209cf1734eed805a7303ac693f08` |
+| Original vertex source | `daa5cc914bf99d3d648b406df66944008f094d039f29352302344a871f95e7c2`, 18,623 bytes |
+| Original fragment source | `4b21816285bcd71041a2c52b8e9b2cc86db71947e6201d455a54b38863c6d4eb`, 18,226 bytes |
+
+The captured uniform is a nine-element array, and both sources contain
+preprocessor directives. The translator refuses the unsupported construct
+rather than rewriting the original program, so there is no authentic translated
+Metal observation and no `offscreen-metal-translated` qualification case.
+
 ### sprite
 
 Historical source: `.local/m5/experiments/sprite-gl-ref-09/` in the primary checkout, bound by `analysis/m5/evidence-manifest.json` at the pinned revision.
@@ -196,6 +221,27 @@ Historical source: `.local/m5/experiments/sprite-gl-ref-09/` in the primary chec
   pipeline reproduce one independently specified synthetic image exactly; it
   establishes nothing about authentic EU4 shader equivalence.
 
+### translated-bindings
+
+- Evidence tier: synthetic.
+- Original source: the maintained combined shader-resource differential (two
+  non-contiguous sampled units 3 and 7, `float`/`vec2`/`vec3`/`vec4` ordinary
+  uniforms with vertex-only, fragment-only and shared-stage declarations, a
+  4 × 4 BGRA8 lower-left seed and no blending).
+- Normalized workload: `workloads/translated-bindings/input/workload.json`.
+- Protected reference: `reference/expected.rgba`, RGBA8 top-left, 64 bytes
+  (SHA-256 `00f7532d2d084494ae2d18c6fe71d2cf98b00281b0cd8f79a0346af60297fce8`).
+  It is the mathematically specified result and was corroborated by an exact
+  reconstructed OpenGL execution of the same workload before admission
+  (manifest SHA-256 `c44f1cb49a9c07ddcddfdeadcb978cf230b45bd427d44bcc3334513b32e711de`).
+- Identity: pinned in `validation/qualify.py`; bound by
+  `import/translated-bindings.json`.
+- Scope: synthetic translated Metal execution only. It establishes the derived
+  uniform layout (16-byte slots at offsets 0/16/32/48, stage masks 2/3/1/2),
+  multiple non-contiguous sampled units, shared texture identity preparation,
+  uniform-value independence from the executable and exact alpha preservation.
+  It establishes nothing about authentic EU4 shader equivalence.
+
 ### constant-buffer
 
 Historical source: `analysis/reconstruction/_GfxSetConstantBuffer/` at the pinned revision.
@@ -212,6 +258,8 @@ Historical source: `analysis/reconstruction/_GfxSetConstantBuffer/` at the pinne
 | `synthetic-gl` | restricted package blobs, re-serialized; the captured depth (`1.0`) and stencil (`0`) clear history is carried explicitly | `expected.bgra`, BGRA8, lower-left, 16 px |
 | `offscreen` | restricted package blobs, re-serialized; initial colour is the original pre-draw observation | `post.bgra` (original post-draw observation, RGBA8, lower-left) and `pre.bgra` |
 | `sprite` | captured vertex stream, 112-byte constant block, captured BGRA texture, shader sources; the captured cull state is enabled with its mode unrecorded, so the workload records `effect_unobserved` | `post.bgra` and `pre.bgra`, both BGRA8, lower-left |
+| `translated-bindings` | synthetic 4 × 4 workload with two 2 × 2 RGBA8 textures on units 3 and 7 and four ordinary float uniforms | `expected.rgba`, RGBA8, top-left, 16 px |
+| `translated-geometry` | synthetic 4 × 4 workload with attributes at locations 0 and 3 | `expected.rgba`, RGBA8, top-left, 16 px |
 | `constant-buffer` | frozen scenario corpus | frozen reference corpus |
 
 Verification performed during migration:
@@ -302,6 +350,29 @@ report artifacts that carry them:
 - Scientific scope: original OpenGL Simple draw observation with descriptor, pre- and post-draw BGRA, vertex input, operation records, shader-input digest, the recorded Metal candidate and window-presentation evidence.
 - Known limitations: the recorded candidate is candidate output, not an original observation; window visibility is separate from attachment equality.
 - Normalized workload: not yet implemented.
+
+### Authentic offscreen translation gate
+
+The retained authentic offscreen program is the intended first authentic
+translation target. Translating it through the public interface against the
+pinned workload refuses it before compilation:
+
+```
+$ python3.14 -m tools.shader_translate --input <offscreen input> --out <fresh-dir>
+translation refused: captured uniform UNIFORM1[0] is outside the supported
+floating-point scalar/vector subset
+```
+
+| Identity | Value |
+| --- | --- |
+| Workload manifest | `798a38e6de22e30541ea225f0242af72c943209cf1734eed805a7303ac693f08` |
+| Original vertex source | `daa5cc914bf99d3d648b406df66944008f094d039f29352302344a871f95e7c2`, 18,623 bytes |
+| Original fragment source | `4b21816285bcd71041a2c52b8e9b2cc86db71947e6201d455a54b38863c6d4eb`, 18,226 bytes |
+
+The captured uniform is a nine-element array, and both sources contain
+preprocessor directives. The translator refuses the unsupported construct
+rather than rewriting the original program, so there is no authentic translated
+Metal observation and no `offscreen-metal-translated` qualification case.
 
 ### sprite
 

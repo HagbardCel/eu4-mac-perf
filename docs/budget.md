@@ -75,3 +75,35 @@ The growth approval rules are in [AGENTS.md](../AGENTS.md). Historical
 phase allocations and operator approvals, including native observation
 (`0b68d6ca`) and G.1 (`5546aa31`), are preserved in the
 [merged G.1 budget record](https://github.com/HagbardCel/eu4-mac-perf/blob/d153b478/docs/budget.md).
+
+## Shader resource bindings
+
+The shader-resource expansion extends the existing translator, derived Metal
+program description and backend instead of adding a subsystem. It introduces no
+maintained source file, CLI, dependency, native host, rendering backend or
+workload format; the only new artifact field is additive within
+`program.json` version 1.
+
+| Responsibility | Consolidated | Current | Net |
+| --- | ---: | ---: | ---: |
+| Shader translation | 425 | 545 | +120 |
+| Metal backend | 1,258 | 1,637 | +379 |
+| Acquisition and replay | 2,931 | 2,998 | +67 |
+| Independent qualification | 2,126 | 2,152 | +26 |
+| **Implementation and enabling** | **11,760** | **12,352** | **+592** |
+| Tests | 3,100 | 3,319 | +219 |
+| **Total** | **14,860** | **15,671** | **+811** |
+
+The Metal-backend growth is `renderer/metal/backend.h` (+18),
+`renderer/metal/backend.mm` (+361) and the unchanged Sprite shader; acquisition
+and replay growth is `renderer/adapter_metal.mm` (+67). The derived program
+description and its artifact decoding are therefore +85 together. Test growth is
+`tests/test_rendering.py` (+146) and `tests/test_shader_translation.py` (+73);
+the new combined differential, the mutation controls and the translator refusal
+controls protect the new interface without adding a test method per feature.
+
+Net growth is +811 physical LOC against the proposed ceiling of +900, and it is
+above the standing +500 approval threshold. The operator authorised this
+implementation explicitly; no additional scientific capability outside the
+approved scope was added. The post-change repository total is 15,671 of the
+29,500 maintained physical LOC target, leaving 13,829.
