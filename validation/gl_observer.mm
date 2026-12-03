@@ -63,7 +63,8 @@ static void write_context(const Eu4GlObservation *observation) {
 static void write_phase(const Eu4GlObservation *observation, int phase,
                         NSString *label, uint32_t index_type, int submitted) {
     NSDictionary *record = eu4_gl_phase_record(observation, phase, label,
-                                               transition, index_type, submitted);
+                                               transition, index_type, submitted,
+                                               nil);
     NSData *row = [NSJSONSerialization dataWithJSONObject:record options:0
                                                    error:NULL];
     if (row == nil || fwrite(row.bytes, 1, row.length, stdout) != row.length ||
@@ -75,8 +76,9 @@ static void write_phase(const Eu4GlObservation *observation, int phase,
                  label.UTF8String) >= (int)sizeof(path)) {
         die(8, @"observation output path is too long");
     }
-    NSData *image = [NSData dataWithBytes:observation->image[phase]
-                                   length:observation->image_bytes[phase]];
+    NSData *image = [NSData dataWithBytesNoCopy:(void *)observation->image[phase]
+                                         length:observation->image_bytes[phase]
+                                   freeWhenDone:NO];
     if (![image writeToFile:[NSString stringWithUTF8String:path] atomically:NO]) {
         die(8, @"cannot write the observed attachment");
     }

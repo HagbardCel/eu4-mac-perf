@@ -16,6 +16,7 @@
 
 #include "adapter.h"
 #include "draw_semantics.h"
+#include "gl/backend.h"
 #include "workload.h"
 
 static Eu4Bytes borrowed(NSData *data) {
@@ -50,318 +51,260 @@ static void expect_status(const char *label, const Eu4Workload *workload,
 
 
 
-/* Injected-interception control. The fixture supplies the vertex buffer and a
- * sampled texture is added here; the shader pair carries one known float
- * uniform. Additive blending makes duplicate, missing and correct forwarding
- * distinguishable. This is a test host, not a maintained execution mode. */
-typedef struct {
-    GLint active_texture;
-    GLint binding_active;
-    GLint binding_unit0;
-    GLint array_buffer;
-    GLint pixel_pack_buffer;
-    GLint pack_alignment;
-    GLint pack_row_length;
-    GLint pack_skip_pixels;
-    GLint pack_skip_rows;
-    GLint pack_swap_bytes;
-    GLint read_buffer;
-    GLint draw_buffer;
-    GLint program;
-    GLint draw_framebuffer;
-    GLint read_framebuffer;
-} CaptureState;
-
+/* Injected-interception control. The capture workload is built as canonical
+ * typed state and prepared through the ordinary backend; only the three direct
+ * submissions and the scratch binding state around them are test-local. */
+static const GLenum kStateKeys[] = {
+    GL_ACTIVE_TEXTURE, GL_TEXTURE_BINDING_2D, GL_ARRAY_BUFFER_BINDING,
+    GL_PIXEL_PACK_BUFFER_BINDING, GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH,
+    GL_PACK_SKIP_PIXELS, GL_PACK_SKIP_ROWS, GL_PACK_SWAP_BYTES, GL_READ_BUFFER,
+    GL_DRAW_BUFFER, GL_CURRENT_PROGRAM, GL_DRAW_FRAMEBUFFER_BINDING,
+    GL_READ_FRAMEBUFFER_BINDING,
+};
 static const char *const kStateNames[] = {
-    "active texture", "texture binding", "unit 0 binding", "array buffer",
-    "pixel pack buffer", "pack alignment", "pack row length", "pack skip pixels",
-    "pack skip rows", "pack swap bytes", "read buffer", "draw buffer", "program",
+    "active texture", "texture binding", "array buffer", "pixel pack buffer",
+    "pack alignment", "pack row length", "pack skip pixels", "pack skip rows",
+    "pack swap bytes", "read buffer", "draw buffer", "program",
     "draw framebuffer", "read framebuffer",
 };
+#define STATE_COUNT (sizeof(kStateKeys) / sizeof(kStateKeys[0]))
 
-static void snapshot_state(CaptureState *state) {
-    memset(state, 0, sizeof(*state));
-    GLint values[14] = {0};
-    const GLenum names[14] = {
-        GL_ACTIVE_TEXTURE, GL_TEXTURE_BINDING_2D, GL_ARRAY_BUFFER_BINDING,
-        GL_PIXEL_PACK_BUFFER_BINDING, GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH,
-        GL_PACK_SKIP_PIXELS, GL_PACK_SKIP_ROWS, GL_PACK_SWAP_BYTES,
-        GL_READ_BUFFER, GL_DRAW_BUFFER, GL_CURRENT_PROGRAM,
-        GL_DRAW_FRAMEBUFFER_BINDING, GL_READ_FRAMEBUFFER_BINDING,
-    };
-    for (int i = 0; i < 14; i++) glGetIntegerv(names[i], &values[i]);
-    state->active_texture = values[0];
-    state->binding_active = values[1];
-    state->array_buffer = values[2];
-    state->pixel_pack_buffer = values[3];
-    state->pack_alignment = values[4];
-    state->pack_row_length = values[5];
-    state->pack_skip_pixels = values[6];
-    state->pack_skip_rows = values[7];
-    state->pack_swap_bytes = values[8];
-    state->read_buffer = values[9];
-    state->draw_buffer = values[10];
-    state->program = values[11];
-    state->draw_framebuffer = values[12];
-    state->read_framebuffer = values[13];
+static void snapshot_state(GLint *values, GLint *unit0) {
+    for (size_t i = 0; i < STATE_COUNT; i++) glGetIntegerv(kStateKeys[i], &values[i]);
+    GLint active = values[0];
     glActiveTexture(GL_TEXTURE0);
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &state->binding_unit0);
-    glActiveTexture((GLenum)values[0]);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, unit0);
+    glActiveTexture((GLenum)active);
 }
 
-static int same_state(const CaptureState *before, const CaptureState *after,
-                      const char *when) {
-    const GLint *left = (const GLint *)before;
-    const GLint *right = (const GLint *)after;
-    for (size_t i = 0; i < sizeof(CaptureState) / sizeof(GLint); i++) {
-        if (left[i] == right[i]) continue;
-        if (i < sizeof(kStateNames) / sizeof(kStateNames[0])) {
-            fprintf(stderr, "capture state %s changed at %s: %d -> %d\n",
-                    kStateNames[i], when, (int)left[i], (int)right[i]);
-        }
+static int same_state(const GLint *before, const GLint *after, GLint before0,
+                      GLint after0, const char *when) {
+    for (size_t i = 0; i < STATE_COUNT; i++) {
+        if (before[i] == after[i]) continue;
+        fprintf(stderr, "capture state %s changed at %s: %d -> %d\n",
+                kStateNames[i], when, (int)before[i], (int)after[i]);
+        return 0;
+    }
+    if (before0 != after0) {
+        fprintf(stderr, "capture state unit 0 binding changed at %s: %d -> %d\n",
+                when, (int)before0, (int)after0);
         return 0;
     }
     return 1;
 }
 
-static int read_target(const char *path, int width, int height) {
-    GLint read_buffer = 0, alignment = 0, row_length = 0, skip_pixels = 0;
-    GLint skip_rows = 0, swap_bytes = 0, pack_buffer = 0;
-    glGetIntegerv(GL_READ_BUFFER, &read_buffer);
-    glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
-    glGetIntegerv(GL_PACK_ROW_LENGTH, &row_length);
-    glGetIntegerv(GL_PACK_SKIP_PIXELS, &skip_pixels);
-    glGetIntegerv(GL_PACK_SKIP_ROWS, &skip_rows);
-    glGetIntegerv(GL_PACK_SWAP_BYTES, &swap_bytes);
-    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack_buffer);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
-    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-    glPixelStorei(GL_PACK_SWAP_BYTES, 0);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    size_t bytes = (size_t)width * (size_t)height * 4u;
-    uint8_t *pixels = (uint8_t *)malloc(bytes);
-    if (pixels == NULL) return 0;
-    glReadPixels(0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
-    GLenum error = glGetError();
-    glPixelStorei(GL_PACK_ALIGNMENT, alignment);
-    glPixelStorei(GL_PACK_ROW_LENGTH, row_length);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, skip_pixels);
-    glPixelStorei(GL_PACK_SKIP_ROWS, skip_rows);
-    glPixelStorei(GL_PACK_SWAP_BYTES, swap_bytes);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack_buffer);
-    glReadBuffer((GLenum)read_buffer);
-    NSData *data = [NSData dataWithBytes:pixels length:bytes];
-    if (error != GL_NO_ERROR) {
-        fprintf(stderr, "capture control readback GL error 0x%x\n", error);
-    }
-    int ok = error == GL_NO_ERROR &&
-             [data writeToFile:[NSString stringWithUTF8String:path] atomically:NO];
-    free(pixels);
-    return ok;
-}
-
-static GLuint control_shader(GLenum type, const char *source) {
-    GLuint shader = glCreateShader(type);
-    glShaderSource(shader, 1, &source, NULL);
-    glCompileShader(shader);
-    GLint compiled = 0;
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
-    if (!compiled) {
-        char log[1024] = {0};
-        glGetShaderInfoLog(shader, sizeof(log), NULL, log);
-        fprintf(stderr, "capture control shader failed: %s\n", log);
-        glDeleteShader(shader);
-        return 0;
-    }
-    return shader;
-}
-
-static int run_capture_control(NSString *input, NSString *output, int depth,
-                               int rgb_texture) {
-    NSData *vertices = read_blob(input, "blobs/vertex.bin");
-    NSData *texture = read_blob(input, "blobs/capture-texture.rgba");
-    NSData *vertex_source = read_blob(input, "blobs/capture.vert");
-    NSData *fragment_source = read_blob(input, "blobs/capture.frag");
-    if (vertices.length != 120 || texture.length != 16 ||
-        vertex_source.length == 0 || fragment_source.length == 0) {
-        fprintf(stderr, "capture control fixture inputs are incomplete\n");
-        return 4;
-    }
-    CGLPixelFormatAttribute attributes[] = {
-        kCGLPFAOpenGLProfile, (CGLPixelFormatAttribute)kCGLOGLPVersion_Legacy,
-        kCGLPFAAccelerated,
-        kCGLPFAColorSize, (CGLPixelFormatAttribute)24,
-        kCGLPFAAlphaSize, (CGLPixelFormatAttribute)8,
-        kCGLPFADepthSize, (CGLPixelFormatAttribute)24,
-        kCGLPFAStencilSize, (CGLPixelFormatAttribute)8,
-        (CGLPixelFormatAttribute)0};
-    CGLPixelFormatObj format = NULL;
-    GLint format_count = 0;
-    CGLContextObj context = NULL;
-    if (CGLChoosePixelFormat(attributes, &format, &format_count) != kCGLNoError ||
-        format == NULL ||
-        CGLCreateContext(format, NULL, &context) != kCGLNoError || context == NULL) {
-        fprintf(stderr, "capture control: no legacy OpenGL context\n");
-        if (format != NULL) CGLDestroyPixelFormat(format);
-        return 4;
-    }
-    CGLSetCurrentContext(context);
-    const char *directory = output.UTF8String;
-    int failures = 0;
-    GLuint color_texture = 0, framebuffer = 0, depth_texture = 0, sampler = 0;
-    GLuint scratch_texture = 0, vertex_buffer = 0, scratch_buffer = 0;
-    GLuint pack_buffer = 0, program = 0;
-    glGenTextures(1, &color_texture);
-    glBindTexture(GL_TEXTURE_2D, color_texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glGenFramebuffers(1, &framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           color_texture, 0);
-    if (depth) {
-        glGenTextures(1, &depth_texture);
-        glBindTexture(GL_TEXTURE_2D, depth_texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 4, 4, 0,
-                     GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                               depth_texture, 0);
-    }
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        fprintf(stderr, "capture control: framebuffer incomplete\n");
-        failures++;
-    }
-    glViewport(0, 0, 4, 4);
-    glDisable(GL_DITHER);
-    glDrawBuffer(GL_COLOR_ATTACHMENT0);
-    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-
-    glGenTextures(1, &sampler);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, sampler);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, rgb_texture ? GL_RGB8 : GL_RGBA8, 2, 2, 0,
-                 GL_RGBA, GL_UNSIGNED_BYTE, texture.bytes);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, sampler);
-    glGenTextures(1, &scratch_texture);
+static void establish_scratch(GLuint scratch_texture, GLuint scratch_buffer,
+                              GLuint pack_buffer) {
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, scratch_texture);
-
-    NSString *vertex_text = [[NSString alloc] initWithData:vertex_source
-                                                  encoding:NSUTF8StringEncoding];
-    NSString *fragment_text = [[NSString alloc] initWithData:fragment_source
-                                                    encoding:NSUTF8StringEncoding];
-    GLuint vertex_shader = control_shader(GL_VERTEX_SHADER, vertex_text.UTF8String);
-    GLuint fragment_shader = control_shader(GL_FRAGMENT_SHADER,
-                                            fragment_text.UTF8String);
-    if (vertex_shader == 0 || fragment_shader == 0) {
-        failures++;
-    } else {
-        program = glCreateProgram();
-        glAttachShader(program, vertex_shader);
-        glAttachShader(program, fragment_shader);
-        glLinkProgram(program);
-        GLint linked = 0;
-        glGetProgramiv(program, GL_LINK_STATUS, &linked);
-        if (!linked) {
-            fprintf(stderr, "capture control: program link failed\n");
-            failures++;
-        }
-        glDeleteShader(vertex_shader);
-        glDeleteShader(fragment_shader);
-    }
-    glUseProgram(program);
-    glUniform1i(glGetUniformLocation(program, "MapSampler"), 0);
-    glUniform1i(glGetUniformLocation(program, "OtherSampler"), 1);
-    glUniform1f(glGetUniformLocation(program, "u_Scale"), 0.1f);
-
-    glGenBuffers(1, &vertex_buffer);
-    glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
-    glBufferData(GL_ARRAY_BUFFER, vertices.length, vertices.bytes, GL_STATIC_DRAW);
-    GLint position = glGetAttribLocation(program, "in_POSITION");
-    GLint tint = glGetAttribLocation(program, "in_TINT");
-    glEnableVertexAttribArray((GLuint)position);
-    glVertexAttribPointer((GLuint)position, 2, GL_FLOAT, GL_FALSE, 20,
-                          (const void *)0);
-    glEnableVertexAttribArray((GLuint)tint);
-    glVertexAttribPointer((GLuint)tint, 3, GL_FLOAT, GL_FALSE, 20,
-                          (const void *)8);
-    glGenBuffers(1, &scratch_buffer);
     glBindBuffer(GL_ARRAY_BUFFER, scratch_buffer);
-    glBufferData(GL_ARRAY_BUFFER, 16, NULL, GL_STATIC_DRAW);
-    glGenBuffers(1, &pack_buffer);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, pack_buffer);
-    glBufferData(GL_PIXEL_PACK_BUFFER, 64, NULL, GL_STATIC_DRAW);
-
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE);
-    glBlendEquation(GL_FUNC_ADD);
     glReadBuffer(GL_NONE);
     glPixelStorei(GL_PACK_ALIGNMENT, 8);
     glPixelStorei(GL_PACK_ROW_LENGTH, 2);
     glPixelStorei(GL_PACK_SKIP_PIXELS, 1);
     glPixelStorei(GL_PACK_SKIP_ROWS, 1);
     glPixelStorei(GL_PACK_SWAP_BYTES, 1);
+}
 
+/* Controlled reference readback through the ordinary backend operation. The
+ * fixture controls its own context, so it need not preserve the non-default
+ * state; the caller re-establishes it before the next observation. */
+static int read_target(Eu4GlResources *resources, const char *path) {
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_PACK_SWAP_BYTES, 0);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    uint8_t pixels[64];
+    char reason[256] = {0};
+    if (gl_read_color(resources, pixels, reason, sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "capture control readback failed: %s\n", reason);
+        return 0;
+    }
+    NSData *data = [NSData dataWithBytes:pixels length:sizeof(pixels)];
+    return [data writeToFile:[NSString stringWithUTF8String:path] atomically:NO];
+}
+
+static int run_capture_control(NSString *input, NSString *output, int depth,
+                               int rgb_texture) {
+    NSData *seed = read_blob(input, "blobs/seed.bgra");
+    NSData *vertices = read_blob(input, "blobs/vertex.bin");
+    NSData *texture = read_blob(input, "blobs/capture-texture.rgba");
+    NSData *vertex_source = read_blob(input, "blobs/capture.vert");
+    NSData *fragment_source = read_blob(input, "blobs/capture.frag");
+    if (seed.length != 64 || vertices.length != 120 || texture.length != 16 ||
+        vertex_source.length == 0 || fragment_source.length == 0) {
+        fprintf(stderr, "capture control fixture inputs are incomplete\n");
+        return 4;
+    }
+    void *context = NULL, *pixel_format = NULL;
+    char reason[512] = {0};
+    if (eu4_gl_context_open(&context, &pixel_format, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fprintf(stderr, "capture control: %s\n", reason);
+        return 4;
+    }
+    CGLSetCurrentContext((CGLContextObj)context);
+
+    Eu4Buffer buffers[1] = {{.bytes = borrowed(vertices)}};
+    Eu4Attribute attributes[2] = {
+        {.location = 0, .name = "in_POSITION", .enabled = true, .components = 2,
+         .gl_type = 0x1406u, .stride = 20, .buffer_index = 0},
+        {.location = 1, .name = "in_TINT", .enabled = true, .components = 3,
+         .gl_type = 0x1406u, .stride = 20, .offset = 8, .buffer_index = 0},
+    };
+    Eu4TextureLevel level = {
+        .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
+        .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
+        .data = borrowed(texture),
+    };
+    Eu4Texture textures[1] = {{.target = 0x0DE1u, .base_level = 0,
+                               .max_level = 0, .levels = &level,
+                               .level_count = 1}};
+    Eu4SamplerState sampler = {
+        .min_filter = 0x2600u, .mag_filter = 0x2600u, .wrap_s = 0x812Fu,
+        .wrap_t = 0x812Fu, .wrap_r = 0x812Fu, .min_lod = -1000.0f,
+        .max_lod = 1000.0f, .lod_bias = 0.0f, .compare_mode = 0,
+        .compare_func = 0x0203u, .anisotropy = 1.0f, .gl_sampler_captured = true,
+    };
+    Eu4TextureBinding bindings[2] = {
+        {.unit = 0, .texture_index = 0, .sampler = sampler},
+        {.unit = 1, .texture_index = 0, .sampler = sampler},
+    };
+    Eu4SamplerBinding samplers[2] = {{.name = "MapSampler", .unit = 0},
+                                     {.name = "OtherSampler", .unit = 1}};
+    float scale = 0.1f;
+    Eu4Uniform uniforms[1] = {
+        {.name = "u_Scale", .scalar = EU4_UNIFORM_FLOAT, .rows = 1,
+         .columns = 1, .elements = 1,
+         .data = {(const uint8_t *)&scale, sizeof(scale)}},
+    };
+    Eu4Workload workload = {
+        .target = {
+            .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
+            .color_bits = {8, 8, 8, 8},
+            .initialization = EU4_ATTACHMENT_SEED,
+            .initial_layout = EU4_LAYOUT_BGRA8,
+            .initial_origin = EU4_ORIGIN_LOWER_LEFT,
+            .initial_color = borrowed(seed),
+        },
+        .program = {.vertex = borrowed(vertex_source),
+                    .fragment = borrowed(fragment_source)},
+        .buffers = buffers,
+        .buffer_count = 1,
+        .attributes = attributes,
+        .attribute_count = 2,
+        .uniforms = uniforms,
+        .uniform_count = 1,
+        .textures = textures,
+        .texture_count = 1,
+        .texture_bindings = bindings,
+        .texture_binding_count = 2,
+        .samplers = samplers,
+        .sampler_count = 2,
+        .state = {
+            .blend = true,
+            .blend_src_rgb = 1, .blend_dst_rgb = 1,
+            .blend_src_alpha = 1, .blend_dst_alpha = 1,
+            .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
+            .color_mask = {1, 1, 1, 1},
+            .depth_func = 0x0203u, .depth_range = {0.0f, 1.0f},
+            .stencil_func = 0x0207u, .stencil_fail = 0x1E00u,
+            .stencil_zfail = 0x1E00u, .stencil_zpass = 0x1E00u,
+            .stencil_value_mask = 0xFFFFFFFFu, .stencil_write_mask = 0xFFFFFFFFu,
+            .cull = false, .cull_mode = 0x0405u, .front_face = 0x0901u,
+            .polygon_mode_front = 0x1B02u, .polygon_mode_back = 0x1B02u,
+            .alpha_func = 0x0206u, .alpha_ref = 1.0f,
+            .scissor_box = {0, 0, 4, 4}, .viewport = {0, 0, 4, 4},
+            .multisample = true, .gl_captured = true,
+        },
+        .draw = {.mode = 4, .count = 6, .index_buffer = EU4_NO_BUFFER,
+                 .instance_count = 1},
+    };
+    if (depth) {
+        workload.target.depth_bits = 32;
+        workload.target.initial_depth_present = true;
+        workload.target.initial_depth = 1.0f;
+    }
+    eu4_workload_set_shader_identities(&workload.program);
+    if (eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "capture control workload invalid: %s\n", reason);
+        eu4_gl_context_close(context, pixel_format);
+        return 4;
+    }
+    Eu4GlResources *resources = NULL;
+    if (gl_prepare(&workload, &resources, reason, sizeof(reason)) != EU4_OK ||
+        gl_bind(resources, reason, sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "capture control preparation failed: %s\n", reason);
+        gl_release(resources);
+        eu4_gl_context_close(context, pixel_format);
+        return 4;
+    }
+
+    GLuint scratch_texture = 0, scratch_buffer = 0, pack_buffer = 0;
+    GLuint rgb = 0;
+    glGenTextures(1, &scratch_texture);
+    glGenBuffers(1, &scratch_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, scratch_buffer);
+    glBufferData(GL_ARRAY_BUFFER, 16, NULL, GL_STATIC_DRAW);
+    glGenBuffers(1, &pack_buffer);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, pack_buffer);
+    glBufferData(GL_PIXEL_PACK_BUFFER, 64, NULL, GL_STATIC_DRAW);
+    if (rgb_texture) {
+        glGenTextures(1, &rgb);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, rgb);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 2, 2, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, texture.bytes);
+        glActiveTexture(GL_TEXTURE3);
+    }
+
+    const char *directory = output.UTF8String;
     char path[4096];
+    int failures = 0;
+    establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
     snprintf(path, sizeof(path), "%s/unselected.bgra", directory);
     glDrawArrays(GL_TRIANGLES, 0, 6);
-    if (!read_target(path, 4, 4)) {
-        fprintf(stderr, "capture control: unselected readback failed\n");
-        failures++;
-    }
+    if (!read_target(resources, path)) failures++;
 
-    CaptureState before;
-    snapshot_state(&before);
+    establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
+    GLint before[STATE_COUNT] = {0}, after[STATE_COUNT] = {0};
+    GLint before0 = 0, after0 = 0;
+    snapshot_state(before, &before0);
     snprintf(path, sizeof(path), "%s/selected.bgra", directory);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    CaptureState after;
-    snapshot_state(&after);
-    if (!same_state(&before, &after, "the selected submission")) failures++;
-    if (!read_target(path, 4, 4)) {
-        fprintf(stderr, "capture control: selected readback failed\n");
+    snapshot_state(after, &after0);
+    if (!same_state(before, after, before0, after0, "the selected submission")) {
         failures++;
     }
+    if (!read_target(resources, path)) failures++;
 
+    establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
     snprintf(path, sizeof(path), "%s/final.bgra", directory);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    snapshot_state(&after);
-    if (!same_state(&before, &after, "the subsequent submission")) failures++;
-    if (!read_target(path, 4, 4)) {
-        fprintf(stderr, "capture control: final readback failed\n");
+    snapshot_state(after, &after0);
+    if (!same_state(before, after, before0, after0, "the subsequent submission")) {
         failures++;
     }
+    if (!read_target(resources, path)) failures++;
 
-    glUseProgram(0);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, 0);
     glDeleteBuffers(1, &pack_buffer);
     glDeleteBuffers(1, &scratch_buffer);
-    glDeleteBuffers(1, &vertex_buffer);
-    glDeleteProgram(program);
     glDeleteTextures(1, &scratch_texture);
-    glDeleteTextures(1, &sampler);
-    if (depth_texture != 0) glDeleteTextures(1, &depth_texture);
-    glDeleteTextures(1, &color_texture);
-    glDeleteFramebuffers(1, &framebuffer);
-    CGLSetCurrentContext(NULL);
-    CGLDestroyContext(context);
-    CGLDestroyPixelFormat(format);
+    if (rgb != 0) glDeleteTextures(1, &rgb);
+    gl_release(resources);
+    eu4_gl_context_close(context, pixel_format);
     return failures == 0 ? 0 : 4;
 }
 

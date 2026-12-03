@@ -516,6 +516,105 @@ def resource_labels(bindings: dict) -> dict:
     }
 
 
+def observed_row(record: dict) -> dict:
+    """Project one canonical acquisition record into the compared row shape."""
+    state = record["state"]
+    continuity = record["continuity"]
+    resources = record["resources"]
+    uniforms = {}
+    for name, uniform in record["uniforms"].items():
+        uniforms[name] = {
+            "components": uniform["components"],
+            "elements": uniform["elements"],
+            "sha256": resources[uniform["resource"]]["sha256"],
+        }
+    for name, unit in record["samplers"].items():
+        binding = record["texture_bindings"][str(unit)]
+        texture = record["textures"][binding["texture"]]
+        sampler = binding["sampler"]
+        uniforms[name] = {
+            "unit": unit,
+            "format": texture["internal_format"],
+            "width": texture["width"],
+            "height": texture["height"],
+            "sha256": resources[binding["texture"]]["sha256"],
+            "sampler": [
+                sampler["min_filter"], sampler["mag_filter"],
+                sampler["wrap_s"], sampler["wrap_t"],
+                texture["base_level"], texture["max_level"],
+                sampler["compare_mode"], sampler["compare_func"],
+                sampler["min_lod"], sampler["max_lod"],
+                sampler["lod_bias"], sampler["anisotropy"],
+            ],
+        }
+    attributes = {}
+    for name, attribute in record["attributes"].items():
+        identity = attribute["buffer"]
+        if not isinstance(identity, str) or not identity.startswith("buffer-"):
+            raise ValueError(f"attribute {name} has a malformed buffer identity")
+        attributes[name] = {
+            "location": attribute["location"],
+            "components": attribute["components"],
+            "type": attribute["gl_type"],
+            "stride": attribute["stride"],
+            "enabled": 1,
+            "normalized": int(attribute["normalized"]),
+            "offset": attribute["offset"],
+            "sha256": resources[identity]["sha256"],
+            "buffer": int(identity.split("-")[1]) + 1,
+        }
+    draw = record["draw"]
+    row = {
+        "phase": record["phase"],
+        "transition": record["transition"],
+        "mode": draw["mode"], "first": draw["first"], "count": draw["count"],
+        "index_type": draw.get("index_type", 0),
+        "submitted": record["submitted"],
+        "gl_error": record.get("gl_error", 0),
+        "linked": record.get("linked", 1),
+        "framebuffer_status": continuity["framebuffer_status"],
+        "draw_buffer": continuity["draw_buffer"],
+        "read_buffer": continuity["read_buffer"],
+        "viewport": state["viewport"],
+        "scissor": state["scissor_box"],
+        "scissor_enabled": int(state["scissor"]),
+        "blend": int(state["blend"]),
+        "depth_test": int(state["depth_test"]),
+        "stencil_test": int(state["stencil_test"]),
+        "cull": int(state["cull"]),
+        "dither": int(state["dither"]),
+        "color_mask": state["color_mask"],
+        "active_attributes": record["counts"]["attributes"],
+        "active_uniforms": record["counts"]["uniforms"],
+        "polygon_mode": state["polygon_mode"],
+        "polygon_offset": int(state["polygon_offset_fill"]),
+        "logic_enabled": int(state["logic_op"]),
+        "logic_mode": state["logic_mode"],
+        "multisample": int(state["multisample"]),
+        "framebuffer_srgb": int(state["framebuffer_srgb"]),
+        "alpha_test": int(state["alpha_test"]),
+        "cull_mode": state["cull_mode"],
+        "front_face": state["front_face"],
+        "attachments": {
+            "color_type": continuity["attachment_type"],
+            "color_level": continuity["attachment_level"],
+            "depth_type": continuity["depth_type"],
+            "stencil_type": continuity["stencil_type"],
+            "format": continuity["format"],
+            "width": continuity["width"],
+            "height": continuity["height"],
+            "samples": continuity["samples"],
+        },
+        "shader_sha256": {
+            "vertex": resources["shader-vertex"]["sha256"],
+            "pixel": resources["shader-fragment"]["sha256"],
+        },
+        "uniforms": uniforms,
+        "attributes": attributes,
+    }
+    return row
+
+
 def canonical_rows(rows: list) -> list:
     """Replace native labels with canonical sharing labels for comparison."""
     canonical = []
@@ -658,7 +757,13 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             writable=mode_dir, readable=(directory,), graphics="gl",
             translated=translated)
         status = native_status(mode_dir, completed, f"GL {mode}", jsonl=True)
-        rows = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+        try:
+            rows = [observed_row(json.loads(line))
+                    for line in completed.stdout.splitlines() if line.strip()]
+        except (ValueError, KeyError, TypeError) as malformed:
+            raise QualificationProblem(
+                "execution_error",
+                f"malformed GL observation record: {malformed}") from malformed
         if [(row.get("transition"), row.get("phase")) for row in rows] != [
                 (0, "restore"), (0, "post")]:
             raise QualificationProblem(

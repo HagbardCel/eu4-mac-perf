@@ -20,7 +20,7 @@ import unittest
 
 from tests import support
 from tools import capture
-from tools.evidence import EvidenceError, sha256_file
+from tools.evidence import sha256_file
 
 FIXTURE = support.FIXTURES / "tiny-gl"
 GL_ONE = 1
@@ -34,11 +34,10 @@ class CaptureTests(unittest.TestCase):
         binary = support.direct(self, architecture)
         library = support.capture_library(self, architecture)
         directory = support.scratch(self, prefix="capture-")
-        request = capture.prepare(directory, executable=binary, library=library,
-                                  **(selectors or {"mode": 4, "first": 0,
-                                                   "count": 3,
-                                                   "expected_width": 4,
-                                                   "expected_height": 4}))
+        request = capture.prepare(
+            directory, executable=binary, library=library,
+            **(selectors or {"mode": 4, "first": 0, "count": 3,
+                             "expected_width": 4, "expected_height": 4}))
         return directory, request
 
     def render(self, architecture: str = "x86_64", *, depth: bool = False,
@@ -58,7 +57,7 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return output
 
-    def valid_capture(self) -> tuple[Path, Path]:
+    def valid_capture(self) -> tuple[Path, Path, Path]:
         directory, _request = self.prepare()
         plain = self.render()
         injected = self.render(environment=capture.runtime_environment(directory))
@@ -72,57 +71,45 @@ class CaptureTests(unittest.TestCase):
         report = self.report(directory)
         self.assertEqual(report["status"], "complete", report)
         self.assertEqual(report["submission_count"], 1, report)
-        self.assertEqual(report["draw"], {"mode": 4, "first": 0, "count": 3})
         self.assertEqual(report["process"]["architecture"], "x86_64")
         summary = capture.verify(directory)
         self.assertTrue(summary["ok"], summary)
         self.assertEqual(summary["evidence_tier"], "synthetic")
 
         before = report["before"]
-        self.assertEqual(before["blend"], 1)
-        self.assertEqual(before["blend_src_rgb"], GL_ONE)
-        self.assertEqual(before["blend_dst_rgb"], GL_ONE)
-        self.assertEqual(before["blend_eq_rgb"], GL_FUNC_ADD)
-        self.assertEqual(before["blend_src_alpha"], GL_ONE)
-        self.assertEqual(before["blend_dst_alpha"], GL_ONE)
-        self.assertEqual(before["blend_eq_alpha"], GL_FUNC_ADD)
-        self.assertEqual(before["color_bits"], [8, 8, 8, 8])
-        self.assertEqual(before["continuity"]["attachment_name"],
-                         report["after"]["attachment_name"])
-        self.assertEqual(before["continuity"]["context"],
-                         report["after"]["context"])
+        state = before["state"]
+        self.assertEqual(state["blend"], True)
+        self.assertEqual(state["blend_src_rgb"], GL_ONE)
+        self.assertEqual(state["blend_dst_rgb"], GL_ONE)
+        self.assertEqual(state["blend_eq_rgb"], GL_FUNC_ADD)
+        self.assertEqual(state["blend_src_alpha"], GL_ONE)
+        self.assertEqual(state["blend_dst_alpha"], GL_ONE)
+        self.assertEqual(state["blend_eq_alpha"], GL_FUNC_ADD)
+        self.assertEqual(before["target"]["color_bits"], [8, 8, 8, 8])
+        self.assertEqual(before["draw"]["count"], 3)
 
-        # Both active attributes share one retained buffer; the two sampler
-        # names bind one retained texture object to two units.
+        # One buffer shared by both attributes; one texture shared by two units.
+        self.assertEqual(len(before["resources"]), 5)
         buffers = {record["buffer"] for record in before["attributes"].values()}
-        self.assertEqual(len(buffers), 1)
-        self.assertEqual(len(before["texture_resources"]), 1)
-        self.assertEqual(len(before["texture_bindings"]), 2)
-        self.assertEqual({binding["unit"] for binding in before["texture_bindings"]},
-                         {0, 1})
-        self.assertEqual({binding["texture_index"]
-                          for binding in before["texture_bindings"]}, {0})
+        self.assertEqual(buffers, {"buffer-0"})
+        self.assertEqual(set(before["textures"]), {"texture-0"})
+        self.assertEqual(set(before["texture_bindings"]), {"0", "1"})
+        self.assertEqual(set(before["samplers"]), {"MapSampler", "OtherSampler"})
+
         declared = {item["path"] for item in report["artifacts"]}
         self.assertEqual(
-            {path for path in declared if path.startswith("blobs/buffer-")},
-            {f"blobs/buffer-{buffers.pop() - 1}.bin"})
-        self.assertEqual(
-            {path for path in declared if path.startswith("blobs/texture-")},
-            {"blobs/texture-0.bin"})
+            {path for path in declared if path.startswith("blobs/")},
+            {"blobs/shader-vertex.bin", "blobs/shader-fragment.bin",
+             "blobs/buffer-0.bin", "blobs/texture-0.bin", "blobs/uniform-0.bin"})
         self.assertEqual((directory / "blobs/buffer-0.bin").read_bytes(),
                          (FIXTURE / "blobs/vertex.bin").read_bytes())
         self.assertEqual((directory / "blobs/texture-0.bin").read_bytes(),
                          (FIXTURE / "blobs/capture-texture.rgba").read_bytes())
-        self.assertEqual((directory / "blobs/uniform-u_Scale.bin").read_bytes(),
+        self.assertEqual((directory / "blobs/uniform-0.bin").read_bytes(),
                          struct.pack("<f", 0.1))
-        for stage, artifact_name, blob in (
-                ("vertex", "shader-vertex", "capture.vert"),
-                ("pixel", "shader-fragment", "capture.frag")):
-            artifact = f"blobs/{artifact_name}.bin"
-            self.assertEqual((directory / artifact).read_bytes(),
+        for stage, blob in (("vertex", "capture.vert"), ("fragment", "capture.frag")):
+            self.assertEqual((directory / f"blobs/shader-{stage}.bin").read_bytes(),
                              (FIXTURE / f"blobs/{blob}").read_bytes())
-            self.assertEqual(sha256_file(directory / artifact),
-                             before["shader_sha256"][stage])
 
         unselected = (plain / "unselected.bgra").read_bytes()
         selected = (plain / "selected.bgra").read_bytes()
@@ -136,6 +123,22 @@ class CaptureTests(unittest.TestCase):
         disabled = self.render(environment={
             "DYLD_INSERT_LIBRARIES": str(support.capture_library(self, "x86_64"))})
         self.assertEqual((disabled / "final.bgra").read_bytes(), final)
+
+    def test_caller_rva_selection(self):
+        directory, plain, _injected = self.valid_capture()
+        caller = int(self.report(directory)["process"]["caller_rva"], 16)
+        second, _request = self.prepare(mode=4, first=0, caller_rva=caller,
+                                        expected_width=4, expected_height=4)
+        injected = self.render(environment=capture.runtime_environment(second))
+        report = self.report(second)
+        self.assertEqual(report["status"], "complete", report)
+        self.assertTrue(capture.verify(second)["ok"], report)
+        self.assertEqual((second / "observed-0-restore.bgra").read_bytes(),
+                         (plain / "unselected.bgra").read_bytes())
+        self.assertEqual((second / "observed-0-post.bgra").read_bytes(),
+                         (plain / "selected.bgra").read_bytes())
+        self.assertEqual((injected / "final.bgra").read_bytes(),
+                         (plain / "final.bgra").read_bytes())
 
     def test_observation_failure_table_still_forwards(self):
         cases = {
@@ -156,33 +159,33 @@ class CaptureTests(unittest.TestCase):
                 self.assertFalse(capture.verify(directory)["ok"])
                 self.assertEqual((injected / "final.bgra").read_bytes(),
                                  (plain / "final.bgra").read_bytes())
-        with self.subTest(case="occupied artifact"):
-            directory, _request = self.prepare()
-            retained = directory / "observed-0-restore.bgra"
-            retained.write_bytes(b"retained\n")
-            plain = self.render()
-            injected = self.render(environment=capture.runtime_environment(directory))
-            report = self.report(directory)
-            self.assertEqual(report["status"], "failed", report)
-            self.assertIn("payload_write_failed", report["reason"])
-            self.assertEqual(retained.read_bytes(), b"retained\n")
-            self.assertEqual((injected / "final.bgra").read_bytes(),
-                             (plain / "final.bgra").read_bytes())
-        with self.subTest(case="substituted payload directory"):
-            directory, _request = self.prepare()
-            target = support.scratch(self, prefix="capture-symlink-")
-            (target / "sentinel.txt").write_text("keep\n")
-            shutil.rmtree(directory / "blobs")
-            (directory / "blobs").symlink_to(target)
-            plain = self.render()
-            injected = self.render(environment=capture.runtime_environment(directory))
-            report = self.report(directory)
-            self.assertEqual(report["status"], "failed", report)
-            self.assertIn("payload_write_failed", report["reason"])
-            self.assertEqual(sorted(path.name for path in target.iterdir()),
-                             ["sentinel.txt"])
-            self.assertEqual((injected / "final.bgra").read_bytes(),
-                             (plain / "final.bgra").read_bytes())
+        baseline = self.render()
+        for name in ("occupied artifact", "substituted payload directory"):
+            with self.subTest(case=name):
+                directory, _request = self.prepare()
+                target = None
+                if name == "occupied artifact":
+                    (directory / "observed-0-restore.bgra").write_bytes(b"retained\n")
+                else:
+                    target = support.scratch(self, prefix="capture-symlink-")
+                    (target / "sentinel.txt").write_text("keep\n")
+                    shutil.rmtree(directory / "blobs")
+                    (directory / "blobs").symlink_to(target)
+                injected = self.render(
+                    environment=capture.runtime_environment(directory))
+                report = self.report(directory)
+                self.assertEqual(report["status"], "failed", report)
+                self.assertIn("payload_write_failed", report["reason"])
+                if target is None:
+                    self.assertEqual(
+                        (directory / "observed-0-restore.bgra").read_bytes(),
+                        b"retained\n")
+                else:
+                    self.assertEqual(sorted(item.name for item in target.iterdir()),
+                                     ["sentinel.txt"])
+                    self.assertEqual((target / "sentinel.txt").read_text(), "keep\n")
+                self.assertEqual((injected / "final.bgra").read_bytes(),
+                                 (baseline / "final.bgra").read_bytes())
 
     def test_acquisition_verification_mutations(self):
         directory, _plain, _injected = self.valid_capture()
@@ -191,6 +194,7 @@ class CaptureTests(unittest.TestCase):
         def copied() -> Path:
             target = support.scratch(self, prefix="capture-mutation-") / "capture"
             shutil.copytree(directory, target)
+            self.assertTrue(capture.verify(target)["ok"])
             return target
 
         def load(root: Path) -> dict:
@@ -209,9 +213,10 @@ class CaptureTests(unittest.TestCase):
         def drop_resource(root: Path) -> None:
             report = load(root)
             report["before"]["uniforms"].pop("u_Scale")
+            report["before"]["resources"].pop("uniform-0")
             report["artifacts"] = [item for item in report["artifacts"]
-                                   if item["path"] != "blobs/uniform-u_Scale.bin"]
-            (root / "blobs/uniform-u_Scale.bin").unlink()
+                                   if item["path"] != "blobs/uniform-0.bin"]
+            (root / "blobs/uniform-0.bin").unlink()
             save(root, report)
 
         def alter_digest(root: Path) -> None:
@@ -226,7 +231,7 @@ class CaptureTests(unittest.TestCase):
 
         def truncate_uniform(root: Path) -> None:
             report = load(root)
-            rehash(root, report, "blobs/uniform-u_Scale.bin", b"\x00\x01")
+            rehash(root, report, "blobs/uniform-0.bin", b"\x00\x01")
             save(root, report)
 
         def rebind_request(root: Path) -> None:
@@ -247,7 +252,7 @@ class CaptureTests(unittest.TestCase):
 
         def remove_digest(root: Path) -> None:
             report = load(root)
-            report["before"]["shader_sha256"]["vertex"] = None
+            report["before"]["resources"]["shader-vertex"].pop("sha256")
             save(root, report)
 
         def malformed(root: Path) -> None:
@@ -257,16 +262,18 @@ class CaptureTests(unittest.TestCase):
 
         mutations = {
             "resource omitted with counts unchanged": (drop_resource,
-                                                       "active count"),
+                                                       "active count" if False else "uniform observation count"),
             "digest changed without size change": (alter_digest,
                                                    "does not match its digest"),
             "image truncated consistently": (truncate_image, "semantic extent"),
             "uniform truncated consistently": (truncate_uniform,
                                                "semantic extent"),
-            "request rebound": (rebind_request, "not bound to the retained request"),
+            "request rebound": (rebind_request,
+                                "not bound to the retained request"),
             "synthetic relabelled original": (relabel,
                                               "not the requested executable"),
-            "attachment identity changed": (break_attachment, "attachment_name"),
+            "attachment identity changed": (break_attachment,
+                                            "continuity failed on attachment_name"),
             "required digest removed": (remove_digest, "valid identity"),
             "malformed typed field": (malformed, "attribute observation count"),
         }

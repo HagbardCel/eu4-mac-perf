@@ -86,7 +86,6 @@ typedef struct {
 
     const uint8_t *image[2];        /* BGRA8, lower-left rows */
     size_t image_bytes[2];
-    bool image_present[2];
 } Eu4GlObservation;
 
 /* Select the observation scope before the first observation. */

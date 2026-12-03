@@ -35,11 +35,15 @@ typedef struct Eu4GlResources Eu4GlResources;
 Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
                      char *reason, size_t reason_size);
 
-/* Restore state, bind the prepared resources, submit the draw, and check the
- * resulting GL error. Exactly one submission is issued; a caller that needs a
- * draw-omission control intercepts `glDrawArrays`/`glDrawElements` instead of
- * asking this function to skip work. The prepared resources are the execution
- * handle and identify their workload. */
+/* Restore state and bind the prepared resources for submission, without
+ * submitting. This is the shared bind-before-submit operation used by replay
+ * and by live or test callers that submit the draw themselves. */
+Eu4Status gl_bind(Eu4GlResources *resources, char *reason, size_t reason_size);
+
+/* Bind the prepared resources, submit the draw, and check the resulting GL
+ * error. Exactly one submission is issued; a caller that needs a draw-omission
+ * control intercepts `glDrawArrays`/`glDrawElements` instead of asking this
+ * function to skip work. The prepared resources identify their workload. */
 Eu4Status gl_draw(Eu4GlResources *resources, char *reason, size_t reason_size);
 
 /* Read the colour attachment back as lower-left BGRA8 rows. */

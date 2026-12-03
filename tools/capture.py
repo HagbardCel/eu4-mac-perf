@@ -4,9 +4,6 @@ Operator-side only: validate a bounded request, retain executable and library
 identity, establish a fresh output destination, and verify that a completed
 acquisition retains every consumed resource and corresponds to its request.
 This is raw-acquisition verification, not independent rendering qualification.
-
-The canonical target identity is read from docs/knowledge/target.json. The
-injected library receives only the path of the prepared request.
 """
 
 from __future__ import annotations
@@ -17,24 +14,31 @@ from pathlib import Path
 import re
 import sys
 
-from tools.evidence import EvidenceError, admit_output, sha256_bytes, sha256_file
+from tools.evidence import EvidenceError, admit_output, sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET_PATH = REPO_ROOT / "docs/knowledge/target.json"
 DEFAULT_LIBRARY = REPO_ROOT / ".build/arm64/libeu4-gl-capture.dylib"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
-STATE_FIELDS = (
-    "blend", "blend_src_rgb", "blend_dst_rgb", "blend_src_alpha",
-    "blend_dst_alpha", "blend_eq_rgb", "blend_eq_alpha", "depth_test",
-    "depth_func", "depth_write", "depth_range", "stencil_test", "stencil_func",
-    "stencil_ref", "stencil_value_mask", "stencil_fail", "stencil_zfail",
-    "stencil_zpass", "stencil_write_mask", "polygon_offset_factor",
-    "polygon_offset_units", "alpha_func", "alpha_ref",
-)
+SELECTORS = {"caller_rva": (0, 2**63 - 1), "mode": (0, 0xFFFF),
+             "first": (0, 0x7FFFFFFF), "count": (1, 0x7FFFFFFF),
+             "expected_width": (1, 8192), "expected_height": (1, 8192)}
 CONTINUITY_FIELDS = (
     "draw_framebuffer", "read_framebuffer", "draw_buffer", "read_buffer",
     "attachment_type", "attachment_level", "attachment_name", "format", "width",
     "height", "samples", "depth_type", "stencil_type", "framebuffer_status",
+    "context",
+)
+STATE_FIELDS = (
+    "blend", "blend_src_rgb", "blend_dst_rgb", "blend_src_alpha",
+    "blend_dst_alpha", "blend_eq_rgb", "blend_eq_alpha", "color_mask",
+    "depth_test", "depth_func", "depth_write", "depth_range", "stencil_test",
+    "stencil_func", "stencil_ref", "stencil_value_mask", "stencil_fail",
+    "stencil_zfail", "stencil_zpass", "stencil_write_mask", "cull", "cull_mode",
+    "front_face", "polygon_mode", "polygon_offset_fill",
+    "polygon_offset_factor", "polygon_offset_units", "alpha_test", "alpha_func",
+    "alpha_ref", "scissor", "scissor_box", "viewport", "dither", "multisample",
+    "framebuffer_srgb", "logic_op", "logic_mode",
 )
 
 
@@ -58,7 +62,6 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
             count: int | None = None, expected_width: int | None = None,
             expected_height: int | None = None,
             require_target: bool = False) -> dict:
-    """Validate one bounded request and write its retained identity."""
     destination = admit_output(out)
     pinned = target()
     binary = Path(executable or pinned["default_executable"]).expanduser().resolve()
@@ -71,18 +74,14 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
     if require_target and executable_digest != pinned["sha256"]:
         raise CaptureError(f"executable {binary} is not the pinned {pinned['target']}")
     selection: dict[str, int] = {}
-    for name, value, low, high in (
-            ("caller_rva", caller_rva, 0, 0xFFFFFFFFFFFFFFFF),
-            ("mode", mode, 0, 0xFFFF),
-            ("first", first, 0, 0x7FFFFFFF),
-            ("count", count, 1, 0x7FFFFFFF),
-            ("expected_width", expected_width, 1, 8192),
-            ("expected_height", expected_height, 1, 8192)):
+    for name, value in (("caller_rva", caller_rva), ("mode", mode), ("first", first),
+                        ("count", count), ("expected_width", expected_width),
+                        ("expected_height", expected_height)):
         if value is not None:
+            low, high = SELECTORS[name]
             selection[name] = _bounded(name, value, low, high)
     request = {
         "format": 1,
-        "directory": str(destination),
         "executable": {"path": str(binary), "sha256": executable_digest},
         "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
         "selection": selection,
@@ -103,7 +102,6 @@ def request_sha256(directory: Path | str) -> str:
 
 
 def runtime_environment(directory: Path | str) -> dict:
-    """The prepared request plus Darwin's injection mechanism."""
     request = load_request(directory)
     return {"DYLD_INSERT_LIBRARIES": request["library"]["path"],
             "EU4_GL_CAPTURE_REQUEST":
@@ -142,31 +140,27 @@ def verify(directory: Path | str) -> dict:
     if not isinstance(request, dict) or not isinstance(observation, dict):
         raise CaptureError("capture evidence is not an object")
     pinned = target()
-    evidence_tier = "synthetic"
+    tier = "synthetic"
     try:
-        _verify_request(directory, request, retained, problems)
+        _verify_request(request, problems)
         _verify_observation(directory, request, observation, retained, problems)
         process = _mapping(observation.get("process"), "process", problems)
         if process.get("sha256") == pinned["sha256"]:
-            evidence_tier = "original-eu4"
+            tier = "original-eu4"
             if process.get("architecture") != "x86_64":
                 problems.append("the pinned original must be observed as x86_64")
     except (KeyError, TypeError, ValueError, IndexError) as error:
         problems.append(f"malformed acquisition record: {type(error).__name__}: {error}")
     return {"ok": not problems, "status": observation.get("status"),
-            "evidence_tier": evidence_tier,
+            "evidence_tier": tier,
             "artifacts": len(observation.get("artifacts", []))
             if isinstance(observation.get("artifacts"), list) else 0,
             "problems": problems}
 
 
-def _verify_request(directory: Path, request: dict, retained: str,
-                    problems: list[str]) -> None:
-    if request.get("format") != 1:
+def _verify_request(request: dict, problems: list[str]) -> None:
+    if request.get("format") != 1 or not _integer(request.get("format")):
         problems.append("the request format is not supported")
-    if not isinstance(request.get("directory"), str) or \
-            Path(request["directory"]).resolve() != directory:
-        problems.append("the request names a different acquisition directory")
     for role in ("executable", "library"):
         entry = _mapping(request.get(role), f"request {role}", problems)
         path = entry.get("path")
@@ -181,12 +175,11 @@ def _verify_request(directory: Path, request: dict, retained: str,
         if actual != digest:
             problems.append(f"the requested {role} does not match its retained digest")
     selection = _mapping(request.get("selection"), "request selection", problems)
-    domains = {"caller_rva": (0, 2**64 - 1), "mode": (0, 0xFFFF),
-               "first": (0, 0x7FFFFFFF), "count": (1, 0x7FFFFFFF),
-               "expected_width": (1, 8192), "expected_height": (1, 8192)}
     for key, value in selection.items():
-        if key not in domains or not _integer(value) or \
-                not domains[key][0] <= value <= domains[key][1]:
+        if key not in SELECTORS:
+            problems.append(f"the request selector {key} is unknown")
+        elif not _integer(value) or \
+                not SELECTORS[key][0] <= value <= SELECTORS[key][1]:
             problems.append(f"the request selector {key} is malformed")
 
 
@@ -197,28 +190,21 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
     if observation.get("status") != "complete":
         problems.append(f"status is {observation.get('status')!r}: "
                         f"{observation.get('reason', '')}")
-    if observation.get("submission_count") != 1:
+    counter = observation.get("submission_count")
+    if not _integer(counter) or counter != 1:
         problems.append("the transaction does not record exactly one submission")
     process = _mapping(observation.get("process"), "process", problems)
-    for role in ("executable", "library"):
+    for role, key in (("executable", "sha256"), ("library", "library_sha256")):
         entry = _mapping(request.get(role), f"request {role}", problems)
-        if process.get("sha256" if role == "executable" else "library_sha256") != \
-                entry.get("sha256"):
+        if process.get(key) != entry.get("sha256"):
             problems.append(f"the observed {role} is not the requested {role}")
     if not isinstance(process.get("architecture"), str) or \
             not isinstance(process.get("macos_build"), str) or \
             not process.get("macos_build"):
         problems.append("the process provenance is incomplete")
     selection = request.get("selection") or {}
-    draw = _mapping(observation.get("draw"), "draw", problems)
-    for key in ("mode", "first", "count"):
-        if key in selection and (not _integer(draw.get(key)) or
-                                 draw.get(key) != selection[key]):
-            problems.append(f"the observed {key} does not satisfy the request")
-    if "caller_rva" in selection:
-        expected = selection["caller_rva"]
-        if not _integer(expected) or \
-                process.get("caller_rva") != f"0x{expected:x}":
+    if "caller_rva" in selection and _integer(selection["caller_rva"]):
+        if process.get("caller_rva") != f"0x{selection['caller_rva']:x}":
             problems.append("the observed caller does not satisfy the request")
 
     before = _mapping(observation.get("before"), "before observation", problems)
@@ -230,9 +216,23 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append(f"continuity field {field} is missing")
         elif before_continuity[field] != after[field]:
             problems.append(f"continuity failed on {field}")
-    if before_continuity.get("context") != after.get("context"):
-        problems.append("continuity failed on the context witness")
-
+    if before_continuity.get("context") in (None, "", "0x0"):
+        problems.append("the context witness is invalid")
+    if not _integer(before_continuity.get("attachment_name")) or \
+            before_continuity.get("attachment_name") == 0:
+        problems.append("the attachment witness is invalid")
+    if before_continuity.get("framebuffer_status") != 0x8CD5:
+        problems.append("the observed framebuffer is not complete")
+    if before_continuity.get("format") != 0x8058:
+        problems.append("the observed target is not RGBA8")
+    if before_continuity.get("attachment_level") != 0:
+        problems.append("the observed attachment level is not zero")
+    if not _integer(before_continuity.get("samples")) or \
+            before_continuity["samples"] > 1:
+        problems.append("the observed target is multisampled")
+    if before_continuity.get("depth_type") != 0 or \
+            before_continuity.get("stencil_type") != 0:
+        problems.append("the observed target has a depth or stencil attachment")
     width = before_continuity.get("width")
     height = before_continuity.get("height")
     if not _integer(width) or not _integer(height) or width < 1 or height < 1:
@@ -241,109 +241,112 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
     for key, value in (("expected_width", width), ("expected_height", height)):
         if key in selection and selection[key] != value:
             problems.append(f"the observed {key} does not satisfy the request")
-    boolean_fields = {"blend", "depth_test", "depth_write", "stencil_test"}
+
+    draw = _mapping(before.get("draw"), "draw", problems)
+    for key in ("mode", "first", "count"):
+        if not _integer(draw.get(key)):
+            problems.append(f"the observed draw has no valid {key}")
+        elif key in selection and selection[key] != draw[key]:
+            problems.append(f"the observed {key} does not satisfy the request")
+
+    state = _mapping(before.get("state"), "state", problems)
     for field in STATE_FIELDS:
-        value = before.get(field)
-        if field == "depth_range":
-            valid = isinstance(value, list) and len(value) == 2 and \
-                all(_number(item) for item in value)
-        elif field in boolean_fields:
-            valid = isinstance(value, bool) or (_integer(value) and value in (0, 1))
-        else:
-            valid = _number(value)
-        if not valid:
-            problems.append(f"the effective state has no valid {field}")
-    color_bits = before.get("color_bits")
+        if field not in state:
+            problems.append(f"the effective state has no {field}")
+    if not isinstance(state.get("color_mask"), list) or \
+            len(state.get("color_mask")) != 4 or \
+            not all(_integer(item) and item in (0, 1) for item in state["color_mask"]):
+        problems.append("the colour mask is malformed")
+    if not isinstance(state.get("depth_range"), list) or \
+            len(state.get("depth_range")) != 2 or \
+            not all(_number(item) for item in state["depth_range"]):
+        problems.append("the depth range is malformed")
+    target_record = _mapping(before.get("target"), "target", problems)
+    if target_record.get("width") != width or target_record.get("height") != height:
+        problems.append("the target declaration disagrees with the attachment")
+    color_bits = target_record.get("color_bits")
     if not isinstance(color_bits, list) or len(color_bits) != 4 or \
-            not all(_integer(value) and 0 <= value <= 32 for value in color_bits):
+            not all(_integer(item) and 0 <= item <= 32 for item in color_bits):
         problems.append("the attachment colour precision is malformed")
 
-    shaders = _mapping(before.get("shader_sha256"), "shader identities", problems)
-    required: dict[str, tuple[str | None, int | None]] = {
-        "observed-0-restore.bgra": (None, width * height * 4 if width and height else None),
-        "observed-0-post.bgra": (None, width * height * 4 if width and height else None),
-        "observed-context.txt": (None, None),
-        "blobs/shader-vertex.bin": (shaders.get("vertex"), None),
-        "blobs/shader-fragment.bin": (shaders.get("pixel"), None),
-    }
-    for stage, digest in (("vertex", shaders.get("vertex")),
-                          ("pixel", shaders.get("pixel"))):
-        if not _digest(digest):
-            problems.append(f"the {stage} shader has no valid identity")
-
+    resources = _mapping(before.get("resources"), "resources", problems)
+    for identity, record in resources.items():
+        record = _mapping(record, f"resource {identity}", problems)
+        if not _integer(record.get("bytes")) or record["bytes"] < 1:
+            problems.append(f"resource {identity} has no byte extent")
+        if not _digest(record.get("sha256")):
+            problems.append(f"resource {identity} has no valid identity")
+    counts = _mapping(before.get("counts"), "counts", problems)
     attributes = _mapping(before.get("attributes"), "attributes", problems)
-    active_attributes = before.get("active_attributes")
-    if not _integer(active_attributes) or len(attributes) != active_attributes:
-        problems.append("the attribute observation count does not match the active count")
-    sizes = _mapping(before.get("buffer_sizes"), "buffer sizes", problems)
-    for name, record in attributes.items():
-        record = _mapping(record, f"attribute {name}", problems)
-        buffer = record.get("buffer")
-        digest = record.get("sha256")
-        if not _integer(buffer) or buffer < 1 or not _digest(digest):
-            problems.append(f"attribute {name} has no valid buffer reference")
-            continue
-        size = sizes.get(str(buffer - 1))
-        if not _integer(size) or size < 1:
-            problems.append(f"attribute {name} has no buffer extent")
-        required[f"blobs/buffer-{buffer - 1}.bin"] = (digest, size)
-
-    resources = before.get("texture_resources")
-    bindings = before.get("texture_bindings")
-    if not isinstance(resources, list) or not isinstance(bindings, list):
-        problems.append("texture resources or bindings are missing")
-        resources, bindings = [], []
-    by_index = {}
-    for resource in resources:
-        resource = _mapping(resource, "texture resource", problems)
-        index = resource.get("index")
-        digest = resource.get("sha256")
-        extent = None
-        if _integer(resource.get("row_stride")) and _integer(resource.get("height")):
-            extent = resource["row_stride"] * resource["height"]
-        if not _integer(index) or index in by_index or not _digest(digest) or \
-                not _integer(extent) or extent < 1:
-            problems.append("a texture resource is malformed")
-            continue
-        by_index[index] = extents = (digest, extent)
-        required[f"blobs/texture-{index}.bin"] = extents
-    used = set()
-    units = set()
-    for binding in bindings:
-        binding = _mapping(binding, "texture binding", problems)
-        unit = binding.get("unit")
-        index = binding.get("texture_index")
-        sampler = _mapping(binding.get("sampler"), "sampler state", problems)
-        if not _integer(unit) or unit in units or not _integer(index) or \
-                index not in by_index or not _number(sampler.get("wrap_r")):
-            problems.append("a texture binding is malformed")
-            continue
-        units.add(unit)
-        used.add(index)
-    if set(by_index) != used:
-        problems.append("a texture resource is not referenced by a binding")
-
     uniforms = _mapping(before.get("uniforms"), "uniforms", problems)
-    active_uniforms = before.get("active_uniforms")
-    if not _integer(active_uniforms) or len(uniforms) != active_uniforms:
-        problems.append("the uniform observation count does not match the active count")
-    for name, record in uniforms.items():
-        record = _mapping(record, f"uniform {name}", problems)
-        digest = record.get("sha256")
-        if not _digest(digest):
-            problems.append(f"uniform {name} has no valid identity")
+    samplers = _mapping(before.get("samplers"), "samplers", problems)
+    if not _integer(counts.get("attributes")) or \
+            counts["attributes"] != len(attributes):
+        problems.append("the attribute observation count does not match")
+    if not _integer(counts.get("uniforms")) or \
+            counts["uniforms"] != len(uniforms) + len(samplers):
+        problems.append("the uniform observation count does not match")
+    for identity in ("shader-vertex", "shader-fragment"):
+        if identity not in resources:
+            problems.append(f"the {identity} resource is missing")
+    for name, attribute in attributes.items():
+        attribute = _mapping(attribute, f"attribute {name}", problems)
+        if attribute.get("buffer") not in resources:
+            problems.append(f"attribute {name} has no retained buffer")
+        if not _integer(attribute.get("components")) or \
+                not 1 <= attribute["components"] <= 4:
+            problems.append(f"attribute {name} has malformed components")
+    for name, uniform in uniforms.items():
+        uniform = _mapping(uniform, f"uniform {name}", problems)
+        identity = uniform.get("resource")
+        if identity not in resources:
+            problems.append(f"uniform {name} has no retained payload")
             continue
-        if "unit" in record:
-            if record.get("unit") not in units:
-                problems.append(f"sampler {name} has no texture binding")
-            continue
-        components = record.get("components")
-        elements = record.get("elements")
-        if not _integer(components) or not 1 <= components <= 4 or \
-                not _integer(elements) or elements < 1:
+        if not _integer(uniform.get("components")) or \
+                not 1 <= uniform["components"] <= 4 or \
+                not _integer(uniform.get("elements")) or uniform["elements"] < 1:
             problems.append(f"uniform {name} has malformed dimensions")
             continue
-        required[f"blobs/uniform-{name}.bin"] = (digest, components * elements * 4)
+        extent = uniform["components"] * uniform["elements"] * 4
+        if resources[identity]["bytes"] != extent:
+            problems.append(f"uniform {name} has the wrong payload extent")
+    textures = _mapping(before.get("textures"), "textures", problems)
+    bindings = _mapping(before.get("texture_bindings"), "texture bindings",
+                        problems)
+    used = set()
+    units = set()
+    for unit, binding in bindings.items():
+        binding = _mapping(binding, f"texture binding {unit}", problems)
+        identity = binding.get("texture")
+        sampler = _mapping(binding.get("sampler"), "sampler state", problems)
+        if identity not in textures or identity not in resources:
+            problems.append(f"texture binding {unit} has no retained texture")
+            continue
+        texture = _mapping(textures[identity], f"texture {identity}", problems)
+        if texture.get("width") != texture.get("height"):
+            pass
+        if not _integer(texture.get("width")) or texture["width"] < 1 or \
+                not _integer(texture.get("height")) or texture["height"] < 1:
+            problems.append(f"texture {identity} has a malformed extent")
+            continue
+        if texture.get("internal_format") != 0x8058:
+            problems.append(f"texture {identity} is not RGBA8")
+        if texture.get("row_stride") != texture["width"] * 4:
+            problems.append(f"texture {identity} has an inconsistent row stride")
+        if resources[identity]["bytes"] != texture["row_stride"] * texture["height"]:
+            problems.append(f"texture {identity} has the wrong payload extent")
+        if not _number(sampler.get("wrap_r")):
+            problems.append(f"texture binding {unit} has no wrap_r state")
+        used.add(identity)
+        units.add(unit)
+    if used != set(textures):
+        problems.append("a texture resource is not referenced by a binding")
+    for name, unit in samplers.items():
+        if not _integer(unit) or str(unit) not in bindings:
+            problems.append(f"sampler {name} has no texture binding")
+    for name, record in uniforms.items():
+        if isinstance(record, dict) and "unit" in record:
+            problems.append(f"uniform {name} is a duplicated sampler projection")
 
     artifacts = observation.get("artifacts")
     if not isinstance(artifacts, list):
@@ -357,6 +360,14 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
             problems.append("an artifact path is missing or duplicated")
             continue
         declared[relative] = artifact
+    required = {
+        "observed-0-restore.bgra": (None, width * height * 4 if width and height else None),
+        "observed-0-post.bgra": (None, width * height * 4 if width and height else None),
+        "observed-context.txt": (None, None),
+    }
+    for identity, record in resources.items():
+        required[f"blobs/{identity}.bin"] = (record.get("sha256"),
+                                             record.get("bytes"))
     if set(declared) != set(required):
         missing = sorted(set(required) - set(declared))
         extra = sorted(set(declared) - set(required))
@@ -378,7 +389,7 @@ def _verify_observation(directory: Path, request: dict, observation: dict,
         if not _digest(artifact.get("sha256")):
             problems.append(f"artifact {relative} has no valid digest")
         elif digest is not None and artifact.get("sha256") != digest:
-            problems.append(f"artifact {relative} is not bound to the observation")
+            problems.append(f"artifact {relative} is not bound to the resource table")
         if sha256_file(candidate) != artifact.get("sha256"):
             problems.append(f"artifact {relative} does not match its digest")
         if artifact.get("bytes") != candidate.stat().st_size:

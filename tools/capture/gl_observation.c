@@ -107,25 +107,19 @@ static bool extension_supported(const char *extensions, const char *token) {
     return false;
 }
 
-static Eu4Status check_gl_error(const char *phase, char *reason,
-                                size_t reason_size) {
-    GLenum error = glGetError();
-    if (error != GL_NO_ERROR) {
-        return execution(reason, reason_size, "%s_gl_error 0x%x", phase,
-                         (unsigned)error);
+/* One transaction-level finalization: consume every outstanding observation-
+ * induced error. The first failure wins; a successful phase fails if any error
+ * remains. Context-change failures return before this is reached. */
+static Eu4Status drain_errors(Eu4Status status, char *reason,
+                              size_t reason_size) {
+    GLenum first = GL_NO_ERROR;
+    for (GLenum error = glGetError(); error != GL_NO_ERROR;
+         error = glGetError()) {
+        if (first == GL_NO_ERROR) first = error;
     }
-    return EU4_OK;
-}
-
-/* One consistent cleanup result: an otherwise successful observation fails if
- * restoring the state it changed produced an error. The first failure wins. */
-static Eu4Status finalize(Eu4Status status, const char *phase, char *reason,
-                          size_t reason_size) {
-    GLenum error = glGetError();
-    if (error == GL_NO_ERROR) return status;
-    if (status != EU4_OK) return status;
-    return execution(reason, reason_size, "%s_gl_error 0x%x", phase,
-                     (unsigned)error);
+    if (first == GL_NO_ERROR || status != EU4_OK) return status;
+    return execution(reason, reason_size, "observation_gl_error 0x%x",
+                     (unsigned)first);
 }
 
 static GLint query_int(GLenum name) {
@@ -237,8 +231,7 @@ static Eu4Status read_attachment(Eu4GlObservation *observation, int phase,
     }
     observation->image[phase] = image;
     observation->image_bytes[phase] = bytes;
-    observation->image_present[phase] = true;
-    return finalize(EU4_OK, "readback_restore", reason, reason_size);
+    return EU4_OK;
 }
 
 /* One attachment witness, used by both the input-state and continuity scopes. */
@@ -352,7 +345,7 @@ static Eu4Status collect_continuity(Eu4GlObservation *observation, int phase,
                                        witness->height, reason, reason_size);
     if (status != EU4_OK) return status;
     observation->continuity_present[phase] = true;
-    return finalize(EU4_OK, "continuity", reason, reason_size);
+    return EU4_OK;
 }
 
 static Eu4Status collect_program(Eu4GlObservation *observation,
@@ -401,6 +394,30 @@ static Eu4Status collect_program(Eu4GlObservation *observation,
     return EU4_OK;
 }
 
+/* Readback admission runs before the first image acquisition. */
+static Eu4Status admit_readback(Eu4GlObservation *observation, char *reason,
+                                size_t reason_size) {
+    if (observation->scope != EU4_GL_SCOPE_CAPTURE) return EU4_OK;
+    GLboolean mapped = GL_FALSE;
+    glGetBooleanv(GL_MAP_COLOR, &mapped);
+    if (mapped == GL_TRUE) {
+        return unsupported(reason, reason_size, "unsupported_pixel_transfer");
+    }
+    GLfloat scale = 0.0f, bias = 0.0f;
+    const GLenum scales[4] = {GL_RED_SCALE, GL_GREEN_SCALE, GL_BLUE_SCALE,
+                              GL_ALPHA_SCALE};
+    const GLenum biases[4] = {GL_RED_BIAS, GL_GREEN_BIAS, GL_BLUE_BIAS,
+                              GL_ALPHA_BIAS};
+    for (size_t i = 0; i < 4; i++) {
+        query_float(scales[i], &scale);
+        query_float(biases[i], &bias);
+        if (scale != 1.0f || bias != 0.0f) {
+            return unsupported(reason, reason_size, "unsupported_pixel_transfer");
+        }
+    }
+    return EU4_OK;
+}
+
 static Eu4Status capture_domain(Eu4GlObservation *observation,
                                 const Eu4Workload *workload, char *reason,
                                 size_t reason_size) {
@@ -423,18 +440,6 @@ static Eu4Status capture_domain(Eu4GlObservation *observation,
     for (GLint i = 0; i < clip_planes; i++) {
         if (query_enabled(GL_CLIP_PLANE0 + i)) {
             return unsupported(reason, reason_size, "unsupported_clip_plane");
-        }
-    }
-    GLfloat scale = 0.0f, bias = 0.0f;
-    const GLenum scales[4] = {GL_RED_SCALE, GL_GREEN_SCALE, GL_BLUE_SCALE,
-                              GL_ALPHA_SCALE};
-    const GLenum biases[4] = {GL_RED_BIAS, GL_GREEN_BIAS, GL_BLUE_BIAS,
-                              GL_ALPHA_BIAS};
-    for (size_t i = 0; i < 4; i++) {
-        query_float(scales[i], &scale);
-        query_float(biases[i], &bias);
-        if (scale != 1.0f || bias != 0.0f) {
-            return unsupported(reason, reason_size, "unsupported_pixel_transfer");
         }
     }
     return EU4_OK;
@@ -489,7 +494,7 @@ static Eu4Status collect_raster_state(Eu4Workload *workload, char *reason,
     state->logic_op = query_enabled(GL_COLOR_LOGIC_OP);
     state->logic_mode = (uint32_t)query_int(GL_LOGIC_OP_MODE);
     state->gl_captured = true;
-    return finalize(EU4_OK, "raster_state", reason, reason_size);
+    return EU4_OK;
 }
 
 static Eu4Status collect_buffers_and_attributes(Eu4GlObservation *observation,
@@ -519,11 +524,15 @@ static Eu4Status collect_buffers_and_attributes(Eu4GlObservation *observation,
         GLint normalized = 0, enabled = 0, binding = 0, divisor = 0;
         GLint array_size = 0;
         GLsizei length = 0;
+        GLenum shader_type = 0;
         glGetActiveAttrib(program, (GLuint)i, EU4_NAME_CAP, &length, &array_size,
-                          NULL, attribute->name);
-        if (array_size != 1) {
+                          &shader_type, attribute->name);
+        if (array_size != 1 ||
+            (shader_type != GL_FLOAT && shader_type != GL_FLOAT_VEC2 &&
+             shader_type != GL_FLOAT_VEC3 && shader_type != GL_FLOAT_VEC4)) {
             status = unsupported(reason, reason_size,
-                                 "attribute_arrays_unsupported");
+                                 "unsupported_attribute_type %s",
+                                 attribute->name);
             break;
         }
         location = glGetAttribLocation(program, attribute->name);
@@ -601,7 +610,7 @@ static Eu4Status collect_buffers_and_attributes(Eu4GlObservation *observation,
         attribute->buffer_index = buffer_index;
     }
     glBindBuffer(GL_ARRAY_BUFFER, (GLuint)previous_buffer);
-    return finalize(status, "attribute_restore", reason, reason_size);
+    return status;
 }
 
 /* Effective sampling parameters for one texture unit. The texture must stay
@@ -656,7 +665,7 @@ static Eu4Status sampler_params(Eu4GlObservation *observation, uint32_t unit,
             .gl_sampler_captured = true,
         };
     }
-    return finalize(status, "sampler_restore", reason, reason_size);
+    return status;
 }
 
 /* Level-0 content of one texture object. The texture must stay selected on the
@@ -717,7 +726,7 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
         }
     }
     glActiveTexture((GLenum)previous_active);
-    return finalize(status, "texture_restore", reason, reason_size);
+    return status;
 }
 
 static Eu4Status collect_uniforms(Eu4GlObservation *observation,
@@ -884,7 +893,7 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
         }
         workload->uniform_count++;
     }
-    return finalize(EU4_OK, "uniform", reason, reason_size);
+    return EU4_OK;
 }
 
 static Eu4Status fill_target(Eu4GlObservation *observation, Eu4Workload *workload,
@@ -928,60 +937,67 @@ static Eu4Status fill_target(Eu4GlObservation *observation, Eu4Workload *workloa
                                               &value);
         target->stencil_bits = (uint32_t)value;
     }
-    return check_gl_error("target", reason, reason_size);
+    return EU4_OK;
 }
 
-/* One complete effective-input observation. */
+/* One complete effective-input observation, finalized at the boundary. */
 static Eu4Status observe_state(Eu4GlObservation *observation, int phase,
                                char *reason, size_t reason_size) {
     Eu4Status status = collect_context(observation, reason, reason_size);
     if (status != EU4_OK) return status;
     status = pending_error(observation, phase, reason, reason_size);
     if (status != EU4_OK) return status;
-    status = collect_continuity(observation, phase, reason, reason_size);
-    if (status != EU4_OK) return status;
+    status = admit_readback(observation, reason, reason_size);
+    if (status == EU4_OK) {
+        status = collect_continuity(observation, phase, reason, reason_size);
+    }
     Eu4Workload *workload = &observation->state[phase];
     memset(workload, 0, sizeof(*workload));
     GLint program = 0;
-    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
-    if (program == 0) {
-        return unsupported(reason, reason_size, "no_program");
+    if (status == EU4_OK) {
+        glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+        if (program == 0) {
+            status = unsupported(reason, reason_size, "no_program");
+        }
     }
-    workload->draw = observation->draw;
-    status = collect_program(observation, workload, (GLuint)program, reason,
-                             reason_size);
-    if (status != EU4_OK) return status;
-    status = fill_target(observation, workload, phase, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = collect_raster_state(workload, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = capture_domain(observation, workload, reason, reason_size);
-    if (status != EU4_OK) return status;
-    GLint attributes = 0, uniforms = 0;
-    glGetProgramiv((GLuint)program, GL_ACTIVE_ATTRIBUTES, &attributes);
-    glGetProgramiv((GLuint)program, GL_ACTIVE_UNIFORMS, &uniforms);
-    if (attributes < 1) {
-        return unsupported(reason, reason_size, "no_vertex_attributes");
+    if (status == EU4_OK) {
+        workload->draw = observation->draw;
+        status = collect_program(observation, workload, (GLuint)program, reason,
+                                 reason_size);
     }
-    if (uniforms < 0) uniforms = 0;
-    status = collect_buffers_and_attributes(observation, workload,
-                                            (GLuint)program, attributes, reason,
-                                            reason_size);
-    if (status != EU4_OK) return status;
-    status = collect_uniforms(observation, workload, (GLuint)program, uniforms,
-                              observation->continuity[phase].attachment_name,
-                              reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = check_gl_error("observation", reason, reason_size);
-    if (status != EU4_OK) return status;
-    observation->state_present[phase] = true;
-    return EU4_OK;
+    if (status == EU4_OK) {
+        status = fill_target(observation, workload, phase, reason, reason_size);
+    }
+    if (status == EU4_OK) {
+        status = collect_raster_state(workload, reason, reason_size);
+    }
+    if (status == EU4_OK) {
+        status = capture_domain(observation, workload, reason, reason_size);
+    }
+    if (status == EU4_OK) {
+        GLint attributes = 0, uniforms = 0;
+        glGetProgramiv((GLuint)program, GL_ACTIVE_ATTRIBUTES, &attributes);
+        glGetProgramiv((GLuint)program, GL_ACTIVE_UNIFORMS, &uniforms);
+        if (attributes < 1) {
+            status = unsupported(reason, reason_size, "no_vertex_attributes");
+        } else {
+            status = collect_buffers_and_attributes(observation, workload,
+                                                    (GLuint)program, attributes,
+                                                    reason, reason_size);
+        }
+        if (status == EU4_OK) {
+            status = collect_uniforms(
+                observation, workload, (GLuint)program, uniforms < 0 ? 0 : uniforms,
+                observation->continuity[phase].attachment_name, reason,
+                reason_size);
+        }
+    }
+    if (status == EU4_OK) observation->state_present[phase] = true;
+    return drain_errors(status, reason, reason_size);
 }
 
 void eu4_gl_observation_scope(Eu4GlObservation *observation, Eu4GlScope scope) {
-    if (observation != NULL && observation->context == NULL) {
-        observation->scope = scope;
-    }
+    if (observation != NULL) observation->scope = scope;
 }
 
 Eu4Status eu4_gl_observe_before(Eu4GlObservation *observation,
@@ -991,12 +1007,6 @@ Eu4Status eu4_gl_observe_before(Eu4GlObservation *observation,
         return invalid(reason, reason_size, "no_observation_or_draw");
     }
     observation->draw = *draw;
-    observation->state_present[0] = false;
-    observation->state_present[1] = false;
-    observation->continuity_present[0] = false;
-    observation->continuity_present[1] = false;
-    observation->image_present[0] = false;
-    observation->image_present[1] = false;
     return observe_state(observation, 0, reason, reason_size);
 }
 
@@ -1017,7 +1027,8 @@ Eu4Status eu4_gl_observe_continuity(Eu4GlObservation *observation, char *reason,
     if (status != EU4_OK) return status;
     status = pending_error(observation, 1, reason, reason_size);
     if (status != EU4_OK) return status;
-    return collect_continuity(observation, 1, reason, reason_size);
+    status = collect_continuity(observation, 1, reason, reason_size);
+    return drain_errors(status, reason, reason_size);
 }
 
 void eu4_gl_observation_release(Eu4GlObservation *observation) {

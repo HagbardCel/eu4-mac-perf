@@ -43,11 +43,10 @@ class RenderingTests(unittest.TestCase):
         attributes = post["attributes"]
         self.assertEqual(set(attributes), {"in_POSITION", "in_TINT"})
         for record in attributes.values():
-            self.assertEqual(record["sha256"], digest)
-        # Interleaved attributes over one declared resource share one GL buffer.
+            self.assertEqual(post["resources"][record["buffer"]]["sha256"], digest)
+        # Interleaved attributes over one declared resource share one buffer.
         shared = {record["buffer"] for record in attributes.values()}
         self.assertEqual(len(shared), 1, attributes)
-        self.assertNotEqual(shared.pop(), 0)
 
         # The direct-native host must produce the same bytes.
         direct_dir = support.scratch(self)
@@ -80,7 +79,6 @@ class RenderingTests(unittest.TestCase):
         identities = {record["buffer"]
                       for record in distinct["attributes"].values()}
         self.assertEqual(len(identities), 2, distinct["attributes"])
-        self.assertNotIn(0, identities)
 
         # Attachment storage format and framebuffer conversion are independent.
         directory, document = support.copy("tiny-gl", support.scratch(self))
@@ -88,8 +86,8 @@ class RenderingTests(unittest.TestCase):
         document["target"]["internal_format"] = 0x8C43
         support.write_workload(directory, document)
         srgb = execute(directory, support.scratch(self))
-        self.assertEqual(srgb["attachments"]["format"], 0x8C43)
-        self.assertEqual(srgb["framebuffer_srgb"], 0)
+        self.assertEqual(srgb["continuity"]["format"], 0x8C43)
+        self.assertEqual(srgb["state"]["framebuffer_srgb"], 0)
 
     def test_corrupted_sampled_texture_is_detected(self):
         support.host(self, "metal")

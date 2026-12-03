@@ -1,12 +1,13 @@
 #ifndef EU4_GL_SERIALIZE_H
 #define EU4_GL_SERIALIZE_H
 
-/* Structured serialisation of one observed phase.
+/* One canonical serialisation of an observed phase.
  *
- * The observation stores the canonical typed workload once; this file projects
- * it into the retained JSON record. Qualification consumes the established
- * row fields; capture additionally consumes the canonical state, target,
- * texture and descriptor views. Property order is irrelevant.
+ * The record mirrors the typed workload and retained acquisition witnesses; it
+ * is not another workload format. Rendering resources are enumerated once into
+ * a resource table with a deterministic id, digest and extent. An optional
+ * resource list carries the borrowed payload bytes so the capture writer and
+ * the metadata use the same enumeration and digest.
  */
 
 #import <Foundation/Foundation.h>
@@ -21,14 +22,14 @@ extern "C" {
 
 NSDictionary *eu4_gl_phase_record(const Eu4GlObservation *observation, int phase,
                                   NSString *label, unsigned transition,
-                                  uint32_t index_type, int submitted);
+                                  uint32_t index_type, int submitted,
+                                  NSMutableArray *resources);
+
 NSDictionary *eu4_gl_context_record(const Eu4GlObservation *observation);
 NSDictionary *eu4_gl_continuity_record(const Eu4GlObservation *observation,
                                        int phase);
 
-
 #ifdef __cplusplus
 }
 #endif
-
 #endif

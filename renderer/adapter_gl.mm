@@ -12,10 +12,8 @@
 #include "gl/backend.h"
 
 
-Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
-                        Eu4GlIdentity *identity, char *reason,
-                        size_t reason_size) {
-    /* The same legacy shape the qualified original draw ran under. */
+Eu4Status eu4_gl_context_open(void **context_out, void **format_out,
+                              char *reason, size_t reason_size) {
     CGLPixelFormatAttribute attributes[] = {
         kCGLPFAOpenGLProfile, (CGLPixelFormatAttribute)kCGLOGLPVersion_Legacy,
         kCGLPFAAccelerated,
@@ -25,16 +23,35 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
         kCGLPFAStencilSize, (CGLPixelFormatAttribute)8,
         (CGLPixelFormatAttribute)0};
     CGLPixelFormatObj format = NULL;
-    GLint format_count = 0;
     CGLContextObj context = NULL;
-    if (CGLChoosePixelFormat(attributes, &format, &format_count) != kCGLNoError ||
+    GLint format_count = 0;
+    if (context_out == NULL || format_out == NULL ||
+        CGLChoosePixelFormat(attributes, &format, &format_count) != kCGLNoError ||
         format == NULL ||
         CGLCreateContext(format, NULL, &context) != kCGLNoError || context == NULL) {
         if (format != NULL) CGLDestroyPixelFormat(format);
         snprintf(reason, reason_size, "no legacy OpenGL context is available");
         return EU4_UNSUPPORTED;
     }
-    CGLSetCurrentContext(context);
+    *context_out = context;
+    *format_out = format;
+    return EU4_OK;
+}
+
+void eu4_gl_context_close(void *context, void *pixel_format) {
+    CGLSetCurrentContext(NULL);
+    if (context != NULL) CGLDestroyContext((CGLContextObj)context);
+    if (pixel_format != NULL) CGLDestroyPixelFormat((CGLPixelFormatObj)pixel_format);
+}
+
+Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
+                        Eu4GlIdentity *identity, char *reason,
+                        size_t reason_size) {
+    void *context = NULL;
+    void *format = NULL;
+    Eu4Status status = eu4_gl_context_open(&context, &format, reason, reason_size);
+    if (status != EU4_OK) return status;
+    CGLSetCurrentContext((CGLContextObj)context);
     if (identity != NULL) {
         const char *vendor = (const char *)glGetString(GL_VENDOR);
         const char *renderer = (const char *)glGetString(GL_RENDERER);
@@ -47,7 +64,7 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
                  version != NULL ? version : "");
     }
     Eu4GlResources *resources = NULL;
-    Eu4Status status = gl_prepare(workload, &resources, reason, reason_size);
+    status = gl_prepare(workload, &resources, reason, reason_size);
     if (status == EU4_OK) {
         status = gl_draw(resources, reason, reason_size);
     }
@@ -62,9 +79,6 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
             reason, reason_size);
     }
     gl_release(resources);
-    CGLSetCurrentContext(NULL);
-    CGLDestroyContext(context);
-    CGLDestroyPixelFormat(format);
+    eu4_gl_context_close(context, format);
     return status;
 }
-
