@@ -172,11 +172,19 @@ maintained LOC; the canonical C.1 budget section above records the approved
 | **Net addition** | **750** | **~1 000** | **1 118** |
 | **Repository after this change** | **~10 248** | **~10 498** | **10 616** |
 
-The implementation is 118 above the practical 1 000 target and 18 above the
-review's proposed +1 100 D.1 ceiling. The C.1 integration revision is already
-9 498, so this change raises the repository to 10 616; the proposed resulting
-ceiling was 10 598. An explicit D.1 exception for +1 118 LOC is requested before
-merge.
+The operator approved the phase-specific D.1 allocation on 2026-12-03:
+
+| D.1 approval | Value |
+| --- | --- |
+| Integration baseline | `e4fbaa9c8fabc444f40b99e2df4d3337fda9d91c` |
+| Baseline maintained LOC | 9 498 |
+| Production and enabling growth | +838 |
+| Test growth | +280 |
+| Approved D.1 net growth | +1 118 |
+| Resulting approved repository | 10 616 |
+| Overall architectural objective | 29 500 (unchanged) |
+
+The exception applies exclusively to D.1 and does not authorize further growth.
 
 This pass replaced the duplicated success/negative resolution admission with
 one collection-count-derived path, consolidated Python invocation handling,

@@ -9,6 +9,7 @@
 | Report | `$EU4_EVIDENCE_ROOT/qualification/static-research-22ece016/qualification.json` |
 | Report SHA-256 | `9e19b63a23ee69ba0f0f75a5e620dd25178560795de0d7851ef13cfebdcac13a` |
 | Verdict | `pass`, all five mandatory cases `exact` |
+| Operator approval | Validator `22ece016fcf622562b61debb856dbb1f77e35724`, approved 2026-12-03 for the current trusted source closure and five mandatory cases |
 
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
