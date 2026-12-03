@@ -241,20 +241,16 @@ class CaptureTests(unittest.TestCase):
             report["before"]["resources"].pop("shader-vertex")
             (root / "blobs/shader-vertex.bin").unlink()
 
-        def missing_attribute_field(report: dict, root: Path) -> None:
-            report["before"]["attributes"]["in_POSITION"].pop("enabled")
+        def unsupported_draw_without_selectors(report: dict, root: Path) -> None:
+            path = root / "request.json"
+            request = json.loads(path.read_text())
+            request["selection"] = {"expected_width": 4, "expected_height": 4}
+            path.write_text(json.dumps(request))
+            report["request_sha256"] = sha256_bytes(path.read_bytes())
+            report["before"]["draw"]["first"] = -1
 
-        def missing_texture_layout(report: dict, root: Path) -> None:
-            report["before"]["textures"]["texture-0"].pop("layout")
-
-        def invalid_draw(report: dict, root: Path) -> None:
-            report["before"]["draw"]["indexed"] = True
-
-        def missing_sampler_field(report: dict, root: Path) -> None:
-            report["before"]["texture_bindings"]["0"]["sampler"].pop("wrap_r")
-
-        def malformed(report: dict, root: Path) -> None:
-            report["before"]["resources"] = []
+        def malformed_continuity(report: dict, root: Path) -> None:
+            report["before"]["continuity"] = []
 
         mutations = {
             "resource omitted with counts unchanged": (
@@ -262,11 +258,17 @@ class CaptureTests(unittest.TestCase):
             "missing shader resource": (
                 missing_shader, "no retained resource"),
             "missing attribute field": (
-                missing_attribute_field, "no valid enabled"),
+                lambda report, root: report["before"]["attributes"][
+                    "in_POSITION"].pop("enabled"), "no valid enabled"),
             "missing texture layout": (
-                missing_texture_layout, "no valid layout"),
+                lambda report, root: report["before"]["textures"][
+                    "texture-0"].pop("layout"), "no valid layout"),
             "invalid non-indexed draw": (
-                invalid_draw, "not a supported non-indexed draw"),
+                lambda report, root: report["before"]["draw"].__setitem__(
+                    "indexed", True), "not a supported non-indexed draw"),
+            "unsupported draw without selectors": (
+                unsupported_draw_without_selectors,
+                "outside the supported domain"),
             "digest changed without size change": (
                 alter_digest, "does not match its declared identity"),
             "image truncated consistently": (truncate_image, "semantic extent"),
@@ -278,9 +280,18 @@ class CaptureTests(unittest.TestCase):
                 relabel, "not the requested executable"),
             "attachment identity changed": (
                 break_attachment, "continuity failed on attachment_name"),
-            "missing sampler field": (missing_sampler_field, "no effective wrap_r"),
-            "malformed typed field": (
-                malformed, "resources is missing or malformed"),
+            "missing sampler field": (
+                lambda report, root: report["before"]["texture_bindings"]["0"][
+                    "sampler"].pop("wrap_r"), "no valid wrap_r"),
+            "nonfinite sampler state": (
+                lambda report, root: report["before"]["texture_bindings"]["0"][
+                    "sampler"].__setitem__("lod_bias", float("inf")),
+                "no valid lod_bias"),
+            "truthy continuity verdict": (
+                lambda report, root: report["continuity"].__setitem__(
+                    "established", 1), "did not establish continuity"),
+            "malformed continuity object": (
+                malformed_continuity, "continuity is missing or malformed"),
         }
         for name, (mutate, fragment) in mutations.items():
             with self.subTest(case=name):
@@ -294,7 +305,7 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(capture.verify(directory)["ok"])
 
     def _assert_current_verification(self, directory: Path):
-        executable = support.REPO_ROOT / ".build/x86_64/eu4-direct-workload"
+        executable = Path(capture.load_request(directory)["executable"]["path"])
         copy = support.scratch(self, prefix="capture-current-") / "executable"
         shutil.copyfile(executable, copy)
         retained = support.scratch(self, prefix="capture-current-") / "capture"

@@ -565,44 +565,23 @@ def resource_labels(bindings: dict) -> dict:
     }
 
 
-def _state_matches(expected, actual) -> bool:
-    if isinstance(expected, dict):
-        return isinstance(actual, dict) and all(
-            key in actual and _state_matches(value, actual[key])
-            for key, value in expected.items())
-    return expected == actual
-
-
-def expected_matches(expected, actual) -> bool:
-    """Authoritative expected state is a subset; every other field is exact."""
-    if not isinstance(expected, dict) or not isinstance(actual, dict):
-        return expected == actual
-    for key, value in expected.items():
-        if key not in actual:
-            return False
-        if key == "state":
-            if not _state_matches(value, actual[key]):
-                return False
-        elif value != actual[key]:
-            return False
-    return True
-
-
 def compare_gl_rows(comparison: dict, expectations: dict) -> list[str]:
-    """Compare restored and post rows, submission and omission agreement."""
+    """Compare restored/post rows and complete omission agreement."""
     problems = []
     draw = comparison["draw"]
     for phase in ("restore", "post"):
         index = 0 if phase == "restore" else 1
         for field, expected in expectations[phase].items():
             actual = draw[index].get(field)
-            if not expected_matches(expected, actual):
+            if field == "state":
+                observed = actual if isinstance(actual, dict) else {}
+                if any(observed.get(key) != value
+                       for key, value in expected.items()):
+                    problems.append(f"{phase}.state differs: expected {expected!r} "
+                                    f"observed {actual!r}")
+            elif actual != expected:
                 problems.append(f"{phase}.{field} differs: expected {expected!r} "
                                 f"observed {actual!r}")
-        if phase == "post" and draw[1].get("submitted") != 1:
-            problems.append("the normal control did not submit exactly one draw")
-        if comparison["omit"][index].get("submitted") != 0:
-            problems.append("the omission control submitted a draw")
     if comparison["omit"] != [{**draw[0], "submitted": 0},
                               {**draw[1], "submitted": 0}]:
         problems.append("the omission control observed restored state that the "
