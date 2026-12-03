@@ -546,6 +546,7 @@ def gl_expectations(workload: dict) -> dict:
         },
         "linked": 1,
         "gl_error": 0,
+        "shaders": gl_shader_identities(workload),
     }
     return {"restore": {**base, "submitted": 0},
             "post": {**base, "submitted": 1}}
@@ -670,6 +671,10 @@ def canonical_rows(rows: list) -> list:
             "linked": record["linked"],
             "gl_error": record["gl_error"],
             "submitted": record["submitted"],
+            "shaders": {
+                "vertex": resources["shader-vertex"]["sha256"],
+                "pixel": resources["shader-fragment"]["sha256"],
+            },
         })
     return canonical
 
@@ -772,9 +777,6 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
            prepared: tuple) -> dict:
     workload, directory, reference, seed, _evidence = prepared
     expectations = gl_expectations(workload)
-    shaders = gl_shader_identities(workload)
-    for phase in expectations.values():
-        phase["shader_sha256"] = shaders
     width, height = workload["target"]["width"], workload["target"]["height"]
     seed_declaration = workload["target"]["initial_color"]
     translated = case["architecture"] == "x86_64"
