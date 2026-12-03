@@ -156,17 +156,23 @@ Native context, framebuffer and attachment identities establish continuity
 within one process.
 
 The same workload can be replayed through the development host. Raw verification
-checks integrity and acquisition scope. Independent evidence admission and
-qualification require their own provenance and reference checks. Raw capture
-outputs stay outside the protected evidence trees. Native interception has been
+checks integrity and acquisition scope. A raw acquisition is an acquisition
+package, not admitted evidence: it retains both candidate input and the
+protected post-draw reference, so it must never be passed directly to candidate
+qualification. Independent evidence admission and qualification require their
+own provenance and reference checks. Raw capture outputs stay outside the
+protected evidence trees. Native interception has been
 demonstrated with synthetic workloads and with the pinned original executable.
 On 2026-12-03 one bounded original run produced a complete one-submission
 acquisition at caller `0xed7ba9`: executable `b3d38876…`, x86-64, macOS
 `26A434`, library `33ca4581…`, attachment 447 level 0 RGBA8 864 × 558 without
-depth or stencil. The raw acquisition is retained at
+depth or stencil. The run was launched directly, not through the documented
+BetterDisplay background procedure, so display isolation is unverified for this
+acquisition; the rendering observation is unaffected and remains development
+evidence. The raw acquisition is retained at
 `$EU4_EVIDENCE_ROOT/acquisitions/offscreen-20261203T180847Z` and its staged
 input/reference package at
-`$EU4_EVIDENCE_ROOT/staging/offscreen-native-capture-20261203T181658Z`; both
+`$EU4_EVIDENCE_ROOT/staging/offscreen-native-capture-20261203T184045Z`; both
 are outside the protected trees pending operator admission.
 
 ### Evidence staging and admission
@@ -174,11 +180,15 @@ are outside the protected trees pending operator admission.
 `python3.14 -m tools.capture stage` is the one operation that separates a
 verified raw acquisition into the protected layout. It requires the
 `original-eu4` tier, an explicitly selected caller in the request and a full
-acquisition source revision; it then copies the canonical `workload.json` and
-every declared input resource unchanged into `workloads/<name>/input/`, copies
-`observed-0-post.bgra` to `workloads/<name>/reference/post.bgra`, and writes
-`import/<name>.json` with the request, observation, executable, library,
-manifest, seed and reference identities. The record is written with
+acquisition source revision, and it consumes the same request and observation
+bytes that passed verification. It then copies the canonical `workload.json`,
+every declared resource at its native acquisition path
+(`observed-0-restore.bgra` for the seed and `blobs/<resource-id>.bin`
+otherwise), copies `observed-0-post.bgra` to
+`workloads/<name>/reference/post.bgra`, and writes `import/<name>.json` with
+the request, observation, executable, library, manifest, seed and reference
+identities. Each resource is read through the admitted-file primitive and
+refused if it aliases a control artifact. The record is written with
 `verified: false`; the staging command does not claim operator admission.
 
 Publication into `workloads/`, `import/` and `original/` remains an

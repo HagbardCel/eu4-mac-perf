@@ -343,11 +343,10 @@ def compile_function(candidate_sources: Path, build_dir: Path,
 def import_binding(name: str, required: set[str], *,
                    expected_sha256: str | None = None,
                    evidence_tier: str | None = None) -> dict:
-    """Bind the reviewed import record to the identities the case pins.
+    """Bind the reviewed import record to the case's pinned identities.
 
-    An expected identity pins the exact reviewed record rather than accepting a
-    self-declared `verified` flag; it does not cryptographically prove that a
-    capture happened. The record is read and hashed exactly once.
+    An expected identity pins the exact reviewed record; the record is read and
+    hashed once. This does not prove that a capture happened.
     """
     path = root() / "import" / f"{name}.json"
     if not path.is_file():

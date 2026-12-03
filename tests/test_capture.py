@@ -16,6 +16,7 @@ import shutil
 import struct
 import subprocess
 import unittest
+from unittest import mock
 
 from tests import support
 from tools import capture
@@ -61,6 +62,7 @@ class CaptureTests(unittest.TestCase):
         self._assert_caller(directory, plain)
         self._assert_mutations(directory)
         self._assert_current_verification(directory)
+        self._assert_staging(directory)
 
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         summary = capture.verify(directory)
@@ -259,123 +261,96 @@ class CaptureTests(unittest.TestCase):
         return {str(path.relative_to(directory)): sha256_bytes(path.read_bytes())
                 for path in sorted(directory.rglob("*")) if path.is_file()}
 
-    def _authentic_copy(self, directory: Path) -> Path:
-        """Relabel a synthetic record as the pinned original for predicate tests.
-
-        This is a controlled test of admission-from-record, not evidence of
-        original execution: only the two process digests are rewritten.
-        """
-        root = support.scratch(self) / "capture"
-        shutil.copytree(directory, root)
-        pinned = capture.target()["sha256"]
-        request = capture.load_request(root)
-        request["executable"]["sha256"] = pinned
-        (root / "request.json").write_text(json.dumps(request))
-        report = self.report(root)
-        report["request_sha256"] = sha256_bytes((root / "request.json").read_bytes())
-        report["process"]["sha256"] = pinned
-        (root / "observation.json").write_text(json.dumps(report))
-        return root
-
     def _rebind_workload(self, directory: Path):
         report = self.report(directory)
         data = (directory / "workload.json").read_bytes()
-        next(record for record in report["artifacts"]
-             if record["path"] == "workload.json").update(
+        next(item for item in report["artifacts"]
+             if item["path"] == "workload.json").update(
             bytes=len(data), sha256=sha256_bytes(data))
         (directory / "observation.json").write_text(json.dumps(report))
 
-    def test_authentic_record_admission_predicates(self):
-        directory = self.prepare()
-        self.render(environment=capture.runtime_environment(directory))
-        authentic = self._authentic_copy(directory)
-        summary = capture.verify(authentic)
-        self.assertTrue(summary["ok"], summary)
-        self.assertEqual(summary["evidence_tier"], "original-eu4")
-        for mutate, fragment in [
-            (lambda report: report["process"].update(main_image_matched=False),
-             "does not identify its main executable image"),
-            (lambda report: report["process"].update(image_base="0x0"),
-             "records no image base"),
-            (lambda report: report["process"].pop("caller_rva"),
-             "records no selected caller identity"),
-            (lambda report: report["process"].update(caller_rva="unknown"),
-             "records no selected caller identity"),
+    def test_authentic_process_predicates(self):
+        base = {"architecture": "x86_64", "main_image_matched": True,
+                "image_base": "0x100000000", "caller_rva": "0xed7ba9"}
+        no_caller = {key: value for key, value in base.items() if key != "caller_rva"}
+        no_base = {key: value for key, value in base.items() if key != "image_base"}
+        for process, fragment in [
+            (base, None), (no_caller, None),
+            (dict(base, main_image_matched=False), "does not identify"),
+            (dict(base, image_base="0x0"), "records no image base"),
+            (no_base, "records no image base"),
+            (dict(base, image_base="0x10000000000000000"), "records no image base"),
+            (dict(base, caller_rva="0xzz"), "malformed caller"),
+            (dict(base, architecture="arm64"), "observed as x86_64"),
         ]:
-            with self.subTest(fragment=fragment):
-                root = support.scratch(self) / "capture"
-                shutil.copytree(authentic, root)
-                report = self.report(root)
-                mutate(report)
-                (root / "observation.json").write_text(json.dumps(report))
-                refused = capture.verify(root)
-                self.assertFalse(refused["ok"], refused)
-                self.assertIn(fragment, " ".join(refused["problems"]))
-        with self.assertRaisesRegex(capture.CaptureError,
-                                    "only an original-EU4"):
-            capture.stage_evidence(directory, support.scratch(self) / "staging",
-                                   name="offscreen-native-capture",
-                                   acquisition_revision="a" * 40)
+            problems = []
+            capture._verify_original_process(process, problems)
+            self.assertEqual(problems == [], fragment is None, process)
+            if fragment:
+                self.assertIn(fragment, " ".join(problems))
 
-    def test_staging_preserves_input_and_isolates_reference(self):
-        directory = self.prepare()
-        self.render(environment=capture.runtime_environment(directory))
+    def _assert_staging(self, directory: Path):
         before = self._tree(directory)
-        workload = json.loads((directory / "workload.json").read_text())
-        observation = (directory / "observation.json").read_bytes()
+        post = (directory / "observed-0-post.bgra").read_bytes()
+        arguments = {"name": "offscreen-native-capture",
+                     "acquisition_revision": "b" * 40}
         out = support.scratch(self) / "staging"
-        capture._stage(directory, out, name="offscreen-native-capture",
-                       acquisition_revision="b" * 40, observation=observation)
+        capture._stage(directory, capture.admit_output(out), evidence_tier="synthetic",
+                       observation=(directory / "observation.json").read_bytes(),
+                       **arguments)
         staged = out / "workloads/offscreen-native-capture"
-        self.assertEqual((staged / "input/workload.json").read_bytes(),
-                         (directory / "workload.json").read_bytes())
-        for record in workload["resources"]:
-            self.assertEqual((staged / "input" / record["blob"]).read_bytes(),
-                             (directory / record["blob"]).read_bytes())
-        self.assertEqual((staged / "reference/post.bgra").read_bytes(),
-                         (directory / "observed-0-post.bgra").read_bytes())
-        for control in ("observation.json", "request.json", "observed-0-post.bgra"):
-            self.assertFalse((staged / "input" / control).exists(), control)
-        self.assertEqual(self._tree(directory), before)
+        expected = {path: identity for path, identity in self._tree(directory).items()
+                    if path not in ("request.json", "observation.json",
+                                    "observed-0-post.bgra")}
         record = json.loads((out / "import/offscreen-native-capture.json").read_text())
-        self.assertFalse(record["verified"])
-        self.assertEqual(record["source_revision"], "b" * 40)
-        self.assertEqual(record["source_manifest_sha256"],
-                         sha256_bytes((directory / "workload.json").read_bytes()))
-        self.assertEqual({item["sha256"] for item in record["source_members"]},
-                         {item["sha256"] for item in workload["resources"]})
-        self.assertEqual(record["reference_members"][0]["sha256"],
-                         sha256_bytes((directory / "observed-0-post.bgra").read_bytes()))
-        with self.assertRaises((capture.CaptureError, EvidenceError)):
-            capture._stage(directory, out, name="offscreen-native-capture",
-                           acquisition_revision="b" * 40, observation=observation)
-        with self.assertRaisesRegex(capture.CaptureError, "overlaps"):
-            capture._stage(directory, directory / "nested",
-                           name="offscreen-native-capture",
-                           acquisition_revision="b" * 40, observation=observation)
-        conflicting = support.scratch(self) / "conflicting"
-        shutil.copytree(directory, conflicting)
-        document = json.loads((conflicting / "workload.json").read_text())
-        document["resources"].append(dict(document["resources"][0], id="duplicate"))
-        support.write_workload(conflicting, document)
-        self._rebind_workload(conflicting)
-        with self.assertRaisesRegex(capture.CaptureError, "same destination"):
-            capture._stage(conflicting, support.scratch(self) / "conflicting-out",
-                           name="offscreen-native-capture",
-                           acquisition_revision="b" * 40,
-                           observation=(conflicting / "observation.json").read_bytes())
-        leaked = support.scratch(self) / "leaked"
-        shutil.copytree(directory, leaked)
-        document = json.loads((leaked / "workload.json").read_text())
-        document["resources"][0]["blob"] = "observed-0-post.bgra"
-        support.write_workload(leaked, document)
-        self._rebind_workload(leaked)
-        with self.assertRaisesRegex(capture.CaptureError,
-                                    "not an admissible input path"):
-            capture._stage(leaked, support.scratch(self) / "leaked-out",
-                           name="offscreen-native-capture",
-                           acquisition_revision="b" * 40,
-                           observation=(leaked / "observation.json").read_bytes())
+        self.assertEqual(
+            (self._tree(staged / "input"), self._tree(staged / "reference"),
+             self._tree(directory),
+             (record["verified"], record["evidence_tier"], record["source_revision"],
+              record["reference_members"][0]["sha256"])),
+            (expected, {"post.bgra": sha256_bytes(post)}, before,
+             (False, "synthetic", "b" * 40, sha256_bytes(post))))
+        for target, error, fragment in [
+            (out, EvidenceError, None),
+            (directory / "nested", capture.CaptureError, "overlaps"),
+            (support.scratch(self) / "refused", capture.CaptureError,
+             "only an original-EU4"),
+        ]:
+            with self.assertRaisesRegex(error, fragment) if fragment else \
+                    self.assertRaises(error):
+                capture.stage_evidence(directory, target, **arguments)
+        admitted = {"ok": True, "problems": [], "evidence_tier": "original-eu4"}
+        with mock.patch.object(capture, "_verify",
+                               return_value=(admitted, {"selection": {}}, b"")), \
+                self.assertRaisesRegex(capture.CaptureError, "explicit caller"):
+            capture.stage_evidence(directory, support.scratch(self) / "out",
+                                   **arguments)
+
+        def refusal(mutate, fragment):
+            root = support.scratch(self) / "copy"
+            shutil.copytree(directory, root)
+            document = json.loads((root / "workload.json").read_text())
+            mutate(document, root)
+            support.write_workload(root, document)
+            self._rebind_workload(root)
+            with self.assertRaisesRegex(capture.CaptureError, fragment):
+                capture._stage(root, capture.admit_output(
+                    support.scratch(self) / "out"), evidence_tier="synthetic",
+                    observation=(root / "observation.json").read_bytes(),
+                    **arguments)
+
+        refusal(lambda document, root: document["resources"].append(
+            dict(document["resources"][0])), "same destination")
+
+        def alias(document, root):
+            os.link(root / "observed-0-post.bgra", root / "blobs/alias.bin")
+            self.assertTrue(os.path.samefile(root / "blobs/alias.bin",
+                                             root / "observed-0-post.bgra"))
+            document["resources"].append(
+                {"id": "alias", "blob": "blobs/alias.bin", "bytes": len(post),
+                 "sha256": sha256_bytes(post)})
+
+        refusal(alias, "aliases a control artifact")
 
     def test_malformed_native_request_disables_capture(self):
         baseline = self.render()

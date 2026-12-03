@@ -393,6 +393,16 @@ Keep native dependencies explicit and builds reproducible.
 
 Keep generated outputs, temporary files, downloaded dependencies, compiled binaries and private evidence out of the maintained source tree.
 
+### Background isolation for original EU4 execution
+
+Any authorized live EU4 launch must use the established BetterDisplay background-display procedure. Reuse the qualified `EU4 Test` virtual display (1920×1200, HiDPI disabled, 1728×1117 windowed, 27 px margin), preserve the physical display as primary, place the game window entirely on the virtual display, and prevent unexpected foreground activation.
+
+Use the existing host-wide launch lease and owned-process cleanup. Preserve and restore game settings. Retain the display-placement, process-ownership and cleanup observations with the acquisition.
+
+If BetterDisplay isolation cannot be established or maintained, refuse or terminate the live acquisition. Never fall back to foreground execution, activate EU4, send global input events or move unrelated windows.
+
+Live capture remains operator-authorized and is not exposed through the autonomous development tools. The pinned external procedure is `automation/gfx_display.py` at historical revision `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`; it is an operator-side dependency, not part of the maintained build.
+
 ## 15. Completion requirements
 
 A change is complete only when:

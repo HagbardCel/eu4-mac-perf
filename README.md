@@ -76,9 +76,16 @@ python3.14 -m tools.capture stage --input <acquisition-dir> \
 witness, the complete resource graph and native workload validity.
 `stage` additionally requires the `original-eu4` tier and an explicitly
 selected caller, then writes candidate-readable `input/`, validator-only
-`reference/post.bgra` and an import record marked `verified: false`. Operator
-review and publication into the protected evidence trees are not automated.
-See [docs/evidence.md](docs/evidence.md).
+`reference/post.bgra` and an import record marked `verified: false`. A raw
+acquisition package retains both candidate input and the protected reference,
+so it must not be passed directly to candidate qualification. Operator review
+and publication into the protected evidence trees are not automated. See
+[docs/evidence.md](docs/evidence.md).
+
+An authorized live launch must use the established BetterDisplay background
+isolation procedure described in [AGENTS.md](AGENTS.md); the pinned external
+implementation lives in the historical revision and is not part of the
+maintained build.
 
 ## Translate a shader program
 
