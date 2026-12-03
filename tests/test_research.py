@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest import mock
 from tests import support
-from tools import process, research
+from tools import evidence, process, research
 
 TARGET = research.load_target()
 SHA = TARGET["sha256"]
@@ -74,6 +74,8 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(len(command), len(prefix) + 2)
         self.assertEqual(self.request["query"],
                          {"kind": "name", "value": "_GfxSetConstantBuffer"})
+        self.assertEqual(document["project_metadata_sha256"],
+                         evidence.sha256_bytes(self.metadata.read_bytes()))
 
     def test_project_admission(self):
         def reject():
@@ -85,7 +87,7 @@ class ResearchTests(unittest.TestCase):
         with self.subTest(case="image base"):
             self._metadata(image_base=1); reject()
         with self.subTest(case="relative"):
-            self._metadata(project_dir="project"); reject()
+            self._metadata(project_dir=os.path.relpath(self.project, Path.cwd())); reject()
         with self.subTest(case="project name"):
             (self.project / "-process.gpr").write_text("")
             (self.project / "-process.rep").mkdir()
@@ -149,20 +151,33 @@ class ResearchTests(unittest.TestCase):
             result={"matches": [_function("a")]}, total=1, returned=1))
         self.assertEqual(present["status"], "present")
         ambiguous = self._run("resolve", "_Dup", _response(
-            "ambiguous", {"matches": [_function("a")]}, total=2, returned=1, limit=1))
+            "ambiguous", {"matches": [_function("a")]}, total=2, returned=1), limit=1)
         self.assertEqual((ambiguous["status"], ambiguous["next_offset"]), ("ambiguous", 1))
-        self.assertEqual(self._run("function", "_Dup", _response(
-            "ambiguous", match_count=3))["match_count"], 3)
+        multiple = self._run("function", "_Dup", _response("ambiguous", match_count=3))
+        self.assertEqual((multiple["status"], multiple["result"], multiple["match_count"]),
+                         ("ambiguous", None, 3))
         self.assertEqual(self._run("address", "0x1", _response("unmapped"))["status"],
                          "unmapped")
-        for raw in (_response(result={"rva": "0x1234"}),
-                    _response(result={"matches": []}, total=0, returned=0)):
-            with self.subTest(status="inconsistent"):
-                operation, target = (("address", ENTRY) if "rva" in raw["result"]
-                                     else ("resolve", "_Missing"))
-                self.assertEqual(self._run(operation, target, raw)["status"], "unavailable")
-        self.assertEqual(self._run("function", ENTRY, _response(
-            result=_function(rva="0x1234")))["status"], "unavailable")
+        rejected = {
+            "present without match": ("resolve", "_Missing", _response(
+                result={"matches": []}, total=0, returned=0)),
+            "malformed match": ("resolve", "_Dup", _response(
+                result={"matches": [None]}, total=1, returned=1)),
+            "ambiguous by RVA": ("resolve", ENTRY, _response(
+                "ambiguous", {"matches": [_function("a")]}, total=2, returned=1)),
+            "wrong address RVA": ("address", ENTRY, _response(result={"rva": "0x1234"})),
+            "wrong resolve RVA": ("resolve", ENTRY, _response(
+                result={"matches": [_function(rva="0x1234")]}, total=1, returned=1)),
+        }
+        for name, (operation, target, raw) in rejected.items():
+            with self.subTest(case=name):
+                self.assertEqual(self._run(operation, target, raw, limit=1)["status"],
+                                 "unavailable")
+        with self.subTest(case="wrong function RVA"):
+            document = self._run("callers", ENTRY, _response(
+                result={**_function(rva="0x1234"), "functions": []}, total=0, returned=0))
+            self.assertEqual(document["status"], "unavailable")
+            self.assertNotIn("next_offset", document)
 
     def test_pagination_contract(self):
         cases = ((2, 2, 5, 2, 2, 4), (4, 2, 5, 1, 1, None), (5, 2, 5, 0, 0, None),
@@ -177,11 +192,11 @@ class ResearchTests(unittest.TestCase):
                 if expected == "bad":
                     self.assertEqual(document["status"], "unavailable")
                 else:
-                    self.assertEqual(document["next_offset"], expected)
+                    self.assertEqual((document["status"], document["next_offset"]),
+                                     ("present", expected))
 
     def test_execution_failure_is_not_scientific(self):
-        cases = {"missing": (None, 0),
-                 "json": ("{", 0),
+        cases = {"missing": (None, 0), "json": ("{", 0),
                  "exit": (_response(result=_function()), 1),
                  "status": (_response(status=["present"], result=_function()), 0),
                  "identity": (_response(status="identity_mismatch", result=_function()), 0),
@@ -192,41 +207,42 @@ class ResearchTests(unittest.TestCase):
                 document = self._run("function", ENTRY, raw, exit_code=code)
                 self.assertEqual(document["status"], "unavailable")
                 self.assertIsNone(document["result"])
-        with self.subTest(case="size diagnostic"):
-            document = self._run("function", ENTRY, _response(
-                result={**_function(), "padding": "x" * research.MAX_RESPONSE_BYTES}))
-            self.assertIn("smaller page", document["detail"])
+                if name == "oversize":
+                    self.assertIn("smaller page", document["detail"])
         with self.subTest(case="timeout"):
-            self.assertEqual(self._run("function", ENTRY, raise_timeout=True)["status"], "timeout")
+            self.assertEqual(self._run("function", ENTRY, raise_timeout=True)["status"],
+                             "timeout")
 
     def test_retained_output_uses_admission(self):
         document = {"operation": "resolve", "query": {"kind": "name", "value": "f"},
                     "status": "present", "identity": {"program_name": "eu4"},
                     "result": {"matches": [_function()]}}
-        with mock.patch.object(research, "query", return_value=document), \
-                mock.patch("sys.stdout"):
-            self.assertEqual(research.main(
-                ["resolve", "f", "--out", str(self.root / "retained")]), 0)
-        self.assertEqual(json.loads((self.root / "retained/query.json").read_text()), document)
+        with self.subTest(case="allowed"):
+            with mock.patch.object(research, "query", return_value=document), \
+                    mock.patch("sys.stdout"):
+                self.assertEqual(research.main(
+                    ["resolve", "f", "--out", str(self.root / "retained")]), 0)
+            self.assertEqual(json.loads((self.root / "retained/query.json").read_text()),
+                             document)
         evidence_root = self.root / "evidence"
         (evidence_root / "original").mkdir(parents=True)
-        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(evidence_root)}), \
-                mock.patch.object(research, "query") as query, mock.patch("sys.stderr"):
-            self.assertEqual(research.main(
-                ["resolve", "f", "--out", str(evidence_root / "original/x")]), 2)
-            query.assert_not_called()
-        self.assertFalse((evidence_root / "original/x").exists())
-
-    def test_retained_output_is_not_overwritten(self):
-        destination = self.root / "race"
-        def create(*args, **kwargs):
-            destination.mkdir()
-            (destination / "query.json").write_text("existing")
-            return {"status": "present"}
-        with mock.patch.object(research, "query", side_effect=create), \
-                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-            self.assertEqual(research.main(["resolve", "f", "--out", str(destination)]), 2)
-        self.assertEqual((destination / "query.json").read_text(), "existing")
+        with self.subTest(case="protected"):
+            with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(evidence_root)}), \
+                    mock.patch.object(research, "query") as query, mock.patch("sys.stderr"):
+                self.assertEqual(research.main(
+                    ["resolve", "f", "--out", str(evidence_root / "original/x")]), 2)
+                query.assert_not_called()
+            self.assertFalse((evidence_root / "original/x").exists())
+        with self.subTest(case="concurrent"):
+            destination = self.root / "race"
+            def create(*args, **kwargs):
+                destination.mkdir()
+                (destination / "query.json").write_text("existing")
+                return document
+            with mock.patch.object(research, "query", side_effect=create), \
+                    mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+                self.assertEqual(research.main(["resolve", "f", "--out", str(destination)]), 2)
+            self.assertEqual((destination / "query.json").read_text(), "existing")
 
 
 class ProcessCleanupTests(unittest.TestCase):

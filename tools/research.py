@@ -25,7 +25,6 @@ PAGE_FIELDS = {"resolve": "matches", "decompile": "pseudocode",
                "disassemble": "instructions", "callers": "functions",
                "callees": "functions", "xrefs": "references", "pcode": "pcode"}
 ADDRESS_OPS = ("address", "xrefs", "pcode")
-FUNCTION_OPS = ("resolve", "function", "decompile", "disassemble", "callers", "callees")
 OPERATIONS = tuple(PAGE_FIELDS) + ("function", "address")
 INCOMING = {"present", "absent", "ambiguous", "unmapped", "unavailable", "timeout"}
 TARGET_PATH = Path(__file__).resolve().parent.parent / "docs/knowledge/target.json"
@@ -73,7 +72,7 @@ def _load_project(path: Path, target: dict) -> dict:
     metadata_bytes = path.read_bytes()
     try:
         metadata = json.loads(metadata_bytes)
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         raise ResearchError(f"malformed Ghidra project metadata: {path}") from exc
     if not isinstance(metadata, dict):
         raise ResearchError("Ghidra project metadata must be an object")
@@ -129,8 +128,8 @@ def _invoke(project: dict, headless: Path, request: dict, timeout: float) -> dic
         if answer.stat().st_size > MAX_RESPONSE_BYTES:
             raise ResearchError(f"Ghidra response exceeds {MAX_RESPONSE_BYTES} bytes; request a smaller page")
         try:
-            raw = json.loads(answer.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
+            raw = json.loads(answer.read_bytes())
+        except ValueError as exc:
             raise ResearchError("malformed Ghidra response") from exc
     if not isinstance(raw, dict):
         raise ResearchError("malformed Ghidra response")
@@ -162,8 +161,7 @@ def _paginated(raw: dict, value, offset: int, limit: int) -> tuple[int, int] | N
     total, returned = raw.get("total"), raw.get("returned")
     if (isinstance(total, bool) or not isinstance(total, int) or total < 0
             or isinstance(returned, bool) or not isinstance(returned, int)
-            or returned < 0 or returned > limit or offset > total
-            or offset + returned > total
+            or returned < 0 or returned > limit or offset + returned > total
             or (returned == 0 and offset < total) or len(value) != returned):
         return None
     return total, returned
@@ -172,6 +170,11 @@ def _paginated(raw: dict, value, offset: int, limit: int) -> tuple[int, int] | N
 def _set_page(document: dict, offset: int, limit: int, total: int, returned: int) -> None:
     document.update(offset=offset, limit=limit, returned=returned, total=total,
                     next_offset=(offset + returned if offset + returned < total else None))
+
+
+def _match(row) -> bool:
+    return (isinstance(row, dict) and isinstance(row.get("entry_rva"), str)
+            and isinstance(row.get("name"), str))
 
 
 def _admit(document: dict, raw: dict, offset: int, limit: int) -> dict:
@@ -185,76 +188,58 @@ def _admit(document: dict, raw: dict, offset: int, limit: int) -> dict:
     if state in ("timeout", "unavailable"):
         document.update(status=state, detail=raw.get("detail") or state)
         return document
-    operation, query = document["operation"], document["query"]
-    value = query["value"]
+    op, query = document["operation"], document["query"]
+    by_rva, address_op = query["kind"] == "rva", op in ADDRESS_OPS
     result = raw.get("result")
-    if state == "unmapped":
-        if query["kind"] != "rva" or operation not in ADDRESS_OPS:
-            return fail("unmapped result for non-address operation")
-        document["status"] = "unmapped"
-        return document
-    if state in ("absent", "ambiguous"):
-        if operation not in FUNCTION_OPS:
-            return fail("negative result for non-function operation")
-        if operation == "resolve":
-            matches = result.get("matches") if isinstance(result, dict) else None
-            if not isinstance(matches, list):
-                return fail("malformed match result")
-            bounds = _paginated(raw, matches, offset, limit)
-            if bounds is None:
-                return fail("malformed Ghidra pagination")
-            total, returned = bounds
-            expected = "absent" if total == 0 else "present" if total == 1 else "ambiguous"
-            if state != expected:
-                return fail("inconsistent resolution status")
-            document.update(status=state, result=result)
-            _set_page(document, offset, limit, total, returned)
+    if op != "resolve" and state != "present":
+        if state == "unmapped" and address_op:
+            document["status"] = state
             return document
         count = raw.get("match_count")
-        if (isinstance(count, bool) or not isinstance(count, int) or count < 0):
-            return fail("malformed match count")
-        if (state == "absent" and count != 0) or (state == "ambiguous" and count <= 1):
+        if (address_op or type(count) is not int
+                or not ((state == "absent" and count == 0)
+                        or (state == "ambiguous" and count > 1 and not by_rva))):
             return fail("inconsistent resolution status")
         document.update(status=state, match_count=count)
         if state == "ambiguous":
             document["detail"] = "Use resolve to enumerate matching functions."
         return document
-    if state != "present" or not isinstance(result, dict):
+    if not isinstance(result, dict):
         return fail("malformed Ghidra result")
-    if operation == "function":
-        fields = ("entry_rva", "name")
-    elif operation == "address":
-        fields = ("rva",)
-    elif operation in ADDRESS_OPS:
-        fields = ("rva", PAGE_FIELDS[operation])
-    elif operation == "resolve":
-        fields = (PAGE_FIELDS[operation],)
-    else:
-        fields = ("entry_rva", "name", PAGE_FIELDS[operation])
-    for field in fields:
-        expected = str if field in ("entry_rva", "name", "rva", "pseudocode") else list
-        if field not in result or not isinstance(result[field], expected):
+    if op == "resolve":
+        matches = result.get("matches")
+        if not isinstance(matches, list) or not all(_match(row) for row in matches):
+            return fail("malformed match result")
+        bounds = _paginated(raw, matches, offset, limit)
+        if bounds is None:
+            return fail("malformed Ghidra pagination")
+        total, returned = bounds
+        expected = "absent" if total == 0 else "present" if total == 1 else "ambiguous"
+        if state != expected or (by_rva and total > 1):
+            return fail("inconsistent resolution status")
+        if by_rva and any(row["entry_rva"] != query["value"] for row in matches):
+            return fail("Ghidra match does not answer the requested RVA")
+        document.update(status=state, result=result)
+        _set_page(document, offset, limit, total, returned)
+        return document
+    field = PAGE_FIELDS.get(op)
+    required = (("rva",) if address_op else ("entry_rva", "name")) + ((field,) if field else ())
+    for key in required:
+        expected = str if key in ("rva", "entry_rva", "name", "pseudocode") else list
+        if key not in result or not isinstance(result[key], expected):
             return fail("malformed Ghidra result")
-    if operation == "decompile" and result.get("decompile_status") != "success":
+    if op == "decompile" and result.get("decompile_status") != "success":
         return fail("malformed Ghidra result")
-    field = PAGE_FIELDS.get(operation)
+    if by_rva and result.get("rva" if address_op else "entry_rva") != query["value"]:
+        return fail("Ghidra result does not answer the requested RVA")
     if field:
         bounds = _paginated(raw, result[field], offset, limit)
         if bounds is None:
             return fail("malformed Ghidra pagination")
         total, returned = bounds
-        if operation == "resolve" and total != 1:
-            return fail("inconsistent resolution status")
-        _set_page(document, offset, limit, total, returned)
-    if query["kind"] == "rva":
-        if operation in ADDRESS_OPS and result.get("rva") != value:
-            return fail("Ghidra result does not answer the requested RVA")
-        if operation == "resolve":
-            if any(row.get("entry_rva") != value for row in result["matches"]):
-                return fail("Ghidra match does not answer the requested RVA")
-        elif operation not in ADDRESS_OPS and result.get("entry_rva") != value:
-            return fail("Ghidra result does not answer the requested RVA")
     document.update(status="present", result=result)
+    if field:
+        _set_page(document, offset, limit, total, returned)
     return document
 
 
@@ -287,26 +272,17 @@ def query(operation: str, target: str, *, project_metadata: Path | None = None,
     document = _envelope(operation, query_document)
     metadata = (Path(project_metadata).expanduser().resolve() if project_metadata
                 else evidence.root() / "original" / "ghidra_project.json")
-    try:
-        project = _load_project(metadata, target_document)
-    except (OSError, KeyError, ValueError, ResearchError) as exc:
-        document.update(detail=str(exc), project_metadata=str(metadata))
-        return document
-    document["project_metadata"] = str(project["metadata"])
-    document["project_metadata_sha256"] = project["metadata_sha256"]
-    try:
-        headless = _headless()
-    except ResearchError as exc:
-        document["detail"] = str(exc)
-        return document
+    document["project_metadata"] = str(metadata)
     request = {"op": operation, "query": query_document, "offset": offset,
                "limit": limit, "decompile_timeout": max(1, min(60, int(timeout)))}
     try:
-        raw = _invoke(project, headless, request, timeout)
+        project = _load_project(metadata, target_document)
+        document["project_metadata_sha256"] = project["metadata_sha256"]
+        raw = _invoke(project, _headless(), request, timeout)
     except TimeoutError:
         document.update(status="timeout", detail=f"Ghidra exceeded {timeout}s")
         return document
-    except (OSError, ResearchError) as exc:
+    except (OSError, ValueError, ResearchError) as exc:
         document["detail"] = str(exc)
         return document
     try:
@@ -348,13 +324,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"research: {exc}", file=sys.stderr)
         return 2
     if destination is not None:
-        destination.mkdir(parents=True, exist_ok=True)
         try:
-            evidence.admit_output(destination)
+            destination = evidence.admit_output(destination)
+            destination.mkdir(parents=True, exist_ok=True)
             with (destination / "query.json").open("x", encoding="utf-8") as file:
                 json.dump(document, file, indent=2, sort_keys=True)
                 file.write("\n")
-        except (evidence.EvidenceError, FileExistsError) as exc:
+        except (evidence.EvidenceError, OSError) as exc:
             print(f"research: retained output is no longer fresh: {exc}", file=sys.stderr)
             return 2
     sys.stdout.write(json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n")

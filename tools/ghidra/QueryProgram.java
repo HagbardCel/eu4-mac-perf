@@ -98,13 +98,12 @@ public class QueryProgram extends GhidraScript {
         List<Function> matches = resolve(request);
         String status = matches.isEmpty() ? "absent"
                 : matches.size() > 1 ? "ambiguous" : "present";
-        JsonArray page = page(out, matches, this::functionIdentity);
-        if (page == null) return null;
         JsonObject result = new JsonObject();
-        result.add("matches", page);
-        if ("present".equals(status)) return result;
+        JsonObject paged = pageResult(out, result, "matches", matches, this::functionIdentity);
+        if (paged == null) return null;
+        if ("present".equals(status)) return paged;
         out.addProperty("status", status);
-        out.add("result", result);
+        out.add("result", paged);
         return null;
     }
 
@@ -113,7 +112,6 @@ public class QueryProgram extends GhidraScript {
         if (matches.size() == 1) return matches.get(0);
         out.addProperty("status", matches.isEmpty() ? "absent" : "ambiguous");
         out.addProperty("match_count", matches.size());
-        if (!matches.isEmpty()) out.addProperty("detail", "Use resolve to enumerate matching functions.");
         return null;
     }
 
@@ -204,11 +202,8 @@ public class QueryProgram extends GhidraScript {
         List<Instruction> rows = new ArrayList<>();
         for (Instruction instruction : currentProgram.getListing()
                 .getInstructions(function.getBody(), true)) rows.add(instruction);
-        JsonArray page = page(out, rows, this::instructionRow);
-        if (page == null) return null;
-        JsonObject result = functionIdentity(function);
-        result.add("instructions", page);
-        return result;
+        return pageResult(out, functionIdentity(function),
+                "instructions", rows, this::instructionRow);
     }
 
     private JsonObject edgesResult(Function function, boolean called, JsonObject out) {
@@ -218,11 +213,8 @@ public class QueryProgram extends GhidraScript {
         rows.sort(Comparator
                 .comparingLong((Function edge) -> edge.getEntryPoint().getOffset())
                 .thenComparing((Function edge) -> edge.getName(true)));
-        JsonArray page = page(out, rows, this::functionIdentity);
-        if (page == null) return null;
-        JsonObject result = functionIdentity(function);
-        result.add("functions", page);
-        return result;
+        return pageResult(out, functionIdentity(function),
+                "functions", rows, this::functionIdentity);
     }
 
     private JsonObject addressResult(Address address) {
@@ -261,11 +253,9 @@ public class QueryProgram extends GhidraScript {
         ReferenceIterator references = currentProgram.getReferenceManager()
                 .getReferencesTo(address);
         while (references.hasNext()) rows.add(references.next());
-        JsonArray page = page(out, sortedReferences(rows), this::reference);
-        if (page == null) return null;
-        JsonObject result = obj("rva", rva(address));
-        result.add("references", page);
-        return result;
+        sortReferences(rows);
+        return pageResult(out, obj("rva", rva(address)),
+                "references", rows, this::reference);
     }
 
     private JsonObject pcodeResult(Address address, JsonObject out) {
@@ -277,13 +267,9 @@ public class QueryProgram extends GhidraScript {
         List<PcodeOp> rows = new ArrayList<>();
         PcodeOp[] operations = instruction.getPcode();
         if (operations != null) rows.addAll(Arrays.asList(operations));
-        JsonArray page = page(out, rows, this::pcodeRow);
-        if (page == null) return null;
-        JsonObject result = obj("rva", rva(address),
+        return pageResult(out, obj("rva", rva(address),
                 "mnemonic", instruction.getMnemonicString(),
-                "text", instruction.toString());
-        result.add("pcode", page);
-        return result;
+                "text", instruction.toString()), "pcode", rows, this::pcodeRow);
     }
 
     private JsonObject functionIdentity(Function function) {
@@ -305,29 +291,31 @@ public class QueryProgram extends GhidraScript {
                 "mnemonic", instruction.getMnemonicString(),
                 "text", instruction.toString());
         Reference[] raw = instruction.getReferencesFrom();
-        row.add("references", referenceArray(raw == null ? List.of() : Arrays.asList(raw)));
+        List<Reference> references = new ArrayList<>(
+                raw == null ? List.of() : Arrays.asList(raw));
+        sortReferences(references);
+        row.add("references", referenceArray(references));
         return row;
     }
 
-    private JsonArray referenceArray(Collection<Reference> references) {
+    private JsonArray referenceArray(List<Reference> references) {
         JsonArray array = new JsonArray();
-        for (Reference reference : sortedReferences(references)) array.add(reference(reference));
+        for (Reference reference : references) array.add(reference(reference));
         return array;
     }
 
-    private List<Reference> sortedReferences(Collection<Reference> references) {
-        List<Reference> rows = new ArrayList<>();
-        for (Reference reference : references) if (reference != null) rows.add(reference);
+    private void sortReferences(List<Reference> rows) {
+        rows.removeIf(Objects::isNull);
         rows.sort(Comparator
-                .comparing((Reference ref) -> ref.getFromAddress().getAddressSpace().getName())
-                .thenComparingLong(ref -> ref.getFromAddress().getOffset())
+                .comparing((Reference ref) -> ref.getFromAddress(), QueryProgram::compareAddress)
                 .thenComparing((Reference ref) -> ref.getReferenceType().getName())
                 .thenComparingInt(Reference::getOperandIndex)
-                .thenComparing((Reference ref) -> ref.getToAddress() == null ? ""
-                        : ref.getToAddress().getAddressSpace().getName())
-                .thenComparingLong(ref -> ref.getToAddress() == null
-                        ? Long.MIN_VALUE : ref.getToAddress().getOffset()));
-        return rows;
+                .thenComparing((Reference ref) -> ref.getToAddress(), QueryProgram::compareAddress));
+    }
+
+    private static int compareAddress(Address left, Address right) {
+        if (left == null) return right == null ? 0 : -1;
+        return right == null ? 1 : left.compareTo(right);
     }
 
     private JsonObject reference(Reference reference) {
@@ -432,21 +420,23 @@ public class QueryProgram extends GhidraScript {
         }
     }
 
-    private <T> JsonArray page(JsonObject out, List<T> rows,
-                               java.util.function.Function<T, JsonObject> mapper) {
+    private <T> JsonObject pageResult(JsonObject out, JsonObject result, String field,
+                                      List<T> rows,
+                                      java.util.function.Function<T, JsonObject> mapper) {
         int total = rows.size();
         if (requestOffset > total) {
             unavailable(out, "offset exceeds result size");
             return null;
         }
-        int count = pageEnd(total) - requestOffset;
+        int end = pageEnd(total);
         out.addProperty("total", total);
-        out.addProperty("returned", count);
+        out.addProperty("returned", end - requestOffset);
         JsonArray array = new JsonArray();
-        for (int index = requestOffset; index < requestOffset + count; index++) {
+        for (int index = requestOffset; index < end; index++) {
             array.add(mapper.apply(rows.get(index)));
         }
-        return array;
+        result.add(field, array);
+        return result;
     }
 
     private int pageEnd(int total) {
