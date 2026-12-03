@@ -84,14 +84,14 @@ def assert_refusal(test, backend: str, directory: Path, program, status: str,
 
 
 def refused(test, fixture: str, backend: str, mutate, status: str, reason: str,
-            prepare=None) -> dict:
+            prepare=None, *, program=None) -> dict:
     """Mutate one fixture copy, then require the canonical refusal."""
     directory, document = copy(fixture, scratch(test))
     if prepare is not None:
         prepare(directory)
     mutate(document)
     write_workload(directory, document)
-    return assert_refusal(test, backend, directory, None, status, reason)
+    return assert_refusal(test, backend, directory, program, status, reason)
 
 
 def translate(test, directory: Path) -> Path:

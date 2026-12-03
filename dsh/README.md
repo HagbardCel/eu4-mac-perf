@@ -92,7 +92,9 @@ Model rounds are DSH rounds; nothing in this directory drives continuation.
 Each tool maps model arguments to an argument array and spawns the Python
 module through DSH's subprocess service; there is no Python tool dispatcher.
 Every model-supplied path is interpreted relative to the bound candidate
-workspace (absolute evidence paths remain absolute); `.build/` is the normal
+workspace. Admission refuses absolute paths, escaping paths and symlink targets
+outside the workspace. An absent output is checked through its nearest existing
+ancestor. The subprocess sandbox continues to govern execution. `.build/` is the normal
 scratch location for development output. Only completed JSON objects are
 accepted: exit 0 or 1 returns the scientific result, a signalled process is an
 interruption, and malformed, truncated, scalar/array or unexpectedly exited

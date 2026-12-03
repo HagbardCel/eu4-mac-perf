@@ -1,44 +1,18 @@
 # Status
 
-## Qualified revision
+## Current approved qualification
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `0b68d6ca05b5d98200281905139f966b882340d3` |
-| Validator commit | `0b68d6ca05b5d98200281905139f966b882340d3`, clean, distinct checkouts |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/final-acceptance-0b68d6ca/qualification.json` |
-| Report SHA-256 | `5288393bce7c4b1fbe422349717a0f44f4f8e8d414fbd78eb3fb605e32d5e686` |
-| Verdict | `pass`, all five mandatory cases `exact` |
-| Environment | macOS build `26A434`, arm64 host; translated x86-64 cases as recorded |
-| Operator approval | Candidate and validator `0b68d6ca05b5d98200281905139f966b882340d3`, final source revision and trusted validator revision approved 2026-12-03; final measured allocation `+3 427` maintained source LOC recorded in [docs/budget.md](budget.md) |
-
-| Case | Result |
-| --- | --- |
-| synthetic OpenGL | exact, 16 / 16 pixels |
-| authentic offscreen OpenGL | exact, 482 112 / 482 112 pixels; contribution 482 112 |
-| authentic Sprite Metal | exact, 1 930 176 / 1 930 176 pixels; contribution 157 254; two executions byte-identical |
-| translated geometry Metal | exact, 16 / 16 pixels; contribution 8 |
-| constant-buffer function | exact, 414 / 414 rows |
-| omission, observer and readback controls | pass |
-
-The inherited `redevelopment` closure remains approved at
-`8064f39e6e9cfbe61f541303d4466fd2f156970f`. This branch additionally changes
-trusted closure sources (`tools/process.py`, `tools/replay.py` and
-`validation/qualify.py`), so it was qualified separately from a distinct, clean
-validator checkout at its own revision. Operator approval of the G.1 merge
-revision remains pending.
-
-### G.1 native integration acceptance
-
-| Record | Value |
-| --- | --- |
-| Candidate commit | `5546aa31dfb093c2243a98e2c8c290ce1931bf19` |
-| Validator commit | `5546aa31dfb093c2243a98e2c8c290ce1931bf19`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/g1-5546aa31-20261203T152933Z/qualification.json` |
-| Report SHA-256 | `f507f2dbd6b9c45eaeb4e10d4897097a763d6d023fa5f933a16f161f781d914e` |
-| Verdict | `pass`, all five mandatory cases `exact` |
-| Environment | macOS arm64 |
-| Operator approval | Approved 2026-12-03: validator revision `5546aa31` and the `+1,369` maintained-LOC exception (15,373 total). Inherited base approved at `8064f39e`. |
+| Candidate commit | `51fe739b691049fd8032494dc48ed8f7b2f592e8`, clean candidate checkout |
+| Approved validator commit | `51fe739b691049fd8032494dc48ed8f7b2f592e8`, clean, distinct validator checkout |
+| Operator approval | 2026-12-03, exact validator revision and source census |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/consolidation-51fe739-20261203T173926Z/qualification.json` |
+| Report SHA-256 | `0e9db19c8cd8936e66ae734fb5de4aa8800126e86a741123b867e3861a69271f` |
+| Verdict | Independent `pass`, all five mandatory cases `exact` |
+| Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
+| Protected evidence integrity | All five retained references and import records verified. The inventory of 3,819 protected paths was unchanged. |
+| Final source census | 14,860 physical LOC, including 11,760 implementation and enabling LOC and 3,100 test LOC. [Accounting](budget.md) |
 
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
@@ -128,17 +102,13 @@ The recoverable demonstration evidence is retained: the candidate branch
 `6385f907`), its knowledge note, the session logs, the qualification report,
 and both admission-closure markers.
 
-The comprehensive genuine scientific-development task under the default
-120-minute bound is deferred to the final redevelopment-wide acceptance; it is
-not a G.1 merge requirement.
- The preceding C.1 and static-research
-qualifications below are retained as historical evidence; they are not the
-current authority.
+Earlier qualification receipts remain in the
+[merged G.1 status record](https://github.com/HagbardCel/eu4-mac-perf/blob/d153b478/docs/status.md).
 
 The qualified source closure is the candidate `ALLOWLIST` **plus** the trusted
 validator implementation: the workload contract, loader, shared input
 primitives and draw semantics (`renderer/workload.h`, `renderer/workload.mm`,
-`renderer/workload_io.h`, `renderer/draw_semantics.h`), the native adapter headers and implementations
+`renderer/workload_io.h`, `renderer/sha256.h`, `renderer/draw_semantics.h`), the native adapter headers and implementations
 (`renderer/adapter*.h`, `renderer/adapter_*.mm`), the trusted observer
 (`validation/gl_observer.mm`, `tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` and their headers), the validator implementation in `validation/`,
 `tools/process.py` (the shared process-group supervisor used by the
@@ -208,19 +178,23 @@ Two commands, in this order:
 | --- | --- | --- |
 | Typed rendering workload | `renderer/workload.h`, `renderer/workload.mm`, `renderer/draw_semantics.h` | One draw against one colour attachment with an explicit attachment initialization mode. Buffers have workload-local identities; indexed and instanced ranges, constant bindings, uniform extents and texture representations are structurally validated. `eu4_workload_validate()` is the common authority; backend admission decides execution. The format is documented in [docs/workload.md](workload.md). |
 | Context, submission, readback | `renderer/adapter_gl.mm`, `renderer/adapter_metal.mm` | One implementation shared by development replay, the trusted hosts and the direct-native control; qualification compiles it from the validator revision. |
-| Development replay | `validation/host.mm` (one source, one backend per build) | The development hosts are the trusted hosts, so there is one execution path; the OpenGL host always runs the trusted observer. |
+| Development replay | `validation/host.mm` (one source, one backend per build) | The development hosts are the trusted hosts, so there is one execution path; the OpenGL host uses the trusted observer for rendering and provides a context-free workload admission mode. |
 | Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's structural controls on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
 | Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Preparation uploads one GL buffer per workload buffer resource and one GL texture per canonical texture resource. Draw and readback take the prepared resources as the execution handle. Admission refuses indexed and instanced draws, integer and instance-rate attributes, consumed constant bindings without an implemented submission path, non-float/non-vector uniforms, compressed or floating-point sampled textures, non-seeded attachments and seed images whose origin it cannot represent. |
 | Metal execution | `renderer/metal/backend.mm`, `renderer/metal/backend.h`, `renderer/metal/shaders.metal` | The reconstructed Sprite program and supplied translated programs resolve into one typed program description and one pipeline, resource-preparation and draw path; colour-only, single-sample, non-indexed. The description carries the original shader identities, one record per required attribute (name, captured location and width), an optional Sprite-only constant binding and an optional single sampler from captured units 0–15. Admission checks those against the workload, attributes are grouped by captured buffer identity and effective stride, and each captured buffer is uploaded once. Metal reflection distinguishes implicit vertex-fetch bindings from explicit shader arguments, verifies required constant extents and the fragment texture's dimensionality, element type, array length, depth and access mode, and the compiled vertex function's active attribute types are checked against the admitted interface. The Sprite interface remains float3/float2 at locations 0/1, one `MapSampler` on unit 0 and a 96-byte constant prefix; its recorded cull assumption is scoped to that path only. Seed images accept RGBA8/BGRA8 in either row origin. |
-| Bounded shader translation | `tools/shader_translate.py` | GLSL 1.20 subset (scalar or `vec2`/`vec3`/`vec4` attributes and varyings, one `gl_FragColor`, one `sampler2D` on a captured unit, no preprocessor transformation) validated as original GLSL 1.20 and then compiled through glslang and SPIRV-Cross. Captured attribute locations and widths, one program-wide varying assignment, captured sampler units, a collision-free fragment-output name and the OpenGL-to-Metal clip-depth conversion are preserved. Coordinate/orientation built-ins and derivative operations are refused. Sampled units are limited to the Metal sampler domain 0–15. It writes a separate derived artifact and never amends the workload. Independently qualified for the mandatory synthetic translated-geometry workload against a mathematically specified reference corroborated by reconstructed OpenGL execution. This does not establish authentic EU4 shader equivalence or general GLSL translation correctness. |
+| Bounded shader translation | `tools/shader_translate.py` | GLSL 1.20 subset (scalar or `vec2`/`vec3`/`vec4` attributes and varyings, one `gl_FragColor`, one `sampler2D` on a captured unit, no preprocessor transformation) validated as original GLSL 1.20 and then compiled through glslang and SPIRV-Cross. Captured attribute locations and widths, one program-wide varying assignment, captured sampler units, a collision-free fragment-output name and the OpenGL-to-Metal clip-depth conversion are preserved. Coordinate/orientation built-ins and derivative operations are refused. Sampled units are limited to the Metal sampler domain 0–15. It writes a separate derived artifact and never amends the workload. Independently qualified for the mandatory synthetic translated-geometry workload against a mathematically specified reference corroborated by reconstructed OpenGL execution. Authentic EU4 shader translation remains outside the independently qualified scope. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
 | Independent qualification | `validation/` | The five mandatory cases, confined compilation and execution, retained observations. |
-| Native single-draw observation | `tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` | One canonical acquisition record: effective `Eu4State`, target, attributes, uniforms, texture resources/bindings/sampler names and one resource table with digest and extent. Shared by qualification and capture. |
-| Original-process interception | `tools/capture/gl_interpose.mm` | One prepared request, bounded selection, one-shot claim, exactly-once forwarding, executable/library identity and one directory-descriptor writer. Exercised only by an injected x86-64 synthetic fixture; original caller identity and authentic acquisition remain unverified. |
-| Capture preparation and verification | `tools/capture.py` | Bounded request, identities, fresh admission, and canonical resource completeness/extent verification. Raw acquisition only; no qualification verdict. |
+| Native single-draw observation | `tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` | Implemented. The trusted observer and synthetic acquisition project the same serialized descriptors. Qualification compares applicable state against the pinned input and checks process-local identities across each submission. Observation can lack attachment initialization. |
+| Original-process interception | `tools/capture/gl_interpose.mm` | One prepared request, bounded selection, one-shot claim, exactly-once forwarding, executable/library identity and one directory-descriptor writer. Demonstrated with an injected x86-64 synthetic fixture. Authentic EU4 acquisition remains undemonstrated. |
+| Capture preparation and verification | `tools/capture.py` | The witness binds process, active counts, attachment continuity, the canonical replay workload and the post-draw observation. Raw verification checks integrity and the supported acquisition scope. Independent evidence admission is a separate qualification decision. |
 | Static Ghidra research | `tools/research.py`, `tools/ghidra/QueryProgram.java` | Read-only on-demand queries against the persistent project for the pinned executable: exact symbol/RVA resolution, function identity and body ranges, decompilation, disassembly, callers, callees, static address inspection, xrefs and P-code. Ghidra records imported-program identity, not every database byte. |
-| Bounded native DSH integration | `dsh/` | One pinned DSH plugin exposes `eu4_research`, `eu4_replay`, `eu4_compare` and `eu4_qualify` over the existing Python CLIs; DSH owns model interaction, `/goal` continuation and sessions. The launcher binds one clean linked candidate, an approved validator revision, trusted environment and evidence root, excludes candidate/integration/temporary-storage overlap, holds lifetime home/worktree locks and fixes an absolute 1–120 minute deadline. The settled end-of-round checkpoint is the only automatic Git mutation; qualification consumes that SHA. Model paths are candidate-relative. |
+| Bounded native DSH integration | `dsh/` | One pinned DSH plugin exposes `eu4_research`, `eu4_replay`, `eu4_compare` and `eu4_qualify` over the existing Python CLIs; DSH owns model interaction, `/goal` continuation and sessions. The launcher binds one clean linked candidate, an approved validator revision, trusted environment and evidence root, excludes candidate/integration/temporary-storage overlap, holds lifetime home/worktree locks and fixes an absolute 1–120 minute deadline. The settled end-of-round checkpoint is the only automatic Git mutation; qualification consumes that SHA. The implemented native integration was demonstrated at G.1. Model paths are admitted inside the candidate workspace. |
+
+For active stencil testing, qualification compares the reference clamped to
+the attachment precision and the comparison and write masks in the available
+bit planes. The comparison remains exact. [OpenGL stencil tests and masks](https://registry.khronos.org/OpenGL/specs/gl/glspec20.pdf)
 
 ## Development observations of this revision
 
@@ -244,21 +218,26 @@ reference is the reconstructed OpenGL execution of the same workload.
 
 The authenticated Sprite workload remains the only Metal workload with original
 EU4 authority; its exactness is recorded in the current qualification results
-below. The translated-geometry case is a synthetic differential observation
+above. The translated-geometry case is a synthetic differential observation
 against the mathematically specified pinned reference corroborated by
 reconstructed OpenGL execution, not an EU4 capture.
 
 ## Scientific results of the qualified revision
 
-| Case | Evidence tier | Result |
-| --- | --- | --- |
-| synthetic OpenGL draw | synthetic fixture | exact, 0 / 16 pixels differ |
-| authentic selected OpenGL draw | original-eu4 | exact, 0 / 482 112 pixels differ, alpha included |
-| OpenGL omission control | original-eu4 | seed restored exactly, omission preserves it, omission differs from the observation at exactly the draw's 482 112-pixel contribution, zero submitted draws |
-| GL readback agreement | original-eu4 | the candidate's own readback equals the trusted observer's post-draw attachment bytes for normal and omission execution |
-| authentic Sprite draw (Metal) | original-eu4 | exact, 0 / 1 930 176 pixels differ, alpha included; contribution 157 254 pixels; two independent executions byte-identical |
-| synthetic translated geometry (Metal vs specified reference) | synthetic fixture | exact, 0 / 16 pixels differ; contribution 8 pixels |
-| `_GfxSetConstantBuffer` | emulated-original | 414 / 414 rows |
+| Case | Evidence tier | Extent | Exact result | Draw contribution |
+| --- | --- | --- | --- | --- |
+| Synthetic OpenGL | Synthetic fixture | 4 × 4 | 0 / 16 pixels differ | 16 pixels |
+| EU4 offscreen OpenGL | Original EU4 | 864 × 558 | 0 / 482,112 pixels differ | 482,112 pixels |
+| EU4 Sprite Metal | Original EU4 | 1728 × 1117 | 0 / 1,930,176 pixels differ | 157,254 pixels |
+| Translated Metal geometry | Synthetic fixture | 4 × 4 | 0 / 16 pixels differ | 8 pixels |
+| `_GfxSetConstantBuffer` | Emulated original | 414 rows | 414 match, 0 failures | |
+
+Each OpenGL draw submitted once and each omission submitted zero times.
+Seed restoration and omission preservation were exact in both cases. Omission
+differed from the reference at precisely the draw contribution shown above.
+Applicable restored state and process-local attachment continuity passed. The
+candidate readback matched the trusted post-draw observation byte for byte in
+draw and omission. Each Metal case produced identical bytes in both executions.
 
 Applicable scope:
 
