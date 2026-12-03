@@ -164,31 +164,92 @@ static Eu4Status load_attributes(NSDictionary *records, Eu4MetalProgram *program
 
 static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
                                char *reason, size_t reason_size) {
-    if (records == nil || records.count > 1) {
+    if (records == nil) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the program artifact has no valid sampler list");
     }
-    if (records.count == 0) return EU4_OK;
-    NSDictionary *record = records[0];
-    uint32_t unit = 0;
-    if (![record isKindOfClass:NSDictionary.class] ||
-        !eu4_io_name(record, @"name", program->sampler_name,
-                     sizeof(program->sampler_name)) ||
-        program->sampler_name[0] == 0 ||
-        !eu4_io_field(record, @"unit", &unit) ||
-        unit > EU4_METAL_MAX_SAMPLER_INDEX) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "a program sampler binding is invalid");
+    for (id item in records) {
+        if (![item isKindOfClass:NSDictionary.class]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program sampler binding is invalid");
+        }
+        NSDictionary *record = (NSDictionary *)item;
+        char name[EU4_NAME_CAP] = {0};
+        uint32_t unit = 0;
+        if (!eu4_io_name(record, @"name", name, sizeof(name)) || name[0] == 0 ||
+            !eu4_io_field(record, @"unit", &unit) ||
+            unit > EU4_METAL_MAX_SAMPLER_INDEX) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program sampler binding is invalid");
+        }
+        if (program->samplers[unit].name[0] != 0) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "two samplers share one Metal unit");
+        }
+        for (uint32_t other = 0; other <= EU4_METAL_MAX_SAMPLER_INDEX; other++) {
+            if (strcmp(program->samplers[other].name, name) == 0) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "two samplers share one shader-visible name");
+            }
+        }
+        memcpy(program->samplers[unit].name, name, sizeof(name));
     }
-    program->has_sampler = true;
-    program->sampler_unit = unit;
+    return EU4_OK;
+}
+
+/* Decode the derived ordinary-uniform layout. Semantic admission belongs to the
+ * backend, so this performs JSON-to-typed conversion only. The member array is
+ * retained by the returned storage for the program's execution lifetime. */
+static Eu4Status load_uniforms(NSDictionary *record, Eu4MetalProgram *program,
+                               NSMutableData **storage, char *reason,
+                               size_t reason_size) {
+    if (record == nil || record == (id)[NSNull null]) return EU4_OK;
+    if (![record isKindOfClass:NSDictionary.class]) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the program uniform layout is not an object");
+    }
+    uint32_t binding = 0;
+    NSArray *members = eu4_io_array(record, @"members");
+    if (!eu4_io_field(record, @"binding", &binding) || members == nil ||
+        members.count == 0) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the program uniform layout is incomplete");
+    }
+    NSMutableData *data = [NSMutableData
+        dataWithLength:members.count * sizeof(Eu4MetalUniform)];
+    if (data == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "out of memory for the program uniform layout");
+    }
+    Eu4MetalUniform *decoded = (Eu4MetalUniform *)data.mutableBytes;
+    for (NSUInteger i = 0; i < members.count; i++) {
+        id item = members[i];
+        if (![item isKindOfClass:NSDictionary.class]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program uniform member is invalid");
+        }
+        NSDictionary *member = (NSDictionary *)item;
+        if (!eu4_io_name(member, @"name", decoded[i].name,
+                         sizeof(decoded[i].name)) ||
+            !eu4_io_field(member, @"components", &decoded[i].components) ||
+            !eu4_io_field(member, @"stages", &decoded[i].stages) ||
+            !eu4_io_field(member, @"offset", &decoded[i].offset)) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program uniform member is invalid");
+        }
+    }
+    program->uniforms = decoded;
+    program->uniform_count = (size_t)members.count;
+    program->uniform_binding = binding;
+    *storage = data;
     return EU4_OK;
 }
 
 /* Parse a derived program artifact and admit it against the workload. */
 static Eu4Status load_program(const char *path, Eu4MetalProgram *program,
                               NSData **vertex_data, NSData **fragment_data,
-                              char *reason, size_t reason_size) {
+                              NSMutableData **uniform_data, char *reason,
+                              size_t reason_size) {
     NSString *artifact = [NSString stringWithUTF8String:path];
     artifact = artifact.stringByStandardizingPath;
     if (!artifact.isAbsolutePath) {
@@ -224,6 +285,7 @@ static Eu4Status load_program(const char *path, Eu4MetalProgram *program,
     }
     memset(program, 0, sizeof(*program));
     program->constants_binding = EU4_METAL_NO_BINDING;
+    program->uniform_binding = EU4_METAL_NO_BINDING;
     NSString *directory = [artifact stringByDeletingLastPathComponent];
     Eu4Status status = load_stage(
         directory, vertex_stage, vertex_data, &program->vertex,
@@ -237,6 +299,9 @@ static Eu4Status load_program(const char *path, Eu4MetalProgram *program,
                              reason_size);
     if (status != EU4_OK) return status;
     status = load_samplers(eu4_io_array(document, @"samplers"), program, reason,
+                           reason_size);
+    if (status != EU4_OK) return status;
+    status = load_uniforms(document[@"uniforms"], program, uniform_data, reason,
                            reason_size);
     if (status != EU4_OK) return status;
 
@@ -257,9 +322,11 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path
     const Eu4MetalProgram *selected = NULL;
     __attribute__((objc_precise_lifetime)) NSData *vertex_data = nil;
     __attribute__((objc_precise_lifetime)) NSData *fragment_data = nil;
+    __attribute__((objc_precise_lifetime)) NSMutableData *uniform_data = nil;
     if (program_path != NULL && program_path[0] != 0) {
         Eu4Status status = load_program(program_path, &program, &vertex_data,
-                                        &fragment_data, reason, reason_size);
+                                        &fragment_data, &uniform_data, reason,
+                                        reason_size);
         if (status != EU4_OK) return status;
         selected = &program;
     }

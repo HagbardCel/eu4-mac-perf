@@ -137,7 +137,7 @@ class RenderingTests(unittest.TestCase):
                 {"name": "UNIFORM0[0]", "type": "float", "components": 4,
                  "elements": 7, "buffer": "constants"}), "individual uniform"),
             "additional named sampler": (lambda d: d["samplers"].append(
-                {"name": "ExtraSampler", "unit": 0}), "exactly one sampler"),
+                {"name": "ExtraSampler", "unit": 0}), "sampler bindings"),
             "incorrect sampler name": (lambda d: d["samplers"][0].__setitem__(
                 "name", "OtherSampler"), "samples mapsampler"),
             "multisample target": (lambda d: d["target"].__setitem__(
@@ -324,6 +324,123 @@ class RenderingTests(unittest.TestCase):
         support.assert_refusal(self, "metal", directory, program,
                                "unsupported", "captured gl sampler")
 
+    def test_translated_uniform_bindings_and_shared_samplers(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document = self.binding_workload()
+        program = support.translate(self, directory)
+
+        top_left, top_right = (bytes((0, 32, 191, 96)),
+                               bytes((64, 64, 0, 0)))
+        bottom_left, bottom_right = (bytes((64, 96, 0, 32)),
+                                     bytes((0, 127, 0, 64)))
+        expected = ((top_left * 2 + top_right * 2) * 2 +
+                    (bottom_left * 2 + bottom_right * 2) * 2)
+        self.assert_gl_metal_pixels(directory, program, expected)
+
+        # Uniform values are prepared resources, not part of the executable:
+        # changing Alpha alters only the alpha channel and needs no new
+        # translation.
+        self.set_resources(directory, document,
+                           {"uniform-alpha": struct.pack("<f", 0.25)})
+        support.write_workload(directory, document)
+        varying = ((bytes((0, 32, 191, 48)) * 2 + bytes((64, 64, 0, 0)) * 2) * 2 +
+                   (bytes((64, 96, 0, 16)) * 2 + bytes((0, 127, 0, 32)) * 2) * 2)
+        self.assert_gl_metal_pixels(directory, program, varying)
+
+        # Two units may reference one canonical texture identity. The executable
+        # is unchanged; only resource preparation differs.
+        self.set_resources(directory, document,
+                           {"uniform-alpha": struct.pack("<f", 0.5)})
+        document["texture_bindings"][1]["texture"] = "image"
+        document["textures"] = [texture for texture in document["textures"]
+                                if texture["id"] == "image"]
+        support.write_workload(directory, document)
+        shared = ((bytes((0, 0, 191, 96)) * 2 + bytes((64, 127, 0, 0)) * 2) * 2 +
+                  (bytes((64, 0, 0, 32)) * 2 + bytes((0, 127, 0, 64)) * 2) * 2)
+        self.assert_gl_metal_pixels(directory, program, shared)
+
+    def binding_workload(self):
+        """The combined ordinary-uniform and multiple-sampler fixture."""
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        texels = {
+            "image": bytes([255, 0, 0, 64, 0, 254, 0, 128,
+                            0, 0, 255, 192, 255, 254, 0, 0]),
+            "second": bytes([0, 192, 0, 64, 0, 254, 0, 128,
+                             0, 64, 0, 192, 0, 128, 0, 0]),
+        }
+        positions = struct.pack(
+            "<12f", -1.0, -1.0, 1.0, -1.0, -1.0, 1.0,
+            -1.0, 1.0, 1.0, -1.0, 1.0, 1.0)
+        uniforms = {
+            "uniform-alpha": struct.pack("<f", 0.5),
+            "uniform-tint": struct.pack("<3f", 0.25, 1.0, 0.375),
+            "uniform-uvscale": struct.pack("<2f", 0.5, 0.5),
+            "uniform-weights": struct.pack("<4f", 0.25, 0.5, 0.75, 1.0)}
+        for identity in ("image", "second", "uniform-alpha", "uniform-tint",
+                         "uniform-uvscale", "uniform-weights"):
+            document["resources"].append(
+                {"id": identity, "blob": f"blobs/{identity}.bin", "bytes": 0,
+                 "sha256": ""})
+        document["attributes"] = [self.attribute("Position", 0, "vertex-buffer", 2)]
+        document["draw"]["count"] = 6
+        sampler = {"min_filter": 9728, "mag_filter": 9728, "wrap_s": 33071,
+                   "wrap_t": 33071,
+                   "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0,
+                                  "max_lod": 1000.0, "lod_bias": 0.0,
+                                  "compare_mode": 0, "compare_func": 515,
+                                  "anisotropy": 1.0}}
+        document["textures"] = [
+            {"id": identity, "target": 3553, "base_level": 0, "max_level": 1000,
+             "levels": [{"level": 0, "width": 2, "height": 2,
+                         "internal_format": 32856, "layout": "RGBA8",
+                         "compressed": False, "row_stride": 8,
+                         "data": identity}]}
+            for identity in ("image", "second")]
+        document["texture_bindings"] = [
+            {"unit": 3, "texture": "image", "sampler": sampler},
+            {"unit": 7, "texture": "second", "sampler": sampler}]
+        document["samplers"] = [{"name": "First", "unit": 3},
+                                {"name": "Second", "unit": 7}]
+        document["uniforms"] = [
+            {"name": "Alpha", "type": "float", "components": 1, "elements": 1,
+             "buffer": "uniform-alpha"},
+            {"name": "Tint", "type": "float", "components": 3, "elements": 1,
+             "buffer": "uniform-tint"},
+            {"name": "UVScale", "type": "float", "components": 2, "elements": 1,
+             "buffer": "uniform-uvscale"},
+            {"name": "Weights", "type": "float", "components": 4, "elements": 1,
+             "buffer": "uniform-weights"}]
+        self.set_resources(directory, document, {
+            "vertex-buffer": positions,
+            **texels,
+            **uniforms,
+            "shader-vertex": (
+                b"#version 120\n"
+                b"attribute vec2 Position;\n"
+                b"uniform vec2 UVScale;\n"
+                b"uniform vec3 Tint;\n"
+                b"varying vec2 v_uv;\n"
+                b"varying float v_gain;\n"
+                b"void main() { v_uv = Position * UVScale + vec2(0.5); "
+                b"v_gain = Tint.x + 2.0 * Tint.z; "
+                b"gl_Position = vec4(Position, 0.0, 1.0); }\n"),
+            "shader-pixel": (
+                b"#version 120\n"
+                b"uniform sampler2D First;\n"
+                b"uniform sampler2D Second;\n"
+                b"uniform vec3 Tint;\n"
+                b"uniform float Alpha;\n"
+                b"uniform vec4 Weights;\n"
+                b"varying vec2 v_uv;\n"
+                b"varying float v_gain;\n"
+                b"void main() { vec4 a = texture2D(First, v_uv); "
+                b"vec4 b = texture2D(Second, v_uv); "
+                b"gl_FragColor = vec4(a.r * v_gain, b.g * Tint.y, a.b, "
+                b"b.a * Alpha) * Weights; }\n")})
+        support.write_workload(directory, document)
+        return directory, document
+
     def test_seed_layout_and_origin_conversion(self):
         support.host(self, "metal")
         width = height = 4
@@ -425,6 +542,35 @@ vertex vout vertex_main(vin in [[stage_in]],
                 support.assert_refusal(
                     self, "metal", directory,
                     self.mutate(program, mutation), status, reason)
+
+        # A program with an ordinary-uniform layout and multiple samplers is
+        # admitted by the same path; each malformed interface is refused.
+        uniform_directory, _document = self.binding_workload()
+        uniform_program = support.translate(self, uniform_directory)
+        uniform_cases = {
+            "shifted uniform offset": (
+                lambda _, document: document["uniforms"]["members"][1].update(
+                    offset=20), "invalid_input", "16-byte slot"),
+            "duplicate uniform member": (
+                lambda _, document: document["uniforms"]["members"][1].update(
+                    name="Alpha"), "invalid_input", "duplicate uniform"),
+            "incorrect uniform stage mask": (
+                lambda _, document: document["uniforms"]["members"][1].update(
+                    stages=0), "invalid_input", "stage mask"),
+            "sampler unit without the workload": (
+                lambda _, document: document["samplers"][1].update(unit=1),
+                "invalid_input", "does not provide"),
+            "different explicit buffer binding": (
+                self.stage_mutation(
+                    "vertex", lambda body: body.replace(
+                        b"[[buffer(30)]]", b"[[buffer(29)]]")),
+                "unsupported", "explicit buffer argument"),
+        }
+        for name, (mutation, status, reason) in uniform_cases.items():
+            with self.subTest(case=name):
+                support.assert_refusal(
+                    self, "metal", uniform_directory,
+                    self.mutate(uniform_program, mutation), status, reason)
 
         # Reconstructed-only scientific exceptions and unobserved state do not
         # extend to translated programs.
