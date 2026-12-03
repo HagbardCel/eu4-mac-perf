@@ -96,7 +96,7 @@ def _load_project(path: Path, target: dict) -> dict:
     if not (project / f"{project_name}.rep").is_dir():
         raise ResearchError(f"missing {project_name}.rep in {project}")
     return {"dir": project, "name": project_name, "program": program_name,
-            "metadata": path, "metadata_sha256": evidence.sha256_bytes(metadata_bytes)}
+            "metadata_sha256": evidence.sha256_bytes(metadata_bytes)}
 
 
 def _headless() -> Path:

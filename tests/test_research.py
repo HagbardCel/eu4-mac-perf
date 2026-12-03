@@ -39,6 +39,10 @@ class ResearchTests(unittest.TestCase):
         (self.project / "EU4_test.rep").mkdir()
         self.metadata = self.root / "ghidra_project.json"
         self._metadata()
+        self.enterContext(mock.patch.object(
+            research, "_headless", return_value=Path("/fake/analyzeHeadless")))
+        self.runner = self.enterContext(mock.patch.object(research.process, "run"))
+        self.request = None
 
     def _metadata(self, **changes):
         document = {"project_dir": str(self.project), "project_name": "EU4_test",
@@ -46,26 +50,24 @@ class ResearchTests(unittest.TestCase):
         self.metadata.write_text(json.dumps(document), encoding="utf-8")
 
     def _run(self, operation, target, raw=None, *, exit_code=0, raise_timeout=False, **kwargs):
-        self.commands, self.request = [], {}
+        self.runner.reset_mock()
+        self.request = None
         def fake(command, **_):
-            command = [str(argument) for argument in command]
-            self.commands.append(command)
             self.request = json.loads(Path(command[-2]).read_text())
             if raise_timeout:
                 raise TimeoutError("late")
             if raw is not None:
                 Path(command[-1]).write_text(raw if isinstance(raw, str) else json.dumps(raw))
-            return subprocess.CompletedProcess(command, exit_code, "", "")
-        with mock.patch.object(research, "_headless",
-                               return_value=Path("/fake/analyzeHeadless")), \
-                mock.patch.object(research.process, "run", side_effect=fake):
-            return research.query(operation, target, project_metadata=self.metadata, **kwargs)
+            return subprocess.CompletedProcess(
+                [str(argument) for argument in command], exit_code, "", "")
+        self.runner.side_effect = fake
+        return research.query(operation, target, project_metadata=self.metadata, **kwargs)
 
     def test_command_construction_is_read_only(self):
         document = self._run("function", "_GfxSetConstantBuffer",
                              _response(result=_function("_GfxSetConstantBuffer")))
         self.assertEqual(document["status"], "present")
-        command = self.commands[0]
+        command = [str(argument) for argument in self.runner.call_args.args[0]]
         prefix = ["/fake/analyzeHeadless", str(self.project.resolve()), "EU4_test",
                   "-process", "eu4", "-noanalysis", "-readOnly",
                   "-scriptPath", str(research.SCRIPT_DIR),
@@ -81,19 +83,17 @@ class ResearchTests(unittest.TestCase):
         def reject():
             document = self._run("function", ENTRY)
             self.assertEqual((document["status"], document["result"]), ("unavailable", None))
-            self.assertEqual(self.commands, [])
+            self.runner.assert_not_called()
         with self.subTest(case="metadata"):
             self.metadata.unlink(); reject()
-        with self.subTest(case="image base"):
-            self._metadata(image_base=1); reject()
-        with self.subTest(case="relative"):
-            self._metadata(project_dir=os.path.relpath(self.project, Path.cwd())); reject()
-        with self.subTest(case="project name"):
-            (self.project / "-process.gpr").write_text("")
-            (self.project / "-process.rep").mkdir()
-            self._metadata(project_name="-process"); reject()
-        with self.subTest(case="program name"):
-            self._metadata(program_name="--deleteProject"); reject()
+        (self.project / "-process.gpr").write_text("")
+        (self.project / "-process.rep").mkdir()
+        for changes in ({"image_base": 1},
+                        {"project_dir": os.path.relpath(self.project, Path.cwd())},
+                        {"project_name": "-process"},
+                        {"program_name": "--deleteProject"}):
+            with self.subTest(changes=changes):
+                self._metadata(**changes); reject()
         with self.subTest(case="gpr"):
             self._metadata(); (self.project / "EU4_test.gpr").unlink(); reject()
             (self.project / "EU4_test.gpr").write_text("")
@@ -168,6 +168,8 @@ class ResearchTests(unittest.TestCase):
             "wrong address RVA": ("address", ENTRY, _response(result={"rva": "0x1234"})),
             "wrong resolve RVA": ("resolve", ENTRY, _response(
                 result={"matches": [_function(rva="0x1234")]}, total=1, returned=1)),
+            "ambiguous function by RVA": ("function", ENTRY,
+                                          _response("ambiguous", match_count=2)),
         }
         for name, (operation, target, raw) in rejected.items():
             with self.subTest(case=name):
@@ -175,8 +177,10 @@ class ResearchTests(unittest.TestCase):
                                  "unavailable")
         with self.subTest(case="wrong function RVA"):
             document = self._run("callers", ENTRY, _response(
-                result={**_function(rva="0x1234"), "functions": []}, total=0, returned=0))
+                result={**_function(rva="0x1234"), "functions": [_function()]},
+                total=2, returned=1), limit=1)
             self.assertEqual(document["status"], "unavailable")
+            self.assertIsNone(document["result"])
             self.assertNotIn("next_offset", document)
 
     def test_pagination_contract(self):
@@ -217,31 +221,27 @@ class ResearchTests(unittest.TestCase):
         document = {"operation": "resolve", "query": {"kind": "name", "value": "f"},
                     "status": "present", "identity": {"program_name": "eu4"},
                     "result": {"matches": [_function()]}}
-        with self.subTest(case="allowed"):
-            with mock.patch.object(research, "query", return_value=document), \
-                    mock.patch("sys.stdout"):
-                self.assertEqual(research.main(
-                    ["resolve", "f", "--out", str(self.root / "retained")]), 0)
-            self.assertEqual(json.loads((self.root / "retained/query.json").read_text()),
-                             document)
-        evidence_root = self.root / "evidence"
-        (evidence_root / "original").mkdir(parents=True)
-        with self.subTest(case="protected"):
-            with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(evidence_root)}), \
-                    mock.patch.object(research, "query") as query, mock.patch("sys.stderr"):
-                self.assertEqual(research.main(
-                    ["resolve", "f", "--out", str(evidence_root / "original/x")]), 2)
+        def invoke(destination):
+            return research.main(["resolve", "f", "--out", str(destination)])
+        with mock.patch.object(research, "query", return_value=document) as query, \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            allowed = self.root / "retained"
+            self.assertEqual(invoke(allowed), 0)
+            self.assertEqual(json.loads((allowed / "query.json").read_text()), document)
+            evidence_root = self.root / "evidence"
+            (evidence_root / "original").mkdir(parents=True)
+            query.reset_mock()
+            with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(evidence_root)}):
+                self.assertEqual(invoke(evidence_root / "original/x"), 2)
                 query.assert_not_called()
             self.assertFalse((evidence_root / "original/x").exists())
-        with self.subTest(case="concurrent"):
             destination = self.root / "race"
             def create(*args, **kwargs):
                 destination.mkdir()
                 (destination / "query.json").write_text("existing")
                 return document
-            with mock.patch.object(research, "query", side_effect=create), \
-                    mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-                self.assertEqual(research.main(["resolve", "f", "--out", str(destination)]), 2)
+            query.side_effect = create
+            self.assertEqual(invoke(destination), 2)
             self.assertEqual((destination / "query.json").read_text(), "existing")
 
 
