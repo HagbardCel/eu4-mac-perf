@@ -969,11 +969,11 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     }
     /* A program is linked once from its captured linkage; every draw that
      * references it must agree with that linkage. */
-    if (workload->operations == NULL) {
+    if (status == EU4_OK && workload->operations == NULL) {
         Eu4DrawOperation representative = single_draw_operation(workload);
         status = prepare_program(workload, 0, &representative, resources, reason,
                                  reason_size);
-    } else {
+    } else if (status == EU4_OK) {
         for (size_t i = 0; status == EU4_OK && i < resources->program_count; i++) {
             const Eu4DrawOperation *representative = NULL;
             for (size_t j = 0; j < operation_count(workload); j++) {

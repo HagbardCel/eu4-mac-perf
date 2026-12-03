@@ -1525,6 +1525,10 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     if (workload->output_target >= workload->target_count) {
         return fail(reason, reason_size, @"ordered workload output is not a target");
     }
+    if ((workload->buffer_count > 0 && workload->buffers == NULL) ||
+        (workload->texture_count > 0 && workload->textures == NULL)) {
+        return fail(reason, reason_size, @"ordered resource descriptors are missing");
+    }
     Eu4Status status = validate_texture_set(workload->textures,
                                             workload->texture_count, true, reason,
                                             reason_size);
@@ -1732,6 +1736,12 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             memcpy(effective[update->buffer] + update->offset, update->data.data,
                    update->data.size);
             continue;
+        }
+        if (operation->kind == EU4_OP_TEXTURE_UPDATE ||
+            operation->kind == EU4_OP_COPY) {
+            result = unsupported(reason, reason_size,
+                                 @"operation %zu kind has no established execution", i);
+            break;
         }
         result = fail(reason, reason_size, @"operation %zu has an unknown kind", i);
     }
