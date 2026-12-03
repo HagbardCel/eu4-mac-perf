@@ -108,6 +108,24 @@ and reduced the ordered continuity fixture to shared geometry, attribute,
 sampler and target construction. No behavioural control was removed, and no
 maintained construction was moved outside the source census.
 
+## Authentic acquisition admission and staging
+
+The acquisition-admission and evidence-staging work adds 342 physical lines
+against the consolidated baseline (`3fd10fd0`), within its 500-line ceiling.
+Net enabling growth is 191 lines, below the 200-line prior-approval threshold;
+test growth is 151 lines.
+
+| Responsibility | Consolidated | Now | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and replay | 2,931 | 3,099 | +168 |
+| Independent qualification | 2,126 | 2,149 | +23 |
+| Tests | 3,100 | 3,251 | +151 |
+| **Total** | **14,860** | **15,202** | **+342** |
+
+Enabling growth covers original-EU4 provenance predicates, the staging
+operation and CLI, and the pinned import-record identity in qualification. The
+29,500-line architectural target leaves 14,298 lines.
+
 ## Reproduce the census
 
 Run this from the checkout being measured. Count blank lines, comments and a

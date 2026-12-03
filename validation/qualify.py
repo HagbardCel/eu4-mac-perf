@@ -340,22 +340,39 @@ def compile_function(candidate_sources: Path, build_dir: Path,
     return executable, [recipe]
 
 
-def import_binding(name: str, required: set[str]) -> dict:
-    """Bind the reviewed import record to the identities the case pins."""
+def import_binding(name: str, required: set[str], *,
+                   expected_sha256: str | None = None,
+                   evidence_tier: str | None = None) -> dict:
+    """Bind the reviewed import record to the identities the case pins.
+
+    An expected identity pins the exact reviewed record rather than accepting a
+    self-declared `verified` flag; it does not cryptographically prove that a
+    capture happened. The record is read and hashed exactly once.
+    """
     path = root() / "import" / f"{name}.json"
     if not path.is_file():
         raise QualificationProblem("missing_evidence", f"no import record for {name}")
-    record = json.loads(path.read_text())
+    data = path.read_bytes()
+    identity = sha256_bytes(data)
+    if expected_sha256 is not None and identity != expected_sha256:
+        raise QualificationProblem(
+            "invalid_provenance",
+            f"import record for {name} does not match its pinned identity")
+    record = json.loads(data)
     if record.get("verified") is not True:
         raise QualificationProblem("invalid_provenance",
                                    f"import record for {name} is not verified")
+    if evidence_tier is not None and record.get("evidence_tier") != evidence_tier:
+        raise QualificationProblem(
+            "invalid_provenance",
+            f"import record for {name} does not declare the case evidence tier")
     declared = {entry["sha256"] for entry in record.get("reference_members", [])}
     declared |= {entry["sha256"] for entry in record.get("source_members", [])}
     if set(required) - declared:
         raise QualificationProblem(
             "invalid_provenance",
             f"import record for {name} does not bind the pinned observation identities")
-    return {"path": path.name, "sha256": sha256_file(path),
+    return {"path": path.name, "sha256": identity,
             "source_revision": record.get("source_revision"),
             "evidence_tier": record.get("evidence_tier")}
 
@@ -1094,12 +1111,16 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                     if case["kind"] == "function":
                         entry["import_record"] = import_binding(
                             "constant-buffer",
-                            {case["scenarios_sha256"], case["reference_sha256"]})
+                            {case["scenarios_sha256"], case["reference_sha256"]},
+                            evidence_tier=case["evidence_tier"],
+                            expected_sha256=case.get("import_sha256"))
                         prepared = None
                     else:
                         entry["import_record"] = import_binding(
                             case["workload"],
-                            {case["reference"]["sha256"], case["seed"]["sha256"]})
+                            {case["reference"]["sha256"], case["seed"]["sha256"]},
+                            evidence_tier=case["evidence_tier"],
+                            expected_sha256=case.get("import_sha256"))
                         prepared = verified_case_inputs(case)
                     require_applicable(case)
                     if tools is None:

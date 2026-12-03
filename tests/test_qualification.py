@@ -212,6 +212,35 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(report["cases"][0]["id"], "synthetic-gl")
         self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
 
+    def test_import_record_identity(self):
+        evidence = support.scratch(self, prefix="identity-evidence-")
+        (evidence / "import").mkdir()
+        observed = {"reference_members": [{"sha256": "a" * 64}],
+                    "source_members": [], "verified": True,
+                    "evidence_tier": "original-eu4",
+                    "source_revision": "b" * 40}
+        path = evidence / "import/offscreen-native-capture.json"
+        path.write_text(json.dumps(observed))
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(evidence)}):
+            binding = qualify.import_binding(
+                "offscreen-native-capture", {"a" * 64},
+                evidence_tier="original-eu4")
+            self.assertEqual(binding["sha256"],
+                             qualify.sha256_bytes(path.read_bytes()))
+            for pinned, tier in [("0" * 64, "original-eu4"),
+                                 (binding["sha256"], "synthetic")]:
+                with self.assertRaises(qualify.QualificationProblem) as refused:
+                    qualify.import_binding(
+                        "offscreen-native-capture", {"a" * 64},
+                        expected_sha256=pinned, evidence_tier=tier)
+                self.assertEqual(refused.exception.status, "invalid_provenance")
+            path.write_text(json.dumps(dict(observed, source_revision="c" * 40)))
+            with self.assertRaises(qualify.QualificationProblem) as refused:
+                qualify.import_binding(
+                    "offscreen-native-capture", {"a" * 64},
+                    expected_sha256=binding["sha256"])
+            self.assertEqual(refused.exception.status, "invalid_provenance")
+
     def test_confinement_denies_protected_inputs(self):
         protected = support.scratch(self, prefix="protected-") / "secret.txt"
         protected.write_text("protected\n")

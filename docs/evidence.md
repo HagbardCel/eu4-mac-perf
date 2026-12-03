@@ -162,6 +162,25 @@ outputs stay outside the protected evidence trees. Native interception has been
 demonstrated with synthetic workloads. Authentic EU4 acquisition remains
 undemonstrated.
 
+### Evidence staging and admission
+
+`python3.14 -m tools.capture stage` is the one operation that separates a
+verified raw acquisition into the protected layout. It requires the
+`original-eu4` tier, an explicitly selected caller in the request and a full
+acquisition source revision; it then copies the canonical `workload.json` and
+every declared input resource unchanged into `workloads/<name>/input/`, copies
+`observed-0-post.bgra` to `workloads/<name>/reference/post.bgra`, and writes
+`import/<name>.json` with the request, observation, executable, library,
+manifest, seed and reference identities. The record is written with
+`verified: false`; the staging command does not claim operator admission.
+
+Publication into `workloads/`, `import/` and `original/` remains an
+operator-controlled review outside the candidate: review the acquisition
+witness, the staged import record and the native identities, retain the
+immutable raw acquisition, deploy the staged package into new protected paths
+and pin the final import-record digest in the trusted case data. No maintained
+command writes protected evidence or replaces an existing protected file.
+
 ## Identity sources
 
 | Artifact           | Identity                                                           |

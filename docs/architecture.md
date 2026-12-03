@@ -113,6 +113,13 @@ The renderer exposes the shared bind-before-submit operation (`gl_bind`) and the
 legacy context helper, so the native capture fixture reuses ordinary prepared
 resources instead of implementing a second renderer.
 
+Evidence staging (`tools/capture.py`) is the one boundary between a verified raw
+acquisition and the protected input/reference layout. It copies the canonical
+manifest and every declared input resource unchanged, separates the authentic
+post-draw observation as the validator-only reference, and writes an import
+record that is not marked verified. It never writes protected evidence; operator
+review and publication remain outside candidate execution.
+
 ## Boundaries
 
 - The backend consumes typed rendering state. It does not read workload files, evidence layouts, expected outputs, comparison code or qualification policy.

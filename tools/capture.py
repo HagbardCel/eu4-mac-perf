@@ -1,9 +1,11 @@
-"""Capture preparation and raw-acquisition verification for one GL draw.
+"""Capture preparation, raw-acquisition verification and evidence staging.
 
 Operator-side only: validate a bounded request, retain executable and library
-identity, establish a fresh output destination, and verify that a completed
-acquisition retains every consumed resource and corresponds to its request.
-This is raw-acquisition verification, not independent rendering qualification.
+identity, establish a fresh output destination, verify that a completed
+acquisition retains every consumed resource and corresponds to its request, and
+stage a verified original acquisition into the protected input/reference
+layout. Verification is raw-acquisition admission; neither operation is
+independent rendering qualification.
 """
 
 from __future__ import annotations
@@ -24,6 +26,9 @@ TARGET_PATH = REPO_ROOT / "docs/knowledge/target.json"
 DEFAULT_LIBRARY = REPO_ROOT / ".build/x86_64/libeu4-gl-capture.dylib"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 CONTEXT = re.compile(r"^0x[0-9a-fA-F]+$")
+CASE_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
+REVISION = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+CONTROL_ARTIFACTS = ("observation.json", "request.json", "observed-0-post.bgra")
 SELECTORS = {"caller_rva": (0, 2**63 - 1), "mode": (0, 0xFFFF),
              "first": (0, 0x7FFFFFFF), "count": (1, 0x7FFFFFFF),
              "expected_width": (1, 8192), "expected_height": (1, 8192)}
@@ -105,6 +110,11 @@ def _digest(value) -> bool:
     return isinstance(value, str) and SHA256.fullmatch(value) is not None
 
 
+def _address(value) -> int | None:
+    return int(value, 16) if isinstance(value, str) and \
+        CONTEXT.fullmatch(value) is not None else None
+
+
 def _mapping(value, name: str, problems: list[str]) -> dict:
     if not isinstance(value, dict):
         problems.append(f"{name} is missing or malformed")
@@ -142,6 +152,14 @@ def verify(directory: Path | str, *, current: bool = False) -> dict:
             tier = "original-eu4"
             if process.get("architecture") != "x86_64":
                 problems.append("the pinned original must be observed as x86_64")
+            if process.get("main_image_matched") is not True:
+                problems.append(
+                    "the original acquisition does not identify its main executable image")
+            if not _address(process.get("image_base")):
+                problems.append("the original acquisition records no image base")
+            if _address(process.get("caller_rva")) is None:
+                problems.append(
+                    "the original acquisition records no selected caller identity")
     except (EvidenceError, OSError, TimeoutError, KeyError, TypeError, ValueError) as error:
         problems.append(f"malformed acquisition record: {type(error).__name__}: {error}")
     return {"ok": not problems, "status": observation.get("status"),
@@ -310,6 +328,143 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             problems.append(f"the observed {field} does not satisfy the request")
 
 
+def _staging_identity(directory: Path | str, out: Path | str, name: str,
+                      acquisition_revision: str) -> tuple[Path, Path]:
+    if not isinstance(name, str) or CASE_NAME.fullmatch(name) is None:
+        raise CaptureError(f"case name {name!r} is not a single safe path component")
+    if not isinstance(acquisition_revision, str) or \
+            REVISION.fullmatch(acquisition_revision) is None:
+        raise CaptureError(
+            f"acquisition revision {acquisition_revision!r} is not a full commit identity")
+    source = Path(directory).resolve()
+    destination = Path(out).expanduser().resolve()
+    if destination == source or source in destination.parents or \
+            destination in source.parents:
+        raise CaptureError("the staging destination overlaps the acquisition")
+    return source, destination
+
+
+def stage_evidence(directory: Path | str, out: Path | str, *, name: str,
+                   acquisition_revision: str) -> dict:
+    """Stage one verified original acquisition into the protected layout.
+
+    Raw-acquisition admission is the existing `verify()` operation. This adds
+    the selected-caller requirement for authentic evidence and the
+    path-preserving input/reference separation. The staged import record is
+    never marked verified: operator review owns admission.
+    """
+    source, _ = _staging_identity(directory, out, name, acquisition_revision)
+    summary = verify(source)
+    if not summary["ok"]:
+        raise CaptureError("the acquisition is not admissible: " +
+                           "; ".join(summary["problems"]))
+    if summary["evidence_tier"] != "original-eu4":
+        raise CaptureError("only an original-EU4 acquisition can become protected evidence")
+    request = load_request(source)
+    if "caller_rva" not in (request.get("selection") or {}):
+        raise CaptureError("the acquisition request does not select an explicit caller")
+    observation = admitted_output_file(source / "observation.json", source).read_bytes()
+    return _stage(source, out, name=name,
+                  acquisition_revision=acquisition_revision,
+                  observation=observation)
+
+
+def _stage(source: Path, out: Path | str, *, name: str,
+           acquisition_revision: str, observation: bytes) -> dict:
+    """Copy verified acquisition bytes into the staged layout.
+
+    The production entry point performs provenance admission first; this helper
+    performs no scientific verification beyond the exact byte identities it
+    copies, so tests can exercise the copy mechanics without fabricating
+    original evidence.
+    """
+    source, destination = _staging_identity(source, out, name, acquisition_revision)
+    destination = admit_output(destination)
+    try:
+        document = json.loads(observation)
+        artifacts = {record["path"]: record for record in document["artifacts"]}
+        manifest_record = artifacts["workload.json"]
+        post_record = artifacts["observed-0-post.bgra"]
+    except (KeyError, TypeError, ValueError):
+        raise CaptureError("the acquisition witness does not declare its artifacts")
+    manifest = verified_file(source, "workload.json", manifest_record["bytes"],
+                             manifest_record["sha256"])
+    post = verified_file(source, "observed-0-post.bgra", post_record["bytes"],
+                         post_record["sha256"])
+    workload = json.loads(manifest)
+    roles = {}
+    for stage, role in (("vertex", "shader-vertex"), ("fragment", "shader-pixel")):
+        roles[workload["program"][stage]["source"]] = role
+    for item in workload["attributes"]:
+        roles.setdefault(item["buffer"], "vertex-buffer")
+    for item in workload["uniforms"]:
+        roles.setdefault(item["buffer"], "uniform")
+    for texture in workload["textures"]:
+        for level in texture["levels"]:
+            roles.setdefault(level["data"], "texture")
+    roles[workload["target"]["initial_color"]["blob"]] = "prestate-color"
+
+    input_dir = destination / "workloads" / name / "input"
+    reference_dir = destination / "workloads" / name / "reference"
+    input_dir.mkdir(parents=True)
+    reference_dir.mkdir(parents=True)
+    _write_file(input_dir / "workload.json", manifest)
+    written = {(input_dir / "workload.json").resolve(): manifest_record["sha256"]}
+    resources = []
+    for record in workload["resources"]:
+        relative = record["blob"]
+        path = (input_dir / relative).resolve()
+        if Path(relative).name in CONTROL_ARTIFACTS or \
+                input_dir.resolve() not in path.parents:
+            raise CaptureError(f"resource {relative} is not an admissible input path")
+        if path in written:
+            raise CaptureError(f"resources declare the same destination {relative}")
+        data = verified_file(source, relative, record["bytes"], record["sha256"])
+        _write_file(path, data)
+        written[path] = record["sha256"]
+        resources.append({"path": relative,
+                          "role": roles.get(record["id"], "resource"),
+                          "bytes": record["bytes"], "sha256": record["sha256"]})
+    _write_file(reference_dir / "post.bgra", post)
+    reference = (reference_dir / "post.bgra").resolve()
+    for path, identity in [*written.items(), (reference, post_record["sha256"])]:
+        if sha256_file(path) != identity:
+            raise CaptureError(f"staged bytes do not match their identity: {path}")
+    process = document.get("process") or {}
+    record = {
+        "source_revision": acquisition_revision,
+        "evidence_tier": "original-eu4",
+        "source_manifest_sha256": manifest_record["sha256"],
+        "source_members": resources,
+        "reference_members": [{"file": "post.bgra", "bytes": len(post),
+                               "layout": "BGRA8", "origin": "lower_left",
+                               "sha256": post_record["sha256"]}],
+        "derived_members": [],
+        "transformations": [
+            "copied the canonical workload manifest and every declared input resource unchanged",
+            "separated the authentic post-draw observation as the validator-only reference"],
+        "request_sha256": document.get("request_sha256"),
+        "observation_sha256": sha256_bytes(observation),
+        "executable_sha256": process.get("sha256"),
+        "library_sha256": process.get("library_sha256"),
+        "verified": False,
+    }
+    import_dir = destination / "import"
+    import_dir.mkdir(parents=True)
+    _write_file(import_dir / f"{name}.json",
+                (json.dumps(record, indent=2, sort_keys=True) + "\n").encode())
+    return {"name": name, "source": str(source), "output": str(destination),
+            "workload_sha256": manifest_record["sha256"],
+            "reference_sha256": post_record["sha256"],
+            "resources": len(resources), "import_record": f"import/{name}.json"}
+
+
+def _write_file(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as file:
+        file.write(data)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -328,6 +483,12 @@ def main(argv: list[str] | None = None) -> int:
     verify_parser.add_argument("--out", required=True, type=Path)
     verify_parser.add_argument("--current", action="store_true",
                                help="also re-verify the installed executable and library")
+    stage_parser = commands.add_parser(
+        "stage", help="stage a verified original acquisition for evidence admission")
+    stage_parser.add_argument("--input", required=True, type=Path)
+    stage_parser.add_argument("--out", required=True, type=Path)
+    stage_parser.add_argument("--name", required=True)
+    stage_parser.add_argument("--acquisition-revision", required=True)
     arguments = parser.parse_args(argv)
     try:
         if arguments.command == "prepare":
@@ -338,13 +499,20 @@ def main(argv: list[str] | None = None) -> int:
                 expected_width=arguments.expected_width,
                 expected_height=arguments.expected_height,
                 require_target=arguments.require_target)
+            accepted = True
+        elif arguments.command == "stage":
+            result = stage_evidence(
+                arguments.input, arguments.out, name=arguments.name,
+                acquisition_revision=arguments.acquisition_revision)
+            accepted = True
         else:
             result = verify(arguments.out, current=arguments.current)
+            accepted = result["ok"]
     except (CaptureError, EvidenceError) as refused:
         print(f"capture refused: {refused}", file=sys.stderr)
         return 2
     print(json.dumps(result, indent=2, sort_keys=True))
-    return 0 if arguments.command == "prepare" or result["ok"] else 1
+    return 0 if accepted else 1
 
 
 if __name__ == "__main__":
