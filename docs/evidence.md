@@ -190,6 +190,8 @@ the request, observation, executable, library, manifest, seed and reference
 identities. Each resource is read through the admitted-file primitive and
 refused if it aliases a control artifact. The record is written with
 `verified: false`; the staging command does not claim operator admission.
+The acquisition source must be quiescent: the original process has exited and
+no acquisition file is still being written.
 
 Publication into `workloads/`, `import/` and `original/` remains an
 operator-controlled review outside the candidate: review the acquisition

@@ -110,22 +110,22 @@ maintained construction was moved outside the source census.
 
 ## Authentic acquisition admission and staging
 
-The acquisition-admission and evidence-staging work adds 316 physical lines
+The acquisition-admission and evidence-staging work adds 318 physical lines
 against the consolidated baseline (`3fd10fd0`), within its 500-line ceiling.
 Net enabling growth is 196 lines, below the 200-line prior-approval threshold;
-test growth is 120 lines after consolidating the staging and provenance
+test growth is 122 lines after consolidating the staging and provenance
 controls into the existing native acquisition test.
 
 | Responsibility | Consolidated | Now | Net |
 | --- | ---: | ---: | ---: |
 | Acquisition and replay | 2,931 | 3,105 | +174 |
 | Independent qualification | 2,126 | 2,148 | +22 |
-| Tests | 3,100 | 3,220 | +120 |
-| **Total** | **14,860** | **15,176** | **+316** |
+| Tests | 3,100 | 3,222 | +122 |
+| **Total** | **14,860** | **15,178** | **+318** |
 
 Enabling growth covers original-EU4 provenance predicates, the staging
 operation and CLI, and the pinned import-record identity in qualification. The
-29,500-line architectural target leaves 14,324 lines. The authentic case is not
+29,500-line architectural target leaves 14,322 lines. The authentic case is not
 yet added; its admission will add data only and remains within the enabling
 threshold.
 

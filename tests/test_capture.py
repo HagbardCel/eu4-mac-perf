@@ -299,9 +299,11 @@ class CaptureTests(unittest.TestCase):
                        observation=(directory / "observation.json").read_bytes(),
                        **arguments)
         staged = out / "workloads/offscreen-native-capture"
-        expected = {path: identity for path, identity in self._tree(directory).items()
-                    if path not in ("request.json", "observation.json",
-                                    "observed-0-post.bgra")}
+        manifest = (directory / "workload.json").read_bytes()
+        workload = json.loads(manifest)
+        expected = {"workload.json": sha256_bytes(manifest)}
+        expected.update({record["blob"]: record["sha256"]
+                         for record in workload["resources"]})
         record = json.loads((out / "import/offscreen-native-capture.json").read_text())
         self.assertEqual(
             (self._tree(staged / "input"), self._tree(staged / "reference"),
