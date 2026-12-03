@@ -1,0 +1,51 @@
+{
+  "artifact": "one-time D2 experimental BetterDisplay supervisor; not maintained repository or census code",
+  "binaries": {
+    "isolation_library": {
+      "path": "/private/tmp/eu4-pinned/benchmark/.build/libeu4_display_isolate.dylib",
+      "sha256": "6431077b485ef5f010223fce2ee9701437892f187a65092045c2378607911d61"
+    },
+    "placement_library": {
+      "path": "/private/tmp/eu4-pinned/benchmark/.build/libeu4_display_placement.dylib",
+      "sha256": "e039b4a822b0f595e6bc6302d91820dcb8d1b579914389e37ab0638681104f15"
+    },
+    "probe": {
+      "path": "/private/tmp/eu4-pinned/benchmark/.build/eu4_display_probe",
+      "sha256": "c5d1562540d5c805488731d9c92831d484bd7e244e3cf065b32cf176a0f75c95"
+    }
+  },
+  "dependencies": {
+    "automation/campaign_guard.py": "afbf7c0f636c591c7d18f6356ea55d15c7d45d5bb03d96de4a04e57bca3d0f0c",
+    "automation/gfx_display.py": "27e36b54ffbbb3d95d57c89d5ff8fafcafaa42099fe0f45fb7f1bf193254f135",
+    "automation/gfx_session.py": "5e48cecafa9cee8ea0d0c4f1a4b7c240ca89450865fd722e1ab0a0f4e6d6fbc7",
+    "automation/launch_lease.py": "89bb7347be70c87b04f6f6deec72bd6971db8d27da92934da197613d74c5966f",
+    "benchmark/eu4_display_isolate.m": "26d4aa510e6994ff156d91ddb74cc40f95a074cab090010707d0df905a871f34",
+    "benchmark/eu4_display_placement.c": "8013296787a0d616c146bf4cc216cf3481abef02399366d0d5ec1be2aff61a82",
+    "benchmark/eu4_display_probe.m": "7fa1f9c5c4d64ce101b2c023099c7079bdef6ae4642f2b4347211f84b93e7042",
+    "renderer/integration/eu4_metal_boot_patch.c": "50721a7151fc39eba49ba818a320d3c303f170faedf06fb1f512d8f8ec85fa97"
+  },
+  "environment": {
+    "acquisition_source_revision": "f8854040",
+    "capture_library_sha256": "a92ed17830ba0ce8d8c5f64a0f50754261b0810e6ab1bfe6be9e5de9ebf3e89a",
+    "capture_module": {
+      "path": "/Users/fabian/Projects/MiniProjects/eu4-mac-perf/eu4-authentic-acquisition/tools/capture.py",
+      "sha256": "7536a3faf49a837fc7acf74dc038512d1596055a349cb1f3e279ad1a90c5f0ab"
+    },
+    "clang": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang",
+    "macos_build": "26A434",
+    "original_executable_sha256": "b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d",
+    "python": "3.14.10",
+    "request": {
+      "path": "/Users/fabian/eu4-science/acquisitions/offscreen-betterdisplay-integrated-20261203T214122Z/request.json",
+      "sha256": "37e45b7dcf3b63151157b887b65892ef5f091e7d2653b4505fc1ee753b068138"
+    },
+    "supervisor_commit_context": "rebased redevelopment f8854040"
+  },
+  "pinned_revision": "23e8b99c79231fe5b9de7844d152edcbfd51bc9a",
+  "schema": "eu4-supervisor-identity/v1",
+  "supervisor": {
+    "path": "/Users/fabian/eu4-science/research/betterdisplay-procedure-20261203T190424Z/acquire_isolated.py",
+    "physical_loc": 620,
+    "sha256": "203be8d9dada346c62d18a12a13c7eec714b100a75b6f5d98217a62b557b8c9e"
+  }
+}

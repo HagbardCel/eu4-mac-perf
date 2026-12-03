@@ -1,0 +1,39 @@
+{
+  "artifact": "one-time D2 experimental supervisor; not maintained repository or census code",
+  "execution": {
+    "date": "2026-12-03",
+    "eu4_executed": false,
+    "mocked": true,
+    "python": "3.14.10"
+  },
+  "harness": {
+    "path": "/Users/fabian/eu4-science/research/betterdisplay-procedure-20261203T190424Z/supervisor_check.py",
+    "physical_loc": 420,
+    "sha256": "c46b42a9bef3de0bee18cd71cc20dd3c2c22be2cba02d9d7c71b18cd6a6b47fe"
+  },
+  "result": "all scenarios passed",
+  "scenarios": [
+    "normal success admitted and exact",
+    "capture completion cannot mask activation failure",
+    "identity capture failure cleans owned child",
+    "termination failure skips settings restoration",
+    "unchanged settings verified and accepted",
+    "missing traces fail",
+    "empty/malformed traces fail",
+    "probe failure fails and cleans",
+    "acquisition deadline fails and cleans",
+    "settings restore exception still cleans and writes receipt",
+    "yieldFocus trace fails",
+    "offscreen window fails",
+    "no display provisioning calls in source",
+    "direct BackgroundSession reuse",
+    "display change after admission refuses launch without spawn and restores settings",
+    "request identity mismatch refused before spawn"
+  ],
+  "schema": "eu4-supervisor-verification/v1",
+  "supervisor": {
+    "path": "/Users/fabian/eu4-science/research/betterdisplay-procedure-20261203T190424Z/acquire_isolated.py",
+    "physical_loc": 620,
+    "sha256": "203be8d9dada346c62d18a12a13c7eec714b100a75b6f5d98217a62b557b8c9e"
+  }
+}
