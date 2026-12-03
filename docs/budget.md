@@ -261,51 +261,58 @@ still required.
 
 ## Native agent integration addition (G.1)
 
-Measured against the current `redevelopment` base `bf71a7d8` (10,577 maintained
+Measured against the current `redevelopment` base `c464bdc2` (14,004 maintained
 LOC by the documented extension set). The original G.1 proposal was 935
-preferred / 950 / 1,100 maximum; it was an estimate, not an approved budget.
+preferred / 950 / 1,100 maximum; the second review allowed a narrowly justified
+exception in the 1,150–1,200 range after the concrete consolidation.
 
 | Responsibility | Proposed | Actual |
 | --- | --- | --- |
-| DSH plugin entry and package configuration | 30 | 39 |
-| Native scientific tools and invocation | 165 | 183 |
-| Session lifecycle and admission | 145 | 166 |
-| Git checkpointing | 65 | 121 |
-| Trusted launcher | 140 | 245 |
-| Provisioning and profile | 65 | 96 |
+| DSH plugin entry and package configuration | 30 | 30 |
+| Native scientific tools and invocation | 165 | 184 |
+| Session lifecycle, identity and checkpointing | 210 | 294 |
+| Trusted launcher | 140 | 287 |
+| Provisioning and profile | 65 | 83 |
 | Shared process generalization, net | 30 | 40 |
 | Replay bounded execution, net | 0 | 8 |
-| Qualification summary CLI | 25 | 32 |
-| **Enabling infrastructure** | **665** | **930** |
-| Node integration tests | 180 | 284 |
-| Python process tests (transferred from D.1) | 75 | 90 |
-| Qualification summary coverage | 15 | 31 |
+| Qualification summary CLI | 25 | 28 |
+| **Enabling infrastructure** | **665** | **954** |
+| Node integration tests | 180 | 279 |
+| Python process tests (transferred from D.1) | 75 | 89 |
+| Qualification summary coverage | 15 | 22 |
 | Tests removed from `tests/test_research.py` | 0 | −34 |
-| **Tests, net** | **270** | **371** |
-| **Net addition** | **935** | **1,301** |
-| **Repository after this change** | — | **11,878** |
+| **Tests, net** | **270** | **356** |
+| **Net addition** | **935** | **1,310** |
+| **Repository after this change** | — | **15,314** |
 
-The correction pass removed 111 lines from the reviewed 1,412 (−7.9 %): it
-replaced the two checkpoint entry paths with one settled checkpoint, consolidated
-worker settlement, moved process cleanup coverage into the shared process test,
-and removed duplicated CLI validation. The residual is 201 above the proposed
-1,100 maximum and 251 above the 1,050 preferred figure. The remaining overrun is
-the trust-boundary work the review required:
+The final pass consolidated configuration into one launcher-bound object,
+bound qualification temporary storage under the trusted home, canonicalized
+PATH and replay overrides, applied controlled Git options in the shared helper,
+acquired locks before final admission, shared candidate identity checks, removed
+the duplicated service check and JavaScript report overlay, and restored the
+sandbox/background/job/failed-settlement controls. It did not reach the
+1,073–1,187 planning range: the measured 1,310 is 123 above that upper estimate
+and 210 above the 1,100 preferred maximum.
 
-- launcher overlap enforcement, trusted temporary-storage checks, bound
-  qualifier environment and lifetime locks (+50 over the original launcher
-  estimate);
-- the single settled-checkpoint contract, staged file-type admission, bounded
-  Git and unexpected-HEAD refusal (+56 over the checkpoint estimate);
-- independent tool-routing, environment-isolation, malformed-result, path
-  admission, cancellation and real Git sequencing controls (+71 over the test
-  estimate).
+The residual is concentrated in the required trust boundary and independent
+coverage:
+
+- launcher identity, overlap, temporary-storage, PATH, host, lock, profile and
+  binding admission (287 lines against the original 140 estimate);
+- the single settled-checkpoint identity, staged file-type, bounded Git,
+  unexpected-HEAD and one-settlement lifecycle (294 against 210);
+- routing, environment, result, checkpoint, job, failed-settlement,
+  cancellation and qualification-CLI controls (356 net against 270).
+
+Accounting corrections from the previous revision: executable DSH configuration
+is 62 lines (53-line profile overlay and 9-line plugin manifest), not 81; the
+launcher is 147 lines above its original 140-line allocation, not 50 or 105; and
+net tests are 86 above the original 270-line allocation, not 71 or 101.
 
 No correctness check, negative control or independent regression was removed to
-reach the proposed bound, and no formatting was compressed. The operator must
-approve the residual 1,301-line addition before merge; if the bound is binding,
-the only remaining removals are required validation branches or independent
-tests, which the review asked to strengthen.
+reach the range, and no formatting was compressed. The operator must decide
+whether to accept the 1,310-line addition or name which required validation or
+independent control may be dropped.
 
 ### Accounting correction
 

@@ -32,10 +32,10 @@ revision remains pending.
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `cb93dc00f9786f1f71b9199b1f12dd2d80d1c42b` |
-| Validator commit | `cb93dc00f9786f1f71b9199b1f12dd2d80d1c42b`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/g1-cb93dc00-20261203T134114Z/qualification.json` |
-| Report SHA-256 | `216ddd7b7733f2cd60769532067f7bb21f2ce47443377e0a4035246304bff0a6` |
+| Candidate commit | `10f3c7c4164f5a7c981654ce7b4b6244b6f1531f` |
+| Validator commit | `10f3c7c4164f5a7c981654ce7b4b6244b6f1531f`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/g1-10f3c7c4-20261203T141658Z/qualification.json` |
+| Report SHA-256 | `e4280e3d7927e5b8deab2dbc9881456c70fd56b90c93a1b095e42cfe05a56c2d` |
 | Verdict | `pass`, all five mandatory cases `exact` |
 | Environment | macOS arm64 |
 | Operator approval | pending for the G.1 merge revision; inherited base approved at `8064f39e` |

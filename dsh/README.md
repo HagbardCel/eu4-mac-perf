@@ -62,12 +62,16 @@ The launcher refuses to start unless:
 - optional `EU4_GL_HOST`/`EU4_METAL_HOST` overrides name executables inside the
   candidate's `.build` storage.
 
-The launcher imports `tools.evidence.root()` directly, registers the candidate
-in the DSH workspace registry, binds the initial HEAD, absolute deadline and
-trusted qualifier environment, and starts the web profile. It holds a
-nonblocking lock on the dedicated home and on the candidate's Git worktree
-metadata for the process lifetime, across the `exec`; a second launcher for the
-same active candidate fails without modifying anything. Provider selection and
+The launcher imports `tools.evidence.root()` directly, rewrites the profile
+overlay from the tracked file, and binds one JSON session object
+(`EU4_DSH_BINDINGS`) containing the interpreter, integration root, validator,
+evidence root, trusted qualifier environment and native session identity. It
+holds nonblocking locks on the dedicated home and the candidate's Git worktree
+metadata before final admission and profile composition, for the process
+lifetime across `exec`; a second launcher for the same active candidate fails
+without modifying anything. The qualifier's `TMPDIR` is a protected directory
+under the dedicated home, and the `qualification/` report directory is rejected
+if it is a symbolic link. Provider selection and
 credentials remain native DSH responsibilities; `EU4_DSH_PROVIDER` and
 `EU4_DSH_MODEL` override the default `opencode-go/deepseek-v4.1-flash`.
 
@@ -113,7 +117,9 @@ refreshed by a round, retry, reconnect or tool call. The first eligible session
 in the bound workspace owns the window. At expiry or after an operator
 cancellation the integration closes admission, disarms native continuation,
 cancels the active round, aborts registered workers and waits for observable
-process-group termination through one memoized settlement per round. The stop
+process-group termination through one memoized settlement per round. Controlled
+Git commands all use the same hook, fsmonitor and signing overrides; the
+checkpoint's Git invocation is bounded. The stop
 marker under the dedicated home records admission closure only; it is not a
 shutdown receipt. The services used by the bounded session (subprocess, sandbox,
 sandbox policy and jobs) are required at plugin activation.
