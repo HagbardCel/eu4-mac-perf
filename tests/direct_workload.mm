@@ -61,9 +61,9 @@ static void fill_shared_workload(Eu4Workload *workload, NSData *seed,
             .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
             .color_mask = {1, 1, 1, 1},
             .depth_func = 0x0203u, .depth_range = {0.0f, 1.0f},
-            .stencil_func = 0x0207u, .stencil_fail = 0x1E00u,
-            .stencil_zfail = 0x1E00u, .stencil_zpass = 0x1E00u,
-            .stencil_value_mask = 0xFFFFFFFFu, .stencil_write_mask = 0xFFFFFFFFu,
+            .stencil_func = 0x0207u, .stencil_value_mask = 0xFFFFFFFFu,
+            .stencil_fail = 0x1E00u, .stencil_zfail = 0x1E00u,
+            .stencil_zpass = 0x1E00u, .stencil_write_mask = 0xFFFFFFFFu,
             .cull_mode = 0x0405u, .front_face = 0x0901u,
             .polygon_mode_front = 0x1B02u, .polygon_mode_back = 0x1B02u,
             .alpha_func = 0x0206u, .alpha_ref = 1.0f,
@@ -105,40 +105,15 @@ static const GLenum kStateKeys[] = {
     GL_DRAW_BUFFER, GL_CURRENT_PROGRAM, GL_DRAW_FRAMEBUFFER_BINDING,
     GL_READ_FRAMEBUFFER_BINDING,
 };
-static const char *const kStateNames[] = {
-    "active texture", "texture binding", "array buffer", "pixel pack buffer",
-    "pack alignment", "pack row length", "pack skip pixels", "pack skip rows",
-    "pack swap bytes", "read buffer", "draw buffer", "program",
-    "draw framebuffer", "read framebuffer",
-};
 #define STATE_COUNT (sizeof(kStateKeys) / sizeof(kStateKeys[0]))
 
-static void snapshot_state(GLint *values, GLint *unit0, GLint *unit1) {
+static void snapshot_state(GLint *values) {
     for (size_t i = 0; i < STATE_COUNT; i++) glGetIntegerv(kStateKeys[i], &values[i]);
-    GLint active = values[0];
-    glActiveTexture(GL_TEXTURE0);
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, unit0);
-    glActiveTexture(GL_TEXTURE1);
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, unit1);
-    glActiveTexture((GLenum)active);
-}
-
-static int same_state(const GLint *before, const GLint *after, GLint before0,
-                      GLint after0, GLint before1, GLint after1,
-                      const char *when) {
-    for (size_t i = 0; i < STATE_COUNT; i++) {
-        if (before[i] == after[i]) continue;
-        fprintf(stderr, "capture state %s changed at %s: %d -> %d\n",
-                kStateNames[i], when, (int)before[i], (int)after[i]);
-        return 0;
+    for (size_t unit = 0; unit < 2; unit++) {
+        glActiveTexture((GLenum)(GL_TEXTURE0 + unit));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &values[STATE_COUNT + unit]);
     }
-    if (before0 != after0 || before1 != after1) {
-        fprintf(stderr, "capture state sampled texture binding changed at %s: "
-                "%d/%d -> %d/%d\n", when, (int)before0, (int)before1,
-                (int)after0, (int)after1);
-        return 0;
-    }
-    return 1;
+    glActiveTexture((GLenum)values[0]);
 }
 
 static void establish_scratch(GLuint scratch_texture, GLuint scratch_buffer,
@@ -289,36 +264,35 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
         glActiveTexture(GL_TEXTURE3);
     }
 
-    const char *directory = output.UTF8String;
-    char path[4096];
     int failures = 0;
+    auto read = [&](const char *name) {
+        char path[4096];
+        snprintf(path, sizeof(path), "%s/%s.bgra", output.UTF8String, name);
+        if (!read_target(resources, path)) failures++;
+    };
     establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
-    snprintf(path, sizeof(path), "%s/unselected.bgra", directory);
     glDrawArrays(GL_TRIANGLES, 0, 6);
-    if (!read_target(resources, path)) failures++;
+    read("unselected");
+
+    GLint before[STATE_COUNT + 2], after[STATE_COUNT + 2];
+    auto check = [&](const char *name) {
+        snapshot_state(after);
+        for (size_t key = 0; key < STATE_COUNT + 2; key++) {
+            if (before[key] == after[key]) continue;
+            fprintf(stderr, "%s state %zu changed from %d to %d\n",
+                    name, key, before[key], after[key]);
+            failures++;
+        }
+        read(name);
+    };
+    establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
+    snapshot_state(before);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    check("selected");
 
     establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
-    GLint before[STATE_COUNT] = {0}, after[STATE_COUNT] = {0};
-    GLint before0 = 0, after0 = 0, before1 = 0, after1 = 0;
-    snapshot_state(before, &before0, &before1);
-    snprintf(path, sizeof(path), "%s/selected.bgra", directory);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    snapshot_state(after, &after0, &after1);
-    if (!same_state(before, after, before0, after0, before1, after1,
-                    "the selected submission")) {
-        failures++;
-    }
-    if (!read_target(resources, path)) failures++;
-
-    establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
-    snprintf(path, sizeof(path), "%s/final.bgra", directory);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    snapshot_state(after, &after0, &after1);
-    if (!same_state(before, after, before0, after0, before1, after1,
-                    "the subsequent submission")) {
-        failures++;
-    }
-    if (!read_target(resources, path)) failures++;
+    check("final");
 
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -340,25 +314,15 @@ int main(int argc, char **argv) {
         bool capture = false, depth = false, rgb_texture = false;
         for (int i = 1; i < argc; i++) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
-            if ([flag isEqualToString:@"--capture"]) {
-                capture = true;
-                continue;
-            }
-            if ([flag isEqualToString:@"--depth"]) {
-                depth = true;
-                continue;
-            }
-            if ([flag isEqualToString:@"--rgb-texture"]) {
-                rgb_texture = true;
-                continue;
-            }
-            if (i + 1 >= argc) {
-                fprintf(stderr, "missing value for %s\n", argv[i]);
+            if ([flag isEqualToString:@"--capture"]) capture = true;
+            else if ([flag isEqualToString:@"--depth"]) depth = true;
+            else if ([flag isEqualToString:@"--rgb-texture"]) rgb_texture = true;
+            else if ([flag isEqualToString:@"--input"] && i + 1 < argc) input = @(argv[++i]);
+            else if ([flag isEqualToString:@"--out"] && i + 1 < argc) output = @(argv[++i]);
+            else {
+                fprintf(stderr, "invalid argument: %s\n", argv[i]);
                 return 2;
             }
-            NSString *value = [NSString stringWithUTF8String:argv[++i]];
-            if ([flag isEqualToString:@"--input"]) input = value;
-            else if ([flag isEqualToString:@"--out"]) output = value;
         }
         if (input == nil || output == nil) {
             fprintf(stderr,

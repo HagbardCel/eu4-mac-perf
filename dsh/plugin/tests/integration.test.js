@@ -12,9 +12,8 @@ import { mountTools } from '../tools.js'
 
 const INFRA = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../..')
 const PYTHON = process.env.EU4_DSH_PYTHON ?? '/usr/bin/python3'
-const WORKSPACE = '/candidate', VALIDATOR = '/validator'
+const VALIDATOR = '/validator'
 const COMMIT = 'a'.repeat(40), SETTLED = 'b'.repeat(40)
-const p = relative => path.resolve(WORKSPACE, relative)
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
 function write(root, relative, value) {
@@ -37,10 +36,12 @@ function setEnv(t, key, value) {
 
 function toolHarness(t, options = {}) {
   const root = scratch(t), evidence = path.join(root, 'evidence')
+  const workspace = path.join(root, 'candidate')
+  fs.mkdirSync(workspace)
   fs.mkdirSync(evidence)
   const mounted = new Map(), spawned = [], confined = []
   const services = {
-    sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: WORKSPACE }) },
+    sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) },
     sandbox: { confine: async argv => {
       options.onConfine?.()
       if (options.confineGate) await options.confineGate
@@ -60,10 +61,10 @@ function toolHarness(t, options = {}) {
   const session = { owns: () => true, open: () => true,
     signal: () => options.sessionSignal ?? new AbortController().signal,
     qualificationTarget: async () => SETTLED }
-  mountTools(ctx, { python: PYTHON, infra: INFRA, workspace: WORKSPACE, validator: VALIDATOR,
+  mountTools(ctx, { python: PYTHON, infra: INFRA, workspace, validator: VALIDATOR,
     validatorCommit: COMMIT, evidenceRoot: evidence,
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session })
-  return { root, evidence, spawned, confined, execute: (name, args) => mounted.get(name).execute(args,
+  return { root, workspace, evidence, spawned, confined, execute: (name, args) => mounted.get(name).execute(args,
     { agent: {}, signal: new AbortController().signal }) }
 }
 
@@ -73,25 +74,35 @@ const COMPARE = { reference: 'evidence/ref.bgra', actual: '.build/result.bgra', 
 
 test('the four tools route to one module at the correct root', async t => {
   setEnv(t, 'G1_SENTINEL', 'leak')
+  const routing = toolHarness(t, { stdout: '{"status":"present"}' })
+  const p = value => path.join(routing.workspace, value)
+  fs.writeFileSync(p('in'), '{}')
+  fs.symlinkSync(routing.evidence, p('external'))
   for (const [name, args, module, cwd, expected] of [
     ['eu4_research', { operation: 'decompile', target: 'f', offset: 1, limit: 2, timeout: 3, out: 'out/r' },
       'tools.research', INFRA, ['decompile', 'f', '--offset', '1', '--limit', '2', '--timeout', '3', '--out', p('out/r')]],
     ['eu4_replay', { backend: 'metal', input: 'in', out: '.build/out', program: '.build/prog', timeout: 4 },
-      'tools.replay', WORKSPACE, ['--backend', 'metal', '--input', p('in'), '--out', p('.build/out'),
+      'tools.replay', routing.workspace, ['--backend', 'metal', '--input', p('in'), '--out', p('.build/out'),
         '--program', p('.build/prog'), '--timeout', '4']],
     ['eu4_compare', COMPARE, 'tools.compare', INFRA, ['--reference', p(COMPARE.reference),
       '--actual', p(COMPARE.actual), '--width', '16', '--height', '1', '--reference-layout', 'BGRA8',
       '--reference-origin', 'lower_left', '--actual-layout', 'BGRA8', '--actual-origin', 'top_left']],
   ]) {
-    const harness = toolHarness(t, { stdout: '{"status":"present"}' })
-    await harness.execute(name, args)
-    const spawn = harness.spawned[0]
+    await routing.execute(name, args)
+    const spawn = routing.spawned.at(-1)
     assert.deepEqual(spawn.argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', module])
     assert.deepEqual(spawn.argv.slice(6), expected)
     assert.equal(spawn.cwd, cwd)
     assert.equal(spawn.env.G1_SENTINEL, undefined)
-    assert.equal(harness.confined.length, 1)
+    assert.equal(routing.confined.length, routing.spawned.length)
   }
+  for (const [key, value] of [['input', p('in')], ['input', '../evidence'],
+    ['input', 'external'], ['out', 'external/absent/output']]) {
+    await assert.rejects(routing.execute('eu4_replay', {
+      backend: 'gl', input: 'in', out: '.build/new', [key]: value,
+    }), /candidate-relative path/)
+  }
+  assert.equal(routing.spawned.length, 3)
   setEnv(t, 'JAVA_HOME', '/java')
   const harness = toolHarness(t, { stdout: '{"verdict":"pass","report":"/reports/q.json"}' })
   const result = await harness.execute('eu4_qualify', { case: 'synthetic-gl',
@@ -100,7 +111,7 @@ test('the four tools route to one module at the correct root', async t => {
   const value = flag => argv[argv.indexOf(flag) + 1]
   assert.deepEqual(argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', 'validation.qualify'])
   assert.deepEqual([value('--candidate'), value('--commit'), value('--validator-commit'), value('--case')],
-    [WORKSPACE, SETTLED, COMMIT, 'synthetic-gl'])
+    [harness.workspace, SETTLED, COMMIT, 'synthetic-gl'])
   assert.ok(argv.includes('--json-summary'))
   assert.ok(value('--out').startsWith(`${harness.evidence}/qualification/`))
   assert.equal(harness.spawned[0].cwd, VALIDATOR)

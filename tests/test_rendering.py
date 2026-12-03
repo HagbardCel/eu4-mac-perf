@@ -186,15 +186,7 @@ class RenderingTests(unittest.TestCase):
                 b"vec4(0.0, eu4_fragColor, 0.0, 0.5); }\n")})
         support.write_workload(changed, document)
         changed_program = support.translate(self, changed)
-        gl_changed = self.execute("gl", changed)
-        metal_changed = self.execute("metal", changed, changed_program)
-        expected_changed = bytes([0, 255, 0, 128]) * 16
-        self.assertEqual(canonical_pixels(
-            gl_changed, width=4, height=4, layout="BGRA8",
-            origin="lower_left").tobytes(), expected_changed)
-        self.assertEqual(canonical_pixels(
-            metal_changed, width=4, height=4, layout="BGRA8",
-            origin="top_left").tobytes(), expected_changed)
+        self.assert_gl_metal_pixels(changed, changed_program, bytes([0, 255, 0, 128]) * 16)
 
         # An artifact belongs to its original program; there is no fallback.
         support.assert_refusal(self, "metal", baseline, changed_program,
@@ -236,8 +228,6 @@ class RenderingTests(unittest.TestCase):
                             "instance_count": 1}
         support.write_workload(directory, document)
         program = support.translate(self, directory)
-        gl = self.execute("gl", directory)
-        metal = self.execute("metal", directory, program)
         seed = bytes((0, 0, 0, 0))
         green = bytes((0, 255, 0, 255))
         black = bytes((0, 0, 0, 255))
@@ -246,12 +236,7 @@ class RenderingTests(unittest.TestCase):
         expected = (seed + green + seed + seed + seed + green + seed + seed
                     + seed + black + blue + seed
                     + black + black + magenta + magenta)
-        self.assertEqual(canonical_pixels(
-            gl, width=4, height=4, layout="BGRA8",
-            origin="lower_left").tobytes(), expected)
-        self.assertEqual(canonical_pixels(
-            metal, width=4, height=4, layout="BGRA8",
-            origin="top_left").tobytes(), expected)
+        metal = self.assert_gl_metal_pixels(directory, program, expected)
 
         # The same executable consumes an interleaved layout of the same two
         # captured attributes; only the buffer views change.
@@ -298,24 +283,18 @@ class RenderingTests(unittest.TestCase):
                 b"uniform sampler2D MapSampler;\n"
                 b"varying vec2 v_uv;\n"
                 b"void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n")})
-        document["textures"] = [{
-            "unit": 3, "target": 3553, "target_name": "2D",
-            "min_filter": 9728, "mag_filter": 9728,
-            "wrap_s": 33071, "wrap_t": 33071,
-            "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0,
-                           "max_lod": 1000.0, "lod_bias": 0.0,
-                           "base_level": 0, "max_level": 1000,
-                           "compare_mode": 0, "compare_func": 515,
-                           "anisotropy": 1.0},
+        document["textures"] = [{"id": "image", "target": 3553, "base_level": 0, "max_level": 1000,
             "levels": [{"level": 0, "width": 2, "height": 2,
                         "internal_format": 32856, "layout": "RGBA8",
-                        "compressed": False, "row_stride": 8,
-                        "data": "sampled"}]}]
+                        "compressed": False, "row_stride": 8, "data": "sampled"}]}]
+        sampler = {"min_filter": 9728, "mag_filter": 9728, "wrap_s": 33071, "wrap_t": 33071,
+                   "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0, "max_lod": 1000.0,
+                                  "lod_bias": 0.0, "compare_mode": 0, "compare_func": 515,
+                                  "anisotropy": 1.0}}
+        document["texture_bindings"] = [{"unit": 3, "texture": "image", "sampler": sampler}]
         document["samplers"] = [{"name": "MapSampler", "unit": 3}]
         support.write_workload(directory, document)
         program = support.translate(self, directory)
-        gl = self.execute("gl", directory)
-        metal = self.execute("metal", directory, program)
         red, green, blue, yellow = (
             texels[index:index + 4] for index in range(0, len(texels), 4))
         # canonical_pixels is top-left: the top half samples the uploaded
@@ -324,12 +303,7 @@ class RenderingTests(unittest.TestCase):
         expected += expected
         expected += red * 2 + green * 2
         expected += red * 2 + green * 2
-        self.assertEqual(canonical_pixels(
-            gl, width=4, height=4, layout="BGRA8",
-            origin="lower_left").tobytes(), expected)
-        self.assertEqual(canonical_pixels(
-            metal, width=4, height=4, layout="BGRA8",
-            origin="top_left").tobytes(), expected)
+        self.assert_gl_metal_pixels(directory, program, expected)
 
         # The reflected texture interface is part of executable admission.
         unsupported_texture = (
@@ -345,10 +319,8 @@ class RenderingTests(unittest.TestCase):
             "unsupported", "texture interface")
 
         # A translated sampled texture cannot use unobserved sampler state.
-        sampler_document = json.loads((directory / "workload.json").read_text())
-        for record in sampler_document["textures"]:
-            record.pop("gl_sampler", None)
-        support.write_workload(directory, sampler_document)
+        sampler.pop("gl_sampler")
+        support.write_workload(directory, document)
         support.assert_refusal(self, "metal", directory, program,
                                "unsupported", "captured gl sampler")
 
@@ -415,7 +387,14 @@ vertex vout vertex_main(vin in [[stage_in]],
     return out;
 }
 """
+        def symlink_stage(directory, document):
+            source = directory / document["stages"]["vertex"]["source"]
+            target = source.with_suffix(".original")
+            source.rename(target)
+            source.symlink_to(target.name)
+
         cases = {
+            "symlinked generated source": (symlink_stage, "invalid_input", "regular non-symlink"),
             "tampered generated source": (
                 self.stage_mutation("fragment",
                                     lambda body: body + b"\n// altered\n",
@@ -456,26 +435,20 @@ vertex vout vertex_main(vin in [[stage_in]],
                 ("missing gl state", lambda document: document["state"].pop(
                     "gl_state"), "captured gl render state")):
             with self.subTest(case=name):
-                workload, workload_document = support.copy(
-                    "tiny-gl", support.scratch(self))
-                mutate(workload_document)
-                support.write_workload(workload, workload_document)
-                support.assert_refusal(self, "metal", workload, program,
-                                       "unsupported", reason)
-
-        # A source reached through a symlink is not admitted.
-        escaped = self.mutate(program, lambda directory, document: None)
-        source = escaped.parent / "vertex.metal"
-        target = escaped.parent / "actual-vertex.metal"
-        source.rename(target)
-        source.symlink_to(target.name)
-        support.assert_refusal(self, "metal", directory, escaped,
-                               "invalid_input", "regular non-symlink")
+                support.refused(self, "tiny-gl", "metal", mutate, "unsupported",
+                                reason, program=program)
 
         malformed = support.scratch(self) / "program.json"
         malformed.write_text("{")
         support.assert_refusal(self, "metal", directory, malformed,
                                "invalid_input", "json")
+
+    def assert_gl_metal_pixels(self, directory, program, expected):
+        for backend, origin in [("gl", "lower_left"), ("metal", "top_left")]:
+            result = self.execute(backend, directory, program if backend == "metal" else None)
+            pixels = canonical_pixels(result, width=4, height=4, layout="BGRA8", origin=origin)
+            self.assertEqual(pixels.tobytes(), expected, backend)
+        return result
 
     def attribute(self, name: str, location: int, buffer: str,
                   components: int) -> dict:

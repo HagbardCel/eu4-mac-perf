@@ -5,8 +5,8 @@
  * tool dispatcher.
  */
 import { randomBytes } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { confined } from './session.js'
 
@@ -25,7 +25,21 @@ const present = (value, name) => {
   if (value === undefined || value === null) throw new Error(`${name} is required`)
   return String(value)
 }
-const candidate = (value, name, config) => resolve(config.workspace, required(value, name))
+function candidate(value, name, config) {
+  const inside = (root, path) => {
+    const location = relative(root, path)
+    return !isAbsolute(location) && location !== '..' && !location.startsWith('..' + sep)
+  }
+  const path = resolve(config.workspace, required(value, name))
+  const refused = () => new Error(`${name} must be a candidate-relative path inside the workspace`)
+  if (isAbsolute(value) || !inside(config.workspace, path)) throw refused()
+  let ancestor = path
+  while (ancestor !== config.workspace && !lstatSync(ancestor, { throwIfNoEntry: false })) {
+    ancestor = dirname(ancestor)
+  }
+  if (!inside(realpathSync(config.workspace), realpathSync(ancestor))) throw refused()
+  return path
+}
 const optional = (argv, flag, value) => value === undefined ? argv : [...argv, flag, String(value)]
 
 const DEFINITIONS = [
