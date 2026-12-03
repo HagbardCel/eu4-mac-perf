@@ -32,10 +32,10 @@ revision remains pending.
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `b24ec0d0e8873722616da6d95c96219b8ac5b960` |
-| Validator commit | `b24ec0d0e8873722616da6d95c96219b8ac5b960`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/g1-b24ec0d0-20261203T123422Z/qualification.json` |
-| Report SHA-256 | `fed4e6f54ecc5f169a128d3e8aa2c1983745a8c1369e96a1223e06f035d8b6da` |
+| Candidate commit | `cb93dc00f9786f1f71b9199b1f12dd2d80d1c42b` |
+| Validator commit | `cb93dc00f9786f1f71b9199b1f12dd2d80d1c42b`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/g1-cb93dc00-20261203T134114Z/qualification.json` |
+| Report SHA-256 | `216ddd7b7733f2cd60769532067f7bb21f2ce47443377e0a4035246304bff0a6` |
 | Verdict | `pass`, all five mandatory cases `exact` |
 | Environment | macOS arm64 |
 | Operator approval | pending for the G.1 merge revision; inherited base approved at `8064f39e` |
@@ -132,7 +132,7 @@ Two commands, in this order:
 | Original-process interception | `tools/capture/gl_interpose.mm` | One prepared request, bounded selection, one-shot claim, exactly-once forwarding, executable/library identity and one directory-descriptor writer. Exercised only by an injected x86-64 synthetic fixture; original caller identity and authentic acquisition remain unverified. |
 | Capture preparation and verification | `tools/capture.py` | Bounded request, identities, fresh admission, and canonical resource completeness/extent verification. Raw acquisition only; no qualification verdict. |
 | Static Ghidra research | `tools/research.py`, `tools/ghidra/QueryProgram.java` | Read-only on-demand queries against the persistent project for the pinned executable: exact symbol/RVA resolution, function identity and body ranges, decompilation, disassembly, callers, callees, static address inspection, xrefs and P-code. Ghidra records imported-program identity, not every database byte. |
-| Bounded native DSH integration | `dsh/` | One pinned DSH plugin exposes `eu4_research`, `eu4_replay`, `eu4_compare` and `eu4_qualify` over the existing Python CLIs; DSH owns model interaction, `/goal` continuation and sessions. The launcher binds one clean linked candidate, one approved validator revision, the evidence root and an absolute 1–120 minute deadline. Admission closes on expiry or cancellation, workers settle, and one changed round becomes one Git checkpoint. Qualification remains the approved validator's fixed, separate invocation. |
+| Bounded native DSH integration | `dsh/` | One pinned DSH plugin exposes `eu4_research`, `eu4_replay`, `eu4_compare` and `eu4_qualify` over the existing Python CLIs; DSH owns model interaction, `/goal` continuation and sessions. The launcher binds one clean linked candidate, an approved validator revision, trusted environment and evidence root, excludes candidate/integration/temporary-storage overlap, holds lifetime home/worktree locks and fixes an absolute 1–120 minute deadline. The settled end-of-round checkpoint is the only automatic Git mutation; qualification consumes that SHA. Model paths are candidate-relative. |
 
 ## Development observations of this revision
 
@@ -330,8 +330,11 @@ Refused with a precise unsupported result, never approximated:
   Process-group cancellation and deadline admission are covered by real
   subprocess tests, and the full independent qualification above ran through
   the integration's trusted closure. The dedicated profile was booted against a
-  clean candidate and validator, and a five-minute window wrote its stop marker
-  at the fixed deadline with admission closed. Static research reports
+  clean candidate and validator; a five-minute window wrote its admission-closure
+  stop marker at the fixed deadline. A second launcher for the same active
+  candidate was refused while both the home and worktree-metadata locks were
+  held by the running DSH process across `exec`. The marker records admission
+  closure, not proved worker termination. Static research reports
   `status: unavailable` when the host has no Java runtime; that is a capability
   result, not a tool crash.
 - The integration is offline only. It exposes no live capture, launch,
