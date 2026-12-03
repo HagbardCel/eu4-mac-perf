@@ -12,28 +12,35 @@ import { promisify } from 'node:util'
 const run = promisify(execFile)
 const GIT = '/usr/bin/git'
 const GIT_TIMEOUT = 15_000
+const GIT_OPTIONS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+  '-c', 'commit.gpgSign=false']
 const SHA = /^[0-9a-f]{40}$/
 const ADMITTED_TREES = ['renderer/', 'tests/', 'docs/knowledge/']
 const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt'])
 const CONFLICTS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
 
-export const FOREGROUND_TOOLS = new Set([
+const FOREGROUND_TOOLS = new Set([
   'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image',
   'skill', 'todo_write', 'get_goal', 'create_goal', 'update_goal',
   'eu4_research', 'eu4_replay', 'eu4_compare', 'eu4_qualify',
 ])
 
-export async function checkpoint(config, reason, expectedHead) {
+async function assertCandidateIdentity(config, expectedHead) {
   const { workspace, branch, gitDir } = config
   if ((await git(workspace, ['rev-parse', 'HEAD'])).trim() !== expectedHead) {
     throw new Error('checkpoint refuses an unexpected branch-history change')
   }
   if ((await git(workspace, ['symbolic-ref', '--quiet', 'HEAD'])).trim() !== `refs/heads/${branch}`) {
-    throw new Error(`checkpoint requires the bound branch refs/heads/${branch}`)
+    throw new Error(`candidate is not on the bound branch refs/heads/${branch}`)
   }
   if ((await git(workspace, ['rev-parse', '--absolute-git-dir'])).trim() !== gitDir) {
-    throw new Error('checkpoint Git metadata does not match the bound worktree')
+    throw new Error('candidate Git metadata does not match the bound worktree')
   }
+}
+
+export async function checkpoint(config, reason, expectedHead) {
+  const { workspace, gitDir } = config
+  await assertCandidateIdentity(config, expectedHead)
   for (const name of CONFLICTS) {
     if (existsSync(join(gitDir, name))) throw new Error(`checkpoint refuses active Git operation: ${name}`)
   }
@@ -62,17 +69,15 @@ export async function checkpoint(config, reason, expectedHead) {
       throw new Error(`checkpoint refuses a staged symlink or gitlink: ${record.slice(6)}`)
     }
   }
-  await git(workspace, ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
-    '-c', 'commit.gpgSign=false', '-c', 'user.name=eu4-dsh',
-    '-c', 'user.email=eu4-dsh@localhost', 'commit', '--no-verify',
-    '-m', `Candidate checkpoint: ${reason}`])
+  await git(workspace, ['-c', 'user.name=eu4-dsh', '-c', 'user.email=eu4-dsh@localhost',
+    'commit', '-m', `Candidate checkpoint: ${reason}`])
   const head = (await git(workspace, ['rev-parse', 'HEAD'])).trim()
   if ((await status(workspace)).length) throw new Error('checkpoint did not leave a clean worktree')
   return head
 }
 
 async function git(workspace, args) {
-  const { stdout } = await run(GIT, ['-C', workspace, ...args], {
+  const { stdout } = await run(GIT, ['-C', workspace, ...GIT_OPTIONS, ...args], {
     cwd: workspace, maxBuffer: 16 * 1024 * 1024, timeout: GIT_TIMEOUT,
     env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', HOME: process.env.HOME ?? '/tmp' },
   })
@@ -187,7 +192,9 @@ export function createSession(ctx, config) {
   async function qualificationTarget() {
     if (failure) throw failure
     if (expired()) throw new Error('the bounded scientific session has closed admission')
-    if ((await git(workspace, ['rev-parse', 'HEAD'])).trim() !== lastSettled) {
+    try {
+      await assertCandidateIdentity(config, lastSettled)
+    } catch {
       throw new Error('qualification requires the last settled checkpoint; finish the round first')
     }
     if ((await status(workspace)).length) {
@@ -278,7 +285,7 @@ export function createSession(ctx, config) {
       signals.push(AbortSignal.timeout(Math.max(1, Math.ceil(remainingMs()))))
       return AbortSignal.any(signals)
     },
-    remainingMs, settled: () => lastSettled, qualificationTarget,
+    qualificationTarget,
   }
 
   function remainingMs() {

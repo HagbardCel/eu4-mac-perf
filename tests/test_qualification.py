@@ -317,33 +317,24 @@ except PermissionError: print('child-denied')
         self.assertIn("trusted interface", str(refused.exception))
 
     def test_json_summary_cli_contract(self):
-        report = {"candidate_commit": "c" * 40, "validator_commit": "v" * 40,
-                  "independent": True, "focused": False, "verdict": "pass",
-                  "cases": [{"id": "synthetic-gl", "status": "exact"}]}
         output = self.output()
-        for verdict, focused, status, expected_code in (
-                ("pass", False, "exact", 0),
-                ("focused-fail", True, "different", 1)):
-            with self.subTest(verdict=verdict):
-                report.update(verdict=verdict, focused=focused)
-                report["cases"][0]["status"] = status
-                with mock.patch.object(qualify, "qualify", return_value=report), \
-                        mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
-                    code = qualify.main([
-                        "--candidate", str(support.REPO_ROOT), "--commit", "c" * 40,
-                        "--out", str(output), "--validator-commit", "v" * 40,
-                        "--json-summary"])
-                self.assertEqual(code, expected_code)
-                lines = stdout.getvalue().strip().splitlines()
-                self.assertEqual(len(lines), 1)
-                document = json.loads(lines[0])
-                self.assertEqual(document["verdict"], verdict)
-                self.assertEqual(document["focused"], focused)
-                self.assertEqual(document["independent"], True)
-                self.assertEqual(document["candidate_commit"], "c" * 40)
-                self.assertEqual(document["validator_commit"], "v" * 40)
-                self.assertEqual(document["cases"][0]["status"], status)
-                self.assertEqual(document["report"], str((output / "qualification.json").resolve()))
+        for extra, expected, code in (
+                ([], {"verdict": "pass", "focused": False,
+                      "cases": [{"id": "synthetic-gl", "status": "exact"}]}, 0),
+                (["--case", "synthetic-gl"], {"verdict": "focused-fail", "focused": True,
+                                              "cases": [{"id": "synthetic-gl", "status": "different"}]}, 1)):
+            report = {"candidate_commit": "c" * 40, "validator_commit": "v" * 40,
+                      "independent": True, **expected}
+            with mock.patch.object(qualify, "qualify", return_value=report), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                self.assertEqual(qualify.main([
+                    "--candidate", str(support.REPO_ROOT), "--commit", "c" * 40,
+                    "--out", str(output), "--validator-commit", "v" * 40,
+                    "--json-summary", *extra]), code)
+            self.assertEqual(json.loads(stdout.getvalue()), {
+                **expected, "candidate_commit": "c" * 40, "validator_commit": "v" * 40,
+                "independent": True,
+                "report": str((output / "qualification.json").resolve())})
 
     def test_output_policy(self):
         evidence = support.scratch(self, prefix="evidence-root-")

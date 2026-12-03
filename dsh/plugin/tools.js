@@ -39,10 +39,14 @@ const DEFINITIONS = [
     },
     module: 'tools.research',
     root: config => config.infra,
-    argv: (args, config) => optional(optional(optional(optional(
-      [present(args.operation, 'operation'), required(args.target, 'target')],
-      '--offset', args.offset), '--limit', args.limit), '--timeout', args.timeout),
-    '--out', args.out === undefined ? undefined : candidate(args.out, 'out', config)),
+    argv: (args, config) => {
+      const argv = [present(args.operation, 'operation'), required(args.target, 'target')]
+      for (const key of ['offset', 'limit', 'timeout']) {
+        if (args[key] !== undefined) argv.push(`--${key}`, String(args[key]))
+      }
+      if (args.out !== undefined) argv.push('--out', candidate(args.out, 'out', config))
+      return argv
+    },
   },
   {
     name: 'eu4_replay',
@@ -96,27 +100,26 @@ const DEFINITIONS = [
     root: config => config.validator,
     privileged: true,
     argv: async (args, config) => {
-      const out = freshOutput()
+      const out = freshOutput(config)
       const argv = ['--candidate', config.workspace,
         '--commit', await config.session.qualificationTarget(),
         '--validator-commit', config.validatorCommit, '--out', out, '--json-summary']
       if (args.case !== undefined) argv.push('--case', required(args.case, 'case'))
-      return { argv, extra: { report: join(out, 'qualification.json') } }
+      return argv
     },
   },
 ]
 
-function freshOutput() {
-  const base = join(process.env.EU4_EVIDENCE_ROOT, 'qualification')
+function freshOutput(config) {
+  const base = join(config.evidenceRoot, 'qualification')
   mkdirSync(base, { recursive: true })
   return join(base, `dsh-${Date.now()}-${randomBytes(4).toString('hex')}`)
 }
 
-function environment(definition) {
+function environment(definition, config) {
   if (definition.privileged) {
-    return { PATH: process.env.EU4_QUALIFY_PATH, HOME: process.env.EU4_QUALIFY_HOME,
-      TMPDIR: process.env.EU4_QUALIFY_TMPDIR, LC_ALL: 'C',
-      EU4_EVIDENCE_ROOT: process.env.EU4_EVIDENCE_ROOT }
+    const cleared = Object.fromEntries(Object.keys(process.env).map(key => [key, undefined]))
+    return { ...cleared, ...config.qualifierEnvironment, EU4_EVIDENCE_ROOT: config.evidenceRoot }
   }
   return Object.fromEntries(Object.entries(process.env)
     .map(([key, value]) => [key, ENVIRONMENT.has(key) ? value : undefined]))
@@ -141,8 +144,7 @@ async function invoke(ctx, config, definition, args, exec) {
   if (!session.open()) throw new Error('the bounded scientific session has closed admission')
   const signal = session.signal(exec.signal)
   signal.throwIfAborted()
-  const built = await definition.argv(args, config)
-  const argv = Array.isArray(built) ? built : built.argv
+  const argv = await definition.argv(args, config)
   const command = [config.python, '-E', '-s', '-B', '-m', definition.module, ...argv]
   let spawned = command
   if (!definition.privileged) {
@@ -155,7 +157,7 @@ async function invoke(ctx, config, definition, args, exec) {
   }
   signal.throwIfAborted()
   const worker = ctx.get('subprocess').spawn({
-    argv: spawned, cwd: definition.root(config), env: environment(definition), signal,
+    argv: spawned, cwd: definition.root(config), env: environment(definition, config), signal,
     graceMs: 12_000,
     stdio: { stdin: 'ignore', stdout: { maxBytes: 512_000 }, stderr: { maxBytes: 8_000 } },
   })
@@ -178,6 +180,5 @@ async function invoke(ctx, config, definition, args, exec) {
   if (outcome.exitCode !== 0 && outcome.exitCode !== 1) {
     throw new Error(`${definition.name} exited with unexpected status ${outcome.exitCode}: ${stderr.trim()}`)
   }
-  const extra = Array.isArray(built) ? undefined : built.extra
-  return extra ? { ...value, ...extra } : value
+  return value
 }

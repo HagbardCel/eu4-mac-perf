@@ -16,20 +16,7 @@
 - insert:
     - id: eu4
       name: '@eu4/dsh'
-      config:
-        python: !!js process.env.EU4_DSH_PYTHON
-        infra: !!js process.env.EU4_DSH_INFRA_ROOT
-        validator: !!js process.env.EU4_NATIVE_VALIDATOR
-        validatorCommit: !!js process.env.EU4_NATIVE_VALIDATOR_COMMIT
-        native: !!js >-
-          ({
-            workspace: process.env.EU4_NATIVE_WORKSPACE,
-            branch: process.env.EU4_NATIVE_BRANCH,
-            gitDir: process.env.EU4_NATIVE_GIT_DIR,
-            head: process.env.EU4_NATIVE_HEAD,
-            deadline: process.env.EU4_NATIVE_DEADLINE,
-            stopPath: process.env.EU4_NATIVE_STOP
-          })
+      config: !!js JSON.parse(process.env.EU4_DSH_BINDINGS)
 - id: approval
   config:
     policy: never

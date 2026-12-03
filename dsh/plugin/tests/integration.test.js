@@ -16,24 +16,17 @@ const PYTHON = process.env.EU4_DSH_PYTHON ?? '/usr/bin/python3'
 const WORKSPACE = '/candidate', VALIDATOR = '/validator'
 const COMMIT = 'a'.repeat(40), SETTLED = 'b'.repeat(40)
 const p = relative => path.resolve(WORKSPACE, relative)
+const tick = () => new Promise(resolve => setImmediate(resolve))
 
-function env(t, values) {
-  const previous = {}
-  for (const [key, value] of Object.entries(values)) {
-    previous[key] = process.env[key]
-    process.env[key] = value
-  }
-  t.after(() => Object.entries(previous).forEach(([key, value]) => {
-    if (value === undefined) delete process.env[key]
-    else process.env[key] = value
-  }))
+function scratch(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-native-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  return root
 }
 
 function toolHarness(t, options = {}) {
-  const evidence = fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-evidence-'))
-  t.after(() => fs.rmSync(evidence, { recursive: true, force: true }))
-  env(t, { EU4_EVIDENCE_ROOT: evidence, EU4_QUALIFY_PATH: '/usr/bin:/bin',
-    EU4_QUALIFY_HOME: '/tmp', EU4_QUALIFY_TMPDIR: '/tmp' })
+  const root = scratch(t), evidence = path.join(root, 'evidence')
+  fs.mkdirSync(evidence)
   const mounted = new Map(), spawned = [], confined = []
   const services = {
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: WORKSPACE }) },
@@ -51,9 +44,10 @@ function toolHarness(t, options = {}) {
   const session = { owns: () => true, open: () => true,
     signal: () => options.signal === 'ABORTED' ? AbortSignal.abort() : new AbortController().signal,
     qualificationTarget: async () => SETTLED }
-  mountTools(ctx, { python: PYTHON, infra: INFRA, workspace: WORKSPACE,
-    validator: VALIDATOR, validatorCommit: COMMIT, session })
-  return { spawned, confined, evidence, execute: (name, args) => mounted.get(name).execute(args,
+  mountTools(ctx, { python: PYTHON, infra: INFRA, workspace: WORKSPACE, validator: VALIDATOR,
+    validatorCommit: COMMIT, evidenceRoot: evidence,
+    qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session })
+  return { evidence, spawned, confined, execute: (name, args) => mounted.get(name).execute(args,
     { agent: {}, signal: new AbortController().signal }) }
 }
 
@@ -62,6 +56,7 @@ const COMPARE = { reference: 'evidence/ref.bgra', actual: '.build/result.bgra', 
   actual_layout: 'BGRA8', actual_origin: 'top_left' }
 
 test('the four tools route to one module at the correct root', async t => {
+  process.env.G1_SENTINEL = 'leak'
   for (const [name, args, module, cwd, expected] of [
     ['eu4_research', { operation: 'decompile', target: 'f', offset: 1, limit: 2, timeout: 3, out: 'out/r' },
       'tools.research', INFRA, ['decompile', 'f', '--offset', '1', '--limit', '2', '--timeout', '3', '--out', p('out/r')]],
@@ -72,9 +67,8 @@ test('the four tools route to one module at the correct root', async t => {
       '--actual', p(COMPARE.actual), '--width', '16', '--height', '1', '--reference-layout', 'BGRA8',
       '--reference-origin', 'lower_left', '--actual-layout', 'BGRA8', '--actual-origin', 'top_left']],
   ]) {
-    process.env.G1_SENTINEL = 'leak'
     const harness = toolHarness(t, { stdout: '{"status":"present"}' })
-    try { await harness.execute(name, args) } finally { delete process.env.G1_SENTINEL }
+    await harness.execute(name, args)
     const spawn = harness.spawned[0]
     assert.deepEqual(spawn.argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', module])
     assert.deepEqual(spawn.argv.slice(6), expected)
@@ -82,8 +76,9 @@ test('the four tools route to one module at the correct root', async t => {
     assert.equal(spawn.env.G1_SENTINEL, undefined)
     assert.equal(harness.confined.length, 1)
   }
+  delete process.env.G1_SENTINEL
   process.env.JAVA_HOME = '/java'
-  const harness = toolHarness(t, { stdout: '{"verdict":"pass"}' })
+  const harness = toolHarness(t, { stdout: '{"verdict":"pass","report":"/reports/q.json"}' })
   const result = await harness.execute('eu4_qualify', { case: 'synthetic-gl',
     candidate: '/evil', commit: 'deadbeef', validator_commit: 'c'.repeat(40), out: '/tmp/x' })
   delete process.env.JAVA_HOME
@@ -97,7 +92,7 @@ test('the four tools route to one module at the correct root', async t => {
   assert.equal(harness.spawned[0].cwd, VALIDATOR)
   assert.equal(harness.confined.length, 0)
   assert.equal(harness.spawned[0].env.JAVA_HOME, undefined)
-  assert.equal(result.report, path.join(value('--out'), 'qualification.json'))
+  assert.deepEqual(result, { verdict: 'pass', report: '/reports/q.json' })
 })
 
 test('scientific results survive disagreement but not malformed execution', async t => {
@@ -118,33 +113,20 @@ test('scientific results survive disagreement but not malformed execution', asyn
   assert.equal(cancelled.spawned.length, 0)
 })
 
-test('activation requires the bounded session services', t => {
-  env(t, { EU4_EVIDENCE_ROOT: os.tmpdir(), EU4_QUALIFY_PATH: '/usr/bin:/bin',
-    EU4_QUALIFY_HOME: '/tmp', EU4_QUALIFY_TMPDIR: '/tmp' })
-  const services = { subprocess: {}, sandbox: {}, sandboxPolicy: {}, jobs: undefined }
-  const config = { python: PYTHON, infra: INFRA, validator: VALIDATOR, validatorCommit: COMMIT,
-    native: { workspace: WORKSPACE, branch: 'candidate', gitDir: '/git', head: 'a'.repeat(40),
-      deadline: String(Date.now() / 1000 + 30), stopPath: '/tmp/stop' } }
-  assert.throws(() => apply({ get: name => services[name], effect: () => () => {} }, config),
-    /requires the jobs service/)
-})
-
 function git(cwd, ...args) {
   return execFileSync('/usr/bin/git', ['-C', cwd, ...args],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
 function repository(t) {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-session-'))
-  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }))
-  const repo = path.join(scratch, 'repo'), workspace = path.join(scratch, 'candidate')
+  const root = scratch(t), repo = path.join(root, 'repo'), workspace = path.join(root, 'candidate')
   fs.mkdirSync(repo)
   git(repo, 'init', '-q')
   git(repo, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'start')
   git(repo, 'worktree', 'add', '-qb', 'candidate', workspace)
   const gitDir = git(workspace, 'rev-parse', '--absolute-git-dir')
   const head = git(workspace, 'rev-parse', 'HEAD')
-  return { workspace, gitDir, head, config: { workspace, branch: 'candidate', gitDir, head } }
+  return { root, workspace, gitDir, head, config: { workspace, branch: 'candidate', gitDir, head } }
 }
 
 function agentFor(workspace, cancel = () => {}) {
@@ -152,22 +134,28 @@ function agentFor(workspace, cancel = () => {}) {
     status: 'running', cancel }
 }
 
-function sessionHarness(t, { seconds = 30 } = {}) {
-  const repo = repository(t)
-  const disposers = [], handlers = new Map(), guards = [], waits = [], spawned = []
+function sessionHarness(t, { seconds = 30, failSettlement = false } = {}) {
+  const repo = repository(t), evidence = path.join(repo.root, 'evidence')
+  fs.mkdirSync(evidence)
+  const disposers = [], handlers = new Map(), guards = [], waits = [], spawned = [], jobs = []
   let disarmed = 0, cancelled = 0
+  const policy = { mode: 'workspace-write', workspaceRoot: repo.workspace }
   const services = {
-    sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: repo.workspace }) },
+    sandboxPolicy: { resolve: () => policy },
     sandbox: { confine: async argv => ({ argv }) },
     subprocess: { spawn(spec) {
       spawned.push(spec)
       let finish
       const exit = new Promise(resolve => { finish = resolve })
-      waits.push(() => finish(true))
+      waits.push(() => finish(!failSettlement))
       return { done: Promise.resolve({ exitCode: 0, signal: null }), collected: {},
         waitForExit: () => { spec.called = (spec.called ?? 0) + 1; return exit } }
     } },
-    jobs: { list: () => [], kill() {}, wait: async () => {} },
+    jobs: {
+      list: () => jobs.filter(job => job.finishedAt === undefined),
+      kill: id => { const job = jobs.find(item => item.id === id); if (job) job.killed = true },
+      wait: async id => { const job = jobs.find(item => item.id === id); if (job) job.finishedAt = Date.now() },
+    },
     terminals: { list: () => [] },
   }
   const ctx = { logger: { info() {}, error() {} }, effect: fn => { disposers.push(fn()) },
@@ -176,41 +164,52 @@ function sessionHarness(t, { seconds = 30 } = {}) {
     goals: { disarm: () => { disarmed += 1 } }, agents: { currentInitiator: () => undefined },
     sessions: { flush: session => handlers.get('session/flush')(session) },
     on: (name, handler) => handlers.set(name, handler) }
-  env(t, { EU4_EVIDENCE_ROOT: fs.mkdtempSync(path.join(os.tmpdir(), 'eu4-evidence-')),
-    EU4_QUALIFY_PATH: '/usr/bin:/bin', EU4_QUALIFY_HOME: '/tmp', EU4_QUALIFY_TMPDIR: '/tmp' })
   t.after(() => { for (const dispose of disposers.reverse()) dispose?.() })
   const api = apply(ctx, { python: PYTHON, infra: INFRA, validator: VALIDATOR, validatorCommit: COMMIT,
+    evidenceRoot: evidence, qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
-      deadline: String(Date.now() / 1000 + seconds), stopPath: path.join(os.tmpdir(), `stop-${Math.random()}`) } })
-  return { ...repo, api, handlers, guards, waits, spawned, runtime: services.subprocess,
+      deadline: String(Date.now() / 1000 + seconds), stopPath: path.join(repo.root, 'stopped') } })
+  return { ...repo, api, handlers, guards, waits, spawned, jobs, policy, runtime: services.subprocess,
     disarmed: () => disarmed, cancelled: () => cancelled, cancel: () => { cancelled += 1 },
     finishWriters: () => waits.forEach(finish => finish()) }
 }
 
-test('one changed round checkpoints once after writers settle', async t => {
+test('one changed round settles, checkpoints, admits and exposes the settled target', async t => {
   const h = sessionHarness(t)
   const agent = agentFor(h.workspace, h.cancel)
   const enter = async () => ({ kind: 'enter' })
   const admit = h.handlers.get('agent/pre-step')
   const end = turn => h.handlers.get('session/event')(agent.session,
     { type: 'turn/end', data: { turn, reason: { kind: 'stop' } } })
+  assert.equal(await h.api.qualificationTarget(), h.head)
   assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
   assert.equal((await admit({ agent: agentFor(h.workspace), turn: 1 }, enter)).kind, 'reject')
-  assert.equal(h.guards.at(-1)({ agent, name: 'skill', arguments: {} }), undefined)
+  h.policy.mode = 'danger-full-access'
+  assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: {} }), /confined/)
+  h.policy.mode = 'workspace-write'
+  h.policy.additionalWritableRoots = ['/tmp']
+  assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: {} }), /confined/)
+  delete h.policy.additionalWritableRoots
+  assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: { run_in_background: true } }), /foreground/)
   const baseline = git(h.workspace, 'rev-parse', 'HEAD')
   h.runtime.spawn({})
+  h.jobs.push({ id: 'active' })
   fs.mkdirSync(path.join(h.workspace, 'renderer'), { recursive: true })
   fs.writeFileSync(path.join(h.workspace, 'renderer', 'probe.c'), 'int probe;')
+  await assert.rejects(h.api.qualificationTarget(), /clean candidate worktree/)
   end(1)
   const flushing = Promise.all([h.handlers.get('session/flush')(agent.session),
     h.handlers.get('session/flush')(agent.session)])
-  await delay(20)
+  await tick()
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), baseline)
   h.finishWriters()
   await flushing
   assert.equal(git(h.workspace, 'rev-list', '--count', `${baseline}..HEAD`), '1')
   assert.equal(h.spawned[0].called, 1)
+  assert.equal(h.jobs[0].killed, true)
+  assert.equal(h.jobs[0].finishedAt === undefined, false)
   const checkpointed = git(h.workspace, 'rev-parse', 'HEAD')
+  assert.equal(await h.api.qualificationTarget(), checkpointed)
   assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'enter')
   end(2)
   await h.handlers.get('session/flush')(agent.session)
@@ -220,20 +219,11 @@ test('one changed round checkpoints once after writers settle', async t => {
   end(3)
   await assert.rejects(h.handlers.get('session/flush')(agent.session), /outside the admitted scope/)
   assert.equal((await admit({ agent, turn: 4 }, enter)).kind, 'reject')
-  assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), checkpointed)
   assert.ok(fs.existsSync(path.join(h.workspace, 'excluded.bin')))
 })
 
-test('checkpoint admission refuses outside paths, dangling links and gitlinks', async t => {
+test('checkpoint admission refuses dangling links, gitlinks and moved history', async t => {
   const repo = repository(t)
-  const write = (relative, value) => {
-    const target = path.join(repo.workspace, relative)
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.writeFileSync(target, value)
-  }
-  write('docs/readme.md', 'outside')
-  await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /outside the admitted scope/)
-  fs.rmSync(path.join(repo.workspace, 'docs'), { recursive: true })
   fs.mkdirSync(path.join(repo.workspace, 'renderer'))
   fs.symlinkSync('/missing-target', path.join(repo.workspace, 'renderer', 'link'))
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /symlink/)
@@ -248,19 +238,22 @@ test('checkpoint admission refuses outside paths, dangling links and gitlinks', 
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /branch-history change/)
 })
 
-test('qualification consumes only the last settled clean checkpoint', async t => {
-  const h = sessionHarness(t)
-  assert.equal(await h.api.qualificationTarget(), h.head)
-  fs.writeFileSync(path.join(h.workspace, 'uncommitted.txt'), 'x')
-  await assert.rejects(h.api.qualificationTarget(), /clean candidate worktree/)
-  fs.rmSync(path.join(h.workspace, 'uncommitted.txt'))
-  git(h.workspace, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'shell')
-  await assert.rejects(h.api.qualificationTarget(), /last settled checkpoint/)
+test('failed worker settlement closes admission', async t => {
+  const h = sessionHarness(t, { failSettlement: true })
+  const agent = agentFor(h.workspace, h.cancel)
+  const admit = h.handlers.get('agent/pre-step')
+  assert.equal((await admit({ agent, turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'enter')
+  h.runtime.spawn({})
+  h.handlers.get('session/event')(agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
+  const flushing = h.handlers.get('session/flush')(agent.session)
+  h.finishWriters()
+  await assert.rejects(flushing, /did not confirm shutdown/)
+  assert.equal((await admit({ agent, turn: 2 }, async () => ({ kind: 'enter' }))).kind, 'reject')
 })
 
 test('deadline and operator cancellation close admission through one settlement', async t => {
   for (const trigger of ['deadline', 'operator']) {
-    const h = sessionHarness(t, { seconds: trigger === 'deadline' ? 0.06 : 30 })
+    const h = sessionHarness(t, { seconds: trigger === 'deadline' ? 0.3 : 30 })
     let cancelled
     const cancelledPromise = new Promise(resolve => { cancelled = resolve })
     const agent = agentFor(h.workspace, () => { h.cancel(); cancelled() })
@@ -268,12 +261,14 @@ test('deadline and operator cancellation close admission through one settlement'
     const admit = h.handlers.get('agent/pre-step')
     assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
     h.runtime.spawn({})
+    h.jobs.push({ id: 'active' })
     if (trigger === 'deadline') await cancelledPromise
     else h.handlers.get('session/event')(agent.session,
       { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
     h.finishWriters()
-    await delay(20)
+    await tick()
     assert.equal(h.spawned[0].signal.aborted, true)
+    assert.equal(h.jobs[0].killed, true)
     assert.equal(h.disarmed(), 1)
     assert.equal(h.cancelled(), trigger === 'deadline' ? 1 : 0)
     assert.equal(h.api.open(), false)

@@ -1324,19 +1324,15 @@ def summary(report: dict, selected: str | None = None,
     not a second verdict function. Case problems are retained when present
     because they describe observed differences, not protected expected outputs.
     """
-    cases = []
-    for entry in report["cases"]:
-        case = {"id": entry["id"], "status": entry["status"]}
-        if entry.get("problems"):
-            case["problems"] = list(entry["problems"])
-        cases.append(case)
     document = {
         "candidate_commit": report["candidate_commit"],
         "validator_commit": report["validator_commit"],
         "independent": report["independent"],
         "focused": report.get("focused", selected is not None),
         "verdict": report["verdict"],
-        "cases": cases,
+        "cases": [{"id": entry["id"], "status": entry["status"],
+                   **({"problems": list(entry["problems"])} if entry.get("problems") else {})}
+                  for entry in report["cases"]],
     }
     if output is not None:
         document["report"] = str((Path(output) / "qualification.json").resolve())
@@ -1366,12 +1362,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if arguments.json_summary:
         print(json.dumps(summary(report, arguments.case, arguments.out), sort_keys=True))
-        return 0 if report["verdict"] in ("pass", "focused-exact") else 1
-    for entry in report["cases"]:
-        print(f"{entry['id']}: {entry['status']}")
-        for problem in entry["problems"]:
-            print(f"  {problem}")
-    print(f"verdict: {report['verdict']}")
+    else:
+        for entry in report["cases"]:
+            print(f"{entry['id']}: {entry['status']}")
+            for problem in entry["problems"]:
+                print(f"  {problem}")
+        print(f"verdict: {report['verdict']}")
     return 0 if report["verdict"] in ("pass", "focused-exact") else 1
 
 
