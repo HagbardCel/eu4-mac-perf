@@ -263,49 +263,46 @@ still required.
 
 Measured against the current `redevelopment` base `c464bdc2` (14,004 maintained
 LOC by the documented extension set). The original G.1 proposal was 935
-preferred / 950 / 1,100 maximum. The third review proposed a practical target of
-1,200 and a justified exception ceiling of 1,250.
+preferred / 950 / 1,100 maximum; the third review proposed 1,200 practical and
+1,250 as the exception ceiling.
 
 | Responsibility | Proposed | Actual |
 | --- | --- | --- |
 | DSH plugin entry and package configuration | 30 | 30 |
 | Native scientific tools and invocation | 165 | 185 |
 | Session lifecycle, identity and checkpointing | 210 | 299 |
-| Trusted launcher | 140 | 275 |
-| Provisioning and profile | 65 | 83 |
+| Trusted launcher | 140 | 277 |
+| Provisioning and profile | 65 | 80 |
 | Shared process generalization, net | 30 | 40 |
 | Replay bounded execution, net | 0 | 8 |
 | Qualification summary CLI | 25 | 28 |
-| **Enabling infrastructure** | **665** | **948** |
-| Node integration tests | 180 | 313 |
-| Python process tests (transferred from D.1) | 75 | 104 |
-| Launcher trusted-path tests | 0 | 35 |
+| **Enabling infrastructure** | **665** | **947** |
+| Node integration tests | 180 | 314 |
+| Python process tests (transferred from D.1) | 75 | 105 |
+| Launcher trusted-path tests | 0 | 36 |
 | Qualification summary coverage | 15 | 22 |
 | Tests removed from `tests/test_research.py` | 0 | −34 |
-| **Tests, net** | **270** | **440** |
-| **Net addition** | **935** | **1,388** |
-| **Repository after this change** | — | **15,392** |
+| **Tests, net** | **270** | **443** |
+| **Net addition** | **935** | **1,390** |
+| **Repository after this change** | — | **15,394** |
 
-The final pass separated read-only trusted-path validation from lock/temporary
-storage creation, validated the profile and lock destinations, rechecked the
-worktree Git identity after locking, admitted the candidate shader translator,
-bound scientific invocations to the active round, shared the confinement
-predicate, removed DSH-specific replay-host overrides, delegated launcher
-startup subprocesses to `tools.process`, and added the required continuation,
-translator, failed-settlement, delayed-cancellation and launcher-path controls.
+The final pass bound one canonical DSH executable, required `.build` to resolve
+strictly inside the candidate, removed the duplicate PATH check, consolidated
+worker environment filtering, made the launcher the sole profile-overlay owner,
+merged delayed cancellation into result admission with preparation proof,
+cleaned the gitlink fixture, avoided killing terminated process-test PIDs, and
+extended launcher path admission.
 
-The measured 1,388 is 138 above the 1,250 exception ceiling and 288 above the
-1,100 preferred maximum. The residual is concentrated in the trust-boundary and
-independent coverage the reviews required: the launcher is 135 lines above its
-original 140-line estimate, the session/checkpoint is 89 above 210, and net
-tests are 170 above 270. No required correctness check or independent regression
-was removed.
+The measured 1,390 is 140 above the 1,250 exception ceiling and 290 above the
+1,100 preferred maximum. The residual is concentrated in the reviewed
+trust-boundary and independent coverage: launcher 137 above its original
+140-line estimate, session/checkpoint 89 above 210, and net tests 173 above 270.
+No required correctness check or independent regression was removed.
 
 Accounting corrections: executable DSH configuration is 62 lines (53-line
-profile overlay and 9-line plugin manifest); the launcher is 135 lines above its
-original allocation; net tests are 170 above the original 270-line allocation.
-The obsolete 81-line executable-configuration note is superseded by these
-figures.
+profile overlay and 9-line plugin manifest); the launcher is 137 lines above its
+original allocation; net tests are 173 above the original 270-line allocation.
+The obsolete 81-line executable-configuration note is superseded.
 
 ### Accounting correction
 
