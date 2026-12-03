@@ -217,42 +217,40 @@ removed.
 
 ## Native observation foundation (current measurement)
 
-This is the authoritative current measurement using the documented extension set
-including `.java` and authored shaders. The inherited 10,108 baseline omitted
-`.java`; the exact `bf71a7d8` baseline is 10,577, a 469-line difference that is
-`tools/ghidra/QueryProgram.java`.
+Physical census includes `.java` and authored shaders. Exact baseline
+`bf71a7d8` is 10,577 (the 469-line inherited difference is
+`tools/ghidra/QueryProgram.java`).
 
 | Metric | LOC |
 | --- | --- |
-| Exact redevelopment baseline (`bf71a7d8`) | 10 577 |
-| Final implementation | 13 872 |
-| Net change | **+3 295** |
-| Net enabling growth | +2 595 |
-| Net test growth | +700 |
+| Exact redevelopment baseline | 10 577 |
+| Final implementation | 13 987 |
+| Net change | **+3 410** |
+| Net enabling growth | +2 654 |
+| Net test growth | +756 |
 
 | Responsibility | Net |
 | --- | --- |
-| Shared observation, serialisation and qualification consumer | +1 307 |
-| Original-process interception | +630 |
-| Capture preparation and verification | +471 |
-| Renderer reuse, qualification adaptation and build | +198 |
-| Tests | +700 |
-| **Total** | **+3 295** |
+| Shared observation, serialisation and qualification consumer | +1 304 |
+| Original-process interception | +619 |
+| Capture preparation and verification | +510 |
+| Renderer reuse, qualification adaptation and build | +221 |
+| Tests | +756 |
+| **Total** | **+3 410** |
 
-The final corrections restored the historically authoritative qualification
-invariants (framebuffer completeness, draw/read buffers, absent depth/stencil,
-enabled attributes), corrected texture-resource identity to one resource per
-serialized texture record, consolidated acquisition verification, and tightened
-request and caller handling. The measured total is 2 lines below the previous
-+3 297 figure and 145 above the ~3 150 upper target. Reaching the target would
-require removing admitted checks or controls; this change does not do so.
+The final bounded corrections completed the grouped retained-record checks,
+restored the authoritative qualification invariants, extracted
+`compare_gl_rows()`, corrected caller-image and serializer details, and
+consolidated the native acquisition controls. The result is 110 lines above the
+~3,300 recommended allocation; further reduction would require removing
+admitted checks or controls. Operator approval is still required.
 
 ### Test source by file
 
 | File | Baseline | Current |
 | --- | --- | --- |
 | `tests/direct_workload.mm` | 360 | 634 |
-| `tests/test_capture.py` | 0 | 352 |
-| `tests/test_qualification.py` | 259 | 262 |
-| Other tests | 1 437 | 1 508 |
-| **Total** | **2 056** | **2 756** |
+| `tests/test_capture.py` | 0 | 366 |
+| `tests/test_qualification.py` | 259 | 399 |
+| Other tests | 1 437 | 1 413 |
+| **Total** | **2 056** | **2 812** |
