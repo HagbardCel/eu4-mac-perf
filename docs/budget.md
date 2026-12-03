@@ -87,36 +87,38 @@ workload format; the only new artifact field is additive within
 | Responsibility | Consolidated | Current | Net |
 | --- | ---: | ---: | ---: |
 | Shader translation | 425 | 544 | +119 |
-| Metal backend | 1,258 | 1,609 | +351 |
+| Metal backend | 1,258 | 1,606 | +348 |
 | Acquisition and replay | 2,931 | 2,996 | +65 |
 | Independent qualification | 2,126 | 2,153 | +27 |
-| **Implementation and enabling** | **11,760** | **12,322** | **+562** |
-| Tests | 3,100 | 3,359 | +259 |
-| **Total** | **14,860** | **15,681** | **+821** |
+| **Implementation and enabling** | **11,760** | **12,319** | **+559** |
+| Tests | 3,100 | 3,395 | +295 |
+| **Total** | **14,860** | **15,714** | **+854** |
 
 The Metal-backend growth is `renderer/metal/backend.h` (+21) and
-`renderer/metal/backend.mm` (+330), with the Sprite shader unchanged;
+`renderer/metal/backend.mm` (+327), with the Sprite shader unchanged;
 acquisition and replay growth is `renderer/adapter_metal.mm` (+65). Test growth
-is `tests/test_rendering.py` (+185) and `tests/test_shader_translation.py`
-(+74); no test method was removed and the Python method count remains 43.
+is `tests/test_rendering.py` (+221) and `tests/test_shader_translation.py`
+(+74); no test method was removed and the Python method count is 44.
 
-Measured net growth is +821: **171 above the original +650 preference, 121
-above the revised +700 target, and 79 below the proposed +900 ceiling**. The
-final corrective pass removed the dynamic reflection match state and repeated
-name/padding scans (ordered traversal), dropped the redundant prepared uniform
-binding and unused sampled resource index, removed repeated sampled admission
-checks, simplified canonical metadata extraction, and shared the sampled-quad
-fixture and expected-image construction. It also added the remaining
-compiler-independent metadata controls. The measured result is 46 above the
-final suggested +750–775 range; the residual is the fail-closed reflection,
-extent and padding admission that the review required, not deferred
-consolidation. No unique coverage, useful comment or executable logic outside
-the census was removed to reach the number.
+Measured net growth is +854: **204 above the original +650 preference, 154
+above the revised +700 target, 79 above the upper end of the final suggested +750–775 range,
+and 46 below the proposed +900 ceiling**. The final corrective pass removed the
+dynamic reflection match state and repeated name/padding scans (ordered
+traversal), dropped the redundant prepared uniform binding and unused sampled
+resource index, removed repeated sampled admission checks, simplified canonical
+metadata extraction, and shared the sampled-quad fixture and expected-image
+construction. It also fixed a supported configuration found during review: a
+uniform declared in a stage that never reads it is legitimately absent from
+that stage's compiled interface, so admission now requires the executable to
+consume the block somewhere rather than in every declaring stage, with a
+regression control. That correction and its control account for the increase
+over the previous measured +821. No unique coverage, useful comment or
+executable logic outside the census was removed.
 
 Net growth remains above the standing +500 approval threshold, and the
 consolidated baseline ceilings of 14,950 total LOC and 3,100 test LOC are both
 exceeded. No separately recorded operator approval of the revised allocation
 exists: the work was requested directly, but the budget increase remains an
 explicit operator decision and is reported as outstanding rather than assumed.
-The post-change repository total is 15,681 of the 29,500 maintained physical
-LOC target, leaving 13,819.
+The post-change repository total is 15,714 of the 29,500 maintained physical
+LOC target, leaving 13,786.

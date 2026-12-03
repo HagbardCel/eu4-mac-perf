@@ -849,7 +849,7 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "the Metal pipeline produced no reflection");
     }
-    bool uniform_seen[2] = {false, false};
+    bool uniform_seen = false;
     bool texture_seen[EU4_METAL_MAX_SAMPLER_INDEX + 1] = {false};
     bool sampler_seen[EU4_METAL_MAX_SAMPLER_INDEX + 1] = {false};
     for (id<MTLBinding> binding in reflection.vertexBindings) {
@@ -861,7 +861,7 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
         if (binding.isArgument) {
             Eu4Status status = admit_buffer_argument(
                 binding, resources, program, EU4_STAGE_VERTEX, reconstructed,
-                &uniform_seen[0], reason, reason_size);
+                &uniform_seen, reason, reason_size);
             if (status != EU4_OK) return status;
         } else if (!layout_prepared(resources, binding.index)) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -880,7 +880,7 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
                 }
                 Eu4Status status = admit_buffer_argument(
                     binding, resources, program, EU4_STAGE_FRAGMENT,
-                    reconstructed, &uniform_seen[1], reason, reason_size);
+                    reconstructed, &uniform_seen, reason, reason_size);
                 if (status != EU4_OK) return status;
                 break;
             }
@@ -917,15 +917,12 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
         }
     }
     if (reconstructed) return EU4_OK;
-    if ((resources->uniform_stages & EU4_STAGE_VERTEX) && !uniform_seen[0]) {
+    /* A declaration that a stage never reads is legitimately absent from the
+     * compiled stage; the program must still consume the block somewhere. */
+    if (program->uniform_count != 0 && !uniform_seen) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the compiled vertex function does not consume the "
-                          "required uniform block");
-    }
-    if ((resources->uniform_stages & EU4_STAGE_FRAGMENT) && !uniform_seen[1]) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the compiled fragment function does not consume the "
-                          "required uniform block");
+                          "the compiled program does not consume the required "
+                          "uniform block");
     }
     for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
         if (program->samplers[unit].name[0] == 0) continue;

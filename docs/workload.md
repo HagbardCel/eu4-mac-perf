@@ -360,9 +360,12 @@ additionally verifies the typed description's identities and linkage against
 the workload. It then verifies the compiled vertex function's active attributes
 and, through Metal pipeline reflection, distinguishes implicit vertex-fetch
 bindings from explicit shader arguments, checks the required constant extent,
-checks each declared uniform member's name, offset, width and stage scope
-against the reflected struct, and checks every declared sampler's texture type,
-element type, array length, depth and read access in both directions.
+checks every uniform block a stage actually consumes (member name, offset,
+width, stage scope and ordered padding), and checks every declared sampler's
+texture type, element type, array length, depth and read access in both
+directions. A uniform declared in a stage that never reads it may be absent
+from that stage's compiled interface; the executable must still consume the
+uniform block in at least one stage.
 
 The reflected uniform extent must be read-only, nonzero, within the prepared
 buffer and large enough for every member that stage requires. Compiler-generated

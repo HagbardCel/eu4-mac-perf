@@ -417,6 +417,42 @@ class RenderingTests(unittest.TestCase):
                             [(64, 0, 0, 32), (0, 127, 0, 64)], repeat=2)
         self.assert_gl_metal_pixels(directory, program, shared)
 
+    def test_translated_stage_unused_uniform(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document, _sampler = self.sampled_quad("in_POSITION", {})
+        for identity in ("uniform-alpha", "uniform-tint"):
+            document["resources"].append(
+                {"id": identity, "blob": f"blobs/{identity}.bin", "bytes": 0,
+                 "sha256": ""})
+        document["uniforms"] = [
+            {"name": "Alpha", "type": "float", "components": 1, "elements": 1,
+             "buffer": "uniform-alpha"},
+            {"name": "Tint", "type": "float", "components": 3, "elements": 1,
+             "buffer": "uniform-tint"}]
+        self.set_resources(directory, document, {
+            "uniform-alpha": struct.pack("<f", 1.0),
+            "uniform-tint": struct.pack("<3f", 0.5, 0.0, 0.0),
+            "shader-vertex": (
+                b"#version 120\n"
+                b"attribute vec2 in_POSITION;\n"
+                b"uniform vec3 Tint;\n"
+                b"varying vec2 v_uv;\n"
+                b"void main() { v_uv = in_POSITION * 0.5 + 0.5; "
+                b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n"),
+            "shader-pixel": (
+                b"#version 120\n"
+                b"uniform float Alpha;\n"
+                b"uniform vec3 Tint;\n"
+                b"varying vec2 v_uv;\n"
+                b"void main() { gl_FragColor = vec4(v_uv, Tint.x, Alpha); }\n")})
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        xs = (32, 96, 159, 223)
+        ys = (223, 159, 96, 32)
+        expected = b"".join(bytes((x, y, 128, 255)) for y in ys for x in xs)
+        self.assert_gl_metal_pixels(directory, program, expected)
+
     def sampled_quad(self, attribute, images):
         """The shared full-screen quad and 2 x 2 sampled-image fixture.
 
