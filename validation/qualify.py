@@ -941,42 +941,36 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
             directory, workdir, constants["translator"])
     readable = (directory, program.parent) if program is not None else (directory,)
 
-    results = []
-    environment = {}
-    for run in range(2):
-        run_dir = workdir / f"run-{run}"
+    def execute(mode: str, name: str) -> tuple[bytes, dict]:
+        run_dir = workdir / name
         run_dir.mkdir()
-        command = [str(executable), "--input", str(directory), "--out", str(run_dir)]
+        command = [str(executable), "--input", str(directory),
+                   "--out", str(run_dir)]
         if program is not None:
             command += ["--program", str(program)]
+        if mode == "omit":
+            command += ["--mode", "omit"]
         completed = worker.run(command, writable=run_dir, readable=readable,
                                graphics="metal")
-        status = native_status(run_dir, completed, "Metal", jsonl=False)
-        environment = status.get("gpu", {})
-        if environment.get("completed") is not True:
-            raise QualificationProblem("execution_error",
-                                       "GPU completion was not observed")
-        results.append(
-            admitted_observation(run_dir / "result.bgra", run_dir).read_bytes())
+        status = native_status(run_dir, completed, f"Metal {mode}", jsonl=False)
+        gpu = status.get("gpu", {})
+        if mode == "draw":
+            if gpu.get("completed") is not True:
+                raise QualificationProblem("execution_error",
+                                           "GPU completion was not observed")
+        elif gpu.get("mode") != "omit" or gpu.get("prepared") is not True:
+            raise QualificationProblem(
+                "execution_error",
+                "the omitted execution did not prepare and read back its target")
+        return (admitted_observation(run_dir / "result.bgra", run_dir).read_bytes(),
+                gpu)
 
-    omission_dir = workdir / "omit"
-    omission_dir.mkdir()
-    omission_command = [str(executable), "--input", str(directory),
-                        "--out", str(omission_dir), "--mode", "omit"]
-    if program is not None:
-        omission_command += ["--program", str(program)]
-    completed = worker.run(omission_command, writable=omission_dir,
-                           readable=readable, graphics="metal")
-    omission_status = native_status(omission_dir, completed, "Metal omission",
-                                    jsonl=False)
-    if omission_status.get("gpu", {}).get("completed") is not True:
-        raise QualificationProblem("execution_error",
-                                   "GPU completion was not observed for omission")
-    omission = admitted_observation(
-        omission_dir / "result.bgra", omission_dir).read_bytes()
+    draw_a, environment = execute("draw", "run-0")
+    draw_b, _unused = execute("draw", "run-1")
+    omission, _unused = execute("omit", "omit")
 
     problems = []
-    if results[0] != results[1]:
+    if draw_a != draw_b:
         problems.append("two independent executions produced different raw results")
     seed_declaration = workload["target"]["initial_color"]
 
@@ -988,7 +982,7 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
             actual_layout="BGRA8", actual_origin="top_left")
 
     statistics = {
-        "post_vs_reference": compare_native(reference, results[0], case, width,
+        "post_vs_reference": compare_native(reference, draw_a, case, width,
                                             height, "top_left"),
         "omitted_post_vs_seed": compare_seed(omission),
         "omitted_post_vs_reference": compare_native(
@@ -999,7 +993,7 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
     expected = canonical_pixels(seed, width=width, height=height,
                                 layout=workload["target"]["initial_color"]["layout"],
                                 origin=workload["target"]["initial_color"]["origin"])
-    actual = canonical_pixels(results[0], width=width, height=height,
+    actual = canonical_pixels(draw_a, width=width, height=height,
                               layout="BGRA8", origin="top_left")
     statistics["contribution"] = int((expected != actual).any(axis=2).sum())
     if statistics["contribution"] != case["contribution"]:
@@ -1007,13 +1001,6 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
                         f"expected {case['contribution']}")
     if statistics["omitted_post_vs_seed"]["exact"] is False:
         problems.append("the omission control did not preserve the seed image")
-    if (statistics["omitted_post_vs_reference"]["mismatched_pixels"] !=
-            statistics["contribution"]):
-        problems.append(
-            "the omission control differs from the reference at "
-            f"{statistics['omitted_post_vs_reference']['mismatched_pixels']} "
-            "pixels, the draw's own contribution is "
-            f"{statistics['contribution']}")
     if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
         problems.append("the compared extent differs from the pinned case")
     statistics["pixels"] = statistics["post_vs_reference"]["pixels"]

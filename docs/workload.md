@@ -286,12 +286,16 @@ retranslating the program.
 The captured active interface is the authority for which declared uniforms
 exist in the original executable. A captured array name is either the canonical
 identifier or its terminal `[0]` alias; both normalize to one binding, and two
-records that normalize to one name are refused. A non-array member never admits
-the `[0]` alias. A declared ordinary uniform that the captured active interface
-omits is inactive in the original program: its declaration becomes private
-zero storage so unreachable helper code stays compilable, it never enters the
-derived interface, and the compiled stage refuses the program if the generated
-executable actually reads it.
+records that normalize to one name are refused. The original declaration
+establishes whether the uniform is an array; an explicit `[0]` alias for a
+scalar declaration is refused. A declared ordinary uniform that the captured
+active interface omits is inactive in the original program. It is preserved as
+an external uniform block at binding 29, outside the derived executable
+description and without any prepared buffer. The compiler establishes whether
+the executable consumes it: if the generated entry interface binds that block,
+translation is refused, and native Metal reflection independently refuses the
+unexpected explicit argument. No captured value is fabricated for an inactive
+uniform.
 
 A member's derived stage mask contains a stage bit only when that stage
 declares the uniform and references its identifier outside the recognized
@@ -304,8 +308,14 @@ every declaration.
 `tools/shader_translate.py` translates one original GLSL 1.20 program to Metal
 Shading Language through glslang and SPIRV-Cross. The original bytes are
 retained and hashed unchanged; the original stage is validated as GLSL 1.20 and
-then preprocessed by the same compiler (`glslangValidator -E`), and every later
-scan and rewrite operates on that effective source. It rewrites only these
+then preprocessed by glslang (`glslangValidator -E`), and every later scan and
+rewrite operates on that effective source. The original program was compiled by
+the Apple OpenGL implementation; glslang is a different compiler. Exact
+rendering of the captured workloads demonstrates equivalence for those
+programs, not universal preprocessor equivalence. External includes and any
+extension other than the recorded `GL_ARB_shader_texture_lod` environment are
+refused before either compiler invocation, with conservative handling of line
+splices and comments. It rewrites only these
 constructs:
 
 | Original construct   | Effective compiler input                       |
@@ -319,7 +329,7 @@ constructs:
 | `gl_FragColor`       | `layout(location = 0) out vec4 <collision-free name>` |
 | Sampled texture      | `layout(binding = <captured unit>) uniform sampler2D` |
 | Ordinary float uniform or array | `layout(offset = <cumulative slot>)` member of one program-wide `layout(std140, binding = 30)` block |
-| Inactive declared ordinary uniform | private zero storage, outside the executable interface |
+| Inactive declared ordinary uniform | external block at binding 29, outside the executable interface |
 | Legacy `texture2D`/`texture2DLod`/`texture2DProj`/`texture2DGrad`/`textureCube` spellings | the GLSL 450 operation with the same arguments |
 
 Attribute locations are the captured `attributes` locations, never declaration

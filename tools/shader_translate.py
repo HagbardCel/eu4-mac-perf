@@ -16,10 +16,11 @@ supplied. Normalization rewrites only the constructs listed in
 separately. Compilation uses glslang and SPIRV-Cross.
 
 A declared ordinary uniform that the captured active interface omits is
-inactive in the original program. Its declaration becomes private storage so
-unreachable helper code stays compilable; it never enters the derived interface
-and no value is claimed. The compiled stage refuses the program if that name
-turns out to be read by executable code.
+preserved as an external uniform input in a separate block at an unadmitted
+binding. It never enters the derived executable description and never receives
+synthesised data. The compiler establishes whether the executable consumes it:
+the stage is refused if the generated interface binds that block, and the native
+Metal reflection independently refuses the unexpected explicit buffer.
 
 The output is a self-contained artifact directory: the original and preprocessed
 GLSL, the effective GLSL, SPIR-V and MSL for each stage, plus `program.json`,
@@ -50,6 +51,11 @@ MAX_SAMPLER_UNIT = 15
 # and the translated program's uniform block is bound at one fixed Metal buffer
 # index. The capture contract bounds one array at 512 elements.
 UNIFORM_BINDING = 30
+# Declared-but-uncaptured uniforms stay external at a binding the executable
+# description never admits. The compiler decides whether the executable reads
+# them; if it does, the generated interface binds this index and translation is
+# refused. The Metal backend independently refuses the unexpected argument.
+INACTIVE_UNIFORM_BINDING = 29
 UNIFORM_SLOT = 16
 MAX_ARRAY_ELEMENTS = 512
 TIMEOUT_SECONDS = 60.0
@@ -70,7 +76,9 @@ _VERSION = re.compile(r"^\s*#\s*version\s+120\s*$")
 _EXTENSION = re.compile(
     r"^\s*#\s*extension\s+GL_ARB_shader_texture_lod\s*:\s*"
     r"(?:require|enable|warn|disable)\s*$")
-_INCLUDE = re.compile(r"^\s*#\s*include\b", re.MULTILINE)
+_DIRECTIVE = re.compile(r"^\s*#\s*([A-Za-z_]\w*)\b(.*)$")
+_EXTENSION_DIRECTIVE = re.compile(
+    r"^\s*#\s*extension\s+([A-Za-z0-9_]+)\s*:\s*(\w+)\s*$")
 _INTERFACE = re.compile(
     r"^\s*(uniform|layout|flat|centroid|smooth|noperspective|sampler\w*|"
     r"in|out|attribute|varying)\b")
@@ -93,9 +101,12 @@ _LEGACY_TEXTURE = {
 }
 _LEGACY_TEXTURE_CALL = re.compile(
     r"\b(?:" + "|".join(_LEGACY_TEXTURE) + r")\b")
-# OpImageSampleImplicitLod is the one image operation the admitted subset
-# establishes for a 2D texture with no explicit LOD. Explicit LOD, projection,
-# depth comparison, fetch, gather and read/write are refused.
+# SPIR-V image operations. OpImageSampleImplicitLod (87) is the one admitted
+# operation, and only in its four-operand form with no optional image operands
+# (bias, LOD, gradient, offset, sample). 88-90 are explicit-LOD and
+# depth-comparison sampling, 91-94 are projective forms, 95-99 are fetch,
+# gather, read and write.
+_IMPLICIT_SAMPLE_OPCODE = 87
 _UNSUPPORTED_SAMPLING_OPCODES = frozenset(range(88, 100))
 
 
@@ -106,12 +117,14 @@ class TranslationError(RuntimeError):
 class Uniform(NamedTuple):
     """One captured ordinary uniform, with no captured values.
 
-    `array` is true only when the captured name carried the terminal "[0]"
-    array alias; `elements` is the captured complete-array extent.
+    `array_alias` is true only when the captured name carried the terminal
+    "[0]" alias. It describes the captured spelling, not the declaration: the
+    original shader declaration establishes whether the uniform is an array.
+    `elements` is the captured complete extent.
     """
     components: int
     elements: int
-    array: bool
+    array_alias: bool
 
 
 
@@ -121,6 +134,38 @@ def _decode(source: bytes, stage: str) -> str:
     except UnicodeDecodeError as error:
         raise TranslationError(
             f"the {stage} shader is not valid UTF-8") from error
+
+
+def _admit_directives(code: str, stage: str) -> str:
+    """Refuse external includes and unadmitted extensions before compilation.
+
+    Line splices are removed and comments blanked first, as the preprocessing
+    grammar requires, so a directive cannot hide behind either. The returned
+    source is used for the basic version check; the post-preprocessing scan is
+    the second check of the effective source.
+    """
+    text = code.replace("\\\n", "")
+    text = re.sub(
+        r"/\*.*?\*/",
+        lambda match: " " + "\n" * match.group(0).count("\n"),
+        text, flags=re.DOTALL)
+    text = re.sub(r"//[^\n]*", "", text)
+    for line in text.splitlines():
+        match = _DIRECTIVE.match(line)
+        if match is None:
+            continue
+        directive = match.group(1)
+        if directive == "include":
+            raise TranslationError(
+                f"the {stage} stage includes an external shader file")
+        if directive == "extension":
+            extension = _EXTENSION_DIRECTIVE.match(line)
+            if (extension is None or
+                    extension.group(1) != "GL_ARB_shader_texture_lod"):
+                raise TranslationError(
+                    f"the {stage} stage enables an extension outside the "
+                    "supported subset")
+    return text
 
 
 def _scan(code: str, stage: str) -> dict[int, tuple]:
@@ -257,13 +302,14 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
     """Merge both stages' ordinary uniforms and fix one derived layout.
 
     A uniform declared in both stages must have one identical original type and
-    extent. Only a captured uniform is part of the executable interface: a
-    stage requires a member when it declares and references it, and an
-    unreferenced member that the captured interface reports is refused. A
-    declared uniform the captured active interface omits is inactive; it is not
-    emitted and its declaration becomes private storage. Layout is
-    deterministic: ordered by name, one 16-byte slot per element. The
-    translator reads captured interface metadata only, never captured values.
+    extent. Only a captured uniform is part of the executable interface; a
+    stage requires a captured member when it references it. A declared uniform
+    the captured interface omits is inactive and stays outside the derived
+    layout. The original declaration establishes whether a name is an array;
+    the captured spelling may be the canonical name or its terminal "[0]" alias
+    for any complete array. Layout is deterministic: ordered by name, one
+    16-byte slot per element. The translator reads captured metadata only,
+    never captured values.
     """
     declared: dict[str, tuple[str, int]] = {}
     required: dict[str, int] = {}
@@ -293,7 +339,7 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
                 not 1 <= record.components <= 4 or
                 type(record.elements) is not int or
                 not 1 <= record.elements <= MAX_ARRAY_ELEMENTS or
-                type(record.array) is not bool):
+                type(record.array_alias) is not bool):
             raise TranslationError(
                 f"captured uniform {name} has an invalid component width or "
                 "extent")
@@ -302,19 +348,15 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
             raise TranslationError(
                 f"uniform {name} is {type_name} in the shader but the captured "
                 f"uniform has {record.components} components")
-        if record.array:
-            if array_length == 0:
-                raise TranslationError(
-                    f"uniform {name} is an array in the captured interface and a "
-                    "scalar in the shader")
-            if array_length != record.elements:
-                raise TranslationError(
-                    f"uniform {name} declares {array_length} elements but the "
-                    f"captured array has {record.elements}")
-        elif array_length != 0:
+        expected_elements = max(1, array_length)
+        if record.elements != expected_elements:
             raise TranslationError(
-                f"uniform {name} is an array in the shader and a scalar in the "
-                "captured interface")
+                f"uniform {name} declares {expected_elements} elements but the "
+                f"captured array has {record.elements}")
+        if record.array_alias and array_length == 0:
+            raise TranslationError(
+                f"captured uniform {name}[0] names an array but the shader "
+                "declares a scalar")
         stages = required.get(name, 0)
         if stages == 0:
             raise TranslationError(
@@ -323,9 +365,9 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
             "components": components,
             "stages": stages,
             "offset": extent,
-            "array_length": record.elements if record.array else 0,
+            "array_length": array_length,
         }
-        extent += UNIFORM_SLOT * max(1, record.elements)
+        extent += UNIFORM_SLOT * expected_elements
     return layout
 
 
@@ -343,16 +385,34 @@ def _uniform_block(stage_members: list[str], uniforms: dict[str, dict],
     return lines
 
 
+def _inactive_block(declarations: list[tuple[str, str, int]],
+                    block_name: str) -> list[str]:
+    """Keep declared-but-uncaptured uniforms as external inputs.
+
+    The block is bound at a Metal buffer index the executable description never
+    admits. It receives no prepared buffer; the compiler and the native Metal
+    reflection establish whether the executable consumes it.
+    """
+    lines = [f"layout(std140, binding = {INACTIVE_UNIFORM_BINDING}) uniform "
+             f"{block_name} {{"]
+    for type_name, name, array_length in sorted(declarations):
+        suffix = f"[{array_length}]" if array_length else ""
+        lines.append(f"    {type_name} {name}{suffix};")
+    lines.append("};")
+    return lines
+
+
 def _rewrite(code: str, stage: str, records: dict[int, tuple],
              attributes: dict[str, int], varyings: dict[str, int],
              samplers: dict[str, int], uniforms: dict[str, dict],
-             uniform_block: str | None,
+             uniform_block: str | None, inactive_block: str | None,
              fragment_output: str) -> str:
     output = ["#version 450"]
     stage_mask = EU4_STAGE_FRAGMENT if stage == "fragment" else EU4_STAGE_VERTEX
     if stage == "fragment":
         output.append(f"layout(location = 0) out vec4 {fragment_output};")
     members = []
+    inactive = set()
     for number, line in enumerate(code.splitlines()):
         record = records.get(number)
         if record is not None:
@@ -369,11 +429,7 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                     if uniforms[name]["stages"] & stage_mask:
                         members.append(name)
                 else:
-                    # Declared but absent from the captured active interface:
-                    # private zero storage keeps unreachable code compilable
-                    # without entering the executable interface.
-                    suffix = f"[{array_length}]" if array_length else ""
-                    output.append(f"{type_name} {name}{suffix};")
+                    inactive.add((type_name, name, array_length))
             else:
                 qualifier = "out" if stage == "vertex" else "in"
                 output.append(
@@ -384,6 +440,8 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                 re.match(r"#\s*line\b", line.strip())):
             continue
         output.append(line)
+    if inactive:
+        output[1:1] = _inactive_block(list(inactive), inactive_block)
     if members:
         output[1:1] = _uniform_block(members, uniforms, uniform_block)
     text = "\n".join(output) + "\n"
@@ -456,6 +514,10 @@ def _refuse_active_sampling(path: Path, stage: str) -> None:
             raise TranslationError(
                 f"the {stage} stage uses a sampling operation outside the "
                 "supported subset")
+        if opcode == _IMPLICIT_SAMPLE_OPCODE and count != 5:
+            raise TranslationError(
+                f"the {stage} stage uses implicit sampling with image operands "
+                "outside the supported subset")
         index += count
 
 
@@ -471,17 +533,16 @@ def translate_program(vertex: bytes, fragment: bytes,
     executable is independent of them.
     """
     output = admit_output(output)
+    stages = (("vertex", "vert", "vertex_main"),
+              ("fragment", "frag", "fragment_main"))
     originals = {"vertex": vertex, "fragment": fragment}
-    for stage, source in originals.items():
-        code = _decode(source, stage)
+    for stage, _suffix, _entry in stages:
+        code = _admit_directives(_decode(originals[stage], stage), stage)
         first = next((line.strip() for line in code.splitlines() if line.strip()),
                      "")
         if not _VERSION.match(first):
             raise TranslationError(
                 "only an exact `#version 120` line is supported for translation")
-        if _INCLUDE.search(code):
-            raise TranslationError(
-                f"the {stage} stage includes an external shader file")
     # Compiler resolution follows basic source admission: an invalid source is
     # refused without depending on an installed toolchain.
     compilers = compilers or {}
@@ -489,24 +550,23 @@ def translate_program(vertex: bytes, fragment: bytes,
                            compilers.get("spirv-cross"))
     output.mkdir(parents=True, exist_ok=True)
 
+    def command(stage: str, tool: str, arguments: list[str]) -> dict:
+        return {"stage": stage, "tool": tool, "arguments": arguments}
+
     commands: dict[str, list[dict]] = {"vertex": [], "fragment": []}
     preprocessed = {}
-    for stage, source in originals.items():
-        suffix = "vert" if stage == "vertex" else "frag"
+    for stage, suffix, _entry in stages:
+        source = originals[stage]
         original_path = output / f"original.{suffix}"
         original_path.write_bytes(source)
         validate = [tools["glslangValidator"]["path"], "-S", suffix,
                     str(original_path)]
         _run(validate, f"glslangValidator (original {stage})")
-        commands[stage].append(
-            {"stage": stage, "tool": "glslangValidator",
-             "arguments": validate})
+        commands[stage].append(command(stage, "glslangValidator", validate))
         preprocess = [tools["glslangValidator"]["path"], "-E", "-S", suffix,
                       str(original_path)]
         text = _run(preprocess, f"glslangValidator (preprocess {stage})")
-        commands[stage].append(
-            {"stage": stage, "tool": "glslangValidator",
-             "arguments": preprocess})
+        commands[stage].append(command(stage, "glslangValidator", preprocess))
         (output / f"{stage}.preprocessed.glsl").write_bytes(
             text.encode("utf-8"))
         preprocessed[stage] = text
@@ -543,9 +603,15 @@ def translate_program(vertex: bytes, fragment: bytes,
         declarations(fragment_records, "uniform"),
         _referenced_identifiers(fragment_code, fragment_records),
         uniforms or {})
-    uniform_block = (_unique_identifier(vertex_code + "\n" + fragment_code,
-                                        "EU4UniformBlock")
+    combined = vertex_code + "\n" + fragment_code
+    uniform_block = (_unique_identifier(combined, "EU4UniformBlock")
                      if uniform_layout else None)
+    inactive_block = _unique_identifier(combined, "EU4InactiveUniformBlock")
+    inactive_stages = {
+        stage: any(kind == "uniform" and name not in uniform_layout
+                   for kind, _type, name, _array in records.values())
+        for stage, records in (("vertex", vertex_records),
+                               ("fragment", fragment_records))}
     fragment_output = _unique_identifier(fragment_code, "eu4_fragColor")
 
     report = {
@@ -566,12 +632,13 @@ def translate_program(vertex: bytes, fragment: bytes,
         "tools": tools,
         "commands": [],
     }
-    for stage, entry_point, records, stage_attributes in (
-            ("vertex", "vertex_main", vertex_records, attributes),
-            ("fragment", "fragment_main", fragment_records, {})):
+    for stage, _suffix, entry_point in stages:
+        records = vertex_records if stage == "vertex" else fragment_records
+        stage_attributes = attributes if stage == "vertex" else {}
         effective = _rewrite(preprocessed[stage], stage, records,
                              stage_attributes, varyings, samplers,
-                             uniform_layout, uniform_block, fragment_output)
+                             uniform_layout, uniform_block, inactive_block,
+                             fragment_output)
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective.encode("utf-8"))
         spirv_path = output / f"{stage}.spv"
@@ -585,25 +652,23 @@ def translate_program(vertex: bytes, fragment: bytes,
             "--msl-version", "20100"]
         if stage == "vertex":
             cross.append("--fixup-clipspace")
-        if samplers or uniform_layout:
+        if samplers or uniform_layout or inactive_stages[stage]:
             cross.append("--msl-decoration-binding")
         cross += ["--rename-entry-point", "main", entry_point, spirv_stage,
                   "--output", str(metal_path)]
         _run(glslang, f"glslangValidator ({stage})")
+        _refuse_active_sampling(spirv_path, stage)
         _run(cross, f"spirv-cross ({stage})")
         commands[stage].extend([
-            {"stage": stage, "tool": "glslangValidator", "arguments": glslang},
-            {"stage": stage, "tool": "spirv-cross", "arguments": cross},
+            command(stage, "glslangValidator", glslang),
+            command(stage, "spirv-cross", cross),
         ])
-        _refuse_active_sampling(spirv_path, stage)
-        metal = metal_path.read_text()
-        for kind, _type, name, _array in records.values():
-            if kind != "uniform" or name in uniform_layout:
-                continue
-            if len(re.findall(rf"\b{re.escape(name)}\b", metal)) > 1:
-                raise TranslationError(
-                    f"declared uniform {name} is read by the translated {stage} "
-                    "executable but was not captured")
+        if inactive_stages[stage] and (
+                f"[[buffer({INACTIVE_UNIFORM_BINDING})]]"
+                in metal_path.read_text()):
+            raise TranslationError(
+                f"the translated {stage} executable consumes a declared uniform "
+                "that was not captured")
         report["stages"][stage] = {
             "stage": stage,
             "source": f"{stage}.metal",
@@ -638,9 +703,9 @@ _CAPTURED_NAME = re.compile(r"([A-Za-z_]\w*)(\[[^\]]*\])?")
 def _captured_name(name: object) -> tuple[str, bool]:
     """One captured uniform's canonical GLSL name and array-alias flag.
 
-    The admitted forms are one identifier and, for an array, its terminal
-    "[0]" alias. Nonzero indices, nested members, malformed brackets and other
-    structures are not complete-array bindings.
+    The admitted forms are one identifier and its terminal "[0]" alias for a
+    complete array. Nonzero indices, nested members, malformed brackets and
+    other structures are not complete-array bindings.
     """
     if not isinstance(name, str):
         raise TranslationError("an observed uniform name is missing")
@@ -667,7 +732,7 @@ def _observed_uniforms(records: list[dict]) -> dict[str, Uniform]:
     """
     observed: dict[str, Uniform] = {}
     for record in records:
-        name, array = _captured_name(record.get("name"))
+        name, array_alias = _captured_name(record.get("name"))
         if name in observed:
             raise TranslationError(
                 f"more than one captured binding normalizes to uniform {name}")
@@ -686,11 +751,7 @@ def _observed_uniforms(records: list[dict]) -> dict[str, Uniform]:
             raise TranslationError(
                 f"captured uniform {name} has an incomplete or unsupported "
                 "floating-point scalar/vector description")
-        if not array and elements != 1:
-            raise TranslationError(
-                f"captured uniform {name} declares an array extent without the "
-                "terminal [0] alias")
-        observed[name] = Uniform(components, elements, array)
+        observed[name] = Uniform(components, elements, array_alias)
     return observed
 
 

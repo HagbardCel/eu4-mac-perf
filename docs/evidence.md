@@ -282,22 +282,26 @@ $ python3.14 -m tools.compare --reference .../reference/post.bgra --actual "$RUN
 | Original fragment source | `4b21816285bcd71041a2c52b8e9b2cc86db71947e6201d455a54b38863c6d4eb`, 18,226 bytes |
 | Preprocessed vertex | `4115d4d7ee03a9eac7e7c965efa2c9b49ee847d45fbe112d9b370b7579dae404` |
 | Preprocessed fragment | `c76f54a153762cd588ff275e794b9837dddb84aca7e2e2ca5bcaac01957ecaf5` |
-| Effective vertex | `d9196cfcc3ea046e13f5de53a5e28d8ec24f2111bf5552cc88acdc1b9a177689` |
-| Effective fragment | `c224a3b044ace582bee0fdb01508b4661735f3aa163a2d9a8edfce7e79b090e3` |
-| Vertex SPIR-V / MSL | `76b703be…` / `44a53374…` |
-| Fragment SPIR-V / MSL | `663bf27b…` / `1acbce89…` |
-| Program manifest | `04fda3958a3ffb54bc13bed5866a3c944b00dbec1f2220ead4ad20d24f818d64` |
+| Effective vertex | `76f4811d5f58a8e60f691d7103568e17d171d9c65a8d3f3366ebee2c6d055b67` |
+| Effective fragment | `34274bf0603ba4195d65ba56cefec1f7d8c64975358f25e8dae74fcbbe8be8c4` |
+| Vertex SPIR-V / MSL | `9dc927ef…` / `9a531591…` |
+| Fragment SPIR-V / MSL | `feb5e670…` / `4651f718…` |
+| Program manifest | `fff9233793b6d87e796d71300e61d14cb243b2ab4e10da623dc49f0f46360be7` |
 | Toolchain | glslang 11:16.7.0; spirv-cross 2026-09-16 |
 
 The captured ordinary interface is the nine-element `UNIFORM1[0]` array. The
 effective sources also declare `UNIFORM0[23]`, which the original program does
-not report active; it is inactive, becomes private zero storage outside the
-derived interface, and the compiler eliminates every reference to it. The
-preprocessor expands the engine's type aliases and conditional branches,
-including the `GL_ARB_shader_texture_lod` environment; the admitted executable
-uses only implicit 2D sampling. Helper functions with explicit-LOD text that no
-entry point reaches are eliminated before the generated SPIR-V, and the
-translator refuses any such operation that is actually executable.
+not report active. It is preserved as an external uniform block at binding 29,
+outside the admitted executable description and without any prepared buffer;
+the compiler eliminates every reference and the generated entry signature does
+not bind that index. If the executable consumed it, translation would refuse
+the bound block and native Metal reflection would independently refuse the
+unexpected explicit argument. The preprocessor expands the engine's type
+aliases and conditional branches, including the
+`GL_ARB_shader_texture_lod` environment; the admitted executable uses only
+implicit 2D sampling without image operands. Helper functions with explicit-LOD
+text that no entry point reaches are eliminated before the generated SPIR-V,
+and the translator refuses any such operation that is actually executable.
 
 The same artifact was also executed against the newly admitted D2 acquisition
 (`workloads/offscreen-isolated-capture`), whose original source identities

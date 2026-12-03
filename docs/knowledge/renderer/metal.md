@@ -19,8 +19,9 @@ Established semantics:
   verifies the generated MSL digest before execution.
 - **Bindings.** The typed description carries one record per required
   attribute (name, captured location and width), a Sprite-only constant binding
-  and consumed prefix, at most one sampled texture at a captured unit in the
-  Metal sampler domain 0–15, and an ordinary-uniform member table. Captured
+  and consumed prefix, one sampled texture per captured unit in the Metal
+  sampler domain 0–15 (multiple units supported), and an ordinary-uniform
+  member table. Captured
   textures resolve by sampler name and captured texture unit; units are never
   inferred from declaration order. Workload and program linkage are compared by
   name, location and width.
@@ -38,7 +39,8 @@ Established semantics:
   Every element occupies one 16-byte slot, and offsets are the cumulative
   extents of the preceding members. Captured elements are copied element by
   element into the leading `components × 4` bytes of their slots; the buffer is
-  allocated once, zeroed and reused across draws. A captured name is either the
+  allocated once, zeroed and reused by the single prepared draw. Persistent
+  reuse across ordered draws remains F2 work. A captured name is either the
   canonical identifier or, for an array, its terminal `[0]` alias; both resolve
   to one binding and ambiguity is refused. A non-array member never admits the
   alias. The captured element count must equal the derived array extent and the
@@ -67,15 +69,16 @@ Established semantics:
 - **Linkage.** Captured attribute locations and one program-wide varying
   assignment are applied to both stages before compilation.
 - **Raster state.** A translated program applies the captured cull face and
-  front-face winding (`GL_FRONT`/`GL_FRONT` mapped to `MTLCullModeFront`/`Back`,
+  front-face winding (`GL_FRONT`/`GL_BACK` mapped to `MTLCullModeFront`/`Back`,
   `GL_CW`/`GL_CCW` to `MTLWindingClockwise`/`CounterClockwise`); the
   SPIRV-Cross clip-space fixup keeps the framebuffer winding equivalent to GL's
   window winding. `GL_FRONT_AND_BACK` and an unknown winding are refused. The
   manually reconstructed Sprite program retains its pinned "culling disabled"
   assumption and never inherits this path.
 - **Dither.** The qualified legacy CGL context does not dither its 8-bit RGBA8
-  target. Rendering a fill with fragment values `0.1/0.2/0.3/0.4` with
-  `GL_DITHER` enabled and disabled produced byte-identical
+  single-sample non-sRGB target. Rendering a spatially varying fill of
+  non-representable fragment values with `GL_DITHER` enabled and disabled
+  produced byte-identical
   `(R,G,B,A) = (26,51,77,102)` output in every pixel. The captured flag is
   therefore not an observable operation, and Metal renders the quantized value
   without a dither stage. This is a driver-context finding, not a claim about
@@ -133,11 +136,16 @@ entry points are a bloom-downsample vertex transform using
 `UNIFORM1[8].xy` and a fragment `texture2D(tex0, uv)`.
 
 The sources also declare `uniform vec4 UNIFORM0[23]`. The original program's
-active uniform reflection omits it, so it is inactive: its declaration becomes
-private zero storage, the compiler eliminates every reference, and it never
-enters the derived interface. Dead standard-header helpers contain
-`texture2DLod` and `textureCube` text; they are eliminated before the generated
-SPIR-V. An executable explicit-LOD or cube operation would still be refused.
+active uniform reflection omits it, so it is inactive. The translator preserves
+it as an external uniform block at binding 29, which the executable description
+never admits and never receives a buffer for. The compiler eliminates every
+reference; the block does not appear in the generated entry signature. If the
+executable consumed it, the generated interface would bind index 29 and
+translation would be refused, with native Metal reflection as an independent
+backstop. Dead standard-header helpers contain `texture2DLod` and `textureCube`
+text; they are eliminated before the generated SPIR-V. An executable
+explicit-LOD, projected, depth-comparison, fetch or gather operation is
+refused.
 
 **Translation commands.** For each stage the artifact records the original
 validation (`glslangValidator -S vert|frag original.*`), preprocessing
@@ -152,10 +160,10 @@ format is version 2 and records `original_sha256`, `preprocessed_sha256`,
 | Derived identity | Value |
 | --- | --- |
 | Preprocessed vertex / fragment | `4115d4d7…` / `c76f54a1…` |
-| Effective vertex / fragment | `d9196cfc…` / `c224a3b0…` |
-| Vertex SPIR-V / MSL | `76b703be…` / `44a53374…` |
-| Fragment SPIR-V / MSL | `663bf27b…` / `1acbce89…` |
-| Program manifest | `04fda3958a3ffb54bc13bed5866a3c944b00dbec1f2220ead4ad20d24f818d64` |
+| Effective vertex / fragment | `76f4811d…` / `34274bf0…` |
+| Vertex SPIR-V / MSL | `9dc927ef…` / `9a531591…` |
+| Fragment SPIR-V / MSL | `feb5e670…` / `4651f718…` |
+| Program manifest | `fff9233793b6d87e796d71300e61d14cb243b2ab4e10da623dc49f0f46360be7` |
 | Toolchain | glslang 11:16.7.0; spirv-cross 2026-09-16 |
 
 **Rendering comparison.** Translated Metal matches the original EU4 post-draw

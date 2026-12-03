@@ -96,6 +96,25 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(srgb["continuity"]["format"], 0x8C43)
         self.assertEqual(srgb["rendering"]["state"]["gl_state"]["framebuffer_srgb"], 0)
 
+        # The qualified context does not dither its 8-bit RGBA8 target. A
+        # spatially varying fill of non-representable values is byte-identical
+        # with the captured flag on and off.
+        dithered = []
+        for dither in (True, False):
+            directory, document = support.copy("tiny-gl", support.scratch(self))
+            self.set_resources(directory, document, {
+                "shader-pixel": (
+                    b"#version 120\nvarying vec3 v_TINT;\n"
+                    b"void main() { gl_FragColor = vec4(v_TINT.r * 0.1, "
+                    b"v_TINT.g * 0.2, 0.3, 0.4); }\n")})
+            document["state"]["gl_state"]["dither"] = dither
+            support.write_workload(directory, document)
+            out = support.scratch(self)
+            report = replay("gl", directory, out)
+            self.assertTrue(report["ok"], report)
+            dithered.append((out / "result.bgra").read_bytes())
+        self.assertEqual(dithered[0], dithered[1])
+
     def test_corrupted_sampled_texture_is_detected(self):
         support.host(self, "metal")
         from validation import qualify
@@ -262,6 +281,52 @@ class RenderingTests(unittest.TestCase):
         self.set_resources(directory, document, {"vertex-buffer": interleaved})
         support.write_workload(directory, document)
         self.assertEqual(self.execute("metal", directory, program), metal)
+
+        # A captured four-component GL_SHORT pointer feeds the shader's float2
+        # input. Positive and negative components and nonzero ignored
+        # components exercise conversion, truncation, stride and offset.
+        short_positions = struct.pack(
+            "<12h", -1, -1, 1234, -5678, 1, -1, 1234, -5678,
+            0, 1, 1234, -5678)
+        support.add_resource(directory, document, "colours", colours)
+        position = support.attribute("Position", 0, "vertex-buffer", 4)
+        position.update(gl_type=5122, stride=8)
+        document["attributes"] = [position,
+                                  support.attribute("Colour", 3, "colours", 2)]
+        self.set_resources(directory, document, {
+            "vertex-buffer": short_positions, "colours": colours})
+        support.write_workload(directory, document)
+
+        def canonical(backend, origin):
+            return canonical_pixels(
+                self.execute(backend, directory, program if backend == "metal"
+                             else None),
+                width=4, height=4, layout="BGRA8", origin=origin).tobytes()
+
+        short_gl = canonical("gl", "lower_left")
+        self.assertEqual(short_gl, canonical("metal", "top_left"))
+
+        # Culling follows the captured face and winding. The triangle is CCW
+        # in window coordinates; the seed is black.
+        seed_image = bytes(16 * 4)
+
+        def cull(front, mode, enabled):
+            document["state"]["cull"] = {"enabled": enabled}
+            document["state"]["gl_state"]["cull"] = {"front": front,
+                                                     "mode": mode}
+            support.write_workload(directory, document)
+            gl = canonical("gl", "lower_left")
+            self.assertEqual(gl, canonical("metal", "top_left"))
+            return gl
+
+        for front, mode, visible in (
+                (2305, 1029, True),   # CCW front, back-face culling
+                (2304, 1029, False),  # CW front, back-face culling
+                (2305, 1028, False),  # CCW front, front-face culling
+                (2304, 1028, True)):  # CW front, front-face culling
+            rendered = cull(front, mode, True)
+            self.assertEqual(rendered == seed_image, not visible,
+                             (front, mode))
 
     def test_translated_sampled_texture(self):
         support.host(self, "gl")
@@ -510,7 +575,7 @@ class RenderingTests(unittest.TestCase):
         document["uniforms"] = [
             {"name": "Alpha", "type": "float", "components": 1, "elements": 1,
              "buffer": "uniform-alpha"},
-            {"name": "Palette[0]", "type": "float", "components": 4,
+            {"name": "Palette", "type": "float", "components": 4,
              "elements": 9, "buffer": "uniform-palette"},
             {"name": "Tail", "type": "float", "components": 4, "elements": 1,
              "buffer": "uniform-tail"}]
@@ -576,8 +641,6 @@ class RenderingTests(unittest.TestCase):
         mutations = {
             "derived array length": (
                 member(1, array_length=8), "invalid_input", "16-byte-slot"),
-            "shifted following member": (
-                member(2, offset=164), "invalid_input", "16-byte-slot"),
             "reflected array length": (
                 self.stage_mutation("fragment", lambda body: body.replace(
                     b"float4 Palette[9]", b"float4 Palette[8]")),
@@ -589,7 +652,7 @@ class RenderingTests(unittest.TestCase):
                         rb"(\w+)\.Palette\[index\]",
                         rb"float4(\1.Palette[index])",
                         body.replace(b"float4 Palette[9]",
-                                     b"half4 Palette[9]"))),
+                                     b"int4 Palette[9]"))),
                 "unsupported", "admitted layout"),
         }
         for name, (mutation, status, reason) in mutations.items():

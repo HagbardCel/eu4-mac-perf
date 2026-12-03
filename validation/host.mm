@@ -127,7 +127,9 @@ int main(int argc, char **argv) {
                                   program != nil ? program.UTF8String : NULL,
                                   omit, output.UTF8String, &identity, reason,
                                   sizeof(reason));
-        detail = @{@"gpu": @{@"completed": @(status == EU4_OK),
+        detail = @{@"gpu": @{@"mode": omit ? @"omit" : @"draw",
+                             @"prepared": @(status == EU4_OK),
+                             @"completed": @(!omit && status == EU4_OK),
                              @"device": @(identity.device)}};
 #endif
         eu4_workload_release(&workload);

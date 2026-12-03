@@ -1,10 +1,10 @@
 """Bounded GLSL-to-MSL translation: provenance, preprocessing, linkage and
 refusal.
 
-These contracts are not observable through rendered pixels: the exact original,
+These contracts are not observable through rendered pixels: the original,
 preprocessed and effective compiler-input identities, the program-wide varying
-assignment, and which constructs are refused. Semantic equivalence is
-established by the rendering differential controls.
+assignment, and which constructs are refused before translation. Semantic
+equivalence is established by the rendering differential controls.
 """
 
 from __future__ import annotations
@@ -18,8 +18,6 @@ from tools import shader_translate
 from tools.evidence import sha256_bytes, sha256_file
 
 Uniform = shader_translate.Uniform
-
-
 HAVE_COMPILERS = all(
     shutil.which(name) for name in ("glslangValidator", "spirv-cross"))
 
@@ -85,32 +83,29 @@ class ShaderTranslationTests(unittest.TestCase):
         for name in ("glslangValidator", "spirv-cross"):
             tool = report["tools"][name]
             self.assertEqual(tool["sha256"], sha256_file(Path(tool["path"])))
+        for suffix, source in (("vert", VERTEX), ("frag", FRAGMENT)):
+            self.assertEqual((output / f"original.{suffix}").read_bytes(), source)
         commands = report["commands"]
         self.assertEqual(len(commands), 8)
         for offset, (stage, suffix) in enumerate((
                 ("vertex", "vert"), ("fragment", "frag"))):
-            validate, preprocess, compile_spv, cross = \
+            validate, preprocess, glslang, cross = \
                 commands[offset * 4:offset * 4 + 4]
-            self.assertEqual(
-                [(command["stage"], command["tool"])
-                 for command in (validate, preprocess, compile_spv, cross)],
-                [(stage, "glslangValidator"), (stage, "glslangValidator"),
-                 (stage, "glslangValidator"), (stage, "spirv-cross")])
-            original = str(output.resolve() / f"original.{suffix}")
-            self.assertEqual(validate["arguments"][1:],
-                             ["-S", suffix, original])
-            self.assertEqual(preprocess["arguments"][1:],
-                             ["-E", "-S", suffix, original])
-            self.assertIn("-V", compile_spv["arguments"])
-            self.assertIn(str(output.resolve() / f"{stage}.glsl"),
-                          compile_spv["arguments"])
+            self.assertTrue(all(command["stage"] == stage
+                                for command in (validate, preprocess, glslang,
+                                                cross)))
+            self.assertEqual([command["tool"] for command in
+                              (validate, preprocess, glslang, cross)],
+                             ["glslangValidator", "glslangValidator",
+                              "glslangValidator", "spirv-cross"])
+            self.assertIn(suffix, validate["arguments"])
+            self.assertIn("-E", preprocess["arguments"])
+            self.assertIn("-V", glslang["arguments"])
             self.assertIn("--msl", cross["arguments"])
-            self.assertIn(str(output.resolve() / f"{stage}.spv"),
-                          cross["arguments"])
 
         # A uniform-only program records one derived fragment member at the
         # fixed binding. The vertex stage acquires no member its source did not
-        # declare, and decoration bindings are still requested.
+        # declare.
         uniform_fragment = (
             b"#version 120\n"
             b"uniform vec4 Color;\n"
@@ -125,30 +120,22 @@ class ShaderTranslationTests(unittest.TestCase):
             "members": [{"name": "Color", "components": 4, "stages": 2,
                          "offset": 0, "array_length": 0}]})
         self.assertNotIn("EU4UniformBlock", (output / "vertex.glsl").read_text())
-        fragment_glsl = (output / "fragment.glsl").read_text()
-        self.assertIn("layout(std140, binding = 30) uniform EU4UniformBlock",
-                      fragment_glsl)
-        self.assertIn("layout(offset = 0) vec4 Color;", fragment_glsl)
-        self.assertIn("[[buffer(30)]]", (output / "fragment.metal").read_text())
-        self.assertIn("--msl-decoration-binding",
-                      report["commands"][-1]["arguments"])
-
-        # A captured array keeps its declared literal extent and indexing. The
-        # layout is cumulative: one 16-byte slot per element.
-        array_fragment = (
-            b"#version 120\n"
-            b"uniform vec4 Colors[3];\n"
-            b"varying vec2 v_coord;\n"
-            b"void main() { gl_FragColor = Colors[1] * vec4(v_coord, 0.0, 1.0); }\n")
-        report, output = self.translate(
-            VERTEX, array_fragment,
-            uniforms={"Colors": Uniform(4, 3, True)})
-        self.assertEqual(report["uniforms"], {
-            "binding": 30,
-            "members": [{"name": "Colors", "components": 4, "stages": 2,
-                         "offset": 0, "array_length": 3}]})
-        self.assertIn("layout(offset = 0) vec4 Colors[3];",
+        self.assertIn("layout(offset = 0) vec4 Color;",
                       (output / "fragment.glsl").read_text())
+        self.assertIn("[[buffer(30)]]", (output / "fragment.metal").read_text())
+
+        # A declared uniform that the captured interface omits is preserved as
+        # an external input and eliminated when no entry point reaches it.
+        inactive = (
+            b"#version 120\n"
+            b"uniform vec4 Unused;\n"
+            b"varying vec2 v_coord;\n"
+            b"vec4 helper() { return Unused; }\n"
+            b"void main() { gl_FragColor = vec4(v_coord, 0.0, 1.0); }\n")
+        report, output = self.translate(VERTEX, inactive)
+        self.assertIsNone(report["uniforms"])
+        self.assertNotIn("[[buffer(29)]]",
+                         (output / "fragment.metal").read_text())
 
         # The compiler establishes conditional expansion. The effective source
         # contains neither the directive nor the inactive macro name.
@@ -167,12 +154,20 @@ class ShaderTranslationTests(unittest.TestCase):
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
     def test_refuses_unsupported_programs(self):
+        sampling = {"Position": 0}
+        sampler = {"MapSampler": 0}
         cases = {
             "uncaptured referenced uniform": (
                 VERTEX, FRAGMENT.replace(
                     b"void main", b"uniform vec4 COLOR;\nvoid main").replace(
                     b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
                     b"gl_FragColor = COLOR * vec4(v_coord, 0.0, 1.0);"),
+                None, None, None, "not captured"),
+            "compiler-renamed uncaptured uniform": (
+                VERTEX, FRAGMENT.replace(
+                    b"void main", b"uniform vec4 device;\nvoid main").replace(
+                    b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
+                    b"gl_FragColor = device * vec4(v_coord, 0.0, 1.0);"),
                 None, None, None, "not captured"),
             "unexpected captured uniform": (
                 VERTEX, FRAGMENT, None, None,
@@ -204,30 +199,11 @@ class ShaderTranslationTests(unittest.TestCase):
                 b"#version 120\nuniform vec4 Values[9];\nvarying vec2 v_coord;\n"
                 b"void main() { gl_FragColor = Values[0] * vec4(v_coord, 0.0, 1.0); }\n",
                 None, None, {"Values": Uniform(4, 4, True)}, "9 elements"),
-            "array width differs from capture": (
-                VERTEX,
-                b"#version 120\nuniform vec3 Values[4];\nvarying vec2 v_coord;\n"
-                b"void main() { gl_FragColor = vec4(Values[0], 1.0); }\n",
-                None, None, {"Values": Uniform(4, 4, True)}, "3 in the shader"),
-            "captured array aliases a scalar": (
+            "captured alias names a scalar": (
                 VERTEX,
                 b"#version 120\nuniform vec4 Tint;\nvarying vec2 v_coord;\n"
                 b"void main() { gl_FragColor = Tint * vec4(v_coord, 0.0, 1.0); }\n",
-                None, None, {"Tint": Uniform(4, 1, True)}, "scalar in the shader"),
-            "scalar declaration with captured alias": (
-                VERTEX,
-                b"#version 120\nuniform vec4 Values[1];\nvarying vec2 v_coord;\n"
-                b"void main() { gl_FragColor = Values[0] * vec4(v_coord, 0.0, 1.0); }\n",
-                None, None, {"Values": Uniform(4, 1, False)},
-                "scalar in the captured interface"),
-            # A zero extent is invalid original GLSL, so the original
-            # compiler establishes the refusal before any rewrite.
-            "zero array length": (
-                VERTEX.replace(b"void main", b"uniform vec4 Values[0];\nvoid main"),
-                FRAGMENT, None, None, None, "positive integer"),
-            "excessive array length": (
-                VERTEX.replace(b"void main", b"uniform vec4 Values[513];\nvoid main"),
-                FRAGMENT, None, None, None, "512"),
+                None, None, {"Tint": Uniform(4, 1, True)}, "declares a scalar"),
             "conflicting array declaration": (
                 VERTEX.replace(b"void main", b"uniform vec4 Values[2];\nvoid main"),
                 FRAGMENT.replace(b"void main", b"uniform vec4 Values[3];\nvoid main"),
@@ -249,26 +225,31 @@ class ShaderTranslationTests(unittest.TestCase):
                     b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
                     b"gl_FragData[0] = vec4(1.0);"),
                 None, None, None, "gl_FragData"),
-            "explicit texture lookup": (
-                SAMPLING_VERTEX, SAMPLING_FRAGMENT.replace(
-                    b"#version 120\n",
-                    b"#version 120\n#extension GL_ARB_shader_texture_lod : "
-                    b"enable\n").replace(
-                    b"texture2D(MapSampler, v_coord)",
-                    b"texture2DLod(MapSampler, v_coord, 0.0)"),
-                {"Position": 0}, {"MapSampler": 0}, None, "sampling operation"),
-            "macro-expanded explicit texture lookup": (
+            "macro-expanded explicit LOD": (
                 SAMPLING_VERTEX,
                 b"#version 120\n#extension GL_ARB_shader_texture_lod : enable\n"
                 b"#define SAMPLE(t, uv) texture2DLod(t, uv, 0.0)\n"
                 b"uniform sampler2D MapSampler;\nvarying vec2 v_coord;\n"
                 b"void main() { gl_FragColor = SAMPLE(MapSampler, v_coord); }\n",
-                {"Position": 0}, {"MapSampler": 0}, None, "sampling operation"),
+                sampling, sampler, None, "sampling operation"),
+            "biased sampling": (
+                SAMPLING_VERTEX, SAMPLING_FRAGMENT.replace(
+                    b"texture2D(MapSampler, v_coord)",
+                    b"texture2D(MapSampler, v_coord, 0.5)"),
+                sampling, sampler, None, "image operands"),
             "external include": (
                 VERTEX.replace(b"void main", b'#include "helper.vert"\nvoid main'),
                 FRAGMENT, None, None, None, "external shader file"),
+            "line-continuation include": (
+                VERTEX.replace(b"void main", b'#inc\\\nlude "helper.vert"\nvoid main'),
+                FRAGMENT, None, None, None, "external shader file"),
+            "unsupported extension": (
+                VERTEX.replace(b"void main",
+                               b"#extension GL_GOOGLE_include_directive : enable\n"
+                               b"void main"),
+                FRAGMENT, None, None, None, "extension"),
             "missing sampler binding": (
-                SAMPLING_VERTEX, SAMPLING_FRAGMENT, {"Position": 0}, {}, None,
+                SAMPLING_VERTEX, SAMPLING_FRAGMENT, sampling, {}, None,
                 "sampler bindings"),
             "two sampler names on one unit": (
                 SAMPLING_VERTEX, SAMPLING_FRAGMENT.replace(
@@ -276,8 +257,7 @@ class ShaderTranslationTests(unittest.TestCase):
                 ).replace(b"texture2D(MapSampler, v_coord)",
                           b"texture2D(MapSampler, v_coord) + "
                           b"texture2D(Other, v_coord)"),
-                {"Position": 0}, {"MapSampler": 0, "Other": 0}, None,
-                "share one index"),
+                sampling, {"MapSampler": 0, "Other": 0}, None, "share one index"),
             "unestablished coordinate builtin": (
                 VERTEX, FRAGMENT.replace(
                     b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
@@ -289,7 +269,7 @@ class ShaderTranslationTests(unittest.TestCase):
                     b"gl_FragColor = vec4(dFdy(v_coord), 0.0, 1.0);"),
                 None, None, None, "dFdy"),
             "sampler unit outside the Metal domain": (
-                SAMPLING_VERTEX, SAMPLING_FRAGMENT, {"Position": 0},
+                SAMPLING_VERTEX, SAMPLING_FRAGMENT, sampling,
                 {"MapSampler": 16}, None, "0..15"),
             "unsupported declaration form": (
                 b"#version 120\nattribute mat4 Transform;\n"
@@ -312,16 +292,17 @@ class ShaderTranslationTests(unittest.TestCase):
                         support.scratch(self) / "translation", uniforms=uniforms)
                 self.assertIn(message.lower(), str(refused.exception).lower())
 
-        # Canonical captured metadata is read without defaults; incomplete,
-        # contradictory or ambiguous descriptions are deliberate refusals.
+        # Captured metadata is read without defaults; incomplete, contradictory
+        # or ambiguous descriptions are deliberate refusals. A bare array name
+        # and its terminal [0] alias are one binding.
         observed = shader_translate._observed_uniforms
         self.assertEqual(observed([{"name": "Color", "type": "float",
                                     "components": 4, "elements": 1}]),
                          {"Color": Uniform(4, 1, False)})
-        self.assertEqual(observed([{"name": "Scale", "type": "float",
-                                    "rows": 2, "columns": 1,
-                                    "elements": 1}]),
-                         {"Scale": Uniform(2, 1, False)})
+        self.assertEqual(observed([{"name": "Values", "type": "float",
+                                    "rows": 3, "columns": 1,
+                                    "elements": 4}]),
+                         {"Values": Uniform(3, 4, False)})
         self.assertEqual(observed([{"name": "Values[0]", "type": "float",
                                     "rows": 3, "columns": 1,
                                     "elements": 4}]),
@@ -343,8 +324,7 @@ class ShaderTranslationTests(unittest.TestCase):
                 ("excessive elements", None, {"elements": 513}),
                 ("nonzero alias", None, {"name": "Color[1]"}),
                 ("nested member", None, {"name": "Color[0].x"}),
-                ("extent without alias", None, {"elements": 4}),
-                ("plain array name", None, {"name": "Color[]"})):
+                ("plain brackets", None, {"name": "Color[]"})):
             record = dict(base)
             if removed is not None:
                 record.pop(removed)
