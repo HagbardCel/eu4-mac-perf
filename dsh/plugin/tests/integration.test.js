@@ -78,6 +78,7 @@ test('the four tools route to one module at the correct root', async t => {
   const p = value => path.join(routing.workspace, value)
   fs.writeFileSync(p('in'), '{}')
   fs.symlinkSync(routing.evidence, p('external'))
+  fs.symlinkSync(p('missing'), p('dangling'))
   for (const [name, args, module, cwd, expected] of [
     ['eu4_research', { operation: 'decompile', target: 'f', offset: 1, limit: 2, timeout: 3, out: 'out/r' },
       'tools.research', INFRA, ['decompile', 'f', '--offset', '1', '--limit', '2', '--timeout', '3', '--out', p('out/r')]],
@@ -97,7 +98,7 @@ test('the four tools route to one module at the correct root', async t => {
     assert.equal(routing.confined.length, routing.spawned.length)
   }
   for (const [key, value] of [['input', p('in')], ['input', '../evidence'],
-    ['input', 'external'], ['out', 'external/absent/output']]) {
+    ['input', 'external'], ['out', 'external/absent/output'], ['input', 'dangling']]) {
     await assert.rejects(routing.execute('eu4_replay', {
       backend: 'gl', input: 'in', out: '.build/new', [key]: value,
     }), /candidate-relative path/)

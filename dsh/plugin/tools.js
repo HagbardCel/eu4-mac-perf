@@ -33,11 +33,15 @@ function candidate(value, name, config) {
   const path = resolve(config.workspace, required(value, name))
   const refused = () => new Error(`${name} must be a candidate-relative path inside the workspace`)
   if (isAbsolute(value) || !inside(config.workspace, path)) throw refused()
-  let ancestor = path
-  while (ancestor !== config.workspace && !lstatSync(ancestor, { throwIfNoEntry: false })) {
-    ancestor = dirname(ancestor)
+  try {
+    let ancestor = path
+    while (ancestor !== config.workspace && !lstatSync(ancestor, { throwIfNoEntry: false })) {
+      ancestor = dirname(ancestor)
+    }
+    if (!inside(realpathSync(config.workspace), realpathSync(ancestor))) throw refused()
+  } catch {
+    throw refused()
   }
-  if (!inside(realpathSync(config.workspace), realpathSync(ancestor))) throw refused()
   return path
 }
 const optional = (argv, flag, value) => value === undefined ? argv : [...argv, flag, String(value)]
