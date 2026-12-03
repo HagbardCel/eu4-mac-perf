@@ -210,3 +210,37 @@ base and is not counted again in the +898 integrated increment. Independent
 six-case qualification passed with all cases `exact`
 (`$EU4_EVIDENCE_ROOT/qualification/integrated-c55b2071/qualification.json`,
 SHA-256 `e44db3e06222010d4a7fc037eefd218eb876c89d45d46efb5f1fe410d320a25f`).
+
+## Authentic shader translation (E2, development)
+
+Base: current redevelopment after D2, `ee225444`, 18,414 maintained physical
+LOC (14,125 implementation and enabling, 4,289 tests). Measured at the
+development candidate: 19,010 (14,485 implementation and enabling, 4,525 tests).
+Net +596 (+360 implementation and enabling, +236 tests).
+
+| Responsibility | Base | Candidate | Net |
+| --- | ---: | ---: | ---: |
+| Shader translation (`tools/shader_translate.py`) | 566 | 739 | +173 |
+| Metal backend (`renderer/metal/backend.h`, `.mm`) | 1,613 | 1,731 | +118 |
+| Common workload contract (shared naming) | 2,602 | 2,627 | +25 |
+| OpenGL backend (GL-local naming removed) | 1,415 | 1,395 | -20 |
+| Acquisition and replay (adapter, host, development replay) | 3,313 | 3,328 | +15 |
+| Independent qualification (`validation/qualify.py`) | 2,207 | 2,256 | +49 |
+| **Implementation and enabling** | **14,125** | **14,485** | **+360** |
+| Tests | 4,289 | 4,525 | +236 |
+| **Total** | **18,414** | **19,010** | **+596** |
+
+The plan proposed +330 preferred and +500 maximum. The candidate exceeds the
+proposed maximum by 96 lines. The difference is not documentation or
+formatting: the authentic workload exposed two Metal capabilities the plan did
+not identify (a captured four-component `GL_SHORT` vertex pointer converted to
+the shader's narrower float input, and representable culling/dither admission),
+plus the compiler-established active-sampling and inactive-uniform controls that
+keep preprocessing from admitting a different program. The test growth protects
+the new array layout, preprocessing admission and reflection controls, the Metal
+short/cull/dither paths and the omission mode.
+
+Enabling growth is +64 (adapter, replay host and qualification), below the +200
+enabling threshold. The +500 total-growth threshold is exceeded, so operator
+approval of the measured +596 increment is required before merge. The
+architectural target remains 29,500; 10,490 maintained lines remain available.

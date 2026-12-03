@@ -2,21 +2,29 @@
 
 The supported subset is deliberately small: a GLSL 1.20 vertex/fragment pair
 whose stage interfaces are scalar or vec2/vec3/vec4 attributes and varyings,
-ordinary floating-point scalar/vector uniforms, one `gl_FragColor` result, and
-one or more `sampler2D` bindings on their captured units. No preprocessor
-transformation is performed. Anything else is refused with the construct named,
-because a translator that silently substitutes a different program is not a
-translator.
+ordinary floating-point scalar/vector uniforms and one-dimensional float
+uniform arrays, one `gl_FragColor` result, and one or more `sampler2D` bindings
+on their captured units. The original stages are compiled and preprocessed by
+glslang before scanning, so engine macros and conditional compilation are
+admitted exactly as the original compiler expands them. Anything else is
+refused with the construct named, because a translator that silently
+substitutes a different program is not a translator.
 
 The original source bytes keep their identity and are hashed exactly as
 supplied. Normalization rewrites only the constructs listed in
 `docs/workload.md`; the effective compiler input is retained and hashed
 separately. Compilation uses glslang and SPIRV-Cross.
 
-The output is a self-contained artifact directory: the effective GLSL, SPIR-V
-and MSL for each stage, plus `program.json`, which records the executable
-description and the identities of every input and output. It never copies or
-amends the workload.
+A declared ordinary uniform that the captured active interface omits is
+inactive in the original program. Its declaration becomes private storage so
+unreachable helper code stays compilable; it never enters the derived interface
+and no value is claimed. The compiled stage refuses the program if that name
+turns out to be read by executable code.
+
+The output is a self-contained artifact directory: the original and preprocessed
+GLSL, the effective GLSL, SPIR-V and MSL for each stage, plus `program.json`,
+which records the executable description and the identities of every input and
+output. It never copies or amends the workload.
 """
 
 from __future__ import annotations
@@ -26,7 +34,9 @@ import json
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
+from typing import NamedTuple
 
 from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
                             sha256_file, workload_resource)
@@ -35,11 +45,13 @@ from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
 # direct sampler argument table is 0..15.
 MAX_LOCATION = 30
 MAX_SAMPLER_UNIT = 15
-# One deterministic derived memory layout: every ordinary uniform occupies one
-# 16-byte slot, independent of its original width, and the translated program's
-# uniform block is bound at one fixed Metal buffer index.
+# One deterministic derived memory layout: every ordinary uniform and every
+# array element occupies one 16-byte slot, independent of its original width,
+# and the translated program's uniform block is bound at one fixed Metal buffer
+# index. The capture contract bounds one array at 512 elements.
 UNIFORM_BINDING = 30
 UNIFORM_SLOT = 16
+MAX_ARRAY_ELEMENTS = 512
 TIMEOUT_SECONDS = 60.0
 _TYPES = ("float", "vec2", "vec3", "vec4")
 _TYPE_COMPONENTS = dict(zip(_TYPES, range(1, len(_TYPES) + 1)))
@@ -52,24 +64,55 @@ _DECLARATION = re.compile(
     r"([A-Za-z_]\w*)\s*;\s*$")
 _SAMPLER = re.compile(r"^\s*uniform\s+sampler2D\s+([A-Za-z_]\w*)\s*;\s*$")
 _UNIFORM = re.compile(
-    r"^\s*uniform\s+(" + "|".join(_TYPES) + r")\s+([A-Za-z_]\w*)\s*;\s*$")
+    r"^\s*uniform\s+(" + "|".join(_TYPES) + r")\s+([A-Za-z_]\w*)\s*"
+    r"(?:\[\s*([0-9]+)\s*\])?\s*;\s*$")
 _VERSION = re.compile(r"^\s*#\s*version\s+120\s*$")
+_EXTENSION = re.compile(
+    r"^\s*#\s*extension\s+GL_ARB_shader_texture_lod\s*:\s*"
+    r"(?:require|enable|warn|disable)\s*$")
+_INCLUDE = re.compile(r"^\s*#\s*include\b", re.MULTILINE)
 _INTERFACE = re.compile(
     r"^\s*(uniform|layout|flat|centroid|smooth|noperspective|sampler\w*|"
     r"in|out|attribute|varying)\b")
-_UNSUPPORTED_SAMPLING = re.compile(
-    r"\b(?:texture2D(?:Lod|Proj|ProjLod|Grad)|shadow2D\w*|textureCube\w*|"
-    r"texture3D\w*|texelFetch\w*)\b")
 _FRAGMENT_COLOR = re.compile(r"\bgl_FragColor\b")
-_TEXTURE2D = re.compile(r"\btexture2D\s*\(")
 _DERIVATIVE = re.compile(r"\b(?:dFdx|dFdy|fwidth)(?:Fine|Coarse)?\s*\(")
-_COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 _BUILTIN = re.compile(r"\bgl_[A-Za-z_]\w*")
 _ALLOWED_BUILTINS = {"gl_Position", "gl_FragColor"}
+# Modern GLSL 450 spellings of the legacy sampler functions. Each rewrite keeps
+# the sampled operation and its arguments; the compiler then decides whether
+# the operation is active, and `_refuse_active_sampling` refuses the ones
+# outside the admitted subset.
+_LEGACY_TEXTURE = {
+    "texture2DProjLod": "textureProjLod",
+    "texture2DProj": "textureProj",
+    "texture2DLod": "textureLod",
+    "texture2DGrad": "textureGrad",
+    "textureCubeLod": "textureLod",
+    "textureCube": "texture",
+    "texture2D": "texture",
+}
+_LEGACY_TEXTURE_CALL = re.compile(
+    r"\b(?:" + "|".join(_LEGACY_TEXTURE) + r")\b")
+# OpImageSampleImplicitLod is the one image operation the admitted subset
+# establishes for a 2D texture with no explicit LOD. Explicit LOD, projection,
+# depth comparison, fetch, gather and read/write are refused.
+_UNSUPPORTED_SAMPLING_OPCODES = frozenset(range(88, 100))
 
 
 class TranslationError(RuntimeError):
     """The program is outside the supported subset or a tool failed."""
+
+
+class Uniform(NamedTuple):
+    """One captured ordinary uniform, with no captured values.
+
+    `array` is true only when the captured name carried the terminal "[0]"
+    array alias; `elements` is the captured complete-array extent.
+    """
+    components: int
+    elements: int
+    array: bool
+
 
 
 def _decode(source: bytes, stage: str) -> str:
@@ -80,31 +123,13 @@ def _decode(source: bytes, stage: str) -> str:
             f"the {stage} shader is not valid UTF-8") from error
 
 
-def _without_comments(source: str) -> str:
-    """Replace comments with whitespace while retaining line count.
-
-    A block comment becomes a space, never nothing: `a+/**/+b` must stay two
-    `+` tokens. Line comments are removed and their newline is retained.
-    """
-    def replacement(match):
-        text = match.group()
-        if text.startswith("/*"):
-            return " " + "\n" * text.count("\n")
-        return ""
-    return _COMMENTS.sub(replacement, source)
-
-
 def _scan(code: str, stage: str) -> dict[int, tuple]:
-    """Parse one stage's declarations once and refuse unestablished constructs."""
+    """Parse one preprocessed stage once and refuse unestablished constructs."""
     lines = code.splitlines()
     first = next((line.strip() for line in lines if line.strip()), "")
     if not _VERSION.match(first):
         raise TranslationError(
             "only an exact `#version 120` line is supported for translation")
-    if _UNSUPPORTED_SAMPLING.search(code):
-        raise TranslationError(
-            f"the {stage} stage uses a sampling operation outside the "
-            "supported subset")
     derivative = _DERIVATIVE.search(code)
     if derivative:
         raise TranslationError(
@@ -125,11 +150,20 @@ def _scan(code: str, stage: str) -> dict[int, tuple]:
             if stage != "fragment":
                 raise TranslationError(
                     "the vertex stage declares a sampled texture")
-            kind, type_name, name = "sampler", "", sampler.group(1)
+            kind, type_name, name, array_length = "sampler", "", sampler.group(1), 0
         elif uniform:
-            kind, type_name, name = "uniform", uniform.group(1), uniform.group(2)
+            kind, type_name, name, extent = "uniform", *uniform.groups()
+            if extent is None:
+                array_length = 0
+            else:
+                array_length = int(extent)
+                if array_length > MAX_ARRAY_ELEMENTS:
+                    raise TranslationError(
+                        f"uniform array {name} exceeds {MAX_ARRAY_ELEMENTS} "
+                        "elements")
         elif declaration:
             kind, type_name, name = declaration.groups()
+            array_length = 0
             if kind == "attribute" and stage != "vertex":
                 raise TranslationError(
                     "the fragment stage declares a vertex attribute")
@@ -140,13 +174,15 @@ def _scan(code: str, stage: str) -> dict[int, tuple]:
                 raise TranslationError(
                     f"the {stage} stage declares {name} more than once")
             seen.add(name)
-            records[number] = (kind, type_name, name)
+            records[number] = (kind, type_name, name, array_length)
             continue
         stripped = line.strip()
         if not stripped:
             continue
         if stripped.startswith("#"):
-            if _VERSION.match(stripped):
+            if _VERSION.match(stripped) or _EXTENSION.match(stripped):
+                continue
+            if re.match(r"#\s*line\b", stripped):
                 continue
             raise TranslationError(
                 "preprocessor directive "
@@ -213,53 +249,83 @@ def _unique_identifier(code: str, stem: str) -> str:
     return name
 
 
-def _link_uniforms(vertex: list[tuple[str, str]], vertex_referenced: set[str],
-                   fragment: list[tuple[str, str]],
+def _link_uniforms(vertex: list[tuple[str, str, int]],
+                   vertex_referenced: set[str],
+                   fragment: list[tuple[str, str, int]],
                    fragment_referenced: set[str],
-                   observed: dict[str, int]) -> dict[str, dict]:
+                   observed: dict[str, Uniform]) -> dict[str, dict]:
     """Merge both stages' ordinary uniforms and fix one derived layout.
 
-    A uniform declared in both stages must have one identical original type.
-    A stage requires a member only when it declares and references it; an
-    unreferenced declaration receives no stage bit and is not emitted. Layout
-    is deterministic: ordered by name, one 16-byte slot each. The translator
-    reads captured interface metadata only, never captured values.
+    A uniform declared in both stages must have one identical original type and
+    extent. Only a captured uniform is part of the executable interface: a
+    stage requires a member when it declares and references it, and an
+    unreferenced member that the captured interface reports is refused. A
+    declared uniform the captured active interface omits is inactive; it is not
+    emitted and its declaration becomes private storage. Layout is
+    deterministic: ordered by name, one 16-byte slot per element. The
+    translator reads captured interface metadata only, never captured values.
     """
-    declared: dict[str, str] = {}
+    declared: dict[str, tuple[str, int]] = {}
     required: dict[str, int] = {}
     for mask, records, referenced in (
             (EU4_STAGE_VERTEX, vertex, vertex_referenced),
             (EU4_STAGE_FRAGMENT, fragment, fragment_referenced)):
-        for type_name, name in records:
+        for type_name, name, array_length in records:
             previous = declared.get(name)
-            if previous is not None and previous != type_name:
+            if previous is not None and previous != (type_name, array_length):
                 raise TranslationError(
-                    f"uniform {name} is {previous} in the vertex stage and "
-                    f"{type_name} in the fragment stage")
-            declared[name] = type_name
+                    f"uniform {name} is declared inconsistently in the vertex "
+                    "and fragment stages")
+            declared[name] = (type_name, array_length)
             if name in referenced:
                 required[name] = required.get(name, 0) | mask
-    missing = sorted(set(declared) - set(observed))
-    extra = sorted(set(observed) - set(declared))
-    if missing or extra:
+    unexpected = sorted(set(observed) - set(declared))
+    if unexpected:
         raise TranslationError(
             "the captured uniforms do not match the shader"
-            + (f"; missing {missing}" if missing else "")
-            + (f"; unexpected {extra}" if extra else ""))
+            + f"; unexpected {unexpected}")
     layout = {}
-    for index, name in enumerate(sorted(declared)):
-        type_name = declared[name]
+    extent = 0
+    for name in sorted(observed):
+        type_name, array_length = declared[name]
+        record = observed[name]
+        if (type(record) is not Uniform or type(record.components) is not int or
+                not 1 <= record.components <= 4 or
+                type(record.elements) is not int or
+                not 1 <= record.elements <= MAX_ARRAY_ELEMENTS or
+                type(record.array) is not bool):
+            raise TranslationError(
+                f"captured uniform {name} has an invalid component width or "
+                "extent")
+        components = _TYPE_COMPONENTS[type_name]
+        if components != record.components:
+            raise TranslationError(
+                f"uniform {name} is {type_name} in the shader but the captured "
+                f"uniform has {record.components} components")
+        if record.array:
+            if array_length == 0:
+                raise TranslationError(
+                    f"uniform {name} is an array in the captured interface and a "
+                    "scalar in the shader")
+            if array_length != record.elements:
+                raise TranslationError(
+                    f"uniform {name} declares {array_length} elements but the "
+                    f"captured array has {record.elements}")
+        elif array_length != 0:
+            raise TranslationError(
+                f"uniform {name} is an array in the shader and a scalar in the "
+                "captured interface")
         stages = required.get(name, 0)
         if stages == 0:
             raise TranslationError(
                 f"uniform {name} is not referenced by any translated stage")
-        components = _TYPE_COMPONENTS[type_name]
-        if type(observed[name]) is not int or observed[name] != components:
-            raise TranslationError(
-                f"uniform {name} is {type_name} in the shader but the captured "
-                f"uniform has {observed[name]} components")
-        layout[name] = {"components": components, "stages": stages,
-                        "offset": index * UNIFORM_SLOT}
+        layout[name] = {
+            "components": components,
+            "stages": stages,
+            "offset": extent,
+            "array_length": record.elements if record.array else 0,
+        }
+        extent += UNIFORM_SLOT * max(1, record.elements)
     return layout
 
 
@@ -269,8 +335,10 @@ def _uniform_block(stage_members: list[str], uniforms: dict[str, dict],
     lines = [f"layout(std140, binding = {UNIFORM_BINDING}) uniform {block_name} {{"]
     for name in members:
         member = uniforms[name]
+        suffix = (f"[{member['array_length']}]"
+                  if member["array_length"] > 0 else "")
         lines.append(f"    layout(offset = {member['offset']}) "
-                     f"{_TYPE_NAMES[member['components']]} {name};")
+                     f"{_TYPE_NAMES[member['components']]} {name}{suffix};")
     lines.append("};")
     return lines
 
@@ -288,7 +356,7 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
     for number, line in enumerate(code.splitlines()):
         record = records.get(number)
         if record is not None:
-            kind, type_name, name = record
+            kind, type_name, name, array_length = record
             if kind == "sampler":
                 output.append(
                     f"layout(binding = {samplers[name]}) uniform sampler2D "
@@ -297,23 +365,32 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                 output.append(
                     f"layout(location = {attributes[name]}) in {type_name} {name};")
             elif kind == "uniform":
-                if uniforms[name]["stages"] & stage_mask:
-                    members.append(name)
+                if name in uniforms:
+                    if uniforms[name]["stages"] & stage_mask:
+                        members.append(name)
+                else:
+                    # Declared but absent from the captured active interface:
+                    # private zero storage keeps unreachable code compilable
+                    # without entering the executable interface.
+                    suffix = f"[{array_length}]" if array_length else ""
+                    output.append(f"{type_name} {name}{suffix};")
             else:
                 qualifier = "out" if stage == "vertex" else "in"
                 output.append(
                     f"layout(location = {varyings[name]}) {qualifier} "
                     f"{type_name} {name};")
             continue
-        if _VERSION.match(line.strip()):
+        if (_VERSION.match(line.strip()) or _EXTENSION.match(line.strip()) or
+                re.match(r"#\s*line\b", line.strip())):
             continue
         output.append(line)
     if members:
         output[1:1] = _uniform_block(members, uniforms, uniform_block)
     text = "\n".join(output) + "\n"
+    text = _LEGACY_TEXTURE_CALL.sub(
+        lambda match: _LEGACY_TEXTURE[match.group(0)], text)
     if stage == "fragment":
         text = _FRAGMENT_COLOR.sub(fragment_output, text)
-        text = _TEXTURE2D.sub("texture(", text)
     return text
 
 
@@ -344,7 +421,7 @@ def _resolve_tools(glslang: str | None = None,
     return resolved
 
 
-def _run(arguments: list[str], label: str) -> None:
+def _run(arguments: list[str], label: str) -> str:
     try:
         completed = subprocess.run(
             [str(argument) for argument in arguments],
@@ -355,41 +432,109 @@ def _run(arguments: list[str], label: str) -> None:
     if completed.returncode != 0:
         diagnostics = (completed.stderr or completed.stdout).strip()
         raise TranslationError(f"{label} failed: {diagnostics[-2000:]}")
+    return completed.stdout
+
+
+def _refuse_active_sampling(path: Path, stage: str) -> None:
+    """Refuse image operations the admitted subset does not establish.
+
+    The textual source is not the executable: a helper function that no entry
+    point reaches is eliminated by the compiler. Scan the generated SPIR-V
+    instruction stream instead, so the refusal applies to the operations the
+    translated program can actually execute.
+    """
+    data = path.read_bytes()
+    if len(data) < 20 or len(data) % 4 != 0:
+        raise TranslationError(f"the generated {stage} SPIR-V is malformed")
+    words = struct.unpack(f"<{len(data) // 4}I", data)
+    index = 5
+    while index < len(words):
+        opcode, count = words[index] & 0xFFFF, words[index] >> 16
+        if count == 0 or index + count > len(words):
+            raise TranslationError(f"the generated {stage} SPIR-V is malformed")
+        if opcode in _UNSUPPORTED_SAMPLING_OPCODES:
+            raise TranslationError(
+                f"the {stage} stage uses a sampling operation outside the "
+                "supported subset")
+        index += count
 
 
 def translate_program(vertex: bytes, fragment: bytes,
                       attribute_locations: dict[str, int],
                       sampler_units: dict[str, int] | None,
                       output: Path, compilers: dict[str, str] | None = None,
-                      uniforms: dict[str, int] | None = None) -> dict:
+                      uniforms: dict[str, Uniform] | None = None) -> dict:
     """Translate one original program and retain the artifact and its report.
 
-    `uniforms` is the captured ordinary-uniform interface metadata: a mapping
-    from uniform name to its captured float component count. It carries no
-    captured values, so the derived executable is independent of them.
+    `uniforms` is the captured ordinary-uniform interface metadata: canonical
+    GLSL name to `Uniform`. It carries no captured values, so the derived
+    executable is independent of them.
     """
     output = admit_output(output)
-    vertex_code = _without_comments(_decode(vertex, "vertex"))
-    fragment_code = _without_comments(_decode(fragment, "fragment"))
+    originals = {"vertex": vertex, "fragment": fragment}
+    for stage, source in originals.items():
+        code = _decode(source, stage)
+        first = next((line.strip() for line in code.splitlines() if line.strip()),
+                     "")
+        if not _VERSION.match(first):
+            raise TranslationError(
+                "only an exact `#version 120` line is supported for translation")
+        if _INCLUDE.search(code):
+            raise TranslationError(
+                f"the {stage} stage includes an external shader file")
+    # Compiler resolution follows basic source admission: an invalid source is
+    # refused without depending on an installed toolchain.
+    compilers = compilers or {}
+    tools = _resolve_tools(compilers.get("glslangValidator"),
+                           compilers.get("spirv-cross"))
+    output.mkdir(parents=True, exist_ok=True)
+
+    commands: dict[str, list[dict]] = {"vertex": [], "fragment": []}
+    preprocessed = {}
+    for stage, source in originals.items():
+        suffix = "vert" if stage == "vertex" else "frag"
+        original_path = output / f"original.{suffix}"
+        original_path.write_bytes(source)
+        validate = [tools["glslangValidator"]["path"], "-S", suffix,
+                    str(original_path)]
+        _run(validate, f"glslangValidator (original {stage})")
+        commands[stage].append(
+            {"stage": stage, "tool": "glslangValidator",
+             "arguments": validate})
+        preprocess = [tools["glslangValidator"]["path"], "-E", "-S", suffix,
+                      str(original_path)]
+        text = _run(preprocess, f"glslangValidator (preprocess {stage})")
+        commands[stage].append(
+            {"stage": stage, "tool": "glslangValidator",
+             "arguments": preprocess})
+        (output / f"{stage}.preprocessed.glsl").write_bytes(
+            text.encode("utf-8"))
+        preprocessed[stage] = text
+
+    vertex_code = preprocessed["vertex"]
+    fragment_code = preprocessed["fragment"]
     vertex_records = _scan(vertex_code, "vertex")
     fragment_records = _scan(fragment_code, "fragment")
 
-    def declarations(records: dict[int, tuple], kind: str) -> list[tuple[str, str]]:
-        return [(type_name, name) for record_kind, type_name, name
+    def declarations(records: dict[int, tuple], kind: str) -> list[tuple]:
+        return [(type_name, name, array_length)
+                for record_kind, type_name, name, array_length
                 in records.values() if record_kind == kind]
 
     vertex_attributes = declarations(vertex_records, "attribute")
     vertex_varyings = declarations(vertex_records, "varying")
     fragment_varyings = declarations(fragment_records, "varying")
-    fragment_samplers = [name for _type, name
+    fragment_samplers = [name for _type, name, _array
                          in declarations(fragment_records, "sampler")]
     if _FRAGMENT_COLOR.search(fragment_code) is None:
         raise TranslationError("the fragment stage does not write gl_FragColor")
-    attributes = _link_names([name for _type, name in vertex_attributes],
+    attributes = _link_names([name for _type, name, _array in vertex_attributes],
                              attribute_locations, "attribute locations")
     components = dict((name, _TYPE_COMPONENTS[type_name])
-                      for type_name, name in vertex_attributes)
-    varyings = _link_varyings(vertex_varyings, fragment_varyings)
+                      for type_name, name, _array in vertex_attributes)
+    varyings = _link_varyings(
+        [(type_name, name) for type_name, name, _array in vertex_varyings],
+        [(type_name, name) for type_name, name, _array in fragment_varyings])
     samplers = _link_names(fragment_samplers, sampler_units or {},
                            "sampler bindings", MAX_SAMPLER_UNIT)
     uniform_layout = _link_uniforms(
@@ -402,15 +547,9 @@ def translate_program(vertex: bytes, fragment: bytes,
                                         "EU4UniformBlock")
                      if uniform_layout else None)
     fragment_output = _unique_identifier(fragment_code, "eu4_fragColor")
-    # Compiler resolution follows source admission: an invalid program is
-    # refused without depending on an installed toolchain.
-    compilers = compilers or {}
-    tools = _resolve_tools(compilers.get("glslangValidator"),
-                           compilers.get("spirv-cross"))
 
-    output.mkdir(parents=True, exist_ok=True)
     report = {
-        "format_version": 1,
+        "format_version": 2,
         "attributes": {
             name: {"location": location, "components": components[name]}
             for name, location in sorted(attributes.items())},
@@ -427,21 +566,12 @@ def translate_program(vertex: bytes, fragment: bytes,
         "tools": tools,
         "commands": [],
     }
-    for stage, source, entry_point, records, stage_attributes in (
-            ("vertex", vertex, "vertex_main", vertex_records, attributes),
-            ("fragment", fragment, "fragment_main", fragment_records, {})):
-        original_path = output / f"original.{'vert' if stage == 'vertex' else 'frag'}"
-        original_path.write_bytes(source)
-        validate = [tools["glslangValidator"]["path"], "-S",
-                    "vert" if stage == "vertex" else "frag", str(original_path)]
-        _run(validate, f"glslangValidator (original {stage})")
-        report["commands"].append(
-            {"stage": stage, "tool": "glslangValidator", "arguments": validate})
-
-        effective = _rewrite(vertex_code if stage == "vertex" else fragment_code,
-                             stage, records, stage_attributes, varyings,
-                             samplers, uniform_layout, uniform_block,
-                             fragment_output)
+    for stage, entry_point, records, stage_attributes in (
+            ("vertex", "vertex_main", vertex_records, attributes),
+            ("fragment", "fragment_main", fragment_records, {})):
+        effective = _rewrite(preprocessed[stage], stage, records,
+                             stage_attributes, varyings, samplers,
+                             uniform_layout, uniform_block, fragment_output)
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective.encode("utf-8"))
         spirv_path = output / f"{stage}.spv"
@@ -461,19 +591,32 @@ def translate_program(vertex: bytes, fragment: bytes,
                   "--output", str(metal_path)]
         _run(glslang, f"glslangValidator ({stage})")
         _run(cross, f"spirv-cross ({stage})")
+        commands[stage].extend([
+            {"stage": stage, "tool": "glslangValidator", "arguments": glslang},
+            {"stage": stage, "tool": "spirv-cross", "arguments": cross},
+        ])
+        _refuse_active_sampling(spirv_path, stage)
+        metal = metal_path.read_text()
+        for kind, _type, name, _array in records.values():
+            if kind != "uniform" or name in uniform_layout:
+                continue
+            if len(re.findall(rf"\b{re.escape(name)}\b", metal)) > 1:
+                raise TranslationError(
+                    f"declared uniform {name} is read by the translated {stage} "
+                    "executable but was not captured")
         report["stages"][stage] = {
             "stage": stage,
             "source": f"{stage}.metal",
             "entry_point": entry_point,
-            "original_sha256": sha256_bytes(source),
+            "original_sha256": sha256_bytes(originals[stage]),
+            "preprocessed_sha256": sha256_bytes(
+                preprocessed[stage].encode("utf-8")),
             "effective_sha256": sha256_bytes(effective.encode("utf-8")),
             "spirv_sha256": sha256_file(spirv_path),
             "msl_sha256": sha256_file(metal_path),
         }
-        report["commands"].extend([
-            {"stage": stage, "tool": "glslangValidator", "arguments": glslang},
-            {"stage": stage, "tool": "spirv-cross", "arguments": cross},
-        ])
+    report["commands"] = [command for stage in ("vertex", "fragment")
+                          for command in commands[stage]]
     (output / "program.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
@@ -489,19 +632,45 @@ def _observed(records: list[dict], value: str) -> dict[str, int]:
     return observed
 
 
-def _observed_uniforms(records: list[dict]) -> dict[str, int]:
+_CAPTURED_NAME = re.compile(r"([A-Za-z_]\w*)(\[[^\]]*\])?")
+
+
+def _captured_name(name: object) -> tuple[str, bool]:
+    """One captured uniform's canonical GLSL name and array-alias flag.
+
+    The admitted forms are one identifier and, for an array, its terminal
+    "[0]" alias. Nonzero indices, nested members, malformed brackets and other
+    structures are not complete-array bindings.
+    """
+    if not isinstance(name, str):
+        raise TranslationError("an observed uniform name is missing")
+    match = _CAPTURED_NAME.fullmatch(name)
+    if match is None:
+        raise TranslationError(
+            f"captured uniform name {name!r} is not a supported GLSL identifier")
+    base, index = match.group(1), match.group(2)
+    if index is None:
+        return base, False
+    if index != "[0]":
+        raise TranslationError(
+            f"captured uniform {name} is not a complete-array binding")
+    return base, True
+
+
+def _observed_uniforms(records: list[dict]) -> dict[str, Uniform]:
     """The captured ordinary-uniform interface, never its values.
 
     The canonical serialized contract represents a scalar or vector either as
-    `components` or as `rows` with one column. Read that metadata exactly: no
+    `components` or as `rows` with one column, and a one-dimensional array as
+    that element description plus `elements`. Read that metadata exactly: no
     defaults for missing fields and no mixed dimensional descriptions.
     """
-    observed = {}
+    observed: dict[str, Uniform] = {}
     for record in records:
-        name = record.get("name")
-        if not isinstance(name, str) or not name or name in observed:
+        name, array = _captured_name(record.get("name"))
+        if name in observed:
             raise TranslationError(
-                "an observed uniform name is missing, empty or duplicated")
+                f"more than one captured binding normalizes to uniform {name}")
         if "components" in record:
             components = (record["components"]
                           if "rows" not in record and "columns" not in record
@@ -512,12 +681,16 @@ def _observed_uniforms(records: list[dict]) -> dict[str, int]:
                           if type(columns) is int and columns == 1 else None)
         elements = record.get("elements")
         if (record.get("type") != "float" or type(elements) is not int or
-                elements != 1 or type(components) is not int or
-                not 1 <= components <= 4):
+                not 1 <= elements <= MAX_ARRAY_ELEMENTS or
+                type(components) is not int or not 1 <= components <= 4):
             raise TranslationError(
                 f"captured uniform {name} has an incomplete or unsupported "
                 "floating-point scalar/vector description")
-        observed[name] = components
+        if not array and elements != 1:
+            raise TranslationError(
+                f"captured uniform {name} declares an array extent without the "
+                "terminal [0] alias")
+        observed[name] = Uniform(components, elements, array)
     return observed
 
 

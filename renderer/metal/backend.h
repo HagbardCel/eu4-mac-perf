@@ -52,13 +52,17 @@ typedef struct {
     char name[EU4_NAME_CAP];
 } Eu4MetalSampler;
 
-/* One ordinary translated uniform member in the derived 16-byte-slot layout.
- * `stages` is the source-reference-derived required stage mask. */
+/* One ordinary translated uniform member in the derived layout. `stages` is the
+ * source-reference-derived required stage mask. `array_length == 0` is a
+ * non-array scalar/vector; a positive value is a one-dimensional array whose
+ * elements each occupy one 16-byte slot. `components` is the float component
+ * width of one element and `offset` its starting byte offset. */
 typedef struct {
     char name[EU4_NAME_CAP];
     uint32_t components;
     uint32_t stages;
     uint32_t offset;
+    uint32_t array_length;
 } Eu4MetalUniform;
 
 typedef struct {

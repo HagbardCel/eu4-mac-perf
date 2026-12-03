@@ -6,6 +6,7 @@ refusals, and the exact comparison contract.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import struct
 import subprocess
@@ -318,10 +319,14 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(artifact["uniforms"], {
             "binding": 30,
             "members": [
-                {"name": "Alpha", "components": 1, "stages": 2, "offset": 0},
-                {"name": "Tint", "components": 3, "stages": 3, "offset": 16},
-                {"name": "UVScale", "components": 2, "stages": 1, "offset": 32},
-                {"name": "Weights", "components": 4, "stages": 2, "offset": 48}]})
+                {"name": "Alpha", "components": 1, "stages": 2, "offset": 0,
+                 "array_length": 0},
+                {"name": "Tint", "components": 3, "stages": 3, "offset": 16,
+                 "array_length": 0},
+                {"name": "UVScale", "components": 2, "stages": 1, "offset": 32,
+                 "array_length": 0},
+                {"name": "Weights", "components": 4, "stages": 2, "offset": 48,
+                 "array_length": 0}]})
 
         expected = image_rows([(0, 32, 191, 96), (64, 64, 0, 0)],
                               [(64, 96, 0, 32), (0, 127, 0, 64)], repeat=2)
@@ -333,7 +338,7 @@ class RenderingTests(unittest.TestCase):
             lambda _, d: d["uniforms"]["members"][index].update(update))
         mutations = {
             "shifted uniform offset": (member(1, offset=20), "invalid_input",
-                                       "16-byte slot"),
+                                       "16-byte-slot"),
             "duplicate uniform member": (member(1, name="Alpha"),
                                          "invalid_input", "duplicate uniform"),
             "zero uniform stage mask": (member(1, stages=0), "invalid_input",
@@ -458,15 +463,140 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(json.loads(program.read_text())["uniforms"], {
             "binding": 30,
             "members": [{"name": "Alpha", "components": 1, "stages": 2,
-                         "offset": 0},
+                         "offset": 0, "array_length": 0},
                         {"name": "Tint", "components": 3, "stages": 2,
-                         "offset": 16}]})
+                         "offset": 16, "array_length": 0}]})
         self.assertNotIn("EU4UniformBlock",
                          (program.parent / "vertex.glsl").read_text())
         xs = (32, 96, 159, 223)
         ys = (223, 159, 96, 32)
         expected = b"".join(bytes((x, y, 128, 255)) for y in ys for x in xs)
         self.assert_gl_metal_pixels(directory, program, expected)
+
+    def test_translated_uniform_array_layout(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document, _identities = self.sampled_workload(
+            support.nearest_sampler(), [])
+        document["texture_bindings"] = []
+        document["samplers"] = []
+        support.add_resource(directory, document, "array-fragment", (
+            b"#version 120\n"
+            b"#define float4 vec4\n"
+            b"#define PALETTE_LENGTH 9\n"
+            b"uniform float Alpha;\n"
+            b"uniform float4 Palette[PALETTE_LENGTH];\n"
+            b"uniform vec4 Tail;\n"
+            b"varying vec2 v_uv;\n"
+            b"void main() {\n"
+            b"    int index = v_uv.x < 0.5 ? 0 : 8;\n"
+            b"    gl_FragColor = Palette[index] * Tail * Alpha;\n"
+            b"}\n"))
+        document["program"] = {"vertex": {"source": "shader-sample-vertex"},
+                               "fragment": {"source": "array-fragment"}}
+        palette = [(1.0, 0.0, 0.0, 1.0)]
+        palette += [(index / 32.0, 0.5, 0.25, 1.0) for index in range(1, 8)]
+        palette += [(0.0, 1.0, 0.0, 1.0)]
+
+        def palette_payload(values):
+            return b"".join(struct.pack("<4f", *value) for value in values)
+
+        values = palette_payload(palette)
+        support.add_resource(directory, document, "uniform-alpha",
+                             struct.pack("<f", 1.0))
+        support.add_resource(directory, document, "uniform-palette", values)
+        support.add_resource(directory, document, "uniform-tail",
+                             struct.pack("<4f", 1.0, 1.0, 1.0, 0.5))
+        document["uniforms"] = [
+            {"name": "Alpha", "type": "float", "components": 1, "elements": 1,
+             "buffer": "uniform-alpha"},
+            {"name": "Palette[0]", "type": "float", "components": 4,
+             "elements": 9, "buffer": "uniform-palette"},
+            {"name": "Tail", "type": "float", "components": 4, "elements": 1,
+             "buffer": "uniform-tail"}]
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        self.assertEqual(json.loads(program.read_text())["uniforms"], {
+            "binding": 30,
+            "members": [
+                {"name": "Alpha", "components": 1, "stages": 2, "offset": 0,
+                 "array_length": 0},
+                {"name": "Palette", "components": 4, "stages": 2, "offset": 16,
+                 "array_length": 9},
+                {"name": "Tail", "components": 4, "stages": 2, "offset": 160,
+                 "array_length": 0}]})
+
+        def expected(left, right):
+            row = bytes(left) * 2 + bytes(right) * 2
+            return row * 4
+
+        red, green = (255, 0, 0, 128), (0, 255, 0, 128)
+        self.assert_gl_metal_pixels(directory, program, expected(red, green))
+
+        # Omission prepares the real target and program, skips the draw and
+        # reads the prepared attachment itself.
+        omission_out = support.scratch(self)
+        report = replay("metal", directory, omission_out, program=program,
+                        omit=True)
+        self.assertTrue(report["ok"], report)
+        seed_record = next(record for record in document["resources"]
+                           if record["id"] == "pre-color")
+        seed = (directory / seed_record["blob"]).read_bytes()
+        self.assertTrue(compare_pixels(
+            seed, (omission_out / "result.bgra").read_bytes(), width=4,
+            height=4, reference_layout="BGRA8", reference_origin="lower_left",
+            actual_layout="BGRA8", actual_origin="top_left")["exact"])
+
+        # The executable is reusable: changing only the last captured element
+        # changes only the half that selects it, so element stride, later
+        # elements and the following member are all exercised.
+        changed = list(palette)
+        changed[8] = (0.0, 0.0, 1.0, 1.0)
+        self.set_resources(directory, document,
+                           {"uniform-palette": palette_payload(changed)})
+        support.write_workload(directory, document)
+        self.assert_gl_metal_pixels(directory, program,
+                                    expected(red, (0, 0, 255, 128)))
+
+        # The captured array extent is part of interface admission. Truncating
+        # both the declaration metadata and the payload keeps the workload
+        # valid, so the backend refuses the disagreement with the executable.
+        document["uniforms"][1]["elements"] = 8
+        self.set_resources(directory, document,
+                           {"uniform-palette": values[:128]})
+        support.write_workload(directory, document)
+        support.assert_refusal(self, "metal", directory, program,
+                               "invalid_input", "requires 9")
+        document["uniforms"][1]["elements"] = 9
+        self.set_resources(directory, document, {"uniform-palette": values})
+        support.write_workload(directory, document)
+
+        member = lambda index, **update: (
+            lambda _, d: d["uniforms"]["members"][index].update(update))
+        mutations = {
+            "derived array length": (
+                member(1, array_length=8), "invalid_input", "16-byte-slot"),
+            "shifted following member": (
+                member(2, offset=164), "invalid_input", "16-byte-slot"),
+            "reflected array length": (
+                self.stage_mutation("fragment", lambda body: body.replace(
+                    b"float4 Palette[9]", b"float4 Palette[8]")),
+                "unsupported", "admitted layout"),
+            "reflected element type": (
+                self.stage_mutation(
+                    "fragment",
+                    lambda body: re.sub(
+                        rb"(\w+)\.Palette\[index\]",
+                        rb"float4(\1.Palette[index])",
+                        body.replace(b"float4 Palette[9]",
+                                     b"half4 Palette[9]"))),
+                "unsupported", "admitted layout"),
+        }
+        for name, (mutation, status, reason) in mutations.items():
+            with self.subTest(case=name):
+                support.assert_refusal(
+                    self, "metal", directory, self.mutate(program, mutation),
+                    status, reason)
 
     def binding_workload(self):
         """The combined ordinary-uniform and multiple-sampler fixture."""
@@ -638,11 +768,17 @@ vertex vout vertex_main(vin in [[stage_in]],
                     self.mutate(program, mutation), status, reason)
 
         # Reconstructed-only scientific exceptions and unobserved state do not
-        # extend to translated programs.
+        # extend to translated programs. A translated program applies its
+        # captured cull state and refuses only the unrepresentable values; it
+        # never inherits the Sprite assumption.
+        def unrepresentable_cull(document):
+            document["state"]["cull"] = {"enabled": True,
+                                         "effect_unobserved": True}
+            document["state"]["gl_state"]["cull"]["mode"] = 0x0408
+
         for name, mutate, reason in (
-                ("culling", lambda document: document["state"].__setitem__(
-                    "cull", {"enabled": True, "effect_unobserved": True}),
-                 "culling"),
+                ("unrepresentable cull face", unrepresentable_cull,
+                 "cull face"),
                 ("missing gl state", lambda document: document["state"].pop(
                     "gl_state"), "captured gl render state")):
             with self.subTest(case=name):

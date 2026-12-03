@@ -1,9 +1,8 @@
 """Independent qualification controls: verdict scope, admission, provenance,
 confinement, trusted interfaces and the shared output policy.
 
-The five-case qualification itself is the separate mandatory acceptance command;
-this suite checks the machinery around it without running a second
-qualification.
+The mandatory qualification itself is the separate acceptance command; this
+suite checks the machinery around it without running a second qualification.
 """
 
 from __future__ import annotations
@@ -27,8 +26,8 @@ from validation import qualify
 from validation import worker
 
 MANDATORY_IDS = ("constant-buffer", "offscreen", "offscreen-isolated-capture",
-                 "sprite", "synthetic-gl", "translated-bindings",
-                 "translated-geometry")
+                 "offscreen-metal-translated", "sprite", "synthetic-gl",
+                 "translated-bindings", "translated-geometry")
 
 
 class QualificationTests(unittest.TestCase):

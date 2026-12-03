@@ -11,6 +11,7 @@
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>
 
+#include <ctype.h>
 #include <limits>
 #include <math.h>
 #include <stdarg.h>
@@ -55,6 +56,23 @@ void eu4_workload_set_shader_identities(Eu4Program *program) {
         eu4_sha256_bytes(program->fragment.data, program->fragment.size,
                          program->fragment_identity);
     }
+}
+
+bool eu4_canonical_uniform_name(const char *name, char base[EU4_NAME_CAP]) {
+    if (name == NULL || base == NULL) return false;
+    size_t length = strnlen(name, EU4_NAME_CAP);
+    if (length == 0 || length >= EU4_NAME_CAP) return false;
+    if (length > 3 && strcmp(name + length - 3, "[0]") == 0) length -= 3;
+    if (length == 0 || !(isalpha((unsigned char)name[0]) || name[0] == '_')) {
+        return false;
+    }
+    for (size_t i = 0; i < length; i++) {
+        char value = name[i];
+        if (!(isalnum((unsigned char)value) || value == '_')) return false;
+    }
+    memcpy(base, name, length);
+    base[length] = 0;
+    return true;
 }
 
 static bool parse_layout(NSString *text, Eu4Layout *out) {

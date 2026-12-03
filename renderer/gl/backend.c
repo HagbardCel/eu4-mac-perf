@@ -16,7 +16,6 @@
 #include <OpenGL/gl.h>
 #include <OpenGL/glext.h>
 
-#include <ctype.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -973,25 +972,6 @@ static bool sampler_uniform_type(GLenum type) {
     return type == GL_SAMPLER_2D;
 }
 
-/* The supported name forms are one identifier and its terminal "[0]" array
- * alias. Nonzero indices, member names, malformed brackets and other
- * structures are not complete-array bindings. */
-static bool canonical_uniform_name(const char *name, char base[EU4_NAME_CAP]) {
-    size_t length = strlen(name);
-    if (length == 0 || length >= EU4_NAME_CAP) return false;
-    if (length > 3 && strcmp(name + length - 3, "[0]") == 0) length -= 3;
-    if (length == 0 || !(isalpha((unsigned char)name[0]) || name[0] == '_')) {
-        return false;
-    }
-    for (size_t i = 0; i < length; i++) {
-        char value = name[i];
-        if (!(isalnum((unsigned char)value) || value == '_')) return false;
-    }
-    memcpy(base, name, length);
-    base[length] = 0;
-    return true;
-}
-
 /* Exact native identifier, or the base-name alias of a reflected array. */
 static bool native_uniform_matches(const Eu4GlUniform *entry, const char *supplied) {
     if (strcmp(entry->name, supplied) == 0) return true;
@@ -1115,7 +1095,7 @@ static Eu4Status reflect_uniforms(GLuint program, Eu4GlUniform **out,
                         "native uniform %s has no location", name);
         }
         table[i].array = length > 3 && strcmp(name + length - 3, "[0]") == 0;
-        if (!canonical_uniform_name(name, table[i].name)) {
+        if (!eu4_canonical_uniform_name(name, table[i].name)) {
             free(table);
             return unsupported(reason, reason_size,
                                "native uniform name %s is not representable", name);

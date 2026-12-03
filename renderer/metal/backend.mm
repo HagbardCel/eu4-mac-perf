@@ -72,6 +72,8 @@ struct Eu4MetalResources {
     __strong id<MTLBuffer> uniforms = nil;
     uint32_t uniform_stages = 0;
     MTLPrimitiveType primitive = MTLPrimitiveTypeTriangle;
+    MTLCullMode cull_mode = MTLCullModeNone;
+    MTLWinding winding = MTLWindingClockwise;
 
     std::array<Eu4MetalLayout, EU4_METAL_MAX_BUFFER_INDEX + 1> layouts;
     size_t layout_count = 0;
@@ -98,6 +100,11 @@ static MTLPrimitiveType primitive_type(uint32_t mode) {
 }
 
 static MTLVertexFormat vertex_format(uint32_t gl_type, uint32_t components) {
+    /* GL_SHORT is admitted only at the four-component width established by the
+       authentic EU4 offscreen capture (Short4 feeding the shader's float2). */
+    if (gl_type == 0x1402u) {
+        return components == 4 ? MTLVertexFormatShort4 : (MTLVertexFormat)-1;
+    }
     if (gl_type != 0x1406u) return (MTLVertexFormat)-1; /* float components only */
     switch (components) {
         case 1: return MTLVertexFormatFloat;
@@ -254,16 +261,29 @@ static Eu4Status check_supported_state(const Eu4Workload *workload,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal backend does not implement framebuffer sRGB conversion");
     }
-    if (state->dither) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the Metal backend does not implement dithering");
-    }
+    /* The qualified legacy CGL context does not apply GL_DITHER to its 8-bit
+       RGBA8 colour target: disabling it produces byte-identical output for
+       non-representable fragment values (docs/knowledge/renderer/metal.md).
+       Dither is therefore not an observable operation here and Metal renders
+       the same values without one. */
     /* The recorded cull assumption is scoped to the manually reconstructed
        program that was independently qualified. A translated program inherits
-       nothing from it. */
-    if (state->cull && (!reconstructed || state->cull_effect_unobserved == false)) {
+       nothing from it and instead admits only the representable captured cull
+       state. */
+    if (state->cull && reconstructed) {
+        if (state->cull_effect_unobserved == false) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "the Metal pipeline does not implement culling");
+        }
+    } else if (state->cull &&
+               state->cull_mode != 0x0404u && state->cull_mode != 0x0405u) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the Metal pipeline does not implement culling");
+                          "the Metal pipeline does not implement this cull face");
+    } else if (state->cull &&
+               state->front_face != 0x0900u && state->front_face != 0x0901u) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the Metal pipeline does not implement this "
+                          "front-face winding");
     }
     if (state->scissor) {
         const int32_t *box = state->scissor_box;
@@ -279,6 +299,13 @@ static Eu4Status check_supported_state(const Eu4Workload *workload,
 
 static bool valid_name(const char *name) {
     return name[0] != 0 && memchr(name, 0, EU4_NAME_CAP) != NULL;
+}
+
+/* One member occupies one 16-byte slot per array element. This is the one
+ * native calculation shared by admission, packing and reflection. */
+static uint64_t uniform_member_extent(const Eu4MetalUniform *member) {
+    uint64_t elements = member->array_length > 0 ? member->array_length : 1;
+    return elements * 16u;
 }
 
 /* Reject a program description that could not be executed, before any GPU
@@ -341,12 +368,8 @@ static Eu4Status validate_program(const Eu4MetalProgram *program, char *reason,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the Metal program declares an invalid uniform binding");
     }
-    if (program->uniform_count > SIZE_MAX / 16 ||
-        program->uniform_count - 1 > UINT32_MAX / 16) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the Metal program's uniform layout has no bounded extent");
-    }
     const char *previous = NULL;
+    uint64_t next_offset = 0;
     for (size_t i = 0; i < program->uniform_count; i++) {
         const Eu4MetalUniform *member = &program->uniforms[i];
         if (!valid_name(member->name) || member->components < 1 ||
@@ -356,10 +379,21 @@ static Eu4Status validate_program(const Eu4MetalProgram *program, char *reason,
                               "a Metal uniform member has an invalid name, width or "
                               "stage mask");
         }
-        if (member->offset != i * 16u) {
+        if (member->array_length > 512u) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the Metal uniform layout is not one 16-byte slot per "
-                              "member");
+                              "a Metal uniform array exceeds the captured extent "
+                              "domain");
+        }
+        if ((uint64_t)member->offset != next_offset) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the Metal uniform layout is not the derived "
+                              "16-byte-slot layout");
+        }
+        next_offset += uniform_member_extent(member);
+        if (next_offset > UINT32_MAX) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the Metal program's uniform layout has no bounded "
+                              "extent");
         }
         if (previous != NULL && strcmp(previous, member->name) >= 0) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
@@ -407,14 +441,27 @@ static const Eu4Attribute *enabled_attribute(const Eu4Workload *workload,
     return NULL;
 }
 
+/* Resolve exactly one captured binding for a derived member. The captured form
+ * may be the canonical identifier or, for an array, its terminal "[0]" alias;
+ * a non-array member never admits that alias. `matches` receives the candidate
+ * count so ambiguity is refused rather than silently resolved. */
 static const Eu4Uniform *uniform_named(const Eu4Workload *workload,
-                                       const char *name) {
+                                       const Eu4MetalUniform *member,
+                                       size_t *matches) {
+    const Eu4Uniform *found = NULL;
+    size_t count = 0;
     for (size_t i = 0; i < workload->uniform_count; i++) {
-        if (strcmp(workload->uniforms[i].name, name) == 0) {
-            return &workload->uniforms[i];
-        }
+        const Eu4Uniform *uniform = &workload->uniforms[i];
+        char base[EU4_NAME_CAP] = {0};
+        if (!eu4_canonical_uniform_name(uniform->name, base)) continue;
+        if (strcmp(base, member->name) != 0) continue;
+        bool alias = strcmp(uniform->name, base) != 0;
+        if (alias && member->array_length == 0) continue;
+        found = uniform;
+        count += 1;
     }
-    return NULL;
+    *matches = count;
+    return count == 1 ? found : NULL;
 }
 
 /* The program and workload must describe the same executable interface. The
@@ -443,6 +490,11 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
                               "attribute location %u is outside the Metal "
                               "attribute domain", item->location);
         }
+        if (item->gl_type != 0x1406u && item->normalized) {
+            return set_reason(reason, reason_size, mismatch,
+                              "normalized integer vertex attributes are not "
+                              "reconstructed");
+        }
     }
     for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX;
          location++) {
@@ -460,10 +512,13 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
                               "the program's attribute name at location %u does "
                               "not match the captured linkage", location);
         }
-        if (required->components != attribute->components) {
+        /* GL converts the captured pointer components to the shader input
+           width; a shader input wider than the captured pointer is not
+           reconstructed. */
+        if (required->components > attribute->components) {
             return set_reason(reason, reason_size, mismatch,
-                              "the program's attribute width at location %u does "
-                              "not match the captured linkage", location);
+                              "the program's attribute width at location %u "
+                              "exceeds the captured linkage", location);
         }
     }
     if (program->constants_binding != EU4_METAL_NO_BINDING) {
@@ -506,23 +561,41 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
     }
     for (size_t i = 0; i < program->uniform_count; i++) {
         const Eu4MetalUniform *member = &program->uniforms[i];
-        const Eu4Uniform *uniform = uniform_named(workload, member->name);
+        size_t matches = 0;
+        const Eu4Uniform *uniform = uniform_named(workload, member, &matches);
+        if (matches > 1) {
+            return set_reason(reason, reason_size, mismatch,
+                              "captured uniform %s has more than one binding",
+                              member->name);
+        }
         if (uniform == NULL) {
             return set_reason(reason, reason_size, mismatch,
                               "the program requires uniform %s, which the "
                               "workload does not capture", member->name);
         }
-        if (uniform->scalar != EU4_UNIFORM_FLOAT ||
-            uniform->columns != 1 || uniform->elements != 1) {
+        uint32_t elements = member->array_length > 0 ? member->array_length : 1;
+        if (uniform->scalar != EU4_UNIFORM_FLOAT || uniform->columns != 1) {
             return set_reason(reason, reason_size, mismatch,
                               "captured uniform %s is not a floating-point "
-                              "scalar or vector", member->name);
+                              "scalar or vector array", member->name);
+        }
+        if (uniform->elements != elements) {
+            return set_reason(reason, reason_size, mismatch,
+                              "captured uniform %s has %u elements, but the "
+                              "program requires %u", member->name,
+                              uniform->elements, elements);
         }
         if (uniform->rows != member->components) {
             return set_reason(reason, reason_size, mismatch,
                               "captured uniform %s has %u components, but the "
                               "program requires %u", member->name, uniform->rows,
                               member->components);
+        }
+        if (uniform->data.size !=
+            (size_t)elements * member->components * sizeof(float)) {
+            return set_reason(reason, reason_size, mismatch,
+                              "captured uniform %s does not carry its complete "
+                              "element payload", member->name);
         }
     }
     size_t required_samplers = 0;
@@ -722,10 +795,36 @@ static bool padding_member(MTLStructMember *member) {
            array.stride == 1;
 }
 
+/* One reflected MSL member must be the admitted member: the same offset, and
+ * either one float scalar/vector, or an array whose reflected element type,
+ * length and 16-byte stride establish the derived element layout. */
+static bool uniform_member_reflected(MTLStructMember *member,
+                                     const Eu4MetalUniform *expected) {
+    if ((uint64_t)member.offset != expected->offset) return false;
+    if (expected->array_length > 0) {
+        MTLArrayType *array = member.arrayType;
+        return member.dataType == MTLDataTypeArray && array != nil &&
+               array.arrayLength == expected->array_length &&
+               array.stride == 16 &&
+               float_data_type_components(array.elementType) ==
+                   expected->components;
+    }
+    return float_data_type_components(member.dataType) == expected->components;
+}
+
+/* The end of the member's payload, before any toolchain slot padding. */
+static uint64_t uniform_member_payload_end(const Eu4MetalUniform *member) {
+    if (member->array_length > 0) {
+        return (uint64_t)member->offset + uniform_member_extent(member);
+    }
+    return (uint64_t)member->offset +
+           (member->components == 3 ? 16u : member->components * 4u);
+}
+
 /* Require the compiled stage's explicit buffer argument to be the one admitted
  * uniform layout: read-only, an extent that contains every required member,
- * and a reflected member layout whose names, offsets, widths, stage scope and
- * padding agree with the typed description. */
+ * and a reflected member layout whose names, offsets, widths, extents, stage
+ * scope and padding agree with the typed description. */
 static Eu4Status admit_uniform_argument(id<MTLBinding> binding,
                                         const Eu4MetalResources *resources,
                                         const Eu4MetalProgram *program,
@@ -767,23 +866,17 @@ static Eu4Status admit_uniform_argument(id<MTLBinding> binding,
         const Eu4MetalUniform *expected =
             next < program->uniform_count ? &program->uniforms[next] : NULL;
         if (expected != NULL && strcmp(name, expected->name) == 0) {
-            if (member.offset != expected->offset ||
-                float_data_type_components(member.dataType) !=
-                    expected->components) {
+            if (!uniform_member_reflected(member, expected)) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "uniform member %s mismatches the admitted layout",
                                   name);
             }
-            if ((uint64_t)expected->offset +
-                    expected->components * sizeof(float) >
-                buffer.bufferDataSize) {
+            uint64_t end = uniform_member_payload_end(expected);
+            if (end > buffer.bufferDataSize) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "uniform extent does not contain %s", name);
             }
-            previous_end = (uint64_t)expected->offset +
-                           (expected->components == 3
-                                ? 16u
-                                : expected->components * 4u);
+            previous_end = end;
             next++;
             continue;
         }
@@ -1009,6 +1102,17 @@ static Eu4Status prepare_pipeline(const Eu4Workload *workload,
     attachment.alphaBlendOperation = operation_alpha;
     attachment.writeMask =
         (MTLColorWriteMask)eu4_gfx_color_write_mask(state->color_mask);
+    /* The reconstructed Sprite program keeps its scoped culling assumption; a
+       translated program applies its captured, admitted cull state. */
+    resources->cull_mode = MTLCullModeNone;
+    resources->winding = MTLWindingClockwise;
+    if (!reconstructed && state->cull) {
+        resources->cull_mode = state->cull_mode == 0x0404u ? MTLCullModeFront
+                                                           : MTLCullModeBack;
+        resources->winding = state->front_face == 0x0901u
+                                 ? MTLWindingCounterClockwise
+                                 : MTLWindingClockwise;
+    }
 
     NSError *error = nil;
     MTLRenderPipelineReflection *reflection = nil;
@@ -1231,29 +1335,38 @@ static Eu4Status prepare_buffers(const Eu4Workload *workload,
                           "the draw declares no enabled vertex data");
     }
     if (program->uniform_count != 0) {
-        size_t extent = program->uniform_count * 16u;
+        uint64_t extent = 0;
+        for (size_t i = 0; i < program->uniform_count; i++) {
+            extent += uniform_member_extent(&program->uniforms[i]);
+        }
         if (extent > device.maxBufferLength) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "the derived uniform buffer exceeds the device limit");
         }
         id<MTLBuffer> prepared =
-            [device newBufferWithLength:extent
+            [device newBufferWithLength:(NSUInteger)extent
                                 options:MTLResourceStorageModeShared];
         if (prepared == nil) {
             return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                               "the derived uniform buffer could not be created");
         }
         uint8_t *bytes = (uint8_t *)prepared.contents;
-        memset(bytes, 0, extent);
+        memset(bytes, 0, (size_t)extent);
         for (size_t i = 0; i < program->uniform_count; i++) {
             const Eu4MetalUniform *member = &program->uniforms[i];
-            const Eu4Uniform *uniform = uniform_named(workload, member->name);
-            if (uniform == NULL) {
+            size_t matches = 0;
+            const Eu4Uniform *uniform = uniform_named(workload, member, &matches);
+            if (uniform == NULL || matches != 1) {
                 return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                                   "an admitted uniform binding is unavailable");
             }
-            memcpy(bytes + member->offset, uniform->data.data,
-                   member->components * sizeof(float));
+            size_t component_bytes = member->components * sizeof(float);
+            size_t elements = member->array_length > 0 ? member->array_length : 1;
+            const uint8_t *source = uniform->data.data;
+            for (size_t element = 0; element < elements; element++) {
+                memcpy(bytes + member->offset + 16u * element,
+                       source + element * component_bytes, component_bytes);
+            }
         }
         resources->uniforms = prepared;
         resources->uniform_stages = uniform_stages;
@@ -1404,7 +1517,8 @@ Eu4Status metal_draw(Eu4MetalResources *resources, id<MTLCommandBuffer> command,
         scissor = metal_scissor(workload->state.scissor_box, workload->target.height);
     }
     [encoder setScissorRect:scissor];
-    [encoder setCullMode:MTLCullModeNone];
+    [encoder setCullMode:resources->cull_mode];
+    [encoder setFrontFacingWinding:resources->winding];
     for (size_t i = 0; i < resources->layout_count; i++) {
         const Eu4MetalLayout *layout = &resources->layouts[i];
         [encoder setVertexBuffer:layout->buffer offset:0 atIndex:layout->binding];

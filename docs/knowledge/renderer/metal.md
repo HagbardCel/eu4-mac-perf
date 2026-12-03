@@ -19,10 +19,11 @@ Established semantics:
   verifies the generated MSL digest before execution.
 - **Bindings.** The typed description carries one record per required
   attribute (name, captured location and width), a Sprite-only constant binding
-  and consumed prefix, and at most one sampled texture at a captured unit in
-  the Metal sampler domain 0–15. Captured textures resolve by sampler name and
-  captured texture unit; units are never inferred from declaration order.
-  Workload and program linkage are compared by name, location and width.
+  and consumed prefix, at most one sampled texture at a captured unit in the
+  Metal sampler domain 0–15, and an ordinary-uniform member table. Captured
+  textures resolve by sampler name and captured texture unit; units are never
+  inferred from declaration order. Workload and program linkage are compared by
+  name, location and width.
 - **Executable interface.** The compiled vertex function's active attributes
   must be declared float inputs of the admitted width. After pipeline
   construction, Metal reflection distinguishes implicit vertex-fetch bindings
@@ -32,9 +33,29 @@ Established semantics:
   must be one read-only, non-depth, non-array `texture2d<float>` at the admitted
   index, with a matching read-only sampler. Unsupported explicit arguments,
   resource types or unprepared bindings are refused.
+- **Uniforms.** Each member has a canonical GLSL name, an element component
+  width, a stage mask, a byte offset and an array extent (`0` for a non-array).
+  Every element occupies one 16-byte slot, and offsets are the cumulative
+  extents of the preceding members. Captured elements are copied element by
+  element into the leading `components × 4` bytes of their slots; the buffer is
+  allocated once, zeroed and reused across draws. A captured name is either the
+  canonical identifier or, for an array, its terminal `[0]` alias; both resolve
+  to one binding and ambiguity is refused. A non-array member never admits the
+  alias. The captured element count must equal the derived array extent and the
+  captured payload must carry every element. The reflected element type, length
+  and 16-byte stride must all agree; the `float4` array representation is the
+  one established by the current controls, and another element width is
+  refused until its compiled reflection is verified. The native layout calculation is
+  independent admission of the translator's generated layout, sharing the
+  capture-domain 512-element bound.
 - **Vertex data.** Enabled attributes are grouped by captured buffer identity and
   effective stride; each distinct captured buffer is uploaded once and assigned
-  a Metal vertex-buffer index that avoids the program's constant binding.
+  a Metal vertex-buffer index that avoids the program's constant binding. A
+  captured four-component `GL_SHORT` pointer is read through
+  `MTLVertexFormatShort4`; the shader may consume fewer components than the
+  captured pointer (`Short4` feeding `float2` reproduces GL's conversion). A
+  wider shader input, another short width, a normalized integer pointer and any
+  other pointer type are refused.
 - **Seed images.** Captured RGBA8/BGRA8 seeds with either row origin are
   accepted. A single traversal reverses rows where needed and exchanges red and
   blue for RGBA8 input, preserving alpha; the target remains
@@ -45,11 +66,23 @@ Established semantics:
   emitted position is the reconstructed one.
 - **Linkage.** Captured attribute locations and one program-wide varying
   assignment are applied to both stages before compilation.
+- **Raster state.** A translated program applies the captured cull face and
+  front-face winding (`GL_FRONT`/`GL_FRONT` mapped to `MTLCullModeFront`/`Back`,
+  `GL_CW`/`GL_CCW` to `MTLWindingClockwise`/`CounterClockwise`); the
+  SPIRV-Cross clip-space fixup keeps the framebuffer winding equivalent to GL's
+  window winding. `GL_FRONT_AND_BACK` and an unknown winding are refused. The
+  manually reconstructed Sprite program retains its pinned "culling disabled"
+  assumption and never inherits this path.
+- **Dither.** The qualified legacy CGL context does not dither its 8-bit RGBA8
+  target. Rendering a fill with fragment values `0.1/0.2/0.3/0.4` with
+  `GL_DITHER` enabled and disabled produced byte-identical
+  `(R,G,B,A) = (26,51,77,102)` output in every pixel. The captured flag is
+  therefore not an observable operation, and Metal renders the quantized value
+  without a dither stage. This is a driver-context finding, not a claim about
+  other targets or drivers.
 - **Fail-closed.** State the pipeline does not implement (depth, stencil, alpha
-  test, logic ops, sRGB, polygon offset, dithering, non-default depth range,
-  non-fill polygon modes) is refused. The pinned Sprite cull exception is
-  permitted only through the manually reconstructed program; translated
-  programs never inherit it. A program or workload binding that does not match
+  test, logic ops, sRGB, polygon offset, non-default depth range, non-fill
+  polygon modes) is refused. A program or workload binding that does not match
   is refused rather than ignored.
 
 Development controls (not independent qualification) compare the reconstructed
@@ -64,11 +97,97 @@ buffers at prepared and unprepared indices, an unsupported texture element type,
 the sampler-domain limit, and the Sprite-only culling exception. The authenticated Sprite result remains at its
 recorded qualified revision; see [docs/status.md](../../status.md).
 
-Limitations: no depth/stencil, culling, sRGB, polygon offset, alpha test, logic
-operations or presentation; one colour attachment; single-level uncompressed
-2D textures; sampled-texture origin is established only for the nearest-sampled
-2 × 2 control; no multiple render targets, vertex-stage sampling, individual
-uniforms, matrices, cube/array textures, geometry or compute stages.
+Limitations: no depth/stencil, sRGB, polygon offset, alpha test, logic
+operations or presentation; `GL_FRONT_AND_BACK` culling; one colour attachment;
+single-level uncompressed 2D textures; sampled-texture origin is established
+only for the nearest-sampled 2 × 2 control; no multiple render targets,
+vertex-stage sampling, individual uniforms, matrices, cube/array textures,
+geometry or compute stages.
+
+## Authentic EU4 program: automatic translation
+
+The retained authentic offscreen draw is the first original EU4 program
+translated automatically rather than reconstructed by hand. The execution
+identity is unchanged: `_GfxDraw` caller RVA `0xed7ba9`,
+`glDrawArrays(GL_TRIANGLE_STRIP, 0, 4)`, RGBA8 864 × 558, no depth or stencil,
+864 × 558 viewport, culling enabled with `GL_BACK` and `GL_CW` front faces.
+
+| Item | Value |
+| --- | --- |
+| Vertex source | `daa5cc914bf99d3d648b406df66944008f094d039f29352302344a871f95e7c2`, 18,623 bytes |
+| Fragment source | `4b21816285bcd71041a2c52b8e9b2cc86db71947e6201d455a54b38863c6d4eb`, 18,226 bytes |
+| Captured ordinary interface | `UNIFORM1[0]`, `float`, 4 components, 1 column, 9 elements, 144-byte payload |
+| Captured sampler | `tex0` on unit 0 |
+| Captured vertex input | `in_POSITION`, location 0, 4 captured components, `GL_SHORT`, stride 8 |
+| Derived interface | `UNIFORM1` array, 4 components, 9 elements, vertex stage only, offset 0, 144-byte extent |
+
+**Preprocessing semantics actually encountered.** Both original stages begin
+with `#version 120`, `#define PDX_OPENGL 1`, `#extension
+GL_ARB_shader_texture_lod : enable`, a stage define and the engine's type
+aliases (`float4`→`vec4`, `float3`→`vec3`, `float2`→`vec2`, `int4`→`ivec4`,
+`float4x4`→`mat4`, and so on). `#if __VERSION__ == 100` is inactive, the
+`PDX_OPENGLES` blocks are inactive, `NO_SHADER_TEXTURE_LOD` is undefined, and
+`tex2D`/`tex2Dlod`/`texCUBE` expand to the desktop spellings. The effective
+sources are 11,018 bytes (vertex) and 10,929 bytes (fragment). The admitted
+entry points are a bloom-downsample vertex transform using
+`UNIFORM1[8].xy` and a fragment `texture2D(tex0, uv)`.
+
+The sources also declare `uniform vec4 UNIFORM0[23]`. The original program's
+active uniform reflection omits it, so it is inactive: its declaration becomes
+private zero storage, the compiler eliminates every reference, and it never
+enters the derived interface. Dead standard-header helpers contain
+`texture2DLod` and `textureCube` text; they are eliminated before the generated
+SPIR-V. An executable explicit-LOD or cube operation would still be refused.
+
+**Translation commands.** For each stage the artifact records the original
+validation (`glslangValidator -S vert|frag original.*`), preprocessing
+(`glslangValidator -E -S vert|frag original.*`), SPIR-V compilation
+(`glslangValidator -V -S vert|frag <stage>.glsl -o <stage>.spv`) and MSL
+generation (`spirv-cross <stage>.spv --msl --msl-version 20100
+--msl-decoration-binding --rename-entry-point ...`), with
+`--fixup-clipspace` on the vertex stage. Eight commands in total. The artifact
+format is version 2 and records `original_sha256`, `preprocessed_sha256`,
+`effective_sha256`, `spirv_sha256` and `msl_sha256` per stage.
+
+| Derived identity | Value |
+| --- | --- |
+| Preprocessed vertex / fragment | `4115d4d7…` / `c76f54a1…` |
+| Effective vertex / fragment | `d9196cfc…` / `c224a3b0…` |
+| Vertex SPIR-V / MSL | `76b703be…` / `44a53374…` |
+| Fragment SPIR-V / MSL | `663bf27b…` / `1acbce89…` |
+| Program manifest | `04fda3958a3ffb54bc13bed5866a3c944b00dbec1f2220ead4ad20d24f818d64` |
+| Toolchain | glslang 11:16.7.0; spirv-cross 2026-09-16 |
+
+**Rendering comparison.** Translated Metal matches the original EU4 post-draw
+reference exactly: 0 / 482,112 pixels, 0 channels, 0 alpha mismatches, maximum
+channel error 0. Reconstructed OpenGL and translated Metal canonical images are
+byte-identical. Two independent executions are byte-identical. The same artifact
+also reproduces the newly admitted `offscreen-isolated-capture` acquisition
+(different texture content, identical source identities) exactly. Omitting the
+draw after real preparation returns the seed unchanged.
+
+**Failed experiments during implementation.** (1) A textual scan for
+`texture2DLod`/`textureCube` refused unreachable standard-header helpers; the
+predicate now scans the generated SPIR-V instruction stream instead. (2) The
+historical `#define NO_SHADER_TEXTURE_LOD` substitution was not used: it selects
+a different program and historically produced washed-out terrain. (3) Requiring
+every declared uniform to appear in the captured interface refused the inactive
+`UNIFORM0`; the captured active interface is now the authority, with a
+compiled-MSL check that refuses a declared-but-uncaptured uniform if the
+executable actually reads it. (4) `offset == i × 16` refused arrays; the layout
+is cumulative. (5) The Metal backend initially refused the captured `GL_SHORT`
+pointer and culling state; those are now admitted at their captured semantics.
+(6) Metal initially refused the dither flag; the differential control above
+established that the qualified context does not dither the 8-bit target.
+
+**Remaining unsupported constructs.** Executable explicit-LOD, projective,
+depth-comparison, fetch or gather image operations; matrix, integer and boolean
+uniforms; cube/array/3D textures; multiple fragment outputs; vertex-stage
+sampling; external includes and extensions other than
+`GL_ARB_shader_texture_lod`; `GL_FRONT_AND_BACK` culling; depth/stencil, sRGB,
+polygon-offset, alpha-test and logic-operation state. The new
+`offscreen-metal-translated` mandatory case is declared; independent
+qualification awaits an approved validator revision.
 
 ## Historical reconstruction context
 

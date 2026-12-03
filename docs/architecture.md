@@ -81,8 +81,19 @@ admitted. A partially written attachment is not treated as initialized, and
 `EU4_ATTACHMENT_EXISTING` — which would require tracking which regions a
 preceding operation covered — is refused in both forms rather than guessed.
 Ordinary translated uniforms belong to the typed program description as a
-derived layout (name, width, stage scope and offset); their captured values stay
-in the workload and are packed into one prepared buffer.
+derived layout (canonical name, element width, stage scope, offset and array
+extent); their captured values stay in the workload and are packed into one
+prepared buffer. A non-array member occupies one 16-byte slot and an array
+occupies one slot per element, so the derived offset is the cumulative extent of
+the preceding members. Declared uniforms that the captured active interface
+omits are inactive: they stay outside the executable interface and cannot be
+read by the translated program. Deriving different layouts in the translator
+and in the Metal backend is deliberate independent admission across a trust
+boundary; both use the same capture-domain bound and refuse disagreement.
+
+The translator validates and preprocesses the original stages with the existing
+GLSL compiler before scanning them. Preprocessing therefore supplies the
+effective interface; it does not become a way to admit a different program.
 
 ## Observation and acquisition boundary
 
