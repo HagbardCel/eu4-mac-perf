@@ -32,10 +32,10 @@ revision remains pending.
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `6de9ab56862cfb9fe2b733325f09532bafee7917` |
-| Validator commit | `6de9ab56862cfb9fe2b733325f09532bafee7917`, clean, distinct checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/g1-6de9ab56-20261203T150444Z/qualification.json` |
-| Report SHA-256 | `0f2d6284f4e27eb9f71972c85333271600c714f7e84bb481bb098307af21e9c9` |
+| Candidate commit | `5546aa31dfb093c2243a98e2c8c290ce1931bf19` |
+| Validator commit | `5546aa31dfb093c2243a98e2c8c290ce1931bf19`, clean, distinct checkout |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/g1-5546aa31-20261203T152933Z/qualification.json` |
+| Report SHA-256 | `f507f2dbd6b9c45eaeb4e10d4897097a763d6d023fa5f933a16f161f781d914e` |
 | Verdict | `pass`, all five mandatory cases `exact` |
 | Environment | macOS arm64 |
 | Operator approval | pending for the G.1 merge revision; inherited base approved at `8064f39e` |
@@ -101,13 +101,34 @@ scientific tools share; they were not scientific-tool invocations. The session
 logs retain the `job/registered` / `job/settled` records and the aborted
 `turn/end` entries.
 
-The recoverable demonstration evidence is retained: the candidate branch
-`g1-demo-candidate` at repair checkpoint `4300ce95`, its knowledge note,
-the session logs, the qualification report, and both admission-closure markers.
+#### Runtime isolation diagnostic
 
-Not yet demonstrated: runtime environment and protected temporary-storage
-sentinel controls through an actual DSH-spawned scientific subprocess, and a
-genuine 120-minute offline scientific-development task.
+A disposable diagnostic checkout at `5546aa31` and a disposable diagnostic
+validator at `641ba4d4` (not an approved scientific validator) exercised the
+actual native tool path:
+
+| Control | Result |
+| --- | --- |
+| Ordinary worker sentinel | `EU4_DIAG_SENTINEL` was absent (`null`) |
+| Ordinary candidate scratch write | succeeded |
+| Ordinary write into trusted qualification temporary storage | `PermissionError` |
+| Ordinary evidence root | bound `EU4_EVIDENCE_ROOT` value, not a worker override |
+| Privileged worker sentinel | absent (`null`) |
+| Privileged `TMPDIR` | `…/eu4-dsh/state/qualification-tmp` |
+| Privileged trusted temporary write | succeeded |
+| Native replay cancellation | active diagnostic host PID 5026; Stop action; host and replay supervisor disappeared; admission-closure marker `stopped-e2c934b0e2ea40e8a09f7e5c0face2d3` written |
+
+The ordinary and privileged diagnostics are retained at
+`$EU4_EVIDENCE_ROOT/qualification/dsh-1796308067731-68d8dc5d/`.
+
+The recoverable demonstration evidence is retained: the candidate branch
+`g1-demo-candidate` at repair checkpoint `4300ce95` (starting defect
+`6385f907`), its knowledge note, the session logs, the qualification report,
+and both admission-closure markers.
+
+The comprehensive genuine scientific-development task under the default
+120-minute bound is deferred to the final redevelopment-wide acceptance; it is
+not a G.1 merge requirement.
  The preceding C.1 and static-research
 qualifications below are retained as historical evidence; they are not the
 current authority.
@@ -392,8 +413,9 @@ Refused with a precise unsupported result, never approximated:
   defect-repair and qualification session completed on 2026-12-03; the
   controlled demonstration is recorded above, including operator cancellation
   and fixed-deadline expiry with an active foreground worker. Runtime
-  environment/temporary-storage sentinel controls and a genuine 120-minute
-  offline task remain.
+  environment and protected temporary-storage controls are now demonstrated;
+  the comprehensive genuine 120-minute task is deferred to final
+  redevelopment-wide acceptance.
   Process-group cancellation and deadline admission are covered by real
   subprocess tests, and the full independent qualification above ran through
   the integration's trusted closure. The dedicated profile was booted against a
@@ -420,4 +442,4 @@ Refused with a precise unsupported result, never approximated:
 | Native observation and capture | not implemented (requires operator authorisation) |
 | Live engine adapters over this workload contract | not implemented |
 | Profiling and performance work | not implemented |
-| Bounded native autonomous development | integration, four scientific tools, fixed deadline, cancellation, Git checkpoints and qualification invocation implemented; a native two-round defect-repair and independent qualification completed on 2026-12-03, with operator cancellation and fixed-deadline expiry of an active worker demonstrated. Runtime environment/temporary-storage sentinel controls and a genuine 120-minute offline task remain |
+| Bounded native autonomous development | integration, four scientific tools, fixed deadline, cancellation, Git checkpoints and qualification invocation implemented; a native two-round defect-repair and independent qualification completed on 2026-12-03, with operator cancellation, fixed-deadline expiry and runtime environment/temporary-storage isolation demonstrated. The comprehensive genuine 120-minute task is deferred to final redevelopment-wide acceptance |
