@@ -233,6 +233,7 @@ class ShaderTranslationTests(unittest.TestCase):
         base = {"name": "Color", "type": "float", "components": 4,
                 "elements": 1}
         for name, changes in (
+                ("missing name", {"name": None}),
                 ("missing elements", {"elements": None}),
                 ("boolean elements", {"elements": True}),
                 ("fractional width", {"components": 1.5}),

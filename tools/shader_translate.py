@@ -477,9 +477,10 @@ def _observed_uniforms(records: list[dict]) -> dict[str, int]:
     """
     observed = {}
     for record in records:
-        name = record["name"]
-        if not name or name in observed:
-            raise TranslationError("an observed uniform name is empty or duplicated")
+        name = record.get("name")
+        if not isinstance(name, str) or not name or name in observed:
+            raise TranslationError(
+                "an observed uniform name is missing, empty or duplicated")
         if "components" in record:
             components = (record["components"]
                           if "rows" not in record and "columns" not in record
