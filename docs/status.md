@@ -27,6 +27,23 @@ ten mandatory cases are `synthetic-gl`, `offscreen`,
 `pass`. Candidate and validator revisions are identical and both checkouts were
 clean and distinct.
 
+## Corrective boundary (2026-12-04)
+
+The N01–N17 corrective pass is committed on `plan/redevelopment-2026` (PR #337,
+open and unmerged). The boundary is **not** independently qualified and no
+autonomous migration session was started. Findings, dispositions, verification
+and the decisions required are recorded in the
+[corrective-pass report](knowledge/corrective-pass-20261204.md).
+
+| Record | Value |
+| --- | --- |
+| Corrected source census | 30,236 maintained lines, **736 over** the 29,500 architectural target; see [budget.md](budget.md) |
+| Maintained Python suite | 123 tests, all pass; five evidence/host-dependent skips |
+| Native DSH integration | 6 tests, all pass |
+| Trusted self-test | Ten mandatory cases exact; aggregate `fail` by design |
+| Read isolation | Tool-level path admission only; DSH read denial not established |
+| Remaining workbench allocation | 2,700–4,400 lines submitted for operator review |
+
 ## Capability status
 
 | Capability | State | Evidence and limitation |
@@ -38,14 +55,14 @@ clean and distinct.
 | Ordered observation | Implemented and development-verified | Selected `(operation, target)` boundaries on the same prepared resources. A target with declared initialization is readable before its first operation on both backends. |
 | Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, captured active array prefixes, default attribute components reconstructed from the captured vertex-pointer width, normalized integer and constant vertex attributes, sampler2D and samplerCube (including vertex-stage sampling), sampler-typed parameters with propagated orientation, explicit LOD-only sampling, plain derivatives and target-backed orientation. All 17 authentic menu-frame programs translate. Biased/gradient/projective sampling and Fine/Coarse derivatives remain refused. |
 | Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
-| Evidence discovery and inspection | Implemented | One bounded inventory over the evidence root's existing records, and declared-metadata inspection of a workload, operation, resource or program. Payloads are not read. Reference inputs may name `evidence:` diagnostics under `research/` only. |
+| Evidence discovery and inspection | Implemented | One bounded, pageable inventory of declared evidence metadata and canonical inspection of a workload operation, resource or program. Payloads are not read. Reference inputs may name `evidence:` diagnostics under `research/` only. Tool-level path admission refuses protected references; the DSH shell/file read boundary is not established. |
 | Original-process capture | Implemented and development-verified | Isolated interception, exactly-once forwarding, executable/library identity, protected output admission and acquisition scope admission. |
 | Independent qualification | Current: ten-case aggregate `pass` | `62294822` candidate and validator, clean distinct checkouts; all ten mandatory cases `exact`; receipt above. |
 | Static reverse engineering | Implemented | Ghidra query interface through `tools/research.py`; findings in `docs/knowledge/functions/`. |
 | Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. |
-| Original-function differential | Implemented for two functions | One experiment runs the original window as emulated-original evidence and the reconstructed function through the trusted generic host; the typed execution adapters live in the candidate-admitted engine scope while the comparison constants remain trusted. Pointer roles are normalised and memory/register-role effects compared. `_GfxSetConstantBuffer` and `_GfxForceWireframe` agree; a deliberately altered candidate observation is falsified. The workflow is documented in [function-differential.md](knowledge/functions/function-differential.md). |
-| Emulated original-function execution | Implemented and development-verified | Bounded Ghidra P-code execution of a declared instruction window with explicit registers, multiple declared memory regions, access modes, a bounded stack and register/memory observations. Undeclared reads and writes are classified and refuse a completed status. `_GfxForceWireframe` reproduces its static contract; a new [`_GfxSetConstantBuffer` emulated observation](knowledge/functions/_GfxSetConstantBuffer/emulated-observation-20261204.md) exercises the handle, context and buffer regions with zero undeclared accesses. Emulated-original evidence is distinct from native and live observation. |
-| Native original-function observation | Implemented, four bounded observations | Operator-authorized LLDB launch of the pinned original, one declared function entry, entry/exit registers, memory resolved once at entry and read at the same addresses at exit, caller and thread identity, and the return boundary (`return_pc == return_address`), same invocation thread and the normal `RSP + 8` stack relationship. Two [`_GfxSetConstantBuffer` loading-screen observations](knowledge/functions/_GfxSetConstantBuffer/native-observation-20261204.md) were captured; the corrected v2 verifies the address identity and return boundary. Retained as research evidence, not qualification. |
+| Original-function differential | Implemented for two functions | One experiment declares the candidate function, resolved original function identity and comparison scope, runs the original window as emulated-original evidence and the reconstructed function through the trusted generic host, and compares the complete declared effects. Development roles/protocols/comparison live in `renderer/engine/function_experiments.py`; the trusted qualification observation adapter is compiled from the validator. `_GfxSetConstantBuffer` and `_GfxForceWireframe` agree; offset-`0x20`, uncompared-region and identity/scope violations are falsified. See [function-differential.md](knowledge/functions/function-differential.md). |
+| Emulated original-function execution | Implemented and development-verified | Bounded Ghidra P-code execution of a declared instruction window or function invocation with explicit registers, multiple declared memory regions, access modes, a bounded stack and register/memory observations. Window completion is distinct from a verified normal return; executable writes are refused; requested initial memory/registers, region identities and access counts are admitted; the supported register domain is declared. `_GfxForceWireframe` reproduces its static contract; the [`_GfxSetConstantBuffer` observation](knowledge/functions/_GfxSetConstantBuffer/emulated-observation-20261204.md) exercises the handle, context and buffer regions. Emulated-original evidence is distinct from native and live observation. |
+| Native original-function observation | Implemented, five bounded observations | Operator-authorized LLDB launch through the shared original-process owner: pinned executable and loaded-library identity (path, UUID, supplied digest), entry/exit registers, memory resolved once at entry, return boundary, thread and stack checks, the actual qualified display and window geometry checks, and a verified debuggee termination with settings restoration. Five `_GfxSetConstantBuffer` observations are retained; v5 records the corrected window/lifecycle evidence. Retained as research evidence, not qualification. |
 | Authentic menu frame | Development only | 331-operation OpenGL workload retained under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/`. Four offscreen observations are exact; the terrain-prepass texture and final composite retain known residuals. Not admitted and not qualified. |
 | DSH integration | Implemented and tested | `dsh/` is unchanged by the consolidation; it exposes the existing scientific CLIs as native tools. |
 
@@ -100,7 +117,7 @@ qualification.
 
 | Control | Result |
 | --- | --- |
-| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 115 tests, all pass; five evidence- or host-dependent cases skipped in the Ghidra-provisioned run |
+| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 123 tests, all pass; five evidence- or host-dependent cases skipped in the Ghidra-provisioned run |
 | Native DSH integration (`node --test dsh/plugin/tests/integration.test.js`) | 6 tests, all pass |
 | Trusted qualification self-test | all ten mandatory cases returned `exact`; `--self-test` never produces an aggregate pass |
 | Native tool surface | `eu4_replay` ordered observations, `eu4_compare` image and manifest modes, `eu4_translate` and `eu4_inspect` route through the existing CLIs; path admission and mixed-mode refusal are unchanged |
