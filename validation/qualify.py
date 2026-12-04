@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-from tools.compare import compare_pixels
+from tools.compare import compare_observations, compare_pixels
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root,
                             legacy_gl_context, sha256_bytes, sha256_file, workload_record, workload_resource)
@@ -512,6 +512,47 @@ def ordered_draws(workload: dict) -> list[dict]:
             for index, operation in enumerate(workload["operations"])
             if operation.get("kind") == "draw"]
 
+def ordered_observation_schedule(workload: dict) -> list[tuple[int, int]]:
+    """The selected boundaries are the draws' own target operations."""
+    targets = {item["id"]: index
+               for index, item in enumerate(workload["targets"])}
+    return [(draw["operation_index"], targets[draw["target"]])
+            for draw in ordered_draws(workload)]
+
+def ordered_observation_reference(workload: dict, draw_images: list[tuple],
+                                  directory: Path) -> tuple[dict, Path]:
+    """Pinned draw-post images as the trusted intermediate observations.
+
+    The reference directory is owned by the validator work directory, never by
+    the candidate input directory.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    targets = {item["id"]: item for item in workload["targets"]}
+    observations = []
+    for ordinal, draw in enumerate(ordered_draws(workload)):
+        target = targets[draw["target"]]
+        body = draw_images[ordinal][1]
+        name = f"draw-{ordinal}-post.rgba"
+        (directory / name).write_bytes(body)
+        observations.append({
+            "operation": draw["operation_index"],
+            "target": list(targets).index(draw["target"]),
+            "width": target["width"], "height": target["height"],
+            "layout": "RGBA8", "origin": "top_left",
+            "sha256": sha256_bytes(body), "file": name})
+    manifest = {"format_version": 1, "execution": "reference",
+                "observations": observations}
+    (directory / "observations.json").write_text(json.dumps(manifest))
+    return manifest, directory
+
+def compare_ordered_observations(reference: dict, candidate: dict,
+                                 reference_dir: Path, candidate_dir: Path,
+                                 operation_count: int) -> dict:
+    return compare_observations(
+        reference, candidate, reference_dir=reference_dir,
+        candidate_dir=candidate_dir, first_operation=0,
+        operation_count=operation_count)
+
 def effective_buffer_bytes(workload: dict, operation_index: int,
                            identity: str) -> bytes:
     """One buffer resource's bytes as visible to a later ordered operation."""
@@ -888,14 +929,17 @@ def seed_from_workload(workload: dict) -> bytes:
     return blob_bytes(workload, seed["blob"])
 
 def execute_gl(case: dict, executable: Path, workdir: Path,
-               directory: Path, mode: str) -> tuple:
+               directory: Path, mode: str,
+               observations: list[tuple[int, int]] | None = None) -> tuple:
     """The one GL execution and observation path for both policies."""
     mode_dir = workdir / mode
     mode_dir.mkdir()
+    command = [str(executable), "--input", str(directory), "--out", str(mode_dir),
+               "--mode", mode]
+    for operation, target in observations or ():
+        command += ["--observe", f"{operation}:{target}"]
     completed = worker.run(
-        [str(executable), "--input", str(directory), "--out", str(mode_dir),
-         "--mode", mode],
-        writable=mode_dir, readable=(directory,), graphics="gl",
+        command, writable=mode_dir, readable=(directory,), graphics="gl",
         translated=case["architecture"] == "x86_64")
     native_status(mode_dir, completed, f"GL {mode}", jsonl=True)
     try:
@@ -911,8 +955,12 @@ def execute_gl(case: dict, executable: Path, workdir: Path,
     post = admitted_observation(mode_dir / "observed-0-post.bgra", mode_dir)
     result = admitted_observation(mode_dir / "result.bgra", mode_dir)
     environment = legacy_gl_context(rows[0].pop("context", None))
+    manifest = None
+    if observations:
+        manifest = json.loads(admitted_observation(
+            mode_dir / "observations.json", mode_dir).read_text())
     return (mode_dir, rows, restore.read_bytes(), post.read_bytes(),
-            result.read_bytes(), environment)
+            result.read_bytes(), environment, manifest)
 
 def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
            prepared: tuple) -> dict:
@@ -923,8 +971,7 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
 
     observations = {}
     for mode in ("draw", "omit"):
-        mode_dir, rows, restore, post, result, environment = execute_gl(
-            case, executable, workdir, directory, mode)
+        mode_dir, rows, restore, post, result, environment, _manifest =             execute_gl(case, executable, workdir, directory, mode)
         if [(row.get("transition"), row.get("phase")) for row in rows] != [
                 (0, "restore"), (0, "post")]:
             raise QualificationProblem(
@@ -1093,7 +1140,8 @@ def translate_case(workload_dir: Path, workdir: Path, translator: dict
 
 def execute_metal(case: dict, executable: Path, workdir: Path,
                   constants: dict, directory: Path,
-                  modes: list[str]) -> tuple:
+                  modes: list[str],
+                  observations: list[tuple[int, int]] | None = None) -> tuple:
     """The one Metal execution path for single and ordered policies."""
     program = None
     translation = None
@@ -1116,6 +1164,9 @@ def execute_metal(case: dict, executable: Path, workdir: Path,
             command += ["--program", str(program)]
         if mode == "omit":
             command += ["--mode", "omit"]
+        if mode == "draw":
+            for operation, target in observations or ():
+                command += ["--observe", f"{operation}:{target}"]
         completed = worker.run(command, writable=run_dir, readable=readable,
                                graphics="metal")
         status = native_status(run_dir, completed, f"Metal {mode}", jsonl=False)
@@ -1128,9 +1179,13 @@ def execute_metal(case: dict, executable: Path, workdir: Path,
                 "preparation and completion states")
         if mode == "draw" and not environment:
             environment = gpu
+        manifest = None
+        if mode == "draw" and observations:
+            manifest = json.loads(admitted_observation(
+                run_dir / "observations.json", run_dir).read_text())
         results.append(
             (admitted_observation(run_dir / "result.bgra", run_dir).read_bytes(),
-             gpu))
+             gpu, manifest, run_dir))
     return translation, results, environment
 
 def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
@@ -1140,7 +1195,8 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
     translation, results, environment = execute_metal(
         case, executable, workdir, constants, directory,
         ["draw", "draw", "omit"])
-    (draw_a, _unused), (draw_b, _unused), (omission, _unused) = results
+    (draw_a, _unused, _manifest_a, _dir_a), (draw_b, _unused, _manifest_b,
+     _dir_b), (omission, _unused, _manifest_omission, _dir_omission) = results
     problems = []
     if draw_a != draw_b:
         problems.append("two independent executions produced different raw results")
@@ -1268,9 +1324,13 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     translated = case["architecture"] == "x86_64"
     problems: list[str] = []
     observations = {}
+    schedule = ordered_observation_schedule(workload)
+    reference_manifest, reference_dir = ordered_observation_reference(
+        workload, draw_images, workdir / "observation-reference")
     for mode in ("draw", "omit"):
-        mode_dir, rows, restore, post, result, environment = execute_gl(
-            case, executable, workdir, directory, mode)
+        mode_dir, rows, restore, post, result, environment, manifest = \
+            execute_gl(case, executable, workdir, directory, mode,
+                       observations=schedule if mode == "draw" else None)
         expected_rows = [(ordinal, phase) for ordinal in range(len(draws))
                          for phase in ("restore", "post")]
         if [(row.get("transition"), row.get("phase")) for row in rows] != expected_rows:
@@ -1432,7 +1492,8 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                 problems.append(
                     f"ordered GL {mode}: candidate readback differs from the "
                     "trusted final observation")
-        observations[mode] = {"result": result, "environment": environment}
+        observations[mode] = {"result": result, "environment": environment,
+                              "manifest": manifest, "dir": mode_dir}
     statistics = {
         "post_vs_reference": compare_native(
             reference, observations["draw"]["result"], case, width, height,
@@ -1447,6 +1508,17 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         problems.append("the ordered attachment differs from the pinned reference")
     if statistics["omission_vs_reference"]["exact"] is False:
         problems.append("the omission result differs from the pinned omission image")
+    if observations["draw"]["manifest"] is not None:
+        report = compare_ordered_observations(
+            reference_manifest, observations["draw"]["manifest"],
+            reference_dir, observations["draw"]["dir"],
+            len(workload["operations"]))
+        if report["status"] != "exact":
+            problems.append(
+                f"selected GL observations are {report['status']}: "
+                f"{report['first_evidence_gap'] or report['first_observed_divergence']}")
+    else:
+        problems.append("the GL adapter did not retain a selected observation manifest")
     if observations["draw"]["result"] == observations["omit"]["result"]:
         problems.append("the omission control did not differ from the ordinary result")
     if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
@@ -1456,15 +1528,30 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
 
 def run_ordered_metal(case: dict, executable: Path, workdir: Path,
                       constants: dict, prepared: tuple) -> dict:
-    workload, directory, reference, omission, _draw_images, _omit_images,         _evidence = prepared
+    workload, directory, reference, omission, draw_images, _omit_images,         _evidence = prepared
     output = workload_output_target(workload)
     width, height = output["width"], output["height"]
-    translation, results, environment = execute_metal(
-        case, executable, workdir, constants, directory, ["draw", "draw"])
-    results = [item[0] for item in results]
+    schedule = ordered_observation_schedule(workload)
+    translation, executed, environment = execute_metal(
+        case, executable, workdir, constants, directory, ["draw", "draw"],
+        observations=schedule)
+    results = [item[0] for item in executed]
     problems = []
     if results[0] != results[1]:
         problems.append("two independent ordered Metal executions differ")
+    reference_manifest, reference_dir = ordered_observation_reference(
+        workload, draw_images, workdir / "observation-reference")
+    for _result, _gpu, manifest, run_dir in executed:
+        if manifest is None:
+            problems.append("the Metal adapter did not retain a selected observation manifest")
+            continue
+        report = compare_ordered_observations(
+            reference_manifest, manifest, reference_dir, run_dir,
+            len(workload["operations"]))
+        if report["status"] != "exact":
+            problems.append(
+                f"selected Metal observations are {report['status']}: "
+                f"{report['first_evidence_gap'] or report['first_observed_divergence']}")
     statistics = {
         "post_vs_reference": compare_native(
             reference, results[0], case, width, height, "top_left"),

@@ -1102,6 +1102,7 @@ static Eu4Status validate_target_descriptor(const Eu4Target *target, char *reaso
         return fail(reason, reason_size, @"target has a zero sample count");
     }
     if ((target->internal_format == GL_RGBA8 ||
+         target->internal_format == GL_RGB8 ||
          target->internal_format == GL_SRGB8_ALPHA8) &&
         target->srgb != (target->internal_format == GL_SRGB8_ALPHA8)) {
         return fail(reason, reason_size,
@@ -1296,7 +1297,7 @@ static Eu4Status level_payload(const Eu4TextureLevel *level, bool cube,
         if (level->width != level->height) {
             return fail(reason, size, @"cube texture level is not square");
         }
-        if (level->data.data != NULL) {
+        if (level->data.data != NULL || level->data.size != 0) {
             return fail(reason, size,
                         @"cube texture level supplies a 2D payload");
         }
@@ -1311,9 +1312,12 @@ static Eu4Status level_payload(const Eu4TextureLevel *level, bool cube,
             }
         }
     } else {
-        if (level->faces[0].data != NULL) {
-            return fail(reason, size,
-                        @"2D texture level supplies cube faces");
+        for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; face++) {
+            if (level->faces[face].data != NULL ||
+                level->faces[face].size != 0) {
+                return fail(reason, size,
+                            @"2D texture level supplies cube faces");
+            }
         }
         if (level->data.data == NULL) {
             return fail(reason, size, @"texture level has no backing storage");

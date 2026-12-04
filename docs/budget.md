@@ -291,33 +291,38 @@ all three allocations.
 
 Measured against the updated `redevelopment` at `11909891`, which already
 includes D2, E2 and F2: 21,910 maintained physical lines (16,751 implementation
-and enabling, 5,159 tests). G2 measures 23,382 (17,654 implementation and
-enabling, 5,728 tests), a net +1,472.
+and enabling, 5,159 tests). G2 measures 23,740 (17,856 implementation and
+enabling, 5,884 tests), a net +1,830.
 
 | Responsibility | Base `11909891` | G2 | Net |
 | --- | ---: | ---: | ---: |
-| Observation schedule, adapter and host | — | — | +399 |
+| Observation schedule, adapter and host | — | — | +476 |
 | Trusted observer selection and cube capture | — | — | +47 |
-| Ordered comparison | — | — | +218 |
-| Qualification state comparison | — | — | +14 |
+| Ordered comparison | — | — | +242 |
+| Qualification observation integration | — | — | +101 |
+| Evidence admission primitive | — | — | +9 |
+| Build configuration | — | — | +1 |
 | Replay CLI | — | — | 0 |
-| **Enabling infrastructure** | — | — | **+678** |
+| **Enabling infrastructure** | — | — | **+876** |
 | RGB8 attachment and depth renderbuffer | — | — | +36 |
 | Constant vertex attributes and value-source enforcement | — | — | +120 |
 | Cube textures and sampler-target validation | — | — | +54 |
 | Metal per-operation admission | — | — | +15 |
 | **Scientific corrections** | — | — | **+225** |
-| Tests | — | — | +569 |
-| **Total** | **21,910** | **23,382** | **+1,472** |
+| Tests | — | — | +725 |
+| **Total** | **21,910** | **23,740** | **+1,830** |
 
-The review-driven corrective iteration added +606 over the original +866:
-the fail-closed ordered comparator, authentic Metal observation through ordered
-GPU-side blits, cube observation and the capture/qualification constant fixes.
-The measured total remains within the approved +1,600 ceiling, but it is above
-the preferred +950 and both enabling (+678) and tests (+569) exceed their
-sub-allocations. Those corrections were required by the G2 correctness review;
-the distribution shift is reported rather than hidden. The one-time converter,
-per-event disposition generator and retained workload/receipt are outside the
+The review-driven corrective iteration adds +964 over the original +866. The
+proposed G2 ceiling is +1,600; it is not operator-approved, and this measured
+total exceeds it by 230. Enabling (+876), tests (+725) and the total are all
+above the proposal's preferred allocations. No approval is claimed. The
+qualified observation work, the native cube-safety control, the Metal
+observation integration and the mandated regressions account for most of the
+increase; the test suite was consolidated by removing the two shadowed method
+definitions and the duplicate GL/Metal observation tests, but the remaining
+controls are required by the corrective review. The allocation requires an
+explicit operator decision. The one-time converter, disposition/diagnostic
+generators, translation inventory and retained workload/receipt are outside the
 census under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and are not a runtime
 dependency.
 

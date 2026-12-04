@@ -60,7 +60,11 @@ def verified_file(directory: Path, relative: str, size: int,
     if not isinstance(sha256, str):
         raise EvidenceError(f"resource {relative} declares no identity")
     path = admitted_output_file(directory / candidate, directory)
-    data = path.read_bytes()
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise EvidenceError(
+            f"resource {relative} cannot be read: {error}") from error
     if len(data) != size or sha256_bytes(data) != sha256:
         raise EvidenceError(f"resource {relative} does not match its declared identity")
     return data
@@ -85,10 +89,15 @@ def workload_resource(document: dict, directory: Path, identity: str) -> bytes:
 
 def admitted_output_file(path: Path, directory: Path) -> Path:
     """Admit a regular output file confined to its generated directory."""
-    if path.is_symlink() or not path.is_file():
-        raise EvidenceError(f"not a regular output file: {path}")
-    resolved = path.resolve(strict=True)
-    root = directory.resolve(strict=True)
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise EvidenceError(f"not a regular output file: {path}")
+        resolved = path.resolve(strict=True)
+        root = directory.resolve(strict=True)
+    except EvidenceError:
+        raise
+    except OSError as error:
+        raise EvidenceError(f"cannot admit output file {path}: {error}") from error
     if root not in resolved.parents:
         raise EvidenceError(f"output file escapes its directory: {path}")
     return resolved

@@ -8,7 +8,6 @@ either is a difference in the image, never in the file convention.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -70,7 +69,7 @@ def compare_files(reference: Path, actual: Path, *, width: int, height: int,
                           actual_origin=actual_origin)
 
 
-def _manifest_records(manifest: dict, directory: Path, *,
+def _manifest_records(manifest: dict, *,
                       require_completed: bool) -> tuple[dict, list[str]]:
     """Validate one observation manifest's metadata without reading payloads.
 
@@ -150,15 +149,39 @@ def compare_observations(reference: dict, candidate: dict, *,
     never asserts that the unobserved operations in between were verified.
     """
     expected, expected_problems = _manifest_records(
-        reference, reference_dir, require_completed=False)
+        reference, require_completed=False)
     actual, actual_problems = _manifest_records(
-        candidate, candidate_dir, require_completed=True)
+        candidate, require_completed=True)
     problems = expected_problems + actual_problems
+    if (not isinstance(first_operation, int) or
+            isinstance(first_operation, bool) or first_operation < 0):
+        problems.append("the declared reconstruction boundary is invalid")
+        first_operation = 0
+    if operation_count is not None and (
+            not isinstance(operation_count, int) or
+            isinstance(operation_count, bool) or
+            operation_count <= first_operation):
+        problems.append("the declared operation count is invalid")
+        operation_count = None
+    def in_domain(key: tuple[int, int]) -> bool:
+        return (key[0] >= first_operation and
+                (operation_count is None or key[0] < operation_count))
+    for key in expected:
+        if not in_domain(key):
+            problems.append(
+                f"reference observation {key[0]}:{key[1]} is outside the "
+                "declared reconstruction domain")
+    for key in actual:
+        if not in_domain(key):
+            problems.append(
+                f"candidate observation {key[0]}:{key[1]} is outside the "
+                "declared reconstruction domain")
     if not expected:
         problems.append("the reference observation set is empty")
-    keys = list(expected)
+    keys = [key for key in expected if in_domain(key)]
     missing = [key for key in keys if key not in actual]
-    unexpected = [key for key in actual if key not in expected]
+    unexpected = [key for key in actual
+                  if key not in expected or not in_domain(key)]
     invalid: list[dict] = []
     incompatible: list[dict] = []
     comparisons: list[dict] = []
@@ -259,6 +282,7 @@ def compare_observations(reference: dict, candidate: dict, *,
                            "last_operation": last_operation})
     evidence_gap = bool(problems or first_gap or missing or unexpected or
                         incompatible or invalid)
+    schedule_valid = not evidence_gap
     status = ("incomplete" if evidence_gap
               else "divergent" if first_divergence is not None
               else "exact")
@@ -271,7 +295,7 @@ def compare_observations(reference: dict, candidate: dict, *,
         "verified_prefix": ({
             "first_operation": first_operation,
             "last_operation": verified[-1],
-        } if verified else None),
+        } if verified and schedule_valid else None),
         "first_observed_divergence": first_divergence,
         "first_evidence_gap": first_gap,
         "missing": [{"operation": key[0], "target": key[1]} for key in missing],

@@ -112,10 +112,15 @@ Authentic development result (retained 326-event menu frame, x86-64 legacy CGL):
 
 The four exact offscreen observations establish causal resource continuity on
 authentic input. The texture-433 residual is bounded by the retained evidence
-(decoded compressed fallback and an unestablished `other` internal format). The
-final-frame residual is not explained by 433; its earliest attributable
-boundary is the bloom composite, where the retained textures, uniform, state and
-geometry match the capture exactly. That is an open scientific gap.
+(decoded compressed fallback and an unestablished `other` internal format). A
+new causal dependency control mutated the 433 producer's inputs: 433 changed by
+1,706,007 pixels while the bloom texture and final framebuffer were byte-
+identical, so 433 is not load-bearing on the final path. The final composite's
+descriptor/state matches the intended workload and its bound static/bloom inputs
+are exact; perturbing the preceding clear to two different colours left the
+composite and final RGB/alpha pixel-identical. The remaining residual is the
+composite shader evaluation or an unobserved execution factor; no original
+intermediate composite observation is retained. That is an open scientific gap.
 
 Not done or not qualified: no `workloads/menu-frame` input or mandatory frame
 case was admitted; no authentic frame was executed through the F2 Metal ordered

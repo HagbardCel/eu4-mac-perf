@@ -80,26 +80,63 @@ omission.
   development run; the selected Metal observation path is separate and is not
   part of the qualified Metal receipt.
 
-## Composite state check
+## Composite state check and dependency diagnostics
 
-The trusted observer was run on operation 275, the first bloom composite. Its
-observed program, draw, target, textures, texture bindings, samplers, uniforms,
-attribute values and render state all match the intended ordered workload state
-after trusted canonicalization (the capture's `components` field on a generic
-attribute is metadata, not part of the four-float generic value, and is not
-compared as state). This establishes that the final-frame divergence is not a
-composite binding, uniform, texture, attribute or state mismatch.
+The trusted observer was run at two boundaries. Operation 275 is a bloom
+prepass; every descriptor field there matches the intended ordered workload
+state. Operation 283 is the final `RestoreScene` composite; its program, draw,
+target, texture bindings, samplers, uniforms, attribute values and render state
+match the intended workload state after canonicalization. The static scene
+texture 442 is exact by digest, and the target-backed bloom texture 443 was
+independently observed exact after its producer at operation 281. The
+target-backed level is current content, not a declared descriptor, so it is
+compared through the producer observation rather than as a texture declaration.
+The capture's `components` field on a generic attribute is metadata, not part of
+the four-float generic value, and is normalized out of the state comparison.
+This establishes that the final-frame residual is not explained by a detected
+descriptor/state mismatch at the composite.
 
-The original pre-composite attachment is not retained. It cannot explain the
-RGB difference in any case: the composite is a full-screen draw with blending
-disabled and writes RGB (the alpha mask is zero), so its RGB output depends
-only on its shader inputs and evaluation. The final alpha difference is
-inherited from the destination, not produced by the composite. The remaining
-owner is therefore the shader evaluation itself or an execution factor not
-represented in the captured state (for example a driver-level arithmetic or
-precision difference); this is not established. The next diagnostic is a
-controlled shader-evaluation differential at a known composite pixel, not a
-shader rewrite.
+The composite's destination was then perturbed directly: the retained clear at
+operation 282 was set to two very different colours (green and blue), with every
+other input unchanged. The composite at operation 283 and the final framebuffer
+at operation 330 were pixel-identical in both runs, for RGB and alpha. The
+composite therefore overwrites the destination for the admitted state; the
+unretained pre-composite attachment is not needed to explain the RGB residual.
+
+The historical texture-433 claim was repeated on the new causal workload, not
+on the old captured-state implementation. Mutating the 433 producer's vertex
+input and a producer uniform changed texture 433 by 1,706,007 pixels (maximum
+channel error 184). The bloom texture 443 after its producer and the final
+framebuffer were byte-identical to the nominal run. Texture 433 is therefore not
+load-bearing on this final-frame path.
+
+The remaining explanation is the composite shader evaluation itself or an
+execution factor not represented in the captured state (for example a
+driver-level arithmetic or precision difference). No original intermediate
+composite observation is retained, so a shader-evaluation differential can
+falsify candidate hypotheses but cannot establish equality with an unobserved
+original intermediate value. That limitation remains explicit.
+
+## Authentic Metal translation inventory
+
+The existing translator was invoked per program over the retained 331-operation
+workload (17 programs, 317 draw operations). Five programs (32 operations) were
+accepted: `prog-340`, `prog-352`, `prog-22`, `prog-7` and `prog-103`. Twelve
+programs (285 operations) were refused:
+
+| Refusal | Programs | Affected draws |
+| --- | --- | ---: |
+| Target-backed program takes a sampler-typed parameter | `prog-331`, `prog-349`, `prog-358`, `prog-367`, `prog-370` | 256 |
+| Vertex stage declares a sampled texture | `prog-310`, `prog-301` | 12 |
+| `uniform` declarations outside the supported subset | `prog-316`, `prog-343`, `prog-346` | 7 |
+| Captured sampler bindings do not match the shader | `prog-262` | 6 |
+| Captured uniform array extent differs | `prog-43` | 4 |
+
+The dominant refusal is the target-backed-sampler restriction in `prog-331`,
+which covers 252 of the 317 draws. Successful translation of every program would
+still not establish authentic Metal execution: the current Metal backend refuses
+constant attributes and cube textures, and the authentic frame uses both. The
+retained inventory is `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/translation-inventory.json`.
 
 ## Consequence
 

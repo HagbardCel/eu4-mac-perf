@@ -21,7 +21,8 @@ from unittest import mock
 from tests import support
 from tools import capture
 from tools.evidence import (EvidenceError, admit_output,
-                            admitted_output_file, root)
+                            admitted_output_file, root, sha256_bytes,
+                            verified_file)
 from tools.replay import replay
 from validation import qualify
 from validation import worker
@@ -365,6 +366,15 @@ except PermissionError: print('child-denied')
         with self.assertRaises(EvidenceError):
             admit_output(not_a_directory)
 
+    def test_evidence_read_failure_is_an_evidence_error(self):
+        directory = support.scratch(self)
+        (directory / "payload.bgra").write_bytes(b"1234")
+        with mock.patch.object(Path, "read_bytes",
+                               side_effect=OSError("permission denied")):
+            with self.assertRaisesRegex(EvidenceError, "cannot be read"):
+                verified_file(directory, "payload.bgra", 4,
+                              sha256_bytes(b"1234"))
+
     def test_generated_output_file_admission(self):
         workspace = support.scratch(self, prefix="output-admission-")
         run = workspace / "run"
@@ -480,6 +490,23 @@ class ObservationComparisonTests(unittest.TestCase):
                 if verified is not None:
                     self.assertEqual(report["verified_prefix"]["last_operation"],
                                      verified)
+
+        outside = self.compare(
+            [(0, 0, a, 2, 2, "RGBA8"), (2, 0, a, 2, 2, "RGBA8")],
+            [(0, 0, a, 2, 2, "BGRA8"), (2, 0, a, 2, 2, "BGRA8")],
+            operation_count=2)
+        self.assertEqual(outside["status"], "incomplete")
+        self.assertIsNone(outside["verified_prefix"])
+        self.assertIn("outside the declared reconstruction domain",
+                      str(outside["duplicate_or_malformed"]))
+
+        failed_match = self.compare([(0, 0, a, 2, 2, "RGBA8")],
+                                    [(0, 0, a, 2, 2, "BGRA8")],
+                                    candidate_execution="failed")
+        self.assertEqual(failed_match["status"], "incomplete")
+        self.assertEqual(failed_match["matched_observations"],
+                         [{"operation": 0, "target": 0}])
+        self.assertIsNone(failed_match["verified_prefix"])
 
         sparse = self.compare(
             [(1, 0, a, 2, 2, "RGBA8"), (5, 0, a, 2, 2, "RGBA8")],
