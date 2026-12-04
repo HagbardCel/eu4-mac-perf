@@ -312,11 +312,12 @@ enabling, 5,912 tests), a net +1,891.
 | Tests | — | — | +753 |
 | **Total** | **21,910** | **23,801** | **+1,891** |
 
-The proposed G2 completion boundary (infrastructure, not exact authentic frame)
-and the final review's recommended +1,900 exceptional ceiling are recommendations
-pending operator approval; neither is recorded as approved. The measured total
-is 291 above the proposed +1,600 ceiling, 41 above the earlier conditional
-+1,850 target and 9 below the recommended +1,900 exception. The final pass adds
+The operator approved (2026-12-04) the revised G2 completion boundary
+(infrastructure, not exact authentic frame) and the exceptional final ceiling of
++1,900 maintained LOC against `11909891`. The measured total of +1,891 is 9 below
+the approved ceiling and 291 above the original proposed +1,600 ceiling. The
+approved scope excludes complete authentic-frame equivalence, full authentic
+Metal execution and additional shader/backend capabilities. The final pass adds
 the strict host argument boundary and its malformed-argument controls; the
 observer safety, non-aligned extent and refusal controls are consolidated. No
 approval is claimed. The one-time converter, disposition/diagnostic generators,

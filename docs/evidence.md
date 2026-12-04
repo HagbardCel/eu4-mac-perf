@@ -113,7 +113,17 @@ E2 translation of its seventeen programs was established. Metal selected
 observation is implemented with ordered GPU-side blits and tested on the
 ordered continuity fixture, not on the authentic frame. The per-event
 disposition receipt and resource-continuity observations are retained beside
-the conversion receipt. [Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
+the conversion receipt.
+
+Independent qualification of the redevelopment infrastructure (approved
+candidate/validator `e29f56b2f3237930818a019afd4c172f9d121ada`) passed all ten
+mandatory cases. The report at
+`/Users/fabian/eu4-science/qualification/g2-final-20261204T1115/qualification.json`
+has SHA-256 `2e07c5d351bc6b5f1295e6eabec508ea202b0e1b57686421d4fa683e8601b597`;
+the protected evidence inventory was unchanged before and after (3,816 files,
+SHA-256 `5140acc6fe19cfbbb7ec70d192e78f03cd7005df1623b4d0c4a68fc3e3186625`).
+This receipt qualifies the infrastructure and observation mechanism, not the
+authentic menu frame. [Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
 
 Framebuffer-to-texture transfers have no admitted execution semantics: no
 currently admitted canonical workload exercises the relevant transfer

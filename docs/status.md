@@ -145,9 +145,31 @@ and the authentic Metal capability inventory. Exact complete authentic-frame
 equivalence, complete authentic shader coverage and full authentic Metal
 execution are explicitly **deferred** to subsequent scientific work. The
 authentic menu frame remains unqualified and no `workloads/menu-frame` case is
-admitted. This boundary and the final review's recommended +1,900 exceptional G2 ceiling
-are pending operator approval; neither is recorded as an approved scope or
-allocation.
+admitted. Operator approval (2026-12-04): the revised G2 completion boundary and the
+exceptional +1,900 maintained-LOC ceiling against `11909891` are approved. The
+authentic menu frame itself remains unqualified and deferred, as are full
+authentic Metal execution, complete shader coverage and additional backend
+capabilities.
+
+### Independent qualification receipt
+
+The approved candidate and validator revision
+`e29f56b2f3237930818a019afd4c172f9d121ada` was independently qualified from the
+clean, distinct validator checkout `$EU4_EVIDENCE_ROOT/qualification/validator-e29f56b2`.
+The run used `/Users/fabian/eu4-science/qualification/g2-final-20261204T1115`
+and produced aggregate verdict `pass`: all ten mandatory cases exact
+(`synthetic-gl`, `offscreen`, `offscreen-isolated-capture`, `sprite`,
+`translated-geometry`, `translated-bindings`, `constant-buffer`, `ordered-gl`,
+`ordered-metal`, `offscreen-metal-translated`). The ordered cases recorded
+seven exact selected intermediate observations for OpenGL and seven in each of
+the two Metal executions (21/21 total). The protected evidence inventory was
+unchanged before and after (3,816 files, SHA-256
+`5140acc6fe19cfbbb7ec70d192e78f03cd7005df1623b4d0c4a68fc3e3186625`). The
+qualification report is
+`/Users/fabian/eu4-science/qualification/g2-final-20261204T1115/qualification.json`,
+SHA-256 `2e07c5d351bc6b5f1295e6eabec508ea202b0e1b57686421d4fa683e8601b597`.
+This qualifies the redevelopment infrastructure and observation mechanism; it
+does not qualify the authentic menu frame.
 
 ## Ordered OpenGL execution — historical development controls
 
