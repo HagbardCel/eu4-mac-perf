@@ -8,7 +8,13 @@ The permanent architecture is defined in `docs/architecture.md`, the source budg
 
 Understand the original EU4 executable, faithfully reconstruct its relevant behavior, establish independently qualified OpenGL semantics, migrate those semantics to Metal, and optimize measured performance without weakening correctness.
 
-Original EU4 is the ultimate scientific authority.
+### Authority hierarchy
+
+1. Authentic observations of the running original EU4 executable are the primary empirical authority.
+2. Static reverse engineering and Ghidra emulation are supplementary research mechanisms; they inform hypotheses but are not the primary validation mechanism.
+3. Reconstructed OpenGL is authoritative only within its demonstrated and independently qualified scope.
+4. Metal must reproduce applicable original and reconstructed semantics.
+5. Synthetic fixtures protect invariants but do not establish original EU4 behaviour.
 
 Reconstructed OpenGL is authoritative only within its independently qualified scope. Metal inherits no authority from reconstructed OpenGL outside that scope. Optimized Metal must preserve the applicable qualified faithful behavior.
 
@@ -287,7 +293,7 @@ Trusted validation must not execute a candidate-provided validation module, case
 
 Do not weaken the existing practical separation between candidate execution and protected evidence.
 
-Do not claim stronger isolation than has actually been established. In-process native observers do not establish protection against arbitrary malicious code sharing their address space.
+Do not claim stronger isolation than has actually been established. In-process native observers do not establish protection against arbitrary malicious code sharing their address space. The qualification corpus is a regression and independent-execution reference corpus, not a demonstrated blinded holdout: the installed sandbox restricts writes, not reads, and additional agent-wide read isolation is not a completion requirement. If actual agent behaviour demonstrates inappropriate reference use or case specialization, propose a targeted response from the observed mechanism.
 
 Preserve meaningful negative controls, including actual draw omission, incorrect input, incorrect reconstructed behavior and evidence-integrity failure.
 
@@ -335,7 +341,7 @@ Tests and candidate executions never write into protected evidence directories; 
 
 ## 12. Agent integration and autonomy
 
-Routine scientific development is offline against retained evidence.
+Routine scientific development prioritises authentic observations of the running original EU4 executable. Retained evidence remains available, while static reverse engineering and Ghidra emulation are supplementary.
 
 When native DSH integration is introduced, DSH owns model interaction, continuation, sessions and tool invocation.
 
@@ -351,9 +357,7 @@ Preserve the established bounded-session requirement, with a default of two hour
 
 Preserve cancellation and practical worker cleanup. Do not claim lifecycle guarantees that have not been demonstrated.
 
-Future autonomous live capture must remain architecturally possible, but must not be implemented speculatively.
-
-Live EU4 launch or capture requires explicit operator authorization and an identified evidence gap.
+Autonomous live acquisition is an intended permanent workbench capability. Live EU4 launch or capture requires an operator-authorized bounded session, but within that session the agent conducts the permitted experiments without requesting individual launch authorization. This policy does not itself authorize starting a session.
 
 Operational contract: provision with `dsh/provision.sh` and start one bounded window with `python3.14 dsh/run.py --workspace <linked-worktree> --validator <clean-checkout> --validator-commit <approved-sha>`. The native tools invoke the existing CLIs; `eu4_replay` is development execution, not qualification. Deadline, checkpoint, cancellation and containment limits are in [dsh/README.md](dsh/README.md).
 
@@ -409,7 +413,7 @@ The historical background plan must explicitly enable the focus guard. Injected-
 
 If BetterDisplay isolation cannot be established or maintained, refuse or terminate the live acquisition. Never fall back to foreground execution, activate EU4, send global input events or move unrelated windows.
 
-Live capture remains operator-authorized and is not exposed through the autonomous development tools. The pinned external procedure is `automation/gfx_display.py` at historical revision `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`; it is an operator-side dependency, not part of the maintained build.
+Live capture runs inside an operator-authorized bounded session: the operator-bound configuration supplies the pinned executable, approved libraries, display procedure, permitted scope, per-experiment duration, remaining session deadline and admitted output location; the agent supplies scientific selectors. The pinned external procedure is `automation/gfx_display.py` at historical revision `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`; it is an operator-side dependency (or extracted minimal maintained behaviour), not part of the maintained build.
 
 ## 15. Completion requirements
 

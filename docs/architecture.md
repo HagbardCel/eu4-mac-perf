@@ -244,33 +244,20 @@ validator revision before an aggregate pass can be claimed.
 
 Static analysis, emulated original execution, authentic original EU4 execution, synthetic fixtures and candidate execution remain distinguishable in every conclusion. Qualification decisions belong to `validation/`, never to the code under test.
 
-## Protected-reference read isolation (decision, not implemented)
+## Reference-corpus limitations (accepted)
 
 Routine development runs under the same user identity as the trusted validator.
 The installed DSH sandbox restricts writes, not reads; tool-level path admission
-governs only the native scientific tools. The agent's shell, ordinary file
-tools, language runtimes and candidate descendants can read protected expected
-references, and a same-user ACL cannot distinguish the agent from the validator.
-Protected-reference read isolation is therefore **not established**.
+governs only the native scientific tools. The agent's shell, ordinary file tools,
+language runtimes and candidate descendants can read protected expected
+references. Additional agent-wide read isolation is therefore **not established**.
 
-The narrow implementation decision (operator approval required; not implemented
-in this pass):
-
-- Reuse the existing Seatbelt confinement in `validation/worker.py` (deny by
-  default, explicit readable input and executables, a fresh writable output) for
-  the validator, so the validator reads only the withheld reference it needs.
-- Run the validator through an independently controlled launch path (a distinct
-  execution identity or a launchd job) that holds the protected-evidence grants;
-  the agent's DSH process tree runs without them.
-- Preserve permitted original-analysis inputs (pinned executable, Ghidra
-  project, import metadata) and research/development artifacts.
-- Acceptance is deterministic access testing, not an autonomous session: each
-  agent mechanism (shell, file tools, Python/Node runtimes, candidate
-  descendants) attempts to read an existing protected reference and is denied;
-  the trusted validator reads and returns authorized summaries.
-- Rejected: same-user ACLs, machine-wide permission changes without approval,
-  and a new security subsystem. The separate identity plus the existing worker
-  profile is the smallest mechanism.
-
-Estimated maintained LOC: 150–300 plus operator-managed account/permissions;
-the protected evidence archive is not modified. This remains an operator gate.
+The operator accepts this limitation for initial autonomous migration. The
+qualification corpus is a regression and independent-execution reference corpus,
+not a demonstrated blinded holdout. The retained boundaries remain: the candidate
+is compiled and executed independently of the validator; the validator owns case
+selection, observation and verdict; protected evidence has write restrictions;
+the trusted worker confinement and path-admission rules apply; and case-specific
+rendering logic or expected-output substitution remain prohibited. If actual
+agent behaviour demonstrates inappropriate reference use or case specialization,
+a targeted response follows the observed mechanism.

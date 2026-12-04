@@ -37,11 +37,11 @@ and the decisions required are recorded in the
 
 | Record | Value |
 | --- | --- |
-| Foundation source census | 31,033 maintained lines, **within** the proposed 31,100 exceptional foundation ceiling (67 headroom) and 1,533 over the 29,500 target; see [budget.md](budget.md) |
-| Maintained Python suite | 139 tests, all pass; five evidence/host-dependent skips |
+| Foundation source census | 30,896 maintained lines after the Phase A process simplification, **within** the proposed 31,100 exceptional foundation ceiling (204 headroom) and 1,396 over the 29,500 target; see [budget.md](budget.md) |
+| Maintained Python suite | 134 tests, all pass; five evidence/host-dependent skips |
 | Native DSH integration | 6 tests, all pass |
 | Trusted self-test | Executed at `c83c35d4` (acceptance-preparation head) and at `0aec2b5c`; ten mandatory cases exact, aggregate `fail` by design. `9523d08b` is documentation-only after the 0aec2b5c execution; no independent qualification is claimed. |
-| Read isolation | Tool-level path admission only; DSH read denial not established |
+| Reference corpus | Regression and independent-execution reference, not a blinded holdout; additional read isolation is not established and is not a completion gate (operator-accepted limitation) |
 | Remaining workbench allocation | 2,700–4,400 lines submitted for operator review |
 
 ## Capability status
@@ -62,7 +62,7 @@ and the decisions required are recorded in the
 | Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. |
 | Original-function differential | Implemented for two functions | One experiment declares the candidate function, resolved original function identity and comparison scope, runs the original window as emulated-original evidence and the reconstructed function through the trusted generic host, and compares the complete declared effects. Development roles/protocols/comparison live in `renderer/engine/function_experiments.py`; the trusted qualification observation adapter is compiled from the validator. The Ghidra controls are two positive whole-function original/candidate comparisons (`_GfxSetConstantBuffer`, `_GfxForceWireframe`) and one original-identity refusal integration; offset-`0x20`, uncompared-region and identity/scope violations are falsified. See [function-differential.md](knowledge/functions/function-differential.md). |
 | Emulated original-function execution | Implemented and development-verified | Bounded Ghidra P-code execution of a declared instruction window or function invocation with explicit registers, multiple declared memory regions, access modes, a bounded stack and register/memory observations. Window completion is distinct from a verified normal return; executable writes are refused; requested initial memory/registers, region identities and access counts are admitted; the supported register domain is declared. `_GfxForceWireframe` reproduces its static contract; the [`_GfxSetConstantBuffer` observation](knowledge/functions/_GfxSetConstantBuffer/emulated-observation-20261204.md) exercises the handle, context and buffer regions. Emulated-original evidence is distinct from native and live observation. |
-| Native original-function observation | Implemented, five bounded observations | Operator-authorized LLDB launch through the shared original-process owner: pinned executable and loaded-library identity (path, UUID, supplied digest), entry/exit registers, memory resolved once at entry, return boundary, thread and stack checks, the actual qualified display and window geometry checks, and a verified debuggee termination with settings restoration. Five `_GfxSetConstantBuffer` observations are retained; v5 records the corrected window/lifecycle evidence. Retained as research evidence, not qualification. |
+| Native original-function observation | Implemented, five bounded observations | Operator-authorized LLDB launch through the shared original-process owner: pinned executable and loaded-library identity (path, UUID, supplied digest), entry/exit registers, memory resolved once at entry, return boundary, thread and stack checks, the actual qualified display and window geometry checks, and a verified debuggee termination with settings restoration. Phase A simplified the owner: the completed debugger is the termination owner and is not signalled again; an interrupted or timed-out launch receives bounded emergency PID cleanup from the positive acquired receipt, without process-generation identity checks. Five `_GfxSetConstantBuffer` observations are retained; v5 records the corrected window/lifecycle evidence. Retained as research evidence, not qualification. |
 | Authentic menu frame | Development only | 331-operation OpenGL workload retained under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/`. Four offscreen observations are exact; the terrain-prepass texture and final composite retain known residuals. Not admitted and not qualified. |
 | DSH integration | Implemented and tested | `dsh/` is unchanged by the consolidation; it exposes the existing scientific CLIs as native tools. |
 
@@ -117,7 +117,7 @@ qualification.
 
 | Control | Result |
 | --- | --- |
-| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 139 tests, all pass; five evidence- or host-dependent cases skipped in the Ghidra-provisioned run |
+| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 134 tests, all pass; five evidence- or host-dependent cases skipped in the Ghidra-provisioned run |
 | Native DSH integration (`node --test dsh/plugin/tests/integration.test.js`) | 6 tests, all pass |
 | Trusted qualification self-test | all ten mandatory cases returned `exact`; `--self-test` never produces an aggregate pass |
 | Native tool surface | `eu4_replay` ordered observations, `eu4_compare` image and manifest modes, `eu4_translate` and `eu4_inspect` route through the existing CLIs; path admission and mixed-mode refusal are unchanged |
@@ -176,13 +176,13 @@ report SHA-256. Historical receipts are provenance, not current authority.
 - Metal refuses framebuffer sRGB conversion, alpha test, colour logic
   operations, polygon offset, non-default depth range and instanced draws. These
   are explicit refusals, not approximations.
-- Complete-frame acquisition and broad live EU4 execution are not implemented.
-  Native function observation exists as an operator-authorized, bounded tool;
-  it is not exposed through the autonomous DSH tools. Multi-frame execution is
-  development-tested with synthetic two-frame workloads; authentic frame
-  sequences and startup execution are not acquired or replayed. The WP4
-  complete-frame acquisition scope and its budget approval request are in
-  [docs/budget.md](budget.md#pending-growth-approval-complete-frame-acquisition).
+- Authentic live function observation and continuous rendering acquisition are
+  the next development priority (Phases B–D), not yet implemented. Native
+  function observation exists as an operator-authorized, bounded tool; the native
+  live tools and the authentic original-side differential are not yet exposed.
+  Multi-frame execution is development-tested with synthetic two-frame
+  workloads; authentic frame sequences and startup execution are not acquired or
+  replayed.
 - The complete authentic menu frame is not currently replayable: the corrected
   array-prefix admission refuses seven draws until a complete active-interface
   capture exists. The historical 25-pixel Metal and 18,603-pixel GL results are

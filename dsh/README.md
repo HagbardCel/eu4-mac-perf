@@ -173,8 +173,10 @@ Reconnecting to an existing session is not a new authorisation window.
 
 ## Honest limits
 
-- Offline retained evidence only. Live EU4 launch, capture, profiling, agent
-  delegation and automatic promotion are outside this integration.
+- Retained evidence and development execution; authentic live EU4 observation is
+  the intended next workbench capability. Live launch/capture runs only within an
+  operator-authorized bounded session; profiling, agent delegation and automatic
+  promotion remain outside this integration.
 - Workers deliberately detached beyond DSH's process-group observation, or
   killed by an unconditional `SIGKILL`, are outside the cancellation guarantee.
 - `workspace-write` restricts writes; it is not a filesystem-read boundary.

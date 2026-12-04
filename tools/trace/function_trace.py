@@ -65,22 +65,6 @@ def _memory(process, addresses, records, error):
     return values
 
 
-def _process_start(pid):
-    """The process generation start recorded at acquisition, if available."""
-    try:
-        repo = os.environ.get("EU4_REPO_ROOT")
-        if repo and repo not in sys.path:
-            sys.path.insert(0, repo)
-        from tools import process as process_owner
-        completed = process_owner.run(
-            ["ps", "-o", "lstart=", "-p", str(pid)], timeout=5)
-        if completed.returncode == 0:
-            return (completed.stdout or "").strip() or None
-    except (OSError, TimeoutError):
-        pass
-    return None
-
-
 def main(debugger):
     spec = json.loads(open(os.environ["EU4_TRACE_SPEC"], encoding="utf-8").read())
     observation = {
@@ -112,12 +96,10 @@ def main(debugger):
         _write(spec, observation)
         return
     observation["pid"] = process.GetProcessID()
-    observation["process_start"] = _process_start(observation["pid"])
     pid_path = os.path.join(os.path.dirname(spec["out"]), "game.pid")
     try:
         with open(pid_path, "w", encoding="utf-8") as handle:
-            json.dump({"pid": observation["pid"],
-                       "start": observation["process_start"]}, handle)
+            handle.write(str(observation["pid"]))
     except OSError as error:
         observation["pid_capture_error"] = str(error)
     try:
@@ -245,7 +227,11 @@ def main(debugger):
             and exit_rsp == entry_rsp + 8)
         observation["status"] = "captured"
     finally:
-        process.Kill()
+        try:
+            process.Kill()
+            observation["killed"] = True
+        except Exception:
+            observation["killed"] = False
         _write(spec, observation)
 
 

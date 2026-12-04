@@ -10,7 +10,6 @@ returns the raw observation for the caller's scientific admission.
 
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 from pathlib import Path
@@ -103,153 +102,87 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
     }
 
 
-def _executable_path(pid: int) -> str | None:
-    """The executable path of a live process through libproc."""
+TERMINATION_GRACE = 5.0
+
+
+def _process_state(pid: int) -> str | None:
+    """The simple process state of an acquired pid, or None when unobservable."""
     try:
-        libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-        libproc.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_char_p,
-                                         ctypes.c_uint32]
-        libproc.proc_pidpath.restype = ctypes.c_int
-    except (OSError, AttributeError):
-        return None
-    buffer = ctypes.create_string_buffer(4096)
-    if libproc.proc_pidpath(pid, buffer, len(buffer)) <= 0:
-        return None
-    return buffer.value.decode("utf-8", "replace")
-
-
-def _process_identity(pid: int, budget: float) -> dict | str | None:
-    """State, generation start and executable path, or absence/failure.
-
-    Returns a mapping for an observed process, "" for confirmed absence, and
-    None when the process state could not be observed.
-    """
-    try:
-        completed = process.run(
-            ["ps", "-o", "stat=,lstart=", "-p", str(pid)],
-            timeout=max(0.1, budget))
+        completed = process.run(["ps", "-o", "stat=", "-p", str(pid)], timeout=2)
     except (OSError, TimeoutError):
         return None
     if completed.returncode == 1:
         return ""
     if completed.returncode != 0:
         return None
-    text = (completed.stdout or "").strip()
-    if not text:
+    state = (completed.stdout or "").strip()
+    return state or None
+
+
+def _alive(pid: int) -> bool | None:
+    """Whether the acquired pid is running; None when the state is unavailable."""
+    state = _process_state(pid)
+    if state is None:
         return None
-    state, _, start = text.partition(" ")
-    start = start.strip()
-    if not state or not start:
-        return None
-    if state.startswith("Z"):
-        return {"state": state, "start": start, "path": None}
-    path = _executable_path(pid)
-    if not path:
-        return None
-    return {"state": state, "start": start, "path": path}
+    if not state:
+        return False
+    return not state.startswith("Z")
 
 
-def _remaining(deadline: float) -> float:
-    return max(0.0, deadline - time.monotonic())
+def _stop_game(pid: int | None, *, owner_exited: bool, deadline: float) -> dict:
+    """The one termination owner: the debugger, or bounded emergency cleanup.
 
-
-def _stop_game(pid: int | None, expected_exe: Path, expected_start: str | None,
-               deadline: float) -> dict:
-    """Terminate only the acquired process generation, verified before signals."""
-    record = {"started": pid is not None, "alive_before": False,
-              "sigterm": False, "sigkill": False, "state": None,
-              "identity_known": pid is None, "identity_mismatch": False,
-              "expected_start": expected_start, "observed_start": None,
-              "observed_path": None, "terminated": pid is None,
-              "reaped": pid is None, "zombie": False, "reason": None}
+    A completed debugger has already killed the debuggee; the owner is not
+    signalled again. Only an interrupted or timed-out launch is terminated here
+    by the positive acquired pid, within the cleanup budget.
+    """
+    record = {"started": pid is not None,
+              "owner": "debugger" if owner_exited else "emergency",
+              "identity_known": True, "terminated": pid is None,
+              "alive_before": False, "sigterm": False, "sigkill": False,
+              "state": None, "reaped": False, "owner_terminated": owner_exited,
+              "reason": None}
     if pid is None:
         return record
-    identity = _process_identity(pid, min(5.0, _remaining(deadline)))
-    record["state"] = identity.get("state") if isinstance(identity, dict) else identity
-    if identity is None:
-        record["reason"] = "the process state is unavailable"
-        return record
-    if identity == "":
-        record["identity_known"] = True
+    if owner_exited:
+        # The owning debugger killed the debuggee as it exited; do not signal again.
         record["terminated"] = True
-        record["reaped"] = True
         return record
-    record["observed_start"] = identity["start"]
-    record["observed_path"] = identity["path"]
-    if identity["state"].startswith("Z"):
-        record["identity_known"] = True
-        record["zombie"] = True
+    alive = _alive(pid)
+    if alive is None:
+        record["reason"] = "the acquired process state is unavailable"
+        return record
+    record["state"] = "alive" if alive else ""
+    record["alive_before"] = alive
+    if not alive:
         record["terminated"] = True
-        record["reaped"] = False
         return record
-    expected = str(expected_exe)
-    record["identity_known"] = (
-        expected_start is not None and identity["start"] == expected_start
-        and identity["path"] == expected)
-    if not record["identity_known"]:
-        record["identity_mismatch"] = True
-        record["reason"] = (
-            "the pid does not match the acquired executable generation")
-        return record
-    record["alive_before"] = True
     try:
         os.kill(pid, signal.SIGTERM)
         record["sigterm"] = True
     except ProcessLookupError:
         record["terminated"] = True
-        record["reaped"] = True
         return record
-
-    def wait() -> bool:
+    for forced in (False, True):
         stop = min(time.monotonic() + TERMINATION_GRACE, deadline)
         while time.monotonic() < stop:
-            current = _process_identity(pid, min(1.0, _remaining(deadline)))
-            if current == "":
-                record["state"] = ""
+            alive = _alive(pid)
+            if alive is None:
+                record["reason"] = "the acquired process state became unavailable"
+                return record
+            if not alive:
                 record["terminated"] = True
-                record["reaped"] = True
-                return True
-            if isinstance(current, dict):
-                record["state"] = current["state"]
-                if current["state"].startswith("Z"):
-                    record["state"] = current["state"]
-                    record["zombie"] = True
-                    record["terminated"] = True
-                    record["reaped"] = False
-                    return True
-                if (current["start"] != expected_start
-                        or current["path"] != expected):
-                    record["identity_mismatch"] = True
-                    record["reason"] = (
-                        "the pid was reused while the process was being cleaned up")
-                    return True
+                return record
             time.sleep(0.1)
-        return False
-
-    if wait():
-        return record
-    # Revalidate immediately before the forced signal.
-    current = _process_identity(pid, min(1.0, _remaining(deadline)))
-    if current == "":
-        record["terminated"] = True
-        record["reaped"] = True
-        return record
-    if not isinstance(current, dict) or current["start"] != expected_start or             current["path"] != expected:
-        record["identity_mismatch"] = True
-        record["reason"] = "the process identity changed before forced termination"
-        return record
-    try:
-        os.kill(pid, signal.SIGKILL)
-        record["sigkill"] = True
-    except ProcessLookupError:
-        record["terminated"] = True
-        record["reaped"] = True
-        return record
-    if wait():
-        return record
-    current = _process_identity(pid, min(1.0, _remaining(deadline)))
-    record["state"] = current.get("state") if isinstance(current, dict) else current
-    record["terminated"] = current == ""
+        if forced:
+            break
+        try:
+            os.kill(pid, signal.SIGKILL)
+            record["sigkill"] = True
+        except ProcessLookupError:
+            record["terminated"] = True
+            return record
+    record["reason"] = "the acquired process did not exit within the cleanup budget"
     return record
 
 
@@ -277,48 +210,35 @@ def _restore_settings(path: Path, before: bytes | None) -> dict:
 
 
 def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:
-    file_pid = file_start = None
+    pid = None
     source = None
     if pid_path.is_file():
         try:
-            record = json.loads(pid_path.read_text(encoding="utf-8"))
+            value = int(pid_path.read_text(encoding="utf-8").strip())
         except (OSError, ValueError):
-            record = None
-        if isinstance(record, dict):
-            value, start = record.get("pid"), record.get("start")
-            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                file_pid = value
-                source = "pid-file"
-                if isinstance(start, str) and start:
-                    file_start = start
+            value = None
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            pid = value
+            source = "pid-file"
     observation = None
     if observation_path.is_file():
         try:
             observation = json.loads(observation_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             observation = None
-    observation_pid = observation_start = None
-    if isinstance(observation, dict):
-        value, start = observation.get("pid"), observation.get("process_start")
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-            observation_pid = value
-            if isinstance(start, str) and start:
-                observation_start = start
+    declared = observation.get("pid") if isinstance(observation, dict) else None
+    if not (isinstance(declared, int) and not isinstance(declared, bool)
+            and declared > 0):
+        declared = None
     status = observation.get("status") if isinstance(observation, dict) else None
     launch_failed = status == "launch-failed"
     conflict = None
-    if (file_pid is not None and observation_pid is not None
-            and file_pid != observation_pid):
+    if pid is not None and declared is not None and pid != declared:
         conflict = "the retained pid records disagree"
-    elif (file_pid is not None and observation_pid == file_pid
-            and file_start is not None and observation_start is not None
-            and file_start != observation_start):
-        conflict = "the retained process-generation records disagree"
-    pid = file_pid if file_pid is not None else observation_pid
-    start = file_start if file_pid is not None else observation_start
-    if source is None and observation_pid is not None:
+    if pid is None and declared is not None:
+        pid = declared
         source = "observation"
-    return pid, start, source, not launch_failed, launch_failed, observation, conflict
+    return pid, source, not launch_failed, launch_failed, observation, conflict
 
 
 def run(script: Path, request: dict, *, exe: Path, timeout: float,
@@ -367,13 +287,15 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
     finally:
         stdout, stderr = ((completed.stdout or "", completed.stderr or "")
                           if completed else ("", ""))
-        pid, start, source, possible, launch_failed, observation, conflict = (
+        pid, source, possible, launch_failed, observation, conflict = (
             _launch_evidence(pid_path, observation_path))
+        owner_exited = isinstance(observation, dict) and (
+            observation.get("killed") is True)
         cleanup_error = None
         try:
             cleanup = _stop_game(
                 None if conflict is not None else pid,
-                Path(exe).resolve(), start, deadline)
+                owner_exited=owner_exited, deadline=deadline)
         except BaseException as error:
             cleanup_error = str(error)
             cleanup = {"started": pid is not None, "identity_known": False,
@@ -403,7 +325,7 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                      "cleanup_reserve_s": cleanup_reserve,
                      "timed_out": timed_out, "interrupted": interrupted is not None,
                      "launch_possible": possible, "launch_failed": launch_failed,
-                     "pid": pid, "pid_source": source, "process_start": start,
+                     "pid": pid, "pid_source": source,
                      "cleanup_error": cleanup_error,
                      "observation_status": (observation.get("status")
                                             if isinstance(observation, dict) else None),
