@@ -41,9 +41,11 @@ def observation(spec: dict, *, status: str = "observed") -> dict:
     display = spec.get("display") or {}
     loaded = {
         "placement": {"path": display.get("placement_library"),
-                      "valid": True, "load_address": 0x1000},
+                      "valid": True, "load_address": 0x1000,
+                      "uuid": "placement-uuid"},
         "isolation": {"path": display.get("isolation_library"),
-                      "valid": True, "load_address": 0x2000}}
+                      "valid": True, "load_address": 0x2000,
+                      "uuid": "isolation-uuid"}}
     document = dict(MANIFEST, status=status,
                     launch={"executable": spec["exe"]},
                     function={"frame": spec["function"], "entry_rva": spec["rva"],
@@ -52,7 +54,7 @@ def observation(spec: dict, *, status: str = "observed") -> dict:
                     loaded_libraries=loaded)
     if display.get("window_probe"):
         document["window_observation"] = {
-            "on_display": True, "frontmost_is_target": False,
+            "ok": True, "on_display": True, "frontmost_is_target": False,
             "frontmost_pid": 1, "windows": [
                 {"owner_pid": 7, "onscreen": True, "on_display": True,
                  "bounds": [1755, 28, 1728, 1117]}]}
@@ -73,11 +75,18 @@ class TraceRequestTests(unittest.TestCase):
                 trace._memory_spec(value)
 
     def test_observation_admission(self):
+        libs = support.scratch(self)
+        placement = libs / "placement.dylib"
+        isolate = libs / "isolate.dylib"
+        placement.write_bytes(b"placement")
+        isolate.write_bytes(b"isolate")
         request = {"executable": "/pinned/eu4", "function": "GfxSetConstantBuffer",
                    "rva": "0x15ec36a", "registers": ["rdi"],
                    "memory": [{"name": "context", "size": 304}],
-                   "display": {"placement_library": "/libs/placement.dylib",
-                               "isolation_library": "/libs/isolate.dylib"}}
+                   "display": {"placement_library": str(placement),
+                               "isolation_library": str(isolate),
+                               "placement_library_sha256": trace.sha256_file(placement),
+                               "isolation_library_sha256": trace.sha256_file(isolate)}}
         base = {"exe": "/pinned/eu4", "function": "GfxSetConstantBuffer",
                 "rva": "0x15ec36a", "registers": ["rdi"],
                 "memory": request["memory"], "display": request["display"]}
@@ -105,7 +114,7 @@ class TraceRequestTests(unittest.TestCase):
                 with self.assertRaises(trace.TraceError):
                     trace._admit(refused, request, Path("/tmp"))
         probed = dict(request, display=dict(request["display"],
-                                            window_probe="/libs/probe"))
+                                            window_probe=str(libs / "probe")))
         document = trace._admit(observation(dict(base, display=probed["display"])),
                                 probed, Path("/tmp"))
         self.assertEqual(document["status"], "observed")
@@ -124,6 +133,36 @@ class TraceRequestTests(unittest.TestCase):
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
+
+    def test_original_process_terminates_and_restores(self):
+        import subprocess
+        import sys
+        child = subprocess.Popen([sys.executable, "-c",
+                                  "import time; time.sleep(30)"])
+        try:
+            record = trace.original_process._stop_game(child.pid)
+            self.assertTrue(record["terminated"], record)
+            child.wait(timeout=5)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+        root = support.scratch(self)
+        settings = root / "settings.txt"
+        settings.write_bytes(b"before")
+        settings.write_bytes(b"after")
+        record = trace.original_process._restore_settings(settings, b"before")
+        self.assertTrue(record["restored"], record)
+        self.assertEqual(settings.read_bytes(), b"before")
+        settings.unlink()
+        record = trace.original_process._restore_settings(settings, b"before")
+        self.assertTrue(record["restored"], record)
+        self.assertEqual(settings.read_bytes(), b"before")
+        settings.unlink()
+        settings.write_bytes(b"created")
+        record = trace.original_process._restore_settings(settings, None)
+        self.assertTrue(record["restored"], record)
+        self.assertFalse(settings.exists())
 
     def test_identity_and_isolation_are_refused_before_launch(self):
         root = support.scratch(self)
@@ -165,6 +204,7 @@ class TraceRequestTests(unittest.TestCase):
             return __import__("subprocess").CompletedProcess(command, 0, "", "")
         with mock.patch.object(trace.original_process, "sha256_file",
                                side_effect=digest), \
+                mock.patch.object(trace, "sha256_file", side_effect=digest), \
                 mock.patch.object(trace.original_process.process, "run",
                                   side_effect=spawn):
             document = trace.observe(

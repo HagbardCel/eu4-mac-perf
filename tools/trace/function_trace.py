@@ -11,7 +11,7 @@ recorded invocation; it is not qualification.
 import json
 import os
 import struct
-import subprocess
+import sys
 import time
 
 import lldb
@@ -23,11 +23,7 @@ def _register_value(frame, name):
 
 
 def _registers(frame, names):
-    values = {}
-    for name in names:
-        register = frame.FindRegister(name)
-        values[name] = register.GetValueAsUnsigned() if register.IsValid() else None
-    return values
+    return {name: _register_value(frame, name) for name in names}
 
 
 def _resolve(process, frame, source, indirection, offset, error):
@@ -100,6 +96,12 @@ def main(debugger):
         _write(spec, observation)
         return
     observation["pid"] = process.GetProcessID()
+    pid_path = os.path.join(os.path.dirname(spec["out"]), "game.pid")
+    try:
+        with open(pid_path, "w", encoding="utf-8") as handle:
+            handle.write(str(observation["pid"]))
+    except OSError:
+        pass
     try:
         module = target.FindModule(lldb.SBFileSpec(spec["exe"]))
         if module.IsValid():
@@ -145,6 +147,7 @@ def main(debugger):
                 if module.IsValid():
                     record["valid"] = True
                     record["load_address"] = module.GetObjectFileHeaderAddress().GetLoadAddress(target)
+                    record["uuid"] = module.GetUUIDString() or ""
             loaded[role] = record
         observation["loaded_libraries"] = loaded
         observation["function"] = {
@@ -167,20 +170,25 @@ def main(debugger):
         window_probe = display.get("window_probe")
         if window_probe:
             try:
-                probed = subprocess.run(
+                repo = os.environ.get("EU4_REPO_ROOT")
+                if repo and repo not in sys.path:
+                    sys.path.insert(0, repo)
+                from tools import process as process_owner
+                probed = process_owner.run(
                     [window_probe, "--pid", str(process.GetProcessID()),
-                     "--window-pos", display.get("window_pos", ""),
-                     "--window-size", display.get("window_size", ""),
-                     "--display-origin", display.get("origin", ""),
-                     "--display-size", display.get("size", "")],
-                    capture_output=True, text=True, timeout=10)
+                     "--window-pos", str(display.get("window_pos", "")),
+                     "--window-size", str(display.get("window_size", "")),
+                     "--display-id", str(display.get("id", "")),
+                     "--display-origin", str(display.get("origin", "")),
+                     "--display-size", str(display.get("size", ""))],
+                    timeout=10)
                 if probed.returncode == 0:
                     observation["window_observation"] = json.loads(probed.stdout)
                 else:
                     observation["window_observation"] = {
                         "error": f"window probe exited {probed.returncode}",
-                        "stderr": probed.stderr[-500:]}
-            except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+                        "stderr": (probed.stderr or "")[-500:]}
+            except (OSError, TimeoutError, ValueError) as exc:
                 observation["window_observation"] = {"error": str(exc)}
         entry_addresses = _resolved(process, frame, spec["memory"], error)
         observation["memory"] = {
@@ -209,23 +217,7 @@ def main(debugger):
         observation["stack_matched"] = (
             isinstance(entry_rsp, int) and isinstance(exit_rsp, int)
             and exit_rsp == entry_rsp + 8)
-        loaded_ok = all(record.get("valid") for record in loaded.values())
-        window = observation.get("window_observation")
-        window_ok = (window is None or
-                     (isinstance(window, dict) and
-                      window.get("on_display") is True and
-                      window.get("frontmost_is_target") is False))
-        complete = (
-            observation["returned"] and observation["return_matched"]
-            and observation["stack_matched"] and loaded_ok and window_ok
-            and all(value is not None
-                    for phase in ("entry", "exit")
-                    for value in observation["registers"][phase].values())
-            and all(record.get("address") is not None
-                    and record.get("bytes") is not None
-                    for phase in ("entry", "exit")
-                    for record in observation["memory"][phase].values()))
-        observation["status"] = "observed" if complete else "incomplete"
+        observation["status"] = "captured"
     finally:
         process.Kill()
         _write(spec, observation)

@@ -210,6 +210,7 @@ groups = {
                              "dsh/plugin/tools.js"),
     "shared": lambda p: p in ("tools/compare.py", "tools/evidence.py",
                               "tools/process.py", "tools/original_process.py",
+                              "tools/window_probe.mm",
                               "renderer/draw_semantics.h", "renderer/sha256.h"),
     "build": lambda p: p in ("CMakeLists.txt", "dsh/provision.sh",
                              "dsh/plugin/package.json",

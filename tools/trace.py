@@ -16,7 +16,7 @@ import re
 import sys
 
 from tools import original_process
-from tools.evidence import EvidenceError, root
+from tools.evidence import EvidenceError, root, sha256_file
 
 TARGET = original_process.TARGET
 SCRIPT = Path(__file__).resolve().parent / "trace/function_trace.py"
@@ -84,14 +84,15 @@ def observe(exe: Path, function: str, rva: str, *, registers: list[str],
 
 def _admit(observation: dict, request: dict, destination: Path) -> dict:
     status = observation.get("status")
-    if status not in ("observed", "incomplete", "no-invocation",
+    if status not in ("captured", "observed", "incomplete", "no-invocation",
                       "unknown-function", "launch-failed"):
         raise TraceError(f"trace produced an unknown status {status!r}")
     if observation.get("launch", {}).get("executable") != request["executable"]:
         raise TraceError("trace observation does not name the requested executable")
     if observation.get("schema") != "native-function-observation/v3":
         raise TraceError("the trace observation schema is not supported")
-    if status != "observed":
+    if status in ("incomplete", "no-invocation", "unknown-function",
+                  "launch-failed"):
         return observation
     function = observation.get("function") or {}
     if function.get("frame") != request["function"]:
@@ -151,21 +152,36 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
     loaded = observation.get("loaded_libraries")
     if not isinstance(loaded, dict):
         raise TraceError("the trace did not observe the loaded isolation libraries")
-    for role, expected in (("placement", display.get("placement_library")),
-                           ("isolation", display.get("isolation_library"))):
+    for role, expected, digest in (
+            ("placement", display.get("placement_library"),
+             display.get("placement_library_sha256")),
+            ("isolation", display.get("isolation_library"),
+             display.get("isolation_library_sha256"))):
         record = loaded.get(role)
         if (not isinstance(record, dict) or record.get("valid") is not True or
-                record.get("path") != expected):
+                record.get("path") != expected or
+                not isinstance(record.get("uuid"), str) or not record["uuid"]):
             raise TraceError(
                 f"the {role} library was not observed as loaded")
+        try:
+            observed_digest = sha256_file(Path(record["path"]))
+        except OSError:
+            raise TraceError(
+                f"the loaded {role} library cannot be re-identified") from None
+        if digest is not None and observed_digest != digest:
+            raise TraceError(
+                f"the loaded {role} library does not match the supplied library")
     if display.get("window_probe") is not None:
         window = observation.get("window_observation")
         if not isinstance(window, dict):
             raise TraceError("the trace did not observe the window placement")
+        if window.get("ok") is not True:
+            raise TraceError("the window placement checks did not all hold")
         if window.get("on_display") is not True:
             raise TraceError("the game window is not on the qualified display")
         if window.get("frontmost_is_target") is not False:
             raise TraceError("the game window is frontmost during acquisition")
+    observation["status"] = "observed"
     observation["image_base"] = image_base
     observation["return_address"] = observation.get("return_address")
     return observation
