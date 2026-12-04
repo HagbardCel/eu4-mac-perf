@@ -200,6 +200,13 @@ ORDERED_CONTINUITY = {   'architecture': 'arm64',
                           '22885a34dcf16cd256542569011d2aa7f59ec7c58481c8b4765724187c1c6d2d'],
     'workload': 'ordered-resource-continuity'}
 
+ORDERED_CONTINUITY["sampled_sha256"] = {
+    "1:0": "3a3018e9d3b8632f6804b15bdd7088cfca390b71c2ab56b49db39b763a8193e7",
+    "3:0": "6b9f18a0965a1065642f519799eb99563df3c994db4adfa26f55fac46b8134a9",
+    "5:0": "d978dae054459228e57ddb939e6719151a90ba468fd13c780880f22f5bc45449",
+    "6:0": "385ae4c0533d0b43ba20f550dce029a99c04562eb4d0a90d7368a69ed08adc1e",
+}
+
 CASES["ordered-gl"] = {**ORDERED_CONTINUITY, "kind": "ordered-gl"}
 CASES["ordered-metal"] = {**ORDERED_CONTINUITY, "kind": "ordered-metal",
                          "translated": True}
