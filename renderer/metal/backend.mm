@@ -34,7 +34,6 @@ static const Eu4MetalProgram kSpriteProgram = {
     EU4_METAL_NO_BINDING,
 };
 
-/* Shared Metal vertex/index/uniform buffer domain. */
 static const uint32_t kUniformBinding = EU4_METAL_UNIFORM_BINDING;
 /* setVertexBytes/setFragmentBytes is limited to 4 KiB on macOS. */
 static const size_t kInlineUniformLimit = 4096u;
