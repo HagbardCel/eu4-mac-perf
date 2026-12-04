@@ -78,6 +78,9 @@ class ResearchTests(unittest.TestCase):
 
     def _emulation_response(self, **changes):
         result = {
+            "scope": "instruction_window", "completion": "instruction_window",
+            "normal_return": False, "return_pc": None,
+            "entry_rsp": "0x101de4ff8", "exit_rsp": "0x101de4ff8",
             "entry_rva": "0x15ed175", "end_rva": "0x15ed182",
             "executed_instructions": 5, "max_steps": 64,
             "termination": "boundary", "status": "completed",
@@ -89,13 +92,24 @@ class ResearchTests(unittest.TestCase):
             "stack": {"address": "0x101de5000", "size": 0x2000,
                       "access": "read_write", "pre": "cc" * 0x2000,
                       "post": "cc" * 0x2000},
-            "access": {"reads": 3, "writes": 1, "undeclared": 0,
-                       "truncated": False},
-            "undeclared": [],
-            "initial_registers": {"RDI": "0x101de4000", "RSP": "0x101de4ff8",
+            "access": {"reads": 3, "writes": 1, "code_reads": 2,
+                       "code_writes": 0, "stack_reads": 1,
+                       "stack_writes": 0, "declared_reads": 0,
+                       "declared_writes": 1, "undeclared": 0,
+                       "undeclared_reads": 0, "undeclared_writes": 0,
+                       "executable_writes": 0},
+            "undeclared": [], "violations": [],
+            "initial_registers": {"RDI": "0x101de4000", "RSI": "0x7f",
+                                  "RSP": "0x101de4ff8",
                                   "RIP": "0x1015ed175", "RAX": "0xdeadbeef"},
-            "registers": {"RDI": "0x101de4000", "RSP": "0x1015ed4ff8",
+            "registers": {"RDI": "0x101de4000", "RSI": "0x7f",
+                          "RSP": "0x1015ed4ff8",
                           "RIP": "0x1015ed182", "RAX": "0xdeadbeef"},
+            "supported": {"registers": ["RAX", "RBX", "RCX", "RDX", "RSI",
+                                        "RDI", "RBP", "R8", "R9", "R10", "R11",
+                                        "R12", "R13", "R14", "R15"],
+                          "engine_registers": ["RSP", "RIP"],
+                          "excluded_state": ["RFLAGS", "XMM"]},
             "tool": {"name": "ghidra-pcode-emulator", "version": "12.2"},
             "unsupported": []}
         result.update(changes)
@@ -121,6 +135,93 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(document["project_metadata_sha256"],
                          evidence.sha256_bytes(self.metadata.read_bytes()))
 
+    def test_emulation_state_and_regions_are_reconciled(self):
+        base = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+                "max_steps": 64,
+                "regions": [{"address": "0x101de4000", "bytes": "00" * 16,
+                             "access": "read_write"}],
+                "registers": {"RSI": "0x7f"}}
+        document = self._run_emulate(base, self._emulation_response())
+        self.assertEqual(document["status"], "completed")
+        # Inconsistent requested pre-state is refused, not accepted as observed.
+        pre = self._emulation_response()
+        pre["result"]["regions"][0]["pre"] = "ff" * 16
+        document = self._run_emulate(base, pre)
+        self.assertEqual(document["status"], "invalid")
+        self.assertIn("pre-state", document["detail"])
+        # Inconsistent initial registers are refused.
+        bad_register = self._emulation_response()
+        bad_register["result"]["initial_registers"]["RSI"] = "0x0"
+        document = self._run_emulate(base, bad_register)
+        self.assertEqual(document["status"], "invalid")
+        self.assertIn("initial register", document["detail"])
+        # Independently ordered region tables are matched by address.
+        swapped = self._emulation_response()
+        swapped["result"]["regions"].append(
+            {"address": "0x101de4100", "size": 4, "access": "read",
+             "pre": "00" * 4, "post": "00" * 4})
+        swapped["result"]["regions"].reverse()
+        request = dict(base, regions=[
+            {"address": "0x101de4000", "bytes": "00" * 16,
+             "access": "read_write"},
+            {"address": "0x101de4100", "bytes": "00" * 4, "access": "read"}])
+        document = self._run_emulate(request, swapped)
+        self.assertEqual(document["status"], "completed", document)
+        self.assertEqual([region["address"] for region in document["result"]["regions"]],
+                         ["0x101de4000", "0x101de4100"])
+        # A write to executable memory is refused.
+        executable = self._emulation_response()
+        executable["result"]["access"]["code_writes"] = 1
+        executable["result"]["access"]["writes"] = 2
+        executable["result"]["access"]["executable_writes"] = 1
+        executable["result"]["violations"] = [{
+            "kind": "write", "classification": "executable_write",
+            "address": "0x1015ed175", "size": 1}]
+        document = self._run_emulate(base, executable)
+        self.assertEqual(document["status"], "invalid")
+        self.assertIn("executable memory", document["detail"])
+        # Completion cannot be claimed without the corresponding termination.
+        inconsistent = self._emulation_response(termination="step_limit")
+        document = self._run_emulate(base, inconsistent)
+        self.assertEqual(document["status"], "invalid")
+        self.assertIn("claims completion", document["detail"])
+
+    def test_emulation_scope_and_completion_are_admitted(self):
+        base = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+                "max_steps": 64,
+                "regions": [{"address": "0x101de4000", "bytes": "00" * 16,
+                             "access": "read_write"}]}
+        window = self._run_emulate(base, self._emulation_response())
+        self.assertEqual(window["status"], "completed")
+        self.assertEqual(window["result"]["completion"], "instruction_window")
+        self.assertFalse(window["result"]["normal_return"])
+
+        request = dict(base, scope="function_invocation",
+                       return_rva="0x15ed190")
+        returned = hex(BASE + 0x15ED190)
+        invocation = self._run_emulate(request, self._emulation_response(
+            scope="function_invocation", completion="function_invocation",
+            normal_return=True, return_pc=returned, termination="return",
+            exit_rsp=hex(0x101DE4FF8 + 8)))
+        self.assertEqual(invocation["status"], "completed")
+        self.assertEqual(invocation["result"]["scope"], "function_invocation")
+        for change, message in (
+                ({"return_pc": "0x0"}, "return PC or stack"),
+                ({"exit_rsp": "0x101de4ff8"}, "return PC or stack"),
+                ({"normal_return": False}, "normal return"),
+                ({"completion": "instruction_window"}, "normal return")):
+            with self.subTest(change=change):
+                response = {"scope": "function_invocation",
+                            "completion": "function_invocation",
+                            "normal_return": True, "return_pc": returned,
+                            "termination": "return",
+                            "exit_rsp": hex(0x101DE4FF8 + 8)}
+                response.update(change)
+                document = self._run_emulate(
+                    request, self._emulation_response(**response))
+                self.assertEqual(document["status"], "invalid")
+                self.assertIn(message, document["detail"])
+
     def test_emulation_request_refusals_do_not_invoke_ghidra(self):
         base = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
                 "max_steps": 64,
@@ -140,7 +241,10 @@ class ResearchTests(unittest.TestCase):
                 ({"regions": [{"address": "0x101de4000", "size": 16,
                                "fill": 300, "access": "read"}]}, "fill is invalid"),
                 ({"registers": {"RSP": "0x1"}}, "engine-established"),
-                ({"registers": {"RAX": True}}, "invalid value")):
+                ({"registers": {"RAX": True}}, "invalid value"),
+                ({"scope": "full"}, "scope must"),
+                ({"scope": "function_invocation"}, "return_rva"),
+                ({"return_rva": "0x15ed190"}, "requires function_invocation")):
             with self.subTest(change=change):
                 document = self._run_emulate(dict(base, **change),
                                              self._emulation_response())
@@ -393,7 +497,9 @@ class EmulationIntegrationTests(unittest.TestCase):
         self.assertEqual(document["status"], "completed", document)
         result = document["result"]
         self.assertEqual(result["executed_instructions"], 5)
-        self.assertEqual(result["termination"], "boundary")
+        self.assertEqual(result["termination"], "return")
+        self.assertTrue(result["normal_return"])
+        self.assertEqual(result["completion"], "instruction_window")
         self.assertEqual(result["tool"]["name"], "ghidra-pcode-emulator")
         self.assertEqual(result["access"]["undeclared"], 0)
         region, = result["regions"]
@@ -407,7 +513,7 @@ class EmulationIntegrationTests(unittest.TestCase):
         self.assertEqual(result["initial_registers"]["RDI"], "0x101de4000")
         self.assertEqual(result["initial_registers"]["RAX"], "0xdeadbeef")
         self.assertEqual(result["initial_registers"]["RBP"], "0xfeedface")
-        self.assertEqual(result["registers"]["RIP"], "0x1015ed182")
+        self.assertEqual(result["registers"]["RIP"], "0x0")
 
         limited = research.emulate(dict(request, max_steps=1), timeout=300)
         self.assertEqual(limited["status"], "incomplete")
