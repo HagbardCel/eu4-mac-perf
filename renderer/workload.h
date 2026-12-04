@@ -294,6 +294,7 @@ typedef enum {
     EU4_OP_DRAW = 0,
     EU4_OP_CLEAR,
     EU4_OP_BUFFER_UPDATE,
+    EU4_OP_TEXTURE_UPDATE,
     EU4_OP_FRAME
 } Eu4OperationKind;
 
@@ -332,12 +333,21 @@ typedef struct {
     Eu4Bytes data;
 } Eu4BufferUpdate;
 
+/* A whole-level update of an uncompressed 2D texture resource. The payload is
+ * the declared level's tight rows; identity is the texture table index. */
+typedef struct {
+    uint32_t texture;
+    int32_t level;
+    Eu4Bytes data;
+} Eu4TextureUpdate;
+
 typedef struct {
     Eu4OperationKind kind;
     union {
         Eu4DrawOperation draw;
         Eu4Clear clear;
         Eu4BufferUpdate buffer_update;
+        Eu4TextureUpdate texture_update;
     } value;
 } Eu4Operation;
 

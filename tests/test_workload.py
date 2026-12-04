@@ -347,10 +347,10 @@ class OrderedWorkloadContractTests(unittest.TestCase):
             "feedback alias": (
                 lambda directory, d: feedback_alias(d), "invalid_input",
                 "samples the attachment it writes"),
-            "unevidenced texture update": (
+            "texture update without identity": (
                 lambda directory, d: d["operations"].append(
-                    {"kind": "texture_update"}),
-                "unsupported", "no admitted execution semantics"),
+                    {"kind": "texture_update", "level": 0}),
+                "invalid_input", "missing its identity"),
             "missing active uniform": (
                 lambda directory, d: reflected_array(directory, d, omit=True),
                 "unsupported", "complete active uniform set"),

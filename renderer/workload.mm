@@ -104,6 +104,7 @@ typedef struct {
     NSString *directory;
     NSMutableDictionary *by_id;       /* resource id -> NSData, retained by owner */
     NSMutableDictionary *buffer_by_id; /* resource id -> workload buffer index */
+    NSMutableDictionary *texture_by_id; /* resource id -> workload texture index */
     size_t buffer_capacity;
 } Eu4Loader;
 
@@ -557,6 +558,7 @@ static Eu4Status load_texture_resources(Eu4Loader *loader, Eu4Workload *workload
             Eu4Status status = register_identity(indices, identity, i, @"texture",
                                                  reason, size);
             if (status != EU4_OK) return status;
+            loader->texture_by_id[identity] = @((uint32_t)i);
             return load_texture_body(loader, record, &texture, i, reason, size);
         }, reason, size);
 }
@@ -839,6 +841,9 @@ static bool optional_array(NSDictionary *object, NSString *key, NSArray **out) {
     return true;
 }
 
+static Eu4Status level_payload(const Eu4TextureLevel *level, bool cube,
+                               uint64_t *payload, char *reason, size_t size);
+
 static Eu4Status load_draw_operation(Eu4Loader *loader, Eu4Workload *workload,
                                      NSDictionary *record, NSDictionary *targets,
                                      NSDictionary *programs, NSDictionary *textures,
@@ -933,11 +938,60 @@ static Eu4Status load_operation(Eu4Loader *loader, Eu4Workload *workload,
         operation->kind = EU4_OP_FRAME;
         return EU4_OK;
     }
-    if ([kind isEqualToString:@"texture_update"] ||
-        [kind isEqualToString:@"copy"]) {
-        /* No admitted canonical workload exercises these semantics. The
-           operation names are refused explicitly; they are not part of the
-           typed contract. */
+    if ([kind isEqualToString:@"texture_update"]) {
+        operation->kind = EU4_OP_TEXTURE_UPDATE;
+        Eu4TextureUpdate *update = &operation->value.texture_update;
+        NSString *identity = eu4_io_string(record, @"texture");
+        NSNumber *resolved = identity.length > 0 ? loader->texture_by_id[identity]
+                                                 : nil;
+        uint32_t level = 0;
+        if (resolved == nil || !eu4_io_field(record, @"level", &level) ||
+            !resource_bytes(loader, record, @"data", &update->data)) {
+            return fail(reason, size,
+                        @"texture update %lu is missing its identity, level or payload",
+                        (unsigned long)i);
+        }
+        uint32_t index = resolved.unsignedIntValue;
+        if (index >= workload->texture_count) {
+            return fail(reason, size,
+                        @"texture update %lu references a missing texture",
+                        (unsigned long)i);
+        }
+        const Eu4Texture *texture = &workload->textures[index];
+        if (texture->target != GL_TEXTURE_2D) {
+            return unsupported(reason, size,
+                               @"texture updates are admitted only for 2D textures");
+        }
+        const Eu4TextureLevel *declared = NULL;
+        for (size_t j = 0; j < texture->level_count; j++) {
+            if ((uint32_t)texture->levels[j].level == level) {
+                declared = &texture->levels[j];
+                break;
+            }
+        }
+        if (declared == NULL) {
+            return fail(reason, size,
+                        @"texture update %lu names an undeclared level",
+                        (unsigned long)i);
+        }
+        if (declared->compressed) {
+            return unsupported(
+                reason, size,
+                @"texture updates are admitted only for uncompressed levels");
+        }
+        uint64_t payload = 0;
+        Eu4Status status = level_payload(declared, false, &payload, reason, size);
+        if (status != EU4_OK) return status;
+        if (update->data.size != payload) {
+            return fail(reason, size,
+                        @"texture update %lu payload has the wrong extent",
+                        (unsigned long)i);
+        }
+        update->texture = index;
+        update->level = (int32_t)level;
+        return EU4_OK;
+    }
+    if ([kind isEqualToString:@"copy"]) {
         return unsupported(reason, size,
                            @"operation %@ has no admitted execution semantics", kind);
     }
@@ -2036,6 +2090,7 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
         .directory = directory,
         .by_id = [NSMutableDictionary dictionary],
         .buffer_by_id = [NSMutableDictionary dictionary],
+        .texture_by_id = [NSMutableDictionary dictionary],
     };
     workload->owner = (void *)CFBridgingRetain(loader.by_id);
 
