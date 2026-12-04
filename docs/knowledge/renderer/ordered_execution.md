@@ -127,9 +127,13 @@ selection; a non-selected draw is forwarded without observation. A missing
 observation is an incomplete comparison, never an exact one. The Metal adapter
 encodes each selected observation as an ordered texture-to-buffer blit on the
 one prepared command buffer, then serializes the retained buffers after the
-single completion. The prepared-resource lifecycle is unchanged. The selected
-Metal observation path is tested against OpenGL on the ordered continuity
-fixture, but it is not part of the independently qualified Metal receipt.
+single completion. The prepared-resource lifecycle is unchanged. The trusted
+observer validates every native cube face's extent, format and compressed size
+before allocating or reading any payload. The selected Metal observation path is
+tested against OpenGL on the ordered continuity fixture and is integrated into
+the existing `ordered-gl`/`ordered-metal` qualification runners through a
+scheduled intermediate comparison against the pinned draw-post images; the
+focused self-tests are exact, but the path is not yet independently requalified.
 
 ## Constant vertex attributes
 
