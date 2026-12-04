@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Run one bounded original-function emulation experiment.")
     parser.add_argument("--request", required=True, type=Path,
                         help="JSON request describing the declared experiment")
-    parser.add_argument("--out", type=Path,
+    parser.add_argument("--out", type=Path, required=True,
                         help="fresh directory for the complete observation")
     parser.add_argument("--timeout", type=float, default=180)
     arguments = parser.parse_args(argv)
@@ -45,18 +45,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"emulate: {exc}", file=sys.stderr)
         return 2
     document = research.emulate(request, timeout=arguments.timeout)
-    artifact = None
-    if arguments.out is not None:
-        try:
-            destination = evidence.admit_output(arguments.out.expanduser().resolve())
-            destination.mkdir(parents=True, exist_ok=True)
-        except evidence.EvidenceError as exc:
-            print(f"emulate: {exc}", file=sys.stderr)
-            return 2
-        path = destination / "emulation.json"
-        path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n",
-                        encoding="utf-8")
-        artifact = {"path": str(path), "sha256": evidence.sha256_file(path)}
+    try:
+        destination = evidence.admit_output(arguments.out.expanduser().resolve())
+        destination.mkdir(parents=True, exist_ok=True)
+    except evidence.EvidenceError as exc:
+        print(f"emulate: {exc}", file=sys.stderr)
+        return 2
+    path = destination / "emulation.json"
+    path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8")
+    artifact = {"path": str(path), "sha256": evidence.sha256_file(path)}
     print(json.dumps(summary(document, artifact), indent=2, sort_keys=True))
     # Every structured scientific result is a successful tool invocation; only a
     # malformed request or failed subprocess is an execution error.

@@ -259,10 +259,13 @@ class ResearchTests(unittest.TestCase):
             request.write_text('{"entry_rva": "not-an-rva"}')
             completed = subprocess.run(
                 [sys.executable, "-m", "tools.emulate", "--request",
-                 str(request)], capture_output=True, text=True)
+                 str(request), "--out", str(Path(directory) / "out")],
+                capture_output=True, text=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         document = json.loads(completed.stdout)
         self.assertEqual(document["status"], "invalid")
+        self.assertTrue(document["artifact"]["path"].endswith("emulation.json"))
+        self.assertEqual(len(document["artifact"]["sha256"]), 64)
 
     def test_emulation_summary_is_bounded(self):
         from tools import emulate as emulator

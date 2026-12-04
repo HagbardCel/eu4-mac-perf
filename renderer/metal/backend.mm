@@ -2433,10 +2433,17 @@ static Eu4Status bind_command_buffer(Eu4MetalResources *resources,
         resources->command = command;
         return EU4_OK;
     }
-    return resources->command == command
-               ? EU4_OK
-               : set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                            "a prepared execution is bound to one command buffer");
+    if (resources->command == command) {
+        /* A submitted or completed command can no longer encode operations or
+           readbacks, even though it remains the associated buffer. */
+        if (command.status != MTLCommandBufferStatusNotEnqueued) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the associated command buffer is no longer encodable");
+        }
+        return EU4_OK;
+    }
+    return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                      "a prepared execution is bound to one command buffer");
 }
 
 Eu4Status metal_complete_submission(Eu4MetalResources *resources,

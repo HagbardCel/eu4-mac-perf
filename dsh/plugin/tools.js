@@ -174,7 +174,7 @@ const DEFINITIONS = [
       + 'explicit memory regions; the result is emulated-original evidence, not native execution.',
     parameters: {
       request: { type: 'string', required: true },
-      out: { type: 'string' },
+      out: { type: 'string', required: true },
       timeout: { type: 'number' },
     },
     module: 'tools.emulate',

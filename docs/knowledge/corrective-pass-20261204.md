@@ -66,3 +66,21 @@ the operator decision is recorded there.
    whole-workbench ceiling approximately 32,900–34,600).
 4. Explicit authorization before any merge, independent qualification or
    autonomous migration session.
+
+## Localized closure P01–P12 (reviewed `e2ee261f`)
+
+| Finding | Correction | Verification |
+| --- | --- | --- |
+| P01 protocol extensibility | Shared host runner consumes serialized text; development serialization in the candidate registry; trusted qualification calls the same primitive; test-local third adapter | Third-adapter control; force corpus; trusted corpus |
+| P02 correspondence | Adapters declare the original identity; checked before execution; a mismatched genuinely resolved function is refused | Real-Ghidra incomparable control |
+| P03 effect accounting | Compared/pointer/guard/unobserved ranges; 0x180 mutation incomplete; interior object pointer; additional regions | Mutation/interior/pointer controls |
+| P04 build provenance | Host digest and commit recorded; association classified unverified (no receipt) | Identity assertion |
+| P05/P06 emulation | Return before window completion; conditional state label; actual whole-function invocation; access projection consolidated | Equal-return invocation integration; unit controls |
+| P07–P10 lifecycle/trace | Unconditional finalization incl. cancellation; one deadline; identity-bound cleanup; missing identity unverified; zombie truthful; trace decode/duplicates/breakpoint/probe | Cancellation, missing-identity, settings, probe controls |
+| Metal residual | Associated but non-encodable command buffers refused for operations/readbacks | Direct-host control |
+| P11 correspondence | Canonical lowercase SHA-256 required; same-invalid identities do not establish a prefix | Comparison controls |
+| P12 retained artifact | Emulation artifact mandatory; bounded summary | CLI/DSH controls |
+
+Census: `dac6b496` 24,174 → `e8b48c44` 29,097 → `e2ee261f` 30,236 → this
+boundary **30,754** (+518; 1,254 over 29,500). The read-isolation decision is in
+[architecture.md](../architecture.md); it remains an operator gate.

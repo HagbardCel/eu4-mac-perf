@@ -230,6 +230,9 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(malformed["correspondence"]["workload"], "malformed")
         self.assertEqual(malformed["status"], "incomplete")
         self.assertIsNone(malformed["verified_prefix"])
+        same_invalid = run("z" * 64, "z" * 64)
+        self.assertEqual(same_invalid["correspondence"]["workload"], "malformed")
+        self.assertIsNone(same_invalid["verified_prefix"])
 
     def test_replay_manifest_binds_workload_identity(self):
         support.host(self, "gl")

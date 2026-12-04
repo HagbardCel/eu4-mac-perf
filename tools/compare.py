@@ -9,6 +9,7 @@ either is a difference in the image, never in the file convention.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -192,21 +193,27 @@ def compare_observations(reference: dict, candidate: dict, *,
     actual, actual_problems = _manifest_records(
         candidate, require_completed=True)
     problems = expected_problems + actual_problems
-    expected_input = (reference.get("input_sha256")
-                      if isinstance(reference, dict) else None)
-    actual_input = (candidate.get("input_sha256")
-                    if isinstance(candidate, dict) else None)
-    if ((expected_input is not None and not isinstance(expected_input, str)) or
-            (actual_input is not None and not isinstance(actual_input, str))):
+    def identity(value: object) -> str | None | bool:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            return False
+        return value if re.fullmatch(r"[0-9a-f]{64}", value) else False
+
+    expected_input = identity(reference.get("input_sha256")
+                              if isinstance(reference, dict) else None)
+    actual_input = identity(candidate.get("input_sha256")
+                            if isinstance(candidate, dict) else None)
+    if expected_input is False or actual_input is False:
         problems.append("an observation manifest has a malformed workload identity")
         correspondence = "malformed"
-    elif (isinstance(expected_input, str) and isinstance(actual_input, str)
-            and expected_input != actual_input):
-        problems.append("the observation manifests describe different workloads")
-        correspondence = "mismatched"
-    elif isinstance(expected_input, str) and isinstance(actual_input, str):
-        correspondence = "matched"
-    elif isinstance(expected_input, str) or isinstance(actual_input, str):
+    elif expected_input is not None and actual_input is not None:
+        if expected_input != actual_input:
+            problems.append("the observation manifests describe different workloads")
+            correspondence = "mismatched"
+        else:
+            correspondence = "matched"
+    elif expected_input is not None or actual_input is not None:
         correspondence = "declared-only"
     else:
         correspondence = "undeclared"

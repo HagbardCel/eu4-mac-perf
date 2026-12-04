@@ -785,6 +785,15 @@ fragment float4 direct_fragment() {
                         }
                         [a commit];
                         [a waitUntilCompleted];
+                        if (metal_execute_operation(bound, 1, a, reason,
+                                                    sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("a submitted command admitted an operation");
+                        }
+                        id<MTLTexture> stale = nil;
+                        if (metal_prepare_readback(bound, 0, a, &stale, reason,
+                                                   sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("a submitted command admitted a readback");
+                        }
                         if (metal_complete_submission(bound, a, reason,
                                                       sizeof(reason)) != EU4_INVALID_INPUT) {
                             fail("completion outside an admissible boundary was admitted");
