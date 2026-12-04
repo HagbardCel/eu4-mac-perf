@@ -313,11 +313,13 @@ enabling, 5,892 tests), a net +1,864.
 | **Total** | **21,910** | **23,774** | **+1,864** |
 
 The proposed G2 completion boundary (infrastructure, not exact authentic frame)
-and the allocation below are recommendations pending operator approval; neither
-is recorded as approved. The proposed G2 ceiling is +1,600; it is not
-operator-approved. The review's conditional exception is +1,850. The measured
-total exceeds the proposed ceiling by 264 and the conditional exception by 14;
-no approval is claimed. The final pass adds the mandated native error-handling,
+and the +1,900 exceptional allocation are recommendations of the final review,
+pending operator approval; neither is recorded as approved. The proposed G2 ceiling is +1,600; it is not
+operator-approved. The review's latest recommendation is an exceptional final G2 ceiling of
++1,900, subject to operator approval. The measured total is 264 above the
+proposed +1,600 ceiling but 36 below the recommended +1,900 exception; no
+approval is claimed. The earlier +1,850 conditional target is exceeded by 14
+lines, which are the mandated error-handling and strict-parsing controls. The final pass adds the mandated native error-handling,
 strict observation parsing, operation/submission identities and their controls,
 and offsets them by consolidating the observer safety tests, the non-aligned
 extent control, the refusal assertions and the qualification checks. The

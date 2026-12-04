@@ -86,7 +86,11 @@ int main(int argc, char **argv) {
         NSString *program = nil;
         NSString *mode = @"draw";
         NSMutableArray<NSString *> *observe_arguments = [NSMutableArray array];
-        for (int i = 1; i + 1 < argc; i += 2) {
+        for (int i = 1; i < argc; i += 2) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "missing value for argument: %s\n", argv[i]);
+                return 2;
+            }
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
             NSString *value = [NSString stringWithUTF8String:argv[i + 1]];
             if ([flag isEqualToString:@"--input"]) input = value;
@@ -95,6 +99,9 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--mode"]) mode = value;
             else if ([flag isEqualToString:@"--observe"]) {
                 [observe_arguments addObject:value];
+            } else {
+                fprintf(stderr, "unknown argument: %s\n", argv[i]);
+                return 2;
             }
         }
         if (input == nil || output == nil) {

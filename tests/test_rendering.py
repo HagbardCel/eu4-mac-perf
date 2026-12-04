@@ -29,15 +29,32 @@ def image_rows(*rows: list[tuple[int, ...]], repeat: int = 1) -> bytes:
 class RenderingTests(unittest.TestCase):
     def test_native_observation_argument_rejects_malformed(self):
         executable = support.host(self, "gl")
-        for value in ("1:2junk", "-1:2", "1:", "1:4294967296",
+        for value in ("0:0junk", "-1:2", "1:", "1:4294967296",
                       "18446744073709551616:1", "+1:2"):
             with self.subTest(value=value):
+                out = support.scratch(self)
                 completed = subprocess.run(
                     [str(executable), "--input",
-                     str(support.FIXTURES / "tiny-gl"), "--out",
-                     str(support.scratch(self)), "--mode", "draw",
-                     "--observe", value], capture_output=True, text=True)
+                     str(support.FIXTURES / "tiny-gl"), "--out", str(out),
+                     "--mode", "draw", "--observe", value],
+                    capture_output=True, text=True)
                 self.assertEqual(completed.returncode, 2, value)
+                status = json.loads((out / "execution.json").read_text())
+                self.assertIn("not <operation>:<target>", status["reason"],
+                              value)
+        out = support.scratch(self)
+        completed = subprocess.run(
+            [str(executable), "--input", str(support.FIXTURES / "tiny-gl"),
+             "--out", str(out), "--mode", "draw", "--observe"],
+            capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("missing value", completed.stderr)
+        completed = subprocess.run(
+            [str(executable), "--input", str(support.FIXTURES / "tiny-gl"),
+             "--out", str(support.scratch(self)), "--mode", "draw",
+             "--unknown", "value"], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("unknown argument", completed.stderr)
 
     def test_rgb8_target_rejects_srgb_declaration(self):
         directory, document = support.copy("tiny-gl", support.scratch(self))
@@ -1591,6 +1608,9 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                                        "invalid_input", expected_reason)
 
     def test_native_observer_safety_controls(self):
+        # The preexisting-error case establishes the observer's entry boundary
+        # only. Internal descriptor-query error propagation is established by
+        # source inspection of the drain_errors calls.
         for flag, code, reason in (
                 ("--observe-cube-inconsistent", 7, "cube_face_extent_mismatch"),
                 ("--observe-preexisting-error", 9, "preexisting_gl_error")):

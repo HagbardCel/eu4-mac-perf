@@ -145,8 +145,9 @@ and the authentic Metal capability inventory. Exact complete authentic-frame
 equivalence, complete authentic shader coverage and full authentic Metal
 execution are explicitly **deferred** to subsequent scientific work. The
 authentic menu frame remains unqualified and no `workloads/menu-frame` case is
-admitted. This boundary is a recommendation pending operator approval; it is not
-recorded as an approved scope.
+admitted. This boundary and the final review's recommended +1,900 exceptional G2 ceiling
+are pending operator approval; neither is recorded as an approved scope or
+allocation.
 
 ## Ordered OpenGL execution — historical development controls
 
