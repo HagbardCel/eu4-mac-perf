@@ -927,8 +927,7 @@ vertex vout vertex_main(vin in [[stage_in]],
     def test_ordered_vertex_buffer_update(self):
         support.host(self, "gl")
         support.host(self, "metal")
-        directory, document = support.ordered_fixture(
-            support.scratch(self), "eu4-vertex-update-")
+        directory, document = support.ordered_fixture(support.scratch(self))
         support.add_resource(directory, document, "vertices",
                              support.quad_geometry())
         support.add_resource(directory, document, "left-quad",
@@ -976,8 +975,7 @@ vertex vout vertex_main(vin in [[stage_in]],
 
     def test_ordered_vertex_bindings_are_draw_local(self):
         support.host(self, "metal")
-        directory, document = support.ordered_fixture(
-            support.scratch(self), "eu4-bindings-")
+        directory, document = support.ordered_fixture(support.scratch(self))
         support.add_resource(directory, document, "shader-fill-vertex",
                              support.FILL_VERTEX)
         support.add_resource(directory, document, "shader-fill-fragment",

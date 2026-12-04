@@ -311,8 +311,10 @@ qualified.
   comparison and write masks, clamped 8-bit stencil reference, and depth writes
   only with depth testing enabled. The visible development fixture separates
   comparison-mask, write-mask, depth-only-clear, stencil-only-clear and
-  target-switch consequences; only 32-bit depth declarations are admitted and
-  equivalence is established at separated values, not for arbitrary depth.
+  target-switch consequences; omitting either recorded clear, or letting it
+  destroy the other attachment, changes the expected pixels. Only 32-bit depth
+  declarations are admitted and equivalence is established at separated values,
+  not for arbitrary depth.
 - RGBA8/BGRA8, RGBA16F and native BC3 sampled textures with base/max mip
   domains shifted to native level zero. A later mip with a different payload
   layout is refused rather than reinterpreted through the base format.
@@ -342,7 +344,7 @@ qualified.
 | Focused ordered GL/Metal self-tests | `exact` |
 | Two independent ordered Metal executions | Identical raw results |
 | Ordered GL omission control | Exact independent omission image; differs from the ordinary result |
-| Source census | 21,908 maintained lines; F2 +2,994 over E2 18,914; combined +3,494 over the post-D2 base 18,414 |
+| Source census | 21,910 maintained lines; F2 +2,996 over E2 18,914; combined +3,496 over the post-D2 base 18,414 |
 
 The development-qualified source closure is `9707c6dc`; subsequent commits on
 the branch change tests and documentation only. The synthetic
@@ -363,7 +365,7 @@ recorded byte counts and SHA-256 identities.
    `ordered-gl` and `ordered-metal`. The approved receipt covers E2’s eight at
    `a8cce65c`; the two ordered cases await an approved validator revision.
 3. **Allocation.** F2 is within all three limits: implementation +2,300, tests
-   +694 and total +2,994. No increase is requested.
+   +696 and total +2,996. No increase is requested.
 4. **No authentic full-frame claim.** The retained `menu-frame` evidence still
    has no admitted normalized ordered workload. This change establishes ordered
    execution and synthetic continuity qualification, not complete authentic

@@ -254,31 +254,35 @@ does not change that closure.
 ## Ordered Metal execution (F2) on the corrected E2 candidate
 
 Base: E2 `91d0744d`, 18,914 maintained lines (14,451 implementation and
-enabling, 4,463 tests). F2 measures 21,908 lines (16,751 implementation and
-enabling, 5,157 tests), a delta of 2,994.
+enabling, 4,463 tests). F2 measures 21,910 lines (16,751 implementation and
+enabling, 5,159 tests), a delta of 2,996.
 
-| Responsibility | Preferred | Proposed maximum | Actual F2 net |
-| --- | ---: | ---: | ---: |
-| Canonical workload contract | 0 | +40 | 0 |
-| OpenGL backend | 0 | +50 | -32 |
-| Metal persistent resources and execution | +650 | +850 | +1,378 |
-| Metal state, clears and texture capabilities | +450 | +650 | (included above) |
-| Shared draw semantics (mip chain) | 0 | 0 | +89 |
-| Metal adapter and artifact admission | +120 | +180 | +190 |
-| Shader translation | +100 | +180 | +195 |
-| Independent qualification | +220 | +320 | +478 |
-| Replay and other enabling code | +20 | +30 | 0 |
-| **Implementation and enabling** | **+1,560** | **+2,300** | **+2,300** |
-| Tests | +400 | +700 | +663 |
-| **Total** | **+1,960** | **+3,000** | **+2,994** |
+| Responsibility | Actual F2 net |
+| --- | ---: |
+| Metal backend implementation | +1,370 |
+| Metal backend interface | +14 |
+| Metal shaders | +26 |
+| Metal adapter | +168 |
+| Shared draw semantics | +89 |
+| OpenGL backend | -32 |
+| Shader translator | +201 |
+| Qualification | +464 |
+| **Implementation and enabling** | **+2,300** (maximum +2,300) |
+| Shared test fixtures | +351 |
+| Direct native tests | +141 |
+| Rendering tests | +112 |
+| Translation tests | +91 |
+| Qualification tests | +1 |
+| **Tests** | **+696** (maximum +700) |
+| **Total** | **+2,996** (maximum +3,000) |
 
-F2 is within all three limits: implementation +2,300, tests +694 and total
-+2,994. Relative to the post-D2 base `ee225444`, the combined tree is +3,494
-(E2 +500, F2 +2,994), leaving 7,592 maintained lines against the 29,500 target.
+The preferred total of +1,960 was not enforced for this correction round; the
+three aggregate maxima are. F2 is within all three: implementation +2,300, tests
++696 and total +2,996. Relative to the post-D2 base `ee225444`, the combined tree
+is +3,496 (E2 +500, F2 +2,996), leaving 7,590 maintained lines against the
+29,500 target.
 
-F2's gross source changes are 4,204 additions and 1,210 deletions. The
-second-review round separated depth/stencil state from the pipeline key,
-restored the compact ordered/depth/blend and omission controls, redesigned the
-depth fixture with independent visible mechanisms, replaced the qualification
-clear simulator with pinned sampled-content digests, and met all three
-allocations.
+F2's gross source changes are 4,207 additions and 1,211 deletions. The third
+review round corrected the candidate-relative OpenGL header dependency and
+strengthened the depth/stencil clear and target-switch controls while retaining
+all three allocations.

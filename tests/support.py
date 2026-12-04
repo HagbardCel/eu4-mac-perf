@@ -218,7 +218,7 @@ FILL_COLOUR_FRAGMENT = (
     b"uniform vec4 u_Color;\n"
     b"void main() { gl_FragColor = u_Color; }\n")
 
-def ordered_fixture(destination: Path, prefix: str) -> tuple[Path, dict]:
+def ordered_fixture(destination: Path) -> tuple[Path, dict]:
     """A fresh ordered document over the canonical tiny-gl defaults."""
     directory, document = copy("tiny-gl", destination)
     for key in ("target", "program", "draw", "attributes", "uniforms",
@@ -242,7 +242,7 @@ def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
     """
     import struct
 
-    directory, document = ordered_fixture(destination, "eu4-ordered-")
+    directory, document = ordered_fixture(destination)
     quad = quad_geometry()
     fill_quad = quad_geometry(-1.0, -1.0, 0.0, 0.0)
     add_resource(directory, document, "fill-vertices", fill_quad)
@@ -373,7 +373,7 @@ def depth_stencil_sequence(destination: Path) -> tuple[Path, dict, bytes]:
     """
     import struct
 
-    directory, document = ordered_fixture(destination, "eu4-depth-")
+    directory, document = ordered_fixture(destination)
     add_resource(directory, document, "fill-vertices",
                  quad_geometry(-1.0, -1.0, 0.0, 0.0))
     add_resource(directory, document, "quad", quad_geometry())
@@ -384,8 +384,7 @@ def depth_stencil_sequence(destination: Path) -> tuple[Path, dict, bytes]:
                            ("u-green", (0.0, 1.0, 0.0, 1.0)),
                            ("u-blue", (0.0, 0.0, 1.0, 1.0)),
                            ("u-yellow", (1.0, 1.0, 0.0, 1.0)),
-                           ("u-magenta", (1.0, 0.0, 1.0, 1.0)),
-                           ("u-cyan", (0.0, 1.0, 1.0, 1.0))):
+                           ("u-magenta", (1.0, 0.0, 1.0, 1.0))):
         add_resource(directory, document, identity, struct.pack("<4f", *body))
     for identity, x, y in (("offset-zero", 0.0, 0.0),
                            ("offset-right", 1.0, 0.0),
@@ -447,9 +446,9 @@ def depth_stencil_sequence(destination: Path) -> tuple[Path, dict, bytes]:
         draw("u-red", "offset-corner", "z-half", color_mask=[0, 0, 0, 0],
              stencil_test=True, stencil_func=519, stencil_zpass=7681,
              stencil_ref=0xA0),
-        draw("u-red", "offset-zero", "z-half", color_mask=[0, 0, 0, 0],
-             stencil_test=True, stencil_func=519, stencil_zpass=7681,
-             stencil_ref=1),
+        draw("u-red", "offset-zero", "z-quarter", color_mask=[0, 0, 0, 0],
+             depth_write=True, stencil_test=True, stencil_func=519,
+             stencil_zpass=7681, stencil_ref=1),
         draw("u-blue", "offset-top", "z-half", stencil_test=True,
              stencil_func=514, stencil_ref=0x11, stencil_value_mask=0x0F),
         draw("u-red", "offset-corner", "z-half", color_mask=[0, 0, 0, 0],
@@ -463,19 +462,24 @@ def depth_stencil_sequence(destination: Path) -> tuple[Path, dict, bytes]:
         draw("u-magenta", "offset-zero", "z-half", stencil_test=True,
              stencil_func=514, stencil_ref=1),
         draw("u-red", "offset-right", "z-quarter", depth_write=True,
-             stencil_test=False),
+             stencil_test=True, stencil_func=519, stencil_zpass=7681,
+             stencil_ref=1),
         draw("u-green", "offset-zero", "z-half", target="other",
              attribute=full_attribute, depth_test=False, stencil_test=False),
+        draw("u-green", "offset-right", "z-half", depth_test=False,
+             stencil_test=True, stencil_func=514, stencil_ref=1),
         {"kind": "clear", "target": "target", "mask": 1024,
          "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0, "state": state()},
-        draw("u-cyan", "offset-right", "z-half", stencil_test=True,
-             stencil_func=514, stencil_ref=0)]
+        draw("u-red", "offset-right", "z-half", stencil_test=False),
+        draw("u-blue", "offset-right", "z-half", color_mask=[0, 0, 1, 0],
+             depth_test=False, stencil_test=True, stencil_func=514,
+             stencil_ref=0)]
     write_workload(directory, document)
     reference = b"".join([
         bytes([0, 0, 255, 255]) * 2 + bytes([255, 255, 0, 255]) * 2,
         bytes([0, 0, 255, 255]) * 2 + bytes([255, 255, 0, 255]) * 2,
-        bytes([255, 0, 255, 255]) * 2 + bytes([255, 0, 0, 255]) * 2,
-        bytes([255, 0, 255, 255]) * 2 + bytes([255, 0, 0, 255]) * 2])
+        bytes([255, 0, 255, 255]) * 2 + bytes([0, 255, 255, 255]) * 2,
+        bytes([255, 0, 255, 255]) * 2 + bytes([0, 255, 255, 255]) * 2])
     return directory, document, reference
 
 
@@ -488,7 +492,7 @@ def blend_transition(destination: Path) -> tuple[Path, dict, bytes]:
     leaked, the right half would keep the red destination instead.
     """
     import struct
-    directory, document = ordered_fixture(destination, "eu4-blend-")
+    directory, document = ordered_fixture(destination)
     add_resource(directory, document, "quad", quad_geometry())
     add_resource(directory, document, "shader-fill-vertex", FILL_VERTEX)
     add_resource(directory, document, "shader-fill-fragment",

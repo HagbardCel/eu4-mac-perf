@@ -23,7 +23,7 @@
 #include <string.h>
 
 #include "backend.h"
-#include "draw_semantics.h"
+#include "../draw_semantics.h"
 
 #ifndef GL_FRAMEBUFFER_SRGB
 #define GL_FRAMEBUFFER_SRGB 0x8DB9
