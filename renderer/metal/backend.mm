@@ -528,7 +528,6 @@ static Eu4Status check_supported_state(const Eu4DrawOperation *draw,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal backend does not implement framebuffer sRGB conversion");
     }
-    /* The qualified context does not dither its admitted target. */
     /* The Sprite cull assumption is scoped to that program. */
     if (state->cull) {
         if (reconstructed) {
