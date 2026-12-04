@@ -523,7 +523,7 @@ class InspectionTests(unittest.TestCase):
         surface = next(entry for entry in sampled if entry["texture"]["id"] == "surface")
         self.assertEqual(surface["target"], "scene")
         self.assertEqual(surface["producer_operation"], 2)
-        self.assertEqual(surface["texture"]["levels"]["count"], 0)
+        self.assertEqual(surface["texture"]["levels"], [])
 
     def test_output_consumers_follow_the_written_target(self):
         from tools.workload_view import inspect

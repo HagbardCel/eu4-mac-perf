@@ -144,38 +144,6 @@ def _bounded(entries: list, limit: int = MAX_REFERENCES) -> dict:
     return {"entries": entries[:limit], "count": len(entries)}
 
 
-def _resource(document: dict, identity: str) -> dict:
-    record = workload_record(document, identity)
-    return {key: record.get(key) for key in ("id", "bytes", "sha256", "blob")}
-
-
-def _texture(document: dict, identity: str) -> dict:
-    _, record = _find(_records(document, "textures"), identity, "texture")
-    levels = [level for level in record.get("levels") or []
-              if isinstance(level, dict)]
-    return {
-        "id": record.get("id"), "target": record.get("target"),
-        "base_level": record.get("base_level"),
-        "max_level": record.get("max_level"),
-        "levels": _bounded([{key: level.get(key) for key in
-                             ("level", "width", "height", "internal_format",
-                              "layout", "compressed", "row_stride", "data",
-                              "faces") if key in level}
-                            for level in levels]),
-    }
-
-
-def _target(document: dict, identity: str) -> dict:
-    _, record = _find(_records(document, "targets"), identity, "target")
-    return {
-        key: record.get(key) for key in
-        ("id", "width", "height", "internal_format", "samples", "srgb",
-         "depth_bits", "stencil_bits", "color_bits", "initialization",
-         "clear_color", "color_texture")
-        if key in record
-    }
-
-
 def _target_owners(document: dict) -> dict[str, str]:
     owners: dict[str, str] = {}
     for record in _records(document, "targets"):
@@ -214,7 +182,9 @@ def _operation(document: dict, index: int) -> dict:
         identity = binding.get("texture")
         if not isinstance(identity, str):
             continue
-        sample = {"unit": binding.get("unit"), "texture": _texture(document, identity),
+        sample = {"unit": binding.get("unit"),
+                  "texture": dict(_find(_records(document, "textures"), identity,
+                                        "texture")[1]),
                   "sampler": binding.get("sampler")}
         owner = target_owners.get(identity)
         if owner is not None:
@@ -240,15 +210,12 @@ def _operation(document: dict, index: int) -> dict:
         if isinstance(uniform, dict):
             entry = dict(uniform)
             if isinstance(uniform.get("buffer"), str):
-                entry["resource"] = _resource(document, uniform["buffer"])
+                entry["resource"] = dict(workload_record(document, uniform["buffer"]))
             uniforms.append(entry)
     program = operation.get("program")
     program_record = None
     if isinstance(program, str):
-        _, raw = _find(_records(document, "programs"), program, "program")
-        program_record = {"id": raw.get("id"),
-                          "vertex": raw.get("vertex"),
-                          "fragment": raw.get("fragment")}
+        program_record = dict(_find(_records(document, "programs"), program, "program")[1])
     buffers = {entry.get("buffer") for entry in attributes}
     if isinstance(operation.get("draw"), dict):
         buffers.add(operation["draw"].get("index_buffer"))
@@ -264,7 +231,8 @@ def _operation(document: dict, index: int) -> dict:
     return {
         "index": index,
         "kind": operation.get("kind"),
-        "target": _target(document, target) if isinstance(target, str) else None,
+        "target": dict(_find(_records(document, "targets"), target, "target")[1])
+        if isinstance(target, str) else None,
         "program": program_record,
         "draw": operation.get("draw"),
         "state": operation.get("state"),
@@ -325,7 +293,7 @@ def _selected(document: dict, operation: int | None, resource: str | None,
         target_owners = _target_owners(document)
         return {
             "selection": "resource",
-            "resource": _resource(document, resource),
+            "resource": dict(workload_record(document, resource)),
             "target": target_owners.get(resource),
             "references": _bounded(_references(document).get(resource, [])),
         }
@@ -362,29 +330,12 @@ def inspect(directory: Path | str, *, operation: int | None = None,
     operations = _records(canonical, "operations")
     programs = _records(canonical, "programs")
     targets = _records(canonical, "targets")
-    program_table = []
-    for index, record in enumerate(programs):
-        entry = {"index": index, "id": record.get("id"),
-                 "operations": sum(1 for item in operations
-                                   if item.get("program") == record.get("id"))}
-        for stage in ("vertex", "fragment"):
-            declaration = record.get(stage)
-            source_identity = (declaration.get("source")
-                               if isinstance(declaration, dict) else None)
-            if isinstance(source_identity, str):
-                resource_record = workload_record(canonical, source_identity)
-                entry[stage] = {"source": source_identity,
-                                "sha256": resource_record.get("sha256"),
-                                "bytes": resource_record.get("bytes")}
-        program_table.append(entry)
     return {
         "input": str(input_dir),
         **declared,
         "workload_sha256": declared["sha256"],
-        "programs": _bounded(program_table),
-        "targets": _bounded([_target(canonical, record["id"])
-                             for record in targets
-                             if isinstance(record.get("id"), str)]),
+        "programs": _bounded([dict(record) for record in programs]),
+        "targets": _bounded([dict(record) for record in targets]),
         "selected": _selected(canonical, operation, resource, program),
         "limits": {"payloads_read": False, "listing_limit": MAX_REFERENCES},
     }
