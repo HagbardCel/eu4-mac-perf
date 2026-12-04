@@ -253,12 +253,14 @@ public class EmulateFunction extends GhidraScript {
             log.armed = true;
             while (true) {
                 Address pc = emulator.getExecutionAddress();
-                if (pc.equals(end)) {
-                    termination = "boundary";
-                    break;
-                }
+                /* The return sentinel is decided before window completion: a
+                   declared caller return equal to end_rva is still a return. */
                 if (pc.getOffset() == sentinel && !pc.equals(entry)) {
                     termination = "return";
+                    break;
+                }
+                if (pc.equals(end)) {
+                    termination = "boundary";
                     break;
                 }
                 if (pc.getOffset() < entry.getOffset() || pc.getOffset() >= end.getOffset()) {
@@ -356,14 +358,11 @@ public class EmulateFunction extends GhidraScript {
         accessSummary.addProperty("stack_writes", log.stackWrites);
         accessSummary.addProperty("declared_reads", log.declaredReads);
         accessSummary.addProperty("declared_writes", log.declaredWrites);
-        accessSummary.addProperty("undeclared", log.undeclared());
         accessSummary.addProperty("undeclared_reads", log.undeclaredReads);
         accessSummary.addProperty("undeclared_writes", log.undeclaredWrites);
         accessSummary.addProperty("executable_writes", log.executableWrites);
         result.add("access", accessSummary);
-        JsonArray undeclared = new JsonArray();
         JsonArray violations = new JsonArray();
-        int executableSampled = 0;
         for (String[] record : log.violations) {
             JsonObject item = new JsonObject();
             item.addProperty("kind", record[0]);
@@ -371,24 +370,18 @@ public class EmulateFunction extends GhidraScript {
             item.addProperty("address", hex(Long.parseLong(record[2])));
             item.addProperty("size", Integer.parseInt(record[3]));
             violations.add(item);
-            if ("undeclared".equals(record[1])) {
-                undeclared.add(item);
-            } else if ("executable_write".equals(record[1])) {
-                executableSampled++;
-            }
         }
-        result.add("undeclared", undeclared);
         result.add("violations", violations);
-        result.addProperty("undeclared_truncated",
-                           log.undeclared() > undeclared.size());
-        result.addProperty("executable_write_truncated",
-                           log.executableWrites > executableSampled);
+        result.addProperty("violations_truncated",
+                log.undeclared() + log.executableWrites > violations.size());
         if (detail != null) result.addProperty("detail", detail);
         result.add("initial_registers", initialRegisters);
         result.add("registers", finalRegisters);
         result.add("supported", obj("registers",
                 new TreeSet<>(REGISTERS), "engine_registers", List.of("RSP", "RIP"),
-                "excluded_state", List.of("RFLAGS", "XMM")));
+                "excluded_state", List.of("RFLAGS", "XMM"),
+                "processor_state", "emulator-established zero; original initial state not established",
+                "equivalence", "conditional on the declared experiment state"));
         JsonArray unsupported = new JsonArray();
         if (!"completed".equals(status)) unsupported.add(detail == null ? termination : detail);
         if (log.undeclared() > 0) unsupported.add("undeclared memory access");

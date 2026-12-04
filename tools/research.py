@@ -526,7 +526,7 @@ def _admit_emulation(raw: dict, request: dict) -> dict:
     access = result.get("access")
     access_keys = ("reads", "writes", "code_reads", "code_writes",
                    "stack_reads", "stack_writes", "declared_reads",
-                   "declared_writes", "undeclared", "undeclared_reads",
+                   "declared_writes", "undeclared_reads",
                    "undeclared_writes", "executable_writes")
     if (not isinstance(access, dict) or
             any(isinstance(access.get(key), bool) or
@@ -539,12 +539,8 @@ def _admit_emulation(raw: dict, request: dict) -> dict:
     if access["writes"] != (access["code_writes"] + access["stack_writes"] +
                             access["declared_writes"] + access["undeclared_writes"]):
         raise ResearchError("the write access summary does not reconcile")
-    if access["undeclared"] != (access["undeclared_reads"] +
-                                access["undeclared_writes"]):
-        raise ResearchError("the undeclared access summary does not reconcile")
-    undeclared = result.get("undeclared", [])
-    if not isinstance(undeclared, list) or len(undeclared) > access["undeclared"]:
-        raise ResearchError("emulation result has an invalid undeclared-access sample")
+    access = dict(access)
+    access["undeclared"] = access["undeclared_reads"] + access["undeclared_writes"]
     violations = result.get("violations", [])
     if not isinstance(violations, list) or len(violations) > 16:
         raise ResearchError("emulation result has an invalid violation sample")
@@ -555,6 +551,8 @@ def _admit_emulation(raw: dict, request: dict) -> dict:
                 isinstance(item.get("size"), bool) or
                 not isinstance(item.get("size"), int)):
             raise ResearchError("a violation record is malformed")
+    undeclared = [item for item in violations
+                  if item.get("classification") == "undeclared"]
     if access["executable_writes"] > 0:
         raise ResearchError(
             "the function wrote executable memory, which the experiment refuses")

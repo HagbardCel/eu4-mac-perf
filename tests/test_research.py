@@ -542,6 +542,41 @@ class EmulationIntegrationTests(unittest.TestCase):
         self.assertEqual(bytes.fromhex(limited["result"]["regions"][0]["post"]),
                          bytes.fromhex(limited["result"]["regions"][0]["pre"]))
 
+    def test_function_invocation_emulated_original(self):
+        install = os.environ.get("GHIDRA_INSTALL")
+        if not install or not os.environ.get("JAVA_HOME"):
+            self.skipTest("GHIDRA_INSTALL and JAVA_HOME are not provisioned")
+        project = evidence.root() / "original/ghidra_project.json"
+        if not project.is_file():
+            self.skipTest("the pinned Ghidra project is absent")
+        handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
+        request = {
+            "entry_rva": "0x15ec36a", "end_rva": "0x15ec3b5",
+            "scope": "function_invocation", "return_rva": "0x15ec3b5",
+            "max_steps": 64,
+            "regions": [
+                {"address": hex(handle), "bytes": context.to_bytes(8, "little").hex(),
+                 "access": "read"},
+                {"address": hex(context), "size": 0x200, "fill": 0,
+                 "access": "read_write"},
+                {"address": hex(buffer),
+                 "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12,
+                 "access": "read"}],
+            "registers": {"RDI": hex(handle), "RSI": hex(buffer),
+                          "RCX": "0x0", "R9": "0xffffffff", "RDX": "0x2",
+                          "RAX": "0x6000007c7140", "RBP": "0x306fe0180"}}
+        document = research.emulate(request, timeout=300)
+        self.assertEqual(document["status"], "completed", document)
+        result = document["result"]
+        self.assertEqual(result["scope"], "function_invocation")
+        self.assertEqual(result["completion"], "function_invocation")
+        self.assertTrue(result["normal_return"])
+        self.assertEqual(result["return_pc"], hex(BASE + 0x15EC3B5))
+        self.assertEqual(int(result["exit_rsp"], 16),
+                         int(result["entry_rsp"], 16) + 8)
+        self.assertEqual(result["supported"]["equivalence"],
+                         "conditional on the declared experiment state")
+
     def test_set_constant_buffer_emulated_original(self):
         install = os.environ.get("GHIDRA_INSTALL")
         if not install or not os.environ.get("JAVA_HOME"):
