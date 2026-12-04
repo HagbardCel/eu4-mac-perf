@@ -44,6 +44,17 @@ def compare_pixels(reference: bytes, actual: bytes, *, width: int, height: int,
                                 layout=reference_layout, origin=reference_origin)
     observed = canonical_pixels(actual, width=width, height=height,
                                 layout=actual_layout, origin=actual_origin)
+    if np.array_equal(expected, observed):
+        return {
+            "pixels": int(width * height), "mismatched_pixels": 0,
+            "mismatched_channels": 0, "alpha_mismatches": 0,
+            "max_channel_error": 0, "mean_absolute_error": 0.0,
+            "extent": None,
+            "channel_errors": [
+                {"channel": name, "mismatched_pixels": 0, "max_error": 0}
+                for name in ("red", "green", "blue", "alpha")],
+            "selected_pixels": [], "exact": True,
+        }
     difference = np.abs(expected.astype(np.int16) - observed.astype(np.int16))
     per_pixel = difference.max(axis=2)
     mismatched = per_pixel != 0
@@ -61,11 +72,17 @@ def compare_pixels(reference: bytes, actual: bytes, *, width: int, height: int,
          "mismatched_pixels": int(np.count_nonzero(difference[:, :, index])),
          "max_error": int(difference[:, :, index].max())}
         for index, name in enumerate(("red", "green", "blue", "alpha"))]
-    selected_pixels = [
-        {"x": int(column), "y": int(row),
-         "reference": expected[row, column].tolist(),
-         "actual": observed[row, column].tolist()}
-        for row, column in np.argwhere(mismatched)[:8]]
+    selected_pixels = []
+    for row in range(height):
+        for column in np.flatnonzero(mismatched[row]):
+            selected_pixels.append({
+                "x": int(column), "y": int(row),
+                "reference": expected[row, column].tolist(),
+                "actual": observed[row, column].tolist()})
+            if len(selected_pixels) >= 8:
+                break
+        if len(selected_pixels) >= 8:
+            break
     return {
         "pixels": int(width * height),
         "mismatched_pixels": mismatch_count,
@@ -175,6 +192,20 @@ def compare_observations(reference: dict, candidate: dict, *,
     actual, actual_problems = _manifest_records(
         candidate, require_completed=True)
     problems = expected_problems + actual_problems
+    expected_input = (reference.get("input_sha256")
+                      if isinstance(reference, dict) else None)
+    actual_input = (candidate.get("input_sha256")
+                    if isinstance(candidate, dict) else None)
+    if (isinstance(expected_input, str) and isinstance(actual_input, str)
+            and expected_input != actual_input):
+        problems.append("the observation manifests describe different workloads")
+        correspondence = "mismatched"
+    elif isinstance(expected_input, str) and isinstance(actual_input, str):
+        correspondence = "matched"
+    elif isinstance(expected_input, str) or isinstance(actual_input, str):
+        correspondence = "declared-only"
+    else:
+        correspondence = "undeclared"
     if (not isinstance(first_operation, int) or
             isinstance(first_operation, bool) or first_operation < 0):
         problems.append("the declared reconstruction boundary is invalid")
@@ -312,6 +343,7 @@ def compare_observations(reference: dict, candidate: dict, *,
     return {
         "status": status,
         "exact": status == "exact",
+        "correspondence": {"workload": correspondence},
         "observations": len(keys),
         "matched_observations": [
             {"operation": key[0], "target": key[1]} for key in matched],

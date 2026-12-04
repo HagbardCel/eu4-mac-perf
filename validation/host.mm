@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "adapter.h"
+#include "sha256.h"
 #include "workload.h"
 
 #if defined(EU4_HOST_GL) == defined(EU4_HOST_METAL)
@@ -195,6 +196,28 @@ int main(int argc, char **argv) {
                              @"device": @(identity.device),
                              @"submissions": @(identity.submissions)}};
 #endif
+        /* Bind the retained observation manifest to the workload it describes.
+           The comparison can then reject or classify incomparable scopes. */
+        NSString *manifest_path = [output stringByAppendingPathComponent:
+                                   @"observations.json"];
+        NSData *workload_data = [NSData dataWithContentsOfFile:
+            [input stringByAppendingPathComponent:@"workload.json"]];
+        char digest[65];
+        if (workload_data != nil &&
+            eu4_sha256_bytes(workload_data.bytes, workload_data.length, digest) &&
+            [[NSFileManager defaultManager] fileExistsAtPath:manifest_path]) {
+            NSData *manifest_data = [NSData dataWithContentsOfFile:manifest_path];
+            NSMutableDictionary *manifest = manifest_data == nil ? nil :
+                [NSJSONSerialization JSONObjectWithData:manifest_data
+                    options:NSJSONReadingMutableContainers error:NULL];
+            if ([manifest isKindOfClass:NSMutableDictionary.class]) {
+                manifest[@"input"] = input;
+                manifest[@"input_sha256"] = @(digest);
+                NSData *updated = [NSJSONSerialization dataWithJSONObject:manifest
+                                                                  options:0 error:NULL];
+                if (updated != nil) [updated writeToFile:manifest_path atomically:YES];
+            }
+        }
         free(observations);
         eu4_workload_release(&workload);
         return finish(output, status, detail,

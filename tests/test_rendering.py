@@ -1468,7 +1468,10 @@ vertex vout vertex_main(vin in [[stage_in]],
                 gl_manifest, manifest, reference_dir=gl_out,
                 candidate_dir=out, first_operation=0,
                 operation_count=operation_count)
-            self.assertEqual(causal["status"], "divergent", causal)
+            self.assertEqual(causal["status"], "incomplete", causal)
+            self.assertEqual(causal["correspondence"]["workload"], "mismatched")
+            self.assertIn("different workloads",
+                          " ".join(causal["duplicate_or_malformed"]))
             self.assertEqual(
                 causal["first_observed_divergence"]["operation"], 2)
             self.assertIsNone(causal["verified_prefix"])

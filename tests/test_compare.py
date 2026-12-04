@@ -195,6 +195,42 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(report["status"], "incomplete")
         self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")
 
+    def test_manifest_workload_correspondence(self):
+        from tools.compare import compare_observations
+        a = (10, 20, 30, 255)
+        entries = [(0, 0, a, 2, 2, "RGBA8")]
+        def run(reference_hash, candidate_hash):
+            reference_dir = support.scratch(self, prefix="reference-")
+            candidate_dir = support.scratch(self, prefix="candidate-")
+            reference = self.manifest(reference_dir, entries, "reference")
+            candidate = self.manifest(candidate_dir, entries, "completed")
+            if reference_hash is not None:
+                reference["input_sha256"] = reference_hash
+            if candidate_hash is not None:
+                candidate["input_sha256"] = candidate_hash
+            return compare_observations(
+                reference, candidate, reference_dir=reference_dir,
+                candidate_dir=candidate_dir, first_operation=0)
+        matching = run("a" * 64, "a" * 64)
+        self.assertEqual(matching["correspondence"]["workload"], "matched")
+        mismatched = run("a" * 64, "b" * 64)
+        self.assertEqual(mismatched["correspondence"]["workload"], "mismatched")
+        self.assertEqual(mismatched["status"], "incomplete")
+        self.assertIn("different workloads",
+                      " ".join(mismatched["duplicate_or_malformed"]))
+        self.assertEqual(run("a" * 64, None)["correspondence"]["workload"],
+                         "declared-only")
+        self.assertEqual(run(None, None)["correspondence"]["workload"],
+                         "undeclared")
+
+    def test_replay_manifest_binds_workload_identity(self):
+        support.host(self, "gl")
+        directory, _ = support.copy("tiny-gl", support.scratch(self))
+        _out, _report, manifest = support.replay_run(
+            self, "gl", directory, observations=[(0, 0)])
+        self.assertEqual(Path(manifest["input"]).resolve(), directory.resolve())
+        self.assertEqual(len(manifest["input_sha256"]), 64)
+
     def test_image_comparison_detects_channel_and_alpha_changes(self):
         rgba = bytes([10, 20, 30, 40, 50, 60, 70, 80,
                       90, 100, 110, 120, 130, 140, 150, 160])
