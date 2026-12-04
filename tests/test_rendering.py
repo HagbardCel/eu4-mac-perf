@@ -408,6 +408,21 @@ class RenderingTests(unittest.TestCase):
         document["output"] = "output"
         support.write_workload(directory, document)
         self.assert_backend_exact(directory, None, green * 4)
+        # The schedule retains the pre-update contents (red), the updated draw
+        # and the post-frame draw: earlier encoded work keeps its own contents.
+        red = bytes([255, 0, 0, 255])
+        for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
+            out, _, manifest = support.replay_run(
+                self, backend, directory, observations=[(0, 0), (2, 0), (4, 0)])
+            records = {(item["operation"], item["target"]): item
+                       for item in manifest["observations"]}
+            expected = {0: red * 4, 2: green * 4, 4: green * 4}
+            for operation, pixels in expected.items():
+                observed = canonical_pixels(
+                    (out / records[(operation, 0)]["file"]).read_bytes(),
+                    width=4, height=4, layout="BGRA8", origin=origin)
+                self.assertEqual(observed.tobytes(), pixels,
+                                 (backend, operation))
 
     def test_translated_sampled_texture(self):
         support.host(self, "gl")
