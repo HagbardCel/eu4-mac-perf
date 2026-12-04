@@ -342,7 +342,7 @@ qualified.
 | Focused ordered GL/Metal self-tests | `exact` |
 | Two independent ordered Metal executions | Identical raw results |
 | Ordered GL omission control | Exact independent omission image; differs from the ordinary result |
-| Source census | 21,912 maintained lines; F2 +2,998 over E2 18,914; combined +3,498 over the post-D2 base 18,414 |
+| Source census | 21,908 maintained lines; F2 +2,994 over E2 18,914; combined +3,494 over the post-D2 base 18,414 |
 
 The synthetic `ordered-resource-continuity` package remains unchanged and is
 recorded in [docs/evidence.md](evidence.md). The ordered import record is
@@ -361,7 +361,7 @@ recorded byte counts and SHA-256 identities.
    `ordered-gl` and `ordered-metal`. The approved receipt covers E2’s eight at
    `a8cce65c`; the two ordered cases await an approved validator revision.
 3. **Allocation.** F2 is within all three limits: implementation +2,300, tests
-   +698 and total +2,998. No increase is requested.
+   +694 and total +2,994. No increase is requested.
 4. **No authentic full-frame claim.** The retained `menu-frame` evidence still
    has no admitted normalized ordered workload. This change establishes ordered
    execution and synthetic continuity qualification, not complete authentic

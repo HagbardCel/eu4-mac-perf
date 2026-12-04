@@ -254,8 +254,8 @@ does not change that closure.
 ## Ordered Metal execution (F2) on the corrected E2 candidate
 
 Base: E2 `91d0744d`, 18,914 maintained lines (14,451 implementation and
-enabling, 4,463 tests). F2 measures 21,912 lines (16,751 implementation and
-enabling, 5,161 tests), a delta of 2,998.
+enabling, 4,463 tests). F2 measures 21,908 lines (16,751 implementation and
+enabling, 5,157 tests), a delta of 2,994.
 
 | Responsibility | Preferred | Proposed maximum | Actual F2 net |
 | --- | ---: | ---: | ---: |
@@ -270,13 +270,13 @@ enabling, 5,161 tests), a delta of 2,998.
 | Replay and other enabling code | +20 | +30 | 0 |
 | **Implementation and enabling** | **+1,560** | **+2,300** | **+2,300** |
 | Tests | +400 | +700 | +663 |
-| **Total** | **+1,960** | **+3,000** | **+2,998** |
+| **Total** | **+1,960** | **+3,000** | **+2,994** |
 
-F2 is within all three limits: implementation +2,300, tests +698 and total
-+2,998. Relative to the post-D2 base `ee225444`, the combined tree is +3,498
-(E2 +500, F2 +2,998), leaving 7,588 maintained lines against the 29,500 target.
+F2 is within all three limits: implementation +2,300, tests +694 and total
++2,994. Relative to the post-D2 base `ee225444`, the combined tree is +3,494
+(E2 +500, F2 +2,994), leaving 7,592 maintained lines against the 29,500 target.
 
-F2's gross source changes are 4,207 additions and 1,209 deletions. The
+F2's gross source changes are 4,204 additions and 1,210 deletions. The
 second-review round separated depth/stencil state from the pipeline key,
 restored the compact ordered/depth/blend and omission controls, redesigned the
 depth fixture with independent visible mechanisms, replaced the qualification

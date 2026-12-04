@@ -927,12 +927,8 @@ vertex vout vertex_main(vin in [[stage_in]],
     def test_ordered_vertex_buffer_update(self):
         support.host(self, "gl")
         support.host(self, "metal")
-        directory, document = support.copy("tiny-gl", support.scratch(self))
-        for key in ("target", "program", "draw", "attributes", "uniforms",
-                    "samplers", "texture_bindings", "state"):
-            document.pop(key, None)
-        document["resources"] = []
-        document["textures"] = []
+        directory, document = support.ordered_fixture(
+            support.scratch(self), "eu4-vertex-update-")
         support.add_resource(directory, document, "vertices",
                              support.quad_geometry())
         support.add_resource(directory, document, "left-quad",
