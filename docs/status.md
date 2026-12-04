@@ -347,7 +347,9 @@ qualified.
 The synthetic `ordered-resource-continuity` package remains unchanged and is
 recorded in [docs/evidence.md](evidence.md). The ordered import record is
 re-pinned to the corrected revision; the manifest, final and omission images and
-all 23 reference images retain their original identities.
+all 23 reference images retain their original identities. The protected
+inventory was re-verified: all 39 source and reference members match their
+recorded byte counts and SHA-256 identities.
 
 ### Qualification blockers and decisions
 
