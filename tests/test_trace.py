@@ -51,7 +51,8 @@ def observation(spec: dict, *, status: str = "observed") -> dict:
                       "valid": True, "load_address": 0x2000,
                       "uuid": display.get("isolation_library_uuid")
                       or "isolation-uuid"}}
-    document = dict(MANIFEST, status=status,
+    document = dict(MANIFEST, status=status, invocation=1,
+                    invocations=[{"invocation": 1}],
                     launch={"executable": spec["exe"]},
                     function={"frame": spec["function"], "entry_rva": spec["rva"],
                               "frame_pc": 0x100000000 + rva},

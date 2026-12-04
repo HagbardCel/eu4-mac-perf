@@ -65,6 +65,119 @@ def _memory(process, addresses, records, error):
     return values
 
 
+def _capture(debugger, spec, process, target, thread, deadline, error):
+    """Capture one breakpoint invocation as an authentic observation record."""
+    record = {}
+    debugger.SetAsync(False)
+    process.SetSelectedThread(thread)
+    frame = thread.GetSelectedFrame()
+    record["thread_id"] = thread.GetThreadID()
+    record["thread_name"] = thread.GetName()
+    loaded = {}
+    for role, key in (("placement", "placement_library"),
+                      ("isolation", "isolation_library")):
+        path = (spec.get("display") or {}).get(key)
+        loaded_record = {"path": path, "valid": False, "load_address": None}
+        if path:
+            module = target.FindModule(lldb.SBFileSpec(path))
+            if module.IsValid():
+                loaded_record["valid"] = True
+                loaded_record["load_address"] = module.GetObjectFileHeaderAddress().GetLoadAddress(target)
+                loaded_record["uuid"] = module.GetUUIDString() or ""
+        loaded[role] = loaded_record
+    record["loaded_libraries"] = loaded
+    record["function"] = {
+        "declared": spec["function"],
+        "frame": frame.GetFunctionName(),
+        "entry_rva": spec["rva"],
+        "frame_pc": frame.GetPC(),
+    }
+    stack_pointer = frame.FindRegister("rsp")
+    if stack_pointer.IsValid():
+        return_bytes = process.ReadMemory(stack_pointer.GetValueAsUnsigned(), 8,
+                                          error)
+        record["return_address"] = (int.from_bytes(return_bytes, "little")
+                                    if error.Success() else None)
+    record["sequence"] = 1
+    record["registers"] = {
+        "entry": _registers(frame, spec["registers"]),
+    }
+    display = spec.get("display") or {}
+    window_probe = display.get("window_probe")
+    if window_probe:
+        try:
+            repo = os.environ.get("EU4_REPO_ROOT")
+            if repo and repo not in sys.path:
+                sys.path.insert(0, repo)
+            from tools import process as process_owner
+            remaining = deadline - time.monotonic()
+            probed = process_owner.run(
+                [window_probe, "--pid", str(process.GetProcessID()),
+                 "--window-pos", str(display.get("window_pos", "")),
+                 "--window-size", str(display.get("window_size", "")),
+                 "--display-id", str(display.get("id", "")),
+                 "--display-origin", str(display.get("origin", "")),
+                 "--display-size", str(display.get("size", ""))],
+                timeout=min(10.0, max(0.1, remaining)))
+            if probed.returncode == 0:
+                record["window_observation"] = json.loads(probed.stdout)
+            else:
+                record["window_observation"] = {
+                    "error": f"window probe exited {probed.returncode}",
+                    "stderr": (probed.stderr or "")[-500:]}
+        except (OSError, TimeoutError, ValueError) as exc:
+            record["window_observation"] = {"error": str(exc)}
+    entry_addresses = _resolved(process, frame, spec["memory"], error)
+    record["memory"] = {
+        "entry": _memory(process, entry_addresses, spec["memory"], error)}
+    entry_rsp = _register_value(frame, "rsp")
+    record["entry_rsp"] = entry_rsp
+    step_error = thread.StepOut()
+    frame = thread.GetSelectedFrame()
+    record["registers"]["exit"] = _registers(frame, spec["registers"])
+    record["caller"] = frame.GetFunctionName()
+    record["memory"]["exit"] = _memory(
+        process, entry_addresses, spec["memory"], error)
+    record["memory"]["exit_resolved"] = _resolved(
+        process, frame, spec["memory"], error)
+    record["step_out_error"] = (None if step_error is None
+                                or step_error.Success()
+                                else str(step_error))
+    record["returned"] = record["step_out_error"] is None
+    record["return_pc"] = frame.GetPC()
+    record["return_thread_id"] = thread.GetThreadID()
+    exit_rsp = record["registers"]["exit"].get("rsp")
+    record["exit_rsp"] = exit_rsp
+    record["return_matched"] = (
+        isinstance(record.get("return_address"), int)
+        and record["return_address"] == record["return_pc"])
+    record["stack_matched"] = (
+        isinstance(entry_rsp, int) and isinstance(exit_rsp, int)
+        and exit_rsp == entry_rsp + 8)
+    record["status"] = "captured"
+    return record
+
+
+def _wait_for_breakpoint(process, breakpoint, deadline):
+    while time.monotonic() < deadline:
+        state = process.GetState()
+        if state in (lldb.eStateExited, lldb.eStateDetached, lldb.eStateCrashed):
+            return None
+        if state == lldb.eStateStopped:
+            for index in range(process.GetNumThreads()):
+                candidate = process.GetThreadAtIndex(index)
+                if candidate.GetStopReason() != lldb.eStopReasonBreakpoint:
+                    continue
+                if candidate.GetStopReasonDataCount() < 1:
+                    continue
+                if candidate.GetStopReasonDataAtIndex(0) != breakpoint.GetID():
+                    continue
+                return candidate
+            process.Continue()
+        time.sleep(0.1)
+    return None
+
+
 def main(debugger):
     spec = json.loads(open(os.environ["EU4_TRACE_SPEC"], encoding="utf-8").read())
     observation = {
@@ -102,6 +215,7 @@ def main(debugger):
             handle.write(str(observation["pid"]))
     except OSError as error:
         observation["pid_capture_error"] = str(error)
+    captured = []
     try:
         module = target.FindModule(lldb.SBFileSpec(spec["exe"]))
         if module.IsValid():
@@ -111,127 +225,36 @@ def main(debugger):
         if breakpoint.GetNumLocations() == 0:
             observation["status"] = "unknown-function"
             return
-        process.Continue()
+        invocation = max(1, int(spec.get("invocation", 1)))
+        count = min(64, max(1, int(spec.get("count", 1))))
+        breakpoint.SetIgnoreCount(invocation - 1)
         deadline = spec.get("deadline_monotonic")
         if not isinstance(deadline, (int, float)):
             deadline = time.monotonic() + float(spec["timeout"])
-        thread = None
-        while time.monotonic() < deadline:
-            state = process.GetState()
-            if state in (lldb.eStateExited, lldb.eStateDetached, lldb.eStateCrashed):
-                observation["final_state"] = str(state)
+        debugger.SetAsync(True)
+        process.Continue()
+        for index in range(invocation, invocation + count):
+            thread = _wait_for_breakpoint(process, breakpoint, deadline)
+            if thread is None:
                 break
-            if state == lldb.eStateStopped:
-                for index in range(process.GetNumThreads()):
-                    candidate = process.GetThreadAtIndex(index)
-                    if candidate.GetStopReason() != lldb.eStopReasonBreakpoint:
-                        continue
-                    if candidate.GetStopReasonDataCount() < 1:
-                        continue
-                    if candidate.GetStopReasonDataAtIndex(0) != breakpoint.GetID():
-                        continue
-                    thread = candidate
-                    break
-                if thread is not None:
-                    break
+            record = _capture(debugger, spec, process, target, thread, deadline, error)
+            record["invocation"] = index
+            captured.append(record)
+            if len(captured) < count:
+                debugger.SetAsync(True)
                 process.Continue()
-            time.sleep(0.1)
-        if thread is None:
+        if not captured:
             observation["status"] = "no-invocation"
-            return
-        debugger.SetAsync(False)
-        process.SetSelectedThread(thread)
-        frame = thread.GetSelectedFrame()
-        observation["thread_id"] = thread.GetThreadID()
-        observation["thread_name"] = thread.GetName()
-        loaded = {}
-        for role, key in (("placement", "placement_library"),
-                          ("isolation", "isolation_library")):
-            path = (spec.get("display") or {}).get(key)
-            record = {"path": path, "valid": False, "load_address": None}
-            if path:
-                module = target.FindModule(lldb.SBFileSpec(path))
-                if module.IsValid():
-                    record["valid"] = True
-                    record["load_address"] = module.GetObjectFileHeaderAddress().GetLoadAddress(target)
-                    record["uuid"] = module.GetUUIDString() or ""
-            loaded[role] = record
-        observation["loaded_libraries"] = loaded
-        observation["function"] = {
-            "declared": spec["function"],
-            "frame": frame.GetFunctionName(),
-            "entry_rva": spec["rva"],
-            "frame_pc": frame.GetPC(),
-        }
-        stack_pointer = frame.FindRegister("rsp")
-        if stack_pointer.IsValid():
-            return_bytes = process.ReadMemory(stack_pointer.GetValueAsUnsigned(), 8,
-                                              error)
-            observation["return_address"] = (int.from_bytes(return_bytes, "little")
-                                             if error.Success() else None)
-        observation["sequence"] = 1
-        observation["registers"] = {
-            "entry": _registers(frame, spec["registers"]),
-        }
-        display = spec.get("display") or {}
-        window_probe = display.get("window_probe")
-        if window_probe:
-            try:
-                repo = os.environ.get("EU4_REPO_ROOT")
-                if repo and repo not in sys.path:
-                    sys.path.insert(0, repo)
-                from tools import process as process_owner
-                remaining = deadline - time.monotonic()
-                probed = process_owner.run(
-                    [window_probe, "--pid", str(process.GetProcessID()),
-                     "--window-pos", str(display.get("window_pos", "")),
-                     "--window-size", str(display.get("window_size", "")),
-                     "--display-id", str(display.get("id", "")),
-                     "--display-origin", str(display.get("origin", "")),
-                     "--display-size", str(display.get("size", ""))],
-                    timeout=min(10.0, max(0.1, remaining)))
-                if probed.returncode == 0:
-                    observation["window_observation"] = json.loads(probed.stdout)
-                else:
-                    observation["window_observation"] = {
-                        "error": f"window probe exited {probed.returncode}",
-                        "stderr": (probed.stderr or "")[-500:]}
-            except (OSError, TimeoutError, ValueError) as exc:
-                observation["window_observation"] = {"error": str(exc)}
-        entry_addresses = _resolved(process, frame, spec["memory"], error)
-        observation["memory"] = {
-            "entry": _memory(process, entry_addresses, spec["memory"], error)}
-        entry_rsp = _register_value(frame, "rsp")
-        observation["entry_rsp"] = entry_rsp
-        step_error = thread.StepOut()
-        frame = thread.GetSelectedFrame()
-        observation["registers"]["exit"] = _registers(frame, spec["registers"])
-        observation["caller"] = frame.GetFunctionName()
-        observation["memory"]["exit"] = _memory(
-            process, entry_addresses, spec["memory"], error)
-        observation["memory"]["exit_resolved"] = _resolved(
-            process, frame, spec["memory"], error)
-        observation["step_out_error"] = (None if step_error is None
-                                         or step_error.Success()
-                                         else str(step_error))
-        observation["returned"] = observation["step_out_error"] is None
-        observation["return_pc"] = frame.GetPC()
-        observation["return_thread_id"] = thread.GetThreadID()
-        exit_rsp = observation["registers"]["exit"].get("rsp")
-        observation["exit_rsp"] = exit_rsp
-        observation["return_matched"] = (
-            isinstance(observation.get("return_address"), int)
-            and observation["return_address"] == observation["return_pc"])
-        observation["stack_matched"] = (
-            isinstance(entry_rsp, int) and isinstance(exit_rsp, int)
-            and exit_rsp == entry_rsp + 8)
-        observation["status"] = "captured"
     finally:
         try:
             process.Kill()
             observation["killed"] = True
         except Exception:
             observation["killed"] = False
+        observation["invocations"] = captured
+        if captured:
+            observation.update(captured[0])
+            observation["status"] = "captured"
         _write(spec, observation)
 
 

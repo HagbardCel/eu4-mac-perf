@@ -59,7 +59,7 @@ def observe(exe: Path, function: str, rva: str, *, registers: list[str],
             window_pos: str, display_name: str, display_id: str,
             window_size: str, margin: str, display_origin: str,
             display_size: str, window_probe: Path | None, timeout: float,
-            out: Path) -> dict:
+            out: Path, invocation: int = 1, count: int = 1) -> dict:
     """Launch the original through the shared owner and capture one invocation."""
     try:
         request = original_process.prepare(
@@ -73,7 +73,8 @@ def observe(exe: Path, function: str, rva: str, *, registers: list[str],
                 "the trace requires the placement probe for verified isolation")
         request.update({"function": function, "rva": rva,
                         "registers": registers, "memory": memory,
-                        "timeout": timeout})
+                        "timeout": timeout, "invocation": max(1, int(invocation)),
+                        "count": min(64, max(1, int(count)))})
         observation, request, destination = original_process.run(
             SCRIPT, request, exe=exe, timeout=timeout, out=out)
     except original_process.LaunchError as error:
@@ -129,6 +130,16 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
                     f"the {selector} {phase} register was not observed")
     if observation.get("returned") is not True:
         raise TraceError("the function did not return to the caller")
+    invocation = request.get("invocation", 1)
+    count = request.get("count", 1)
+    if observation.get("invocation") != invocation:
+        raise TraceError(
+            "the observation does not describe the requested invocation")
+    invocations = observation.get("invocations")
+    if (not isinstance(invocations, list) or not invocations
+            or len(invocations) > count):
+        raise TraceError(
+            "the observation does not retain the requested invocation count")
     return_address = observation.get("return_address")
     return_pc = observation.get("return_pc")
     if (not isinstance(return_address, int) or not isinstance(return_pc, int)
@@ -234,6 +245,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--window-probe", type=Path,
                         help="operator-built placement probe (eu4-window-probe)")
     parser.add_argument("--timeout", type=float, default=120)
+    parser.add_argument("--invocation", type=int, default=1,
+                        help="1-based matching invocation to capture")
+    parser.add_argument("--count", type=int, default=1,
+                        help="bounded number of consecutive invocations to capture")
     parser.add_argument("--out", required=True, type=Path,
                         help="fresh observation directory")
     return parser
@@ -256,7 +271,8 @@ def main(argv: list[str] | None = None) -> int:
             margin=arguments.margin, display_origin=arguments.display_origin,
             display_size=arguments.display_size,
             window_probe=arguments.window_probe, timeout=arguments.timeout,
-            out=arguments.out)
+            out=arguments.out, invocation=arguments.invocation,
+            count=arguments.count)
     except (TraceError, EvidenceError, OSError, ValueError) as error:
         print(f"trace: {error}", file=sys.stderr)
         return 2
