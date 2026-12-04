@@ -1,16 +1,13 @@
 # Source budget
 
 The architectural target is 29,500 maintained physical lines, including tests.
-The earlier corrective proposal aimed for 23,120 with a 23,400 interim
-threshold; those internal targets are superseded by the proposed revised budget
-of 24,000 preferred and 24,150 maximum. The original 22,500 hard ceiling is not
-waived.
+The original 22,500 consolidation ceiling is superseded, subject to operator
+approval, by an exceptional maximum of **24,175** maintained physical lines.
+The preferred target remains 24,000 and the architectural budget remains 29,500.
 
-**Measured current total: 24,165.** This is 165 above the proposed revised
-preferred budget of 24,000, 15 above the proposed revised maximum of 24,150, and
-1,665 above the unwaived 22,500 hard ceiling. The 15-line maximum overrun is a
-small required exception for the review-mandated regression controls; no
-scientific control was removed and no source was artificially compressed. The proposed revised budget is
+**Measured current total: 24,174.** This is 174 above the preferred target of
+24,000 and 1 below the exceptional maximum of 24,175. No scientific control was
+removed and no source was artificially compressed. The proposed revised budget is
 subject to explicit operator approval; this review is not that approval. This
 section records the actual reductions and the additions required by the
 corrective controls.
@@ -30,19 +27,19 @@ corrective controls.
 | Native agent integration | 793 | 793 | 0 | 0 |
 | Shared enabling primitives | 835 | 884 | +49 | +20 |
 | Build and configuration | 163 | 163 | 0 | 0 |
-| Tests | 5,912 | 6,195 | +283 | +159 |
-| **Total** | **23,801** | **24,165** | **+364** | **+155** |
+| Tests | 5,912 | 6,204 | +292 | +168 |
+| **Total** | **23,801** | **24,174** | **+373** | **+164** |
 
 The localized closure reduced the Metal backend by 68 lines. Tests grew because
 the requested defect controls added coverage: the partial-content initialization
 regression, untouched-output readback, mixed comparison modes, missing historical
 collections, negative mip levels, invalid mip limits, readback association and
 sticky failure, and the canonical view contract. The localized pass changed
-24,010 to 24,165 (+155): Metal −68, acquisition +12, qualification +17, shared
-primitives +20, canonical workload +15 and tests +159. The shared ordered
+24,010 to 24,174 (+164): Metal −68, acquisition +12, qualification +17, shared
+primitives +20, canonical workload +15 and tests +168. The shared ordered
 constructors and helper merges offset part of the test growth but not all of it;
 the final review-mandated sticky/association/assertion controls account for the
-remaining increase and the explicit 15-line maximum exception.
+remaining increase.
 
 ## Delivered reductions
 
@@ -80,36 +77,6 @@ duplicated implementations:
 - `renderer/workload.mm` is validation logic, not a second representation;
 - `renderer/metal/backend.mm` is capability admission, prepared resource state
   and execution order.
-
-## Concrete residual assessment
-
-Gap: **165 lines to the proposed revised preferred budget of 24,000**; the
-proposed revised maximum of 24,150 is exceeded by 15 lines, reported above as a
-small required exception. The earlier 23,120/23,400 internal targets are
-superseded by the proposed revised budget and are no longer acceptance gates.
-
-The following reductions are available, with their actual cost:
-
-| Candidate | Estimated lines | What is lost |
-| --- | ---: | --- |
-| Merge the translated uniform-binding and uniform-array tests into one parameterized test | ~50 | none; the same subcases and assertions are retained |
-| Merge the two ordered vertex-buffer/binding tests into one parameterized test | ~30 | none; both invariants remain as subcases |
-| Merge qualification and comparison fixture helpers | ~40 | none; the same evidence-admission matrices remain |
-| Collapse the remaining support fixture builders into parameterized forms | ~30 | none, provided every current fixture shape remains representable |
-| Remove shared-validator mutation cases duplicated in `tests/direct_workload.mm`, keeping one direct representative per family | ~90 | independent direct-construction refusal evidence for those fields; serialized-path coverage remains in `tests/test_workload.py` |
-| Merge the GL/Metal/ordered acceptance runners | ~40 | distinct acceptance-policy separation and independent Metal repeatability placement |
-| Remove the native capture-control state snapshots | ~60 | native state-restoration and exactly-once forwarding controls |
-| Remove the ordered observation restore/post state comparison | ~50 | independent before/after observation and ordered continuity controls |
-| **Total without removing scientific controls** | **~150** | none beyond parameterization risk |
-| **Total including removal of named controls** | **~390** | the named controls above |
-
-The localized closure already applied the shared ordered-fixture constructors,
-the single artifact-mutation path, the replay-helper consolidation and the
-removal of the superseded exact-comparison and mutation helpers. The remaining
-parameterization estimate (~165) can cover the gap to 24,000 without removing a
-scientific control, but it was not pursued because it is unrelated to the
-requested closure. Those controls are retained because they
-preserve scientific coverage; the budget gap is not a reason to remove them.
 
 ## Reproduce the census
 

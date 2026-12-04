@@ -724,12 +724,20 @@ fragment float4 direct_fragment() {
                                                 sizeof(reason)) != EU4_INVALID_INPUT) {
                         fail("rejected operation bound the command buffer");
                     }
+                    bool associated = false;
                     for (size_t step = 0;
                          step < sizeof(kCursorSequence) / sizeof(kCursorSequence[0]);
                          step++) {
+                        if (associated && metal_execute_operation(
+                                metal, kCursorSequence[step].index, rejected,
+                                reason, sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("alternate command buffer admitted an operation");
+                            break;
+                        }
                         Eu4Status observed = metal_execute_operation(
                             metal, kCursorSequence[step].index, command, reason,
                             sizeof(reason));
+                        if (observed == EU4_OK) associated = true;
                         if (observed != kCursorSequence[step].expected) {
                             fprintf(stderr,
                                     "ordered Metal step %zu: expected %d, got %d (%s)\n",
@@ -766,6 +774,7 @@ fragment float4 direct_fragment() {
                         };
                         if (prepare_readback(99, b) != EU4_INVALID_INPUT ||
                             prepare_readback(0, a) != EU4_OK ||
+                            prepare_readback(0, b) != EU4_INVALID_INPUT ||
                             metal_execute_operation(bound, 0, b, reason,
                                                     sizeof(reason)) != EU4_INVALID_INPUT ||
                             metal_execute_operation(bound, 0, a, reason,
