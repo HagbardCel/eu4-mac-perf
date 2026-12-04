@@ -46,15 +46,37 @@ def compare_pixels(reference: bytes, actual: bytes, *, width: int, height: int,
                                 layout=actual_layout, origin=actual_origin)
     difference = np.abs(expected.astype(np.int16) - observed.astype(np.int16))
     per_pixel = difference.max(axis=2)
-    mismatched_pixels = int(np.count_nonzero(per_pixel))
+    mismatched = per_pixel != 0
+    mismatch_count = int(np.count_nonzero(mismatched))
+    extent = None
+    if mismatch_count:
+        rows = np.flatnonzero(mismatched.any(axis=1))
+        columns = np.flatnonzero(mismatched.any(axis=0))
+        top, bottom = int(rows[0]), int(rows[-1])
+        left, right = int(columns[0]), int(columns[-1])
+        extent = {"x": left, "y": top, "width": right - left + 1,
+                  "height": bottom - top + 1}
+    channel_errors = [
+        {"channel": name,
+         "mismatched_pixels": int(np.count_nonzero(difference[:, :, index])),
+         "max_error": int(difference[:, :, index].max())}
+        for index, name in enumerate(("red", "green", "blue", "alpha"))]
+    selected_pixels = [
+        {"x": int(column), "y": int(row),
+         "reference": expected[row, column].tolist(),
+         "actual": observed[row, column].tolist()}
+        for row, column in np.argwhere(mismatched)[:8]]
     return {
         "pixels": int(width * height),
-        "mismatched_pixels": mismatched_pixels,
+        "mismatched_pixels": mismatch_count,
         "mismatched_channels": int(np.count_nonzero(difference)),
         "alpha_mismatches": int(np.count_nonzero(difference[:, :, 3])),
         "max_channel_error": int(difference.max()),
         "mean_absolute_error": float(difference.mean()),
-        "exact": mismatched_pixels == 0,
+        "extent": extent,
+        "channel_errors": channel_errors,
+        "selected_pixels": selected_pixels,
+        "exact": mismatch_count == 0,
     }
 
 
@@ -248,6 +270,7 @@ def compare_observations(reference: dict, candidate: dict, *,
                 "kind": "divergent", "operation": operation, "target": target,
                 "differing_pixels": statistics["mismatched_pixels"],
                 "max_channel_error": statistics["max_channel_error"],
+                "extent": statistics["extent"],
                 "reference_sha256": observed["sha256"],
                 "candidate_sha256": candidate_record["sha256"],
             }

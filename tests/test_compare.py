@@ -216,6 +216,15 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(statistics["mismatched_channels"], 1)
         self.assertEqual(statistics["alpha_mismatches"], 1)
         self.assertEqual(statistics["max_channel_error"], 1)
+        self.assertEqual(statistics["extent"],
+                         {"x": 0, "y": 1, "width": 1, "height": 1})
+        self.assertEqual([entry for entry in statistics["channel_errors"]
+                          if entry["mismatched_pixels"]],
+                         [{"channel": "alpha", "mismatched_pixels": 1,
+                           "max_error": 1}])
+        self.assertEqual(statistics["selected_pixels"], [{
+            "x": 0, "y": 1, "reference": [90, 100, 110, 120],
+            "actual": [90, 100, 110, 121]}])
 
     def test_cli_exit_codes(self):
         root = support.scratch(self)

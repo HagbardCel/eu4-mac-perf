@@ -14,6 +14,7 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
 | Offline shader translation           | `tools/shader_translate.py` |
+| Evidence discovery and inspection    | `tools/evidence.py`, `tools/workload_view.py` |
 | Evidence and offline execution       | `tools/`             |
 | Static reverse engineering           | `tools/research.py`, `tools/ghidra/` |
 | Independent qualification            | `validation/`        |
@@ -147,6 +148,13 @@ retained authentic frame; neither introduces a second renderer or a case-specifi
 branch. Target-backed attachment storage remains 2D-only. OpenGL admits RGB8
 attachments for the retained terrain prepass; Metal refuses constant
 attributes, cube textures and target internal formats other than single-sample RGBA8 precisely.
+
+Evidence discovery (`tools/evidence.inventory`) reads the root's existing
+records; it writes no index and reads no payload. Bounded workload inspection
+(`tools/workload_view.inspect`) normalizes through the canonical view and reads
+declared metadata only. The agent-readable diagnostic class is the `research/`
+tree; protected evidence and qualification references are reachable only by the
+trusted validator or an explicitly bound trusted operation.
 
 Evidence staging (`tools/capture.py`) is the one boundary between a verified raw
 acquisition and the protected input/reference layout. It copies the canonical

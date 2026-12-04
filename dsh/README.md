@@ -88,6 +88,7 @@ Model rounds are DSH rounds; nothing in this directory drives continuation.
 | `eu4_replay` | `tools.replay` | candidate worktree |
 | `eu4_compare` | `tools.compare` | trusted integration checkout |
 | `eu4_translate` | `tools.shader_translate` | candidate worktree |
+| `eu4_inspect` | `tools.workload_view`, `tools.evidence` | trusted integration checkout |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout |
 
 Each tool maps model arguments to an argument array and spawns the Python
@@ -100,6 +101,13 @@ scratch location for development output. Only completed JSON objects are
 accepted: exit 0 or 1 returns the scientific result, a signalled process is an
 interruption, and malformed, truncated, scalar/array or unexpectedly exited
 output is an execution failure.
+
+`eu4_inspect` summarizes a workload, operation, resource or program from declared
+metadata without reading payloads; with no input it enumerates admitted evidence.
+Reference inputs may name the agent-readable diagnostic class as
+`evidence:<path>` under `$EU4_EVIDENCE_ROOT/research/`. Protected evidence trees
+(`workloads/`, `import/`, `original/`) and qualification references are not
+reachable through that form.
 
 `eu4_replay` accepts an ordered `<operation>:<target>` observation schedule.
 `eu4_compare` forwards the supplied arguments to the one exact comparator, which

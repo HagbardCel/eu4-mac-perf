@@ -38,7 +38,9 @@ function toolHarness(t, options = {}) {
   const root = scratch(t), evidence = path.join(root, 'evidence')
   const workspace = path.join(root, 'candidate')
   fs.mkdirSync(workspace)
-  fs.mkdirSync(evidence)
+  fs.mkdirSync(path.join(evidence, 'research'), { recursive: true })
+  fs.writeFileSync(path.join(evidence, 'research', 'diagnostic.bgra'), 'diagnostic')
+  fs.mkdirSync(path.join(evidence, 'research', 'workload'))
   const mounted = new Map(), spawned = [], confined = []
   const services = {
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) },
@@ -101,6 +103,18 @@ test('the four tools route to one module at the correct root', async t => {
     assert.equal(spawn.env.G1_SENTINEL, undefined)
     assert.equal(routing.confined.length, routing.spawned.length)
   }
+  await routing.execute('eu4_inspect', {})
+  assert.deepEqual(routing.spawned.at(-1).argv.slice(0, 6),
+    [PYTHON, '-E', '-s', '-B', '-m', 'tools.evidence'])
+  assert.deepEqual(routing.spawned.at(-1).argv.slice(6), [])
+  await routing.execute('eu4_inspect', { input: 'in', operation: 5 })
+  assert.deepEqual(routing.spawned.at(-1).argv.slice(0, 6),
+    [PYTHON, '-E', '-s', '-B', '-m', 'tools.workload_view'])
+  assert.deepEqual(routing.spawned.at(-1).argv.slice(6),
+    ['--input', p('in'), '--operation', '5'])
+  await routing.execute('eu4_inspect', { input: 'evidence:workload', resource: 'r' })
+  assert.deepEqual(routing.spawned.at(-1).argv.slice(6),
+    ['--input', path.join(routing.evidence, 'research', 'workload'), '--resource', 'r'])
   await routing.execute('eu4_compare', {
     reference_manifest: 'in', actual_manifest: 'in',
     first_operation: 0, operation_count: 7 })
@@ -109,9 +123,12 @@ test('the four tools route to one module at the correct root', async t => {
     '--actual-manifest', p('in'),
     '--first-operation', '0', '--operation-count', '7'])
   // Mixed modes are forwarded verbatim: the scientific owner decides, not JS.
-  await routing.execute('eu4_compare', { ...COMPARE, first_operation: 0 })
+  await routing.execute('eu4_compare', { ...COMPARE, reference: 'evidence:diagnostic.bgra',
+    first_operation: 0 })
   assert.ok(routing.spawned.at(-1).argv.includes('--first-operation'))
-  assert.equal(routing.spawned.length, 6)
+  assert.ok(routing.spawned.at(-1).argv.includes(
+    path.join(routing.evidence, 'research', 'diagnostic.bgra')))
+  assert.equal(routing.spawned.length, 9)
   for (const [key, value] of [['input', p('in')], ['input', '../evidence'],
     ['input', 'external'], ['out', 'external/absent/output'], ['input', 'dangling']]) {
     await assert.rejects(routing.execute('eu4_replay', {
@@ -122,7 +139,11 @@ test('the four tools route to one module at the correct root', async t => {
     /candidate-relative path/)
   await assert.rejects(routing.execute('eu4_compare', {
     ...COMPARE, reference_manifest: '../evidence/q.json' }), /candidate-relative path/)
-  assert.equal(routing.spawned.length, 6)
+  await assert.rejects(routing.execute('eu4_compare', {
+    ...COMPARE, reference: 'evidence:../workloads/offscreen' }), /diagnostic reference/)
+  await assert.rejects(routing.execute('eu4_inspect', { input: 'evidence:absent.bgra' }),
+    /diagnostic reference/)
+  assert.equal(routing.spawned.length, 9)
   setEnv(t, 'JAVA_HOME', '/java')
   const harness = toolHarness(t, { stdout: '{"verdict":"pass","report":"/reports/q.json"}' })
   const result = await harness.execute('eu4_qualify', { case: 'synthetic-gl',

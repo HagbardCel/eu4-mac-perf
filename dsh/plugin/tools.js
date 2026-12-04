@@ -5,7 +5,7 @@
  * tool dispatcher.
  */
 import { randomBytes } from 'node:crypto'
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { confined } from './session.js'
@@ -25,11 +25,11 @@ const present = (value, name) => {
   if (value === undefined || value === null) throw new Error(`${name} is required`)
   return String(value)
 }
+function inside(root, path) {
+  const location = relative(root, path)
+  return !isAbsolute(location) && location !== '..' && !location.startsWith('..' + sep)
+}
 function candidate(value, name, config) {
-  const inside = (root, path) => {
-    const location = relative(root, path)
-    return !isAbsolute(location) && location !== '..' && !location.startsWith('..' + sep)
-  }
   const path = resolve(config.workspace, required(value, name))
   const refused = () => new Error(`${name} must be a candidate-relative path inside the workspace`)
   if (isAbsolute(value) || !inside(config.workspace, path)) throw refused()
@@ -39,6 +39,27 @@ function candidate(value, name, config) {
       ancestor = dirname(ancestor)
     }
     if (!inside(realpathSync(config.workspace), realpathSync(ancestor))) throw refused()
+  } catch {
+    throw refused()
+  }
+  return path
+}
+/** A model-supplied input may also name the one agent-readable diagnostic class. */
+function source(value, name, config, kind = 'file') {
+  const prefix = 'evidence:'
+  if (!value.startsWith(prefix)) return candidate(value, name, config)
+  const relativePath = value.slice(prefix.length)
+  const base = resolve(config.evidenceRoot, 'research')
+  const refused = () => new Error(
+    `${name} must name an admitted diagnostic reference under evidence:research/`)
+  if (!relativePath || isAbsolute(relativePath) ||
+      relativePath.split(/[\\/]/).some(part => part === '..')) throw refused()
+  const path = resolve(base, relativePath)
+  if (!inside(base, path)) throw refused()
+  try {
+    const resolved = realpathSync(path)
+    const admitted = kind === 'directory' ? statSync(resolved).isDirectory() : statSync(resolved).isFile()
+    if (!inside(realpathSync(base), resolved) || !admitted) throw refused()
   } catch {
     throw refused()
   }
@@ -113,12 +134,11 @@ const DEFINITIONS = [
     module: 'tools.compare',
     root: config => config.infra,
     argv: (args, config) => {
-      const paths = {
-        reference: 'reference', actual: 'actual',
-        reference_manifest: 'reference_manifest', actual_manifest: 'actual_manifest',
-      }
       const argv = []
-      for (const [name, path] of Object.entries(paths)) {
+      for (const name of ['reference', 'reference_manifest']) {
+        if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, source(args[name], name, config))
+      }
+      for (const name of ['actual', 'actual_manifest']) {
         if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, candidate(args[name], name, config))
       }
       for (const name of ['width', 'height', 'first_operation', 'operation_count']) {
@@ -127,6 +147,33 @@ const DEFINITIONS = [
       for (const name of ['reference_layout', 'reference_origin', 'actual_layout', 'actual_origin']) {
         if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, required(args[name], name))
       }
+      return argv
+    },
+  },
+  {
+    name: 'eu4_inspect',
+    description: 'Inspect one retained workload, operation, resource or program without reading '
+      + 'payloads. With no input, enumerate admitted evidence from its existing records. '
+      + 'Reference inputs may name the agent-readable diagnostic class as evidence:<path>.',
+    parameters: {
+      input: { type: 'string' },
+      operation: { type: 'integer' },
+      resource: { type: 'string' },
+      program: { type: 'string' },
+    },
+    module: args => args.input === undefined ? 'tools.evidence' : 'tools.workload_view',
+    root: config => config.infra,
+    argv: (args, config) => {
+      if (args.input === undefined) {
+        if (args.operation !== undefined || args.resource !== undefined || args.program !== undefined) {
+          throw new Error('inspection selectors require input')
+        }
+        return []
+      }
+      const argv = ['--input', source(args.input, 'input', config, 'directory')]
+      if (args.operation !== undefined) argv.push('--operation', present(args.operation, 'operation'))
+      if (args.resource !== undefined) argv.push('--resource', required(args.resource, 'resource'))
+      if (args.program !== undefined) argv.push('--program', required(args.program, 'program'))
       return argv
     },
   },
@@ -196,7 +243,8 @@ async function invoke(ctx, config, definition, args, exec) {
   const signal = session.signal(exec.signal)
   signal.throwIfAborted()
   const argv = await definition.argv(args, config)
-  const command = [config.python, '-E', '-s', '-B', '-m', definition.module, ...argv]
+  const moduleName = typeof definition.module === 'function' ? definition.module(args) : definition.module
+  const command = [config.python, '-E', '-s', '-B', '-m', moduleName, ...argv]
   let spawned = command
   if (!definition.privileged) {
     const policy = ctx.get('sandboxPolicy').resolve({ session: exec.agent.session })

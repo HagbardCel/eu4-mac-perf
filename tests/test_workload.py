@@ -8,6 +8,8 @@ the current backend cannot execute (unsupported).
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import unittest
 
 import struct
@@ -474,3 +476,82 @@ class OrderedWorkloadContractTests(unittest.TestCase):
 
         self.assertEqual(observed_index_digest(first), sha256_bytes(good_a))
         self.assertEqual(observed_index_digest(last), sha256_bytes(indices_b))
+
+
+class InspectionTests(unittest.TestCase):
+    """Bounded inspection reads declared metadata and never a payload."""
+
+    def test_historical_workload_is_summarized_and_selectable(self):
+        from tools.workload_view import inspect
+
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        summary = inspect(directory)
+        self.assertEqual(summary["format"], "historical-single-draw")
+        self.assertEqual(summary["counts"]["operations"], 1)
+        self.assertEqual(summary["counts"]["programs"], 1)
+        self.assertEqual(summary["output"], "target-0")
+        self.assertIsNone(summary["selected"])
+        self.assertEqual(len(summary["workload_sha256"]), 64)
+
+        operation = inspect(directory, operation=0)["selected"]
+        self.assertEqual(operation["selection"], "operation")
+        self.assertEqual(operation["kind"], "draw")
+        self.assertEqual(operation["program"]["id"], "program-0")
+        self.assertEqual(operation["target"]["id"], "target-0")
+        self.assertEqual(operation["target"]["width"], 4)
+        self.assertEqual(operation["state"], document["state"])
+
+        program = inspect(directory, program="program-0")["selected"]
+        self.assertEqual(program["program"]["id"], "program-0")
+        self.assertEqual(program["operations"]["count"], 1)
+
+        identity = document["attributes"][0]["buffer"]
+        resource = inspect(directory, resource=identity)["selected"]
+        self.assertEqual(resource["resource"]["id"], identity)
+        self.assertGreaterEqual(resource["references"]["count"], 1)
+
+    def test_ordered_workload_reports_producers_and_consumers(self):
+        from tools.workload_view import inspect
+
+        directory, _, _ = support.ordered_continuity(support.scratch(self))
+        indexed = inspect(directory, operation=5)["selected"]
+        self.assertTrue(indexed["draw"]["indexed"])
+        self.assertEqual(
+            [entry["operation"] for entry in indexed["preceding_buffer_updates"]["entries"]],
+            [4])
+        sampled = inspect(directory, operation=3)["selected"]["sampled_textures"]["entries"]
+        surface = next(entry for entry in sampled if entry["texture"]["id"] == "surface")
+        self.assertEqual(surface["target"], "scene")
+        self.assertEqual(surface["producer_operation"], 2)
+        self.assertEqual(surface["texture"]["levels"]["count"], 0)
+
+    def test_inspection_refuses_ambiguous_or_unavailable_selectors(self):
+        from tools.workload_view import inspect
+
+        directory, _ = support.copy("tiny-gl", support.scratch(self))
+        for call in (
+                lambda: inspect(directory, operation=1),
+                lambda: inspect(directory, operation=-1),
+                lambda: inspect(directory, operation=0, program="program-0")):
+            with self.subTest(call=call), self.assertRaises(ValueError):
+                call()
+        with self.assertRaises(EvidenceError):
+            inspect(directory, resource="absent")
+        with self.assertRaises(EvidenceError):
+            inspect(support.scratch(self))
+
+    def test_cli_reports_selection_and_refusal(self):
+        directory, _ = support.copy("tiny-gl", support.scratch(self))
+        completed = subprocess.run(
+            [sys.executable, "-m", "tools.workload_view",
+             "--input", str(directory), "--operation", "0"],
+            cwd=support.REPO_ROOT, capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout)["selected"]["selection"],
+                         "operation")
+        refused = subprocess.run(
+            [sys.executable, "-m", "tools.workload_view",
+             "--input", str(directory), "--operation", "9"],
+            cwd=support.REPO_ROOT, capture_output=True, text=True)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("outside", refused.stdout)
