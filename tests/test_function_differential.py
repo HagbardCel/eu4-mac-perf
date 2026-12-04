@@ -16,6 +16,12 @@ from validation import function_compare as fc
 SONAME = "eu4-function-host"
 
 
+def _address(name: str, entry: str, end: str) -> dict:
+    return {"status": "present", "result": {
+        "name": name, "entry_rva": entry, "external": False, "no_body": False,
+        "body": [{"start_rva": entry, "end_rva": end}]}}
+
+
 def _emulation_set_constant() -> dict:
     handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
     pre = bytes(0x200)
@@ -48,19 +54,46 @@ def _candidate_set_constant() -> dict:
             "handle_preserved": True, "buffer_preserved": True}
 
 
-class FunctionDifferentialTests(unittest.TestCase):
-    def test_set_constant_roles_and_matching_candidate(self):
-        experiment = {"regions": [
+def _set_experiment() -> dict:
+    return {
+        "function": "gfx_set_constant_buffer",
+        "entry_rva": "0x15ec36a", "end_rva": "0x15ec3b5",
+        "scope": "instruction_window",
+        "original": {"name": "_GfxSetConstantBuffer",
+                     "scope": "instruction_window"},
+        "regions": [
             {"address": "0x101de4000", "bytes": "0041de0101000000",
              "access": "read"},
             {"address": "0x101de4100", "size": 0x200, "fill": 0,
              "access": "read_write"},
             {"address": "0x101de4300", "bytes": "10000000" + "00" * 12,
              "access": "read"}],
+        "registers": {"RDI": "0x101de4000", "RSI": "0x101de4300",
+                      "RCX": "0x0", "R9": "0xffffffff"}}
+
+
+class FunctionDifferentialTests(unittest.TestCase):
+    def test_set_constant_roles_and_matching_candidate(self):
+        experiment = {
+            "function": "gfx_set_constant_buffer",
+            "entry_rva": "0x15ec36a", "end_rva": "0x15ec3b5",
+            "scope": "instruction_window",
+            "original": {"name": "_GfxSetConstantBuffer",
+                         "scope": "instruction_window"},
+            "regions": [
+                {"address": "0x101de4000", "bytes": "0041de0101000000",
+                 "access": "read"},
+                {"address": "0x101de4100", "size": 0x200, "fill": 0,
+                 "access": "read_write"},
+                {"address": "0x101de4300", "bytes": "10000000" + "00" * 12,
+                 "access": "read"}],
             "registers": {"RDI": "0x101de4000", "RSI": "0x101de4300",
                           "RCX": "0x0", "R9": "0xffffffff"}}
-        with mock.patch.object(fd.research, "emulate",
-                               return_value=_emulation_set_constant()), \
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxSetConstantBuffer",
+                                                     "0x15ec36a", "0x15ec3b5")), \
+                mock.patch.object(fd.research, "emulate",
+                                  return_value=_emulation_set_constant()), \
                 mock.patch.object(fd.fc, "run_host",
                                   return_value=(_candidate_set_constant(), None)):
             document = fd.evaluate("gfx_set_constant_buffer", experiment,
@@ -74,17 +107,12 @@ class FunctionDifferentialTests(unittest.TestCase):
         post = bytearray.fromhex(candidate["post"])
         post[0xC8:0xCC] = (9).to_bytes(4, "little")
         candidate["post"] = bytes(post).hex()
-        experiment = {"regions": [
-            {"address": "0x101de4000", "bytes": "0041de0101000000",
-             "access": "read"},
-            {"address": "0x101de4100", "size": 0x200, "fill": 0,
-             "access": "read_write"},
-            {"address": "0x101de4300", "bytes": "10000000" + "00" * 12,
-             "access": "read"}],
-            "registers": {"RDI": "0x101de4000", "RSI": "0x101de4300",
-                          "RCX": "0x0", "R9": "0xffffffff"}}
-        with mock.patch.object(fd.research, "emulate",
-                               return_value=_emulation_set_constant()), \
+        experiment = _set_experiment()
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxSetConstantBuffer",
+                                                     "0x15ec36a", "0x15ec3b5")), \
+                mock.patch.object(fd.research, "emulate",
+                                  return_value=_emulation_set_constant()), \
                 mock.patch.object(fd.fc, "run_host",
                                   return_value=(candidate, None)):
             document = fd.evaluate("gfx_set_constant_buffer", experiment,
@@ -92,14 +120,53 @@ class FunctionDifferentialTests(unittest.TestCase):
         self.assertEqual(document["verdict"], "differ")
         self.assertTrue(any("0xc8" in failure for failure in document["failures"]))
 
+    def test_altered_candidate_byte_outside_the_common_window_is_falsified(self):
+        candidate = _candidate_set_constant()
+        post = bytearray.fromhex(candidate["post"])
+        post[0x20] = 0xFF
+        candidate["post"] = bytes(post).hex()
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxSetConstantBuffer",
+                                                     "0x15ec36a", "0x15ec3b5")), \
+                mock.patch.object(fd.research, "emulate",
+                                  return_value=_emulation_set_constant()), \
+                mock.patch.object(fd.fc, "run_host",
+                                  return_value=(candidate, None)):
+            document = fd.evaluate("gfx_set_constant_buffer", _set_experiment(),
+                                   Path(SONAME), Path("/tmp"))
+        self.assertEqual(document["verdict"], "differ")
+        self.assertTrue(any("0x20" in failure for failure in document["failures"]))
+
+    def test_uncompared_declared_region_is_incomplete(self):
+        experiment = _set_experiment()
+        experiment["regions"].append(
+            {"address": "0x101de4400", "bytes": "00" * 4, "access": "read"})
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxSetConstantBuffer",
+                                                     "0x15ec36a", "0x15ec3b5")), \
+                mock.patch.object(fd.research, "emulate",
+                                  return_value=_emulation_set_constant()), \
+                mock.patch.object(fd.fc, "run_host",
+                                  return_value=(_candidate_set_constant(), None)):
+            document = fd.evaluate("gfx_set_constant_buffer", experiment,
+                                   Path(SONAME), Path("/tmp"))
+        self.assertEqual(document["verdict"], "incomplete")
+        self.assertEqual(document["uncompared_regions"], ["0x101de4400"])
+
     def test_force_wireframe_roles_and_matching_candidate(self):
         size = 0x1A0
-        pattern = fc._wireframe_pattern(size)
+        pattern = bytes((index * 13 + 5) & 0xFF for index in range(size))
         post = bytearray(pattern)
         post[fc.FORCE_WIREFRAME_OFFSET] = 0x7F
-        experiment = {"regions": [
-            {"address": "0x101de4000", "bytes": pattern.hex(),
-             "access": "read_write"}],
+        experiment = {
+            "function": "gfx_force_wireframe",
+            "entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+            "scope": "instruction_window",
+            "original": {"name": "_GfxForceWireframe",
+                         "scope": "instruction_window"},
+            "regions": [
+                {"address": "0x101de4000", "bytes": pattern.hex(),
+                 "access": "read_write"}],
             "registers": {"RDI": "0x101de4000", "RSI": "0x7f"}}
         emulated = {"status": "completed", "result": {
             "status": "completed", "regions": [
@@ -110,12 +177,59 @@ class FunctionDifferentialTests(unittest.TestCase):
             "initial_registers": {"RBP": "0xfeedface"}}}
         candidate = {"function": "gfx_force_wireframe", "object_size": size,
                      "value": 0x7F, "pre": pattern.hex(), "post": bytes(post).hex()}
-        with mock.patch.object(fd.research, "emulate", return_value=emulated), \
-                mock.patch.object(fd.fc, "run_host", return_value=(candidate, None)):
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxForceWireframe",
+                                                     "0x15ed175", "0x15ed182")), \
+                mock.patch.object(fd.research, "emulate", return_value=emulated), \
+                mock.patch.object(fd.fc, "run_host",
+                                  return_value=(candidate, None)) as host_run:
             document = fd.evaluate("gfx_force_wireframe", experiment,
                                    Path(SONAME), Path("/tmp"))
         self.assertEqual(document["verdict"], "agree")
+        self.assertEqual(host_run.call_args.args[1]["pre"], pattern.hex())
 
+
+    def test_original_scope_binding(self):
+        experiment = _set_experiment()
+        experiment["original"] = {"name": "_GfxSetConstantBuffer",
+                                  "scope": "function"}
+        experiment["scope"] = "function_invocation"
+        experiment["return_rva"] = "0x15ec3c0"
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxSetConstantBuffer",
+                                                     "0x15ec36a", "0x15ec3b5")), \
+                mock.patch.object(fd.research, "emulate",
+                                  return_value=_emulation_set_constant()), \
+                mock.patch.object(fd.fc, "run_host",
+                                  return_value=(_candidate_set_constant(), None)):
+            document = fd.evaluate("gfx_set_constant_buffer", experiment,
+                                   Path(SONAME), Path("/tmp"))
+        self.assertEqual(document["verdict"], "agree")
+        self.assertEqual(document["identity"]["original_scope"], "function")
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxSetConstantBuffer",
+                                                     "0x15ec36a", "0x15ec3b5")), \
+                mock.patch.object(fd.research, "emulate",
+                                  return_value=_emulation_set_constant()), \
+                mock.patch.object(fd.fc, "run_host",
+                                  return_value=(_candidate_set_constant(), None)):
+            for change, message in (
+                    ({"original": {"name": "_GfxSetConstantBuffer",
+                                   "scope": "instruction_window"}},
+                     "instruction-window comparison"),
+                    ({"original": {"name": "_Other",
+                                   "scope": "instruction_window"}},
+                     "identity does not match"),
+                    ({"original": {"name": "_GfxSetConstantBuffer",
+                                   "scope": "function"},
+                      "scope": "instruction_window"},
+                     "whole-function comparison")):
+                with self.subTest(change=change):
+                    with self.assertRaises(fd.DifferentialError) as refused:
+                        fd.evaluate("gfx_set_constant_buffer",
+                                    dict(experiment, **change),
+                                    Path(SONAME), Path("/tmp"))
+                    self.assertIn(message, str(refused.exception))
 
 class DifferentialIntegrationTests(unittest.TestCase):
     def host(self) -> Path:
@@ -134,7 +248,12 @@ class DifferentialIntegrationTests(unittest.TestCase):
         self.require_ghidra()
         handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
         experiment = {
-            "entry_rva": "0x15ec36a", "end_rva": "0x15ec3b5", "max_steps": 64,
+            "function": "gfx_set_constant_buffer",
+            "entry_rva": "0x15ec36a", "end_rva": "0x15ec3b5",
+            "scope": "instruction_window",
+            "original": {"name": "_GfxSetConstantBuffer",
+                         "scope": "instruction_window"},
+            "max_steps": 64,
             "regions": [
                 {"address": hex(handle),
                  "bytes": context.to_bytes(8, "little").hex(), "access": "read"},
@@ -154,7 +273,12 @@ class DifferentialIntegrationTests(unittest.TestCase):
         self.require_ghidra()
         size = 0x1A0
         experiment = {
-            "entry_rva": "0x15ed175", "end_rva": "0x15ed182", "max_steps": 64,
+            "function": "gfx_force_wireframe",
+            "entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+            "scope": "instruction_window",
+            "original": {"name": "_GfxForceWireframe",
+                         "scope": "instruction_window"},
+            "max_steps": 64,
             "regions": [{"address": "0x101de4000",
                          "bytes": fc._wireframe_pattern(size).hex(),
                          "access": "read_write"}],

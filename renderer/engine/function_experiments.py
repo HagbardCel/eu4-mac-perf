@@ -1,0 +1,223 @@
+"""Candidate development function-experiment adapters.
+
+The trusted validator owns `validation/function_compare.py` (the frozen corpus,
+the host runner and the compared constants). This module is candidate-admitted:
+it supplies the development role mapping, typed protocol construction and effect
+comparison for each reconstructed function. A new function adds one REGISTRY
+entry; the trusted qualification observation adapter remains validator-owned.
+
+The adapters consume the trusted constants read-only. Pointer-role values are
+never compared as absolute architecture-specific addresses.
+"""
+
+from __future__ import annotations
+
+from validation import function_compare as fc
+
+
+class ExperimentError(RuntimeError):
+    """The development experiment or one of its executions is not comparable."""
+
+
+def _register(experiment: dict, name: str) -> int:
+    value = experiment.get("registers", {}).get(name, 0)
+    if isinstance(value, bool):
+        raise ExperimentError(f"register {name} is not an integer")
+    return int(value, 0) if isinstance(value, str) else int(value)
+
+
+def _region_records(experiment: dict, result: dict) -> dict[str, dict]:
+    returned = {}
+    for record in result["regions"]:
+        if not isinstance(record, dict) or not isinstance(record.get("address"), str):
+            raise ExperimentError("the emulation result has an invalid region")
+        returned[record["address"]] = record
+    return returned
+
+
+def _containing(experiment: dict, address: int, size: int) -> tuple[dict, int]:
+    for region in experiment.get("regions", []):
+        start = int(region["address"], 16)
+        extent = region.get("size", len(region.get("bytes", "")) // 2)
+        if start <= address and address + size <= start + extent:
+            return region, start
+    raise ExperimentError(f"no declared region contains {address:#x}+{size}")
+
+
+def _bytes(record: dict) -> bytes:
+    try:
+        return bytes.fromhex(record["pre"]), bytes.fromhex(record["post"])
+    except (KeyError, TypeError, ValueError):
+        raise ExperimentError("the emulation region payload is not valid hex") from None
+
+
+def set_constant_roles(experiment: dict, result: dict) -> dict:
+    returned = _region_records(experiment, result)
+    handle_address = _register(experiment, "RDI")
+    buffer_address = _register(experiment, "RSI")
+    handle_region, handle_start = _containing(experiment, handle_address, 8)
+    handle_pre, handle_post = _bytes(returned[handle_region["address"]])
+    offset = handle_address - handle_start
+    if len(handle_pre) < offset + 8:
+        raise ExperimentError("the handle region does not contain the pointer")
+    context_address = int.from_bytes(handle_pre[offset:offset + 8], "little")
+    context_region, context_start = _containing(
+        experiment, context_address, fc.CONTEXT_SIZE)
+    context_pre, context_post = _bytes(returned[context_region["address"]])
+    context_offset = context_address - context_start
+    if len(context_pre) < context_offset + fc.CONTEXT_SIZE:
+        raise ExperimentError("the context region does not contain the object")
+    buffer_region, buffer_start = _containing(experiment, buffer_address, 4)
+    buffer_pre, buffer_post = _bytes(returned[buffer_region["address"]])
+    buffer_offset = buffer_address - buffer_start
+    if len(buffer_pre) < buffer_offset + 4:
+        raise ExperimentError("the buffer region does not contain the pointer")
+    compared = {handle_region["address"], context_region["address"],
+                buffer_region["address"]}
+    return {
+        "slot": _register(experiment, "RCX") & 0xFFFFFFFF,
+        "selector": _register(experiment, "R9") & 0xFFFFFFFF,
+        "buffer_first_dword": int.from_bytes(
+            buffer_pre[buffer_offset:buffer_offset + 4], "little"),
+        "context_address": context_address,
+        "buffer_address": buffer_address,
+        "context_pre": context_pre[context_offset:context_offset + fc.CONTEXT_SIZE],
+        "context_post": context_post[context_offset:context_offset + fc.CONTEXT_SIZE],
+        "handle_preserved": handle_pre == handle_post,
+        "buffer_preserved": buffer_pre == buffer_post,
+        "rax": int(result["registers"]["RAX"], 16),
+        "rbp": int(result["registers"]["RBP"], 16),
+        "rbp_initial": int(result["initial_registers"]["RBP"], 16),
+        "compared_regions": sorted(compared),
+        "uncompared_regions": sorted(
+            region["address"] for region in experiment.get("regions", [])
+            if region["address"] not in compared),
+        "original_only_context_bytes": len(context_post) - fc.CONTEXT_SIZE,
+    }
+
+
+def force_wireframe_roles(experiment: dict, result: dict) -> dict:
+    returned = _region_records(experiment, result)
+    object_address = _register(experiment, "RDI")
+    value = _register(experiment, "RSI") & 0xFF
+    region, _start = _containing(experiment, object_address, 1)
+    pre, post = _bytes(returned[region["address"]])
+    return {
+        "value": value,
+        "size": len(pre),
+        "pre": pre,
+        "post": post,
+        "rax": int(result["registers"]["RAX"], 16),
+        "rbp": int(result["registers"]["RBP"], 16),
+        "rbp_initial": int(result["initial_registers"]["RBP"], 16),
+        "compared_regions": [region["address"]],
+        "uncompared_regions": sorted(
+            other["address"] for other in experiment.get("regions", [])
+            if other["address"] != region["address"]),
+    }
+
+
+def set_constant_protocol(roles: dict) -> dict:
+    return fc.scenario_protocol({
+        "slot": roles["slot"], "r9d": roles["selector"],
+        "buffer_first_dword": roles["buffer_first_dword"],
+    }, roles["context_pre"])
+
+
+def force_wireframe_protocol(roles: dict) -> dict:
+    protocol = fc.force_wireframe_protocol(roles["value"], roles["size"])
+    protocol["pre"] = roles["pre"].hex()
+    return protocol
+
+
+def compare_set_constant(roles: dict, observed: dict | None,
+                         error: str | None) -> list[str]:
+    failures: list[str] = []
+    if error is not None:
+        return [error]
+    if observed is None:
+        return ["no candidate observation"]
+    if observed.get("function") not in (None, "gfx_set_constant_buffer"):
+        return ["the candidate observation is for a different function"]
+    if observed.get("context_size") != fc.CONTEXT_SIZE:
+        failures.append("the candidate context size is not 0x130")
+    if observed.get("returned_context") is not True:
+        failures.append("the candidate did not return the context")
+    if observed.get("stored_buffer") != "argument":
+        failures.append("the candidate did not store the buffer argument")
+    if observed.get("handle_preserved") is not roles["handle_preserved"]:
+        failures.append("the original and candidate handle-preservation effects differ")
+    if observed.get("buffer_preserved") is not roles["buffer_preserved"]:
+        failures.append("the original and candidate buffer-preservation effects differ")
+    try:
+        pre = bytes.fromhex(observed["pre"])
+        post = bytes.fromhex(observed["post"])
+    except (KeyError, TypeError, ValueError):
+        return failures + ["the candidate payloads are not valid hex"]
+    if len(pre) != fc.CONTEXT_SIZE or len(post) != fc.CONTEXT_SIZE:
+        return failures + ["the candidate context payloads are not 0x130"]
+    if pre != roles["context_pre"]:
+        failures.append("the candidate did not start from the experiment context pre-state")
+    pointer = fc.BUFFER_BASE + roles["slot"] * fc.SLOT_STRIDE
+    for offset in range(fc.CONTEXT_SIZE):
+        if pointer <= offset < pointer + 8:
+            continue
+        if post[offset] != roles["context_post"][offset]:
+            failures.append(
+                f"the candidate context differs at {offset:#x} "
+                f"({post[offset]:#04x} vs {roles['context_post'][offset]:#04x})")
+            break
+    stored = int.from_bytes(roles["context_post"][pointer:pointer + 8], "little")
+    if stored != roles["buffer_address"]:
+        failures.append(
+            f"the original stored {stored:#x}, not the buffer region "
+            f"{roles['buffer_address']:#x}")
+    if roles["rax"] != roles["context_address"]:
+        failures.append("the original did not leave the context base in RAX")
+    if roles["rbp"] != roles["rbp_initial"]:
+        failures.append("the original did not preserve RBP")
+    return failures
+
+
+def compare_force_wireframe(roles: dict, observed: dict | None,
+                            error: str | None) -> list[str]:
+    failures: list[str] = []
+    if error is not None:
+        return [error]
+    if observed is None:
+        return ["no candidate observation"]
+    if observed.get("function") != "gfx_force_wireframe":
+        return ["the candidate observation is for a different function"]
+    if observed.get("object_size") != roles["size"]:
+        failures.append("the candidate object extent differs")
+    if observed.get("value") != roles["value"]:
+        failures.append("the candidate value differs")
+    try:
+        pre = bytes.fromhex(observed["pre"])
+        post = bytes.fromhex(observed["post"])
+    except (KeyError, TypeError, ValueError):
+        return failures + ["the candidate payloads are not valid hex"]
+    if len(pre) != roles["size"] or len(post) != roles["size"]:
+        return failures + ["the candidate object payloads have the wrong extent"]
+    if pre != roles["pre"]:
+        failures.append("the candidate did not start from the experiment pre-state")
+    if post != roles["post"]:
+        failures.append("the candidate object post-state differs from the original")
+    if roles["rbp"] != roles["rbp_initial"]:
+        failures.append("the original did not preserve RBP")
+    return failures
+
+
+REGISTRY = {
+    "gfx_set_constant_buffer": {
+        "roles": set_constant_roles,
+        "protocol": set_constant_protocol,
+        "compare": compare_set_constant,
+    },
+    "gfx_force_wireframe": {
+        "roles": force_wireframe_roles,
+        "protocol": force_wireframe_protocol,
+        "compare": compare_force_wireframe,
+    },
+}
+FUNCTIONS = tuple(REGISTRY)

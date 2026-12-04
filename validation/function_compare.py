@@ -82,8 +82,10 @@ def force_wireframe_protocol(value: int, size: int = FORCE_WIREFRAME_SIZE) -> di
 
 def _protocol_text(spec: dict) -> str:
     if spec.get("function") == "gfx_force_wireframe":
-        return "\n".join((spec["function"], f"{spec['value']:02x}",
-                          str(spec["size"]))) + "\n"
+        lines = [spec["function"], f"{spec['value']:02x}", str(spec["size"])]
+        if "pre" in spec:
+            lines.append(spec["pre"])
+        return "\n".join(lines) + "\n"
     return "\n".join((
         spec["function"],
         str(spec["slot"]),

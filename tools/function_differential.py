@@ -1,214 +1,181 @@
 """One original-versus-candidate function experiment through the shared host.
 
-The operator supplies one experiment: a declared function, instruction window,
-initial registers and explicit memory regions. The original instruction window
-is executed through the emulated-original adapter; the reconstructed function is
-executed through the existing trusted function host with a function-specific
-typed scenario. Pointer roles are normalised; register and memory effects are
-compared; the result is retained as a candidate development diagnostic.
+The experiment declares the candidate function identity, the original function
+identity and comparison scope, the emulation window, registers and explicit
+memory regions. The original is executed through the emulated-original adapter;
+the reconstructed function is executed through the trusted generic host with a
+candidate-owned typed development adapter. The result records the resolved
+original function, executed window, comparison scope and candidate build
+identity.
 
-This is not independent qualification. The trusted generic host consumes the
-candidate-owned typed adapter in renderer/engine/function_adapters.cpp read-only;
-the comparison constants remain in the trusted validator. A new function adds
-its execution adapter there and its role mapping here, not a new harness.
+This is not independent qualification. The trusted comparison constants and
+host runner remain in validation/function_compare.py; the development role
+mapping, protocol construction and effect comparison live in the
+candidate-admitted renderer/engine/function_experiments.py. A new function adds
+one registry entry there, not a new harness or tool.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import sys
 from pathlib import Path
+import sys
 
-from tools import research
-from tools.evidence import admit_output
+from renderer.engine import function_experiments as experiments
+from tools import process, research
+from tools.evidence import admit_output, sha256_file
 from validation import function_compare as fc
 
-FORMAT = "eu4-function-differential/v1"
-FUNCTIONS = ("gfx_set_constant_buffer", "gfx_force_wireframe")
+FORMAT = "eu4-function-differential/v2"
+FUNCTIONS = experiments.FUNCTIONS
 DEFAULT_HOST = Path(".build/arm64/eu4-function-host")
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class DifferentialError(RuntimeError):
     """The experiment or one of its executions is not comparable."""
 
 
-def _register(experiment: dict, name: str) -> int:
-    value = experiment.get("registers", {}).get(name, 0)
-    if isinstance(value, bool):
-        raise DifferentialError(f"register {name} is not an integer")
-    return int(value, 0) if isinstance(value, str) else int(value)
+def _emulation_request(experiment: dict) -> dict:
+    return {key: experiment[key] for key in research.EMULATION_KEYS
+            if key in experiment}
 
 
-def _region_at(experiment: dict, address: int, size: int) -> dict:
-    for region in experiment.get("regions", []):
-        start = int(region["address"], 16)
-        end = start + (region.get("size", len(region.get("bytes", "")) // 2))
-        if start <= address and address + size <= end:
-            return region
-    raise DifferentialError(f"no declared region contains {address:#x}+{size}")
-
-
-def _region_bytes(region: dict) -> bytes:
-    if "bytes" in region:
-        return bytes.fromhex(region["bytes"])
-    return bytes([region.get("fill", 0)]) * region["size"]
-
-
-def _set_constant_roles(experiment: dict, result: dict) -> dict:
-    regions = experiment["regions"]
-    returned = result["regions"]
-    handle_address = _register(experiment, "RDI")
-    buffer_address = _register(experiment, "RSI")
-    handle = _region_at(experiment, handle_address, 8)
-    handle_result = returned[regions.index(handle)]
-    handle_bytes = bytes.fromhex(handle_result["pre"])
-    context_address = int.from_bytes(handle_bytes[:8], "little")
-    context = _region_at(experiment, context_address, fc.CONTEXT_SIZE)
-    context_result = returned[regions.index(context)]
-    buffer = _region_at(experiment, buffer_address, 4)
-    buffer_result = returned[regions.index(buffer)]
-    buffer_pre = bytes.fromhex(buffer_result["pre"])
-    return {
-        "slot": _register(experiment, "RCX") & 0xFFFFFFFF,
-        "selector": _register(experiment, "R9") & 0xFFFFFFFF,
-        "buffer_first_dword": int.from_bytes(buffer_pre[:4], "little"),
-        "context_address": context_address,
-        "buffer_address": buffer_address,
-        "context_pre": bytes.fromhex(context_result["pre"]),
-        "context_post": bytes.fromhex(context_result["post"]),
-        "rax": int(result["registers"]["RAX"], 16),
-        "rbp": int(result["registers"]["RBP"], 16),
-        "rbp_initial": int(result["initial_registers"]["RBP"], 16),
-    }
-
-
-def _force_wireframe_roles(experiment: dict, result: dict) -> dict:
-    regions = experiment["regions"]
-    returned = result["regions"]
-    object_address = _register(experiment, "RDI")
-    value = _register(experiment, "RSI") & 0xFF
-    region = _region_at(experiment, object_address, 1)
-    observed = returned[regions.index(region)]
-    return {
-        "value": value,
-        "size": observed["size"],
-        "pre": bytes.fromhex(observed["pre"]),
-        "post": bytes.fromhex(observed["post"]),
-        "rax": int(result["registers"]["RAX"], 16),
-        "rbp": int(result["registers"]["RBP"], 16),
-        "rbp_initial": int(result["initial_registers"]["RBP"], 16),
-    }
-
-
-def _compare_set_constant(roles: dict, observed: dict | None,
-                          error: str | None) -> list[str]:
-    failures: list[str] = []
-    if error is not None:
-        return [error]
-    if observed is None:
-        return ["no candidate observation"]
-    if observed.get("context_size") != fc.CONTEXT_SIZE:
-        failures.append("the candidate context size is not 0x130")
-    if observed.get("returned_context") is not True:
-        failures.append("the candidate did not return the context")
-    if observed.get("stored_buffer") != "argument":
-        failures.append("the candidate did not store the buffer argument")
-    if observed.get("handle_preserved") is not True:
-        failures.append("the candidate modified the input handle")
-    if observed.get("buffer_preserved") is not True:
-        failures.append("the candidate modified the input buffer")
+def _original_scope(experiment: dict) -> dict:
+    original = experiment.get("original")
+    if (not isinstance(original, dict) or
+            not isinstance(original.get("name"), str) or
+            original.get("scope") not in ("instruction_window", "function")):
+        raise DifferentialError(
+            "the experiment must declare original.name and original.scope")
+    entry_text, end_text = experiment.get("entry_rva"), experiment.get("end_rva")
+    if not isinstance(entry_text, str) or not isinstance(end_text, str):
+        raise DifferentialError("the experiment must declare entry_rva and end_rva")
+    entry, end = int(entry_text, 16), int(end_text, 16)
+    if end <= entry:
+        raise DifferentialError("the experiment window is empty")
+    document = research.query("function", f"0x{entry:x}")
+    if document.get("status") != "present":
+        raise DifferentialError(
+            f"the original function at 0x{entry:x} is not resolved: "
+            f"{document.get('status')}")
+    function = document.get("result")
+    if not isinstance(function, dict) or function.get("name") != original["name"]:
+        raise DifferentialError(
+            "the declared original function identity does not match the resolved "
+            "function")
+    body = function.get("body")
+    if not isinstance(body, list) or not body:
+        raise DifferentialError("the resolved original function has no body")
     try:
-        pre = bytes.fromhex(observed["pre"])
-        post = bytes.fromhex(observed["post"])
+        ranges = [(int(item["start_rva"], 16), int(item["end_rva"], 16))
+                  for item in body]
     except (KeyError, TypeError, ValueError):
-        return failures + ["the candidate payloads are not valid hex"]
-    if pre != roles["context_pre"][:fc.CONTEXT_SIZE]:
-        failures.append("the candidate did not start from the experiment context pre-state")
-    pointer = fc.BUFFER_BASE + roles["slot"] * fc.SLOT_STRIDE
-    for offset in range(fc.COMMON_START, fc.COMMON_END):
-        if pointer <= offset < pointer + 8:
+        raise DifferentialError("the resolved original function body is malformed") from None
+    if not any(start <= entry and end <= stop for start, stop in ranges):
+        raise DifferentialError(
+            "the declared window is not inside the resolved original function")
+    emulation_scope = experiment.get("scope", "instruction_window")
+    if original["scope"] == "function":
+        if emulation_scope != "function_invocation":
+            raise DifferentialError(
+                "whole-function comparison requires the function_invocation "
+                "emulation scope")
+        if ranges != [(entry, end)]:
+            raise DifferentialError(
+                "the declared window is not the whole resolved function")
+    elif emulation_scope != "instruction_window":
+        raise DifferentialError(
+            "an instruction-window comparison cannot use the function_invocation "
+            "emulation scope")
+    return {"name": original["name"], "scope": original["scope"],
+            "entry_rva": f"0x{entry:x}", "end_rva": f"0x{end:x}",
+            "emulation_scope": emulation_scope,
+            "body": [{"start_rva": f"0x{start:x}", "end_rva": f"0x{stop:x}"}
+                     for start, stop in ranges]}
+
+
+def _build_identity(host: Path) -> dict:
+    identity = {"candidate_host": str(host),
+                "candidate_host_sha256": None,
+                "candidate_commit": None,
+                "candidate_worktree_dirty": None}
+    try:
+        if host.is_file():
+            identity["candidate_host_sha256"] = sha256_file(host)
+    except OSError:
+        pass
+    for key, command in (
+            ("candidate_commit", ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"]),
+            ("candidate_worktree_dirty",
+             ["git", "-C", str(REPO_ROOT), "status", "--porcelain"])):
+        try:
+            completed = process.run(command, timeout=10)
+        except (OSError, TimeoutError):
             continue
-        if post[offset] != roles["context_post"][offset]:
-            failures.append(
-                f"the candidate context differs at {offset:#x} "
-                f"({post[offset]:#04x} vs {roles['context_post'][offset]:#04x})")
-            break
-    stored = int.from_bytes(roles["context_post"][pointer:pointer + 8], "little")
-    if stored != roles["buffer_address"]:
-        failures.append(
-            f"the original stored {stored:#x}, not the buffer region "
-            f"{roles['buffer_address']:#x}")
-    if roles["rax"] != roles["context_address"]:
-        failures.append("the original did not leave the context base in RAX")
-    if roles["rbp"] != roles["rbp_initial"]:
-        failures.append("the original did not preserve RBP")
-    return failures
-
-
-def _compare_force_wireframe(roles: dict, observed: dict | None,
-                             error: str | None) -> list[str]:
-    failures: list[str] = []
-    if error is not None:
-        return [error]
-    if observed is None:
-        return ["no candidate observation"]
-    if observed.get("function") != "gfx_force_wireframe":
-        return ["the candidate observation is for a different function"]
-    if observed.get("object_size") != roles["size"]:
-        failures.append("the candidate object extent differs")
-    if observed.get("value") != roles["value"]:
-        failures.append("the candidate value differs")
-    try:
-        pre = bytes.fromhex(observed["pre"])
-        post = bytes.fromhex(observed["post"])
-    except (KeyError, TypeError, ValueError):
-        return failures + ["the candidate payloads are not valid hex"]
-    if pre != roles["pre"]:
-        failures.append("the candidate did not start from the experiment pre-state")
-    if post != roles["post"]:
-        failures.append("the candidate object post-state differs from the original")
-    if roles["rbp"] != roles["rbp_initial"]:
-        failures.append("the original did not preserve RBP")
-    return failures
+        if completed.returncode != 0:
+            continue
+        text = (completed.stdout or "").strip()
+        identity[key] = bool(text) if key.endswith("dirty") else text
+    return identity
 
 
 def evaluate(function: str, experiment: dict, host: Path,
              scratch: Path) -> dict:
     """Run the original and candidate experiments and return the differential."""
-    if function not in FUNCTIONS:
+    if function not in experiments.REGISTRY:
         raise DifferentialError(f"unknown function {function!r}")
-    emulated = research.emulate(experiment, timeout=300)
+    if experiment.get("function") != function:
+        raise DifferentialError(
+            "the declared experiment function does not match the requested function")
+    original = _original_scope(experiment)
+    emulated = research.emulate(_emulation_request(experiment), timeout=300)
     if emulated.get("status") != "completed":
         raise DifferentialError(
             f"the original experiment did not complete: {emulated.get('status')}")
     result = emulated["result"]
-    if function == "gfx_set_constant_buffer":
-        roles = _set_constant_roles(experiment, result)
-        scenario = {"slot": roles["slot"], "r9d": roles["selector"],
-                    "buffer_first_dword": roles["buffer_first_dword"]}
-        protocol = fc.scenario_protocol(
-            scenario, roles["context_pre"][:fc.CONTEXT_SIZE])
+    try:
+        adapter = experiments.REGISTRY[function]
+        roles = adapter["roles"](experiment, result)
+        protocol = adapter["protocol"](roles)
         observed, error = fc.run_host(host, protocol, scratch)
-        failures = _compare_set_constant(roles, observed, error)
-    else:
-        roles = _force_wireframe_roles(experiment, result)
-        if roles["pre"] != fc._wireframe_pattern(roles["size"]):
-            raise DifferentialError(
-                "the experiment pre-state is not the candidate object pattern")
-        observed, error = fc.run_host(
-            host, fc.force_wireframe_protocol(roles["value"], roles["size"]),
-            scratch)
-        failures = _compare_force_wireframe(roles, observed, error)
+        failures = adapter["compare"](roles, observed, error)
+    except experiments.ExperimentError as error:
+        raise DifferentialError(str(error)) from None
+    uncompared = roles.get("uncompared_regions") or []
+    verdict = ("incomplete" if uncompared
+               else "agree" if not failures else "differ")
+    identity = _build_identity(host)
+    identity.update({
+        "original_executable_sha256": (emulated.get("identity") or {}).get(
+            "executable_sha256"),
+        "original_function": original["name"],
+        "original_scope": original["scope"],
+        "original_entry_rva": original["entry_rva"],
+        "emulation_window": [experiment.get("entry_rva"),
+                             experiment.get("end_rva")],
+        "candidate_function": function,
+    })
+    comparisons = {
+        "regions": roles.get("compared_regions"),
+        "original_only_context_bytes": roles.get("original_only_context_bytes", 0),
+        "uncompared_regions": uncompared,
+    }
     return {
         "format": FORMAT,
         "function": function,
-        "verdict": "agree" if not failures else "differ",
+        "verdict": verdict,
         "failures": failures,
+        "uncompared_regions": uncompared,
+        "identity": identity,
+        "original": original,
+        "comparison": comparisons,
         "normalised_roles": {
             key: value if not isinstance(value, bytes) else value.hex()
-            for key, value in roles.items()},
-        "original": emulated,
+            for key, value in roles.items()
+            if key not in ("context_pre", "context_post", "pre", "post")},
+        "emulated": emulated,
         "candidate": observed,
     }
 

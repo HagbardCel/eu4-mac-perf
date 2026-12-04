@@ -189,7 +189,8 @@ source = re.compile(
     r"\.(c|cpp|h|hpp|m|mm|metal|vert|frag|glsl|msl|java|py|js|sh|S|def|cmake|yml|yaml)$"
 )
 groups = {
-    "engine": lambda p: p.startswith("renderer/engine/"),
+    "engine": lambda p: p.startswith("renderer/engine/")
+        or p == "renderer/__init__.py",
     "workload": lambda p: p in ("renderer/workload.h", "renderer/workload.mm",
                                 "renderer/workload_io.h",
                                 "tools/workload_view.py"),

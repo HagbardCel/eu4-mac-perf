@@ -143,8 +143,18 @@ int run_force_wireframe(std::istream &in, std::ostream &out) {
         return fail("bad-force-wireframe-extent");
     }
     std::vector<std::uint8_t> object(static_cast<std::size_t>(size));
-    for (std::size_t i = 0; i < object.size(); ++i) {
-        object[i] = static_cast<std::uint8_t>((i * 7u + 3u) & 0xFFu);
+    std::string pre_line;
+    if (std::getline(in, pre_line)) {
+        pre_line.erase(0, pre_line.find_first_not_of(" \t\r"));
+        pre_line.erase(pre_line.find_last_not_of(" \t\r") + 1);
+        if (pre_line.empty() || pre_line.size() != size * 2 ||
+            !parse_bytes(pre_line, size, object.data())) {
+            return fail("bad-force-wireframe-pre");
+        }
+    } else {
+        for (std::size_t i = 0; i < object.size(); ++i) {
+            object[i] = static_cast<std::uint8_t>((i * 7u + 3u) & 0xFFu);
+        }
     }
     const std::vector<std::uint8_t> pre = object;
     eu4::re::gfx::gfx_force_wireframe(object.data(),
