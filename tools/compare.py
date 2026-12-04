@@ -15,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 
+from tools.evidence import EvidenceError, verified_file
+
 
 def canonical_pixels(data: bytes, *, width: int, height: int, layout: str,
                      origin: str) -> np.ndarray:
@@ -68,93 +70,135 @@ def compare_files(reference: Path, actual: Path, *, width: int, height: int,
                           actual_origin=actual_origin)
 
 
-def _manifest_records(manifest: dict, directory: Path) -> tuple[dict, list[str]]:
-    """Index one observation manifest by (operation, target) and verify files."""
+def _manifest_records(manifest: dict, directory: Path, *,
+                      require_completed: bool) -> tuple[dict, list[str]]:
+    """Validate one observation manifest's metadata without reading payloads.
+
+    Payloads are admitted and hashed once during comparison, so a dense
+    schedule never retains every full-frame image in memory at the same time.
+    """
     problems: list[str] = []
     if not isinstance(manifest, dict) or manifest.get("format_version") != 1:
         return {}, ["observation manifest is not format_version 1"]
+    execution = manifest.get("execution")
+    if require_completed and execution != "completed":
+        problems.append(
+            f"candidate execution did not complete: {execution!r}")
+    if not require_completed and execution not in (None, "completed", "reference"):
+        problems.append(f"reference execution is not valid: {execution!r}")
     observations = manifest.get("observations")
     if not isinstance(observations, list):
         return {}, ["observation manifest has no observations array"]
     records: dict[tuple[int, int], dict] = {}
+    previous: tuple[int, int] | None = None
     for index, record in enumerate(observations):
         if not isinstance(record, dict):
             problems.append(f"observation {index} is not an object")
             continue
         operation = record.get("operation")
         target = record.get("target")
+        width = record.get("width")
+        height = record.get("height")
+        layout = record.get("layout")
+        origin = record.get("origin")
+        digest = record.get("sha256")
+        relative = record.get("file")
         if (not isinstance(operation, int) or isinstance(operation, bool) or
-                not isinstance(target, int) or isinstance(target, bool)):
+                not isinstance(target, int) or isinstance(target, bool) or
+                operation < 0 or target < 0):
             problems.append(f"observation {index} has no integer identity")
             continue
+        if (not isinstance(width, int) or isinstance(width, bool) or
+                not isinstance(height, int) or isinstance(height, bool) or
+                width <= 0 or height <= 0):
+            problems.append(f"observation {operation}:{target} has no valid extent")
+            continue
+        if layout not in ("RGBA8", "BGRA8"):
+            problems.append(f"observation {operation}:{target} has an invalid layout")
+            continue
+        if origin not in ("lower_left", "top_left"):
+            problems.append(f"observation {operation}:{target} has an invalid origin")
+            continue
+        if (not isinstance(digest, str) or len(digest) != 64 or
+                any(character not in "0123456789abcdef" for character in digest)):
+            problems.append(f"observation {operation}:{target} has no valid digest")
+            continue
+        if not isinstance(relative, str) or not relative:
+            problems.append(f"observation {operation}:{target} has no payload path")
+            continue
         key = (operation, target)
-        if key in records:
-            problems.append(f"duplicate observation {operation}:{target}")
-            continue
-        records[key] = record
-        path = directory / str(record.get("file"))
-        try:
-            data = path.read_bytes()
-        except OSError as error:
-            problems.append(f"observation {operation}:{target} is unreadable: {error}")
-            continue
-        if record.get("sha256") != hashlib.sha256(data).hexdigest():
+        if previous is not None and key <= previous:
             problems.append(
-                f"observation {operation}:{target} does not match its digest")
+                f"observation {operation}:{target} is duplicated or out of order")
+            continue
+        previous = key
+        records[key] = record
     return records, problems
 
 
 def compare_observations(reference: dict, candidate: dict, *,
-                         reference_dir: Path, candidate_dir: Path) -> dict:
-    """Compare ordered observation manifests exactly.
+                         reference_dir: Path, candidate_dir: Path,
+                         first_operation: int = 0,
+                         operation_count: int | None = None) -> dict:
+    """Compare ordered observation manifests exactly and fail closed.
 
-    The identity is (operation, target). Missing, duplicate, unexpected and
-    incompatible observations are reported separately from pixel divergence.
-    The first divergence is the earliest reference observation that is absent
-    or not exact; the verified prefix is the contiguous reference prefix before
-    it. Sparse schedules report the interval rather than a single operation.
+    The identity is (operation, target). A match requires an admitted reference
+    and candidate payload, a completed candidate execution, matching metadata
+    and an exact image. Missing, invalid, duplicate, unexpected and incompatible
+    evidence is reported separately from pixel divergence. The verified prefix
+    is contiguous coverage from `first_operation`; a matching sparse observation
+    never asserts that the unobserved operations in between were verified.
     """
-    expected, expected_problems = _manifest_records(reference, reference_dir)
-    actual, actual_problems = _manifest_records(candidate, candidate_dir)
+    expected, expected_problems = _manifest_records(
+        reference, reference_dir, require_completed=False)
+    actual, actual_problems = _manifest_records(
+        candidate, candidate_dir, require_completed=True)
     problems = expected_problems + actual_problems
-    keys = sorted(expected)
-    unexpected = sorted(set(actual) - set(expected))
-    missing = sorted(set(expected) - set(actual))
+    if not expected:
+        problems.append("the reference observation set is empty")
+    keys = list(expected)
+    missing = [key for key in keys if key not in actual]
+    unexpected = [key for key in actual if key not in expected]
+    invalid: list[dict] = []
     incompatible: list[dict] = []
     comparisons: list[dict] = []
+    matched: list[tuple[int, int]] = []
     first_divergence: dict | None = None
-    verified: list[tuple[int, int]] = []
+    first_gap: dict | None = None
     for key in keys:
         operation, target = key
-        if first_divergence is not None:
-            break
         if key in missing:
-            first_divergence = {"kind": "missing", "operation": operation,
-                                "target": target}
-            break
+            if first_gap is None:
+                first_gap = {"kind": "missing", "operation": operation,
+                             "target": target}
+            continue
         observed = expected[key]
         candidate_record = actual[key]
-        # Byte order and row origin are file conventions: the one exact
-        # comparator normalises both. Only the image identity, extent and the
-        # declared identity must agree.
         fields = ("width", "height")
         mismatch = [field for field in fields
                     if observed.get(field) != candidate_record.get(field)]
         if mismatch:
             incompatible.append({"operation": operation, "target": target,
                                  "fields": mismatch})
-            first_divergence = {"kind": "incompatible",
-                                "operation": operation, "target": target,
-                                "fields": mismatch}
-            break
+            if first_gap is None:
+                first_gap = {"kind": "incompatible", "operation": operation,
+                             "target": target, "fields": mismatch}
+            continue
         try:
-            expected_bytes = (reference_dir / str(observed["file"])).read_bytes()
-            actual_bytes = (candidate_dir / str(candidate_record["file"])).read_bytes()
-        except OSError as error:
-            problems.append(f"observation {operation}:{target} is unreadable: {error}")
-            first_divergence = {"kind": "unreadable", "operation": operation,
-                                "target": target}
-            break
+            expected_bytes = verified_file(
+                reference_dir, str(observed["file"]),
+                observed["width"] * observed["height"] * 4, observed["sha256"])
+            actual_bytes = verified_file(
+                candidate_dir, str(candidate_record["file"]),
+                observed["width"] * observed["height"] * 4,
+                candidate_record["sha256"])
+        except EvidenceError as error:
+            invalid.append({"operation": operation, "target": target,
+                            "reason": str(error)})
+            if first_gap is None:
+                first_gap = {"kind": "invalid", "operation": operation,
+                             "target": target, "reason": str(error)}
+            continue
         try:
             statistics = compare_pixels(
                 expected_bytes, actual_bytes,
@@ -166,15 +210,17 @@ def compare_observations(reference: dict, candidate: dict, *,
         except ValueError as error:
             incompatible.append({"operation": operation, "target": target,
                                  "fields": [str(error)]})
-            first_divergence = {"kind": "incompatible",
-                                "operation": operation, "target": target,
-                                "fields": [str(error)]}
-            break
+            if first_gap is None:
+                first_gap = {"kind": "incompatible", "operation": operation,
+                             "target": target, "fields": [str(error)]}
+            continue
         comparisons.append({"operation": operation, "target": target,
                             "statistics": statistics,
                             "reference_sha256": observed["sha256"],
                             "candidate_sha256": candidate_record["sha256"]})
-        if not statistics["exact"]:
+        if statistics["exact"]:
+            matched.append(key)
+        elif first_divergence is None:
             first_divergence = {
                 "kind": "divergent", "operation": operation, "target": target,
                 "differing_pixels": statistics["mismatched_pixels"],
@@ -182,31 +228,58 @@ def compare_observations(reference: dict, candidate: dict, *,
                 "reference_sha256": observed["sha256"],
                 "candidate_sha256": candidate_record["sha256"],
             }
-            break
-        verified.append(key)
-    status = ("incomplete" if problems or missing or unexpected or incompatible
+    # A verified prefix requires coverage from the reconstruction boundary:
+    # every operation in the range must have at least one expected observation
+    # and every expected observation there must have matched exactly.
+    by_operation: dict[int, list[tuple[int, int]]] = {}
+    for key in keys:
+        by_operation.setdefault(key[0], []).append(key)
+    matched_set = set(matched)
+    verified: list[int] = []
+    operation = first_operation
+    while operation in by_operation and all(
+            key in matched_set for key in by_operation[operation]):
+        verified.append(operation)
+        operation += 1
+    last_operation = (operation_count - 1 if operation_count is not None
+                      else (max(by_operation) if by_operation else first_operation))
+    for entry in invalid:
+        problems.append(
+            f"observation {entry['operation']}:{entry['target']} is not admitted: "
+            f"{entry['reason']}")
+    unobserved: list[dict] = []
+    cursor = first_operation
+    for operation in sorted(by_operation):
+        if operation > cursor:
+            unobserved.append({"first_operation": cursor,
+                               "last_operation": operation - 1})
+        cursor = max(cursor, operation + 1)
+    if operation_count is not None and last_operation >= cursor:
+        unobserved.append({"first_operation": cursor,
+                           "last_operation": last_operation})
+    evidence_gap = bool(problems or first_gap or missing or unexpected or
+                        incompatible or invalid)
+    status = ("incomplete" if evidence_gap
               else "divergent" if first_divergence is not None
               else "exact")
-    unobserved = []
-    for previous, following in zip(keys, keys[1:]):
-        if following[0] > previous[0] + 1:
-            unobserved.append({"after_operation": previous[0],
-                               "before_operation": following[0]})
     return {
         "status": status,
         "exact": status == "exact",
         "observations": len(keys),
+        "matched_observations": [
+            {"operation": key[0], "target": key[1]} for key in matched],
         "verified_prefix": ({
-            "first_operation": verified[0][0],
-            "last_operation": verified[-1][0],
+            "first_operation": first_operation,
+            "last_operation": verified[-1],
         } if verified else None),
-        "first_divergence": first_divergence,
-        "missing": [{"operation": operation, "target": target}
-                    for operation, target in missing],
-        "unexpected": [{"operation": operation, "target": target}
-                       for operation, target in unexpected],
-        "duplicate_or_unreadable": problems,
+        "first_observed_divergence": first_divergence,
+        "first_evidence_gap": first_gap,
+        "missing": [{"operation": key[0], "target": key[1]} for key in missing],
+        "invalid": invalid,
+        "unexpected": [{"operation": key[0], "target": key[1]}
+                       for key in unexpected],
         "incompatible": incompatible,
+        "duplicate_or_malformed": problems,
         "unobserved_intervals": unobserved,
         "comparisons": comparisons,
     }

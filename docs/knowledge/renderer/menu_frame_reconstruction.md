@@ -75,10 +75,10 @@ omission.
   original BC3/DXT3 blocks are absent.
 - Textures whose retained internal format is `other` are represented by their
   captured RGBA8 rows. The original internal format is not established.
-- The trusted observer does not yet observe cube-sampler draws; the adapter
-  observation schedule selects boundaries explicitly and the cube draws are
-  excluded from its state-observation selection. This is a capability
-  boundary, not a silent omission.
+- The trusted observer now captures cube faces and cube sampler bindings.
+  The frame's cube draws were not selected for state observation in the
+  development run; the selected Metal observation path is separate and is not
+  part of the qualified Metal receipt.
 
 ## Consequence
 

@@ -24,7 +24,7 @@
 
 #define GL_TEXTURE_2D 0x0DE1u
 #define GL_RGBA8 0x8058u
-#define GL_RGB8 0x1907u
+#define GL_RGB8 0x8051u
 #define GL_TEXTURE_CUBE_MAP 0x8513u
 #define GL_SRGB8_ALPHA8 0x8C43u
 #define GL_RGBA16F 0x881Au
@@ -462,7 +462,11 @@ static Eu4Status load_level(Eu4Loader *loader, NSDictionary *record,
                         @"texture level %lu does not have six cube faces",
                         (unsigned long)i);
         }
-        item->face_count = EU4_MAX_CUBE_FACES;
+        if (record[@"data"] != nil) {
+            return fail(reason, size,
+                        @"texture level %lu supplies both cube faces and a 2D payload",
+                        (unsigned long)i);
+        }
         bool seen[EU4_MAX_CUBE_FACES] = {false};
         for (NSUInteger f = 0; f < faces.count; f++) {
             NSDictionary *face = faces[f];
@@ -479,13 +483,11 @@ static Eu4Status load_level(Eu4Loader *loader, NSDictionary *record,
         }
         return EU4_OK;
     }
-    item->face_count = 1;
     if (resource_bytes(loader, record, @"data", &item->data) == false) {
         return fail(reason, size,
                     @"texture level %lu references an undeclared blob",
                     (unsigned long)i);
     }
-    item->faces[0] = item->data;
     return EU4_OK;
 }
 
@@ -1237,8 +1239,8 @@ static Eu4Status validate_program_descriptor(const Eu4Program *program, char *re
 
 /* Byte extent of one declared subresource. The one authority for the
  * block/pixel accounting shared by texture resources and texture updates. */
-static Eu4Status level_payload(const Eu4TextureLevel *level, uint64_t *payload,
-                               char *reason, size_t size) {
+static Eu4Status level_payload(const Eu4TextureLevel *level, bool cube,
+                               uint64_t *payload, char *reason, size_t size) {
     if (level->width == 0 || level->height == 0 ||
         level->width > INT32_MAX || level->height > INT32_MAX) {
         return fail(reason, size,
@@ -1290,16 +1292,33 @@ static Eu4Status level_payload(const Eu4TextureLevel *level, uint64_t *payload,
         return fail(reason, size,
                     @"texture level row stride disagrees with its width");
     }
-    uint32_t faces = level->face_count == 0 ? 1u : level->face_count;
-    if (faces != 1 && faces != EU4_MAX_CUBE_FACES) {
-        return fail(reason, size, @"texture level has an invalid face count");
-    }
-    for (uint32_t face = 0; face < faces; face++) {
-        Eu4Bytes data = faces == 1 ? level->data : level->faces[face];
-        if (data.data == NULL) {
-            return fail(reason, size, @"texture level face has no backing storage");
+    if (cube) {
+        if (level->width != level->height) {
+            return fail(reason, size, @"cube texture level is not square");
         }
-        if (data.size < (size_t)extent) {
+        if (level->data.data != NULL) {
+            return fail(reason, size,
+                        @"cube texture level supplies a 2D payload");
+        }
+        for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; face++) {
+            if (level->faces[face].data == NULL) {
+                return fail(reason, size,
+                            @"cube texture level is missing face %u", face);
+            }
+            if (level->faces[face].size < (size_t)extent) {
+                return fail(reason, size,
+                            @"cube texture face %u payload is too small", face);
+            }
+        }
+    } else {
+        if (level->faces[0].data != NULL) {
+            return fail(reason, size,
+                        @"2D texture level supplies cube faces");
+        }
+        if (level->data.data == NULL) {
+            return fail(reason, size, @"texture level has no backing storage");
+        }
+        if (level->data.size < (size_t)extent) {
             return fail(reason, size, @"texture level payload is too small");
         }
     }
@@ -1353,20 +1372,10 @@ static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
                 }
             }
             uint64_t payload = 0;
-            Eu4Status status = level_payload(level, &payload, reason, reason_size);
+            Eu4Status status = level_payload(
+                level, texture->target == GL_TEXTURE_CUBE_MAP, &payload,
+                reason, reason_size);
             if (status != EU4_OK) return status;
-            uint32_t faces = level->face_count == 0 ? 1u : level->face_count;
-            if (texture->target == GL_TEXTURE_CUBE_MAP &&
-                faces != EU4_MAX_CUBE_FACES) {
-                return fail(reason, reason_size,
-                            @"texture %zu cube level %u does not have six faces",
-                            i, level->level);
-            }
-            if (texture->target == GL_TEXTURE_2D && faces != 1) {
-                return fail(reason, reason_size,
-                            @"texture %zu 2D level %u has cube faces", i,
-                            level->level);
-            }
         }
     }
     return EU4_OK;

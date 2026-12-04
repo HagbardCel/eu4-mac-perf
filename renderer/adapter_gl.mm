@@ -77,28 +77,12 @@ static Eu4Status observe(const Eu4Workload *workload,
         free(pixels);
         return status;
     }
-    char digest[65] = {0};
-    if (!eu4_sha256_bytes(pixels, bytes, digest)) {
-        free(pixels);
-        snprintf(reason, reason_size, "cannot hash an observation");
-        return EU4_EXECUTION_ERROR;
-    }
-    /* Content-addressed: the same bytes observed twice share one retained
-       image, while the manifest keeps every operation/target boundary. */
-    char name[128];
-    snprintf(name, sizeof(name), "observation-%s.bgra", digest);
-    status = write_named(out_dir, name, pixels, bytes, reason, reason_size);
+    status = retain_observation(out_dir, request->operation, request->target,
+                                definition->width, definition->height,
+                                @"lower_left", pixels, bytes, records, reason,
+                                reason_size);
     free(pixels);
-    if (status != EU4_OK) return status;
-    [records addObject:@{@"operation": @(request->operation),
-                         @"target": @(request->target),
-                         @"width": @(definition->width),
-                         @"height": @(definition->height),
-                         @"layout": @"BGRA8",
-                         @"origin": @"lower_left",
-                         @"sha256": @(digest),
-                         @"file": @(name)}];
-    return EU4_OK;
+    return status;
 }
 
 Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,

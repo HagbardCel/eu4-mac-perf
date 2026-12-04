@@ -93,6 +93,27 @@ additions and remaining boundaries are:
   supports it; declared mip chains are shifted so the canonical base level is
   native level zero, with sampler LOD clamps derived per operation.
 
+## Exact comparison contract
+
+`tools.compare.compare_observations` is fail-closed. It requires a nonempty
+reference schedule and a candidate manifest whose execution status is
+`completed`; a failed or absent execution never yields an exact verdict. The
+manifest order is the declared `(operation, target)` order, with multiple
+targets allowed at one operation and no duplicates. Each compared payload is
+admitted through the same evidence path as the rest of the retained inputs and
+hashed once; the comparator does not retain every full-frame image while
+traversing a schedule.
+
+The result separates `matched_observations` from
+`first_observed_divergence`, `first_evidence_gap`, incompatible metadata,
+missing, invalid, duplicate and unexpected records. It traverses the whole
+schedule instead of stopping at the first mismatch, so a later exact
+observation cannot erase an earlier failure and a later incompatible
+observation is still reported. A verified prefix exists only when the expected
+schedule covers operations contiguously from the declared boundary and every
+observation in that range matched exactly; sparse exact observations never
+claim that the unobserved operations between them were verified.
+
 ## Observation selection
 
 The native adapter takes an optional schedule of `(operation, target)` requests.
@@ -104,9 +125,11 @@ continue, and a selected readback does not change subsequent rendering. The
 trusted observer's state observation is limited to the same operation
 selection; a non-selected draw is forwarded without observation. A missing
 observation is an incomplete comparison, never an exact one. The Metal adapter
-refuses a selected intermediate readback precisely: the prepared execution is
-bound to one command buffer, so a second completion boundary is not admitted.
-The F2 Metal receipt therefore still does not include intermediate readback.
+encodes each selected observation as an ordered texture-to-buffer blit on the
+one prepared command buffer, then serializes the retained buffers after the
+single completion. The prepared-resource lifecycle is unchanged. The selected
+Metal observation path is tested against OpenGL on the ordered continuity
+fixture, but it is not part of the independently qualified Metal receipt.
 
 ## Constant vertex attributes
 
@@ -162,7 +185,7 @@ omission, and general depth/stencil precision equivalence have no execution
 record here; those operations are refused or their scope is bounded explicitly.
 
 The full authentic frame is not exact, and the final-frame divergence's owner is
-unresolved. The trusted observer does not yet observe cube-sampler draws. The
-selected Metal observation path is development-only, not independently
-qualified.
+unresolved. The trusted observer captures cube faces and cube sampler bindings;
+the frame's cube draws were not selected for state observation. The selected
+Metal observation path is development-only, not independently qualified.
 

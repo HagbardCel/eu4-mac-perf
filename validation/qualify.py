@@ -619,7 +619,8 @@ def canonical_rendering(workload: dict, *, expected: bool = False,
         program = workload["program"]
         target = workload["target"]
         draw = workload["draw"]
-        attributes = [item for item in workload["attributes"] if item["enabled"]]
+        attributes = [item for item in workload["attributes"]
+                      if item["enabled"] or "constant_value" in item]
         uniforms = workload["uniforms"]
         samplers = workload["samplers"]
         bindings = workload.get("texture_bindings")
@@ -630,7 +631,8 @@ def canonical_rendering(workload: dict, *, expected: bool = False,
         program = programs[operation["program"]]
         target = targets[operation["target"]]
         draw = operation["draw"]
-        attributes = [item for item in operation["attributes"] if item["enabled"]]
+        attributes = [item for item in operation["attributes"]
+                      if item["enabled"] or "constant_value" in item]
         uniforms = operation.get("uniforms", [])
         samplers = operation.get("samplers", [])
         bindings = operation.get("texture_bindings", [])
@@ -643,7 +645,8 @@ def canonical_rendering(workload: dict, *, expected: bool = False,
         return sha256_bytes(effective_buffer_bytes(workload, operation_index,
                                                    identity))
 
-    labels = bound_resources(attributes, "name", "buffer")
+    labels = bound_resources([item for item in attributes if item["enabled"]],
+                             "name", "buffer")
     if bindings is None:
         # Frozen manifests represent one distinct texture resource per unit.
         legacy, textures, bindings = textures, [], []
@@ -685,9 +688,15 @@ def canonical_rendering(workload: dict, *, expected: bool = False,
         "target": {field: target[field] for field in target_fields},
         "counts": (len(attributes), len(uniforms), len(samplers),
                    len(bindings)),
-        "attributes": {item["name"]: {**item, "buffer": labels[item["name"]],
-                                     "sha256": buffer_digest(item["buffer"])}
-                       for item in attributes},
+        "attributes": {
+            item["name"]: ({**item, "buffer": labels[item["name"]],
+                            "sha256": buffer_digest(item["buffer"])}
+                           if item["enabled"] else {
+                               "constant": True, "name": item["name"],
+                               "location": item["location"],
+                               "components": item["components"],
+                               "constant_value": item["constant_value"]})
+            for item in attributes},
         "uniforms": {item["name"]: {
             "type": item["type"],
             "rows": item.get("rows", item.get("components")),
@@ -697,8 +706,12 @@ def canonical_rendering(workload: dict, *, expected: bool = False,
         "textures": {texture_labels[item["id"]]: {
             "target": item["target"], "base_level": item["base_level"],
             "max_level": item["max_level"],
-            "levels": [{**level, "data": digest(level["data"])}
-                       for level in item["levels"]],
+            "levels": [{
+                **level,
+                **({"data": digest(level["data"])} if "data" in level else
+                   {"faces": [{**face, "data": digest(face["data"])}
+                              for face in level["faces"]]})
+            } for level in item["levels"]],
         } for item in textures},
         "texture_bindings": {item["unit"]: {"texture": units[item["unit"]],
                                            "sampler": item["sampler"]}
@@ -1314,8 +1327,10 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                 problems.append(f"draw {ordinal} native buffer count differs")
             else:
                 native_by_resource = dict(zip(resource_buffers, native_buffers))
-                observed_attributes = {item["name"]: item["buffer"]
-                                       for item in rendering.get("attributes", [])}
+                observed_attributes = {
+                    item["name"]: item.get("buffer")
+                    for item in rendering.get("attributes", [])
+                    if item.get("enabled")}
                 for item in draw["attributes"]:
                     if not item["enabled"]:
                         continue

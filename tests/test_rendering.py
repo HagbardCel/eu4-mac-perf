@@ -1137,17 +1137,134 @@ vertex vout vertex_main(vin in [[stage_in]],
             (mutated_out / mutated_records[(3, 1)]["file"]).read_bytes(),
             (observed_out / downstream["file"]).read_bytes())
 
-    def test_metal_ordered_observation_is_refused(self):
+    def test_metal_ordered_observation_matches_opengl(self):
+        support.host(self, "gl")
         support.host(self, "metal")
         directory, _document, _reference = support.ordered_continuity(
             support.scratch(self))
         program = support.translate(self, directory)
-        out = support.scratch(self)
-        report = replay("metal", directory, out, program=program,
-                        observations=[(2, 0)])
-        self.assertEqual((report.get("execution"), report["exit_code"]),
-                         ("unsupported", 3), report)
-        self.assertIn("completion boundary", report["reason"])
+        schedule = [(2, 0), (3, 1), (10, 1)]
+        metal_out = support.scratch(self)
+        metal = replay("metal", directory, metal_out, program=program,
+                       observations=schedule)
+        self.assertTrue(metal["ok"], metal)
+        metal_manifest = json.loads(
+            (metal_out / "observations.json").read_text())
+        self.assertEqual(metal_manifest["execution"], "completed")
+        metal_records = {(item["operation"], item["target"]): item
+                         for item in metal_manifest["observations"]}
+        self.assertEqual(
+            (metal_out / metal_records[(10, 1)]["file"]).read_bytes(),
+            (metal_out / "result.bgra").read_bytes())
+        self.assertNotEqual(
+            (metal_out / metal_records[(2, 0)]["file"]).read_bytes(),
+            (metal_out / metal_records[(3, 1)]["file"]).read_bytes())
+
+        gl_out = support.scratch(self)
+        gl = replay("gl", directory, gl_out, observations=schedule)
+        self.assertTrue(gl["ok"], gl)
+        gl_manifest = json.loads((gl_out / "observations.json").read_text())
+        gl_records = {(item["operation"], item["target"]): item
+                      for item in gl_manifest["observations"]}
+        for key in schedule:
+            width = gl_records[key]["width"]
+            height = gl_records[key]["height"]
+            expected = canonical_pixels(
+                (gl_out / gl_records[key]["file"]).read_bytes(),
+                width=width, height=height, layout="BGRA8",
+                origin="lower_left")
+            observed = canonical_pixels(
+                (metal_out / metal_records[key]["file"]).read_bytes(),
+                width=width, height=height, layout="BGRA8",
+                origin="top_left")
+            self.assertEqual(observed.tobytes(), expected.tobytes(), key)
+
+        plain = support.scratch(self)
+        plain_report = replay("metal", directory, plain, program=program)
+        self.assertTrue(plain_report["ok"], plain_report)
+        self.assertEqual((metal_out / "result.bgra").read_bytes(),
+                         (plain / "result.bgra").read_bytes())
+
+    def test_single_draw_and_ordered_execution_are_equivalent(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        single_dir, single = support.copy("tiny-gl", support.scratch(self))
+        ordered_dir, ordered = support.copy("tiny-gl", support.scratch(self))
+        support.as_ordered(ordered)
+        support.write_workload(ordered_dir, ordered)
+
+        gl_single = self.execute("gl", single_dir)
+        gl_ordered = self.execute("gl", ordered_dir)
+        self.assertEqual(gl_single, gl_ordered)
+
+        single_program = support.translate(self, single_dir)
+        ordered_program = support.translate(self, ordered_dir)
+        metal_single = self.execute("metal", single_dir, single_program)
+        metal_ordered = self.execute("metal", ordered_dir, ordered_program)
+        self.assertEqual(metal_single, metal_ordered)
+        expected = bytes([0, 255, 255, 255]) * 16
+        self.assertEqual(canonical_pixels(
+            gl_single, width=4, height=4, layout="BGRA8",
+            origin="lower_left").tobytes(), expected)
+        self.assertEqual(canonical_pixels(
+            metal_single, width=4, height=4, layout="BGRA8",
+            origin="top_left").tobytes(), expected)
+
+
+    def test_ordered_observation_selection_and_causal_control(self):
+        support.host(self, "gl")
+        directory, _document, _reference = support.ordered_continuity(
+            support.scratch(self))
+        baseline_out = support.scratch(self)
+        baseline = replay("gl", directory, baseline_out)
+        self.assertTrue(baseline["ok"], baseline)
+        baseline_pixels = (baseline_out / "result.bgra").read_bytes()
+
+        observed_out = support.scratch(self)
+        observed = replay("gl", directory, observed_out,
+                          observations=[(2, 0), (3, 1), (10, 1)])
+        self.assertTrue(observed["ok"], observed)
+        # Selection is transparent: the final image is unchanged.
+        self.assertEqual((observed_out / "result.bgra").read_bytes(),
+                         baseline_pixels)
+        manifest = json.loads((observed_out / "observations.json").read_text())
+        records = {(item["operation"], item["target"]): item
+                   for item in manifest["observations"]}
+        scene = records[(2, 0)]
+        downstream = records[(3, 1)]
+        final = records[(10, 1)]
+        self.assertEqual((observed_out / final["file"]).read_bytes(),
+                         baseline_pixels)
+
+        # Mutate the upstream fill colour. The producer observation and the
+        # observation of the draw that samples its output both change; this is
+        # a causal producer-consumer control, not a self-comparison.
+        mutated = support.scratch(self)
+        shutil.copytree(directory, mutated / "input")
+        mutated_input = mutated / "input"
+        mutated_document = json.loads(
+            (mutated_input / "workload.json").read_text())
+        red = next(item for item in mutated_document["resources"]
+                   if item["id"] == "u-red")
+        body = struct.pack("<4f", 0.0, 0.0, 1.0, 1.0)
+        (mutated_input / red["blob"]).write_bytes(body)
+        red["bytes"] = len(body)
+        red["sha256"] = sha256_bytes(body)
+        (mutated_input / "workload.json").write_text(json.dumps(mutated_document))
+        mutated_out = support.scratch(self)
+        mutated_report = replay("gl", mutated_input, mutated_out,
+                                observations=[(2, 0), (3, 1)])
+        self.assertTrue(mutated_report["ok"], mutated_report)
+        mutated_manifest = json.loads(
+            (mutated_out / "observations.json").read_text())
+        mutated_records = {(item["operation"], item["target"]): item
+                           for item in mutated_manifest["observations"]}
+        self.assertNotEqual(
+            (mutated_out / mutated_records[(2, 0)]["file"]).read_bytes(),
+            (observed_out / scene["file"]).read_bytes())
+        self.assertNotEqual(
+            (mutated_out / mutated_records[(3, 1)]["file"]).read_bytes(),
+            (observed_out / downstream["file"]).read_bytes())
 
     def test_texture_formats_levels_and_sampler_state(self):
         support.host(self, "gl")
@@ -1376,95 +1493,165 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
     vertex-attribute values. Both are exercised by the authentic menu frame and
     are distinct from the earlier 2D-array contract."""
 
-    def ordered(self, directory, document, *, textures, programs, attributes,
-                samplers, bindings, state, observations=None):
-        target = dict(document["target"], id="t", initialization="clear",
-                      clear_color=[0, 0, 0, 1], color_bits=[8, 8, 8, 8])
-        target.pop("initial_color", None)
-        target.pop("color_texture", None)
-        document["textures"] = textures
-        document["programs"] = programs
-        document["targets"] = [target]
-        document["operations"] = [{
-            "kind": "draw", "target": "t", "program": "p", "state": state,
-            "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
-                     "base_vertex": 0, "instance_count": 1},
-            "attributes": attributes, "uniforms": [], "samplers": samplers,
-            "texture_bindings": bindings}]
-        if observations is not None:
-            support.add_resource(directory, document, "sentinel", b"\0")
-            document["operations"].append({
-                "kind": "buffer_update", "buffer": "quad", "offset": 0,
-                "data": "sentinel"})
-        document["output"] = "t"
-        for key in ("target", "program", "draw", "attributes", "uniforms",
-                    "samplers", "texture_bindings", "state"):
-            document.pop(key, None)
-        support.write_workload(directory, document)
-        out = support.scratch(self)
-        report = replay("gl", directory, out, observations=observations)
-        self.assertTrue(report["ok"], report)
-        return (out / "result.bgra").read_bytes()
-
     def test_cube_texture_sampling(self):
         support.host(self, "gl")
-        directory, document = support.copy("tiny-gl", support.scratch(self))
+        directory, document = support.ordered_fixture(support.scratch(self))
         support.add_resource(directory, document, "quad",
                              support.quad_geometry())
-        support.add_resource(
-            directory, document, "cube-vertex",
+        cube_vertex = (
             b"#version 120\nattribute vec2 in_POSITION;\nvarying vec3 v_dir;\n"
             b"void main() { v_dir = vec3(in_POSITION, 1.0);\n"
             b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
-        support.add_resource(
-            directory, document, "cube-fragment",
+        cube_fragment = (
             b"#version 120\nuniform samplerCube CubeMap;\nvarying vec3 v_dir;\n"
             b"void main() { gl_FragColor = textureCube(CubeMap, normalize(v_dir)); }\n")
+        support.add_resource(directory, document, "cube-vertex", cube_vertex)
+        support.add_resource(directory, document, "cube-fragment", cube_fragment)
         faces = []
         for face in range(6):
             colour = (0, 255, 0, 255) if face == 4 else (0, 0, 0, 255)
             support.add_resource(
                 directory, document, f"cube-face-{face}", bytes(colour) * 4)
             faces.append({"face": face, "data": f"cube-face-{face}"})
-        textures = [{"id": "cube", "target": 0x8513, "base_level": 0,
-                     "max_level": 0,
-                     "levels": [{"level": 0, "width": 2, "height": 2,
-                                 "internal_format": 0x8058, "layout": "RGBA8",
-                                 "compressed": False, "row_stride": 8,
-                                 "faces": faces}]}]
-        programs = [{"id": "p", "vertex": {"source": "cube-vertex"},
-                     "fragment": {"source": "cube-fragment"}}]
-        pixels = self.ordered(
-            directory, document, textures=textures, programs=programs,
-            attributes=[support.attribute(buffer="quad")],
-            samplers=[{"name": "CubeMap", "unit": 0}],
-            bindings=[{"unit": 0, "texture": "cube",
-                       "sampler": support.nearest_sampler()}],
-            state=document["state"], observations=[(1, 0)])
-        # The +Z face is green; the centre of the quad looks along +Z.
+        document["programs"] = [{"id": "p",
+                                 "vertex": {"source": "cube-vertex"},
+                                 "fragment": {"source": "cube-fragment"}}]
+        document["targets"] = [{
+            "id": "output", "width": 4, "height": 4,
+            "internal_format": 0x8058, "samples": 1, "depth_bits": 0,
+            "stencil_bits": 0, "color_bits": [8, 8, 8, 8], "srgb": False,
+            "initialization": "clear", "clear_color": [0, 0, 0, 1]}]
+        document["output"] = "output"
+        document["operations"] = [{
+            "kind": "draw", "target": "output", "program": "p",
+            "state": support.render_state(),
+            "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
+                     "base_vertex": 0, "instance_count": 1},
+            "attributes": [support.attribute(buffer="quad")],
+            "uniforms": [],
+            "samplers": [{"name": "CubeMap", "unit": 0}],
+            "texture_bindings": [{"unit": 0, "texture": "cube",
+                                  "sampler": support.nearest_sampler()}]}]
+        document["textures"] = [{
+            "id": "cube", "target": 0x8513, "base_level": 0, "max_level": 0,
+            "levels": [{"level": 0, "width": 2, "height": 2,
+                        "internal_format": 0x8058, "layout": "RGBA8",
+                        "compressed": False, "row_stride": 8,
+                        "faces": faces}]}]
+        support.write_workload(directory, document)
+        out = support.scratch(self)
+        report = replay("gl", directory, out)
+        self.assertTrue(report["ok"], report)
+        pixels = (out / "result.bgra").read_bytes()
         self.assertEqual(pixels[(2 * 4 + 2) * 4:(2 * 4 + 2) * 4 + 4],
                          bytes([0, 255, 0, 255]))
 
-    def test_constant_vertex_attribute_value(self):
+        # A samplerCube supplied by a 2D texture is refused at preparation,
+        # before the draw can consume a stale cube binding.
+        mismatch_dir, mismatch = support.ordered_fixture(support.scratch(self))
+        support.add_resource(mismatch_dir, mismatch, "quad",
+                             support.quad_geometry())
+        support.add_resource(mismatch_dir, mismatch, "cube-vertex", cube_vertex)
+        support.add_resource(mismatch_dir, mismatch, "cube-fragment", cube_fragment)
+        support.add_resource(mismatch_dir, mismatch, "flat",
+                             bytes([0, 0, 0, 255]) * 4)
+        mismatch["programs"] = document["programs"]
+        mismatch["targets"] = document["targets"]
+        mismatch["output"] = "output"
+        mismatch["operations"] = [{
+            "kind": "draw", "target": "output", "program": "p",
+            "state": support.render_state(),
+            "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
+                     "base_vertex": 0, "instance_count": 1},
+            "attributes": [support.attribute(buffer="quad")],
+            "uniforms": [],
+            "samplers": [{"name": "CubeMap", "unit": 0}],
+            "texture_bindings": [{"unit": 0, "texture": "surface",
+                                  "sampler": support.nearest_sampler()}]}]
+        mismatch["textures"] = [{
+            "id": "surface", "target": 3553, "base_level": 0, "max_level": 0,
+            "levels": [{"level": 0, "width": 2, "height": 2,
+                        "internal_format": 0x8058, "layout": "RGBA8",
+                        "compressed": False, "row_stride": 8,
+                        "data": "flat"}]}]
+        support.write_workload(mismatch_dir, mismatch)
+        refused = replay("gl", mismatch_dir, support.scratch(self))
+        self.assertEqual((refused["execution"], refused["exit_code"]),
+                         ("unsupported", 3), refused)
+        self.assertIn("requires native target", refused["reason"])
+
+    def test_shared_program_attribute_value_transitions(self):
         support.host(self, "gl")
-        directory, document = support.copy("tiny-gl", support.scratch(self))
+        directory, document = support.ordered_fixture(support.scratch(self))
         support.add_resource(directory, document, "quad",
                              support.quad_geometry())
+        support.add_resource(directory, document, "tints-red",
+                             struct.pack("<4f", 1.0, 0.0, 0.0, 1.0) * 6)
+        support.add_resource(directory, document, "tints-yellow",
+                             struct.pack("<4f", 1.0, 1.0, 0.0, 1.0) * 6)
         support.add_resource(
-            directory, document, "constant-vertex",
-            b"#version 120\nattribute vec2 in_POSITION;\nattribute vec4 in_COLOR;\n"
-            b"varying vec4 v_color;\nvoid main() { v_color = in_COLOR;\n"
+            directory, document, "shader-vertex",
+            b"#version 120\nattribute vec2 in_POSITION;\n"
+            b"attribute vec4 in_TINT;\nvarying vec4 v_tint;\n"
+            b"void main() { v_tint = in_TINT;\n"
             b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
         support.add_resource(
-            directory, document, "constant-fragment",
-            b"#version 120\nvarying vec4 v_color;\n"
-            b"void main() { gl_FragColor = v_color; }\n")
-        programs = [{"id": "p", "vertex": {"source": "constant-vertex"},
-                     "fragment": {"source": "constant-fragment"}}]
-        pixels = self.ordered(
-            directory, document, textures=[], programs=programs,
-            attributes=[support.attribute(buffer="quad"),
-                        {"location": 1, "name": "in_COLOR", "enabled": False,
-                         "components": 4, "constant_value": [0.0, 1.0, 0.0, 1.0]}],
-            samplers=[], bindings=[], state=document["state"])
-        self.assertEqual(pixels, bytes([0, 255, 0, 255]) * 16)
+            directory, document, "shader-fragment",
+            b"#version 120\nvarying vec4 v_tint;\n"
+            b"void main() { gl_FragColor = v_tint; }\n")
+        document["programs"] = [{"id": "p", "vertex": {"source": "shader-vertex"},
+                                 "fragment": {"source": "shader-fragment"}}]
+        document["targets"] = [{
+            "id": "output", "width": 4, "height": 4,
+            "internal_format": 0x8058, "samples": 1, "depth_bits": 0,
+            "stencil_bits": 0, "color_bits": [8, 8, 8, 8], "srgb": False,
+            "initialization": "clear", "clear_color": [0, 0, 0, 1]}]
+        document["output"] = "output"
+        position = support.attribute(buffer="quad")
+
+        def tint_array(buffer):
+            return support.attribute(name="in_TINT", location=1, buffer=buffer,
+                                     components=4, stride=16)
+
+        def tint_constant(value):
+            return {"location": 1, "name": "in_TINT", "enabled": False,
+                    "components": 4, "constant_value": value}
+
+        def draw(attributes, box):
+            return {"kind": "draw", "target": "output", "program": "p",
+                    "state": support.render_state(scissor=box),
+                    "draw": {"mode": 4, "first": 0, "count": 6,
+                             "indexed": False, "base_vertex": 0,
+                             "instance_count": 1},
+                    "attributes": attributes, "uniforms": [], "samplers": [],
+                    "texture_bindings": []}
+
+        document["operations"] = [
+            draw([position, tint_array("tints-red")], [0, 0, 2, 2]),
+            draw([position, tint_constant([0.0, 1.0, 0.0, 1.0])], [2, 0, 2, 2]),
+            draw([position, tint_constant([0.0, 0.0, 1.0, 1.0])], [0, 2, 2, 2]),
+            draw([position, tint_array("tints-yellow")], [2, 2, 2, 2])]
+        support.write_workload(directory, document)
+        out = support.scratch(self)
+        report = replay("gl", directory, out)
+        self.assertTrue(report["ok"], report)
+        red = bytes([0, 0, 255, 255])
+        green = bytes([0, 255, 0, 255])
+        blue = bytes([255, 0, 0, 255])
+        yellow = bytes([0, 255, 255, 255])
+        self.assertEqual((out / "result.bgra").read_bytes(),
+                         (red * 2 + green * 2) * 2
+                         + (blue * 2 + yellow * 2) * 2)
+
+        # A later draw that names the linked input without a value source is
+        # refused rather than consuming the previous generic value.
+        document["operations"][1] = draw(
+            [position, {"location": 1, "name": "in_TINT", "enabled": False,
+                        "components": 4, "normalized": False, "integer": False,
+                        "gl_type": 5126, "stride": 16, "offset": 0,
+                        "divisor": 0}], [2, 0, 2, 2])
+        support.write_workload(directory, document)
+        refused = replay("gl", directory, support.scratch(self))
+        self.assertEqual((refused["execution"], refused["exit_code"]),
+                         ("unsupported", 3), refused)
+        self.assertIn("disabled without a generic value", refused["reason"].lower())

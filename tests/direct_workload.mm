@@ -179,7 +179,7 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     CGLSetCurrentContext((CGLContextObj)context);
 
     Eu4Buffer buffers[2];
-    Eu4Attribute attributes[2];
+    Eu4Attribute attributes[3];
     Eu4TextureLevel levels[2] = {{
         .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
         .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
@@ -214,6 +214,13 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     };
     Eu4Workload workload;
     fill_shared_workload(&workload, seed, vertices, buffers, attributes);
+    /* The capture fixture carries one active generic attribute so the raw
+       acquisition-to-verification path exercises the constant representation. */
+    attributes[2] = (Eu4Attribute){
+        .location = 2, .name = "in_CONST", .enabled = false, .components = 4,
+        .buffer_index = EU4_NO_BUFFER, .constant = true,
+        .constant_value = {1.0f, 1.0f, 1.0f, 1.0f}};
+    workload.attribute_count = 3;
     workload.program = (Eu4Program){.vertex = borrowed(vertex_source),
                                     .fragment = borrowed(fragment_source)};
     workload.uniforms = uniforms;

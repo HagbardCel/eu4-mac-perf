@@ -108,9 +108,12 @@ captured snapshots. The four offscreen observations 431, 432, 443 and 447 match
 exactly; 433 differs by at most two channel steps and the final frame differs on
 18,603 pixels. The full frame is therefore **not admitted** into `workloads/`,
 no `menu-frame` mandatory case exists, and no independent qualification is
-claimed. The frame was not executed through the F2 Metal ordered path, no
-authentic E2 translation of its seventeen programs was established, and the
-Metal adapter refuses selected intermediate observation. [Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
+claimed. The frame was not executed through the F2 Metal ordered path and no authentic
+E2 translation of its seventeen programs was established. Metal selected
+observation is implemented with ordered GPU-side blits and tested on the
+ordered continuity fixture, not on the authentic frame. The per-event
+disposition receipt and resource-continuity observations are retained beside
+the conversion receipt. [Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
 
 Framebuffer-to-texture transfers have no admitted execution semantics: no
 currently admitted canonical workload exercises the relevant transfer

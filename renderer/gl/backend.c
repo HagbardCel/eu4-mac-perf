@@ -43,7 +43,7 @@
 #endif
 
 #define GL_FORMAT_RGBA8 0x8058u
-#define GL_FORMAT_RGB8 0x1907u
+#define GL_FORMAT_RGB8 0x8051u
 #define GL_FORMAT_SRGB8_ALPHA8 0x8C43u
 #define GL_FORMAT_RGBA16F 0x881Au
 #define GL_FORMAT_BC3 0x83F3u
@@ -93,7 +93,8 @@ struct Eu4GlResources {
 static Eu4Status reflect_uniforms(GLuint program, Eu4GlUniform **out,
                                   size_t *out_count, char *reason,
                                   size_t reason_size);
-static Eu4Status apply_uniform_interface(const Eu4GlUniform *active, size_t count,
+static Eu4Status apply_uniform_interface(const Eu4Workload *workload,
+                                         const Eu4GlUniform *active, size_t count,
                                          const Eu4DrawOperation *draw, bool bind,
                                          char *reason, size_t reason_size);
 static void submit_clear(GLbitfield mask, const float color[4], double depth,
@@ -461,8 +462,8 @@ static Eu4Status upload_level(const Eu4TextureLevel *level, GLenum target,
                            "texture level extent exceeds the native parameter domain");
     }
     tight_unpack();
-    const Eu4Bytes data = level->face_count == 6 ? level->faces[face]
-                                                 : level->data;
+    const Eu4Bytes data = target == GL_TEXTURE_2D ? level->data
+                                                  : level->faces[face];
     if (level->compressed) {
         glCompressedTexImage2D(target, (GLint)level->level,
                                (GLint)level->internal_format,
@@ -496,7 +497,8 @@ static Eu4Status prepare_texture(const Eu4Texture *texture, size_t index,
     glBindTexture(texture->target, *handle);
     for (size_t i = 0; i < texture->level_count; i++) {
         const Eu4TextureLevel *level = &texture->levels[i];
-        uint32_t faces = level->face_count == 0 ? 1u : level->face_count;
+        uint32_t faces = texture->target == GL_TEXTURE_CUBE_MAP
+                             ? EU4_MAX_CUBE_FACES : 1u;
         for (uint32_t face = 0; face < faces; face++) {
             GLenum target = texture->target == GL_TEXTURE_CUBE_MAP
                                 ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + face
@@ -688,6 +690,22 @@ static bool same_attrib_linkage(const Eu4Attribute *a, size_t a_count,
     return true;
 }
 
+/* Every draw independently supplies a value for each active input it names;
+ * linkage compatibility alone does not establish a value source. */
+static Eu4Status check_attribute_values(const Eu4DrawOperation *draw,
+                                        size_t ordinal, char *reason,
+                                        size_t reason_size) {
+    for (size_t i = 0; i < draw->attribute_count; i++) {
+        const Eu4Attribute *item = &draw->attributes[i];
+        if (item->name[0] != 0 && !item->enabled && !item->constant) {
+            return unsupported(reason, reason_size,
+                               "operation %zu attribute %s is disabled without "
+                               "a generic value", ordinal, item->name);
+        }
+    }
+    return EU4_OK;
+}
+
 static Eu4Status prepare_program(const Eu4Workload *workload, uint32_t index,
                                  const Eu4DrawOperation *representative,
                                  Eu4GlResources *resources, char *reason,
@@ -833,6 +851,8 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
             break;
         }
         Eu4GlProgram *entry = &resources->programs[draw->program];
+        status = check_attribute_values(draw, i, reason, reason_size);
+        if (status != EU4_OK) break;
         if (entry->handle == 0) {
             status = prepare_program(workload, draw->program, draw, resources,
                                      reason, reason_size);
@@ -851,7 +871,8 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
             }
         }
         if (status == EU4_OK) {
-            status = apply_uniform_interface(entry->uniforms, entry->uniform_count,
+            status = apply_uniform_interface(resources->workload,
+                                             entry->uniforms, entry->uniform_count,
                                              draw, false, reason, reason_size);
         }
     }
@@ -961,8 +982,18 @@ static void apply_sampler_state(Eu4GlResources *resources, GLenum target,
     }
 }
 
+/* The native target a reflected sampler type consumes. The binding and the
+ * resource must agree; a stale binding of the other target is not accepted. */
+static GLenum sampler_target(GLenum type) {
+    switch (type) {
+        case GL_SAMPLER_2D: return GL_TEXTURE_2D;
+        case GL_SAMPLER_CUBE: return GL_TEXTURE_CUBE_MAP;
+        default: return 0;
+    }
+}
+
 static bool sampler_uniform_type(GLenum type) {
-    return type == GL_SAMPLER_2D || type == GL_SAMPLER_CUBE;
+    return sampler_target(type) != 0;
 }
 
 /* Exact native identifier, or the complete-array alias of a reflected array. */
@@ -985,7 +1016,8 @@ static bool uniform_shape(GLenum type, uint32_t *rows) {
  * interface. Supplied cardinality must equal the reflected cardinality and each
  * reflected entry must match exactly one binding with the same width and
  * extent, so no second unexpected-name traversal is required. */
-static Eu4Status apply_uniform_interface(const Eu4GlUniform *active, size_t count,
+static Eu4Status apply_uniform_interface(const Eu4Workload *workload,
+                                         const Eu4GlUniform *active, size_t count,
                                          const Eu4DrawOperation *draw, bool bind,
                                          char *reason, size_t reason_size) {
     if (draw->uniform_count + draw->sampler_count != count) {
@@ -1026,6 +1058,32 @@ static Eu4Status apply_uniform_interface(const Eu4GlUniform *active, size_t coun
                 return unsupported(reason, reason_size,
                                    "sampler %s disagrees with the linked interface",
                                    sampler->name);
+            }
+            const Eu4TextureBinding *texture_binding = NULL;
+            for (size_t k = 0; k < draw->texture_binding_count; k++) {
+                if (draw->texture_bindings[k].unit != sampler->unit) continue;
+                if (texture_binding != NULL) {
+                    return unsupported(reason, reason_size,
+                                       "sampler %s has duplicate texture units",
+                                       sampler->name);
+                }
+                texture_binding = &draw->texture_bindings[k];
+            }
+            if (texture_binding == NULL ||
+                texture_binding->texture_index >= workload->texture_count) {
+                return unsupported(reason, reason_size,
+                                   "sampler %s has no bound texture resource",
+                                   sampler->name);
+            }
+            if (workload->textures[texture_binding->texture_index].target !=
+                sampler_target(entry->type)) {
+                return unsupported(reason, reason_size,
+                                   "sampler %s requires native target 0x%x but "
+                                   "the bound texture has target 0x%x",
+                                   sampler->name,
+                                   (unsigned)sampler_target(entry->type),
+                                   (unsigned)workload->textures[
+                                       texture_binding->texture_index].target);
             }
             if (bind) glUniform1i(entry->location, (GLint)sampler->unit);
         }
@@ -1137,6 +1195,7 @@ static Eu4Status bind_draw(Eu4GlResources *resources,
     GLuint program = resources->programs[draw->program].handle;
     glUseProgram(program);
     Eu4Status status = apply_uniform_interface(
+        resources->workload,
         resources->programs[draw->program].uniforms,
         resources->programs[draw->program].uniform_count, draw, true, reason,
         reason_size);

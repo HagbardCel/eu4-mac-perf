@@ -134,7 +134,7 @@ static inline bool eu4_gfx_texture_extent(uint32_t internal_format, uint32_t wid
     switch (internal_format) {
         case 0x8058u: /* GL_RGBA8 */
         case 0x8C43u: /* GL_SRGB8_ALPHA8 */
-        case 0x1907u: /* GL_RGB8; the captured payload is stored as RGBA8 rows */
+        case 0x8051u: /* GL_RGB8; the captured payload is stored as RGBA8 rows */
             unit = 4u;
             break;
         case 0x881Au: /* GL_RGBA16F */

@@ -60,11 +60,16 @@ static inline Eu4Status eu4_observation_schedule_check(
                      i);
             return EU4_INVALID_INPUT;
         }
-        if (i > 0 && observation->operation <= schedule->items[i - 1].operation) {
-            snprintf(reason, reason_size,
-                     "observation %zu is not in strictly increasing operation order",
-                     i);
-            return EU4_INVALID_INPUT;
+        if (i > 0) {
+            const Eu4Observation *previous = &schedule->items[i - 1];
+            if (observation->operation < previous->operation ||
+                (observation->operation == previous->operation &&
+                 observation->target <= previous->target)) {
+                snprintf(reason, reason_size,
+                         "observation %zu is not in strictly increasing "
+                         "(operation, target) order", i);
+                return EU4_INVALID_INPUT;
+            }
         }
     }
     return EU4_OK;

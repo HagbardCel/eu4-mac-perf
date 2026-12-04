@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "sha256.h"
 #include "workload.h"
 
 static Eu4Status write_named(const char *out_dir, const char *name,
@@ -35,6 +36,34 @@ static Eu4Status write_named(const char *out_dir, const char *name,
 static Eu4Status write_result(const char *out_dir, const void *bytes, size_t size,
                               char *reason, size_t reason_size) {
     return write_named(out_dir, "result.bgra", bytes, size, reason, reason_size);
+}
+
+/* Retain one observed payload with its digest, filename and manifest record.
+ * The adapters own their readback (synchronous GL, ordered Metal blit); the
+ * backend-independent retention is one implementation. */
+static inline Eu4Status retain_observation(
+    const char *out_dir, uint32_t operation, uint32_t target, uint32_t width,
+    uint32_t height, NSString *origin, const void *bytes, size_t size,
+    NSMutableArray *records, char *reason, size_t reason_size) {
+    char digest[65] = {0};
+    if (!eu4_sha256_bytes(bytes, size, digest)) {
+        snprintf(reason, reason_size, "cannot hash an observation");
+        return EU4_EXECUTION_ERROR;
+    }
+    char name[128];
+    snprintf(name, sizeof(name), "observation-%s.bgra", digest);
+    Eu4Status status = write_named(out_dir, name, bytes, size, reason,
+                                   reason_size);
+    if (status != EU4_OK) return status;
+    [records addObject:@{@"operation": @(operation),
+                         @"target": @(target),
+                         @"width": @(width),
+                         @"height": @(height),
+                         @"layout": @"BGRA8",
+                         @"origin": origin,
+                         @"sha256": @(digest),
+                         @"file": @(name)}];
+    return EU4_OK;
 }
 
 /* One observation manifest writer shared by both adapters. Records are the

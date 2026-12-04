@@ -150,9 +150,8 @@ typedef struct {
     Eu4Layout layout;           /* byte order of uncompressed uploaded rows */
     bool compressed;
     uint32_t row_stride;
-    Eu4Bytes data;              /* 2D: the single image */
-    uint32_t face_count;        /* 1 for a 2D level, 6 for a cube level */
-    Eu4Bytes faces[EU4_MAX_CUBE_FACES]; /* cube faces; faces[0] == data for 2D */
+    Eu4Bytes data;              /* 2D payload; the texture target selects it */
+    Eu4Bytes faces[EU4_MAX_CUBE_FACES]; /* cube payload, one entry per face */
 } Eu4TextureLevel;
 
 typedef struct {

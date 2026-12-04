@@ -136,8 +136,9 @@ reads the target through the existing readback path and retains it with a
 SHA-256 identity in `observations.json`. This is selection data, not a second
 execution model: one prepared resource set, no restored intermediate. The
 trusted OpenGL observer is limited to the selected operation indices; the Metal
-adapter refuses a selected intermediate readback because the prepared execution
-is bound to one command buffer. The exact ordered comparator
+adapter encodes each selected observation as an ordered texture-to-buffer blit
+on the same prepared command buffer and retains it after the single completion.
+The exact ordered comparator
 (`tools/compare.compare_observations`) owns observation comparison and the
 earliest-divergence report; it is not part of either backend.
 

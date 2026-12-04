@@ -22,7 +22,7 @@
 #ifdef EU4_HOST_GL
 #include "../tools/capture/gl_observation.h"
 extern "C" void eu4_observer_configure(const char *output_dir, int omit,
-                                       const uint32_t *operations,
+                                       const Eu4Observation *observations,
                                        size_t count);
 #endif
 
@@ -114,14 +114,7 @@ int main(int argc, char **argv) {
         Eu4Observation *observations = observation_count > 0
             ? (Eu4Observation *)calloc(observation_count, sizeof(Eu4Observation))
             : NULL;
-        uint32_t *selected_operations = observation_count > 0
-            ? (uint32_t *)calloc(observation_count, sizeof(uint32_t))
-            : NULL;
-        size_t selected_count = 0;
-        if (observation_count > 0 &&
-            (observations == NULL || selected_operations == NULL)) {
-            free(observations);
-            free(selected_operations);
+        if (observation_count > 0 && observations == NULL) {
             eu4_workload_release(&workload);
             return finish(output, EU4_EXECUTION_ERROR, nil,
                           @"out of memory for the observation schedule");
@@ -131,18 +124,12 @@ int main(int argc, char **argv) {
             if (sscanf(observe_arguments[i].UTF8String, "%u:%u", &operation,
                        &target) != 2) {
                 free(observations);
-                free(selected_operations);
                 eu4_workload_release(&workload);
                 return finish(output, EU4_INVALID_INPUT, nil,
                               @"an observation argument is not <operation>:<target>");
             }
             observations[i].operation = operation;
             observations[i].target = target;
-            bool seen = false;
-            for (size_t j = 0; j < selected_count; j++) {
-                if (selected_operations[j] == operation) seen = true;
-            }
-            if (!seen) selected_operations[selected_count++] = operation;
         }
         Eu4ObservationSchedule schedule = {observations, observation_count};
         NSDictionary *detail = nil;
@@ -150,12 +137,11 @@ int main(int argc, char **argv) {
         if (capture_admission) {
             status = eu4_gl_capture_domain(&workload, reason, sizeof(reason));
             free(observations);
-            free(selected_operations);
             eu4_workload_release(&workload);
             return finish(output, status, nil, @(reason));
         }
-        eu4_observer_configure(output.UTF8String, omit, selected_operations,
-                               selected_count);
+        eu4_observer_configure(output.UTF8String, omit, observations,
+                               observation_count);
         Eu4GlIdentity identity = {};
         status = eu4_replay_gl(&workload, output.UTF8String, &schedule, &identity,
                                reason, sizeof(reason));
@@ -179,7 +165,6 @@ int main(int argc, char **argv) {
                              @"device": @(identity.device)}};
 #endif
         free(observations);
-        free(selected_operations);
         eu4_workload_release(&workload);
         return finish(output, status, detail,
                       [NSString stringWithUTF8String:reason]);

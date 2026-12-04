@@ -96,11 +96,11 @@ Implemented on this baseline:
 
 | Capability | Result |
 | --- | --- |
-| Optional adapter observation schedule (`operation`, `target`) | OpenGL reads the selected target through the same `gl_read_target` path after the operation and retains `observations.json` with per-boundary SHA-256 identities; the trusted observer observes only the selected operations. The Metal adapter refuses a selected intermediate readback precisely: the prepared execution is bound to one command buffer, so a second completion boundary is not admitted. |
-| Exact ordered comparison | `tools.compare.compare_observations` reports matching, divergent, missing, duplicate, incompatible and unexpected observations, the earliest observed mismatch, the contiguous verified prefix and sparse intervals. |
+| Optional adapter observation schedule (`operation`, `target`) | OpenGL reads the selected target through the same `gl_read_target` path after the operation and retains `observations.json` with per-boundary SHA-256 identities; the trusted observer observes only the selected operations. The Metal adapter encodes each selected observation as an ordered texture-to-buffer blit on the one prepared command buffer and serializes the retained buffers after completion; the prepared-resource lifecycle is unchanged. |
+| Exact ordered comparison | `tools.compare.compare_observations` fails closed: the reference schedule must be nonempty and the candidate execution completed; missing, invalid, duplicate, out-of-order, incompatible and unexpected observations are evidence failures. It reports `matched_observations`, `first_observed_divergence`, `first_evidence_gap`, the contiguous verified prefix and leading/intermediate/trailing unobserved intervals; it never stops comparing at the first divergence. |
 | Constant vertex attributes | A disabled active input carries a captured `constant_value`; the GL backend applies `glVertexAttrib4f`, the observer captures it, and Metal refuses it precisely. |
-| Cube textures | Six faces per level, a cube binding/sampler interface and GL execution; Metal refuses. |
-| RGB8 attachments and depth renderbuffers | The retained terrain prepass format executes on OpenGL; attachment precision is checked. |
+| Cube textures | Six faces per level selected by the texture target, a cube binding/sampler interface, GL execution and trusted cube-face observation; Metal execution refuses cube textures. |
+| RGB8 attachments and depth renderbuffers | The retained terrain prepass uses the sized `GL_RGB8` (0x8051) representation on OpenGL; attachment precision is checked. |
 
 Authentic development result (retained 326-event menu frame, x86-64 legacy CGL):
 
@@ -120,13 +120,10 @@ geometry match the capture exactly. That is an open scientific gap.
 Not done or not qualified: no `workloads/menu-frame` input or mandatory frame
 case was admitted; no authentic frame was executed through the F2 Metal ordered
 path; no authentic E2 translation of the frame's seventeen programs was
-established; no independent qualification of the frame was run. The selected
-Metal observation path is refused rather than approximated. The current F2/E2
-receipt at `ac709990` covers the predecessor revision, not this one: the trusted
-closure changed (workload contract, adapters, observer, comparison), so this
-revision is development-only until it is requalified from an approved validator
-checkout. The normalisation, converter and receipt are retained under
-
+established; no independent qualification of the frame was run. Metal selected
+observation is implemented and tested against OpenGL on the ordered continuity
+fixture, not on the authentic frame. The normalisation, converter, per-event
+disposition receipt and conversion receipt are retained under
 `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and are not protected evidence.
 [Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
 

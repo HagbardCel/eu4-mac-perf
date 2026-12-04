@@ -74,7 +74,13 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(workload["state"]["blend"], {
             "enabled": True, "src_rgb": 1, "dst_rgb": 1, "src_alpha": 1, "dst_alpha": 1,
             "eq_rgb": 0x8006, "eq_alpha": 0x8006})
-        self.assertEqual({a["buffer"] for a in workload["attributes"]}, {"buffer-0"})
+        self.assertEqual({a["buffer"] for a in workload["attributes"]
+                          if a.get("enabled")}, {"buffer-0"})
+        constant, = (a for a in workload["attributes"]
+                     if not a.get("enabled"))
+        self.assertEqual(constant["name"], "in_CONST")
+        self.assertNotIn("buffer", constant)
+        self.assertEqual(constant["constant_value"], [1.0, 1.0, 1.0, 1.0])
         texture, = workload["textures"]
         # The native texture carries an unused allocated level; acquisition
         # retains the level-zero content only.

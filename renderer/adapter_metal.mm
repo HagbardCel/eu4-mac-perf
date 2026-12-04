@@ -13,6 +13,7 @@
 #include "adapter.h"
 #include "adapter_io.h"
 #include "metal/backend.h"
+#include "sha256.h"
 #include "workload_io.h"
 
 static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
@@ -367,8 +368,17 @@ static size_t uniform_bound(const Eu4Workload *workload) {
 static Eu4Status replay(const Eu4Workload *workload,
                         const Eu4MetalProgram *const *programs,
                         size_t program_count, bool omit, const char *out_dir,
+                        const Eu4ObservationSchedule *observations,
                         Eu4MetalIdentity *identity, char *reason,
                         size_t reason_size) {
+    Eu4Status status = eu4_observation_schedule_check(workload, observations,
+                                                      reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (omit && observations != NULL && observations->count > 0) {
+        snprintf(reason, reason_size,
+                 "omission and observation cannot be combined");
+        return EU4_INVALID_INPUT;
+    }
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (device == nil) {
         snprintf(reason, reason_size, "no Metal device is available");
@@ -384,8 +394,12 @@ static Eu4Status replay(const Eu4Workload *workload,
         return EU4_EXECUTION_ERROR;
     }
     Eu4MetalResources *resources = NULL;
-    Eu4Status status = metal_prepare(device, workload, programs, program_count,
-                                     &resources, reason, reason_size);
+    status = metal_prepare(device, workload, programs, program_count,
+                           &resources, reason, reason_size);
+    /* Observations are encoded as ordered texture-to-buffer blits on the same
+       command buffer; the prepared resource lifecycle is unchanged. */
+    NSMutableArray *retained = [NSMutableArray array];
+    size_t next_observation = 0;
     if (status == EU4_OK && omit) {
         /* Omission prepares the real target, programs and resources and reads
            the prepared attachment without submitting a draw. */
@@ -396,6 +410,61 @@ static Eu4Status replay(const Eu4Workload *workload,
              i++) {
             status = metal_execute_operation(resources, i, command, reason,
                                              reason_size);
+            while (status == EU4_OK && observations != NULL &&
+                   next_observation < observations->count &&
+                   observations->items[next_observation].operation == i) {
+                const Eu4Observation *request =
+                    &observations->items[next_observation];
+                const Eu4Target *target =
+                    eu4_workload_target(workload, request->target);
+                id<MTLTexture> texture =
+                    metal_target_texture(resources, request->target);
+                if (target == NULL || texture == nil ||
+                    texture.textureType != MTLTextureType2D ||
+                    texture.pixelFormat != MTLPixelFormatBGRA8Unorm ||
+                    texture.sampleCount != 1 ||
+                    texture.width != target->width ||
+                    texture.height != target->height) {
+                    snprintf(reason, reason_size,
+                             "the selected observation target is not a readable "
+                             "single-sample BGRA8 2D attachment");
+                    status = EU4_UNSUPPORTED;
+                    break;
+                }
+                NSUInteger row_bytes = (NSUInteger)target->width * 4u;
+                NSUInteger length = row_bytes * target->height;
+                id<MTLBuffer> buffer = [device newBufferWithLength:length
+                                                           options:MTLResourceStorageModeShared];
+                if (buffer == nil) {
+                    snprintf(reason, reason_size,
+                             "out of memory for an observation buffer");
+                    status = EU4_EXECUTION_ERROR;
+                    break;
+                }
+                id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
+                if (blit == nil) {
+                    snprintf(reason, reason_size,
+                             "cannot encode an observation blit");
+                    status = EU4_EXECUTION_ERROR;
+                    break;
+                }
+                [blit copyFromTexture:texture
+                           sourceSlice:0
+                           sourceLevel:0
+                          sourceOrigin:MTLOriginMake(0, 0, 0)
+                            sourceSize:MTLSizeMake(target->width, target->height, 1)
+                              toBuffer:buffer
+                     destinationOffset:0
+                destinationBytesPerRow:row_bytes
+               destinationBytesPerImage:length];
+                [blit endEncoding];
+                [retained addObject:@{@"buffer": buffer,
+                                      @"operation": @(request->operation),
+                                      @"target": @(request->target),
+                                      @"width": @(target->width),
+                                      @"height": @(target->height)}];
+                next_observation++;
+            }
         }
         if (status == EU4_OK) {
             [command commit];
@@ -440,6 +509,30 @@ static Eu4Status replay(const Eu4Workload *workload,
             },
             reason, reason_size);
     }
+    if (observations != NULL && observations->count > 0) {
+        NSMutableArray *records = [NSMutableArray array];
+        if (status == EU4_OK) {
+            for (NSDictionary *item in retained) {
+                id<MTLBuffer> buffer = item[@"buffer"];
+                status = retain_observation(
+                    out_dir, [item[@"operation"] unsignedIntValue],
+                    [item[@"target"] unsignedIntValue],
+                    [item[@"width"] unsignedIntValue],
+                    [item[@"height"] unsignedIntValue], @"top_left",
+                    buffer.contents, buffer.length, records, reason,
+                    reason_size);
+                if (status != EU4_OK) break;
+            }
+        }
+        char detail[512] = {0};
+        Eu4Status manifest = write_observation_manifest(
+            out_dir, status == EU4_OK ? @"completed" : @"failed", records,
+            detail, sizeof(detail));
+        if (status == EU4_OK && manifest != EU4_OK) {
+            status = manifest;
+            snprintf(reason, reason_size, "%s", detail);
+        }
+    }
     metal_release(resources);
     return status;
 }
@@ -452,13 +545,6 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path
     if (workload == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no workload was supplied");
-    }
-    if (observations != NULL && observations->count > 0) {
-        /* The prepared Metal execution is bound to one command buffer, so a
-           selected intermediate readback would require a second completion
-           boundary the backend does not admit. */
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "Metal selected observation requires a second completion boundary");
     }
     if (omit) {
         if (workload->operations != NULL) {
@@ -510,7 +596,8 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path
     }
     /* `programs` and every retained source must outlive execution. */
     Eu4Status status = replay(workload, table.data(), program_count, omit,
-                              out_dir, identity, reason, reason_size);
+                              out_dir, observations, identity, reason,
+                              reason_size);
     (void)retained;
     return status;
 }
