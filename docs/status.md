@@ -43,7 +43,8 @@ clean and distinct.
 | Independent qualification | Current: ten-case aggregate `pass` | `62294822` candidate and validator, clean distinct checkouts; all ten mandatory cases `exact`; receipt above. |
 | Static reverse engineering | Implemented | Ghidra query interface through `tools/research.py`; findings in `docs/knowledge/functions/`. |
 | Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. |
-| Emulated original-function execution | Implemented and development-verified | Bounded Ghidra P-code execution of a declared instruction window with explicit initial registers, scratch memory, step limits and register/memory observations. `_GfxForceWireframe` reproduces its static contract: five instructions, the byte store, canary preservation and RAX/RBP preservation. Emulated-original evidence is distinct from native and live observation; native original-function tracing remains unimplemented. |
+| Emulated original-function execution | Implemented and development-verified | Bounded Ghidra P-code execution of a declared instruction window with explicit initial registers, scratch memory, step limits and register/memory observations. `_GfxForceWireframe` reproduces its static contract: five instructions, the byte store, canary preservation and RAX/RBP preservation. Emulated-original evidence is distinct from native and live observation. |
+| Native original-function observation | Implemented, one bounded observation | Operator-authorized LLDB launch of the pinned original, one declared function entry, entry/exit registers, selected memory before/after, caller and thread identity. One [`_GfxSetConstantBuffer` loading-screen invocation](knowledge/functions/_GfxSetConstantBuffer/native-observation-20261204.md) was captured and matches the contract's declared fields. Retained as a research observation, not qualification; broad live capture remains operator-controlled. |
 | Authentic menu frame | Development only | 331-operation OpenGL workload retained under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/`. Four offscreen observations are exact; the terrain-prepass texture and final composite retain known residuals. Not admitted and not qualified. |
 | DSH integration | Implemented and tested | `dsh/` is unchanged by the consolidation; it exposes the existing scientific CLIs as native tools. |
 
@@ -105,6 +106,7 @@ qualification.
 | RGB8 target semantics | a clear with non-unit alpha, a draw that writes alpha, target-backed sampling and readback are exact between GL and Metal; the absent alpha is observed as one |
 | Second-function control | `_GfxForceWireframe` executes through the same host and comparison as `_GfxSetConstantBuffer`; a corrupted stored byte, a canary byte, a wrong value and a wrong pre-state are each detected |
 | Emulated-original control | Ghidra P-code execution of `_GfxForceWireframe` reports five executed instructions, boundary termination, the stored byte, unchanged canaries and preserved RAX/RBP; a one-step bound reports an incomplete execution with no store |
+| Native observation control | one authentic `_GfxSetConstantBuffer` invocation captured through LLDB at slot 0, selector `-1`, first dword `0x10`: word count `4`, buffer pointer stored, dirty byte set, no other context byte changed, RBP preserved |
 | Image diagnostics | divergence extent, per-channel errors and bounded sample pixels are reported in addition to exact equality |
 
 The authentic inventory result is a translation-coverage result. It does not
@@ -146,7 +148,9 @@ report SHA-256. Historical receipts are provenance, not current authority.
 - Metal refuses constant vertex attributes, framebuffer sRGB conversion, alpha
   test, colour logic operations, polygon offset, non-default depth range and
   instanced draws. These are explicit refusals, not approximations.
-- Complete-frame acquisition and live EU4 execution are not implemented.
+- Complete-frame acquisition and broad live EU4 execution are not implemented.
+  Native function observation exists as an operator-authorized, bounded tool;
+  it is not exposed through the autonomous DSH tools.
 - The authentic menu-frame cannot yet execute as a complete Metal workload:
   three programs remain untranslated because their declared uniform-array extent
   contradicts the captured active interface.

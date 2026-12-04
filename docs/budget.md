@@ -5,10 +5,10 @@ By operator approval on 2026-12-04, the original 22,500 consolidation ceiling is
 superseded by an exceptional maximum of **24,175** maintained physical lines.
 The preferred target remains 24,000 and the architectural budget remains 29,500.
 
-**Measured current total: 26,477.** The consolidated baseline was 24,174. The
-workbench expansion described below adds 2,303 maintained physical lines and
-therefore exceeds the previous exceptional maximum of 24,175 by 2,301 lines. It
-remains inside the 29,500 architectural target with 3,023 lines of headroom.
+**Measured current total: 26,997.** The consolidated baseline was 24,174. The
+workbench expansion described below adds 2,823 maintained physical lines and
+therefore exceeds the previous exceptional maximum of 24,175 by 2,821 lines. It
+remains inside the 29,500 architectural target with 2,503 lines of headroom.
 The increase requires explicit operator approval under the growth policy; this
 document records it and does not treat it as approved.
 
@@ -55,13 +55,13 @@ evidence inspection and shader translation. The census is measured from
 | Metal backend (stage scope, cubes and RGB8) | 3,121 | 3,214 | +93 |
 | Acquisition, adapters and replay (sampler stages) | 3,982 | 4,002 | +20 |
 | Independent qualification (second function dispatch) | 2,898 | 3,006 | +108 |
-| Static reverse engineering (bounded P-code emulation) | 810 | 1,267 | +457 |
+| Reverse engineering (emulated and native) | 810 | 1,652 | +842 |
 | Shader translation (provenance, LOD, stages, cubes, derivatives, extents) | 921 | 1,193 | +272 |
 | Native agent integration (`eu4_emulate`) | 793 | 889 | +96 |
 | Shared enabling primitives (discovery, diagnostics) | 884 | 1,084 | +200 |
 | Build and configuration | 163 | 164 | +1 |
-| Tests | 6,204 | 6,908 | +704 |
-| **Total** | **24,174** | **26,477** | **+2,303** |
+| Tests | 6,204 | 7,043 | +839 |
+| **Total** | **24,174** | **26,997** | **+2,823** |
 
 Per work package the measured growth is: native tools +81 (planning 60–135),
 evidence inspection and diagnostics +516 implementation plus its tests (planning

@@ -85,6 +85,24 @@ through that form; protected qualification references remain bound to the
 trusted validator. The diagnostic class is read-only in practice: the tool path
 admits only regular existing files or directories.
 
+## Native function observations
+
+`tools/trace.py` is the operator-side bounded native observer. It launches the
+pinned executable under LLDB with the qualified background display environment
+and isolation libraries, verifies the executable identity, stops at one
+declared function entry, captures declared registers and memory before and
+after the function returns, and retains `request.json`, `observation.json` and
+`lldb.log` in a fresh admitted directory. The result is authentic-original
+evidence for that invocation; it is not independent qualification and is not
+exposed through the autonomous DSH tools.
+
+The tool requires the explicit executable path, LLDB function symbol, entry
+RVA, display isolation libraries, SDL window position and observation
+selectors. Live launches remain operator-authorized and must follow the
+background-display procedure in [AGENTS.md](../AGENTS.md). A captured
+observation does not by itself establish window placement or focus isolation;
+those remain separate operator-side checks.
+
 ## Protected-evidence inventory
 
 Protected integrity is bound by path-and-SHA-256 manifests, not cardinality.
