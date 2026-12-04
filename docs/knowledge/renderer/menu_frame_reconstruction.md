@@ -177,11 +177,15 @@ The observation schedule (`5:0`, `6:3`, `7:2`, `280:4`, `281:5`, `283:1`,
 on both backends. The first divergence is texture 433 after the terrain prepass
 (operation 5): reconstructed GL differs in 571,007 pixels with maximum error 2,
 bounded by the decoded DXT5/unknown-format fallback; translated Metal differs in
-573,377 pixels with maximum error 114. The larger Metal terrain difference does
-not propagate to the final frame, which is within 25 pixels/max 1; the terrain
-difference is unresolved and is a candidate translation/sampling issue rather
-than a final-composite issue. The operation 283 intermediate has no retained
-reference and is not compared.
+573,377 pixels with maximum error 114. Texture 433 is **not load-bearing** on
+this final-frame path: the retained producer mutation changed it by 1,706,007
+pixels while bloom texture 443 and the final framebuffer stayed byte-identical
+(`research/g2/menu-frame/diagnostics.json`). The Metal terrain difference is
+therefore a downstream numerical difference in a non-load-bearing target, not a
+final-composite discrepancy. The final Metal residual is 25 scattered pixels
+with one-step RGB differences and no alpha difference; the reconstructed GL
+residual remains 18,603 pixels/max 231. The operation 283 intermediate has no
+retained reference and is not compared.
 
 The differential is scientifically informative: original versus reconstructed
 GL is divergent, while original versus translated Metal is near-exact. The
@@ -197,7 +201,7 @@ remain explicit refusals.
 The retained inventory is `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/translation-inventory.json`.
 The complete-frame GL and Metal outputs and the differential report are retained
 under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/complete-frame-20261204/`
-(report SHA-256 `9819868e103fa9ee19c568e80e32ab487ee0b8f84b253e05243129ba8b577f83`);
+(report SHA-256 `f3026074328094ece9951fa06f778ff81de4bbfd0982cfc4ec4ed1824f7845a2`);
 the retained `observations/` directory contains both backends' scheduled
 observations.
 They are development diagnostics, not admitted evidence. The report records the
