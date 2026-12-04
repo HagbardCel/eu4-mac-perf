@@ -5,10 +5,10 @@ By operator approval on 2026-12-04, the original 22,500 consolidation ceiling is
 superseded by an exceptional maximum of **24,175** maintained physical lines.
 The preferred target remains 24,000 and the architectural budget remains 29,500.
 
-**Measured current total: 27,382.** The consolidated baseline was 24,174. The
-workbench expansion described below adds 3,208 maintained physical lines and
-therefore exceeds the previous exceptional maximum of 24,175 by 3,206 lines. It
-remains inside the 29,500 architectural target with 2,118 lines of headroom.
+**Measured current total: 27,406.** The consolidated baseline was 24,174. The
+workbench expansion described below adds 3,232 maintained physical lines and
+therefore exceeds the previous exceptional maximum of 24,175 by 3,230 lines. It
+remains inside the 29,500 architectural target with 2,094 lines of headroom.
 The increase requires explicit operator approval under the growth policy; this
 document records it and does not treat it as approved.
 
@@ -60,8 +60,8 @@ The census is measured from `dac6b496` to the current development revision.
 | Native agent integration (`eu4_emulate`) | 793 | 889 | +96 |
 | Shared enabling primitives (discovery, diagnostics) | 884 | 1,084 | +200 |
 | Build and configuration | 163 | 164 | +1 |
-| Tests | 6,204 | 7,208 | +1,004 |
-| **Total** | **24,174** | **27,382** | **+3,208** |
+| Tests | 6,204 | 7,232 | +1,028 |
+| **Total** | **24,174** | **27,406** | **+3,232** |
 
 Per work package the measured growth is: native tools +81 (planning 60–135),
 evidence inspection and diagnostics +516 implementation plus its tests (planning
@@ -75,7 +75,7 @@ pass added Metal normalized/constant attributes, 2/3/4-component short
 attributes, sampler LOD limits and their controls. The test census includes the
 new native-tool, inspection, discovery, diagnostic, sampler-parameter,
 explicit-LOD, stage-scope, cube, derivative, authentic-inventory, attribute
-conversion and complete-frame controls.
+conversion, complete-frame and observation-schedule controls.
 
 No scientific control was removed and no source was artificially compressed.
 
