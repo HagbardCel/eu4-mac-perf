@@ -1,16 +1,15 @@
 # Source budget
 
 The architectural target is 29,500 maintained physical lines, including tests.
-The original 22,500 consolidation ceiling is superseded, subject to operator
-approval, by an exceptional maximum of **24,175** maintained physical lines.
+By operator approval on 2026-12-04, the original 22,500 consolidation ceiling is
+superseded by an exceptional maximum of **24,175** maintained physical lines.
 The preferred target remains 24,000 and the architectural budget remains 29,500.
 
 **Measured current total: 24,174.** This is 174 above the preferred target of
-24,000 and 1 below the exceptional maximum of 24,175. No scientific control was
-removed and no source was artificially compressed. The proposed revised budget is
-subject to explicit operator approval; this review is not that approval. This
-section records the actual reductions and the additions required by the
-corrective controls.
+24,000 and 1 below the approved exceptional maximum of 24,175. No scientific
+control was removed and no source was artificially compressed. This section
+records the actual reductions and the additions required by the corrective
+controls.
 
 ## Current functional census
 
