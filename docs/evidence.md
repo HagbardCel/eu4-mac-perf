@@ -126,11 +126,11 @@ OpenGL observation before the package was admitted.
 | Record | Value |
 | --- | --- |
 | Manifest SHA-256 | `1d4893d2607e1b9c79c2a5d62e04da5cde9bd87a21e3e5281cbb539e51030327` |
-| Import record SHA-256 | `47e2c0f0d28e74387e67ba5470933fa158e90cb59fcf6b724d6d96ed8ac828dc` |
+| Import record SHA-256 | `04104769bbabf4f60b640f9f8d610ac6e19877d3b288591869e0008f2cce92b0` |
 | Final reference SHA-256 | `4be79574ea81347fc89d5e842974ce72dd659b760e7e6f10e39fde8de0aedb8e` |
 | Omission reference SHA-256 | `577c18e7087501cba4e970698977f9f1ec6bca15aa3b0b31e64f35bd725e3e5f` |
 | Evidence tier | `synthetic` |
-| Imported source revision | `81cce9e8` |
+| Imported source revision | `1b27ebda` |
 | Development self-test report SHA-256 | `922277631205a41b7c862e09a6d5083e091ad34daeb760eeb53c988f7130b803` |
 
 The two qualification cases `ordered-gl` and `ordered-metal` reference this one
