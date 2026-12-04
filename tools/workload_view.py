@@ -33,8 +33,8 @@ def view(document: dict) -> dict:
                     raise ValueError(
                         f"historical texture record has no {key}")
             identity = f"texture-{index}"
-            gl = record.get("gl_sampler")
-            if gl is not None:
+            if "gl_sampler" in record:
+                gl = record["gl_sampler"]
                 required = ("wrap_r", "min_lod", "max_lod", "lod_bias",
                             "base_level", "max_level", "compare_mode",
                             "compare_func", "anisotropy")

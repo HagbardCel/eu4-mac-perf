@@ -512,9 +512,9 @@ python3.14 -m tools.replay --backend metal --input <workload-input-dir> \
   --program <artifact-dir>/program.json --out <fresh-output-dir>
 ```
 
-The same `--program` argument identifies either the single-program artifact or
-the ordered program index. There is no second replay interface for ordered
-workloads.
+The `--program` argument identifies the ordered program index (a one-program
+index for a one-draw workload). There is no standalone replay artifact and no
+second replay interface for ordered workloads.
 
 The artifact is candidate-produced data. It is not evidence, and it does not
 amend the immutable workload or protected references. Qualification scope and

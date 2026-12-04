@@ -78,29 +78,10 @@ def add_resource(directory: Path, document: dict, identity: str,
                                   "sha256": sha256_bytes(body)})
     return blob
 
-def replay_observed(test, directory, draw_count):
-    """Replay and return the output plus post observations by transition."""
-    import json
-
-    from tools.replay import replay
-
-    out = scratch(test)
-    report = replay("gl", directory, out)
-    test.assertTrue(report["ok"], report)
-    posts = [row for row in
-             (json.loads(line) for line in report["stdout"].splitlines()
-              if line.strip()) if row["phase"] == "post"]
-    test.assertEqual([row["transition"] for row in posts],
-                     list(range(draw_count)))
-    return out, {row["transition"]: row for row in posts}
-
 def replace_resource(directory: Path, document: dict, identity: str,
                      body: bytes) -> None:
-    """Replace one declared resource payload and update its admission identity."""
     from tools.evidence import sha256_bytes
-
-    record = next(record for record in document["resources"]
-                  if record["id"] == identity)
+    record = next(r for r in document["resources"] if r["id"] == identity)
     (directory / record["blob"]).write_bytes(body)
     record["bytes"] = len(body)
     record["sha256"] = sha256_bytes(body)
@@ -108,9 +89,7 @@ def replace_resource(directory: Path, document: dict, identity: str,
 
 def replay_run(test, backend: str, directory: Path, program: Path | None = None,
                observations=None):
-    """Replay once and return the output, report and admitted manifest."""
     from tools.replay import replay as run
-
     out = scratch(test)
     report = run(backend, directory, out, program=program,
                  observations=observations)
@@ -118,6 +97,14 @@ def replay_run(test, backend: str, directory: Path, program: Path | None = None,
     manifest = (json.loads((out / "observations.json").read_text())
                 if observations else None)
     return out, report, manifest
+
+
+def replay_posts(test, directory: Path):
+    out, report, _ = replay_run(test, "gl", directory)
+    rows = (json.loads(line) for line in report["stdout"].splitlines()
+            if line.strip())
+    return out, {row["transition"]: row for row in rows
+                 if row["phase"] == "post"}
 
 
 def attribute(name: str = "in_POSITION", location: int = 0,
@@ -261,7 +248,6 @@ def ordered_fixture(destination: Path) -> tuple[Path, dict]:
     return directory, document
 
 def ordered_target(identity: str, *, clear=(0, 0, 0, 1), **overrides) -> dict:
-    """One canonical clear-initialized ordered target declaration."""
     target = {"id": identity, "width": 4, "height": 4,
               "internal_format": 32856, "samples": 1, "depth_bits": 0,
               "stencil_bits": 0, "color_bits": [8, 8, 8, 8], "srgb": False,
@@ -271,7 +257,6 @@ def ordered_target(identity: str, *, clear=(0, 0, 0, 1), **overrides) -> dict:
 
 
 def fill_program(directory: Path, document: dict, identity: str = "fill") -> None:
-    """Declare the shared fill program over its two fixture sources."""
     add_resource(directory, document, "shader-fill-vertex", FILL_VERTEX)
     add_resource(directory, document, "shader-fill-fragment",
                  FILL_COLOUR_FRAGMENT)
@@ -288,7 +273,6 @@ def colour_uniform(name: str, identity: str) -> dict:
 def draw_operation(target: str, program: str, *, attributes=None, uniforms=(),
                    samplers=(), texture_bindings=(), state=None,
                    draw=None) -> dict:
-    """One canonical draw operation with the fixture defaults filled in."""
     return {
         "kind": "draw", "target": target, "program": program,
         "state": state if state is not None else render_state(),
@@ -298,13 +282,6 @@ def draw_operation(target: str, program: str, *, attributes=None, uniforms=(),
         "attributes": attributes if attributes is not None else [attribute()],
         "uniforms": list(uniforms), "samplers": list(samplers),
         "texture_bindings": list(texture_bindings)}
-
-
-def clear_operation(target: str, color, *, mask: int = 0x4000, state=None,
-                    depth: float = 1.0, stencil: int = 0) -> dict:
-    return {"kind": "clear", "target": target, "mask": mask,
-            "color": list(color), "depth": depth, "stencil": stencil,
-            "state": state if state is not None else render_state()}
 
 
 def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
@@ -381,7 +358,9 @@ def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
             samplers=[{"name": "MapSampler", "unit": 0}])
 
     def clear(target, color, box=None) -> dict:
-        return clear_operation(target, color, state=state(scissor=box))
+        return {"kind": "clear", "target": target, "mask": 0x4000,
+                "color": list(color), "depth": 1.0, "stencil": 0,
+                "state": state(scissor=box)}
 
     document["programs"] = [
         {"id": "fill", "vertex": {"source": "shader-fill-vertex"},

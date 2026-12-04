@@ -1,12 +1,14 @@
 # Source budget
 
 The architectural target is 29,500 maintained physical lines, including tests.
-The corrective consolidation aimed for 23,120, with 23,400 as the interim review
-threshold. The original 22,500 hard ceiling is not waived.
+The earlier corrective proposal aimed for 23,120 with a 23,400 interim
+threshold; those internal targets are superseded by the proposed revised budget
+of 24,000 preferred and 24,150 maximum. The original 22,500 hard ceiling is not
+waived.
 
-**Measured current total: 24,113.** This is 113 above the proposed revised
-preferred budget of 24,000, 37 below the proposed revised maximum of 24,150, and
-1,613 above the unwaived 22,500 hard ceiling. The proposed revised budget is
+**Measured current total: 24,149.** This is 149 above the proposed revised
+preferred budget of 24,000, 1 below the proposed revised maximum of 24,150, and
+1,649 above the unwaived 22,500 hard ceiling. The proposed revised budget is
 subject to explicit operator approval; this review is not that approval. This
 section records the actual reductions and the additions required by the
 corrective controls.
@@ -18,7 +20,7 @@ corrective controls.
 | Engine reconstruction | 150 | 150 | 0 | 0 |
 | Canonical workload contract | 2,765 | 2,795 | +30 | +15 |
 | OpenGL backend | 1,453 | 1,453 | 0 | 0 |
-| Metal backend | 3,141 | 3,114 | −27 | −75 |
+| Metal backend | 3,141 | 3,121 | −20 | −68 |
 | Acquisition, adapters and replay | 3,924 | 3,982 | +58 | +12 |
 | Independent qualification | 2,923 | 2,898 | −25 | +17 |
 | Static reverse engineering | 810 | 810 | 0 | 0 |
@@ -26,18 +28,17 @@ corrective controls.
 | Native agent integration | 793 | 793 | 0 | 0 |
 | Shared enabling primitives | 835 | 884 | +49 | +20 |
 | Build and configuration | 163 | 163 | 0 | 0 |
-| Tests | 5,912 | 6,150 | +238 | +114 |
-| **Total** | **23,801** | **24,113** | **+312** | **+103** |
+| Tests | 5,912 | 6,179 | +267 | +143 |
+| **Total** | **23,801** | **24,149** | **+348** | **+139** |
 
-The corrective pass reduced the Metal backend by 78 lines and kept every other
-production component within a few lines of the prior closure. Tests grew because
+The localized closure reduced the Metal backend by 68 lines. Tests grew because
 the requested defect controls added coverage: the partial-content initialization
 regression, untouched-output readback, mixed comparison modes, missing historical
-collections, negative mip levels and the canonical view contract. The corrective
-pass changed 24,010 to 24,106 (+96): Metal −78, acquisition +12, qualification
-+17, shared primitives +20, canonical workload −4 and tests +129. The shared test
-helpers added lines while replacing call-site duplication; the net test effect is
-positive because the new controls are larger than the duplication removed.
+collections, negative mip levels, invalid mip limits, readback association and
+sticky failure, and the canonical view contract. The localized pass changed
+24,010 to 24,149 (+139): Metal −68, acquisition +12, qualification +17, shared
+primitives +20, canonical workload +15 and tests +143. The shared ordered
+constructors and helper merges offset part of the test growth but not all of it.
 
 ## Delivered reductions
 
@@ -78,8 +79,8 @@ duplicated implementations:
 
 ## Concrete residual assessment
 
-Gap: **113 lines to the proposed revised preferred budget of 24,000**; the
-proposed revised maximum of 24,150 is met with 37 lines of headroom. The earlier
+Gap: **149 lines to the proposed revised preferred budget of 24,000**; the
+proposed revised maximum of 24,150 is met with 1 line of headroom. The earlier
 23,120/23,400 internal targets are superseded by the proposed revised budget and
 are no longer acceptance gates.
 
@@ -99,12 +100,12 @@ The following reductions are available, with their actual cost:
 | **Total including removal of named controls** | **~390** | the named controls above |
 
 The localized closure already applied the shared ordered-fixture constructors,
-the artifact-mutation merge, the replay-helper consolidation and the removal of
-the superseded exact-comparison and mutation helpers. The remaining
-parameterization estimate (~150) can cover the 113-line gap to 24,000 without
-removing a scientific control, but it was not completed in this pass. Removing
-the named controls would exceed the revised maximum by a wide margin and is not
-authorized.
+the single artifact-mutation path, the replay-helper consolidation and the
+removal of the superseded exact-comparison and mutation helpers. The remaining
+parameterization estimate (~150) can cover the 149-line gap to 24,000 without
+removing a scientific control, but it was not pursued in this pass because it is
+unrelated to the requested closure. Removing the named controls would exceed the
+revised maximum and is not authorized.
 
 ## Reproduce the census
 

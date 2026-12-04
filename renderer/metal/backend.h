@@ -133,7 +133,14 @@ id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,
  * initialization model is unchanged: this is the same ensure_target_initialized
  * the first real operation uses. It never allocates a replacement attachment,
  * creates or submits another command buffer, or reinitializes an already
- * initialized target. The adapter owns the encoded readback and submission. */
+ * initialized target.
+ *
+ * The call associates the resource with `command` under the same one-command-
+ * buffer rule as execution; another buffer is EU4_INVALID_INPUT. A resource
+ * whose execution already failed is refused. A failure while encoding the
+ * declared initialization is sticky and prevents later execution and readback;
+ * ordinary argument rejection is not sticky. The adapter owns the encoded
+ * readback and submission. */
 Eu4Status metal_prepare_readback(Eu4MetalResources *resources,
                                  uint32_t target_index,
                                  id<MTLCommandBuffer> command,

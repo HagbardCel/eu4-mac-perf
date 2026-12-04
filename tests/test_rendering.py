@@ -378,7 +378,7 @@ class RenderingTests(unittest.TestCase):
             b"    return float4(tex.sample(s, in.uv).x);\n}\n")
         support.assert_refusal(
             self, "metal", directory,
-            self.mutate(program, self.stage_mutation("fragment",
+            self.mutate(program, entry=0, mutation=self.stage_mutation("fragment",
                                             lambda body: unsupported_texture)),
             "unsupported", "texture interface")
 
@@ -463,7 +463,7 @@ class RenderingTests(unittest.TestCase):
         for name, (mutation, status, reason) in mutations.items():
             with self.subTest(case=name):
                 support.assert_refusal(
-                    self, "metal", directory, self.mutate(program, mutation),
+                    self, "metal", directory, self.mutate(program, mutation, entry=0),
                     status, reason)
 
         # Uniform values are prepared resources, not part of the executable:
@@ -632,7 +632,7 @@ class RenderingTests(unittest.TestCase):
         for name, (mutation, status, reason) in mutations.items():
             with self.subTest(case=name):
                 support.assert_refusal(
-                    self, "metal", directory, self.mutate(program, mutation),
+                    self, "metal", directory, self.mutate(program, mutation, entry=0),
                     status, reason)
 
     def binding_workload(self):
@@ -802,7 +802,7 @@ vertex vout vertex_main(vin in [[stage_in]],
             with self.subTest(case=name):
                 support.assert_refusal(
                     self, "metal", directory,
-                    self.mutate(program, mutation), status, reason)
+                    self.mutate(program, mutation, entry=0), status, reason)
 
         # Reconstructed-only scientific exceptions and unobserved state do not
         # extend to translated programs. A translated program applies its
@@ -844,12 +844,12 @@ vertex vout vertex_main(vin in [[stage_in]],
                     artifact="../program-0/program.json"),
                 "invalid_input", "unconfined", None),
             "wrong original shader identity": (
-                lambda body: body["stages"]["vertex"].update(
+                lambda _, body: body["stages"]["vertex"].update(
                     original_sha256="0" * 64),
                 "invalid_input", "identities", 0),
             "missing target-backed orientation": (
-                lambda body: [sampler.pop("flip_v", None)
-                              for sampler in body["samplers"]],
+                lambda _, body: [sampler.pop("flip_v", None)
+                                 for sampler in body["samplers"]],
                 "invalid_input", "orientation", 1),
             "missing required program entry": (
                 lambda document: document["programs"].pop(1),
@@ -859,7 +859,7 @@ vertex vout vertex_main(vin in [[stage_in]],
             with self.subTest(case=name):
                 support.assert_refusal(
                     self, "metal", directory,
-                    self.mutate(program, mutation, index=True, entry=entry),
+                    self.mutate(program, mutation, entry=entry),
                     status, reason)
 
     def test_recorded_partial_clear(self):
@@ -937,7 +937,6 @@ vertex vout vertex_main(vin in [[stage_in]],
                                "is not supplied by this draw")
 
     def assert_backend_exact(self, directory, program, reference):
-        """Execute one workload on both backends against one canonical image."""
         for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
             artifact = (program if program is not None
                         else support.translate(self, directory)) \
@@ -1301,7 +1300,7 @@ vertex vout vertex_main(vin in [[stage_in]],
                                          "base_level": 0, "max_level": 0,
                                          "levels": levels}]
                 support.write_workload(directory, document)
-                out, posts = support.replay_observed(self, directory, 1)
+                out, posts = support.replay_posts(self, directory)
                 self.assertEqual((out / "result.bgra").read_bytes(), expected, name)
                 program = support.translate(self, directory)
                 metal = self.execute("metal", directory, program)
@@ -1359,7 +1358,7 @@ vertex vout vertex_main(vin in [[stage_in]],
             sample_draw(nearest, [0, 0, 2, 4]),
             sample_draw(mipmapped, [2, 0, 2, 4])]
         support.write_workload(directory, document)
-        out, posts = support.replay_observed(self, directory, 2)
+        out, posts = support.replay_posts(self, directory)
         self.assertEqual((out / "result.bgra").read_bytes(),
                          (bgra(red) * 2 + bgra(green) * 2) * 4)
         program = support.translate(self, directory)
@@ -1449,28 +1448,20 @@ vertex vout vertex_main(vin in [[stage_in]],
                 document["stages"][stage]["msl_sha256"] = sha256_bytes(body)
         return mutation
 
-    def mutate(self, program: Path, mutation, *, index=False, entry=None) -> Path:
-        """Copy an artifact index and mutate one index or program record."""
-        directory = support.scratch(self) / "artifact"
-        shutil.copytree(program.parent, directory)
-        path = directory / "program.json"
-        index_document = json.loads(path.read_text())
-        if index:
-            if entry is None:
-                mutation(index_document)
-            else:
-                artifact = directory / index_document["programs"][entry]["artifact"]
-                document = json.loads(artifact.read_text())
-                mutation(document)
-                artifact.write_text(
-                    json.dumps(document, indent=2, sort_keys=True) + "\n")
-            path.write_text(
-                json.dumps(index_document, indent=2, sort_keys=True) + "\n")
+    def mutate(self, program: Path, mutation, *, entry=None) -> Path:
+        """Copy an artifact and mutate one program record, or its index."""
+        root = support.scratch(self) / "artifact"
+        shutil.copytree(program.parent, root)
+        path = root / "program.json"
+        document = json.loads(path.read_text())
+        if entry is not None:
+            artifact = root / document["programs"][entry]["artifact"]
+            record = json.loads(artifact.read_text())
+            mutation(artifact.parent, record)
+            artifact.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
             return path
-        artifact = directory / index_document["programs"][0]["artifact"]
-        document = json.loads(artifact.read_text())
-        mutation(artifact.parent, document)
-        artifact.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
+        mutation(document)
+        path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
         return path
 
 
