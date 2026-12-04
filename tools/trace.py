@@ -85,6 +85,14 @@ def observe(exe: Path, function: str, rva: str, *, registers: list[str],
             f"{error}; LLDB diagnostics in {destination / 'lldb.log'}") from None
 
 
+def admit_observation(directory: Path) -> tuple[dict, dict]:
+    """Load and admit one retained authentic acquisition artifact."""
+    destination = Path(directory)
+    request = json.loads((destination / "request.json").read_text(encoding="utf-8"))
+    observation = json.loads((destination / "observation.json").read_text(encoding="utf-8"))
+    return _admit(observation, request, destination), request
+
+
 def _admit(observation: dict, request: dict, destination: Path) -> dict:
     names = [selector["name"] for selector in request["memory"]]
     if len(names) != len(set(names)):
