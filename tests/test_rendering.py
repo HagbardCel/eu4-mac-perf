@@ -1580,6 +1580,27 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                          ("unsupported", 3), refused)
         self.assertIn("requires native target", refused["reason"])
 
+        # The cube level representation rejects incomplete faces, a
+        # simultaneously supplied 2D payload and a non-square face set.
+        base_level = document["textures"][0]["levels"][0]
+        for name, mutate, expected in [
+            ("incomplete", lambda level: level.update(faces=faces[:5]),
+             "six cube faces"),
+            ("both", lambda level: level.update(data="cube-face-0"),
+             "both cube faces and a 2D payload"),
+            ("square", lambda level: level.update(width=4, row_stride=16),
+             "not square"),
+        ]:
+            with self.subTest(name=name):
+                level = json.loads(json.dumps(base_level))
+                mutate(level)
+                document["textures"][0]["levels"] = [level]
+                support.write_workload(directory, document)
+                refused = replay("gl", directory, support.scratch(self))
+                self.assertEqual(refused["execution"], "invalid_input", refused)
+                self.assertIn(expected, refused["reason"])
+        document["textures"][0]["levels"] = [base_level]
+
     def test_shared_program_attribute_value_transitions(self):
         support.host(self, "gl")
         directory, document = support.ordered_fixture(support.scratch(self))
