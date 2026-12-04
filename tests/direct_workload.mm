@@ -754,16 +754,8 @@ fragment float4 direct_fragment() {
                     if (status != EU4_OK) {
                         fail("command-buffer control preparation failed");
                     } else {
-                        id<MTLCommandBuffer> first = [queue commandBuffer],
-                            second = [queue commandBuffer];
-                        if (metal_execute_operation(bound, 0, first, reason,
-                                                    sizeof(reason)) != EU4_OK ||
-                            metal_execute_operation(bound, 1, second, reason,
-                                                    sizeof(reason)) != EU4_INVALID_INPUT ||
-                            metal_execute_operation(bound, 1, first, reason,
-                                                    sizeof(reason)) != EU4_OK) {
-                            fail("command-buffer association failed");
-                        }
+                        id<MTLCommandBuffer> a = [queue commandBuffer];
+                        id<MTLCommandBuffer> b = [queue commandBuffer];
                         id<MTLTexture> readback = nil;
                         auto prepare_readback = [&](uint32_t target,
                                                     id<MTLCommandBuffer> buffer) {
@@ -772,26 +764,30 @@ fragment float4 direct_fragment() {
                                 bound, target, buffer, &readback, reason,
                                 sizeof(reason));
                         };
-                        if (prepare_readback(99, first) != EU4_INVALID_INPUT ||
-                            prepare_readback(0, first) != EU4_OK ||
-                            prepare_readback(0, [queue commandBuffer]) !=
-                                EU4_INVALID_INPUT ||
-                            prepare_readback(0, first) != EU4_OK ||
+                        if (prepare_readback(99, b) != EU4_INVALID_INPUT ||
+                            prepare_readback(0, a) != EU4_OK ||
+                            metal_execute_operation(bound, 0, b, reason,
+                                                    sizeof(reason)) != EU4_INVALID_INPUT ||
+                            metal_execute_operation(bound, 0, a, reason,
+                                                    sizeof(reason)) != EU4_OK ||
+                            prepare_readback(0, a) != EU4_OK ||
                             readback == nil) {
-                            fail("readback rejection/association failed");
+                            fail("command-buffer association failed");
                         }
-                        [first commit];
-                        [first waitUntilCompleted];
+                        [a commit];
+                        [a waitUntilCompleted];
                     }
                     metal_release(bound);
 
                     /* Test-local injection: initialization failure is sticky. */
-                    Eu4Target saved_target = target;
-                    target.initialization = EU4_ATTACHMENT_CLEAR;
-                    target.initial_color = (Eu4Bytes){NULL, 0};
-                    target.initial_color_clear_present = true;
-                    target.initial_color_clear[3] = 1.0f;
+                    Eu4Target clear_target = target;
+                    clear_target.initialization = EU4_ATTACHMENT_CLEAR;
+                    clear_target.initial_color = (Eu4Bytes){NULL, 0};
+                    clear_target.initial_color_clear_present = true;
+                    clear_target.initial_color_clear[3] = 1.0f;
                     Eu4Workload clear_workload = metal_ordered;
+                    clear_workload.targets = &clear_target;
+                    clear_workload.target_count = 1;
                     Eu4MetalResources *fresh = NULL;
                     if (eu4_workload_validate(&clear_workload, reason,
                                               sizeof(reason)) != EU4_OK ||
@@ -801,25 +797,40 @@ fragment float4 direct_fragment() {
                         failures++;
                     } else {
                         id<MTLCommandBuffer> pending = [queue commandBuffer];
-                        Method method = class_getInstanceMethod([pending class],
+                        Method method = class_getInstanceMethod(
+                            [pending class],
                             @selector(renderCommandEncoderWithDescriptor:));
-                        g_metal_encoder_original = method_getImplementation(method);
-                        method_setImplementation(method, (IMP)fail_metal_encoder);
-                        g_fail_metal_encoder = true;
-                        id<MTLTexture> texture = nil;
-                        Eu4Status encoded = metal_prepare_readback(
-                            fresh, 0, pending, &texture, reason, sizeof(reason));
-                        g_fail_metal_encoder = false;
-                        method_setImplementation(method, g_metal_encoder_original);
-                        if (encoded == EU4_OK ||
-                            metal_prepare_readback(
-                                fresh, 0, [queue commandBuffer], &texture, reason,
-                                sizeof(reason)) != EU4_INVALID_INPUT) {
-                            fail("initialization failure was not sticky");
+                        if (method == NULL) {
+                            fail("Metal encoder method is unavailable");
+                        } else {
+                            g_metal_encoder_original =
+                                method_getImplementation(method);
+                            method_setImplementation(method,
+                                                     (IMP)fail_metal_encoder);
+                            g_fail_metal_encoder = true;
+                            id<MTLTexture> texture = nil;
+                            Eu4Status encoded = metal_prepare_readback(
+                                fresh, 0, pending, &texture, reason,
+                                sizeof(reason));
+                            g_fail_metal_encoder = false;
+                            method_setImplementation(method,
+                                                     g_metal_encoder_original);
+                            if (encoded != EU4_EXECUTION_ERROR || texture != nil) {
+                                fail("injected initialization failure was not "
+                                     "sticky");
+                            } else if (
+                                metal_prepare_readback(
+                                    fresh, 0, pending, &texture, reason,
+                                    sizeof(reason)) != EU4_INVALID_INPUT ||
+                                metal_execute_operation(
+                                    fresh, 0, pending, reason,
+                                    sizeof(reason)) != EU4_INVALID_INPUT) {
+                                fail("sticky failure did not reject the same "
+                                     "command buffer");
+                            }
                         }
                     }
                     metal_release(fresh);
-                    target = saved_target;
                 }
             } else {
                 fprintf(stderr, "ordered Metal preparation failed: %d (%s)\n",

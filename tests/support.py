@@ -99,12 +99,14 @@ def replay_run(test, backend: str, directory: Path, program: Path | None = None,
     return out, report, manifest
 
 
-def replay_posts(test, directory: Path):
+def replay_posts(test, directory: Path, draw_count: int):
     out, report, _ = replay_run(test, "gl", directory)
     rows = (json.loads(line) for line in report["stdout"].splitlines()
             if line.strip())
-    return out, {row["transition"]: row for row in rows
-                 if row["phase"] == "post"}
+    posts = [row for row in rows if row["phase"] == "post"]
+    test.assertEqual([row["transition"] for row in posts],
+                     list(range(draw_count)))
+    return out, {row["transition"]: row for row in posts}
 
 
 def attribute(name: str = "in_POSITION", location: int = 0,

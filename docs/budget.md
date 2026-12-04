@@ -104,8 +104,8 @@ the single artifact-mutation path, the replay-helper consolidation and the
 removal of the superseded exact-comparison and mutation helpers. The remaining
 parameterization estimate (~150) can cover the 149-line gap to 24,000 without
 removing a scientific control, but it was not pursued in this pass because it is
-unrelated to the requested closure. Removing the named controls would exceed the
-revised maximum and is not authorized.
+unrelated to the requested closure. Those controls are retained because they
+preserve scientific coverage; the budget gap is not a reason to remove them.
 
 ## Reproduce the census
 

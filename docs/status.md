@@ -48,7 +48,7 @@ source closure.
 | 8-bit stencil attachment | Admitted and development-tested (`depth_stencil_sequence`) |
 | BC3 sampled texture | Admitted and development-tested (ordered texture fixture) |
 | RGBA16F sampled texture | Admitted and development-tested (ordered texture fixture) |
-| Constant vertex attributes, cube textures, framebuffer sRGB conversion, alpha test, logic operations, polygon offset, nonzero depth range, instanced draws | Explicitly refused |
+| Constant vertex attributes, cube textures, framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range, instanced draws | Explicitly refused |
 
 The authoritative independent scope remains the ten-case G2 receipt. None of the
 rows above extends that qualification.
@@ -118,7 +118,7 @@ report SHA-256. Historical receipts are provenance, not current authority.
   it requires further original-shader semantics.
 - Metal refuses constant vertex attributes, cube textures, target internal formats other than single-sample RGBA8,
   framebuffer sRGB conversion, alpha test, colour logic operations, polygon
-  offset, nonzero depth range and instanced draws. These are explicit refusals,
+  offset, non-default depth range and instanced draws. These are explicit refusals,
   not approximations.
 - Complete-frame acquisition and live EU4 execution are not implemented.
 - Shader translation covers the qualified legacy subset only. Unmapped GLSL

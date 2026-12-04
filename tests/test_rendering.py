@@ -1300,7 +1300,7 @@ vertex vout vertex_main(vin in [[stage_in]],
                                          "base_level": 0, "max_level": 0,
                                          "levels": levels}]
                 support.write_workload(directory, document)
-                out, posts = support.replay_posts(self, directory)
+                out, posts = support.replay_posts(self, directory, 1)
                 self.assertEqual((out / "result.bgra").read_bytes(), expected, name)
                 program = support.translate(self, directory)
                 metal = self.execute("metal", directory, program)
@@ -1358,7 +1358,7 @@ vertex vout vertex_main(vin in [[stage_in]],
             sample_draw(nearest, [0, 0, 2, 4]),
             sample_draw(mipmapped, [2, 0, 2, 4])]
         support.write_workload(directory, document)
-        out, posts = support.replay_posts(self, directory)
+        out, posts = support.replay_posts(self, directory, 2)
         self.assertEqual((out / "result.bgra").read_bytes(),
                          (bgra(red) * 2 + bgra(green) * 2) * 4)
         program = support.translate(self, directory)
