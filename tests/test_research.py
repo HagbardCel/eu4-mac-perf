@@ -128,6 +128,18 @@ class ResearchTests(unittest.TestCase):
                 self.assertIn(message, document["detail"])
                 self.assertEqual(self.runner.call_count, 0)
 
+    def test_emulate_cli_returns_structured_results(self):
+        import subprocess, sys, tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            request = Path(directory) / "request.json"
+            request.write_text('{"entry_rva": "not-an-rva"}')
+            completed = subprocess.run(
+                [sys.executable, "-m", "tools.emulate", "--request",
+                 str(request)], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        document = json.loads(completed.stdout)
+        self.assertEqual(document["status"], "invalid")
+
     def test_emulation_result_classification(self):
         request = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
                    "scratch_size": 16, "max_steps": 1}

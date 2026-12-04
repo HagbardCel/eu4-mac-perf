@@ -136,7 +136,11 @@ original intermediate value. That limitation remains explicit.
 
 ## Authentic Metal translation inventory
 
-All 17 programs and 317 draw operations of the retained menu frame translate.
+Fifteen programs and 310 of the 317 draw operations of the retained menu frame
+translate. Two programs (`prog-262`, `prog-346`; seven draws) access uniform
+element 22 from a reachable helper against the captured 19-element active
+prefix and are refused. A complete active-interface capture is required before
+the full frame can be replayable.
 Sampler-typed function parameters carry a propagated orientation argument, so a
 target-backed sampler keeps its orientation through nested calls; explicit
 LOD-only sampling, vertex-stage sampling, cube sampling, fragment derivatives,
@@ -163,9 +167,16 @@ vertex buffer. A nonzero LOD bias and comparison sampling remain refused.
 `dFdy` is negated once to preserve the OpenGL window-origin derivative after
 the clip-space Y fixup; focused GL/Metal controls establish the sign.
 
-## Complete translated Metal execution
+## Historical complete translated Metal execution (superseded admission)
 
-The translated 331-operation workload executes to completion on both backends.
+> **Superseded.** The following result was produced when a captured array prefix
+> was zero-filled without proving that the executable stayed inside it. The
+> corrected admission refuses `prog-262` and `prog-346`, so the complete frame
+> no longer replays. The retained outputs and report are historical diagnostics,
+> not a current reconstruction baseline or qualification.
+
+Under that superseded admission, the translated 331-operation workload executed
+to completion on both backends.
 The translated Metal final frame differs from the original reference in **25
 pixels, maximum channel error 1**. The reconstructed GL final frame differs in
 18,603 pixels, maximum channel error 231, matching the established legacy
@@ -201,7 +212,7 @@ remain explicit refusals.
 The retained inventory is `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/translation-inventory.json`.
 The complete-frame GL and Metal outputs and the differential report are retained
 under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/complete-frame-20261204/`
-(report SHA-256 `f3026074328094ece9951fa06f778ff81de4bbfd0982cfc4ec4ed1824f7845a2`);
+(report SHA-256 `c0a0838b2993d71cd86aaac72f68b090ba25eddf6b9bbd2b803bd222451214e7`);
 the retained `observations/` directory contains both backends' scheduled
 observations.
 They are development diagnostics, not admitted evidence. The report records the

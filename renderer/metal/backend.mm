@@ -2427,15 +2427,58 @@ static Eu4Status bind_command_buffer(Eu4MetalResources *resources,
                             "a prepared execution is bound to one command buffer");
 }
 
-Eu4Status metal_frame_boundary(Eu4MetalResources *resources,
-                               id<MTLCommandBuffer> command, char *reason,
-                               size_t reason_size) {
+Eu4Status metal_complete_submission(Eu4MetalResources *resources,
+                                    id<MTLCommandBuffer> command, char *reason,
+                                    size_t reason_size) {
     if (resources == NULL || command == nil) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "a frame boundary requires a prepared execution and a "
+                          "no prepared execution or command buffer was supplied");
+    }
+    if (resources->command == nil || resources->command != command) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the command buffer is not the one associated with this "
+                          "execution");
+    }
+    if (command.status != MTLCommandBufferStatusCompleted) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the associated submission has not completed");
+    }
+    resources->command = nil;
+    return EU4_OK;
+}
+
+Eu4Status metal_frame_transition(Eu4MetalResources *resources, size_t index,
+                                 id<MTLCommandBuffer> command, char *reason,
+                                 size_t reason_size) {
+    if (resources == NULL || command == nil) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "a frame transition requires a prepared execution and a "
                           "command buffer");
     }
+    if (resources->execution_failed) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the execution has failed; no frame transition is admitted");
+    }
+    if (resources->command != nil) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the preceding submission is still associated");
+    }
+    const size_t operations = resources->workload->operation_count;
+    if (index >= operations || index != resources->next_operation) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "frame transition %zu is not the next admissible "
+                          "operation", index);
+    }
+    if (resources->workload->operations[index].kind != EU4_OP_FRAME) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "operation %zu is not a frame boundary", index);
+    }
+    if (command.status != MTLCommandBufferStatusNotEnqueued) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the successor command buffer is not encodable");
+    }
     resources->command = command;
+    resources->next_operation++;
     return EU4_OK;
 }
 
@@ -3047,10 +3090,14 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "operation %zu is not the next admissible operation", index);
     }
+    const Eu4Operation *operation = &resources->workload->operations[index];
+    if (operation->kind == EU4_OP_FRAME && index + 1 != operations) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "an interior frame boundary requires the frame transition");
+    }
     Eu4Status status = bind_command_buffer(resources, command, reason,
                                            reason_size);
     if (status != EU4_OK) return status;
-    const Eu4Operation *operation = &resources->workload->operations[index];
     char detail[512] = {0};
     if (operation->kind == EU4_OP_DRAW) {
         status = execute_draw(resources, index, command, detail, sizeof(detail));

@@ -131,11 +131,19 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
                                   id<MTLCommandBuffer> command, char *reason,
                                   size_t reason_size);
 
-/* Associate the next frame's command buffer after the adapter has submitted the
- * previous one. A prepared execution otherwise binds exactly one command. */
-Eu4Status metal_frame_boundary(Eu4MetalResources *resources,
-                               id<MTLCommandBuffer> command, char *reason,
-                               size_t reason_size);
+/* Release the one command buffer bound to a prepared execution after the
+ * adapter has submitted it and observed successful completion. */
+Eu4Status metal_complete_submission(Eu4MetalResources *resources,
+                                    id<MTLCommandBuffer> command, char *reason,
+                                    size_t reason_size);
+
+/* Execute the one interior frame boundary: advance the operation cursor and
+ * bind the next frame's command buffer. The preceding submission must have
+ * been completed and released, the operation must be the next admissible frame
+ * boundary, and the successor must still be encodable. */
+Eu4Status metal_frame_transition(Eu4MetalResources *resources, size_t index,
+                                 id<MTLCommandBuffer> command, char *reason,
+                                 size_t reason_size);
 
 /* The actual render target, so the calling adapter reads what was rendered
  * instead of trusting a backend-provided copy. Rows are top-left. */

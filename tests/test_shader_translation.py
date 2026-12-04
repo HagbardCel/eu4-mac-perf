@@ -151,6 +151,26 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertIn("texture(map, eu4_orient_uv(uv, map_flip))", effective)
         self.assertTrue((output / "fragment.metal").read_text())
 
+    def test_sampler_parameter_overload_positions(self):
+        fragment = (
+            b"#version 120\n"
+            b"uniform sampler2D MapSampler;\n"
+            b"varying vec2 v_coord;\n"
+            b"vec4 fetch(float scale, sampler2D map) { "
+            b"return texture2D(map, vec2(scale)); }\n"
+            b"vec4 fetch(sampler2D map, vec2 uv) { "
+            b"return texture2D(map, uv); }\n"
+            b"void main() { gl_FragColor = fetch(MapSampler, v_coord); }\n")
+        _report, output = self.translate(
+            SAMPLING_VERTEX, fragment, locations={"Position": 0},
+            samplers={"MapSampler": 0}, flipped={"MapSampler"})
+        effective = (output / "fragment.glsl").read_text()
+        self.assertIn("vec4 fetch(float scale, sampler2D map, bool map_flip)",
+                      effective)
+        self.assertIn("vec4 fetch(sampler2D map, bool map_flip, vec2 uv)",
+                      effective)
+        self.assertIn("fetch(MapSampler, true, v_coord)", effective)
+
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
     def test_derivative_orientation_rewrite(self):
@@ -199,8 +219,8 @@ class ShaderTranslationTests(unittest.TestCase):
                 refused += len(grouped.get(program["id"], []))
             else:
                 accepted += len(grouped.get(program["id"], []))
-        self.assertEqual((accepted, refused), (317, 0))
-        self.assertEqual(refused_programs, set())
+        self.assertEqual((accepted, refused), (310, 7))
+        self.assertEqual(refused_programs, {"prog-262", "prog-346"})
 
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
@@ -271,11 +291,12 @@ class ShaderTranslationTests(unittest.TestCase):
                     b"varying vec2 v_coord;\n"
                     b"void main() { " + body +
                     b" * vec4(v_coord, 0.0, 1.0); }\n")
-                report, _output = self.translate(
-                    SAMPLING_VERTEX, fragment, locations={"Position": 0},
-                    uniforms={"Values": Uniform(4, 4, True)})
-                self.assertEqual(
-                    report["uniforms"]["members"][0]["captured_elements"], 4)
+                with self.assertRaises(shader_translate.TranslationError) as refused:
+                    self.translate(
+                        SAMPLING_VERTEX, fragment, locations={"Position": 0},
+                        uniforms={"Values": Uniform(4, 4, True)})
+                self.assertIn("not proven within that prefix",
+                              str(refused.exception))
 
         small = (
             b"#version 120\nuniform vec4 Values[4];\nvarying vec2 v_coord;\n"

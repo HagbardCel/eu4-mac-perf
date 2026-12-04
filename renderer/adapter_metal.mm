@@ -462,6 +462,10 @@ static Eu4Status replay(const Eu4Workload *workload,
             if (workload->operations[i].kind == EU4_OP_FRAME &&
                 i + 1 < workload->operation_count) {
                 status = submit_command(command, reason, reason_size);
+                if (status == EU4_OK) {
+                    status = metal_complete_submission(resources, command,
+                                                       reason, reason_size);
+                }
                 if (status != EU4_OK) break;
                 submissions++;
                 command = [queue commandBuffer];
@@ -471,9 +475,10 @@ static Eu4Status replay(const Eu4Workload *workload,
                     status = EU4_EXECUTION_ERROR;
                     break;
                 }
-                status = metal_frame_boundary(resources, command, reason,
-                                              reason_size);
+                status = metal_frame_transition(resources, i, command, reason,
+                                                reason_size);
                 if (status != EU4_OK) break;
+                continue;
             }
             status = metal_execute_operation(resources, i, command, reason,
                                              reason_size);

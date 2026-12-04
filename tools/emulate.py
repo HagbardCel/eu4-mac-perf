@@ -29,8 +29,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     document = research.emulate(request, timeout=arguments.timeout)
     print(json.dumps(document, indent=2, sort_keys=True))
-    return 0 if document.get("status") not in (
-        "invalid", "unavailable", "timeout", "identity_mismatch") else 2
+    # Every structured scientific result is a successful tool invocation; only a
+    # malformed request or failed subprocess is an execution error.
+    return 0
 
 
 if __name__ == "__main__":

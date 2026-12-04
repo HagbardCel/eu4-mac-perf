@@ -34,7 +34,7 @@ clean and distinct.
 | Canonical rendering input | Implemented | One operation-based typed workload and one serialized canonical shape. A single draw is a one-operation workload. |
 | Historical single-draw input | Compatible at the input boundary | The loader normalizes the frozen record before native decoding; bytes, units, mip limits and sampler state are preserved. No protected evidence was rewritten. |
 | OpenGL execution | Implemented and development-verified | Persistent resources, ordered execution, recorded clears, buffer updates, sRGB state, RGB8 terrain attachment and exact readback. Independently qualified in the current ten-case aggregate closure. |
-| Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations, omission control and explicit frame boundaries with persistent resources/targets across ordered command-buffer submissions. The complete authentic 317-operation menu frame executes with translated programs, including RGB8, cube sampling, normalized/constant vertex attributes and captured sampler LOD limits. Framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range and instanced draws remain deliberately unsupported; the development-tested subsets are listed below. |
+| Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations, omission control and explicit frame boundaries with persistent resources/targets across ordered command-buffer submissions. The admitted 310 of 317 menu-frame draws execute with translated programs, including RGB8, cube sampling, normalized/constant vertex attributes and captured sampler LOD limits. The remaining seven draws (prog-262, prog-346) are refused because their executable code accesses uniform elements outside the captured active prefix; a complete active-interface capture is required before the full frame is replayable. Framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range and instanced draws remain deliberately unsupported; the development-tested subsets are listed below. |
 | Ordered observation | Implemented and development-verified | Selected `(operation, target)` boundaries on the same prepared resources. A target with declared initialization is readable before its first operation on both backends. |
 | Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, captured active array prefixes, default attribute components reconstructed from the captured vertex-pointer width, normalized integer and constant vertex attributes, sampler2D and samplerCube (including vertex-stage sampling), sampler-typed parameters with propagated orientation, explicit LOD-only sampling, plain derivatives and target-backed orientation. All 17 authentic menu-frame programs translate. Biased/gradient/projective sampling and Fine/Coarse derivatives remain refused. |
 | Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
@@ -86,7 +86,7 @@ independent qualification.
 | Attachment-initialization regression | declared initial contents are exact before the first operation; a partial draw preserves distinguishable contents across a later observation; an output target no operation references is initialized for readback |
 | Boundary refusals | mixed comparison modes are rejected; missing historical collections are refused; negative mip levels are refused |
 | Single-draw/canonical compatibility | the frozen single-draw record and its canonical equivalent produce identical GL and Metal results |
-| Authentic menu-frame development reproduction | the complete 317-operation frame executes on both backends. Metal final frame: 25 pixels differ from the original reference, maximum channel error 1. Reconstructed GL final frame: 18,603 pixels, maximum channel error 231. Earlier per-observation receipts were taken on an earlier closure; this complete-frame result is the current development evidence. |
+| Authentic menu-frame development reproduction (historical) | a 317-operation frame was executed on both backends under the superseded zero-filled array-prefix admission. Metal final frame: 25 pixels / max 1; reconstructed GL: 18,603 pixels / max 231. The corrected admission refuses seven draws, so the full frame is no longer replayable; the retained outputs and report are historical diagnostics, not current capability or qualification. |
 
 The menu-frame reproduction is regression detection against the previous
 candidate output, not original-EU4 equivalence and not admission of the frame.
@@ -99,16 +99,16 @@ qualification.
 
 | Control | Result |
 | --- | --- |
-| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 102 tests, all pass; six evidence- or host-dependent cases skipped |
+| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 103 tests, all pass; six evidence- or host-dependent cases skipped |
 | Native DSH integration (`node --test dsh/plugin/tests/integration.test.js`) | 6 tests, all pass |
 | Trusted qualification self-test | all ten mandatory cases returned `exact`; `--self-test` never produces an aggregate pass |
 | Native tool surface | `eu4_replay` ordered observations, `eu4_compare` image and manifest modes, `eu4_translate` and `eu4_inspect` route through the existing CLIs; path admission and mixed-mode refusal are unchanged |
 | Evidence discovery and inspection | the evidence root's existing workload, function, rendering, qualification and research records are enumerated without reading payloads; a declared operation, resource or program is inspectable |
 | Diagnostic access | reference inputs may name `evidence:research/...`; protected evidence and qualification references remain unreachable |
-| Authentic shader inventory | 317 of 317 menu-frame draws translate (17 of 17 programs). Captured active array prefixes are admitted; the unobserved tail is zero and the original executable never reads it |
+| Authentic shader inventory | 310 of 317 menu-frame draws translate (15 of 17 programs). A captured array prefix is admitted only when every executable access is a constant index inside it; prog-262 and prog-346 access element 22 and are refused |
 | Focused translation controls | exact GL/Metal output for a target-backed sampler parameter, explicit LOD, active vertex-stage sampling, cube sampling and fragment derivative sign |
 | RGB8 target semantics | a clear with non-unit alpha, a draw that writes alpha, target-backed sampling and readback are exact between GL and Metal; the absent alpha is observed as one |
-| Authentic complete-frame execution | all 317 operations execute on both backends; textures 431, 432, 447 and 443 are exact on both; terrain texture 433 differs (GL 571,007/max 2, Metal 573,377/max 114) but is not load-bearing (the retained producer mutation leaves the final framebuffer byte-identical); Metal final frame 25 RGB-only one-step pixels and reconstructed GL 18,603 pixels/max 231 |
+| Authentic complete-frame execution (historical) | under the superseded admission all 317 operations executed on both backends; textures 431, 432, 447 and 443 were exact; terrain 433 was not load-bearing; Metal final 25 RGB-only one-step pixels and GL 18,603/max 231. The corrected admission refuses seven draws, so this is not a current capability. |
 | Persistent multi-frame execution | a two-frame workload with an explicit boundary preserves target contents across frames on both backends; Metal reports two ordered submissions; a trailing boundary reports one submission and the same result |
 | Vertex-attribute conversion | normalized UByte4, constant attributes, 2/3/4-component GL_SHORT and 3-float default-component reconstruction are exact between GL and Metal |
 | Second-function control | `_GfxForceWireframe` executes through the same host and comparison as `_GfxSetConstantBuffer`; a corrupted stored byte, a canary byte, a wrong value and a wrong pre-state are each detected |
@@ -149,11 +149,12 @@ report SHA-256. Historical receipts are provenance, not current authority.
 
 ## Current limitations
 
-- The reconstructed GL menu-frame composite retains an 18,603-pixel / max-231
-  residual against the original reference. The translated Metal execution of the
-  same workload is within 25 pixels / max 1. The remaining work is to localize
-  the GL reconstruction discrepancy and the residual Metal difference; the
-  Metal result does not establish equivalence.
+- The historical reconstructed-GL menu-frame composite retained an 18,603-pixel
+  / max-231 residual; the historical translated Metal frame was within 25
+  pixels / max 1. Both were produced under the superseded array-prefix
+  admission and are not current capability. The full frame awaits a complete
+  active-interface capture; the GL reconstruction discrepancy remains
+  unresolved.
 - Metal refuses framebuffer sRGB conversion, alpha test, colour logic
   operations, polygon offset, non-default depth range and instanced draws. These
   are explicit refusals, not approximations.
@@ -164,11 +165,11 @@ report SHA-256. Historical receipts are provenance, not current authority.
   sequences and startup execution are not acquired or replayed. The WP4
   complete-frame acquisition scope and its budget approval request are in
   [docs/budget.md](budget.md#pending-growth-approval-complete-frame-acquisition).
-- The complete authentic menu frame executes on both backends. The reconstructed
-  GL composite still diverges from the original (18,603 pixels), while the
-  translated Metal composite is near-exact (25 pixels, maximum error 1). The GL
-  reconstruction is the next localization target; the Metal result is not an
-  independent qualification.
+- The complete authentic menu frame is not currently replayable: the corrected
+  array-prefix admission refuses seven draws until a complete active-interface
+  capture exists. The historical 25-pixel Metal and 18,603-pixel GL results are
+  superseded diagnostics. The GL reconstruction discrepancy remains the next
+  localization target, and no result is an independent qualification.
 - Shader translation covers the qualified legacy subset only. Sampler-typed
   parameters, explicit LOD-only sampling, vertex-stage and cube sampling, plain
   derivatives, captured active array prefixes and attribute default components

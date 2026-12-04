@@ -515,41 +515,55 @@ class RenderingTests(unittest.TestCase):
     def test_translated_attribute_default_component(self):
         support.host(self, "gl")
         support.host(self, "metal")
-        directory, document = support.ordered_fixture(support.scratch(self))
-        quad = struct.unpack("<12f", support.quad_geometry())
-        values = b"".join(
-            struct.pack("<3f", quad[vertex * 2], quad[vertex * 2 + 1], 0.0)
-            for vertex in range(6))
-        support.add_resource(directory, document, "quad", values)
-        support.add_resource(
-            directory, document, "shader-fill-vertex",
-            b"#version 120\nattribute vec4 in_POSITION;\n"
-            b"void main() { gl_Position = vec4(in_POSITION.xy, 0.0, "
-            b"in_POSITION.w); }\n")
-        support.add_resource(directory, document, "shader-fill-fragment",
-                             FILL_COLOUR_FRAGMENT)
-        support.add_resource(directory, document, "u-red",
-                             struct.pack("<4f", 1.0, 0.0, 0.0, 1.0))
-        attribute = dict(support.attribute(buffer="quad"), components=3,
-                         gl_type=5126, stride=12)
-        document["programs"] = [{
-            "id": "fill", "vertex": {"source": "shader-fill-vertex"},
-            "fragment": {"source": "shader-fill-fragment"}}]
-        document["targets"] = [support.ordered_target("t")]
-        document["operations"] = [support.draw_operation(
-            "t", "fill", attributes=[attribute],
-            uniforms=[{"name": "u_Color", "type": "float", "components": 4,
-                       "elements": 1, "buffer": "u-red"}])]
-        document["output"] = "t"
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
-        artifact = support.artifact(program)
-        self.assertEqual(artifact["attributes"]["in_POSITION"]["components"], 3)
-        effective = (program.parent / "program-0/vertex.glsl").read_text()
-        self.assertIn("in_POSITION_raw", effective)
-        self.assertIn("1.0", effective)
-        self.assert_backend_exact(
-            directory, program, bytes([255, 0, 0, 255]) * 16)
+        for supplied, declared in ((1, 2), (2, 3), (2, 4), (3, 4)):
+            with self.subTest(supplied=supplied, declared=declared):
+                directory, document = support.ordered_fixture(
+                    support.scratch(self))
+                support.add_resource(directory, document, "quad",
+                                     support.quad_geometry())
+                values = b"".join(
+                    struct.pack("<%df" % supplied,
+                                1.0, *([0.0] * (supplied - 1)))
+                    for _ in range(6))
+                support.add_resource(directory, document, "value", values)
+                y = "in_VALUE.y" if declared >= 2 else "0.0"
+                z = "in_VALUE.z" if declared >= 3 else "0.0"
+                w = "in_VALUE.w" if declared >= 4 else "1.0"
+                support.add_resource(
+                    directory, document, "shader-vertex",
+                    (f"#version 120\nattribute vec2 in_POSITION;\n"
+                     f"attribute vec{declared} in_VALUE;\n"
+                     f"varying vec4 v_color;\n"
+                     f"void main() {{\n"
+                     f"  v_color = vec4(in_VALUE.x, {y}, {z}, {w});\n"
+                     f"  gl_Position = vec4(in_POSITION, 0.0, 1.0);\n"
+                     f"}}\n").encode())
+                support.add_resource(
+                    directory, document, "shader-fragment",
+                    b"#version 120\nvarying vec4 v_color;\n"
+                    b"void main() { gl_FragColor = v_color; }\n")
+                value_attribute = dict(
+                    support.attribute(name="in_VALUE", location=1,
+                                      buffer="value"),
+                    components=supplied, gl_type=5126, stride=supplied * 4)
+                document["programs"] = [{
+                    "id": "fill", "vertex": {"source": "shader-vertex"},
+                    "fragment": {"source": "shader-fragment"}}]
+                document["targets"] = [support.ordered_target("t")]
+                document["operations"] = [support.draw_operation(
+                    "t", "fill",
+                    attributes=[support.attribute(buffer="quad"),
+                                value_attribute])]
+                document["output"] = "t"
+                support.write_workload(directory, document)
+                program = support.translate(self, directory)
+                artifact = support.artifact(program)
+                self.assertEqual(
+                    artifact["attributes"]["in_VALUE"]["components"], supplied)
+                self.assertIn("in_VALUE_raw",
+                              (program.parent / "program-0/vertex.glsl").read_text())
+                self.assert_backend_exact(
+                    directory, program, bytes([255, 0, 0, 255]) * 16)
 
     def test_translated_short_attributes(self):
         for components, shader_expression, stride in (
@@ -1211,46 +1225,6 @@ vertex vout vertex_main(vin in [[stage_in]],
         support.write_workload(directory, document)
         support.assert_refusal(self, "gl", directory, None, "unsupported",
                                "is not supplied by this draw")
-
-    def test_authentic_menu_frame_executes_on_both_backends(self):
-        base = root() / "research/g2/menu-frame/input"
-        references = root() / "research/g2/menu-frame/reference"
-        if not (base / "workload.json").is_file():
-            self.skipTest("the retained menu-frame workload is absent")
-        if not (references / "texture-431.rgba").is_file():
-            self.skipTest("the retained menu-frame observations are absent")
-        program = support.translate(self, base)
-        schedule = [(5, 0), (6, 3), (7, 2), (280, 4), (281, 5), (283, 1),
-                    (330, 1)]
-        for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
-            with self.subTest(backend=backend):
-                out, report, manifest = support.replay_run(
-                    self, backend, base,
-                    program=program if backend == "metal" else None,
-                    observations=schedule)
-                self.assertEqual(report["execution"], "completed")
-                pixels = canonical_pixels(
-                    (out / "result.bgra").read_bytes(), width=1728,
-                    height=1117, layout="BGRA8", origin=origin)
-                self.assertEqual(pixels.shape, (1117, 1728, 4))
-                observed = {(item["operation"], item["target"]): item
-                            for item in manifest["observations"]}
-                for operation, name, width, height in (
-                        (6, "texture-432", 1728, 1117),
-                        (7, "texture-431", 1728, 1117),
-                        (280, "texture-447", 864, 558),
-                        (281, "texture-443", 864, 558)):
-                    item = observed[(operation, {6: 3, 7: 2, 280: 4,
-                                                 281: 5}[operation])]
-                    actual = canonical_pixels(
-                        (out / item["file"]).read_bytes(), width=width,
-                        height=height, layout="BGRA8", origin=item["origin"])
-                    reference = canonical_pixels(
-                        (references / f"{name}.rgba").read_bytes(),
-                        width=width, height=height, layout="RGBA8",
-                        origin="lower_left")
-                    self.assertEqual(actual.tobytes(), reference.tobytes(),
-                                     f"{backend} {name}")
 
     def assert_backend_exact(self, directory, program, reference):
         for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):

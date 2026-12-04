@@ -318,7 +318,7 @@ def _remove_unreachable_functions(code: str) -> tuple[str, list[str]]:
     return code, sorted(set(removed))
 
 
-def _array_accesses(code: str, name: str, records: dict[int, tuple],
+def _array_accesses(code: str, name: str,
                     reachable: set[str] | None) -> tuple[set[int], bool]:
     """Constant indices used by reachable functions to read one declared array.
 
@@ -389,7 +389,8 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
                    vertex_referenced: set[str],
                    fragment: list[tuple[str, str, int]],
                    fragment_referenced: set[str],
-                   observed: dict[str, Uniform]) -> dict[str, dict]:
+                   observed: dict[str, Uniform],
+                   accesses: dict[str, tuple[set[int], bool]]) -> dict[str, dict]:
     """Merge both stages' ordinary uniforms and fix one derived layout.
 
     A cross-stage declaration must agree on type and extent. The original
@@ -437,6 +438,13 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
             raise TranslationError(
                 f"uniform {name} declares {expected_elements} elements but the "
                 f"captured array has {record.elements}")
+        if record.elements < expected_elements:
+            indexes, dynamic = accesses.get(name, (set(), True))
+            if dynamic or not indexes or max(indexes) >= record.elements:
+                raise TranslationError(
+                    f"uniform {name} declares {expected_elements} elements but "
+                    f"the captured array has {record.elements}; its executable "
+                    "accesses are not proven within that prefix")
         if record.array_alias and array_length == 0:
             raise TranslationError(
                 f"captured uniform {name}[0] names an array but the shader "
@@ -665,7 +673,7 @@ def _rewrite_sampling(code: str, flipped: set[str],
                                   if len(parameters) == len(arguments)]
                     if not candidates:
                         continue
-                    matches = []
+                    matches: list[tuple[list, list]] = []
                     for parameters in candidates:
                         try:
                             flips = [_sampler_flip(arguments[index], scope)
@@ -673,14 +681,15 @@ def _rewrite_sampling(code: str, flipped: set[str],
                                      if parameter is not None]
                         except TranslationError:
                             continue
-                        matches.append(flips)
+                        matches.append((parameters, flips))
                     if len(matches) != 1:
                         raise TranslationError(
                             f"cannot establish the sampler provenance of call {name}")
+                    parameters, flips = matches[0]
                     sampler_positions = [
-                        index for index, parameter in enumerate(candidates[0])
+                        index for index, parameter in enumerate(parameters)
                         if parameter is not None]
-                    for index, flip in zip(sampler_positions, matches[0]):
+                    for index, flip in zip(sampler_positions, flips):
                         body_edits.append((spans[index][1], f", {flip[1]}"))
                     continue
                 if name not in _LEGACY_TEXTURE or not arguments:
@@ -762,7 +771,8 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                     output.append(
                         f"layout(location = {attributes[name]}) in "
                         f"{_TYPE_NAMES[target]} {raw};")
-                    defaults = ["0.0"] * (declared - target - 1) + ["1.0"]
+                    defaults = ["1.0" if component == 3 else "0.0"
+                                for component in range(target, declared)]
                     replacement = (f"({type_name}({raw}, "
                                    f"{', '.join(defaults)}))")
                     attribute_replacements.append((name, replacement))
@@ -986,12 +996,25 @@ def translate_program(vertex: bytes, fragment: bytes,
         raise TranslationError(
             "target-backed orientation requested for undeclared sampler "
             f"{sorted(unknown)[0]}")
+    uniform_names = {
+        name for _type, name, _array
+        in declarations(vertex_records, "uniform") +
+           declarations(fragment_records, "uniform")}
+    accesses: dict[str, tuple[set[int], bool]] = {}
+    for name in uniform_names:
+        indexes: set[int] = set()
+        dynamic = False
+        for code in (vertex_code, fragment_code):
+            current, current_dynamic = _array_accesses(code, name, None)
+            indexes.update(current)
+            dynamic = dynamic or current_dynamic
+        accesses[name] = (indexes, dynamic)
     uniform_layout = _link_uniforms(
         declarations(vertex_records, "uniform"),
         _referenced_identifiers(vertex_code, vertex_records),
         declarations(fragment_records, "uniform"),
         _referenced_identifiers(fragment_code, fragment_records),
-        uniforms or {})
+        uniforms or {}, accesses)
     combined = vertex_code + "\n" + fragment_code
     uniform_block = (_unique_identifier(combined, "EU4UniformBlock")
                      if uniform_layout else None)
