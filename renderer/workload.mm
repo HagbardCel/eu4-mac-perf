@@ -1836,15 +1836,20 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                                    workload->buffer_count, sizeof(bool));
     bool *alive = (bool *)calloc(workload->buffer_count == 0 ? 1 :
                                  workload->buffer_count, sizeof(bool));
+    bool *texture_alive = (bool *)calloc(workload->texture_count == 0 ? 1 :
+                                         workload->texture_count, sizeof(bool));
     uint8_t **effective = (uint8_t **)calloc(workload->buffer_count == 0 ? 1 :
                                              workload->buffer_count, sizeof(uint8_t *));
-    if (indexed == NULL || effective == NULL || alive == NULL) {
+    if (indexed == NULL || effective == NULL || alive == NULL ||
+        texture_alive == NULL) {
         free(indexed);
         free(effective);
         free(alive);
+        free(texture_alive);
         return fail(reason, reason_size, @"out of memory");
     }
     for (size_t i = 0; i < workload->buffer_count; i++) alive[i] = true;
+    for (size_t i = 0; i < workload->texture_count; i++) texture_alive[i] = true;
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
         if (operation->kind == EU4_OP_DRAW && operation->value.draw.draw.indexed &&
@@ -1892,6 +1897,15 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                     index_size = workload->buffers[draw->draw.index_buffer].bytes.size;
                 }
             }
+            for (size_t j = 0; j < draw->texture_binding_count; j++) {
+                uint32_t bound = draw->texture_bindings[j].texture_index;
+                if (bound >= workload->texture_count || !texture_alive[bound]) {
+                    result = fail(reason, reason_size,
+                                  @"operation %zu samples a destroyed texture", i);
+                    break;
+                }
+            }
+            if (result != EU4_OK) break;
             result = validate_draw_operation(workload, draw, index_bytes, index_size,
                                               reason, reason_size);
             if (result != EU4_OK) break;
@@ -1991,7 +2005,8 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
         }
         if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
             const Eu4TextureUpdate *update = &operation->value.texture_update;
-            if (update->texture >= workload->texture_count) {
+            if (update->texture >= workload->texture_count ||
+                !texture_alive[update->texture]) {
                 result = fail(reason, reason_size,
                               @"operation %zu updates a missing texture", i);
                 break;
@@ -2050,6 +2065,42 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             alive[recreate->buffer] = true;
             continue;
         }
+        if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
+            uint32_t texture = operation->value.texture_destroy.texture;
+            if (texture >= workload->texture_count || !texture_alive[texture]) {
+                result = fail(reason, reason_size,
+                              @"operation %zu destroys a missing or dead texture", i);
+                break;
+            }
+            texture_alive[texture] = false;
+            continue;
+        }
+        if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
+            const Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
+            if (recreate->texture >= workload->texture_count ||
+                texture_alive[recreate->texture]) {
+                result = fail(reason, reason_size,
+                              @"operation %zu recreates a live or missing texture", i);
+                break;
+            }
+            const Eu4Texture *texture = &workload->textures[recreate->texture];
+            if (texture->level_count == 0) {
+                result = fail(reason, reason_size,
+                              @"operation %zu recreates a target-backed texture", i);
+                break;
+            }
+            uint64_t payload = 0;
+            result = level_payload(&texture->levels[0], false, &payload, reason,
+                                   reason_size);
+            if (result != EU4_OK) break;
+            if (!valid_bytes(recreate->data) || recreate->data.size != payload) {
+                result = fail(reason, reason_size,
+                              @"operation %zu texture payload has the wrong extent", i);
+                break;
+            }
+            texture_alive[recreate->texture] = true;
+            continue;
+        }
         if (operation->kind == EU4_OP_FRAME) {
             if (i == 0) {
                 result = fail(reason, reason_size,
@@ -2064,6 +2115,7 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     free(effective);
     free(indexed);
     free(alive);
+    free(texture_alive);
     return result;
 }
 
