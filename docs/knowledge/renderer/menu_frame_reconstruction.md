@@ -80,6 +80,27 @@ omission.
   development run; the selected Metal observation path is separate and is not
   part of the qualified Metal receipt.
 
+## Composite state check
+
+The trusted observer was run on operation 275, the first bloom composite. Its
+observed program, draw, target, textures, texture bindings, samplers, uniforms,
+attribute values and render state all match the intended ordered workload state
+after trusted canonicalization (the capture's `components` field on a generic
+attribute is metadata, not part of the four-float generic value, and is not
+compared as state). This establishes that the final-frame divergence is not a
+composite binding, uniform, texture, attribute or state mismatch.
+
+The original pre-composite attachment is not retained. It cannot explain the
+RGB difference in any case: the composite is a full-screen draw with blending
+disabled and writes RGB (the alpha mask is zero), so its RGB output depends
+only on its shader inputs and evaluation. The final alpha difference is
+inherited from the destination, not produced by the composite. The remaining
+owner is therefore the shader evaluation itself or an execution factor not
+represented in the captured state (for example a driver-level arithmetic or
+precision difference); this is not established. The next diagnostic is a
+controlled shader-evaluation differential at a known composite pixel, not a
+shader rewrite.
+
 ## Consequence
 
 The canonical workload, converter and receipt are retained as **research

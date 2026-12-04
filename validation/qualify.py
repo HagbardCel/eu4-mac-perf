@@ -694,7 +694,6 @@ def canonical_rendering(workload: dict, *, expected: bool = False,
                            if item["enabled"] else {
                                "constant": True, "name": item["name"],
                                "location": item["location"],
-                               "components": item["components"],
                                "constant_value": item["constant_value"]})
             for item in attributes},
         "uniforms": {item["name"]: {
