@@ -42,7 +42,8 @@ clean and distinct.
 | Original-process capture | Implemented and development-verified | Isolated interception, exactly-once forwarding, executable/library identity, protected output admission and acquisition scope admission. |
 | Independent qualification | Current: ten-case aggregate `pass` | `62294822` candidate and validator, clean distinct checkouts; all ten mandatory cases `exact`; receipt above. |
 | Static reverse engineering | Implemented | Ghidra query interface through `tools/research.py`; findings in `docs/knowledge/functions/`. |
-| Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. Emulated-original and native original-function observations remain unimplemented. |
+| Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. |
+| Emulated original-function execution | Implemented and development-verified | Bounded Ghidra P-code execution of a declared instruction window with explicit initial registers, scratch memory, step limits and register/memory observations. `_GfxForceWireframe` reproduces its static contract: five instructions, the byte store, canary preservation and RAX/RBP preservation. Emulated-original evidence is distinct from native and live observation; native original-function tracing remains unimplemented. |
 | Authentic menu frame | Development only | 331-operation OpenGL workload retained under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/`. Four offscreen observations are exact; the terrain-prepass texture and final composite retain known residuals. Not admitted and not qualified. |
 | DSH integration | Implemented and tested | `dsh/` is unchanged by the consolidation; it exposes the existing scientific CLIs as native tools. |
 
@@ -103,6 +104,7 @@ qualification.
 | Focused translation controls | exact GL/Metal output for a target-backed sampler parameter, explicit LOD, active vertex-stage sampling, cube sampling and fragment derivative sign |
 | RGB8 target semantics | a clear with non-unit alpha, a draw that writes alpha, target-backed sampling and readback are exact between GL and Metal; the absent alpha is observed as one |
 | Second-function control | `_GfxForceWireframe` executes through the same host and comparison as `_GfxSetConstantBuffer`; a corrupted stored byte, a canary byte, a wrong value and a wrong pre-state are each detected |
+| Emulated-original control | Ghidra P-code execution of `_GfxForceWireframe` reports five executed instructions, boundary termination, the stored byte, unchanged canaries and preserved RAX/RBP; a one-step bound reports an incomplete execution with no store |
 | Image diagnostics | divergence extent, per-channel errors and bounded sample pixels are reported in addition to exact equality |
 
 The authentic inventory result is a translation-coverage result. It does not

@@ -151,6 +151,21 @@ const DEFINITIONS = [
     },
   },
   {
+    name: 'eu4_emulate',
+    description: 'Run one bounded emulated-original function experiment through the pinned '
+      + 'Ghidra project. The request describes the instruction window, initial registers and '
+      + 'scratch memory; the result is emulated-original evidence, not native execution.',
+    parameters: {
+      request: { type: 'string', required: true },
+      timeout: { type: 'number' },
+    },
+    module: 'tools.emulate',
+    root: config => config.infra,
+    argv: (args, config) => optional([
+      '--request', candidate(args.request, 'request', config),
+    ], '--timeout', args.timeout),
+  },
+  {
     name: 'eu4_inspect',
     description: 'Inspect one retained workload, operation, resource or program without reading '
       + 'payloads. With no input, enumerate admitted evidence from its existing records. '

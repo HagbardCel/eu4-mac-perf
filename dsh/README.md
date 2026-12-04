@@ -85,6 +85,7 @@ Model rounds are DSH rounds; nothing in this directory drives continuation.
 | Tool | Implementation | Execution root |
 | --- | --- | --- |
 | `eu4_research` | `tools.research` | trusted integration checkout |
+| `eu4_emulate` | `tools.emulate` | trusted integration checkout |
 | `eu4_replay` | `tools.replay` | candidate worktree |
 | `eu4_compare` | `tools.compare` | trusted integration checkout |
 | `eu4_translate` | `tools.shader_translate` | candidate worktree |
@@ -101,6 +102,11 @@ scratch location for development output. Only completed JSON objects are
 accepted: exit 0 or 1 returns the scientific result, a signalled process is an
 interruption, and malformed, truncated, scalar/array or unexpectedly exited
 output is an execution failure.
+
+`eu4_emulate` runs one bounded emulated-original function experiment through the
+pinned Ghidra project. It requires `GHIDRA_INSTALL` and `JAVA_HOME` in the bound
+environment; the request describes the instruction window, initial registers
+and scratch memory, and the result is emulated-original evidence.
 
 `eu4_inspect` summarizes a workload, operation, resource or program from declared
 metadata without reading payloads; with no input it enumerates admitted evidence.

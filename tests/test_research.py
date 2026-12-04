@@ -60,6 +60,99 @@ class ResearchTests(unittest.TestCase):
         self.runner.side_effect = fake
         return research.query(operation, target, project_metadata=self.metadata, **kwargs)
 
+    def _run_emulate(self, request, raw=None, *, exit_code=0,
+                     raise_timeout=False, **kwargs):
+        self.runner.reset_mock()
+        self.request = None
+        def fake(command, **_):
+            self.request = json.loads(Path(command[-2]).read_text())
+            if raise_timeout:
+                raise TimeoutError("late")
+            if raw is not None:
+                Path(command[-1]).write_text(
+                    raw if isinstance(raw, str) else json.dumps(raw))
+            return subprocess.CompletedProcess(
+                [str(argument) for argument in command], exit_code, "", "")
+        self.runner.side_effect = fake
+        return research.emulate(request, project_metadata=self.metadata, **kwargs)
+
+    def _emulation_response(self, **changes):
+        result = {
+            "entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+            "scratch_size": 16, "executed_instructions": 5,
+            "termination": "boundary", "status": "completed",
+            "scratch_base": "0x101de4000", "max_steps": 64,
+            "initial_registers": {"RDI": "0x101de4000", "RSP": "0x101de5000",
+                                  "RIP": "0x1015ed175", "RAX": "0xdeadbeef"},
+            "registers": {"RDI": "0x101de4000", "RSP": "0x101de5000",
+                          "RIP": "0x1015ed182", "RAX": "0xdeadbeef"},
+            "pre": "00" * 16, "post": "00" * 16,
+            "tool": {"name": "ghidra-pcode-emulator", "version": "12.2"},
+            "unsupported": []}
+        result.update(changes)
+        return _response(status="completed", result=result)
+
+    def test_emulation_requests_are_bounded_and_forwarded(self):
+        request = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+                   "scratch_size": 16, "max_steps": 64,
+                   "registers": {"RSI": "0x7f", "RAX": "0xdeadbeef"}}
+        document = self._run_emulate(request, self._emulation_response())
+        self.assertEqual(document["status"], "completed")
+        self.assertEqual(document["evidence_tier"], "emulated-original")
+        self.assertEqual(document["result"]["executed_instructions"], 5)
+        command = [str(argument) for argument in self.runner.call_args.args[0]]
+        self.assertIn("EmulateFunction.java", command)
+        self.assertEqual(self.request["entry_rva"], "0x15ed175")
+        self.assertEqual(self.request["pattern_multiplier"], 7)
+        self.assertEqual(self.request["pattern_increment"], 3)
+        self.assertEqual(self.request["registers"], request["registers"])
+        self.assertEqual(document["project_metadata_sha256"],
+                         evidence.sha256_bytes(self.metadata.read_bytes()))
+
+    def test_emulation_request_refusals_do_not_invoke_ghidra(self):
+        base = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+                "scratch_size": 16, "max_steps": 64}
+        for change, message in (
+                ({"entry_rva": "15ed175"}, "0x-prefixed RVA"),
+                ({"end_rva": "0x15ed175"}, "must follow"),
+                ({"end_rva": "0x15fd176"}, "exceeds 0x10000"),
+                ({"scratch_size": 0}, "scratch_size"),
+                ({"max_steps": 0}, "max_steps"),
+                ({"unknown": 1}, "unknown emulation request field"),
+                ({"registers": {"RDI": "0x1"}}, "engine-established"),
+                ({"registers": {"RAX": True}}, "invalid value")):
+            with self.subTest(change=change):
+                document = self._run_emulate(dict(base, **change),
+                                             self._emulation_response())
+                self.assertEqual(document["status"], "invalid")
+                self.assertIn(message, document["detail"])
+                self.assertEqual(self.runner.call_count, 0)
+
+    def test_emulation_result_classification(self):
+        request = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+                   "scratch_size": 16, "max_steps": 1}
+        limited = self._run_emulate(
+            request, self._emulation_response(
+                status="step_limit", termination="step_limit",
+                executed_instructions=1, max_steps=1))
+        self.assertEqual((limited["status"], limited["result"]["termination"]),
+                         ("incomplete", "step_limit"))
+        failed = self._run_emulate(
+            request, self._emulation_response(
+                status="execution_error", termination="memory_fault",
+                executed_instructions=0, max_steps=1))
+        self.assertEqual(failed["status"], "execution_error")
+        timeout = self._run_emulate(request, raise_timeout=True)
+        self.assertEqual(timeout["status"], "timeout")
+        wrong = self._run_emulate(
+            request, self._emulation_response(executed_instructions=99,
+                                              max_steps=1))
+        self.assertEqual(wrong["status"], "invalid")
+        identity = self._run_emulate(
+            request, dict(self._emulation_response(max_steps=1),
+                          executable_sha256="0" * 64))
+        self.assertEqual(identity["status"], "identity_mismatch")
+
     def test_command_construction_is_read_only(self):
         document = self._run("function", "_GfxSetConstantBuffer",
                              _response(result=_function("_GfxSetConstantBuffer")))
@@ -244,3 +337,42 @@ class ResearchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmulationIntegrationTests(unittest.TestCase):
+    """Real Ghidra P-code execution; skipped unless explicitly provisioned."""
+
+    def test_force_wireframe_emulated_original(self):
+        install = os.environ.get("GHIDRA_INSTALL")
+        if not install or not os.environ.get("JAVA_HOME"):
+            self.skipTest("GHIDRA_INSTALL and JAVA_HOME are not provisioned")
+        project = evidence.root() / "original/ghidra_project.json"
+        if not project.is_file():
+            self.skipTest("the pinned Ghidra project is absent")
+        request = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+                   "scratch_size": 0x1A0, "max_steps": 64,
+                   "registers": {"RSI": "0x7f", "RAX": "0xdeadbeef",
+                                 "RBP": "0xfeedface"}}
+        document = research.emulate(request, timeout=300)
+        self.assertEqual(document["status"], "completed", document)
+        result = document["result"]
+        self.assertEqual(result["executed_instructions"], 5)
+        self.assertEqual(result["termination"], "boundary")
+        self.assertEqual(result["tool"]["name"], "ghidra-pcode-emulator")
+        pre = bytes.fromhex(result["pre"])
+        post = bytes.fromhex(result["post"])
+        self.assertEqual(pre[:0x194], post[:0x194])
+        self.assertEqual(post[0x194], 0x7F)
+        self.assertEqual(pre[0x195:], post[0x195:])
+        self.assertEqual(result["initial_registers"]["RAX"], "0xdeadbeef")
+        self.assertEqual(result["initial_registers"]["RBP"], "0xfeedface")
+        self.assertEqual(result["registers"]["RAX"], "0xdeadbeef")
+        self.assertEqual(result["registers"]["RBP"], "0xfeedface")
+        self.assertEqual(result["registers"]["RIP"], "0x1015ed182")
+
+        limited = research.emulate(
+            dict(request, max_steps=1), timeout=300)
+        self.assertEqual(limited["status"], "incomplete")
+        self.assertEqual(limited["result"]["executed_instructions"], 1)
+        self.assertEqual(bytes.fromhex(limited["result"]["post"]),
+                         bytes.fromhex(limited["result"]["pre"]))

@@ -94,6 +94,8 @@ test('the four tools route to one module at the correct root', async t => {
       '--reference-origin', 'lower_left', '--actual-layout', 'BGRA8', '--actual-origin', 'top_left']],
     ['eu4_translate', { input: 'in', out: '.build/translated' }, 'tools.shader_translate',
       routing.workspace, ['--input', p('in'), '--out', p('.build/translated')]],
+    ['eu4_emulate', { request: 'in', timeout: 5 }, 'tools.emulate', INFRA,
+      ['--request', p('in'), '--timeout', '5']],
   ]) {
     await routing.execute(name, args)
     const spawn = routing.spawned.at(-1)
@@ -128,7 +130,7 @@ test('the four tools route to one module at the correct root', async t => {
   assert.ok(routing.spawned.at(-1).argv.includes('--first-operation'))
   assert.ok(routing.spawned.at(-1).argv.includes(
     path.join(routing.evidence, 'research', 'diagnostic.bgra')))
-  assert.equal(routing.spawned.length, 9)
+  assert.equal(routing.spawned.length, 10)
   for (const [key, value] of [['input', p('in')], ['input', '../evidence'],
     ['input', 'external'], ['out', 'external/absent/output'], ['input', 'dangling']]) {
     await assert.rejects(routing.execute('eu4_replay', {
@@ -143,7 +145,7 @@ test('the four tools route to one module at the correct root', async t => {
     ...COMPARE, reference: 'evidence:../workloads/offscreen' }), /diagnostic reference/)
   await assert.rejects(routing.execute('eu4_inspect', { input: 'evidence:absent.bgra' }),
     /diagnostic reference/)
-  assert.equal(routing.spawned.length, 9)
+  assert.equal(routing.spawned.length, 10)
   setEnv(t, 'JAVA_HOME', '/java')
   const harness = toolHarness(t, { stdout: '{"verdict":"pass","report":"/reports/q.json"}' })
   const result = await harness.execute('eu4_qualify', { case: 'synthetic-gl',

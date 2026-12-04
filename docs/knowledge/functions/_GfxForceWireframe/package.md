@@ -19,9 +19,12 @@ and a function-specific protocol in the shared trusted function host
 (`validation/function_host.cpp`). The development control compares the stored
 byte and the surrounding object bytes, and detects a wrong value, a canary
 change and a wrong pre-state. This is synthetic constructed-state candidate
-execution: Ghidra P-code emulation, native original execution and live
-observation remain unacquired, and no result here is an emulated-original or
-authentic-original observation.
+execution. A bounded Ghidra P-code emulation of the declared instruction
+window is now also available through `tools/emulate.py`: it reports five
+executed instructions, boundary termination, the stored byte, unchanged
+canaries and preserved RAX/RBP. That result is emulated-original evidence,
+distinct from native original execution and live observation, which remain
+unacquired.
 
 ## What this package is
 

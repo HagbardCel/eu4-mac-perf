@@ -30,6 +30,13 @@ INCOMING = {"present", "absent", "ambiguous", "unmapped", "unavailable", "timeou
 TARGET_PATH = Path(__file__).resolve().parent.parent / "docs/knowledge/target.json"
 SCRIPT_DIR = Path(__file__).resolve().parent / "ghidra"
 SCRIPT = "QueryProgram.java"
+EMULATION_SCRIPT = "EmulateFunction.java"
+EMULATION_REGISTERS = frozenset({
+    "RAX", "RBX", "RCX", "RDX", "RSI", "RBP",
+    "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"})
+EMULATION_KEYS = frozenset({
+    "entry_rva", "end_rva", "scratch_size", "max_steps",
+    "pattern_multiplier", "pattern_increment", "registers"})
 _RVA = re.compile(r"0[xX][0-9a-fA-F]+")
 _MAX_ADDRESS = 0x7FFF_FFFF_FFFF_FFFF
 
@@ -108,7 +115,8 @@ def _headless() -> Path:
     return path
 
 
-def _invoke(project: dict, headless: Path, request: dict, timeout: float) -> dict:
+def _invoke(project: dict, headless: Path, request: dict, timeout: float,
+            script: str = SCRIPT) -> dict:
     with tempfile.TemporaryDirectory(prefix="eu4-research-") as temporary:
         folder = Path(temporary)
         ask, answer = folder / "request.json", folder / "response.json"
@@ -116,7 +124,7 @@ def _invoke(project: dict, headless: Path, request: dict, timeout: float) -> dic
         completed = process.run([
             headless, project["dir"], project["name"], "-process",
             project["program"], "-noanalysis", "-readOnly", "-scriptPath",
-            SCRIPT_DIR, "-postScript", SCRIPT, ask, answer,
+            SCRIPT_DIR, "-postScript", script, ask, answer,
         ], timeout=timeout, cwd=folder)
         if completed.returncode != 0:
             tail = (completed.stderr or completed.stdout or "").strip()
@@ -292,6 +300,154 @@ def query(operation: str, target: str, *, project_metadata: Path | None = None,
                         detail=f"Ghidra identity does not match: {exc}")
         return document
     return _admit(document, raw, offset, limit)
+
+
+def _emulation_request(request: object) -> dict:
+    """Validate one bounded original-function experiment request."""
+    if not isinstance(request, dict):
+        raise ResearchError("emulation request must be an object")
+    unknown = sorted(set(request) - EMULATION_KEYS)
+    if unknown:
+        raise ResearchError(f"unknown emulation request field: {unknown[0]}")
+    normalized = {}
+    for key in ("entry_rva", "end_rva"):
+        value = request.get(key)
+        if not isinstance(value, str) or not re.fullmatch(r"0[xX][0-9a-fA-F]{1,12}", value.strip()):
+            raise ResearchError(f"{key} must be a 0x-prefixed RVA")
+        normalized[key] = f"0x{int(value, 16):x}"
+    if int(normalized["end_rva"], 16) <= int(normalized["entry_rva"], 16):
+        raise ResearchError("end_rva must follow entry_rva")
+    if int(normalized["end_rva"], 16) - int(normalized["entry_rva"], 16) > 0x10000:
+        raise ResearchError("the emulation window exceeds 0x10000 bytes")
+    for key, low, high, default in (
+            ("scratch_size", 1, 0x10000, None),
+            ("max_steps", 1, 4096, None),
+            ("pattern_multiplier", 0, 255, 7),
+            ("pattern_increment", 0, 255, 3)):
+        value = request.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ResearchError(f"{key} must be an integer from {low} to {high}")
+        normalized[key] = value
+    registers = request.get("registers", {})
+    if not isinstance(registers, dict):
+        raise ResearchError("registers must be an object")
+    normalized_registers = {}
+    for name, value in registers.items():
+        if name not in EMULATION_REGISTERS:
+            raise ResearchError(f"unsupported or engine-established register {name}")
+        if isinstance(value, bool):
+            raise ResearchError(f"register {name} has an invalid value")
+        if isinstance(value, int):
+            if not 0 <= value <= 2**64 - 1:
+                raise ResearchError(f"register {name} is outside the 64-bit domain")
+        elif isinstance(value, str) and re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}|[0-9]{1,20}", value):
+            if int(value, 0) > 2**64 - 1:
+                raise ResearchError(f"register {name} is outside the 64-bit domain")
+        else:
+            raise ResearchError(f"register {name} has an invalid value")
+        normalized_registers[name] = value
+    normalized["registers"] = normalized_registers
+    return normalized
+
+
+def _admit_emulation(raw: dict, request: dict) -> dict:
+    result = raw.get("result")
+    if not isinstance(result, dict):
+        raise ResearchError("emulation response has no result object")
+    status = result.get("status")
+    if status not in ("completed", "step_limit", "unsupported", "execution_error"):
+        raise ResearchError(f"emulation produced unknown status {status!r}")
+    if (result.get("entry_rva") != request["entry_rva"] or
+            result.get("end_rva") != request["end_rva"] or
+            result.get("scratch_size") != request["scratch_size"]):
+        raise ResearchError("emulation result does not describe the requested experiment")
+    if result.get("max_steps") != request["max_steps"]:
+        raise ResearchError("emulation result does not describe the requested step limit")
+    executed = result.get("executed_instructions")
+    if (isinstance(executed, bool) or not isinstance(executed, int) or
+            not 0 <= executed <= request["max_steps"]):
+        raise ResearchError("emulation result has an invalid instruction count")
+    size = request["scratch_size"]
+    try:
+        pre = bytes.fromhex(result["pre"])
+        post = bytes.fromhex(result["post"])
+    except (KeyError, TypeError, ValueError):
+        raise ResearchError("emulation result payloads are not valid hex") from None
+    if len(pre) != size or len(post) != size:
+        raise ResearchError("emulation result payloads are not the declared extent")
+    registers = result.get("registers")
+    initial_registers = result.get("initial_registers")
+    if not isinstance(registers, dict) or not isinstance(initial_registers, dict):
+        raise ResearchError("emulation result has no register observations")
+    for observations in (registers, initial_registers):
+        for name in ("RDI", "RSP", "RIP"):
+            if not isinstance(observations.get(name), str):
+                raise ResearchError(f"emulation result has no {name} observation")
+    tool = result.get("tool")
+    if (not isinstance(tool, dict) or tool.get("name") != "ghidra-pcode-emulator" or
+            not isinstance(tool.get("version"), str)):
+        raise ResearchError("emulation result has no emulator identity")
+    return {
+        "status": {"step_limit": "incomplete"}.get(status, status),
+        "termination": result.get("termination"),
+        "entry_rva": result["entry_rva"], "end_rva": result["end_rva"],
+        "executed_instructions": executed,
+        "scratch_base": result.get("scratch_base"),
+        "scratch_size": size,
+        "max_steps": request["max_steps"],
+        "initial_registers": initial_registers,
+        "registers": registers,
+        "pre": pre.hex(), "post": post.hex(),
+        "tool": tool,
+        "unsupported": result.get("unsupported", []),
+        "detail": result.get("detail"),
+    }
+
+
+def emulate(request: object, *, project_metadata: Path | None = None,
+            timeout: float = 180) -> dict:
+    """Run one bounded emulated-original function experiment through Ghidra."""
+    document = {"operation": "emulate", "evidence_tier": "emulated-original"}
+    try:
+        normalized = _emulation_request(request)
+    except (ResearchError, ValueError) as exc:
+        document.update(status="invalid", detail=str(exc))
+        return document
+    try:
+        target_document = load_target()
+        image_base = int(target_document["image_base"])
+    except (OSError, KeyError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        document.update(status="unavailable", detail=str(exc))
+        return document
+    metadata = (Path(project_metadata).expanduser().resolve() if project_metadata
+                else evidence.root() / "original" / "ghidra_project.json")
+    document["project_metadata"] = str(metadata)
+    try:
+        project = _load_project(metadata, target_document)
+        document["project_metadata_sha256"] = project["metadata_sha256"]
+        raw = _invoke(project, _headless(), normalized, timeout,
+                      script=EMULATION_SCRIPT)
+    except TimeoutError:
+        document.update(status="timeout",
+                        detail=f"Ghidra exceeded {timeout}s")
+        return document
+    except (OSError, ValueError, ResearchError) as exc:
+        document.update(status="unavailable", detail=str(exc))
+        return document
+    try:
+        document["identity"] = _verified_identity(raw, target_document, project)
+    except ResearchError as exc:
+        document.update(status="identity_mismatch",
+                        detail=f"Ghidra identity does not match: {exc}")
+        return document
+    try:
+        document["result"] = _admit_emulation(raw, normalized)
+    except ResearchError as exc:
+        document.update(status="invalid", detail=str(exc))
+        return document
+    document["status"] = document["result"]["status"]
+    document["image_base"] = image_base
+    return document
 
 
 def _parser() -> argparse.ArgumentParser:
