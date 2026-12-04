@@ -1,73 +1,109 @@
 # Source budget
 
 The architectural target is 29,500 maintained physical lines, including tests.
-The preferred consolidation target was 21,800 and the hard acceptance ceiling was
-22,500. **The consolidated candidate does not meet the hard ceiling.** The
-measured census is 24,010 lines; the measured change from the consolidation
-baseline is +209 rather than the planned −2,004. No functionality, test coverage
-or scientific control was removed to force the number, and the difference is
-reported as a budget conflict rather than reclassified.
+The corrective consolidation aimed for 23,120, with 23,400 as the interim review
+threshold. The original 22,500 hard ceiling is not waived.
+
+**Measured current total: 24,106.** The corrective pass fixed the outstanding
+defects and completed the instructed representation/preparation/qualification
+consolidation, but the measured result is 986 above 23,120, 706 above the
+interim threshold and 1,606 above the 22,500 ceiling. This section records the
+actual reductions, the additions required by the corrective controls, and a
+concrete residual assessment.
 
 ## Current functional census
 
-Measured at the consolidated candidate with the reproduction command below.
+| Responsibility | Baseline `296f7be6` | Current | Net | Corrective-pass change |
+| --- | ---: | ---: | ---: | ---: |
+| Engine reconstruction | 150 | 150 | 0 | 0 |
+| Canonical workload contract | 2,765 | 2,776 | +11 | +1 |
+| OpenGL backend | 1,453 | 1,453 | 0 | 0 |
+| Metal backend | 3,141 | 3,111 | −30 | −78 |
+| Acquisition, adapters and replay | 3,924 | 3,982 | +58 | +12 |
+| Independent qualification | 2,923 | 2,898 | −25 | +13 |
+| Static reverse engineering | 810 | 810 | 0 | 0 |
+| Shader translation | 932 | 921 | −11 | 0 |
+| Native agent integration | 793 | 793 | 0 | 0 |
+| Shared enabling primitives | 835 | 884 | +49 | +20 |
+| Build and configuration | 163 | 163 | 0 | 0 |
+| Tests | 5,912 | 6,165 | +253 | +129 |
+| **Total** | **23,801** | **24,106** | **+305** | **+93** |
 
-| Responsibility | Baseline `296f7be6` | Current | Net | Preferred ceiling | Result |
-| --- | ---: | ---: | ---: | ---: | --- |
-| Engine reconstruction | 150 | 150 | 0 | 150 | within |
-| Canonical workload contract | 2,765 | 2,776 | +11 | 2,450 | over |
-| OpenGL backend | 1,453 | 1,453 | 0 | 1,420 | over |
-| Metal backend | 3,141 | 3,189 | +48 | 3,050 | over |
-| Acquisition, adapters and replay | 3,924 | 3,970 | +46 | 3,570 | over |
-| Independent qualification | 2,923 | 2,885 | −38 | 2,700 | over |
-| Static reverse engineering | 810 | 810 | 0 | 810 | within |
-| Shader translation | 932 | 921 | −11 | 880 | over |
-| Native agent integration | 793 | 793 | 0 | 793 | within |
-| Shared enabling primitives | 835 | 864 | +29 | 915 | within |
-| Build and configuration | 163 | 163 | 0 | 163 | within |
-| Tests | 5,912 | 6,036 | +124 | 5,596 | over |
-| **Total** | **23,801** | **24,010** | **+209** | **22,497** | **over** |
+The corrective pass reduced the Metal backend by 78 lines and kept every other
+production component within a few lines of the prior closure. Tests grew because
+the requested defect controls added coverage: the partial-content initialization
+regression, untouched-output readback, mixed comparison modes, missing historical
+collections, negative mip levels and the canonical view contract. The shared test
+helpers added lines while replacing call-site duplication; the net test effect is
+positive because the new controls are larger than the duplication removed.
 
-The plan's component mapping is used: the canonical workload contract is
-`renderer/workload.h`, `renderer/workload.mm`, `renderer/workload_io.h` and the
-shared serialized-workload view; shared enabling primitives include
-`draw_semantics.h`, `sha256.h`, evidence, comparison and process supervision;
-native agent integration and build configuration are the same source sets as the
-baseline table.
+## Delivered reductions
 
-## Where the planned saving did not materialise
+- four native workload accessors whose only responsibility was table access;
+- by-value operation copies in GL, Metal, adapters and the loader replaced with
+  borrowed immutable references;
+- one native loader decode-and-validate tail;
+- the obsolete `storage_only_allowed` validation parameter and unreachable
+  legacy branch;
+- Metal used-program recomputation, repeated uniform-extent derivation,
+  repeated texture-format derivation, repeated index-type/alignment derivation,
+  repeated clear-path decisions and the redundant attribute admission check;
+- qualification repeated expected-descriptor/state derivation, repeated
+  resource/owner/producer searches, the duplicate extent check and repeated
+  payload reading;
+- acquisition repeated phase initialization/finalization and repeated schedule
+  scans;
+- native test fixture-reset duplication and duplicated execution-cursor
+  sequences;
+- shared test replay orchestration, payload replacement and exact-comparison
+  helpers.
 
-The plan assumed that removing the embedded single-draw descriptor fields would
-remove a substantial parallel implementation. In the baseline those fields were
-a thin additional view over the same descriptors: the backends already executed
-the ordered tables, and the compatibility branches were small. Removing them
-saved the descriptor fields, accessors and representation conditionals, but the
-replacement work added more:
+## Why the target was not reached
 
-- the loader now contains an explicit historical-input normalization boundary
-  (deterministic target/program/operation construction, combined texture/binding
-  records, mip limits, sampler state and required-field refusals);
-- the shared native observer now constructs canonical one-operation storage
-  instead of assigning borrowed single-draw fields;
-- the native direct-workload control now builds canonical descriptor storage and
-  fixes up borrowed pointers for every mutation;
-- Metal gained the prepared texture-to-target ownership map and the readback
-  preparation operation, while the removed linear searches were smaller than
-  estimated;
-- tests increased because each compatibility regression and canonical fixture
-  needs explicit operation construction, and moving the comparator controls to
-  their functional owner did not reduce their size.
+The remaining maintained lines are predominantly distinct contracts, not
+duplicated implementations:
 
-The measured result is therefore a small net increase, not the planned large
-reduction. Reaching 22,500 would require deleting distinct behavioural controls
-or scientific implementation, which the project rules prohibit. The hard ceiling
-is reported as unmet for operator review.
+- `validation/qualify.py` and `tests/test_qualification.py` retain independent
+  observation, repeatability, omission, continuity, provenance, confinement and
+  evidence-integrity controls;
+- `tests/test_rendering.py` retains distinct rendering, translation, texture,
+  attachment, comparison and refusal controls;
+- `tests/direct_workload.mm` retains the native construction/execution lifecycle,
+  capture/observer safety controls and the direct-validator mutation matrix;
+- `renderer/workload.mm` is validation logic, not a second representation;
+- `renderer/metal/backend.mm` is capability admission, prepared resource state
+  and execution order.
+
+## Concrete residual assessment
+
+Target gap: 986 lines to 23,120; 706 lines to the 23,400 interim threshold.
+
+The following reductions are available, with their actual cost:
+
+| Candidate | Estimated lines | What is lost |
+| --- | ---: | --- |
+| Merge the translated uniform-binding and uniform-array tests into one parameterized test | ~50 | none; the same subcases and assertions are retained |
+| Merge the two ordered vertex-buffer/binding tests into one parameterized test | ~30 | none; both invariants remain as subcases |
+| Merge qualification and comparison fixture helpers | ~40 | none; the same evidence-admission matrices remain |
+| Collapse the remaining support fixture builders into parameterized forms | ~30 | none, provided every current fixture shape remains representable |
+| Remove shared-validator mutation cases duplicated in `tests/direct_workload.mm`, keeping one direct representative per family | ~90 | independent direct-construction refusal evidence for those fields; serialized-path coverage remains in `tests/test_workload.py` |
+| Merge the GL/Metal/ordered acceptance runners | ~40 | distinct acceptance-policy separation and independent Metal repeatability placement |
+| Remove the native capture-control state snapshots | ~60 | native state-restoration and exactly-once forwarding controls |
+| Remove the ordered observation restore/post state comparison | ~50 | independent before/after observation and ordered continuity controls |
+| **Total without removing scientific controls** | **~150** | none beyond parameterization risk |
+| **Total including removal of named controls** | **~390** | the named controls above |
+
+Even the complete removal of every named control would leave the repository
+above 22,500. Closing the remaining gap to 23,120 would require deleting a
+substantial part of the rendering, capture or qualification test suites, or
+removing validation/execution logic. That is a scope decision for the operator,
+not an equivalent consolidation.
 
 ## Reproduce the census
 
-Run from the checkout being measured. Count blank lines, comments and a final
-unterminated line. Immutable evidence, documentation and declarative fixture
-payloads are outside this census.
+Run from the checkout. Blank lines, comments and a final unterminated line are
+counted. Immutable evidence, documentation and declarative fixture payloads are
+outside the census.
 
 ```python
 import re
@@ -114,9 +150,7 @@ for path in subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\
 print(counts, sum(counts.values()))
 ```
 
-## Growth approval
-
-Growth approval rules are in [AGENTS.md](../AGENTS.md). Historical phase
-allocations and operator approvals are recoverable from the pinned Git
-revisions; they are not current authority. The current census above is the
-authoritative accounting for the consolidated candidate.
+Every maintained source file is assigned to exactly one component above; the
+component sum equals the total. Growth approval rules are in
+[AGENTS.md](../AGENTS.md). Historical phase allocations and operator approvals
+remain recoverable from pinned Git revisions and are not current authority.
