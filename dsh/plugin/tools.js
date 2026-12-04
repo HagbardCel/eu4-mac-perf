@@ -5,7 +5,7 @@
  * tool dispatcher.
  */
 import { randomBytes } from 'node:crypto'
-import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { confined } from './session.js'
@@ -60,11 +60,28 @@ function source(value, name, config, kind = 'file') {
     const resolved = realpathSync(path)
     const admitted = kind === 'directory' ? statSync(resolved).isDirectory() : statSync(resolved).isFile()
     if (!inside(realpathSync(base), resolved) || !admitted) throw refused()
+    if (kind === 'directory') verifyEvidenceTree(resolved, realpathSync(base), refused)
   } catch {
     throw refused()
   }
   return path
 }
+/** Reject symlinks and entries resolving outside the admitted diagnostic class. */
+function verifyEvidenceTree(root, base, refused) {
+  const pending = [root]
+  let entries = 0
+  while (pending.length) {
+    const current = pending.pop()
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (++entries > 20000 || entry.isSymbolicLink()) throw refused()
+      const child = join(current, entry.name)
+      const real = realpathSync(child)
+      if (!inside(base, real)) throw refused()
+      if (entry.isDirectory()) pending.push(child)
+    }
+  }
+}
+
 const optional = (argv, flag, value) => value === undefined ? argv : [...argv, flag, String(value)]
 
 const DEFINITIONS = [
@@ -106,7 +123,7 @@ const DEFINITIONS = [
     argv: (args, config) => {
       const argv = [
         '--backend', present(args.backend, 'backend'),
-        '--input', candidate(args.input, 'input', config),
+        '--input', source(args.input, 'input', config, 'directory'),
         '--out', candidate(args.out, 'out', config),
         ...(args.program === undefined ? [] : ['--program', candidate(args.program, 'program', config)]),
       ]
@@ -202,7 +219,7 @@ const DEFINITIONS = [
     module: 'tools.shader_translate',
     root: config => config.workspace,
     argv: (args, config) => [
-      '--input', candidate(args.input, 'input', config),
+      '--input', source(args.input, 'input', config, 'directory'),
       '--out', candidate(args.out, 'out', config),
     ],
   },
