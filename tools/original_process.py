@@ -33,6 +33,22 @@ class LaunchError(RuntimeError):
     """The original-process launch or its identity prerequisites failed."""
 
 
+def _library_uuid(path: Path) -> str | None:
+    """The approved Mach-O UUID of one supplied display library."""
+    try:
+        completed = process.run(["dwarfdump", "--uuid", str(path)], timeout=10)
+    except (OSError, TimeoutError):
+        return None
+    if completed.returncode != 0:
+        return None
+    for line in (completed.stdout or "").splitlines():
+        if "UUID:" in line:
+            token = line.split("UUID:", 1)[1].strip().split()
+            if token:
+                return token[0]
+    return None
+
+
 def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
             display_name: str, display_id: str, window_size: str, margin: str,
             display_origin: str, display_size: str,
@@ -47,6 +63,10 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
         raise LaunchError("executable identity does not match the pinned target")
     if not placement.is_file() or not isolate.is_file():
         raise LaunchError("display isolation libraries are absent")
+    placement_uuid = _library_uuid(placement)
+    isolate_uuid = _library_uuid(isolate)
+    if not placement_uuid or not isolate_uuid:
+        raise LaunchError("display library UUIDs are unavailable")
     if window_probe is not None:
         window_probe = Path(window_probe).expanduser().resolve()
         if not window_probe.is_file():
@@ -71,8 +91,10 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
             "window_size": window_size, "margin": margin,
             "placement_library": str(placement.resolve()),
             "placement_library_sha256": sha256_file(placement),
+            "placement_library_uuid": placement_uuid,
             "isolation_library": str(isolate.resolve()),
             "isolation_library_sha256": sha256_file(isolate),
+            "isolation_library_uuid": isolate_uuid,
             "window_probe": str(window_probe) if window_probe else None,
             "window_probe_sha256": (sha256_file(window_probe)
                                     if window_probe else None),
@@ -320,8 +342,10 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
     try:
         with tempfile.TemporaryDirectory(prefix="eu4-original-") as temporary:
             spec_path = Path(temporary) / "spec.json"
+            budget = max(1.0, deadline - time.monotonic() - cleanup_reserve)
             spec = dict(request, exe=str(Path(exe).resolve()),
-                        out=str(observation_path))
+                        out=str(observation_path),
+                        deadline_monotonic=time.monotonic() + budget)
             spec_path.write_text(json.dumps(spec), encoding="utf-8")
             environment = dict(os.environ, EU4_TRACE_SPEC=str(spec_path),
                                EU4_REPO_ROOT=str(REPO_ROOT))
@@ -329,7 +353,6 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                        f"script exec(compile(open({str(script)!r}).read(), "
                        f"{str(script)!r}, 'exec'))"]
             try:
-                budget = max(1.0, deadline - time.monotonic() - cleanup_reserve)
                 completed = process.run(
                     command, timeout=budget,
                     cwd=str(Path(exe).resolve().parent), env=environment)

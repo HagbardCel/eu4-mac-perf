@@ -37,8 +37,8 @@ and the decisions required are recorded in the
 
 | Record | Value |
 | --- | --- |
-| Localized source census | 30,691 maintained lines, **1,191 over** the 29,500 architectural target; see [budget.md](budget.md) |
-| Maintained Python suite | 132 tests, all pass; five evidence/host-dependent skips |
+| Foundation source census | 31,001 maintained lines, **301 over** the proposed 30,700 localized ceiling and 1,501 over the 29,500 target; see [budget.md](budget.md) |
+| Maintained Python suite | 137 tests, all pass; five evidence/host-dependent skips |
 | Native DSH integration | 6 tests, all pass |
 | Trusted self-test | Ten mandatory cases exact; aggregate `fail` by design |
 | Read isolation | Tool-level path admission only; DSH read denial not established |
@@ -117,7 +117,7 @@ qualification.
 
 | Control | Result |
 | --- | --- |
-| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 132 tests, all pass; five evidence- or host-dependent cases skipped in the Ghidra-provisioned run |
+| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 137 tests, all pass; five evidence- or host-dependent cases skipped in the Ghidra-provisioned run |
 | Native DSH integration (`node --test dsh/plugin/tests/integration.test.js`) | 6 tests, all pass |
 | Trusted qualification self-test | all ten mandatory cases returned `exact`; `--self-test` never produces an aggregate pass |
 | Native tool surface | `eu4_replay` ordered observations, `eu4_compare` image and manifest modes, `eu4_translate` and `eu4_inspect` route through the existing CLIs; path admission and mixed-mode refusal are unchanged |

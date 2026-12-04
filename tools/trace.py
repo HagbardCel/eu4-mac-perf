@@ -163,17 +163,22 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
     loaded = observation.get("loaded_libraries")
     if not isinstance(loaded, dict):
         raise TraceError("the trace did not observe the loaded isolation libraries")
-    for role, expected, digest in (
+    for role, expected, digest, uuid in (
             ("placement", display.get("placement_library"),
-             display.get("placement_library_sha256")),
+             display.get("placement_library_sha256"),
+             display.get("placement_library_uuid")),
             ("isolation", display.get("isolation_library"),
-             display.get("isolation_library_sha256"))):
+             display.get("isolation_library_sha256"),
+             display.get("isolation_library_uuid"))):
         record = loaded.get(role)
         if (not isinstance(record, dict) or record.get("valid") is not True or
                 record.get("path") != expected or
                 not isinstance(record.get("uuid"), str) or not record["uuid"]):
             raise TraceError(
                 f"the {role} library was not observed as loaded")
+        if uuid is not None and record["uuid"] != uuid:
+            raise TraceError(
+                f"the loaded {role} library UUID does not match the approved library")
         try:
             observed_digest = sha256_file(Path(record["path"]))
         except OSError:

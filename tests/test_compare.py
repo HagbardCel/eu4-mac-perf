@@ -48,7 +48,12 @@ class ObservationComparisonTests(unittest.TestCase):
         reference = self.manifest(reference_dir, reference_entries, "reference")
         candidate = self.manifest(candidate_dir, candidate_entries,
                                   candidate_execution)
-        reference["input_sha256"] = candidate["input_sha256"] = "f" * 64
+        workload = b'{"operations": []}'
+        for manifest, directory in ((reference, reference_dir),
+                                    (candidate, candidate_dir)):
+            (directory / "workload.json").write_bytes(workload)
+            manifest["input"] = str(directory)
+            manifest["input_sha256"] = hashlib.sha256(workload).hexdigest()
         return compare_observations(
             reference, candidate, reference_dir=reference_dir,
             candidate_dir=candidate_dir, first_operation=first_operation,
@@ -214,7 +219,25 @@ class ObservationComparisonTests(unittest.TestCase):
                 candidate_dir=candidate_dir, first_operation=0)
         matching = run("a" * 64, "a" * 64)
         self.assertEqual(matching["correspondence"]["workload"], "matched")
-        self.assertIsNotNone(matching["verified_prefix"])
+        self.assertEqual(matching["correspondence"]["provenance"], "declared")
+        self.assertIsNone(matching["verified_prefix"])
+        reference_dir = support.scratch(self, prefix="reference-")
+        candidate_dir = support.scratch(self, prefix="candidate-")
+        workload = b'{"operations": []}'
+        digest = hashlib.sha256(workload).hexdigest()
+        reference = self.manifest(reference_dir, entries, "reference")
+        candidate = self.manifest(candidate_dir, entries, "completed")
+        for manifest, directory in ((reference, reference_dir),
+                                    (candidate, candidate_dir)):
+            (directory / "workload.json").write_bytes(workload)
+            manifest["input"] = str(directory)
+            manifest["input_sha256"] = digest
+        established = compare_observations(
+            reference, candidate, reference_dir=reference_dir,
+            candidate_dir=candidate_dir, first_operation=0)
+        self.assertEqual(established["correspondence"]["provenance"],
+                         "established")
+        self.assertIsNotNone(established["verified_prefix"])
         mismatched = run("a" * 64, "b" * 64)
         self.assertEqual(mismatched["correspondence"]["workload"], "mismatched")
         self.assertEqual(mismatched["status"], "incomplete")

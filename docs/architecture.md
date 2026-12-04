@@ -146,8 +146,10 @@ The typed contract additionally represents a generic constant vertex-attribute
 value and cube textures with six faces per level. Both are required by the
 retained authentic frame; neither introduces a second renderer or a case-specific
 branch. Target-backed attachment storage remains 2D-only. OpenGL admits RGB8
-attachments for the retained terrain prepass; Metal refuses constant
-attributes, cube textures and target internal formats other than single-sample RGBA8 precisely.
+attachments for the retained terrain prepass; Metal admits normalized and
+constant vertex attributes, cube textures with captured LOD limits, and
+single-sample RGB8 and RGBA8 colour attachments, while other target internal
+formats remain refused precisely.
 
 Evidence discovery (`tools/evidence.inventory`) reads the root's existing
 records; it writes no index and reads no payload. Bounded workload inspection

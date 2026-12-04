@@ -130,9 +130,11 @@ def main(debugger):
             observation["status"] = "unknown-function"
             return
         process.Continue()
-        deadline = time.time() + float(spec["timeout"])
+        deadline = spec.get("deadline_monotonic")
+        if not isinstance(deadline, (int, float)):
+            deadline = time.monotonic() + float(spec["timeout"])
         thread = None
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             state = process.GetState()
             if state in (lldb.eStateExited, lldb.eStateDetached, lldb.eStateCrashed):
                 observation["final_state"] = str(state)
@@ -197,6 +199,7 @@ def main(debugger):
                 if repo and repo not in sys.path:
                     sys.path.insert(0, repo)
                 from tools import process as process_owner
+                remaining = deadline - time.monotonic()
                 probed = process_owner.run(
                     [window_probe, "--pid", str(process.GetProcessID()),
                      "--window-pos", str(display.get("window_pos", "")),
@@ -204,7 +207,7 @@ def main(debugger):
                      "--display-id", str(display.get("id", "")),
                      "--display-origin", str(display.get("origin", "")),
                      "--display-size", str(display.get("size", ""))],
-                    timeout=10)
+                    timeout=min(10.0, max(0.1, remaining)))
                 if probed.returncode == 0:
                     observation["window_observation"] = json.loads(probed.stdout)
                 else:

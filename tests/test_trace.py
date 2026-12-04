@@ -43,10 +43,12 @@ def observation(spec: dict, *, status: str = "observed") -> dict:
     loaded = {
         "placement": {"path": display.get("placement_library"),
                       "valid": True, "load_address": 0x1000,
-                      "uuid": "placement-uuid"},
+                      "uuid": display.get("placement_library_uuid")
+                      or "placement-uuid"},
         "isolation": {"path": display.get("isolation_library"),
                       "valid": True, "load_address": 0x2000,
-                      "uuid": "isolation-uuid"}}
+                      "uuid": display.get("isolation_library_uuid")
+                      or "isolation-uuid"}}
     document = dict(MANIFEST, status=status,
                     launch={"executable": spec["exe"]},
                     function={"frame": spec["function"], "entry_rva": spec["rva"],
@@ -87,7 +89,9 @@ class TraceRequestTests(unittest.TestCase):
                    "display": {"placement_library": str(placement),
                                "isolation_library": str(isolate),
                                "placement_library_sha256": trace.sha256_file(placement),
-                               "isolation_library_sha256": trace.sha256_file(isolate)}}
+                               "isolation_library_sha256": trace.sha256_file(isolate),
+                               "placement_library_uuid": "U",
+                               "isolation_library_uuid": "U"}}
         base = {"exe": "/pinned/eu4", "function": "GfxSetConstantBuffer",
                 "rva": "0x15ec36a", "registers": ["rdi"],
                 "memory": request["memory"], "display": request["display"]}
@@ -115,7 +119,8 @@ class TraceRequestTests(unittest.TestCase):
                 ("return pc", lambda item: item.update(return_pc=0x100000FF1)),
                 ("stack", lambda item: item.update(exit_rsp=0x700000010)),
                 ("thread", lambda item: item.update(return_thread_id=8)),
-                ("loaded library", lambda item: item["loaded_libraries"]["placement"].update(valid=False))):
+                ("loaded library", lambda item: item["loaded_libraries"]["placement"].update(valid=False)),
+                ("loaded uuid", lambda item: item["loaded_libraries"]["placement"].update(uuid="other"))):
             with self.subTest(name=name):
                 refused = observation(base)
                 mutate(refused)
@@ -189,7 +194,9 @@ class TraceRequestTests(unittest.TestCase):
             return (TARGET["sha256"] if Path(path).resolve() == exe.resolve()
                     else "a" * 64)
         with mock.patch.object(trace.original_process, "sha256_file",
-                               side_effect=digest):
+                               side_effect=digest), \
+                mock.patch.object(trace.original_process, "_library_uuid",
+                                  return_value="U"):
             request = trace.original_process.prepare(
                 exe=exe, placement=placement, isolate=isolate,
                 window_pos="1755,27", display_name="EU4 Test", display_id="8",
@@ -353,6 +360,8 @@ class TraceRequestTests(unittest.TestCase):
                     else "a" * 64)
         with mock.patch.object(trace.original_process, "sha256_file",
                                side_effect=digest), \
+                mock.patch.object(trace.original_process, "_library_uuid",
+                                  return_value="U"), \
                 mock.patch.object(trace.original_process.process, "run") as spawned:
             with self.assertRaisesRegex(trace.TraceError, "placement probe"):
                 trace.observe(exe, "GfxSetConstantBuffer", "0x15ec36a",
@@ -415,6 +424,8 @@ class TraceRequestTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, "", "")
         with mock.patch.object(trace.original_process, "sha256_file",
                                side_effect=digest), \
+                mock.patch.object(trace.original_process, "_library_uuid",
+                                  return_value="U"), \
                 mock.patch.object(trace, "sha256_file", side_effect=digest), \
                 mock.patch.object(trace.original_process.process, "run",
                                   side_effect=spawn):

@@ -13,6 +13,8 @@ import re
 import sys
 from pathlib import Path
 
+from tools.evidence import sha256_file
+
 import numpy as np
 
 from tools.evidence import EvidenceError, verified_file
@@ -173,6 +175,19 @@ def _manifest_records(manifest: dict, *,
         previous = key
         records[key] = record
     return records, problems
+
+
+def _workload_provenance(manifest: object) -> bool:
+    """Whether the declared identity matches the admitted workload.json input."""
+    if not isinstance(manifest, dict):
+        return False
+    declared, location = manifest.get("input_sha256"), manifest.get("input")
+    if not isinstance(declared, str) or not isinstance(location, str):
+        return False
+    try:
+        return sha256_file(Path(location) / "workload.json") == declared
+    except OSError:
+        return False
 
 
 def compare_observations(reference: dict, candidate: dict, *,
@@ -345,6 +360,8 @@ def compare_observations(reference: dict, candidate: dict, *,
     if operation_count is not None and last_operation >= cursor:
         unobserved.append({"first_operation": cursor,
                            "last_operation": last_operation})
+    expected_provenance = _workload_provenance(reference)
+    actual_provenance = _workload_provenance(candidate)
     evidence_gap = bool(problems or first_gap or missing or unexpected or
                         incompatible or invalid)
     schedule_valid = not evidence_gap
@@ -354,14 +371,19 @@ def compare_observations(reference: dict, candidate: dict, *,
     return {
         "status": status,
         "exact": status == "exact",
-        "correspondence": {"workload": correspondence},
+        "correspondence": {
+            "workload": correspondence,
+            "provenance": ("established" if expected_provenance and actual_provenance
+                           else "declared" if correspondence == "matched"
+                           else "unestablished")},
         "observations": len(keys),
         "matched_observations": [
             {"operation": key[0], "target": key[1]} for key in matched],
         "verified_prefix": ({
             "first_operation": first_operation,
             "last_operation": verified[-1],
-        } if verified and schedule_valid and correspondence == "matched" else None),
+        } if (verified and schedule_valid and correspondence == "matched"
+              and expected_provenance and actual_provenance) else None),
         "first_observed_divergence": first_divergence,
         "first_evidence_gap": first_gap,
         "missing": [{"operation": key[0], "target": key[1]} for key in missing],
