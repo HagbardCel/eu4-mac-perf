@@ -40,7 +40,7 @@ and the decisions required are recorded in the
 | Foundation source census | 31,001 maintained lines, **301 over** the proposed 30,700 localized ceiling and 1,501 over the 29,500 target; see [budget.md](budget.md) |
 | Maintained Python suite | 137 tests, all pass; five evidence/host-dependent skips |
 | Native DSH integration | 6 tests, all pass |
-| Trusted self-test | Ten mandatory cases exact; aggregate `fail` by design |
+| Trusted self-test | Executed at `0aec2b5c`; ten mandatory cases exact, aggregate `fail` by design. The earlier 2f5235e2 execution is not claimed for later heads. |
 | Read isolation | Tool-level path admission only; DSH read denial not established |
 | Remaining workbench allocation | 2,700–4,400 lines submitted for operator review |
 

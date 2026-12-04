@@ -14,7 +14,11 @@ by 1,501. The net-neutral objective is therefore not met; the smallest justified
 increase is disclosed here. No expansion is approved, and the read-isolation
 decision in `docs/architecture.md` remains an operator gate.
 
-## Current functional census
+## Historical localized closure census
+
+This pinned table records the earlier localized closure state, not the current
+capability. The authoritative current census is the foundation-closure table
+under "Workbench expansion census".
 
 | Responsibility | Baseline `296f7be6` | Current | Net | Corrective-pass change |
 | --- | ---: | ---: | ---: | ---: |

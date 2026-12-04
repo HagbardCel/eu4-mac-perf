@@ -84,3 +84,18 @@ the operator decision is recorded there.
 Census: `dac6b496` 24,174 → `e8b48c44` 29,097 → `e2ee261f` 30,236 → this
 boundary **30,691** (+455; 1,191 over 29,500). The read-isolation decision is in
 [architecture.md](../architecture.md); it remains an operator gate.
+
+
+## Foundation closure Q01–Q08 (reviewed `4ea0404c`)
+
+| Finding | Correction | Verification |
+| --- | --- | --- |
+| Q01 | Adapters declare the supported semantic scope; internal windows are not treated as full candidate execution | Unsupported-internal-window and unsupported instruction-window controls |
+| Q02 | Execution, observed agreement/divergence and completeness separated; candidate failure is an execution error | Failure and incomplete-divergence controls |
+| Q03–Q05 | Generation identity (start + executable) before any signal, absence vs query failure, pid-record reconciliation, failure-independent finalization with blocked settings | Identity mismatch, query failure, pid reuse, cleanup exception, cancellation-after-acquisition controls |
+| Q06/Q07 | Shared monotonic deadline and probe budget; approved library UUIDs admitted and matched against the loaded identity | Trace admission and real-Ghidra integrations |
+| Q08 | Declared identity distinguished from provenance established against the admitted workload input | Identical-valid-unverified-digest control |
+
+Census: `4ea0404c` 30,691 → this foundation **31,001** (+310; 301 over the proposed
+30,700 ceiling). The increase is the mandated verification; no expansion is
+approved. The architecture statement for Metal attributes/cube/RGB8 was corrected.
