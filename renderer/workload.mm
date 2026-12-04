@@ -1871,7 +1871,14 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                    update->data.size);
             continue;
         }
-        if (operation->kind == EU4_OP_FRAME) continue;
+        if (operation->kind == EU4_OP_FRAME) {
+            if (i == 0) {
+                result = fail(reason, reason_size,
+                              @"a frame boundary must follow an operation");
+                break;
+            }
+            continue;
+        }
         result = fail(reason, reason_size, @"operation %zu has an unknown kind", i);
     }
     for (size_t i = 0; i < workload->buffer_count; i++) free(effective[i]);

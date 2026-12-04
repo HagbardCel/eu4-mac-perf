@@ -1285,6 +1285,26 @@ vertex vout vertex_main(vin in [[stage_in]],
                     if backend == "metal":
                         self.assertEqual(report["gpu"]["submissions"],
                                          submissions)
+        # Observation before and after an interior frame boundary is ordered;
+        # an observation scheduled at the boundary itself is refused consistently.
+        from tools.replay import replay
+        document["operations"] = [clear, {"kind": "frame"}, draw]
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        for backend in ("gl", "metal"):
+            with self.subTest(observations=backend):
+                _, _, manifest = support.replay_run(
+                    self, backend, directory,
+                    program=program if backend == "metal" else None,
+                    observations=[(0, 0), (2, 0)])
+                self.assertEqual(len(manifest["observations"]), 2)
+                refused = replay(
+                    backend, directory, support.scratch(self),
+                    program=program if backend == "metal" else None,
+                    observations=[(0, 0), (1, 0), (2, 0)])
+                self.assertFalse(refused["ok"], refused)
+                self.assertEqual(refused["execution"], "unsupported", refused)
+                self.assertIn("frame boundary", refused["reason"].lower())
 
     def test_ordered_vertex_buffer_update(self):
         support.host(self, "gl")

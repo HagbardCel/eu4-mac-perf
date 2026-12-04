@@ -2418,6 +2418,18 @@ static Eu4Status bind_command_buffer(Eu4MetalResources *resources,
                                      id<MTLCommandBuffer> command, char *reason,
                                      size_t reason_size) {
     if (resources->command == nil) {
+        /* Only the initial association of a submission is implicit. After a
+           completed submission the cursor is advanced and the successor must be
+           associated through metal_frame_transition, never by an ordinary
+           operation or readback. */
+        if (resources->next_operation != 0) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a new command buffer requires the frame transition");
+        }
+        if (command.status != MTLCommandBufferStatusNotEnqueued) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the new command buffer is not encodable");
+        }
         resources->command = command;
         return EU4_OK;
     }
@@ -2442,6 +2454,15 @@ Eu4Status metal_complete_submission(Eu4MetalResources *resources,
     if (command.status != MTLCommandBufferStatusCompleted) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the associated submission has not completed");
+    }
+    const size_t operations = resources->workload->operation_count;
+    if (resources->next_operation >= operations ||
+        resources->next_operation + 1 >= operations ||
+        resources->workload->operations[resources->next_operation].kind !=
+            EU4_OP_FRAME) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the operation cursor is not at an admissible interior "
+                          "frame boundary");
     }
     resources->command = nil;
     return EU4_OK;
@@ -2468,6 +2489,10 @@ Eu4Status metal_frame_transition(Eu4MetalResources *resources, size_t index,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "frame transition %zu is not the next admissible "
                           "operation", index);
+    }
+    if (index + 1 >= operations) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "a frame transition requires a following operation");
     }
     if (resources->workload->operations[index].kind != EU4_OP_FRAME) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,

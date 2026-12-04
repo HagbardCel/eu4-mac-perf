@@ -785,6 +785,10 @@ fragment float4 direct_fragment() {
                         }
                         [a commit];
                         [a waitUntilCompleted];
+                        if (metal_complete_submission(bound, a, reason,
+                                                      sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("completion outside an admissible boundary was admitted");
+                        }
                     }
                     metal_release(bound);
 
@@ -831,6 +835,20 @@ fragment float4 direct_fragment() {
                         if (metal_complete_submission(framed, first, reason,
                                                       sizeof(reason)) != EU4_INVALID_INPUT) {
                             fail("completed submission was released twice");
+                        }
+                        {
+                            id<MTLCommandBuffer> direct = [queue commandBuffer];
+                            id<MTLTexture> observed = nil;
+                            if (metal_prepare_readback(framed, 0, direct, &observed,
+                                                       reason, sizeof(reason)) !=
+                                EU4_INVALID_INPUT) {
+                                fail("readback reassociated after completion");
+                            }
+                            if (metal_execute_operation(framed, 2, direct, reason,
+                                                        sizeof(reason)) !=
+                                EU4_INVALID_INPUT) {
+                                fail("ordinary operation reassociated after completion");
+                            }
                         }
                         if (metal_frame_transition(framed, 1, first, reason,
                                                    sizeof(reason)) != EU4_INVALID_INPUT) {

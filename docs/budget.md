@@ -200,7 +200,8 @@ groups = {
     "qualification": lambda p: p.startswith("validation/"),
     "research": lambda p: p.startswith("tools/research.py")
         or p.startswith("tools/ghidra/") or p in ("tools/emulate.py",
-                                                   "tools/trace.py")
+                                                   "tools/trace.py",
+                                                   "tools/function_differential.py")
         or p.startswith("tools/trace/"),
     "shader": lambda p: p == "tools/shader_translate.py",
     "agent": lambda p: p in ("dsh/run.py", "dsh/__init__.py",

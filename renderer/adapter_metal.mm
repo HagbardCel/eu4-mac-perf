@@ -477,11 +477,10 @@ static Eu4Status replay(const Eu4Workload *workload,
                 }
                 status = metal_frame_transition(resources, i, command, reason,
                                                 reason_size);
-                if (status != EU4_OK) break;
-                continue;
+            } else {
+                status = metal_execute_operation(resources, i, command, reason,
+                                                 reason_size);
             }
-            status = metal_execute_operation(resources, i, command, reason,
-                                             reason_size);
             while (status == EU4_OK && observations != NULL &&
                    next_observation < observations->count &&
                    observations->items[next_observation].operation == i) {
