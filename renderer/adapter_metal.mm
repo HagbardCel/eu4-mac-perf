@@ -273,17 +273,6 @@ static Eu4Status load_program_document(NSString *directory,
     if (uniform_data != nil) [retained addObject:uniform_data];
     return EU4_OK;}
 
-static Eu4Status load_program(NSString *artifact, size_t uniform_bound,
-                              Eu4MetalProgram *program, NSMutableArray *retained,
-                              char *reason, size_t reason_size) {
-    NSDictionary *document = nil;
-    Eu4Status status = read_document(artifact, &document, reason, reason_size);
-    if (status != EU4_OK) return status;
-    return load_program_document([artifact stringByDeletingLastPathComponent],
-                                 document, uniform_bound, program, retained,
-                                 reason, reason_size);
-}
-
 /* Parse the ordered program index. */
 static Eu4Status load_program_index(NSString *path, size_t program_count,
                                     size_t uniform_bound, Eu4MetalProgram *programs,
@@ -353,7 +342,6 @@ static Eu4Status load_program_index(NSString *path, size_t program_count,
 }
 
 static size_t uniform_bound(const Eu4Workload *workload) {
-    if (workload->operations == NULL) return workload->uniform_count;
     size_t bound = 0;
     for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
         Eu4Operation operation = eu4_workload_operation(workload, i);
@@ -397,8 +385,7 @@ static Eu4Status replay(const Eu4Workload *workload,
     status = metal_prepare(device, workload, programs, program_count,
                            &resources, reason, reason_size);
     const Eu4Target *output = eu4_workload_output(workload);
-    const uint32_t target_index =
-        workload->operations != NULL ? workload->output_target : 0;
+    const uint32_t target_index = workload->output_target;
     if (status == EU4_OK && output == NULL) {
         snprintf(reason, reason_size, "the workload has no output attachment");
         status = EU4_INVALID_INPUT;
@@ -566,19 +553,19 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path
                           "no workload was supplied");
     }
     if (omit) {
-        if (workload->operations != NULL) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "ordered workloads do not support Metal omission");
-        }
         const Eu4Target *target = eu4_workload_output(workload);
-        if (target == NULL ||
-            target->initialization != EU4_ATTACHMENT_SEED) {
+        const bool single_seeded_draw =
+            workload->operation_count == 1 &&
+            workload->operations[0].kind == EU4_OP_DRAW &&
+            workload->operations[0].value.draw.target == workload->output_target;
+        if (target == NULL || target->initialization != EU4_ATTACHMENT_SEED ||
+            !single_seeded_draw) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "Metal omission requires a seeded single-draw target");
+                              "Metal omission requires one seeded draw to the "
+                              "output target");
         }
     }
-    const size_t program_count =
-        workload->operations != NULL ? workload->program_count : 1;
+    const size_t program_count = workload->program_count;
     __attribute__((objc_precise_lifetime)) NSMutableArray *retained =
         [NSMutableArray array];
     __attribute__((objc_precise_lifetime)) NSMutableData *storage =
@@ -589,29 +576,19 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path
     }
     Eu4MetalProgram *programs = (Eu4MetalProgram *)storage.mutableBytes;
     memset(programs, 0, storage.length);
-    std::vector<bool> present(program_count, false);
     for (size_t i = 0; i < program_count; i++) {
         programs[i].constants_binding = EU4_METAL_NO_BINDING;
         programs[i].uniform_binding = EU4_METAL_NO_BINDING;
     }
     if (program_path != NULL && program_path[0] != 0) {
-        NSString *path = absolute_path(program_path);
-        Eu4Status status;
-        if (workload->operations != NULL) {
-            status = load_program_index(path, program_count, uniform_bound(workload),
-                                        programs, retained, reason, reason_size);
-        } else {
-            status = load_program(path, uniform_bound(workload), &programs[0],
-                                  retained, reason, reason_size);
-        }
+        Eu4Status status = load_program_index(
+            absolute_path(program_path), program_count, uniform_bound(workload),
+            programs, retained, reason, reason_size);
         if (status != EU4_OK) return status;
-        for (size_t i = 0; i < program_count; i++) {
-            present[i] = programs[i].vertex.data != NULL;
-        }
     }
     std::vector<const Eu4MetalProgram *> table(program_count, nullptr);
     for (size_t i = 0; i < program_count; i++) {
-        table[i] = present[i] ? &programs[i] : nullptr;
+        if (programs[i].vertex.data != NULL) table[i] = &programs[i];
     }
     /* `programs` and every retained source must outlive execution. */
     Eu4Status status = replay(workload, table.data(), program_count, omit,

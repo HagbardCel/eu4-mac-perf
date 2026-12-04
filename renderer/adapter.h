@@ -49,8 +49,8 @@ static inline Eu4Status eu4_observation_schedule_check(
         snprintf(reason, reason_size, "an observation schedule has no items");
         return EU4_INVALID_INPUT;
     }
-    size_t operations = eu4_workload_operation_count(workload);
-    size_t targets = workload->operations != NULL ? workload->target_count : 1;
+    size_t operations = workload->operation_count;
+    size_t targets = workload->target_count;
     for (size_t i = 0; i < schedule->count; i++) {
         const Eu4Observation *observation = &schedule->items[i];
         if (observation->operation >= operations ||

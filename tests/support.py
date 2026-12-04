@@ -195,6 +195,12 @@ def refused(test, fixture: str, backend: str, mutate, status: str, reason: str,
     write_workload(directory, document)
     return assert_refusal(test, backend, directory, program, status, reason)
 
+def artifact(program: Path) -> dict:
+    """One translated program artifact named by the index."""
+    index = json.loads(program.read_text())
+    return json.loads((program.parent / index["programs"][0]["artifact"]).read_text())
+
+
 def translate(test, directory: Path) -> Path:
     """Translate one workload and return its derived program artifact."""
     if not all(shutil.which(tool) for tool in ("glslangValidator", "spirv-cross")):

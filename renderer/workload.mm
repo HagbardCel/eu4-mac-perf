@@ -584,49 +584,6 @@ static Eu4Status load_texture_bindings(NSArray *records, NSDictionary *indices,
         }, reason, size);
 }
 
-static Eu4Status load_textures(Eu4Loader *loader, Eu4Workload *workload,
-                               NSDictionary *root, char *reason, size_t size) {
-    NSArray *records = eu4_io_array(root, @"textures");
-    bool explicit_bindings = root[@"texture_bindings"] != nil;
-    NSMutableDictionary *indices = [NSMutableDictionary dictionary];
-    if (explicit_bindings) {
-        Eu4Status status = load_texture_resources(loader, workload, records, indices,
-                                                  reason, size);
-        if (status != EU4_OK) return status;
-        return load_texture_bindings(eu4_io_array(root, @"texture_bindings"), indices,
-                                     &workload->texture_bindings,
-                                     &workload->texture_binding_count, reason, size);
-    }
-    /* Frozen form: one texture resource per binding record. */
-    Eu4Status status = decode_records(
-        records, &workload->textures, &workload->texture_count, @"textures",
-        [&](NSDictionary *record, Eu4Texture &texture, NSUInteger i) {
-            if (record[@"gl_sampler"] != nil) {
-                id gl = record[@"gl_sampler"];
-                if (![gl isKindOfClass:NSDictionary.class] ||
-                    !eu4_io_field(gl, @"base_level", &texture.base_level) ||
-                    !eu4_io_field(gl, @"max_level", &texture.max_level)) {
-                    return fail(reason, size,
-                                @"legacy texture has incomplete mip level limits");
-                }
-            }
-            return load_texture_body(loader, record, &texture, i, reason, size);
-        }, reason, size);
-    if (status != EU4_OK) return status;
-    return decode_records(
-        records, &workload->texture_bindings, &workload->texture_binding_count,
-        @"texture binding",
-        [&](NSDictionary *record, Eu4TextureBinding &binding, NSUInteger i) {
-            binding.texture_index = (uint32_t)i;
-            if (!eu4_io_field(record, @"unit", &binding.unit) ||
-                !load_texture_sampler(record, &binding.sampler))
-                return fail(reason, size,
-                            @"texture binding %lu has incomplete state",
-                            (unsigned long)i);
-            return EU4_OK;
-        }, reason, size);
-}
-
 static Eu4Status load_samplers(NSArray *records, Eu4SamplerBinding **out,
                                size_t *count, char *reason, size_t size) {
     return decode_records(
@@ -903,7 +860,8 @@ static Eu4Status load_draw_operation(Eu4Loader *loader, Eu4Workload *workload,
         !optional_array(record, @"uniforms", &uniforms) ||
         !optional_array(record, @"texture_bindings", &bindings) ||
         !optional_array(record, @"samplers", &samplers)) {
-        return fail(reason, size, @"operation %lu has a malformed collection",
+        return fail(reason, size,
+                    @"operation %lu has a malformed collection or array",
                     (unsigned long)ordinal);
     }
     status = load_attributes(loader, workload, attributes, &draw->attributes,
@@ -1924,22 +1882,110 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
     if (workload == NULL) {
         return fail(reason, reason_size, @"no workload was supplied");
     }
-    if (workload->operations != NULL) {
-        return validate_ordered(workload, reason, reason_size);
+    return validate_ordered(workload, reason, reason_size);
+}
+
+/* The sole historical compatibility boundary: normalize the frozen single-draw
+ * serialized record into the canonical one-operation document before any typed
+ * descriptor exists. Resource identities, mip limits, sampler state and every
+ * required-field refusal are preserved; nothing the historical reader refused
+ * becomes defaulted. */
+static Eu4Status normalize_single_draw(NSDictionary *root,
+                                       NSMutableDictionary **out,
+                                       char *reason, size_t size) {
+    NSDictionary *target = root[@"target"];
+    NSDictionary *program = root[@"program"];
+    if (![target isKindOfClass:NSDictionary.class]) {
+        return fail(reason, size, @"workload has no target");
     }
-    const Eu4Target *target = &workload->target;
-    if (target->color_texture >= 0) {
-        return fail(reason, reason_size,
+    if (![program isKindOfClass:NSDictionary.class]) {
+        return fail(reason, size, @"workload has no program");
+    }
+    if (target[@"color_texture"] != nil) {
+        return fail(reason, size,
                     @"a single-draw target cannot alias a texture resource");
     }
-    Eu4Status status = validate_target_descriptor(target, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = validate_program_descriptor(&workload->program, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = validate_resource_tables(workload, false, reason, reason_size);
-    if (status != EU4_OK) return status;
-    Eu4DrawOperation draw = eu4_workload_single_draw_view(workload);
-    return validate_draw_operation(workload, &draw, NULL, 0, reason, reason_size);
+    NSMutableDictionary *document = [root mutableCopy];
+    for (NSString *key in @[@"target", @"program", @"draw", @"state",
+                            @"attributes", @"uniforms", @"samplers",
+                            @"texture_bindings"]) {
+        [document removeObjectForKey:key];
+    }
+    NSMutableDictionary *target_record = [target mutableCopy];
+    target_record[@"id"] = @"target-0";
+    NSMutableDictionary *program_record = [program mutableCopy];
+    program_record[@"id"] = @"program-0";
+    document[@"targets"] = @[target_record];
+    document[@"programs"] = @[program_record];
+    document[@"output"] = @"target-0";
+    NSMutableDictionary *operation = [@{@"kind": @"draw", @"target": @"target-0",
+                                        @"program": @"program-0"} mutableCopy];
+    for (NSString *key in @[@"state", @"draw", @"attributes", @"uniforms",
+                            @"samplers", @"texture_bindings"]) {
+        if (root[key] != nil) operation[key] = root[key];
+    }
+    document[@"operations"] = @[operation];
+    *out = document;
+
+    if (root[@"textures"] == nil) {
+        return fail(reason, size, @"textures must be an array");
+    }
+    if (root[@"texture_bindings"] != nil) {
+        return [root[@"texture_bindings"] isKindOfClass:NSArray.class]
+                   ? EU4_OK
+                   : fail(reason, size, @"texture binding must be an array");
+    }
+    NSArray *records = eu4_io_array(root, @"textures");
+    if (records == nil) return fail(reason, size, @"textures must be an array");
+    NSMutableArray *resources = [NSMutableArray arrayWithCapacity:records.count];
+    NSMutableArray *bindings = [NSMutableArray arrayWithCapacity:records.count];
+    for (NSUInteger i = 0; i < records.count; i++) {
+        NSDictionary *record = records[i];
+        if (![record isKindOfClass:NSDictionary.class]) {
+            return fail(reason, size, @"texture %lu is not an object",
+                        (unsigned long)i);
+        }
+        NSString *identity = [NSString stringWithFormat:@"texture-%lu",
+                              (unsigned long)i];
+        NSMutableDictionary *resource = [NSMutableDictionary dictionary];
+        resource[@"id"] = identity;
+        for (NSString *key in @[@"target", @"target_name", @"levels"]) {
+            if (record[key] != nil) resource[key] = record[key];
+        }
+        NSMutableDictionary *sampler = [NSMutableDictionary dictionary];
+        for (NSString *key in @[@"min_filter", @"mag_filter", @"wrap_s",
+                                @"wrap_t"]) {
+            if (record[key] != nil) sampler[key] = record[key];
+        }
+        id gl = record[@"gl_sampler"];
+        if (gl != nil) {
+            uint32_t base_level = 0, max_level = 0;
+            if (![gl isKindOfClass:NSDictionary.class] ||
+                !eu4_io_field(gl, @"base_level", &base_level) ||
+                !eu4_io_field(gl, @"max_level", &max_level)) {
+                return fail(reason, size,
+                            @"legacy texture has incomplete mip level limits");
+            }
+            resource[@"base_level"] = @(base_level);
+            resource[@"max_level"] = @(max_level);
+            NSMutableDictionary *extras = [gl mutableCopy];
+            [extras removeObjectForKey:@"base_level"];
+            [extras removeObjectForKey:@"max_level"];
+            sampler[@"gl_sampler"] = extras;
+        } else {
+            resource[@"base_level"] = @0;
+            resource[@"max_level"] = @0;
+        }
+        NSMutableDictionary *binding = [NSMutableDictionary dictionary];
+        if (record[@"unit"] != nil) binding[@"unit"] = record[@"unit"];
+        binding[@"texture"] = identity;
+        binding[@"sampler"] = sampler;
+        [resources addObject:resource];
+        [bindings addObject:binding];
+    }
+    document[@"textures"] = resources;
+    operation[@"texture_bindings"] = bindings;
+    return EU4_OK;
 }
 
 static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
@@ -1990,60 +2036,28 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
                             @"descriptors");
             }
         }
-        Eu4Status status = load_ordered(&loader, workload, root, reason, reason_size);
-        if (status == EU4_OK) {
-            status = eu4_workload_validate(workload, reason, reason_size);
+    } else {
+        if (root[@"targets"] != nil || root[@"programs"] != nil ||
+            root[@"output"] != nil) {
+            return fail(reason, reason_size,
+                        @"a single-draw workload cannot also carry ordered descriptors");
         }
-        return status;
+        NSMutableDictionary *normalized = nil;
+        Eu4Status status = normalize_single_draw(root, &normalized, reason,
+                                                 reason_size);
+        if (status != EU4_OK) return status;
+        Eu4Status loaded = load_ordered(&loader, workload, normalized, reason,
+                                        reason_size);
+        if (loaded == EU4_OK) {
+            loaded = eu4_workload_validate(workload, reason, reason_size);
+        }
+        return loaded;
     }
-
-    if (root[@"targets"] != nil || root[@"programs"] != nil ||
-        root[@"output"] != nil) {
-        return fail(reason, reason_size,
-                    @"a single-draw workload cannot also carry ordered descriptors");
+    Eu4Status status = load_ordered(&loader, workload, root, reason, reason_size);
+    if (status == EU4_OK) {
+        status = eu4_workload_validate(workload, reason, reason_size);
     }
-    NSDictionary *target = root[@"target"];
-    if (![target isKindOfClass:NSDictionary.class]) {
-        return fail(reason, reason_size, @"workload has no target");
-    }
-    if (target[@"color_texture"] != nil) {
-        return fail(reason, reason_size,
-                    @"a single-draw target cannot alias a texture resource");
-    }
-    Eu4Status status = load_target(&loader, target, &workload->target, reason,
-                                   reason_size);
-    if (status != EU4_OK) return status;
-
-    NSDictionary *program = root[@"program"];
-    if (![program isKindOfClass:NSDictionary.class]) {
-        return fail(reason, reason_size, @"workload has no program");
-    }
-    status = load_program(&loader, program, &workload->program, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = load_attributes(&loader, workload, eu4_io_array(root, @"attributes"),
-                             &workload->attributes, &workload->attribute_count,
-                             reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = load_uniforms(&loader, workload, eu4_io_array(root, @"uniforms"),
-                           &workload->uniforms, &workload->uniform_count, reason,
-                           reason_size);
-    if (status != EU4_OK) return status;
-    status = load_textures(&loader, workload, root, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = load_samplers(eu4_io_array(root, @"samplers"), &workload->samplers,
-                           &workload->sampler_count, reason, reason_size);
-    if (status != EU4_OK) return status;
-
-    NSDictionary *state = root[@"state"];
-    if (![state isKindOfClass:NSDictionary.class]) {
-        return fail(reason, reason_size, @"workload has no state");
-    }
-    status = load_state(state, &workload->state, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = load_draw(&loader, workload, root[@"draw"], &workload->draw, reason,
-                       reason_size);
-    if (status != EU4_OK) return status;
-    return eu4_workload_validate(workload, reason, reason_size);
+    return status;
 }
 
 Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
@@ -2067,20 +2081,15 @@ void eu4_workload_release(Eu4Workload *workload) {
        keeps producer ownership of its descriptors and byte views. */
     if (workload == NULL || workload->owner == NULL) return;
     free(workload->buffers);
-    free(workload->program.constants);
-    free(workload->attributes);
-    free(workload->uniforms);
     for (size_t i = 0; i < workload->texture_count; i++) {
         free(workload->textures[i].levels);
     }
     free(workload->textures);
-    free(workload->texture_bindings);
-    free(workload->samplers);
+    free(workload->targets);
     for (size_t i = 0; i < workload->program_count; i++) {
         free(workload->programs[i].constants);
     }
     free(workload->programs);
-    free(workload->targets);
     for (size_t i = 0; i < workload->operation_count; i++) {
         Eu4Operation *operation = &workload->operations[i];
         if (operation->kind != EU4_OP_DRAW) continue;

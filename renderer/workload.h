@@ -5,15 +5,12 @@
  *
  * The three layers (serialized workload, this typed state, backend-owned
  * resources) and the rule that only this state is authoritative are described
- * in docs/architecture.md. Coverage: one draw operation against one colour
- * attachment, with the buffers, attributes, program, uniforms, constant
- * bindings, texture resources, texture bindings, samplers and render state it
- * consumes; and the ordered composition of those same descriptors into one
- * workload with persistent resource tables.
+ * in docs/architecture.md. The workload is one ordered composition of drawing
+ * operations over persistent resource tables; a workload that draws once is a
+ * one-operation workload, not a second representation.
  *
- * The single-draw fields below are the admitted one-operation form of the
- * ordered contract. A workload carries either the single-draw fields or the
- * ordered tables, never both.
+ * The historical single-draw serialized record is normalized by the loader
+ * before these descriptors exist. Backends never see the serialized form.
  *
  * Representation, common validity and backend capability are separate:
  *   - this header and eu4_workload_validate() define what can be represented
@@ -344,24 +341,10 @@ typedef struct {
 } Eu4Operation;
 
 typedef struct {
-    Eu4Target target;
-    Eu4Program program;
     Eu4Buffer *buffers;
     size_t buffer_count;
-    Eu4Attribute *attributes;
-    size_t attribute_count;
-    Eu4Uniform *uniforms;
-    size_t uniform_count;
     Eu4Texture *textures;
     size_t texture_count;
-    Eu4TextureBinding *texture_bindings;
-    size_t texture_binding_count;
-    Eu4SamplerBinding *samplers;
-    size_t sampler_count;
-    Eu4State state;
-    Eu4Draw draw;
-    /* Ordered form. When `operations` is non-NULL these tables are the
-     * execution model and the single-draw fields above are absent. */
     Eu4Target *targets;
     size_t target_count;
     Eu4Program *programs;
@@ -372,60 +355,32 @@ typedef struct {
     void *owner;                /* loader-owned backing store; see eu4_workload_release */
 } Eu4Workload;
 
-/* Effective execution views: both admitted forms expose the same operation and
- * resource tables. The single-draw fields act as one-element tables. */
-/* Borrowed view of the single-draw form as the one-operation ordered form.
- * It copies only the descriptor pointers and per-draw scalars, never resource
- * tables or payloads. */
-static inline Eu4DrawOperation eu4_workload_single_draw_view(const Eu4Workload *workload) {
-    return (Eu4DrawOperation){
-        .target = 0,
-        .program = 0,
-        .draw = workload->draw,
-        .state = workload->state,
-        .attributes = workload->attributes,
-        .attribute_count = workload->attribute_count,
-        .uniforms = workload->uniforms,
-        .uniform_count = workload->uniform_count,
-        .samplers = workload->samplers,
-        .sampler_count = workload->sampler_count,
-        .texture_bindings = workload->texture_bindings,
-        .texture_binding_count = workload->texture_binding_count,
-    };
+/* The attachment the adapter reads back, or NULL when the output identity is
+ * outside the target table. */
+static inline const Eu4Target *eu4_workload_output(const Eu4Workload *workload) {
+    if (workload == NULL || workload->output_target >= workload->target_count) {
+        return NULL;
+    }
+    return &workload->targets[workload->output_target];
 }
 
 static inline size_t eu4_workload_operation_count(const Eu4Workload *workload) {
-    return workload->operations != NULL ? workload->operation_count : 1;
+    return workload->operation_count;
 }
 
 static inline Eu4Operation eu4_workload_operation(const Eu4Workload *workload,
                                                   size_t index) {
-    if (workload->operations != NULL) return workload->operations[index];
-    Eu4Operation operation = {};
-    operation.kind = (Eu4OperationKind)EU4_OP_DRAW;
-    operation.value.draw = eu4_workload_single_draw_view(workload);
-    return operation;
+    return workload->operations[index];
 }
 
 static inline const Eu4Target *eu4_workload_target(const Eu4Workload *workload,
                                                    uint32_t index) {
-    return workload->operations != NULL ? &workload->targets[index]
-                                        : &workload->target;
+    return &workload->targets[index];
 }
 
 static inline const Eu4Program *eu4_workload_program(const Eu4Workload *workload,
                                                      uint32_t index) {
-    return workload->operations != NULL ? &workload->programs[index]
-                                        : &workload->program;
-}
-
-/* One accessor for the attachment the adapter reads back: the ordered output
- * target, or the single draw's target. */
-static inline const Eu4Target *eu4_workload_output(const Eu4Workload *workload) {
-    if (workload == NULL) return NULL;
-    if (workload->operations == NULL) return &workload->target;
-    if (workload->output_target >= workload->target_count) return NULL;
-    return &workload->targets[workload->output_target];
+    return &workload->programs[index];
 }
 
 /* Fill the program's shader identity fields from its source bytes, using the

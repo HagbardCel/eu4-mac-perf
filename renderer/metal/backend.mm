@@ -158,7 +158,7 @@ struct Eu4MetalVertexBinding {
 struct Eu4MetalDrawRecord {
     uint32_t pipeline = 0;
     __strong id<MTLDepthStencilState> depth_stencil = nil;
-    Eu4DrawOperation draw = {};
+    const Eu4DrawOperation *draw = nullptr;
     std::vector<Eu4MetalVertexBinding> vertex_bindings;
     std::array<Eu4MetalSamplerSlot, EU4_METAL_MAX_SAMPLER_INDEX + 1> sampled;
     __strong NSData *uniform_data = nil;
@@ -440,19 +440,6 @@ static const Eu4Uniform *uniform_named(const Eu4DrawOperation *draw,
         count += 1;
     }
     return count == 1 ? found : NULL;
-}
-
-/* A texture resource with no uploaded levels is a render target's storage. */
-static int32_t target_backing_texture(const Eu4Workload *workload,
-                                      uint32_t texture_index) {
-    if (texture_index >= workload->texture_count) return -1;
-    if (workload->textures[texture_index].level_count != 0) return -1;
-    for (uint32_t i = 0; i < workload->target_count; i++) {
-        if (workload->targets[i].color_texture == (int32_t)texture_index) {
-            return (int32_t)i;
-        }
-    }
-    return -1;
 }
 
 static bool all_color_channels_writable(const Eu4State *state) {
@@ -787,6 +774,7 @@ static Eu4Status validate_program_metadata(const Eu4MetalProgram *program,
 /* The program and one draw operation must describe the same executable
  * interface. */
 static Eu4Status check_program_workload(const Eu4Workload *workload,
+                                        const Eu4MetalResources *resources,
                                         const Eu4DrawOperation *draw,
                                         const Eu4Program *source,
                                         const Eu4MetalProgram *program,
@@ -946,7 +934,8 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
                               "GL sampler state");
         }
         const bool target_backed =
-            target_backing_texture(workload, texture->texture_index) >= 0;
+            texture->texture_index < resources->textures.size() &&
+            resources->textures[texture->texture_index].owner_target >= 0;
         if (program->samplers[texture->unit].flip_v != target_backed) {
             return set_reason(
                 reason, reason_size, mismatch,
@@ -1337,13 +1326,31 @@ static Eu4Status prepare_buffers(Eu4MetalResources *resources, char *reason,
     return EU4_OK;
 }
 
+/* The one prepared texture-to-target ownership mapping. It is established
+ * before admission and reused for capability admission, initialization,
+ * sampling and output. */
+static Eu4Status prepare_texture_ownership(Eu4MetalResources *resources,
+                                           char *reason, size_t reason_size) {
+    const Eu4Workload *workload = resources->workload;
+    resources->textures.resize(workload->texture_count);
+    for (uint32_t target = 0; target < workload->target_count; target++) {
+        const int32_t index = workload->targets[target].color_texture;
+        if (index < 0) continue;
+        if ((size_t)index >= workload->texture_count ||
+            resources->textures[index].owner_target >= 0) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a target colour texture is not uniquely owned");
+        }
+        resources->textures[index].owner_target = (int32_t)target;
+    }
+    return EU4_OK;
+}
+
 static Eu4Status prepare_targets(Eu4MetalResources *resources, char *reason,
                                  size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
-    const size_t target_count =
-        workload->operations != NULL ? workload->target_count : 1;
+    const size_t target_count = workload->target_count;
     resources->targets.resize(target_count);
-    resources->textures.resize(workload->texture_count);
     for (size_t i = 0; i < target_count; i++) {
         const Eu4Target *definition = eu4_workload_target(workload, (uint32_t)i);
         Eu4MetalTargetEntry &target = resources->targets[i];
@@ -1361,9 +1368,8 @@ static Eu4Status prepare_targets(Eu4MetalResources *resources, char *reason,
         }
         target.color_format = MTLPixelFormatBGRA8Unorm;
         if (definition->color_texture >= 0) {
-            const size_t texture = (size_t)definition->color_texture;
-            resources->textures[texture].texture = target.color;
-            resources->textures[texture].owner_target = (int32_t)i;
+            resources->textures[(size_t)definition->color_texture].texture =
+                target.color;
         }
         if (definition->initialization == EU4_ATTACHMENT_SEED &&
             upload_target_image(target.color, definition) == NO) {
@@ -1636,8 +1642,7 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
 static Eu4Status prepare_programs(Eu4MetalResources *resources, char *reason,
                                   size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
-    const size_t program_count =
-        workload->operations != NULL ? workload->program_count : 1;
+    const size_t program_count = workload->program_count;
     std::vector<bool> used(program_count, false);
     for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
         Eu4Operation operation = eu4_workload_operation(workload, i);
@@ -2140,11 +2145,11 @@ static Eu4Status prepare_draws(Eu4MetalResources *resources, char *reason,
     const size_t operations = eu4_workload_operation_count(workload);
     resources->draw_records.resize(operations);
     for (size_t i = 0; i < operations; i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
-        if (operation.kind != EU4_OP_DRAW) continue;
-        const Eu4DrawOperation *draw = &operation.value.draw;
+        const Eu4Operation *operation = &workload->operations[i];
+        if (operation->kind != EU4_OP_DRAW) continue;
+        const Eu4DrawOperation *draw = &operation->value.draw;
         Eu4MetalDrawRecord &record = resources->draw_records[i];
-        record.draw = *draw;
+        record.draw = draw;
         const Eu4MetalProgram *description =
             resources->programs[draw->program].description;
         std::vector<uint32_t> attribute_bindings;
@@ -2312,8 +2317,10 @@ static Eu4Status ensure_referenced_targets(Eu4MetalResources *resources,
     if (status != EU4_OK) return status;
     for (size_t i = 0; i < draw->texture_binding_count; i++) {
         const Eu4TextureBinding *binding = &draw->texture_bindings[i];
-        const int32_t owner = target_backing_texture(resources->workload,
-                                                     binding->texture_index);
+        const int32_t owner = binding->texture_index < resources->textures.size()
+                                  ? resources->textures[binding->texture_index]
+                                        .owner_target
+                                  : -1;
         if (owner < 0) continue;
         status = ensure_target_initialized(resources, (uint32_t)owner, command,
                                            reason, reason_size);
@@ -2333,7 +2340,7 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
                               id<MTLCommandBuffer> command, char *reason,
                               size_t reason_size) {
     const Eu4MetalDrawRecord &record = resources->draw_records[index];
-    const Eu4DrawOperation *draw = &record.draw;
+    const Eu4DrawOperation *draw = record.draw;
     const Eu4State *state = &draw->state;
     Eu4Status status = ensure_referenced_targets(resources, draw, command,
                                                  reason, reason_size);
@@ -2699,7 +2706,7 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
                                       "the Metal pipeline does not execute cube textures");
                 }
             }
-            status = check_program_workload(workload, draw, source,
+            status = check_program_workload(workload, resources, draw, source,
                                             program.description,
                                             program.reconstructed, reason,
                                             reason_size);
@@ -2762,7 +2769,6 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
 static Eu4Status check_output_initialization(Eu4MetalResources *resources,
                                              char *reason, size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
-    if (workload->operations == NULL) return EU4_OK;
     const Eu4Target *output = eu4_workload_output(workload);
     if (output == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
@@ -2802,8 +2808,7 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                           "no workload or Metal device was supplied");
     }
     *out = NULL;
-    const size_t expected_programs =
-        workload->operations != NULL ? workload->program_count : 1;
+    const size_t expected_programs = workload->program_count;
     if (program_count != expected_programs) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the derived program table does not match the workload");
@@ -2819,9 +2824,13 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     }
     resources->workload = workload;
     resources->device = device;
-    resources->targets.resize(workload->operations != NULL
-                                  ? workload->target_count : 1);
+    resources->targets.resize(workload->target_count);
     resources->programs.resize(expected_programs);
+    Eu4Status status = prepare_texture_ownership(resources, reason, reason_size);
+    if (status != EU4_OK) {
+        metal_release(resources);
+        return status;
+    }
 
     /* Admit program identity before any GPU object exists. */
     std::vector<bool> used_programs(expected_programs, false);
@@ -2848,7 +2857,6 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
         resources->programs[i].description = resolved;
         resources->programs[i].reconstructed = reconstructed;
     }
-    Eu4Status status = EU4_OK;
     for (size_t i = 0; status == EU4_OK &&
                        i < resources->targets.size(); i++) {
         status = check_target_supported(

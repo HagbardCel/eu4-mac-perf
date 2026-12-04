@@ -77,8 +77,13 @@ typedef struct {
 
     /* Effective input state. `state[0]` is the pre-submission observation; a
      * full post-submission observation (qualification) records `state[1]`.
-     * The capture adapter records only attachment continuity afterwards. */
+     * The capture adapter records only attachment continuity afterwards. The
+     * three one-element descriptor arrays are transaction-owned storage for the
+     * canonical one-operation workload. */
     Eu4Workload state[2];
+    Eu4Target target[2];
+    Eu4Program program[2];
+    Eu4Operation operation[2];
     bool state_present[2];
     int32_t active_attributes[2], active_uniforms[2];
 

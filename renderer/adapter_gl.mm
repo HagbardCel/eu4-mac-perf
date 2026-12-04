@@ -60,7 +60,7 @@ static Eu4Status observe(const Eu4Workload *workload,
                          const Eu4Observation *request, NSMutableArray *records,
                          char *reason, size_t reason_size) {
     const Eu4Target *definition =
-        eu4_workload_target(workload, request->target);
+        &workload->targets[request->target];
     if (definition == NULL) {
         snprintf(reason, reason_size, "observed target is outside the workload");
         return EU4_INVALID_INPUT;
@@ -134,8 +134,7 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
         status = readback_result(
             output->width, output->height, out_dir,
             [&](uint8_t *pixels) {
-                uint32_t output_index =
-                    workload->operations != NULL ? workload->output_target : 0;
+                uint32_t output_index = workload->output_target;
                 return gl_read_target(resources, output_index, pixels, reason,
                                       reason_size);
             },

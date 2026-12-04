@@ -415,7 +415,7 @@ class RenderingTests(unittest.TestCase):
         support.host(self, "metal")
         directory, document = self.binding_workload()
         program = support.translate(self, directory)
-        artifact = json.loads(program.read_text())
+        artifact = support.artifact(program)
         self.assertEqual(artifact["samplers"], [
             {"name": "First", "unit": 3}, {"name": "Second", "unit": 7}])
         self.assertEqual(artifact["uniforms"], {
@@ -578,7 +578,7 @@ class RenderingTests(unittest.TestCase):
              "buffer": "uniform-tail"}]
         support.write_workload(directory, document)
         program = support.translate(self, directory)
-        self.assertEqual(json.loads(program.read_text())["uniforms"], {
+        self.assertEqual(support.artifact(program)["uniforms"], {
             "binding": 30,
             "members": [
                 {"name": "Alpha", "components": 1, "stages": 2, "offset": 0,
@@ -588,7 +588,7 @@ class RenderingTests(unittest.TestCase):
                 {"name": "Tail", "components": 4, "stages": 2, "offset": 160,
                  "array_length": 0}]})
         self.assertNotIn("EU4UniformBlock",
-                         (program.parent / "vertex.glsl").read_text())
+                         (program.parent / "program-0/vertex.glsl").read_text())
 
         def expected(left, right):
             row = bytes(left) * 2 + bytes(right) * 2
@@ -891,7 +891,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         for name, (mutation, status, reason) in cases.items():
             with self.subTest(case=name):
                 support.assert_refusal(self, "metal", directory,
-                                       self.mutate(program, mutation),
+                                       self.mutate_index(program, mutation),
                                        status, reason)
 
     def test_recorded_partial_clear(self):
@@ -1509,7 +1509,18 @@ vertex vout vertex_main(vin in [[stage_in]],
         return mutation
 
     def mutate(self, program: Path, mutation) -> Path:
-        """Copy an artifact and apply one manifest/source mutation."""
+        """Copy a one-program artifact and mutate its derived program record."""
+        directory = support.scratch(self) / "artifact"
+        shutil.copytree(program.parent, directory)
+        index = json.loads((directory / "program.json").read_text())
+        artifact = directory / index["programs"][0]["artifact"]
+        document = json.loads(artifact.read_text())
+        mutation(artifact.parent, document)
+        artifact.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
+        return directory / "program.json"
+
+    def mutate_index(self, program: Path, mutation) -> Path:
+        """Copy an ordered program index and apply one index mutation."""
         directory = support.scratch(self) / "artifact"
         shutil.copytree(program.parent, directory)
         document = json.loads((directory / "program.json").read_text())
