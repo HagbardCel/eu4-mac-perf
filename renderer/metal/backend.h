@@ -55,6 +55,7 @@ typedef struct {
 typedef struct {
     char name[EU4_NAME_CAP];
     uint32_t stages;
+    bool cube;
     bool flip_v;
 } Eu4MetalSampler;
 

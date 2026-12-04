@@ -61,7 +61,8 @@ _IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
 _DECLARATION = re.compile(
     r"^\s*(attribute|varying)\s+(" + "|".join(_TYPES) + r")\s+"
     r"([A-Za-z_]\w*)\s*;\s*$")
-_SAMPLER = re.compile(r"^\s*uniform\s+sampler2D\s+([A-Za-z_]\w*)\s*;\s*$")
+_SAMPLER = re.compile(
+    r"^\s*uniform\s+(sampler2D|samplerCube)\s+([A-Za-z_]\w*)\s*;\s*$")
 _UNIFORM = re.compile(
     r"^\s*uniform\s+(" + "|".join(_TYPES) + r")\s+([A-Za-z_]\w*)\s*"
     r"(?:\[\s*([0-9]+)\s*\])?\s*;\s*$")
@@ -76,6 +77,8 @@ _INTERFACE = re.compile(
     r"in|out|attribute|varying)\b")
 _FRAGMENT_COLOR = re.compile(r"\bgl_FragColor\b")
 _DERIVATIVE = re.compile(r"\b(?:dFdx|dFdy|fwidth)(?:Fine|Coarse)?\s*\(")
+_SPECIALIZED_DERIVATIVE = re.compile(
+    r"\b(?:dFdx|dFdy|fwidth)(?:Fine|Coarse)\b")
 _BUILTIN = re.compile(r"\bgl_[A-Za-z_]\w*")
 _ALLOWED_BUILTINS = {"gl_Position", "gl_FragColor"}
 # Modern GLSL 450 spellings of the legacy sampler functions. Each rewrite keeps
@@ -163,11 +166,11 @@ def _scan(code: str, stage: str) -> dict[int, tuple]:
     if not _VERSION.match(first):
         raise TranslationError(
             "only an exact `#version 120` line is supported for translation")
-    derivative = _DERIVATIVE.search(code)
-    if derivative:
+    specialized = _SPECIALIZED_DERIVATIVE.search(code)
+    if specialized:
         raise TranslationError(
-            f"the {stage} stage uses {derivative.group(0).split('(')[0]}, whose "
-            "orientation semantics are not established")
+            f"the {stage} stage uses {specialized.group(0).split('(')[0]}, "
+            "whose semantics are not established")
     builtins = set(_BUILTIN.findall(code)) - _ALLOWED_BUILTINS
     if builtins:
         raise TranslationError(
@@ -180,7 +183,8 @@ def _scan(code: str, stage: str) -> dict[int, tuple]:
         uniform = _UNIFORM.match(line)
         declaration = _DECLARATION.match(line)
         if sampler:
-            kind, type_name, name, array_length = "sampler", "", sampler.group(1), 0
+            kind, type_name, name, array_length = (
+                "sampler", sampler.group(1), sampler.group(2), 0)
         elif uniform:
             kind, type_name, name, extent = "uniform", *uniform.groups()
             if extent is None:
@@ -693,7 +697,7 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                 binding = (INACTIVE_SAMPLER_BINDING if name in inactive_samplers
                            else samplers[name])
                 output.append(
-                    f"layout(binding = {binding}) uniform sampler2D {name};")
+                    f"layout(binding = {binding}) uniform {type_name} {name};")
             elif kind == "attribute":
                 output.append(
                     f"layout(location = {attributes[name]}) in {type_name} {name};")
@@ -725,6 +729,14 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
               uniforms[name]["array_length"], uniforms[name]["offset"])
              for name in sorted(members, key=lambda item: uniforms[item]["offset"])])
     text = "\n".join(output) + "\n"
+    if stage == "fragment" and re.search(r"\bdFdy\s*\(", text):
+        helper_name = _unique_identifier(code, "eu4_dFdy")
+        text = re.sub(r"\bdFdy\s*\(", helper_name + "(", text)
+        helpers = ("\n".join(
+            f"{type_name} {helper_name}({type_name} x) {{ "
+            f"return -dFdy(x); }}" for type_name in
+            ("float", "vec2", "vec3", "vec4")) + "\n")
+        text = text.replace("#version 450\n", "#version 450\n" + helpers, 1)
     if stage_flipped:
         text = _rewrite_sampling(text, stage_flipped,
                                  set(samplers) & stage_samplers,
@@ -861,6 +873,14 @@ def translate_program(vertex: bytes, fragment: bytes,
                        in declarations(vertex_records, "sampler")]
     fragment_samplers = [name for _type, name, _array
                          in declarations(fragment_records, "sampler")]
+    sampler_types: dict[str, str] = {}
+    for type_name, name, _array in (declarations(vertex_records, "sampler") +
+                                    declarations(fragment_records, "sampler")):
+        previous = sampler_types.get(name)
+        if previous is not None and previous != type_name:
+            raise TranslationError(
+                f"sampler {name} is declared with conflicting sampler types")
+        sampler_types[name] = type_name
     if _FRAGMENT_COLOR.search(fragment_code) is None:
         raise TranslationError("the fragment stage does not write gl_FragColor")
     attributes = _link_names([name for _type, name, _array in vertex_attributes],
@@ -914,6 +934,8 @@ def translate_program(vertex: bytes, fragment: bytes,
         "varyings": dict(sorted(varyings.items())),
         "samplers": [{"name": name, "unit": unit,
                       "stages": sampler_stages[name],
+                      **({"cube": True}
+                         if sampler_types.get(name) == "samplerCube" else {}),
                       **({"flip_v": True} if name in flipped_samplers else {})}
                      for name, unit in sorted(samplers.items())],
         "inactive_samplers": sorted(inactive_samplers),

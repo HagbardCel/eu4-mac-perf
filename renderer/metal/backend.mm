@@ -26,7 +26,7 @@ static const Eu4MetalProgram kSpriteProgram = {
     "ec699d5ff0c9a9cd8b512dccd0ed8b3c5e4eb88130e53a03dd2e21eedeb5485f",
     "117a1a697ece90d45ae072216e4a16d7a9f461ef8e25caa8ed5e1d73b8f5aa53",
     {{{""}, 3}, {{""}, 2}},
-    {{"MapSampler", EU4_STAGE_FRAGMENT, false}},
+    {{"MapSampler", EU4_STAGE_FRAGMENT, false, false}},
     1u,
     96u,
     NULL,
@@ -1223,7 +1223,10 @@ static Eu4Status admit_sampled_binding(id<MTLBinding> binding,
     }
     if (binding.type == MTLBindingTypeTexture) {
         id<MTLTextureBinding> texture = (id<MTLTextureBinding>)binding;
-        if (texture.textureType != MTLTextureType2D ||
+        const MTLTextureType expected =
+            description->samplers[binding.index].cube ? MTLTextureTypeCube
+                                                      : MTLTextureType2D;
+        if (texture.textureType != expected ||
             texture.textureDataType != MTLDataTypeFloat ||
             texture.arrayLength != 1 || texture.depthTexture ||
             binding.access != MTLBindingAccessReadOnly) {
@@ -1604,9 +1607,24 @@ static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
             }
             uint32_t tight_row = 0;
             uint64_t payload = 0;
+            const bool cube = texture->target == 0x8513u;
             if (!eu4_gfx_texture_extent(level->internal_format, level->width,
                                         level->height, &tight_row, &payload) ||
-                level->data.size < payload || level->row_stride < tight_row) {
+                level->row_stride < tight_row) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "texture %zu level %d has an unrepresentable extent",
+                                  i, (int)level->level);
+            }
+            if (cube) {
+                for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; face++) {
+                    if (level->faces[face].size < payload) {
+                        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                          "texture %zu level %d face %u has an "
+                                          "unrepresentable extent", i,
+                                          (int)level->level, face);
+                    }
+                }
+            } else if (level->data.size < payload) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "texture %zu level %d has an unrepresentable extent",
                                   i, (int)level->level);
@@ -1633,8 +1651,9 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
             eu4_gfx_texture_level(texture, texture->base_level);
         const MTLPixelFormat format = resources->textures[i].format;
         const int32_t depth = resources->texture_depths[i];
+        const bool cube = texture->target == 0x8513u;
         MTLTextureDescriptor *descriptor = [[MTLTextureDescriptor alloc] init];
-        descriptor.textureType = MTLTextureType2D;
+        descriptor.textureType = cube ? MTLTextureTypeCube : MTLTextureType2D;
         descriptor.pixelFormat = format;
         descriptor.width = base_level->width;
         descriptor.height = base_level->height;
@@ -1653,7 +1672,18 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
         for (int32_t offset = 0; offset <= depth; offset++) {
             const Eu4TextureLevel *level =
                 eu4_gfx_texture_level(texture, texture->base_level + offset);
-            if (level->data.size != 0) {
+            if (cube) {
+                for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; face++) {
+                    if (level->faces[face].size == 0) continue;
+                    [prepared replaceRegion:MTLRegionMake2D(0, 0, level->width,
+                                                            level->height)
+                                mipmapLevel:(NSUInteger)offset
+                                      slice:face
+                                  withBytes:level->faces[face].data
+                                bytesPerRow:level->row_stride
+                              bytesPerImage:level->row_stride * level->height];
+                }
+            } else if (level->data.size != 0) {
                 [prepared replaceRegion:MTLRegionMake2D(0, 0, level->width,
                                                         level->height)
                             mipmapLevel:(NSUInteger)offset
@@ -2693,11 +2723,17 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
                                                      reason_size);
             if (status != EU4_OK) return status;
             for (size_t j = 0; j < draw->texture_binding_count; j++) {
+                const Eu4TextureBinding *binding = &draw->texture_bindings[j];
                 const Eu4Texture *texture =
-                    &workload->textures[draw->texture_bindings[j].texture_index];
-                if (texture->target != 0x0DE1u) {
+                    &workload->textures[binding->texture_index];
+                const bool cube =
+                    binding->unit <= EU4_METAL_MAX_SAMPLER_INDEX &&
+                    program.description->samplers[binding->unit].cube;
+                const uint32_t expected = cube ? 0x8513u : 0x0DE1u;
+                if (texture->target != expected) {
                     return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                      "the Metal pipeline does not execute cube textures");
+                                      "texture unit %u binds a target the program "
+                                      "does not sample", binding->unit);
                 }
             }
             status = check_program_workload(workload, resources, draw, source,

@@ -133,25 +133,22 @@ original intermediate value. That limitation remains explicit.
 ## Authentic Metal translation inventory
 
 The translator was invoked per program over the retained 331-operation
-workload (17 programs, 317 draw operations). Twelve programs (292 operations)
+workload (17 programs, 317 draw operations). Sixteen programs (304 operations)
 were accepted. Sampler-typed function parameters carry a propagated orientation
 argument, so a target-backed sampler keeps its orientation through nested calls;
-explicit LOD-only sampling, vertex-stage sampler declarations and sampling, and
-captured prefix extents for declared uniform arrays are admitted. Five programs
-(25 operations) remain refused:
+explicit LOD-only sampling, vertex-stage sampling, cube sampling and fragment
+derivatives are translated; captured prefix extents for declared uniform arrays
+are admitted. One program (13 operations across `prog-310`, `prog-262` and
+`prog-346`) remains refused: it declares a 23-element uniform array while the
+captured active interface has 18 or 19, and source accesses extend beyond that
+prefix. The origin of the contradiction is not established, so the translator
+refuses it rather than guessing. Fragment `dFdy` is negated once to preserve the
+OpenGL window-origin derivative after the clip-space Y fixup; a focused GL/Metal
+control establishes the sign.
 
-| Refusal | Programs | Affected draws |
-| --- | --- | ---: |
-| Derivative operations outside the established subset | `prog-310`, `prog-301` | 12 |
-| Cube sampler declarations outside the supported subset | `prog-316`, `prog-343`, `prog-346` | 7 |
-| Uniform access beyond the captured prefix extent | `prog-262` | 6 |
-
-`prog-262` declares 23 elements but the captured active interface has 19, while
-dead source functions index 22; the origin of that contradiction is not
-established, so the translator refuses it rather than guessing. The former
-dominant refusal, the target-backed sampler-typed parameter, covered 252 draws
-and is now translated. Successful translation of every program would still not
-establish authentic Metal execution. The retained backend capability
+The former dominant refusal, the target-backed sampler-typed parameter, covered
+252 draws and is now translated. Successful translation of every program would
+still not establish authentic Metal execution. The retained backend capability
 gaps are:
 
 | Backend gap | Authentic-frame impact |

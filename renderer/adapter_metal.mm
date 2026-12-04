@@ -138,6 +138,7 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
         char name[EU4_NAME_CAP] = {0};
         uint32_t unit = 0;
         uint32_t stages = EU4_STAGE_FRAGMENT;
+        bool cube = false;
         bool flip = false;
         id value = record[@"stages"];
         if (value != nil && value != [NSNull null] &&
@@ -149,6 +150,11 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
             (stages & ~(EU4_STAGE_VERTEX | EU4_STAGE_FRAGMENT)) != 0) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "a program sampler stage scope is invalid");
+        }
+        value = record[@"cube"];
+        if (value != nil && value != [NSNull null] && !eu4_io_decode(value, &cube)) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program sampler type is invalid");
         }
         value = record[@"flip_v"];
         if (value != nil && value != [NSNull null] && !eu4_io_decode(value, &flip)) {
@@ -167,6 +173,7 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
         }
         memcpy(program->samplers[unit].name, name, sizeof(name));
         program->samplers[unit].stages = stages;
+        program->samplers[unit].cube = cube;
         program->samplers[unit].flip_v = flip;
     }
     return EU4_OK;

@@ -142,9 +142,12 @@ The ordered backend adds:
   coordinate once, and passes the proven orientation through nested calls as an
   extra bool argument. Indirect provenance is refused. The derived sampler
   record carries the declaring stage mask and the backend binds vertex and/or
-  fragment arguments accordingly. Explicit LOD-only, vertex-stage and captured
-  array-prefix extents are admitted; biased, gradient, projective, cube and
-  derivative forms are not part of the current subset.
+  fragment arguments accordingly. Explicit LOD-only, vertex-stage, cube and
+  plain-derivative forms are admitted; captured array-prefix extents are
+  reconciled only when every source access is inside the prefix. Biased,
+  gradient, projective and Fine/Coarse derivative forms are not part of the
+  current subset. `dFdy` is negated in the derived fragment stage because the
+  clip-space fixup flips the window-origin convention.
 - Stencil comparison and write masks, clamped 8-bit reference and 32-bit-only
   depth admission. The visible development fixture separates comparison-mask,
   write-mask, depth-only-clear, stencil-only-clear and target-switch outcomes.

@@ -151,6 +151,20 @@ class ShaderTranslationTests(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
+    def test_derivative_orientation_rewrite(self):
+        fragment = (
+            b"#version 120\nvarying vec2 v_coord;\n"
+            b"void main() { gl_FragColor = vec4(dFdx(v_coord).x, "
+            b"dFdy(v_coord).y, fwidth(v_coord).x, 1.0); }\n")
+        _report, output = self.translate(
+            SAMPLING_VERTEX, fragment, locations={"Position": 0})
+        effective = (output / "fragment.glsl").read_text()
+        self.assertIn("eu4_dFdy(", effective)
+        self.assertIn("return -dFdy(x);", effective)
+        self.assertNotIn("eu4_dFdx", effective)
+
+    @unittest.skipUnless(HAVE_COMPILERS,
+                         "glslangValidator and spirv-cross are not installed")
     def test_inactive_sampler_declaration_is_not_admitted(self):
         fragment = (
             b"#version 120\n"
@@ -300,11 +314,6 @@ class ShaderTranslationTests(unittest.TestCase):
                     b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
                     b"gl_FragColor = gl_FragCoord;"),
                 None, None, None, "gl_FragCoord"),
-            "derivative operation": (
-                VERTEX, FRAGMENT.replace(
-                    b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
-                    b"gl_FragColor = vec4(dFdy(v_coord), 0.0, 1.0);"),
-                None, None, None, "dFdy"),
             "sampler unit outside the Metal domain": (
                 SAMPLING_VERTEX, SAMPLING_FRAGMENT, sampling,
                 {"MapSampler": 16}, None, "0..15"),

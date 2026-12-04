@@ -388,6 +388,61 @@ class RenderingTests(unittest.TestCase):
         support.assert_refusal(self, "metal", directory, program,
                                "unsupported", "captured gl sampler")
 
+    def test_translated_derivative_sign(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document, _identities = self.sampled_workload(
+            support.nearest_sampler())
+        document["textures"] = []
+        document["texture_bindings"] = []
+        document["samplers"] = []
+        support.replace_resource(
+            directory, document, "shader-sample-vertex",
+            b"#version 120\nattribute vec2 in_POSITION;\n"
+            b"varying vec2 v_uv;\n"
+            b"void main() { v_uv = in_POSITION * 0.5 + 0.5; "
+            b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        support.replace_resource(
+            directory, document, "shader-sample-fragment",
+            b"#version 120\nvarying vec2 v_uv;\n"
+            b"void main() { gl_FragColor = vec4(dFdx(v_uv).x, "
+            b"dFdy(v_uv).y, fwidth(v_uv).x, 1.0); }\n")
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        gl = canonical_pixels(self.execute("gl", directory), width=4, height=4,
+                              layout="BGRA8", origin="lower_left")
+        metal = canonical_pixels(self.execute("metal", directory, program),
+                                 width=4, height=4, layout="BGRA8",
+                                 origin="top_left")
+        self.assertEqual(metal.tobytes(), gl.tobytes())
+
+    def test_translated_cube_sampling(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document, _identities = self.sampled_workload(
+            support.nearest_sampler())
+        support.add_resource(directory, document, "face",
+                             bytes([255, 0, 0, 255]))
+        support.replace_resource(
+            directory, document, "shader-sample-fragment",
+            b"#version 120\nuniform samplerCube MapSampler;\n"
+            b"varying vec2 v_uv;\n"
+            b"void main() { gl_FragColor = textureCube(MapSampler, "
+            b"vec3(1.0, 0.0, 0.0)); }\n")
+        document["textures"] = [{
+            "id": "cube", "target": 0x8513, "base_level": 0, "max_level": 0,
+            "levels": [{"level": 0, "width": 1, "height": 1,
+                        "internal_format": 32856, "layout": "RGBA8",
+                        "compressed": False, "row_stride": 4,
+                        "faces": [{"face": face, "data": "face"}
+                                  for face in range(6)]}]}]
+        document["texture_bindings"] = [{"unit": 0, "texture": "cube",
+                                          "sampler": support.nearest_sampler()}]
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        self.assert_backend_exact(
+            directory, program, bytes([255, 0, 0, 255]) * 16)
+
     def test_translated_vertex_stage_sampling(self):
         support.host(self, "gl")
         support.host(self, "metal")
