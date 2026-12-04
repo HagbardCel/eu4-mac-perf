@@ -396,13 +396,23 @@ static Eu4Status replay(const Eu4Workload *workload,
     Eu4MetalResources *resources = NULL;
     status = metal_prepare(device, workload, programs, program_count,
                            &resources, reason, reason_size);
+    const Eu4Target *output = eu4_workload_output(workload);
+    const uint32_t target_index =
+        workload->operations != NULL ? workload->output_target : 0;
+    if (status == EU4_OK && output == NULL) {
+        snprintf(reason, reason_size, "the workload has no output attachment");
+        status = EU4_INVALID_INPUT;
+    }
+    __strong id<MTLTexture> output_texture = nil;
     /* Observations are encoded as ordered texture-to-buffer blits on the same
        command buffer; the prepared resource lifecycle is unchanged. */
     NSMutableArray *retained = [NSMutableArray array];
     size_t next_observation = 0;
     if (status == EU4_OK && omit) {
         /* Omission prepares the real target, programs and resources and reads
-           the prepared attachment without submitting a draw. */
+           the prepared attachment without submitting a draw. A seeded target
+           was already initialized during preparation. */
+        output_texture = metal_target_texture(resources, target_index);
     } else if (status == EU4_OK) {
         id<MTLCommandBuffer> command = [queue commandBuffer];
         for (size_t i = 0;
@@ -417,9 +427,18 @@ static Eu4Status replay(const Eu4Workload *workload,
                     &observations->items[next_observation];
                 const Eu4Target *target =
                     eu4_workload_target(workload, request->target);
-                id<MTLTexture> texture =
-                    metal_target_texture(resources, request->target);
-                if (target == NULL || texture == nil ||
+                if (target == NULL) {
+                    snprintf(reason, reason_size,
+                             "observed target is outside the workload");
+                    status = EU4_INVALID_INPUT;
+                    break;
+                }
+                id<MTLTexture> texture = nil;
+                status = metal_prepare_readback(resources, request->target,
+                                                command, &texture, reason,
+                                                reason_size);
+                if (status != EU4_OK) break;
+                if (texture == nil ||
                     texture.textureType != MTLTextureType2D ||
                     texture.pixelFormat != MTLPixelFormatBGRA8Unorm ||
                     texture.sampleCount != 1 ||
@@ -467,6 +486,14 @@ static Eu4Status replay(const Eu4Workload *workload,
             }
         }
         if (status == EU4_OK) {
+            /* Encode the declared initialization of the output attachment on
+               this same command buffer before submission, so readback observes
+               the target's real contents rather than an uninitialized texture. */
+            status = metal_prepare_readback(resources, target_index, command,
+                                            &output_texture, reason,
+                                            reason_size);
+        }
+        if (status == EU4_OK) {
             [command commit];
             [command waitUntilCompleted];
             if (command.status != MTLCommandBufferStatusCompleted) {
@@ -480,20 +507,12 @@ static Eu4Status replay(const Eu4Workload *workload,
             }
         }
     }
-    const Eu4Target *output = eu4_workload_output(workload);
-    if (status == EU4_OK && output == NULL) {
-        snprintf(reason, reason_size, "the workload has no output attachment");
-        status = EU4_INVALID_INPUT;
-    }
     if (status == EU4_OK) {
-        const uint32_t target_index =
-            workload->operations != NULL ? workload->output_target : 0;
         status = readback_result(
             output->width, output->height, out_dir,
             [&](uint8_t *pixels) {
                 /* Read the actual declared output target, never a copy. */
-                id<MTLTexture> target =
-                    metal_target_texture(resources, target_index);
+                id<MTLTexture> target = output_texture;
                 if (target == nil ||
                     target.storageMode != MTLStorageModeShared) {
                     snprintf(reason, reason_size,
