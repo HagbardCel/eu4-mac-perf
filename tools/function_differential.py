@@ -226,7 +226,11 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({"format": FORMAT, "function": document["function"],
                       "verdict": document["verdict"],
-                      "failures": document["failures"]},
+                      "execution": document["execution"],
+                      "observed": document["observed"],
+                      "completeness": document["completeness"],
+                      "failures": document["failures"],
+                      "artifact": str(destination / "differential.json")},
                      indent=2, sort_keys=True))
     return 0
 

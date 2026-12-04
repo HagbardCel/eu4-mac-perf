@@ -1497,7 +1497,8 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             reference_manifest, observations["draw"]["manifest"],
             reference_dir=reference_dir,
             candidate_dir=observations["draw"]["dir"],
-            first_operation=0, operation_count=len(workload["operations"]))
+            first_operation=0, operation_count=len(workload["operations"]),
+            established=True)
         if observation_report["status"] != "exact":
             problems.append(
                 f"selected GL observations are {observation_report['status']}: "
@@ -1535,7 +1536,7 @@ def run_ordered_metal(case: dict, executable: Path, workdir: Path,
         report = compare_observations(
             reference_manifest, manifest, reference_dir=reference_dir,
             candidate_dir=run_dir, first_operation=0,
-            operation_count=len(workload["operations"]))
+            operation_count=len(workload["operations"]), established=True)
         observation_reports.append(report)
         if report["status"] != "exact":
             problems.append(

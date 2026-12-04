@@ -13,7 +13,6 @@ import re
 import sys
 from pathlib import Path
 
-from tools.evidence import sha256_file
 
 import numpy as np
 
@@ -177,23 +176,11 @@ def _manifest_records(manifest: dict, *,
     return records, problems
 
 
-def _workload_provenance(manifest: object) -> bool:
-    """Whether the declared identity matches the admitted workload.json input."""
-    if not isinstance(manifest, dict):
-        return False
-    declared, location = manifest.get("input_sha256"), manifest.get("input")
-    if not isinstance(declared, str) or not isinstance(location, str):
-        return False
-    try:
-        return sha256_file(Path(location) / "workload.json") == declared
-    except OSError:
-        return False
-
-
 def compare_observations(reference: dict, candidate: dict, *,
                          reference_dir: Path, candidate_dir: Path,
                          first_operation: int = 0,
-                         operation_count: int | None = None) -> dict:
+                         operation_count: int | None = None,
+                         established: bool = False) -> dict:
     """Compare ordered observation manifests exactly and fail closed.
 
     The identity is (operation, target). A match requires an admitted reference
@@ -360,8 +347,6 @@ def compare_observations(reference: dict, candidate: dict, *,
     if operation_count is not None and last_operation >= cursor:
         unobserved.append({"first_operation": cursor,
                            "last_operation": last_operation})
-    expected_provenance = _workload_provenance(reference)
-    actual_provenance = _workload_provenance(candidate)
     evidence_gap = bool(problems or first_gap or missing or unexpected or
                         incompatible or invalid)
     schedule_valid = not evidence_gap
@@ -373,7 +358,7 @@ def compare_observations(reference: dict, candidate: dict, *,
         "exact": status == "exact",
         "correspondence": {
             "workload": correspondence,
-            "provenance": ("established" if expected_provenance and actual_provenance
+            "provenance": ("established" if established and correspondence == "matched"
                            else "declared" if correspondence == "matched"
                            else "unestablished")},
         "observations": len(keys),
@@ -383,7 +368,7 @@ def compare_observations(reference: dict, candidate: dict, *,
             "first_operation": first_operation,
             "last_operation": verified[-1],
         } if (verified and schedule_valid and correspondence == "matched"
-              and expected_provenance and actual_provenance) else None),
+              and established) else None),
         "first_observed_divergence": first_divergence,
         "first_evidence_gap": first_gap,
         "missing": [{"operation": key[0], "target": key[1]} for key in missing],

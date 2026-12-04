@@ -281,9 +281,34 @@ class TraceRequestTests(unittest.TestCase):
             record = trace.original_process._stop_game(
                 424242, Path("/p"), "start", time.monotonic() + 10)
         self.assertTrue(record["identity_mismatch"])
+        self.assertEqual(record["state"], "S")
         self.assertFalse(record["sigkill"])
         self.assertFalse(record["terminated"])
         self.assertEqual(kill.call_count, 1)
+
+    def test_receipt_failure_is_a_lifecycle_failure(self):
+        root, exe, request, settings, pid = self._lifecycle_fixture()
+        def spawn(command, **options):
+            if Path(command[0]).name == "ps":
+                return __import__("subprocess").CompletedProcess(command, 1, "", "")
+            environment = options["env"]
+            spec = json.loads(Path(environment["EU4_TRACE_SPEC"]).read_text())
+            Path(spec["out"]).write_text(json.dumps(observation(spec)))
+            Path(spec["out"]).with_name("game.pid").write_text(
+                json.dumps({"pid": pid, "start": "dead"}))
+            return __import__("subprocess").CompletedProcess(command, 0, "", "")
+        real_write = Path.write_text
+        def write(self, *args, **kwargs):
+            if self.name in ("lifecycle.json", "lldb.log"):
+                raise OSError("receipt unavailable")
+            return real_write(self, *args, **kwargs)
+        with mock.patch.object(trace.original_process.process, "run",
+                               side_effect=spawn), \
+                mock.patch.object(Path, "write_text", write):
+            with self.assertRaisesRegex(
+                    trace.original_process.LaunchError, "receipt"):
+                trace.original_process.run(Path("script"), request, exe=exe,
+                                           timeout=1, out=root / "out")
 
     def test_cleanup_exception_preserves_obligations(self):
         root, exe, request, settings, pid = self._lifecycle_fixture()

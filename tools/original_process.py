@@ -210,7 +210,7 @@ def _stop_game(pid: int | None, expected_exe: Path, expected_start: str | None,
                 record["reaped"] = True
                 return True
             if isinstance(current, dict):
-                record["state"] = current["start"]
+                record["state"] = current["state"]
                 if current["state"].startswith("Z"):
                     record["state"] = current["state"]
                     record["zombie"] = True
@@ -339,6 +339,7 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
     failure = None
     timed_out = False
     interrupted = None
+    receipt_error = None
     try:
         with tempfile.TemporaryDirectory(prefix="eu4-original-") as temporary:
             spec_path = Path(temporary) / "spec.json"
@@ -413,8 +414,8 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                 encoding="utf-8")
             (destination / "lldb.log").write_text(
                 stdout + "\n" + stderr, encoding="utf-8")
-        except OSError:
-            pass
+        except OSError as error:
+            receipt_error = str(error)
     if interrupted is not None:
         raise interrupted
     if failure is not None:
@@ -430,6 +431,9 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
     if not settings["restored"]:
         raise LaunchError(
             "the original process changed settings that could not be restored")
+    if receipt_error is not None:
+        raise LaunchError(
+            f"lifecycle receipt retention failed: {receipt_error}")
     if not observation_path.is_file():
         raise LaunchError(
             "LLDB produced no observation: " + (stderr or stdout).strip()[-2000:])

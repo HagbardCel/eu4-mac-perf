@@ -330,6 +330,30 @@ class FunctionDifferentialTests(unittest.TestCase):
         emulated.assert_not_called()
         host_run.assert_not_called()
 
+    def test_cli_summary_reports_dimensions_and_artifact(self):
+        import contextlib
+        import io
+        import tempfile
+        document = {"format": fd.FORMAT, "function": "gfx_set_constant_buffer",
+                    "verdict": "differ", "execution": "completed",
+                    "observed": "diverge", "completeness": "incomplete",
+                    "failures": ["x"]}
+        with tempfile.TemporaryDirectory() as directory:
+            experiment = Path(directory) / "experiment.json"
+            experiment.write_text("{}")
+            output = Path(directory) / "out"
+            with mock.patch.object(fd, "evaluate", return_value=document), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout:
+                code = fd.main(["--function", "gfx_set_constant_buffer",
+                                "--experiment", str(experiment),
+                                "--out", str(output)])
+            summary = json.loads(stdout.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual((summary["execution"], summary["observed"],
+                          summary["completeness"]),
+                         ("completed", "diverge", "incomplete"))
+        self.assertTrue(summary["artifact"].endswith("differential.json"))
+
 class DifferentialIntegrationTests(unittest.TestCase):
     def host(self) -> Path:
         host = support.REPO_ROOT / f".build/arm64/{SONAME}"

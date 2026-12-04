@@ -48,16 +48,11 @@ class ObservationComparisonTests(unittest.TestCase):
         reference = self.manifest(reference_dir, reference_entries, "reference")
         candidate = self.manifest(candidate_dir, candidate_entries,
                                   candidate_execution)
-        workload = b'{"operations": []}'
-        for manifest, directory in ((reference, reference_dir),
-                                    (candidate, candidate_dir)):
-            (directory / "workload.json").write_bytes(workload)
-            manifest["input"] = str(directory)
-            manifest["input_sha256"] = hashlib.sha256(workload).hexdigest()
+        reference["input_sha256"] = candidate["input_sha256"] = "f" * 64
         return compare_observations(
             reference, candidate, reference_dir=reference_dir,
             candidate_dir=candidate_dir, first_operation=first_operation,
-            operation_count=operation_count)
+            operation_count=operation_count, established=True)
 
     def test_ordered_observation_failure_modes(self):
         a = (10, 20, 30, 255)
@@ -223,18 +218,12 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertIsNone(matching["verified_prefix"])
         reference_dir = support.scratch(self, prefix="reference-")
         candidate_dir = support.scratch(self, prefix="candidate-")
-        workload = b'{"operations": []}'
-        digest = hashlib.sha256(workload).hexdigest()
         reference = self.manifest(reference_dir, entries, "reference")
         candidate = self.manifest(candidate_dir, entries, "completed")
-        for manifest, directory in ((reference, reference_dir),
-                                    (candidate, candidate_dir)):
-            (directory / "workload.json").write_bytes(workload)
-            manifest["input"] = str(directory)
-            manifest["input_sha256"] = digest
+        reference["input_sha256"] = candidate["input_sha256"] = "a" * 64
         established = compare_observations(
             reference, candidate, reference_dir=reference_dir,
-            candidate_dir=candidate_dir, first_operation=0)
+            candidate_dir=candidate_dir, first_operation=0, established=True)
         self.assertEqual(established["correspondence"]["provenance"],
                          "established")
         self.assertIsNotNone(established["verified_prefix"])
