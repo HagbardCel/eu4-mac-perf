@@ -190,7 +190,23 @@ struct Eu4MetalClearRecord {
 
 struct Eu4MetalUpdateRecord {
     __strong id<MTLBuffer> source = nil;
+    __strong id<MTLTexture> texture_source = nil;
+    uint32_t texture = 0;
+    int32_t level = 0;
+    size_t width = 0;
+    size_t height = 0;
 };
+
+static size_t pixel_block_bytes(MTLPixelFormat format) {
+    switch (format) {
+        case MTLPixelFormatRGBA8Unorm:
+        case MTLPixelFormatRGBA8Unorm_sRGB:
+        case MTLPixelFormatBGRA8Unorm:
+        case MTLPixelFormatBGRA8Unorm_sRGB: return 4;
+        case MTLPixelFormatRGBA16Float: return 8;
+        default: return 0;
+    }
+}
 
 struct Eu4MetalResources {
     const Eu4Workload *workload = nullptr;
@@ -2390,9 +2406,55 @@ static Eu4Status prepare_updates(Eu4MetalResources *resources, char *reason,
     resources->update_records.resize(operations);
     for (size_t i = 0; i < operations; i++) {
         const Eu4Operation *operation = &workload->operations[i];
+        Eu4MetalUpdateRecord &record = resources->update_records[i];
+        if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
+            const Eu4TextureUpdate *texture_update =
+                &operation->value.texture_update;
+            Eu4MetalTextureEntry &entry =
+                resources->textures[texture_update->texture];
+            const Eu4Texture *texture =
+                &workload->textures[texture_update->texture];
+            const Eu4TextureLevel *level = nullptr;
+            for (size_t j = 0; j < texture->level_count; j++) {
+                if (texture->levels[j].level == texture_update->level) {
+                    level = &texture->levels[j];
+                    break;
+                }
+            }
+            if (entry.texture == nil || level == nullptr) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "a texture update references an unprepared texture");
+            }
+            const size_t block = pixel_block_bytes(entry.format);
+            if (block == 0) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "a texture update format has no shared staging");
+            }
+            MTLTextureDescriptor *descriptor = [MTLTextureDescriptor
+                texture2DDescriptorWithPixelFormat:entry.format
+                                             width:level->width
+                                            height:level->height
+                                         mipmapped:NO];
+            descriptor.usage = MTLTextureUsageShaderRead;
+            record.texture_source =
+                [resources->device newTextureWithDescriptor:descriptor];
+            if (record.texture_source == nil) {
+                return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                                  "a texture-update source could not be created");
+            }
+            [record.texture_source
+                replaceRegion:MTLRegionMake2D(0, 0, level->width, level->height)
+                  mipmapLevel:0
+                    withBytes:texture_update->data.data
+                  bytesPerRow:level->width * block];
+            record.texture = texture_update->texture;
+            record.level = texture_update->level;
+            record.width = level->width;
+            record.height = level->height;
+            continue;
+        }
         if (operation->kind != EU4_OP_BUFFER_UPDATE) continue;
         const Eu4BufferUpdate *update = &operation->value.buffer_update;
-        Eu4MetalUpdateRecord &record = resources->update_records[i];
         if (update->data.size == 0) continue;
         if (resources->buffers[update->buffer] == nil) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
@@ -2844,6 +2906,25 @@ static Eu4Status execute_update(Eu4MetalResources *resources, size_t index,
                                 id<MTLCommandBuffer> command, char *reason,
                                 size_t reason_size) {
     const Eu4MetalUpdateRecord &record = resources->update_records[index];
+    if (record.texture_source != nil) {
+        id<MTLBlitCommandEncoder> texture_encoder = [command blitCommandEncoder];
+        if (texture_encoder == nil) {
+            return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                              "the Metal blit encoder could not be created");
+        }
+        [texture_encoder
+            copyFromTexture:record.texture_source
+              sourceSlice:0
+              sourceLevel:0
+             sourceOrigin:MTLOriginMake(0, 0, 0)
+               sourceSize:MTLSizeMake(record.width, record.height, 1)
+                toTexture:resources->textures[record.texture].texture
+       destinationSlice:0
+       destinationLevel:(NSUInteger)record.level
+      destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [texture_encoder endEncoding];
+        return EU4_OK;
+    }
     const Eu4BufferUpdate *update =
         &resources->workload->operations[index].value.buffer_update;
     if (update->data.size == 0) return EU4_OK;
@@ -3003,6 +3084,16 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
         } else if (operation->kind == EU4_OP_FRAME) {
             /* A frame boundary is submitted by the adapter; it carries no
                state of its own. */
+        } else if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
+            const Eu4TextureUpdate *update = &operation->value.texture_update;
+            if (update->texture >= resources->textures.size()) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "operation %zu updates a missing texture", i);
+            }
+            if (resources->textures[update->texture].owner_target >= 0) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "operation %zu updates a target-backed texture", i);
+            }
         } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
             const Eu4BufferUpdate *update = &operation->value.buffer_update;
             if (update->buffer >= workload->buffer_count) {
@@ -3135,7 +3226,8 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
         status = execute_draw(resources, index, command, detail, sizeof(detail));
     } else if (operation->kind == EU4_OP_CLEAR) {
         status = execute_clear(resources, index, command, detail, sizeof(detail));
-    } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
+    } else if (operation->kind == EU4_OP_BUFFER_UPDATE ||
+               operation->kind == EU4_OP_TEXTURE_UPDATE) {
         status = execute_update(resources, index, command, detail, sizeof(detail));
     } else if (operation->kind == EU4_OP_FRAME) {
         status = EU4_OK;

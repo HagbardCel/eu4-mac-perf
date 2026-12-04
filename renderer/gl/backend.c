@@ -328,6 +328,7 @@ static Eu4Status check_operation(const Eu4Workload *workload,
         return EU4_OK;
     }
     if (operation->kind == EU4_OP_BUFFER_UPDATE) return EU4_OK;
+    if (operation->kind == EU4_OP_TEXTURE_UPDATE) return EU4_OK;
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
     return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                       "operation %zu has an unknown kind", ordinal);
@@ -1278,6 +1279,43 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
                         (GLsizeiptr)update->data.size, update->data.data);
         if (glGetError() != GL_NO_ERROR) {
             return fail(reason, reason_size, "the buffer update produced a GL error");
+        }
+        return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
+        const Eu4TextureUpdate *update = &operation->value.texture_update;
+        const Eu4Texture *texture = &resources->workload->textures[update->texture];
+        GLuint handle = resources->textures[update->texture];
+        if (handle == 0) {
+            return fail(reason, reason_size,
+                        "a texture update references a target-created texture");
+        }
+        const Eu4TextureLevel *level = NULL;
+        for (size_t j = 0; j < texture->level_count; j++) {
+            if (texture->levels[j].level == update->level) {
+                level = &texture->levels[j];
+                break;
+            }
+        }
+        if (level == NULL) {
+            return fail(reason, reason_size,
+                        "a texture update names a level the texture does not declare");
+        }
+        GLenum format = GL_RGBA;
+        GLenum type = GL_UNSIGNED_BYTE;
+        if (level->layout == EU4_LAYOUT_BGRA8) {
+            format = GL_BGRA;
+        } else if (level->layout == EU4_LAYOUT_RGBA16F) {
+            type = GL_HALF_FLOAT;
+        }
+        glBindTexture(GL_TEXTURE_2D, handle);
+        tight_unpack();
+        glTexSubImage2D(GL_TEXTURE_2D, (GLint)update->level, 0, 0,
+                        (GLsizei)level->width, (GLsizei)level->height, format,
+                        type, update->data.data);
+        if (glGetError() != GL_NO_ERROR) {
+            return fail(reason, reason_size,
+                        "the texture update produced a GL error");
         }
         return EU4_OK;
     }
