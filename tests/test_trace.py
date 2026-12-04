@@ -17,7 +17,7 @@ from tools import trace
 
 
 TARGET = json.loads(trace.TARGET.read_text())
-MANIFEST = {"schema": "native-function-observation/v2",
+MANIFEST = {"schema": "native-function-observation/v3",
             "status": "observed", "image_base": 0x100000000,
             "returned": True, "caller": "caller",
             "thread_id": 7, "return_thread_id": 7,
@@ -38,11 +38,25 @@ def observation(spec: dict, *, status: str = "observed") -> dict:
     registers = {
         phase: {name: 0x2000 for name in spec.get("registers", [])}
         for phase in ("entry", "exit")}
-    return dict(MANIFEST, status=status,
-                launch={"executable": spec["exe"]},
-                function={"frame": spec["function"], "entry_rva": spec["rva"],
-                          "frame_pc": 0x100000000 + rva},
-                registers=registers, memory=memory)
+    display = spec.get("display") or {}
+    loaded = {
+        "placement": {"path": display.get("placement_library"),
+                      "valid": True, "load_address": 0x1000},
+        "isolation": {"path": display.get("isolation_library"),
+                      "valid": True, "load_address": 0x2000}}
+    document = dict(MANIFEST, status=status,
+                    launch={"executable": spec["exe"]},
+                    function={"frame": spec["function"], "entry_rva": spec["rva"],
+                              "frame_pc": 0x100000000 + rva},
+                    registers=registers, memory=memory,
+                    loaded_libraries=loaded)
+    if display.get("window_probe"):
+        document["window_observation"] = {
+            "on_display": True, "frontmost_is_target": False,
+            "frontmost_pid": 1, "windows": [
+                {"owner_pid": 7, "onscreen": True, "on_display": True,
+                 "bounds": [1755, 28, 1728, 1117]}]}
+    return document
 
 
 class TraceRequestTests(unittest.TestCase):
@@ -61,10 +75,12 @@ class TraceRequestTests(unittest.TestCase):
     def test_observation_admission(self):
         request = {"executable": "/pinned/eu4", "function": "GfxSetConstantBuffer",
                    "rva": "0x15ec36a", "registers": ["rdi"],
-                   "memory": [{"name": "context", "size": 304}]}
+                   "memory": [{"name": "context", "size": 304}],
+                   "display": {"placement_library": "/libs/placement.dylib",
+                               "isolation_library": "/libs/isolate.dylib"}}
         base = {"exe": "/pinned/eu4", "function": "GfxSetConstantBuffer",
                 "rva": "0x15ec36a", "registers": ["rdi"],
-                "memory": request["memory"]}
+                "memory": request["memory"], "display": request["display"]}
         document = trace._admit(observation(base), request, Path("/tmp"))
         self.assertEqual(document["status"], "observed")
         refused = observation(base)
@@ -81,12 +97,30 @@ class TraceRequestTests(unittest.TestCase):
                 ("register unavailable", lambda item: item["registers"]["exit"].update(rdi=None)),
                 ("return pc", lambda item: item.update(return_pc=0x100000FF1)),
                 ("stack", lambda item: item.update(exit_rsp=0x700000010)),
-                ("thread", lambda item: item.update(return_thread_id=8))):
+                ("thread", lambda item: item.update(return_thread_id=8)),
+                ("loaded library", lambda item: item["loaded_libraries"]["placement"].update(valid=False))):
             with self.subTest(name=name):
                 refused = observation(base)
                 mutate(refused)
                 with self.assertRaises(trace.TraceError):
                     trace._admit(refused, request, Path("/tmp"))
+        probed = dict(request, display=dict(request["display"],
+                                            window_probe="/libs/probe"))
+        document = trace._admit(observation(dict(base, display=probed["display"])),
+                                probed, Path("/tmp"))
+        self.assertEqual(document["status"], "observed")
+        for name, mutate in (
+                ("window frontmost", lambda item: item.update(
+                    window_observation={"on_display": True,
+                                        "frontmost_is_target": True})),
+                ("window display", lambda item: item.update(
+                    window_observation={"on_display": False,
+                                        "frontmost_is_target": False}))):
+            with self.subTest(name=name):
+                refused = observation(dict(base, display=probed["display"]))
+                mutate(refused)
+                with self.assertRaises(trace.TraceError):
+                    trace._admit(refused, probed, Path("/tmp"))
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
@@ -99,15 +133,18 @@ class TraceRequestTests(unittest.TestCase):
         isolate = root / "isolate.dylib"
         for path in (placement, isolate):
             path.write_bytes(b"library")
-        with mock.patch.object(trace.subprocess, "Popen") as spawned, \
-                mock.patch.object(trace, "sha256_file", return_value="0" * 64):
+        with mock.patch.object(trace.original_process.process, "run") as spawned, \
+                mock.patch.object(trace.original_process, "sha256_file",
+                                  return_value="0" * 64):
             with self.assertRaisesRegex(trace.TraceError, "identity"):
                 trace.observe(exe, "GfxSetConstantBuffer", "0x15ec36a",
                               registers=["rdi"], memory=[],
                               placement=placement, isolate=isolate,
                               window_pos="1755,27", display_name="EU4 Test",
                               display_id="8", window_size="1728x1117",
-                              margin="27", timeout=1, out=root / "out")
+                              margin="27", display_origin="1728,0",
+                              display_size="1920x1200", window_probe=None,
+                              timeout=1, out=root / "out")
             spawned.assert_not_called()
 
     def test_a_bounded_launch_writes_only_the_observation(self):
@@ -120,26 +157,25 @@ class TraceRequestTests(unittest.TestCase):
             path.write_bytes(b"library")
         def digest(path):
             return TARGET["sha256"] if Path(path).resolve() == exe.resolve() else "a" * 64
-        class Fake:
-            pid = 123
-            def communicate(self, timeout=None):
-                spec = json.loads(Path(environment["EU4_TRACE_SPEC"]).read_text())
-                Path(spec["out"]).write_text(json.dumps(observation(spec)))
-                return "", ""
         environment = {}
         def spawn(command, **options):
             environment.update(options["env"])
-            return Fake()
-        with mock.patch.object(trace, "sha256_file", side_effect=digest), \
-                mock.patch.object(trace.subprocess, "Popen", side_effect=spawn):
+            spec = json.loads(Path(environment["EU4_TRACE_SPEC"]).read_text())
+            Path(spec["out"]).write_text(json.dumps(observation(spec)))
+            return __import__("subprocess").CompletedProcess(command, 0, "", "")
+        with mock.patch.object(trace.original_process, "sha256_file",
+                               side_effect=digest), \
+                mock.patch.object(trace.original_process.process, "run",
+                                  side_effect=spawn):
             document = trace.observe(
                 exe, "GfxSetConstantBuffer", "0x15ec36a", registers=["rdi"],
                 memory=[{"name": "context", "source": "rdi", "offset": 0,
                          "size": 304, "indirection": True}],
                 placement=placement, isolate=isolate, window_pos="1755,27",
                 display_name="EU4 Test", display_id="8",
-                window_size="1728x1117", margin="27", timeout=5,
-                out=root / "out")
+                window_size="1728x1117", margin="27",
+                display_origin="1728,0", display_size="1920x1200",
+                window_probe=None, timeout=5, out=root / "out")
         self.assertEqual(document["status"], "observed")
         self.assertTrue((root / "out/request.json").is_file())
         self.assertTrue((root / "out/observation.json").is_file())

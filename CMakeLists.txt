@@ -55,6 +55,9 @@ target_link_libraries(eu4-gl-host PRIVATE "-framework OpenGL")
 target_link_libraries(eu4-metal-host PRIVATE "-framework Metal")
 
 # Native control that builds the typed workload without the serialized loader.
+add_executable(eu4-window-probe validation/window_probe.mm)
+target_link_libraries(eu4-window-probe PRIVATE "-framework AppKit" "-framework CoreGraphics" "-framework Foundation")
+
 add_executable(eu4-direct-workload tests/direct_workload.mm renderer/workload.mm
   renderer/adapter_gl.mm renderer/gl/backend.c renderer/metal/backend.mm
   $<TARGET_OBJECTS:eu4-gl-observer>)

@@ -11,6 +11,7 @@ recorded invocation; it is not qualification.
 import json
 import os
 import struct
+import subprocess
 import time
 
 import lldb
@@ -71,7 +72,7 @@ def _memory(process, addresses, records, error):
 def main(debugger):
     spec = json.loads(open(os.environ["EU4_TRACE_SPEC"], encoding="utf-8").read())
     observation = {
-        "schema": "native-function-observation/v2",
+        "schema": "native-function-observation/v3",
         "evidence_tier": "authentic-original",
         "status": "started",
         "launch": {
@@ -134,6 +135,18 @@ def main(debugger):
         frame = thread.GetSelectedFrame()
         observation["thread_id"] = thread.GetThreadID()
         observation["thread_name"] = thread.GetName()
+        loaded = {}
+        for role, key in (("placement", "placement_library"),
+                          ("isolation", "isolation_library")):
+            path = (spec.get("display") or {}).get(key)
+            record = {"path": path, "valid": False, "load_address": None}
+            if path:
+                module = target.FindModule(lldb.SBFileSpec(path))
+                if module.IsValid():
+                    record["valid"] = True
+                    record["load_address"] = module.GetObjectFileHeaderAddress().GetLoadAddress(target)
+            loaded[role] = record
+        observation["loaded_libraries"] = loaded
         observation["function"] = {
             "declared": spec["function"],
             "frame": frame.GetFunctionName(),
@@ -150,6 +163,25 @@ def main(debugger):
         observation["registers"] = {
             "entry": _registers(frame, spec["registers"]),
         }
+        display = spec.get("display") or {}
+        window_probe = display.get("window_probe")
+        if window_probe:
+            try:
+                probed = subprocess.run(
+                    [window_probe, "--pid", str(process.GetProcessID()),
+                     "--window-pos", display.get("window_pos", ""),
+                     "--window-size", display.get("window_size", ""),
+                     "--display-origin", display.get("origin", ""),
+                     "--display-size", display.get("size", "")],
+                    capture_output=True, text=True, timeout=10)
+                if probed.returncode == 0:
+                    observation["window_observation"] = json.loads(probed.stdout)
+                else:
+                    observation["window_observation"] = {
+                        "error": f"window probe exited {probed.returncode}",
+                        "stderr": probed.stderr[-500:]}
+            except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+                observation["window_observation"] = {"error": str(exc)}
         entry_addresses = _resolved(process, frame, spec["memory"], error)
         observation["memory"] = {
             "entry": _memory(process, entry_addresses, spec["memory"], error)}
@@ -177,9 +209,15 @@ def main(debugger):
         observation["stack_matched"] = (
             isinstance(entry_rsp, int) and isinstance(exit_rsp, int)
             and exit_rsp == entry_rsp + 8)
+        loaded_ok = all(record.get("valid") for record in loaded.values())
+        window = observation.get("window_observation")
+        window_ok = (window is None or
+                     (isinstance(window, dict) and
+                      window.get("on_display") is True and
+                      window.get("frontmost_is_target") is False))
         complete = (
             observation["returned"] and observation["return_matched"]
-            and observation["stack_matched"]
+            and observation["stack_matched"] and loaded_ok and window_ok
             and all(value is not None
                     for phase in ("entry", "exit")
                     for value in observation["registers"][phase].values())

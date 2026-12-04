@@ -13,16 +13,13 @@ import json
 import os
 from pathlib import Path
 import re
-import signal
-import subprocess
 import sys
-import tempfile
 
-from tools.evidence import EvidenceError, admit_output, root, sha256_file
+from tools import original_process
+from tools.evidence import EvidenceError, root
 
-TARGET = Path(__file__).resolve().parent.parent / "docs/knowledge/target.json"
+TARGET = original_process.TARGET
 SCRIPT = Path(__file__).resolve().parent / "trace/function_trace.py"
-LLDB = Path("/usr/bin/lldb")
 DEFAULT_REGISTERS = ("rdi", "rsi", "rdx", "rcx", "r8", "r9", "rax", "rbp",
                      "rsp", "rip")
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -60,74 +57,24 @@ def _hex_rva(value: str) -> str:
 def observe(exe: Path, function: str, rva: str, *, registers: list[str],
             memory: list[dict], placement: Path, isolate: Path,
             window_pos: str, display_name: str, display_id: str,
-            window_size: str, margin: str, timeout: float,
+            window_size: str, margin: str, display_origin: str,
+            display_size: str, window_probe: Path | None, timeout: float,
             out: Path) -> dict:
-    """Launch the original under LLDB and capture one invocation."""
-    exe = Path(exe).expanduser().resolve()
-    if not exe.is_file():
-        raise TraceError(f"executable is absent: {exe}")
-    target = json.loads(TARGET.read_text(encoding="utf-8"))
-    digest = sha256_file(exe)
-    if digest != target.get("sha256"):
-        raise TraceError("executable identity does not match the pinned target")
-    if not placement.is_file() or not isolate.is_file():
-        raise TraceError("display isolation libraries are absent")
-    destination = admit_output(out)
-    destination.mkdir(parents=True, exist_ok=True)
-    environment = {
-        "DYLD_INSERT_LIBRARIES": f"{placement.resolve()}:{isolate.resolve()}",
-        "SDL_VIDEO_WINDOW_POS": window_pos,
-        "EU4_DISPLAY_MODE": "background",
-        "EU4_DISPLAY_NAME": display_name,
-        "EU4_DISPLAY_ID": display_id,
-        "EU4_DISPLAY_WINDOW_SIZE": window_size,
-        "EU4_DISPLAY_MARGIN": margin,
-    }
-    request = {
-        "schema": "native-function-request/v1",
-        "executable": str(exe),
-        "executable_sha256": digest,
-        "function": function,
-        "rva": rva,
-        "registers": registers,
-        "memory": memory,
-        "timeout": timeout,
-        "environment": environment,
-        "display": {
-            "name": display_name, "id": display_id, "window_pos": window_pos,
-            "window_size": window_size, "margin": margin,
-            "placement_library": str(placement.resolve()),
-            "placement_library_sha256": sha256_file(placement),
-            "isolation_library": str(isolate.resolve()),
-            "isolation_library_sha256": sha256_file(isolate),
-        },
-    }
-    (destination / "request.json").write_text(
-        json.dumps(request, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="eu4-trace-") as temporary:
-        spec_path = Path(temporary) / "spec.json"
-        observation_path = destination / "observation.json"
-        spec = dict(request, exe=str(exe), out=str(observation_path))
-        spec_path.write_text(json.dumps(spec), encoding="utf-8")
-        environment = dict(os.environ, EU4_TRACE_SPEC=str(spec_path))
-        command = [str(LLDB), "-b", "-o",
-                   f"script exec(compile(open({str(SCRIPT)!r}).read(), "
-                   f"{str(SCRIPT)!r}, 'exec'))"]
-        process = subprocess.Popen(command, env=environment, cwd=str(exe.parent),
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   text=True, start_new_session=True)
-        try:
-            stdout, stderr = process.communicate(timeout=timeout + 60)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-            raise TraceError("LLDB exceeded the bounded trace budget") from None
-        (destination / "lldb.log").write_text(
-            (stdout or "") + "\n" + (stderr or ""), encoding="utf-8")
-    if not observation_path.is_file():
-        raise TraceError(
-            "LLDB produced no observation: " + (stderr or stdout).strip()[-2000:])
-    observation = json.loads(observation_path.read_text(encoding="utf-8"))
+    """Launch the original through the shared owner and capture one invocation."""
+    try:
+        request = original_process.prepare(
+            exe=exe, placement=placement, isolate=isolate,
+            window_pos=window_pos, display_name=display_name,
+            display_id=display_id, window_size=window_size, margin=margin,
+            display_origin=display_origin, display_size=display_size,
+            window_probe=window_probe)
+        request.update({"function": function, "rva": rva,
+                        "registers": registers, "memory": memory,
+                        "timeout": timeout})
+        observation, request, destination = original_process.run(
+            SCRIPT, request, exe=exe, timeout=timeout, out=out)
+    except original_process.LaunchError as error:
+        raise TraceError(str(error)) from None
     try:
         return _admit(observation, request, destination)
     except TraceError as error:
@@ -142,7 +89,7 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
         raise TraceError(f"trace produced an unknown status {status!r}")
     if observation.get("launch", {}).get("executable") != request["executable"]:
         raise TraceError("trace observation does not name the requested executable")
-    if observation.get("schema") != "native-function-observation/v2":
+    if observation.get("schema") != "native-function-observation/v3":
         raise TraceError("the trace observation schema is not supported")
     if status != "observed":
         return observation
@@ -200,6 +147,25 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
                 memory["exit"][selector["name"]]["address"]):
             raise TraceError(
                 f"the {selector['name']} memory identity changed between entry and exit")
+    display = request.get("display") or {}
+    loaded = observation.get("loaded_libraries")
+    if not isinstance(loaded, dict):
+        raise TraceError("the trace did not observe the loaded isolation libraries")
+    for role, expected in (("placement", display.get("placement_library")),
+                           ("isolation", display.get("isolation_library"))):
+        record = loaded.get(role)
+        if (not isinstance(record, dict) or record.get("valid") is not True or
+                record.get("path") != expected):
+            raise TraceError(
+                f"the {role} library was not observed as loaded")
+    if display.get("window_probe") is not None:
+        window = observation.get("window_observation")
+        if not isinstance(window, dict):
+            raise TraceError("the trace did not observe the window placement")
+        if window.get("on_display") is not True:
+            raise TraceError("the game window is not on the qualified display")
+        if window.get("frontmost_is_target") is not False:
+            raise TraceError("the game window is frontmost during acquisition")
     observation["image_base"] = image_base
     observation["return_address"] = observation.get("return_address")
     return observation
@@ -223,6 +189,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--display-id", default="8")
     parser.add_argument("--window-size", default="1728x1117")
     parser.add_argument("--margin", default="27")
+    parser.add_argument("--display-origin", default="1728,0")
+    parser.add_argument("--display-size", default="1920x1200")
+    parser.add_argument("--window-probe", type=Path,
+                        help="operator-built placement probe (eu4-window-probe)")
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--out", required=True, type=Path,
                         help="fresh observation directory")
@@ -243,7 +213,10 @@ def main(argv: list[str] | None = None) -> int:
             placement=arguments.placement_lib, isolate=arguments.isolate_lib,
             window_pos=arguments.window_pos, display_name=arguments.display_name,
             display_id=arguments.display_id, window_size=arguments.window_size,
-            margin=arguments.margin, timeout=arguments.timeout, out=arguments.out)
+            margin=arguments.margin, display_origin=arguments.display_origin,
+            display_size=arguments.display_size,
+            window_probe=arguments.window_probe, timeout=arguments.timeout,
+            out=arguments.out)
     except (TraceError, EvidenceError, OSError, ValueError) as error:
         print(f"trace: {error}", file=sys.stderr)
         return 2

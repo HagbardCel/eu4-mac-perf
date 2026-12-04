@@ -65,6 +65,28 @@ resolve; in this invocation they match the entry addresses. The earlier v1
 observation remains retained as the first receipt; it did not establish these
 address-identity and return-boundary properties.
 
+## Shared launch owner (v4, 2026-12-04)
+
+The live path now goes through `tools/original_process.py` (identity, display
+libraries, placement probe, LLDB invocation) and `tools/process.py` (one
+process-group deadline, termination and reaping owner). The built
+`eu4-window-probe` records the actual on-screen window and the frontmost
+application; the loaded placement/isolation modules are recorded with their
+load addresses.
+
+| Record | Value |
+| --- | --- |
+| Observation | `$EU4_EVIDENCE_ROOT/research/native-trace-v4-20261204/observation.json` |
+| SHA-256 | `25b7bdf0aa3b372597ba39e46c2f34c334a2aee85a622dc12fc1497373d0edbc` |
+| Loaded libraries | placement at `0x10ec47a00`-family and isolation at `…` load addresses; both `valid` |
+| Window | `Europa Universalis IV`, bounds `[1755, 28, 1728, 1145]`, on the `EU4 Test` display, not frontmost (`TV` is frontmost) |
+| Boundary | `return_pc == return_address`, same thread, `exit_rsp = entry_rsp + 8` |
+
+The placement probe records the actual window rather than assuming the requested
+position. The observed height includes the window frame; the requested content
+size remains `1728x1117`. Settings are not modified by the probe; the game
+process is terminated and reaped by the shared owner.
+
 ## Scope and limitations
 
 - One loading-screen invocation. It does not establish the full input domain,
