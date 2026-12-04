@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import time
 import unittest
 from unittest import mock
 
@@ -148,9 +149,10 @@ class TraceRequestTests(unittest.TestCase):
         child = subprocess.Popen([sys.executable, "-c",
                                   "import time; time.sleep(30)"])
         try:
-            _state, command = trace.original_process._process_identity(child.pid, 5)
+            identity = trace.original_process._process_identity(child.pid, 5)
             record = trace.original_process._stop_game(
-                child.pid, Path(command.split()[0]), time.monotonic() + 10)
+                child.pid, Path(identity["path"]), identity["start"],
+                time.monotonic() + 10)
             self.assertTrue(record["terminated"], record)
             child.wait(timeout=5)
         finally:
@@ -178,8 +180,7 @@ class TraceRequestTests(unittest.TestCase):
         import subprocess
         import sys
         root = support.scratch(self)
-        exe = root / "eu4"
-        exe.write_bytes(b"pinned")
+        exe = Path(sys.executable).resolve()
         placement = root / "placement.dylib"
         isolate = root / "isolate.dylib"
         for path in (placement, isolate):
@@ -206,19 +207,99 @@ class TraceRequestTests(unittest.TestCase):
         return root, exe, request, settings_path, dead.pid
 
     def test_cancellation_finalizes_ownership(self):
+        import subprocess
+        import sys
+        root, exe, request, settings, _pid = self._lifecycle_fixture()
+        child = subprocess.Popen([str(exe), "-c", "import time; time.sleep(30)"])
+        try:
+            identity = trace.original_process._process_identity(child.pid, 5)
+            exe = Path(identity["path"])
+            real_run = trace.original_process.process.run
+            def spawn(command, **options):
+                if Path(command[0]).name == "ps":
+                    return real_run(command, **options)
+                environment = options["env"]
+                spec = json.loads(Path(environment["EU4_TRACE_SPEC"]).read_text())
+                settings.write_bytes(b"mutated")
+                Path(spec["out"]).with_name("game.pid").write_text(
+                    json.dumps({"pid": child.pid, "start": identity["start"]}))
+                raise SystemExit(143)
+            with mock.patch.object(trace.original_process.process, "run",
+                                   side_effect=spawn):
+                with self.assertRaises(SystemExit):
+                    trace.original_process.run(Path("script"), request, exe=exe,
+                                               timeout=5, out=root / "out")
+            lifecycle = json.loads((root / "out/lifecycle.json").read_text())
+            self.assertTrue(lifecycle["interrupted"])
+            self.assertTrue(lifecycle["cleanup"]["terminated"])
+            self.assertTrue(lifecycle["settings"]["restored"])
+            self.assertEqual(settings.read_bytes(), b"before")
+            child.wait(timeout=5)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+    def test_identity_mismatch_never_signals(self):
+        import subprocess
+        root, exe, request, settings, _pid = self._lifecycle_fixture()
+        child = subprocess.Popen(["/bin/sleep", "30"])
+        try:
+            identity = trace.original_process._process_identity(child.pid, 5)
+            record = trace.original_process._stop_game(
+                child.pid, exe, identity["start"], time.monotonic() + 10)
+            self.assertFalse(record["identity_known"])
+            self.assertFalse(record["terminated"])
+            self.assertIsNone(child.poll())
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+    def test_process_query_failure_is_unverified(self):
+        with mock.patch.object(trace.original_process, "_process_identity",
+                               return_value=None):
+            record = trace.original_process._stop_game(
+                424242, Path("/x"), "start", time.monotonic() + 10)
+        self.assertFalse(record["identity_known"])
+        self.assertFalse(record["terminated"])
+
+    def test_pid_reuse_before_forced_signal_is_refused(self):
+        first = {"state": "S", "start": "start", "path": "/p"}
+        changed = {"state": "S", "start": "other", "path": "/p"}
+        with mock.patch.object(trace.original_process, "_process_identity",
+                               side_effect=[first, changed]), \
+                mock.patch.object(trace.original_process.time, "sleep"), \
+                mock.patch.object(trace.original_process.os, "kill") as kill:
+            record = trace.original_process._stop_game(
+                424242, Path("/p"), "start", time.monotonic() + 10)
+        self.assertTrue(record["identity_mismatch"])
+        self.assertFalse(record["sigkill"])
+        self.assertFalse(record["terminated"])
+        self.assertEqual(kill.call_count, 1)
+
+    def test_cleanup_exception_preserves_obligations(self):
         root, exe, request, settings, pid = self._lifecycle_fixture()
         def spawn(command, **options):
             if Path(command[0]).name == "ps":
                 return __import__("subprocess").CompletedProcess(command, 1, "", "")
-            raise SystemExit(143)
+            environment = options["env"]
+            spec = json.loads(Path(environment["EU4_TRACE_SPEC"]).read_text())
+            Path(spec["out"]).write_text(json.dumps(observation(spec)))
+            Path(spec["out"]).with_name("game.pid").write_text(
+                json.dumps({"pid": pid, "start": "dead"}))
+            return __import__("subprocess").CompletedProcess(command, 0, "", "")
         with mock.patch.object(trace.original_process.process, "run",
-                               side_effect=spawn):
-            with self.assertRaises(SystemExit):
+                               side_effect=spawn), \
+                mock.patch.object(trace.original_process, "_stop_game",
+                                  side_effect=RuntimeError("cleanup boom")):
+            with self.assertRaises(trace.original_process.LaunchError):
                 trace.original_process.run(Path("script"), request, exe=exe,
                                            timeout=1, out=root / "out")
         lifecycle = json.loads((root / "out/lifecycle.json").read_text())
-        self.assertTrue(lifecycle["interrupted"])
-        self.assertTrue(lifecycle["settings"]["restored"])
+        self.assertIn("cleanup boom", lifecycle["cleanup_error"])
+        self.assertFalse(lifecycle["settings"]["restored"])
+        self.assertIn("blocked", lifecycle["settings"])
 
     def test_missing_process_identity_is_unverified(self):
         root, exe, request, settings, _pid = self._lifecycle_fixture()
@@ -247,7 +328,8 @@ class TraceRequestTests(unittest.TestCase):
             environment = options["env"]
             spec = json.loads(Path(environment["EU4_TRACE_SPEC"]).read_text())
             Path(spec["out"]).write_text(json.dumps(observation(spec)))
-            Path(spec["out"]).with_name("game.pid").write_text(str(pid))
+            Path(spec["out"]).with_name("game.pid").write_text(
+                json.dumps({"pid": pid, "start": "dead"}))
             return __import__("subprocess").CompletedProcess(command, 0, "", "")
         with mock.patch.object(trace.original_process.process, "run",
                                side_effect=spawn), \
@@ -328,7 +410,8 @@ class TraceRequestTests(unittest.TestCase):
             environment.update(options["env"])
             spec = json.loads(Path(environment["EU4_TRACE_SPEC"]).read_text())
             Path(spec["out"]).write_text(json.dumps(observation(spec)))
-            Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
+            Path(spec["out"]).with_name("game.pid").write_text(
+                json.dumps({"pid": dead.pid, "start": "dead"}))
             return subprocess.CompletedProcess(command, 0, "", "")
         with mock.patch.object(trace.original_process, "sha256_file",
                                side_effect=digest), \
