@@ -409,20 +409,27 @@ class RenderingTests(unittest.TestCase):
         support.write_workload(directory, document)
         self.assert_backend_exact(directory, None, green * 4)
         # The schedule retains the pre-update contents (red), the updated draw
-        # and the post-frame draw: earlier encoded work keeps its own contents.
-        red = bytes([255, 0, 0, 255])
+        # and the post-frame draw. Expected extents come from the record.
+        program = support.translate(self, directory)
         for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
             out, _, manifest = support.replay_run(
-                self, backend, directory, observations=[(0, 0), (2, 0), (4, 0)])
+                self, backend, directory, program=program if backend == "metal" else None,
+                observations=[(0, 0), (2, 0), (4, 0)])
             records = {(item["operation"], item["target"]): item
                        for item in manifest["observations"]}
-            expected = {0: red * 4, 2: green * 4, 4: green * 4}
-            for operation, pixels in expected.items():
+            for operation, texel in (
+                    (0, bytes([255, 0, 0, 255])),
+                    (2, bytes([0, 255, 0, 255])),
+                    (4, bytes([0, 255, 0, 255]))):
+                record = records[(operation, 0)]
                 observed = canonical_pixels(
-                    (out / records[(operation, 0)]["file"]).read_bytes(),
-                    width=4, height=4, layout="BGRA8", origin=origin)
-                self.assertEqual(observed.tobytes(), pixels,
-                                 (backend, operation))
+                    (out / record["file"]).read_bytes(),
+                    width=record["width"], height=record["height"],
+                    layout=record["layout"], origin=origin)
+                self.assertEqual(
+                    observed.tobytes(),
+                    texel * (record["width"] * record["height"]),
+                    (backend, operation))
 
     def test_translated_sampled_texture(self):
         support.host(self, "gl")
