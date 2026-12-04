@@ -289,7 +289,9 @@ qualified.
   the one-operation case of the same prepared resources and encoder.
 - One persistent native buffer, texture, target and compiled program per
   canonical identity; one pipeline per distinct program, vertex-layout,
-  attachment-format and blend/colour-mask configuration.
+  attachment-format and blend/colour-mask configuration. Depth/stencil
+  comparison state is a separate native object stored with the draw, so a
+  comparison or mask change does not recompile the pipeline.
 - Multiple programs through a derived program index keyed by canonical
   program-table index; a missing entry keeps the reconstructed-Sprite selection
   only when the original shader identities match.
@@ -301,13 +303,15 @@ qualified.
   recorded depth/stencil clears. Depth-only and stencil-only clears are verified
   not to disturb the other attachment.
 - Direct sampling of a rendered attachment through its one native colour
-  texture. The translator emits one `eu4_target_uv` helper and samples through
-  it exactly once; a target-backed program with an indirect or extra-argument
-  sampling form is refused.
+  texture. The translator emits one `eu4_target_uv` helper, recursively rewrites
+  nested sampling arguments and samples each transformed coordinate once; an
+  indirect, extra-argument or sampler-parameter form is refused.
 - Bounded depth/stencil: `Depth32Float` and combined
   `Depth32Float_Stencil8`, comparison and stencil-operation mapping, stencil
   comparison and write masks, clamped 8-bit stencil reference, and depth writes
-  only with depth testing enabled. Only 32-bit depth declarations are admitted;
+  only with depth testing enabled. The visible development fixture separates
+  comparison-mask, write-mask, depth-only-clear, stencil-only-clear and
+  target-switch consequences; only 32-bit depth declarations are admitted and
   equivalence is established at separated values, not for arbitrary depth.
 - RGBA8/BGRA8, RGBA16F and native BC3 sampled textures with base/max mip
   domains shifted to native level zero. A later mip with a different payload
@@ -319,7 +323,8 @@ qualified.
   out-of-target rectangles are refused and zero-area rectangles are no-ops.
 - Metal omission is restricted to the established seeded single-draw domain;
   ordered omission and clear-initialized omission are refused.
-- One prepared execution is bound to one command buffer; a different command
+- The first admitted operation binds one prepared execution to one command
+  buffer; a rejected index does not bind or advance, and a different command
   buffer is refused.
 - Mip-chain completeness is one shared `draw_semantics.h` calculation used by
   both backends. The clear shader is compiled only when a partial colour clear
@@ -331,13 +336,13 @@ qualified.
 | --- | --- |
 | Fresh arm64 Release build | Passed, no new warnings |
 | Fresh x86_64 Release build | Passed, no new warnings |
-| `python3.14 -m unittest discover -s tests` | 55 tests passed, 0 skipped |
+| `python3.14 -m unittest discover -s tests` | 57 tests passed, 0 skipped |
 | `npm test` in `dsh/plugin` | 6 tests passed |
-| Full ten-case self-test | every case `exact`; aggregate verdict `fail` by construction. Report: `$EU4_EVIDENCE_ROOT/qualification/f2-development-21e76d8e-r2/qualification.json`, SHA-256 `92227763…` |
+| Full ten-case self-test | every case `exact`; aggregate verdict `fail` by construction. Report: `$EU4_EVIDENCE_ROOT/qualification/f2-development-9707c6dc-r1/qualification.json`, SHA-256 `0d48a479…` |
 | Focused ordered GL/Metal self-tests | `exact` |
 | Two independent ordered Metal executions | Identical raw results |
 | Ordered GL omission control | Exact independent omission image; differs from the ordinary result |
-| Source census | 21,921 maintained lines; F2 +3,007 over E2 18,914; combined +3,507 over the post-D2 base 18,414 |
+| Source census | 21,912 maintained lines; F2 +2,998 over E2 18,914; combined +3,498 over the post-D2 base 18,414 |
 
 The synthetic `ordered-resource-continuity` package remains unchanged and is
 recorded in [docs/evidence.md](evidence.md). The ordered import record is
@@ -353,9 +358,8 @@ all 23 reference images retain their original identities.
 2. **Ten declared cases.** E2’s eight cases remain mandatory; F2 adds
    `ordered-gl` and `ordered-metal`. The approved receipt covers E2’s eight at
    `a8cce65c`; the two ordered cases await an approved validator revision.
-3. **Allocation.** F2 is 7 lines above its +3,000 total ceiling: implementation +2,344
-   (44 over its +2,300 sub-allocation) and tests +663 (37 under +700). No
-   increase is requested; the overage is reported.
+3. **Allocation.** F2 is within all three limits: implementation +2,300, tests
+   +698 and total +2,998. No increase is requested.
 4. **No authentic full-frame claim.** The retained `menu-frame` evidence still
    has no admitted normalized ordered workload. This change establishes ordered
    execution and synthetic continuity qualification, not complete authentic
@@ -363,12 +367,10 @@ all 23 reference images retain their original identities.
 
 ### Remaining review items
 
-- Depth/stencil state is still part of the render-pipeline key; a separate
-  depth/stencil state cache would avoid redundant pipeline construction.
-- The nontrivial stencil write-mask and depth/stencil target-switch controls and
-  the BC3-unavailable refusal expectation are not added.
+- The BC3-unavailable branch is inspected but not experimentally exercised; the
+  required native target environment has BC3 support.
 - The ordered culling fixture was removed in favour of E2’s static winding
-  controls; no F2-specific ordered cull transition remains.
+  controls; that consolidation is accepted.
 
 ## Historical static-research qualification
 

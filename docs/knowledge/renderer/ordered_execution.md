@@ -54,9 +54,10 @@ additions and remaining boundaries are:
 - **Programs and pipelines.** A derived program index associates canonical
   program-table indices with translated artifacts. Each used program is compiled
   once. A pipeline is prepared per distinct program, vertex descriptor, colour
-  format, blend state, colour mask, depth/stencil format and depth/stencil state;
-  viewport, scissor, uniform values, texture payloads, stencil reference and
-  operation index are deliberately not part of the key.
+  format, blend state, colour mask and depth/stencil format. Depth/stencil
+  comparison state is a separate native object stored with the draw; viewport,
+  scissor, uniform values, texture payloads, stencil reference and operation
+  index are deliberately not part of the key.
 - **Per-operation values.** Ordinary translated uniforms are packed into one
   immutable block per draw. Small blocks use encoder-owned copied bytes; larger
   blocks use a prepared immutable buffer. No CPU write is interleaved with

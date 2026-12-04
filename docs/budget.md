@@ -254,8 +254,8 @@ does not change that closure.
 ## Ordered Metal execution (F2) on the corrected E2 candidate
 
 Base: E2 `91d0744d`, 18,914 maintained lines (14,451 implementation and
-enabling, 4,463 tests). F2 measures 21,921 lines (16,795 implementation and
-enabling, 5,126 tests), a delta of 3,007.
+enabling, 4,463 tests). F2 measures 21,912 lines (16,751 implementation and
+enabling, 5,161 tests), a delta of 2,998.
 
 | Responsibility | Preferred | Proposed maximum | Actual F2 net |
 | --- | ---: | ---: | ---: |
@@ -268,22 +268,17 @@ enabling, 5,126 tests), a delta of 3,007.
 | Shader translation | +100 | +180 | +195 |
 | Independent qualification | +220 | +320 | +478 |
 | Replay and other enabling code | +20 | +30 | 0 |
-| **Implementation and enabling** | **+1,560** | **+2,300** | **+2,344** |
+| **Implementation and enabling** | **+1,560** | **+2,300** | **+2,300** |
 | Tests | +400 | +700 | +663 |
-| **Total** | **+1,960** | **+3,000** | **+3,007** |
+| **Total** | **+1,960** | **+3,000** | **+2,998** |
 
-F2 is 7 lines above its +3,000 total ceiling. Implementation exceeds its +2,300
-sub-allocation by 44 lines and tests are 37 below their +700 sub-allocation; no
-increase is requested. Relative to the post-D2 base `ee225444`, the combined
-tree is +3,507 (E2 +500, F2 +3,007), leaving 7,579 maintained lines against the
-29,500 target.
+F2 is within all three limits: implementation +2,300, tests +698 and total
++2,998. Relative to the post-D2 base `ee225444`, the combined tree is +3,498
+(E2 +500, F2 +2,998), leaving 7,588 maintained lines against the 29,500 target.
 
-F2's gross source changes are 4,185 additions and 1,185 deletions. The
-review-correction round consolidated the qualification execution paths and
-fixtures, shared mip-chain validation, removed duplicate prepared-record fields,
-made the clear shader lazy, removed the duplicate artifact read, and added the
-missing stencil/vertex-binding/scissor/mip/omission/command-buffer controls.
-
-Remaining consolidation: a separate depth/stencil state cache (pipeline keys
-still include comparison state) and a nontrivial stencil write-mask/target-switch
-depth control.
+F2's gross source changes are 4,207 additions and 1,209 deletions. The
+second-review round separated depth/stencil state from the pipeline key,
+restored the compact ordered/depth/blend and omission controls, redesigned the
+depth fixture with independent visible mechanisms, replaced the qualification
+clear simulator with pinned sampled-content digests, and met all three
+allocations.

@@ -137,16 +137,19 @@ The ordered backend adds:
   colour clears and recorded depth/stencil clears. Recorded-clear scissor
   rectangles use the shared draw admission helper.
 - Target-backed sampling through the owner's native texture. The translator
-  emits one `eu4_target_uv` helper so a coordinate expression is evaluated once;
-  target-backed programs refuse indirect or extra-argument sampling.
+  emits one `eu4_target_uv` helper, recursively rewrites nested sampling
+  arguments and evaluates each transformed coordinate once; target-backed
+  programs refuse indirect, extra-argument and sampler-parameter forms.
 - Stencil comparison and write masks, clamped 8-bit reference and 32-bit-only
-  depth admission. Depth-only and stencil-only clears preserve the other
-  attachment. General depth precision equivalence is not claimed.
+  depth admission. The visible development fixture separates comparison-mask,
+  write-mask, depth-only-clear, stencil-only-clear and target-switch outcomes.
+  General depth precision equivalence is not claimed.
 - Mixed-layout mip levels are refused; mip-chain completeness is the shared
   `draw_semantics.h` calculation. The clear shader compiles lazily and each
   constituent artifact is read once.
-- Metal omission is restricted to seeded single draws; one prepared execution is
-  bound to one command buffer.
+- Metal omission is restricted to seeded single draws; the first admitted
+  operation binds one prepared execution to one command buffer, and a rejected
+  index does not bind or advance.
 
 
 ## Authentic EU4 program: automatic translation
