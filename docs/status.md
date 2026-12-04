@@ -24,7 +24,7 @@ observer and the comparison interface, so the G2 receipt cannot be transferred.
 | --- | --- | --- |
 | Canonical rendering input | Implemented | One operation-based typed workload and one serialized canonical shape. A single draw is a one-operation workload. |
 | Historical single-draw input | Compatible at the input boundary | The loader normalizes the frozen record before native decoding; bytes, units, mip limits and sampler state are preserved. No protected evidence was rewritten. |
-| OpenGL execution | Implemented and development-verified | Persistent resources, ordered execution, recorded clears, buffer updates, sRGB state, RGB8 terrain attachment and exact readback. Independently qualified scope remains the G2 five-case closure until requalification. |
+| OpenGL execution | Implemented and development-verified | Persistent resources, ordered execution, recorded clears, buffer updates, sRGB state, RGB8 terrain attachment and exact readback. Independently qualified scope remains the G2 ten-case closure until requalification. |
 | Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations and omission control. Depth, stencil, BC3, RGBA16F sampling, sRGB and constant attributes remain deliberately unsupported. |
 | Ordered observation | Implemented and development-verified | Selected `(operation, target)` boundaries on the same prepared resources. A target with declared initialization is readable before its first operation on both backends. |
 | Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, bounded float arrays, sampler2D and target-backed orientation only. |
@@ -44,10 +44,12 @@ independent qualification.
 | --- | --- |
 | Fresh arm64 Release build | succeeded, no warnings |
 | Fresh x86-64 Release build | succeeded, no warnings |
-| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 67 tests, all pass, no skips |
+| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 69 tests, all pass, no skips |
 | Native DSH integration (`node --test dsh/plugin/tests/integration.test.js`) | 6 tests, all pass; `dsh/` unchanged |
 | Focused trusted qualification self-tests | all ten mandatory cases returned `exact` individually. `--self-test` never produces an aggregate pass; this is development verification, not independent qualification. |
 | Metal ordered observation regression | a declared-clear target is readable before its first operation on both backends; final outputs match with and without observations |
+| Attachment-initialization regression | declared initial contents are exact before the first operation; a partial draw preserves distinguishable contents across a later observation; an output target no operation references is initialized for readback |
+| Boundary refusals | mixed comparison modes are rejected; missing historical collections are refused; negative mip levels are refused |
 | Single-draw/canonical compatibility | the frozen single-draw record and its canonical equivalent produce identical GL and Metal results |
 | Authentic menu-frame development reproduction | four offscreen observations exact (431, 432, 447, 443); texture 433 residual 571,007 pixels / max 2; final framebuffer residual 18,603 pixels / max 231; candidate digests match the retained diagnostics |
 
@@ -96,7 +98,7 @@ report SHA-256. Historical receipts are provenance, not current authority.
 - The authentic menu-frame composite discrepancy is unresolved: the terrain
   prepass and the final composite differ from the retained reference. Resolving
   it requires further original-shader semantics.
-- Metal refuses constant vertex attributes, cube textures, non-RGBA8 targets,
+- Metal refuses constant vertex attributes, cube textures, target internal formats other than single-sample RGBA8,
   framebuffer sRGB conversion, alpha test, colour logic operations, polygon
   offset, nonzero depth range and instanced draws. These are explicit refusals,
   not approximations.

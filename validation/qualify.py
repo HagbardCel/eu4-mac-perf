@@ -230,6 +230,10 @@ class QualificationProblem(RuntimeError):
         super().__init__(message)
         self.status = status
 
+def read_observation(directory: Path, name: str) -> bytes:
+    """Read one candidate-owned observation payload through the one admission path."""
+    return admitted_observation(directory / name, directory).read_bytes()
+
 def admitted_observation(path: Path, directory: Path) -> Path:
     """Admit one candidate-generated file before trusted consumption."""
     try:
@@ -1345,11 +1349,10 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             operation, target, expected_descriptor, expected_state = \
                 descriptors[ordinal]
             draw_width, draw_height = target["width"], target["height"]
-            restore = admitted_observation(
-                mode_dir / f"observed-{ordinal}-restore.bgra", mode_dir)
-            post = admitted_observation(
-                mode_dir / f"observed-{ordinal}-post.bgra", mode_dir)
-            restore_bytes, post_bytes = restore.read_bytes(), post.read_bytes()
+            restore_bytes = read_observation(
+                mode_dir, f"observed-{ordinal}-restore.bgra")
+            post_bytes = read_observation(
+                mode_dir, f"observed-{ordinal}-post.bgra")
             expected_images = (draw_images[ordinal] if mode == "draw"
                                else (omit_images[ordinal],) * 2)
             for label, expected, image in zip(
@@ -1460,9 +1463,8 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             problems.append("distinct buffers collapsed to one native allocation")
         problems.extend(ordered_continuity_problems(rows, draws, workload, mode))
         if case.get("ends_with_output"):
-            last_post = admitted_observation(
-                mode_dir / f"observed-{len(draws) - 1}-post.bgra", mode_dir)
-            if result != last_post.read_bytes():
+            if result != read_observation(
+                    mode_dir, f"observed-{len(draws) - 1}-post.bgra"):
                 problems.append(
                     f"ordered GL {mode}: candidate readback differs from the "
                     "trusted final observation")

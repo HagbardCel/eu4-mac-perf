@@ -146,7 +146,7 @@ value and cube textures with six faces per level. Both are required by the
 retained authentic frame; neither introduces a second renderer or a case-specific
 branch. Target-backed attachment storage remains 2D-only. OpenGL admits RGB8
 attachments for the retained terrain prepass; Metal refuses constant
-attributes, cube textures and non-RGBA8 targets precisely.
+attributes, cube textures and target internal formats other than single-sample RGBA8 precisely.
 
 Evidence staging (`tools/capture.py`) is the one boundary between a verified raw
 acquisition and the protected input/reference layout. It copies the canonical
