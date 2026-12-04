@@ -83,30 +83,43 @@ def _verification(path: Path) -> dict:
     }
 
 
-def inventory() -> dict:
-    """Enumerate admitted evidence from the existing filesystem records.
+def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
+    """Enumerate declared evidence metadata, bounded and pageable.
 
-    The result is a bounded view over the evidence root's own records: no new
-    index is written and no payload is read. Absent libraries are reported as
-    empty collections rather than failures.
+    The listing reads no payload. A collection that is absent is reported as
+    such rather than as an empty verified collection. Import records remain
+    declared metadata; their tier and reference members are not independently
+    re-verified here.
     """
+    if (isinstance(limit, bool) or not isinstance(limit, int) or
+            not 1 <= limit <= 200):
+        raise ValueError("limit must be an integer from 1 to 200")
+    if (isinstance(offset, bool) or not isinstance(offset, int) or offset < 0):
+        raise ValueError("offset must be a non-negative integer")
     evidence = root()
+
+    def page(entries: list) -> dict:
+        selected = entries[offset:offset + limit]
+        following = offset + limit
+        return {"entries": selected, "count": len(entries), "offset": offset,
+                "limit": limit,
+                "next": following if following < len(entries) else None}
+
     workloads, functions, rendering, requests = [], [], [], []
     for entry in sorted((evidence / "workloads").glob("*/input/workload.json")):
         name = entry.parent.parent.name
-        record = {"name": name, "tier": None, "reference": False,
-                  "import_record": False}
+        record = {"name": name, "tier": None, "tier_source": None,
+                  "reference": False, "import_record": False}
         import_path = evidence / "import" / f"{name}.json"
         if import_path.is_file():
             try:
                 imported = _read_json(import_path)
                 record["import_record"] = True
                 record["tier"] = imported.get("evidence_tier")
+                record["tier_source"] = "import-record"
                 record["reference"] = bool(imported.get("reference_members"))
             except (OSError, ValueError):
                 record["import_record"] = "invalid"
-        record["reference"] = record["reference"] or (
-            evidence / "workloads" / name / "reference").is_dir()
         try:
             record.update(_workload_summary(entry.parent))
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -142,24 +155,25 @@ def inventory() -> dict:
     diagnostics = []
     research = evidence / DIAGNOSTIC_TREE
     if research.is_dir():
-        for entry in sorted(research.rglob("*")):
-            if len(diagnostics) >= DISCOVERY_LIMIT:
-                break
-            relative = entry.relative_to(evidence)
-            if entry.name in ("input", "reference") and entry.is_dir():
-                diagnostics.append({"path": str(relative), "kind": entry.name})
-            elif entry.name in ("translation-inventory.json", "dispositions.json",
-                                "menu-frame-conversion.json") and entry.is_file():
-                diagnostics.append({"path": str(relative), "kind": "diagnostic"})
+        for entry in sorted(research.iterdir()):
+            diagnostics.append({
+                "path": str(entry.relative_to(evidence)),
+                "kind": "directory" if entry.is_dir() else "file"})
+    collections = {
+        name: (evidence / name).is_dir()
+        for name in ("workloads", "import", "original", "qualification",
+                     DIAGNOSTIC_TREE)}
     return {
         "evidence_root": str(evidence),
         "diagnostic_root": str(diagnostic_root()),
-        "workloads": workloads,
-        "functions": functions,
-        "rendering": rendering,
-        "research": _bounded(diagnostics),
-        "qualification": _bounded(requests, 10),
-        "limits": {"payloads_read": False, "listing_limit": DISCOVERY_LIMIT},
+        "collections": collections,
+        "workloads": page(workloads),
+        "functions": page(functions),
+        "rendering": page(rendering),
+        "research": page(diagnostics),
+        "qualification": page(requests),
+        "limits": {"payloads_read": False, "listing_limit": limit,
+                   "offset": offset},
     }
 
 
@@ -267,10 +281,14 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Enumerate admitted evidence from its existing records.")
-    parser.parse_args(argv)
+        description="Enumerate declared evidence metadata.")
+    parser.add_argument("--limit", type=int, default=DISCOVERY_LIMIT)
+    parser.add_argument("--offset", type=int, default=0)
+    arguments = parser.parse_args(argv)
     try:
-        print(json.dumps(inventory(), indent=2, sort_keys=True))
+        print(json.dumps(inventory(limit=arguments.limit,
+                                   offset=arguments.offset),
+                         indent=2, sort_keys=True))
         return 0
     except (EvidenceError, OSError, ValueError) as error:
         print(f"evidence: {error}", file=sys.stderr)

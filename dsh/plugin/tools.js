@@ -192,6 +192,8 @@ const DEFINITIONS = [
       operation: { type: 'integer' },
       resource: { type: 'string' },
       program: { type: 'string' },
+      limit: { type: 'integer' },
+      offset: { type: 'integer' },
     },
     module: args => args.input === undefined ? 'tools.evidence' : 'tools.workload_view',
     root: config => config.infra,
@@ -200,7 +202,10 @@ const DEFINITIONS = [
         if (args.operation !== undefined || args.resource !== undefined || args.program !== undefined) {
           throw new Error('inspection selectors require input')
         }
-        return []
+        return optional(optional([], '--limit', args.limit), '--offset', args.offset)
+      }
+      if (args.limit !== undefined || args.offset !== undefined) {
+        throw new Error('listing options require no input')
       }
       const argv = ['--input', source(args.input, 'input', config, 'directory')]
       if (args.operation !== undefined) argv.push('--operation', present(args.operation, 'operation'))

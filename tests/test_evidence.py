@@ -46,19 +46,23 @@ class InventoryTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
             result = evidence.inventory()
         self.assertEqual(result["evidence_root"], str(root.resolve()))
-        workload = result["workloads"][0]
+        workload = result["workloads"]["entries"][0]
         self.assertEqual((workload["name"], workload["tier"],
                           workload["operations"], workload["programs"]),
                          ("demo", "original-eu4", 1, 1))
         self.assertTrue(workload["reference"])
         self.assertTrue(workload["import_record"])
-        self.assertEqual(result["functions"][0]["tier"], "emulated-original")
-        self.assertEqual(result["functions"][0]["limitations"],
+        self.assertEqual(workload["tier_source"], "import-record")
+        self.assertEqual(result["functions"]["entries"][0]["tier"],
+                         "emulated-original")
+        self.assertEqual(result["functions"]["entries"][0]["limitations"],
                          ["transcripts unavailable"])
-        self.assertEqual(result["qualification"][0]["verdict"], "pass")
-        self.assertEqual(result["qualification"][0]["cases"], 1)
-        self.assertIn({"path": "research/diag/input", "kind": "input"},
-                      result["research"])
+        self.assertEqual(result["qualification"]["entries"][0]["verdict"], "pass")
+        self.assertEqual(result["qualification"]["entries"][0]["cases"], 1)
+        self.assertIn({"path": "research/diag", "kind": "directory"},
+                      result["research"]["entries"])
+        self.assertTrue(result["collections"]["workloads"])
+        self.assertTrue(result["collections"]["original"])
         self.assertFalse(result["limits"]["payloads_read"])
 
         completed = subprocess.run(
@@ -66,19 +70,40 @@ class InventoryTests(unittest.TestCase):
             cwd=support.REPO_ROOT, capture_output=True, text=True,
             env={**os.environ, "EU4_EVIDENCE_ROOT": str(root)})
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(json.loads(completed.stdout)["workloads"][0]["name"],
-                         "demo")
+        self.assertEqual(
+            json.loads(completed.stdout)["workloads"]["entries"][0]["name"],
+            "demo")
 
     def test_absent_sections_are_empty_not_errors(self):
         root = support.scratch(self, prefix="empty-evidence-")
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
             result = evidence.inventory()
         self.assertEqual(
-            (result["workloads"], result["functions"], result["rendering"],
-             result["research"], result["qualification"]),
+            (result["workloads"]["entries"], result["functions"]["entries"],
+             result["rendering"]["entries"], result["research"]["entries"],
+             result["qualification"]["entries"]),
             ([], [], [], [], []))
+        self.assertFalse(any(result["collections"].values()))
         self.assertEqual(result["diagnostic_root"],
                          str((root / "research").resolve()))
+
+    def test_inventory_pages_and_reports_missing_collections(self):
+        root = support.scratch(self, prefix="paged-evidence-")
+        for name in ("one", "two"):
+            shutil.copytree(support.FIXTURES / "tiny-gl",
+                            root / f"workloads/{name}/input")
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
+            first = evidence.inventory(limit=1, offset=0)
+            second = evidence.inventory(limit=1, offset=1)
+        self.assertEqual([entry["name"] for entry in first["workloads"]["entries"]],
+                         ["one"])
+        self.assertEqual(first["workloads"]["next"], 1)
+        self.assertEqual([entry["name"] for entry in second["workloads"]["entries"]],
+                         ["two"])
+        self.assertIsNone(second["workloads"]["next"])
+        self.assertFalse(first["collections"]["qualification"])
+        with self.assertRaises(ValueError):
+            evidence.inventory(limit=0)
 
     def test_invalid_workload_record_is_reported_per_entry(self):
         root = support.scratch(self, prefix="broken-evidence-")
@@ -87,8 +112,8 @@ class InventoryTests(unittest.TestCase):
         (input_dir / "workload.json").write_text("{")
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
             result = evidence.inventory()
-        self.assertEqual(result["workloads"][0]["name"], "broken")
-        self.assertIn("error", result["workloads"][0])
+        self.assertEqual(result["workloads"]["entries"][0]["name"], "broken")
+        self.assertIn("error", result["workloads"]["entries"][0])
 
 
 if __name__ == "__main__":

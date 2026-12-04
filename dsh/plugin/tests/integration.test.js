@@ -109,6 +109,11 @@ test('the four tools route to one module at the correct root', async t => {
   assert.deepEqual(routing.spawned.at(-1).argv.slice(0, 6),
     [PYTHON, '-E', '-s', '-B', '-m', 'tools.evidence'])
   assert.deepEqual(routing.spawned.at(-1).argv.slice(6), [])
+  await routing.execute('eu4_inspect', { limit: 5, offset: 5 })
+  assert.deepEqual(routing.spawned.at(-1).argv.slice(6),
+    ['--limit', '5', '--offset', '5'])
+  await assert.rejects(routing.execute('eu4_inspect', { input: 'in', limit: 5 }),
+    /listing options require no input/)
   await routing.execute('eu4_inspect', { input: 'in', operation: 5 })
   assert.deepEqual(routing.spawned.at(-1).argv.slice(0, 6),
     [PYTHON, '-E', '-s', '-B', '-m', 'tools.workload_view'])
@@ -151,7 +156,7 @@ test('the four tools route to one module at the correct root', async t => {
   assert.ok(routing.spawned.at(-1).argv.includes('--first-operation'))
   assert.ok(routing.spawned.at(-1).argv.includes(
     path.join(routing.evidence, 'research', 'diagnostic.bgra')))
-  assert.equal(routing.spawned.length, 12)
+  assert.equal(routing.spawned.length, 13)
   for (const [key, value] of [['input', p('in')], ['input', '../evidence'],
     ['input', 'external'], ['out', 'external/absent/output'], ['input', 'dangling']]) {
     await assert.rejects(routing.execute('eu4_replay', {
@@ -166,7 +171,7 @@ test('the four tools route to one module at the correct root', async t => {
     ...COMPARE, reference: 'evidence:../workloads/offscreen' }), /diagnostic reference/)
   await assert.rejects(routing.execute('eu4_inspect', { input: 'evidence:absent.bgra' }),
     /diagnostic reference/)
-  assert.equal(routing.spawned.length, 12)
+  assert.equal(routing.spawned.length, 13)
   setEnv(t, 'JAVA_HOME', '/java')
   const harness = toolHarness(t, { stdout: '{"verdict":"pass","report":"/reports/q.json"}' })
   const result = await harness.execute('eu4_qualify', { case: 'synthetic-gl',
