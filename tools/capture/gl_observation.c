@@ -1212,7 +1212,12 @@ static Eu4Status begin_phase(Eu4GlObservation *observation, int phase,
  * publish the phase only when it succeeded. */
 static Eu4Status finish_phase(Eu4Status status, Eu4GlObservation *observation,
                               int phase, char *reason, size_t reason_size) {
-    return finish_phase(status, observation, phase, reason, reason_size);
+    Eu4Status final = drain_errors(status, reason, reason_size);
+    if (final == EU4_OK) {
+        observation->state_present[phase] = true;
+        observation->continuity_present[phase] = true;
+    }
+    return final;
 }
 
 /* One complete effective-input observation, finalized at the boundary. */
@@ -1282,12 +1287,7 @@ static Eu4Status observe_state(Eu4GlObservation *observation, int phase,
                 reason_size);
         }
     }
-    Eu4Status final = drain_errors(status, reason, reason_size);
-    if (final == EU4_OK) {
-        observation->state_present[phase] = true;
-        observation->continuity_present[phase] = true;
-    }
-    return final;
+    return finish_phase(status, observation, phase, reason, reason_size);
 }
 
 Eu4Status eu4_gl_observe_before(Eu4GlObservation *observation,
