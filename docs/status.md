@@ -21,12 +21,27 @@ cases are `synthetic-gl`, `offscreen`, `offscreen-isolated-capture`, `sprite`,
 `translated-geometry`, `translated-bindings`, `constant-buffer`, `ordered-gl`,
 `ordered-metal` and `offscreen-metal-translated`; each returned `exact` and the
 aggregate verdict was `pass`. Candidate and validator revisions are identical
-and both checkouts were clean and distinct. The ordered GL receipt retains all
-seven restore/post pairs and omission observations; the ordered Metal receipt
-retains two identical final executions and the pinned sampled-content and native
-continuity observations. The reviewed integrated base `redevelopment` remains
+and both checkouts were clean and distinct. The ordered GL receipt verifies native buffer and attachment continuity, all
+seven intermediate restore/post observations, the omission control and the
+pinned sampled-content digests. The ordered Metal receipt verifies the exact
+final image and two independent byte-identical executions; Metal intermediate
+readback is not part of that comparison. The reviewed integrated base `redevelopment` remains
 `b2fec46c`. Commits after `ac709990` are documentation only; the evidence import
 record was preserved rather than re-pinned in the final correction round.
+
+### Historical qualification receipt index
+
+| Scope | Candidate / validator | Report | Report SHA-256 |
+| --- | --- | --- | --- |
+| E2 eight-case | `a8cce65cf8aaf10d269fb2ab21f2772330faa6a4` | `$EU4_EVIDENCE_ROOT/qualification/e2-final-a8cce65c/qualification.json` | `e1d43be0b47e6bde869dd12616376581cc545cf8fc65c152f6666e20a15e6d56` |
+| D2 seven-case | `0038b59a580fb7e264febf05bc5a0d57a0862133` | `$EU4_EVIDENCE_ROOT/qualification/d2-isolated-20261203T220837Z/qualification.json` | `245cf5e6a911b82fd55311e4e9c27bc5400872f8e04b20f922b5840eb564f5e6` |
+| Integrated six-case | `c55b20714f4f89599497d10760d215db3d3ae878` | `$EU4_EVIDENCE_ROOT/qualification/integrated-c55b2071/qualification.json` | `e44db3e06222010d4a7fc037eefd218eb876c89d45d46efb5f1fe410d320a25f` |
+| Isolated C2 six-case | `c8aa27c4f70d4badf7af128560155739af2d676d` | `$EU4_EVIDENCE_ROOT/qualification/c2-final-c8aa27c4/qualification.json` | `4e0600e9898022ad1ee3aa33422fa69d3f4b218e19eee513e4e737a365cfd247` |
+| Consolidated five-case | `51fe739b691049fd8032494dc48ed8f7b2f592e8` | `$EU4_EVIDENCE_ROOT/qualification/consolidation-51fe739-20261203T173926Z/qualification.json` | `0e9db19c8cd8936e66ae734fb5de4aa8800126e86a741123b867e3861a69271f` |
+
+These receipts are retained as historical provenance; the current F2 receipt
+above is authoritative. Details remain in the historical sections of this
+document and [docs/evidence.md](evidence.md).
 
 ## Authentic translated Metal execution — independently qualified
 
@@ -77,7 +92,8 @@ targets once, then applies draw, clear and buffer-update operations in workload
 order in one context. Indexed submission, recorded clears with captured state,
 buffer updates that preserve identity, attachment contents that survive
 framebuffer switches, sampler-state restoration and render-target sampling
-through the target's own texture are implemented and development-tested.
+through the target's own texture are implemented and independently qualified
+within the current synthetic ordered receipt.
 
 The integrated six-case qualification at that historical revision covered the
 two translated shader cases and the frozen single-draw scope. Ordered
@@ -104,7 +120,7 @@ Established and refused:
 | RGBA8/BGRA8 upload and RGBA16F sampled textures | Implemented in OpenGL. |
 | BC3/DXT5 | Executed natively after the corrected field-order diagnostic; the recorded blocks decode and render exactly in the tested context (see [compressed textures](knowledge/renderer/compressed_textures.md)). |
 | Mipmapped sampling without the consumed levels | Refused; mipmaps are never generated. |
-| Ordered workloads on Metal | Refused explicitly at the typed `metal_prepare()` entry and earlier in the replay adapter; Metal retains its qualified single-draw scope. |
+| Ordered workloads on Metal | Implemented and independently qualified within the synthetic `ordered-resource-continuity` case; see the current receipt and [ordered execution](knowledge/renderer/ordered_execution.md). |
 | Authentic ordered workload (`menu-frame`) | Not admitted yet. The retained identities are unchanged; normalisation and reference selection belong to the evidence-ownership work. No final-image or intermediate claim is made. |
 
 ### Native autonomous demonstration
@@ -206,14 +222,13 @@ exactly as a change to candidate rendering code does. Documentation-only commits
 leave the closure byte-identical; any change to it requires a new run and a new
 row here.
 
-## Ordered Metal execution — development status
+## Ordered Metal execution — qualified synthetic status
 
-This section records the ordered-Metal change against the corrected E2 candidate
-`91d0744d`. It is **not an independent qualification receipt** and is not an
-aggregate pass. The change alters the trusted Metal ABI, the trusted adapter and
-the qualification runner, so it requires an independently approved validator
-revision and a new mandatory qualification run before it can be claimed as
-qualified.
+This section records the ordered-Metal implementation against the corrected E2
+candidate `91d0744d`. It is independently qualified within the synthetic
+`ordered-resource-continuity` case at `ac709990`; the current receipt above is
+authoritative. The qualification does not establish an authentic ordered frame
+or intermediate Metal readback.
 
 ### Implemented and development-verified
 
@@ -387,12 +402,12 @@ Two commands, in this order:
 
 | Capability | Implementation | Qualification scope |
 | --- | --- | --- |
-| Typed rendering workload | `renderer/workload.h`, `renderer/workload.mm`, `renderer/draw_semantics.h` | One draw against one colour attachment with an explicit attachment initialization mode. Buffers have workload-local identities; indexed and instanced ranges, constant bindings, uniform extents and texture representations are structurally validated. `eu4_workload_validate()` is the common authority; backend admission decides execution. The format is documented in [docs/workload.md](workload.md). |
+| Typed rendering workload | `renderer/workload.h`, `renderer/workload.mm`, `renderer/draw_semantics.h` | Canonical single-draw and ordered `draw`/`clear`/`buffer_update` operations over persistent resource tables, with explicit attachment initialization. Buffers, indexed ranges, constant bindings, uniform extents and texture representations are structurally validated once by `eu4_workload_validate()`; backend admission decides execution. The format and ordered contract are documented in [docs/workload.md](workload.md). |
 | Context, submission, readback | `renderer/adapter_gl.mm`, `renderer/adapter_metal.mm` | One implementation shared by development replay, the trusted hosts and the direct-native control; qualification compiles it from the validator revision. |
 | Development replay | `validation/host.mm` (one source, one backend per build) | The development hosts are the trusted hosts, so there is one execution path; the OpenGL host uses the trusted observer for rendering and provides a context-free workload admission mode, and both backends accept an explicit `omit` mode that prepares real resources and skips the draw. |
 | Direct native input | `tests/direct_workload.mm` | Builds the typed workload in memory without the serialized loader, exercises the native validator's structural controls on shallow copies, and must render the same bytes as the serialized execution of the same fixture. |
 | Faithful OpenGL execution | `renderer/gl/backend.c` | The selected draws below. Preparation uploads one GL buffer per workload buffer resource and one GL texture per canonical texture resource; ordered execution prepares persistent resources once and applies draw, clear and buffer-update operations in workload order in one context. Indexed draws, compressed/BC3 and RGBA16F sampling, seed and clear initialization and ordered operations are executed; instanced draws, integer and instance-rate attributes, non-float or matrix uniforms and unsupported texture/state forms are refused at admission. |
-| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/backend.h`, `renderer/metal/shaders.metal` | The reconstructed Sprite program and supplied translated programs resolve into one typed program description and one pipeline, resource-preparation and draw path; colour-only, single-sample, non-indexed. The description carries the original shader identities, one record per required attribute (name, captured location and width), an optional Sprite-only constant binding, a unit-indexed sampler table and a borrowed ordinary-uniform member table whose members carry a 16-byte slot per element and an array extent. Admission checks those against the workload, attributes are grouped by captured buffer identity and effective stride, and each captured buffer is uploaded once. Metal reflection distinguishes implicit vertex-fetch bindings from explicit shader arguments, verifies required constant extents, the reflected uniform member names/offsets/widths/array element type/stride/stage scopes, every declared sampler's texture dimensionality, element type, array length, depth and read access, and the compiled vertex function's active attribute types. A four-component captured `GL_SHORT` vertex pointer is read through `MTLVertexFormatShort4` only when the shader input is `float2`; other short widths, narrower float conversions, a normalized integer pointer and other pointer types are refused. A translated program applies its captured cull face and front-face winding; `GL_FRONT_AND_BACK` remains unrepresentable. The recorded CGL context does not dither its 8-bit RGBA8 single-sample non-sRGB target, so the captured dither flag is not an observable operation within that admitted domain. The Sprite interface remains float3/float2 at locations 0/1, one `MapSampler` on unit 0 and a 96-byte constant prefix; its recorded cull assumption is scoped to that path only. Seed images accept RGBA8/BGRA8 in either row origin. Metal replay also supports an omission mode that prepares the real target, program and resources, skips the draw and reads the prepared attachment; its report distinguishes successful preparation/readback from an observed draw command. |
+| Metal execution | `renderer/metal/backend.mm`, `renderer/metal/backend.h`, `renderer/metal/shaders.metal` | One typed program/resource-preparation/draw path for the reconstructed Sprite program and supplied translated programs, covering single-draw and persistent ordered execution, bounded indexed draws, depth/stencil and BC3/RGBA16F sampling. Scientific details, admitted state and refusals are authoritative in [Metal execution](knowledge/renderer/metal.md) and [ordered execution](knowledge/renderer/ordered_execution.md). |
 | Bounded shader translation | `tools/shader_translate.py` | GLSL 1.20 subset (scalar or `vec2`/`vec3`/`vec4` attributes and varyings, ordinary floating-point scalar/vector uniforms and literal one-dimensional float arrays, one `gl_FragColor`, one or more `sampler2D` bindings on captured units, self-contained preprocessing) validated as original GLSL 1.20, preprocessed by the same compiler and then compiled through glslang and SPIRV-Cross. Captured attribute locations and widths, one program-wide varying assignment, captured sampler units, one canonical captured array name, a collision-free fragment-output and uniform-block name, and the OpenGL-to-Metal clip-depth conversion are preserved. External includes, other extensions and surviving unsupported directives are refused; active explicit-LOD, projection, depth-comparison, fetch and gather operations are refused from the generated SPIR-V rather than from unreachable text. Coordinate/orientation built-ins, derivative operations, matrices and non-float uniforms are refused. Sampled units are limited to the Metal sampler domain 0–15. It writes a separate derived artifact (format 2) and never amends the workload. Independently qualified for the mandatory synthetic translated-geometry and translated-bindings workloads and for `offscreen-metal-translated` within the current eight-case scope. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
@@ -512,10 +527,10 @@ ignored.
 
 | Capability | Representation | Current execution |
 | --- | --- | --- |
-| Indexed draws | 8/16/32-bit indices, byte offset, signed base vertex, effective range validated once | OpenGL executes them and observes the submission; Metal refuses. A nonzero base vertex remains refused because no trusted observation entry point is established. |
+| Indexed draws | 8/16/32-bit indices, byte offset, signed base vertex, effective range validated once | OpenGL and Metal execute bounded 16/32-bit indexed draws; `GL_UNSIGNED_BYTE` indices and a nonzero base vertex remain refused. |
 | Instanced draws | `instance_count`, divisors, instance-rate attribute extents | Both backends refuse |
 | Integer attributes | `integer` flag and GL integer types | Both backends refuse |
-| Compressed BC3 / RGBA16F sampled textures | Levels, block/row extents and payload sizes validated | OpenGL executes both natively; Metal refuses. The observed level set and lossless RGBA16F payload are recorded. |
+| Compressed BC3 / RGBA16F sampled textures | Levels, block/row extents and payload sizes validated | OpenGL and Metal execute both natively within the admitted bounded scope; BC3 requires device support. The observed level set and lossless RGBA16F payload are recorded. |
 | Clear and existing attachment initialization | Explicit finite clear values, or initialization intent with no CPU bytes | OpenGL executes `seed` and `clear` (recorded clears included); `existing` is refused in both backends because partial writes are not treated as initialization. |
 | Non-float, matrix and array uniforms | Scalar family, rows, columns, elements and one extent calculation; matrices are float-only with at least two rows | OpenGL refuses non-float and matrix uniforms at admission and executes float scalar/vector arrays; translated Metal executes ordinary float scalar/vector uniforms and one-dimensional float arrays and refuses the other scalar families and matrices |
 | Multiple vertex streams | Per-attribute buffer identities and strides | OpenGL and Metal both support; Metal uploads each captured buffer resource once and binds a layout per effective stride |
@@ -627,9 +642,10 @@ Refused with a precise unsupported result, never approximated:
 - Attachment contents can be seeded or cleared in both backends; reuse from an
   existing backend resource (`existing`) is refused because partial writes are
   not treated as initialization.
-- Ordered multi-operation workloads are implemented and development-tested in
-  OpenGL; Metal refuses them at the typed boundary. Resource-lifetime reuse and
-  externally owned render targets are not implemented.
+- Ordered multi-operation workloads are implemented and independently qualified
+  in OpenGL and Metal within the synthetic case; see the current receipt and
+  [ordered execution](knowledge/renderer/ordered_execution.md). Resource-lifetime
+  reuse and externally owned render targets are not implemented.
 - Translated shader execution is independently qualified for the pinned
   synthetic translated-geometry and translated-bindings workloads. The
   authentic offscreen program now translates automatically and matches the

@@ -1,10 +1,10 @@
 # Ordered execution and persistent resources
 
 Established by candidate execution in the reconstructed OpenGL and Metal
-backends with synthetic fixtures. This is not original-EU4 evidence and not
-independent qualification; it states how the reconstructed execution model
-behaves, which is the prerequisite for testing it against retained original
-workloads later.
+backends with synthetic fixtures. The synthetic ordered workload is
+independently qualified at `ac709990`; this note remains synthetic evidence, not
+original-EU4 evidence, and states how the reconstructed execution model behaves
+as the prerequisite for testing retained original workloads later.
 
 ## Resource identity and order
 
@@ -97,11 +97,14 @@ additions and remaining boundaries are:
 
 No retained ordered original workload has been admitted, so none of these
 invariants is yet shown to suffice for an original frame. The synthetic
-`ordered-resource-continuity` workload is development- and self-test-qualified
-through both backends, but not independently qualified. Framebuffer-to-texture
-transfers, texture updates, nonzero base vertices, instancing, multisampled
-attachments, ordered or clear-initialized Metal omission, and general
-depth/stencil precision equivalence have no execution
-record here; declaring them is refused or bounding their scope explicitly.
-Metal intermediate readback is intentionally not implemented; the fixture keeps
-earlier contributions observable in the final output instead.
+`ordered-resource-continuity` workload is independently qualified at `ac709990`
+through both backends. The ordered GL receipt verifies native buffer and
+attachment continuity, all seven intermediate restore/post observations, the
+omission control and pinned sampled-content digests. The ordered Metal receipt
+verifies the exact final image and two independent byte-identical executions;
+Metal intermediate readback is intentionally not implemented, so the fixture
+keeps earlier contributions observable in the final output instead.
+Framebuffer-to-texture transfers, texture updates, nonzero base vertices,
+instancing, multisampled attachments, ordered and clear-initialized Metal
+omission, and general depth/stencil precision equivalence have no execution
+record here; those operations are refused or their scope is bounded explicitly.
