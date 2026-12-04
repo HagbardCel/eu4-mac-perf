@@ -980,24 +980,29 @@ vertex vout vertex_main(vin in [[stage_in]],
 
     def test_ordered_vertex_bindings_are_draw_local(self):
         support.host(self, "metal")
-        directory, document = support.copy("tiny-gl", support.scratch(self))
-        for key in ("target", "program", "draw", "attributes", "uniforms",
-                    "samplers", "texture_bindings", "state"):
-            document.pop(key, None)
-        document["resources"] = []
-        support.add_resource(directory, document, "quad", support.quad_geometry())
+        directory, document = support.ordered_fixture(
+            support.scratch(self), "eu4-bindings-")
         support.add_resource(directory, document, "shader-fill-vertex",
                              support.FILL_VERTEX)
         support.add_resource(directory, document, "shader-fill-fragment",
                              support.FILL_COLOUR_FRAGMENT)
-        support.add_resource(directory, document, "u-red",
-                             struct.pack("<4f", 1.0, 0.0, 0.0, 1.0))
+        for identity, colour in (("u-red", (1.0, 0.0, 0.0, 1.0)),
+                                 ("u-green", (0.0, 1.0, 0.0, 1.0)),
+                                 ("u-blue", (0.0, 0.0, 1.0, 1.0))):
+            support.add_resource(directory, document, identity,
+                                 struct.pack("<4f", *colour))
         state = support.render_state()
         operations = []
         for index in range(40):
             identity = f"vertices-{index}"
-            support.add_resource(directory, document, identity,
-                                 support.quad_geometry())
+            geometry = support.quad_geometry()
+            if index == 38:
+                geometry = support.quad_geometry(-1.0, -1.0, 0.0, 1.0)
+            elif index == 39:
+                geometry = support.quad_geometry(0.0, -1.0, 1.0, 1.0)
+            support.add_resource(directory, document, identity, geometry)
+            colour = ("u-red" if index < 38 else
+                      "u-green" if index == 38 else "u-blue")
             operations.append({
                 "kind": "draw", "target": "output", "program": "fill",
                 "state": state,
@@ -1006,7 +1011,7 @@ vertex vout vertex_main(vin in [[stage_in]],
                 "attributes": [support.attribute(buffer=identity)],
                 "uniforms": [{"name": "u_Color", "type": "float",
                               "components": 4, "elements": 1,
-                              "buffer": "u-red"}]})
+                              "buffer": colour}]})
         document["programs"] = [{"id": "fill",
                                  "vertex": {"source": "shader-fill-vertex"},
                                  "fragment": {"source": "shader-fill-fragment"}}]
@@ -1025,7 +1030,41 @@ vertex vout vertex_main(vin in [[stage_in]],
         self.assertEqual(canonical_pixels(
             (metal_out / "result.bgra").read_bytes(), width=4, height=4,
             layout="BGRA8", origin="top_left").tobytes(),
-            bytes([255, 0, 0, 255]) * 16)
+            (bytes([0, 255, 0, 255]) * 2 + bytes([0, 0, 255, 255]) * 2) * 4)
+
+    def test_ordered_rendering_state(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        for build in (support.ordered_continuity,
+                      support.depth_stencil_sequence,
+                      support.blend_transition):
+            with self.subTest(case=build.__name__):
+                directory, _document, reference = build(support.scratch(self))
+                self.assert_backend_exact(directory, reference)
+
+    def test_metal_omission_domain_refusals(self):
+        support.host(self, "metal")
+        ordered, _document, _reference = support.ordered_continuity(
+            support.scratch(self))
+        program = support.translate(self, ordered)
+        out = support.scratch(self)
+        report = replay("metal", ordered, out, program=program, omit=True)
+        self.assertEqual((report.get("execution"), report["exit_code"]),
+                         ("unsupported", 3), report)
+        self.assertIn("omission", report["reason"])
+        self.assertFalse((out / "result.bgra").exists())
+        clear_dir, document = support.copy("tiny-gl", support.scratch(self))
+        document["target"].pop("initial_color", None)
+        document["target"]["initialization"] = "clear"
+        document["target"]["clear_color"] = [0, 0, 0, 1]
+        support.write_workload(clear_dir, document)
+        program = support.translate(self, clear_dir)
+        out = support.scratch(self)
+        report = replay("metal", clear_dir, out, program=program, omit=True)
+        self.assertEqual((report.get("execution"), report["exit_code"]),
+                         ("unsupported", 3), report)
+        self.assertIn("omission", report["reason"])
+        self.assertFalse((out / "result.bgra").exists())
 
     def test_single_draw_and_ordered_execution_are_equivalent(self):
         support.host(self, "gl")

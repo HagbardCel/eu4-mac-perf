@@ -551,6 +551,14 @@ fragment float4 direct_fragment() {
                     failures++;
                 } else {
                     id<MTLCommandBuffer> command = [queue commandBuffer];
+                    /* A rejected first operation must not bind the buffer. */
+                    id<MTLCommandBuffer> rejected = [queue commandBuffer];
+                    if (metal_execute_operation(metal, 1, rejected, reason,
+                                                sizeof(reason)) != EU4_INVALID_INPUT) {
+                        fprintf(stderr,
+                                "rejected operation bound the command buffer\n");
+                        failures++;
+                    }
                     const struct {
                         size_t index;
                         Eu4Status expected;

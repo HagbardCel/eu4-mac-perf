@@ -218,10 +218,9 @@ FILL_COLOUR_FRAGMENT = (
     b"uniform vec4 u_Color;\n"
     b"void main() { gl_FragColor = u_Color; }\n")
 
-def ordered_fixture(destination: Path | None, prefix: str) -> tuple[Path, dict]:
+def ordered_fixture(destination: Path, prefix: str) -> tuple[Path, dict]:
     """A fresh ordered document over the canonical tiny-gl defaults."""
-    root = destination or Path(tempfile.mkdtemp(prefix=prefix))
-    directory, document = copy("tiny-gl", root)
+    directory, document = copy("tiny-gl", destination)
     for key in ("target", "program", "draw", "attributes", "uniforms",
                 "samplers", "texture_bindings", "state"):
         document.pop(key, None)
@@ -229,7 +228,7 @@ def ordered_fixture(destination: Path | None, prefix: str) -> tuple[Path, dict]:
     document["textures"] = []
     return directory, document
 
-def ordered_continuity(destination: Path | None = None) -> tuple[Path, dict, bytes]:
+def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
     """One analytically specified ordered continuity workload.
 
     Four quadrant draws leave four distinct colours in the final output:
@@ -361,15 +360,16 @@ DEPTH_VERTEX = (
     b"uniform float u_Z;\n"
     b"void main() { gl_Position = vec4(in_POSITION + u_Offset, u_Z, 1.0); }\n")
 
-def depth_stencil_sequence(destination: Path | None = None) -> tuple[Path, dict, bytes]:
-    """One bounded depth/stencil continuity sequence.
+def depth_stencil_sequence(destination: Path) -> tuple[Path, dict, bytes]:
+    """Depth/stencil continuity with independent visible controls.
 
-    The final colour depends on four independently observable outcomes: a depth
-    write, a depth failure, a stencil equality failure and a stencil pass. The
-    depth values 0.25/0.5/0.75 are exactly representable in both the GL
-    fixed-point attachment and Metal's 32-bit float attachment, so the test
-    establishes ordering continuity at separated values, not general bit-exact
-    depth equivalence.
+    Top-left: stencil equality uses comparison mask 0x0F. Top-right: a write
+    mask replaces the low nibble before a full comparison. Bottom-left: a
+    depth-only clear must preserve stencil 1. Bottom-right: a stencil-only clear
+    must preserve near depth, so a farther draw fails. A switch to a second
+    target and back occurs after the state is established. Clip-space z values
+    -0.5/0/0.5 map to window depth 0.25/0.5/0.75; equivalence is established at
+    separated values, not bit-identically between fixed-point and float depth.
     """
     import struct
 
@@ -392,8 +392,8 @@ def depth_stencil_sequence(destination: Path | None = None) -> tuple[Path, dict,
                            ("offset-top", 0.0, 1.0),
                            ("offset-corner", 1.0, 1.0)):
         add_resource(directory, document, identity, struct.pack("<2f", x, y))
-    for identity, value in (("z-quarter", 0.25), ("z-half", 0.5),
-                            ("z-three-quarter", 0.75)):
+    for identity, value in (("z-quarter", -0.5), ("z-half", 0.0),
+                            ("z-three-quarter", 0.5)):
         add_resource(directory, document, identity, struct.pack("<f", value))
 
     def state(**options):
@@ -404,15 +404,17 @@ def depth_stencil_sequence(destination: Path | None = None) -> tuple[Path, dict,
         return render_state(**options)
 
     fill_attribute = attribute(buffer="fill-vertices")
+    full_attribute = attribute(buffer="quad")
     program = {"id": "depth", "vertex": {"source": "shader-depth-vertex"},
                "fragment": {"source": "shader-fill-fragment"}}
 
-    def draw(colour, offset, z, **state_options):
-        return {"kind": "draw", "target": "target", "program": "depth",
+    def draw(colour, offset, z, *, target="target", attribute=fill_attribute,
+             **state_options):
+        return {"kind": "draw", "target": target, "program": "depth",
                 "state": state(**state_options),
                 "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
                          "base_vertex": 0, "instance_count": 1},
-                "attributes": [fill_attribute],
+                "attributes": [attribute],
                 "uniforms": [
                     {"name": "u_Color", "type": "float", "components": 4,
                      "elements": 1, "buffer": colour},
@@ -421,74 +423,63 @@ def depth_stencil_sequence(destination: Path | None = None) -> tuple[Path, dict,
                     {"name": "u_Z", "type": "float", "components": 1,
                      "elements": 1, "buffer": z}]}
 
+    target = {"id": "target", "width": 4, "height": 4, "internal_format": 32856,
+              "samples": 1, "depth_bits": 32, "stencil_bits": 8,
+              "color_bits": [8, 8, 8, 8], "srgb": False,
+              "initialization": "clear", "clear_color": [0, 0, 0, 1],
+              "initial_depth": 1.0, "initial_stencil": 0}
+    other = {"id": "other", "width": 4, "height": 4, "internal_format": 32856,
+             "samples": 1, "depth_bits": 0, "stencil_bits": 0,
+             "color_bits": [8, 8, 8, 8], "srgb": False,
+             "initialization": "clear", "clear_color": [0, 0, 0, 1]}
     document["programs"] = [program]
-    document["targets"] = [{
-        "id": "target", "width": 4, "height": 4, "internal_format": 32856,
-        "samples": 1, "depth_bits": 32, "stencil_bits": 8,
-        "color_bits": [8, 8, 8, 8], "srgb": False,
-        "initialization": "clear", "clear_color": [0, 0, 0, 1],
-        "initial_depth": 1.0, "initial_stencil": 0}]
+    document["targets"] = [target, other]
     document["output"] = "target"
     document["operations"] = [
         {"kind": "clear", "target": "target", "mask": 16384 | 256 | 1024,
          "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
-         "state": state()},
-        # Write depth 0.25 and stencil 1 in the bottom-left quadrant.
-        draw("u-red", "offset-zero", "z-quarter", depth_write=True,
-             stencil_test=True, stencil_func=519, stencil_zpass=7681),
-        # Depth 0.75 fails against the persisted 0.25; nothing changes.
-        draw("u-green", "offset-zero", "z-three-quarter", depth_write=True,
-             stencil_test=True, stencil_func=519, stencil_zpass=7681),
-        # Zero stencil equals the reference; depth 0.5 passes.
-        draw("u-blue", "offset-right", "z-half", stencil_test=True,
-             stencil_func=514, stencil_ref=0),
-        # The same reference fails against the bottom-left stencil value.
-        draw("u-green", "offset-corner", "z-half", stencil_test=True,
-             stencil_func=514, stencil_ref=1),
-        # Reference zero passes; the top-right quadrant becomes yellow.
-        draw("u-yellow", "offset-corner", "z-half", stencil_test=True,
-             stencil_func=514, stencil_ref=0),
-        # The top-left quadrant gains a known depth and stencil value.
-        draw("u-red", "offset-top", "z-quarter", depth_write=True,
-             stencil_test=True, stencil_func=519, stencil_zpass=7681,
-             stencil_ref=1),
-        # A recorded full depth/stencil clear resets both attachments.
-        {"kind": "clear", "target": "target", "mask": 256 | 1024,
-         "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
          "state": state(depth_write=True)},
-        # This draw passes only if the clear reset depth to 1.0 and stencil to 0.
-        draw("u-green", "offset-top", "z-three-quarter", stencil_test=True,
-             stencil_func=514, stencil_ref=0),
-        # Store stencil 1 in the top-left without changing its colour.
+        {"kind": "clear", "target": "other", "mask": 16384,
+         "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0, "state": state()},
         draw("u-red", "offset-top", "z-half", color_mask=[0, 0, 0, 0],
              stencil_test=True, stencil_func=519, stencil_zpass=7681,
              stencil_ref=1),
-        # The comparison mask makes ref 0x11 match stored 1 (& 0x0F).
+        draw("u-red", "offset-corner", "z-half", color_mask=[0, 0, 0, 0],
+             stencil_test=True, stencil_func=519, stencil_zpass=7681,
+             stencil_ref=0xA0),
+        draw("u-red", "offset-zero", "z-half", color_mask=[0, 0, 0, 0],
+             stencil_test=True, stencil_func=519, stencil_zpass=7681,
+             stencil_ref=1),
         draw("u-blue", "offset-top", "z-half", stencil_test=True,
              stencil_func=514, stencil_ref=0x11, stencil_value_mask=0x0F),
-        # A depth-only clear must not disturb the stencil value 1 in the
-        # top-left quadrant.
+        draw("u-red", "offset-corner", "z-half", color_mask=[0, 0, 0, 0],
+             stencil_test=True, stencil_func=519, stencil_zpass=7681,
+             stencil_ref=5, stencil_write_mask=0x0F),
+        draw("u-yellow", "offset-corner", "z-half", stencil_test=True,
+             stencil_func=514, stencil_ref=0xA5),
         {"kind": "clear", "target": "target", "mask": 256,
          "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
          "state": state(depth_write=True)},
-        draw("u-magenta", "offset-top", "z-half", stencil_test=True,
+        draw("u-magenta", "offset-zero", "z-half", stencil_test=True,
              stencil_func=514, stencil_ref=1),
-        # A stencil-only clear must not disturb the depth value in the
-        # top-right quadrant.
+        draw("u-red", "offset-right", "z-quarter", depth_write=True,
+             stencil_test=False),
+        draw("u-green", "offset-zero", "z-half", target="other",
+             attribute=full_attribute, depth_test=False, stencil_test=False),
         {"kind": "clear", "target": "target", "mask": 1024,
-         "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
-         "state": state()},
-        draw("u-cyan", "offset-corner", "z-three-quarter", stencil_test=True,
+         "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0, "state": state()},
+        draw("u-cyan", "offset-right", "z-half", stencil_test=True,
              stencil_func=514, stencil_ref=0)]
     write_workload(directory, document)
     reference = b"".join([
-        bytes([255, 0, 255, 255]) * 2 + bytes([0, 255, 255, 255]) * 2,
-        bytes([255, 0, 255, 255]) * 2 + bytes([0, 255, 255, 255]) * 2,
-        bytes([255, 0, 0, 255]) * 2 + bytes([0, 0, 255, 255]) * 2,
-        bytes([255, 0, 0, 255]) * 2 + bytes([0, 0, 255, 255]) * 2])
+        bytes([0, 0, 255, 255]) * 2 + bytes([255, 255, 0, 255]) * 2,
+        bytes([0, 0, 255, 255]) * 2 + bytes([255, 255, 0, 255]) * 2,
+        bytes([255, 0, 255, 255]) * 2 + bytes([255, 0, 0, 255]) * 2,
+        bytes([255, 0, 255, 255]) * 2 + bytes([255, 0, 0, 255]) * 2])
     return directory, document, reference
 
-def blend_transition(destination: Path | None = None) -> tuple[Path, dict, bytes]:
+
+def blend_transition(destination: Path) -> tuple[Path, dict, bytes]:
     """A blend-enabled draw that must not leak its configuration to the next.
 
     The middle full-screen draw uses source alpha zero, so with blending enabled

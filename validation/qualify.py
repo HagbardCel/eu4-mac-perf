@@ -13,15 +13,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
-
-import numpy as np
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 
-from tools.compare import canonical_pixels, compare_pixels
+from tools.compare import compare_pixels
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root,
                             legacy_gl_context, sha256_bytes, sha256_file, workload_record, workload_resource)
@@ -1109,7 +1107,8 @@ def execute_metal(case: dict, executable: Path, workdir: Path,
                 "execution_error",
                 f"the Metal {mode} execution did not report the expected "
                 "preparation and completion states")
-        environment = gpu
+        if mode == "draw" and not environment:
+            environment = gpu
         results.append(
             (admitted_observation(run_dir / "result.bgra", run_dir).read_bytes(),
              gpu))
@@ -1240,58 +1239,6 @@ def ordered_continuity_problems(rows: list[dict], draws: list[dict],
         problems.append(f"{mode} distinct targets share one attachment")
     return problems
 
-def target_image_at(workload: dict, target_id: str, operation_index: int,
-                    draw_images: list) -> bytes:
-    """The owner target's analytically reconstructed canonical image."""
-    targets = {item["id"]: item for item in workload["targets"]}
-    target = targets[target_id]
-    width, height = target["width"], target["height"]
-    if target["initialization"] == "seed":
-        seed = target["initial_color"]
-        image = canonical_pixels(blob_bytes(workload, seed["blob"]),
-                                 width=width, height=height,
-                                 layout=seed["layout"], origin=seed["origin"]).copy()
-    elif target["initialization"] == "clear":
-        colour = [int(round(max(0.0, min(1.0, value)) * 255))
-                  for value in target["clear_color"]]
-        image = np.zeros((height, width, 4), dtype=np.uint8)
-        image[:, :] = colour
-    else:
-        raise QualificationProblem(
-            "invalid_provenance",
-            "an existing target has no analytic initial image")
-    draws = ordered_draws(workload)
-    by_operation = {draw["operation_index"]: index
-                    for index, draw in enumerate(draws)}
-    for index, operation in enumerate(workload["operations"][:operation_index]):
-        if operation.get("target") != target_id:
-            continue
-        if operation.get("kind") == "draw":
-            ordinal = by_operation[index]
-            image = canonical_pixels(draw_images[ordinal][1], width=width,
-                                     height=height, layout="RGBA8",
-                                     origin="top_left").copy()
-        elif operation.get("kind") == "clear":
-            if not (operation.get("mask", 0) & 0x4000):
-                continue
-            clear = operation
-            if clear["state"]["color_mask"] == [0, 0, 0, 0]:
-                continue
-            box = clear["state"].get("scissor") or {}
-            if box.get("enabled"):
-                x, y, w, h = box["box"]
-            else:
-                x, y, w, h = 0, 0, width, height
-            top = height - y - h
-            colours = [int(round(max(0.0, min(1.0, value)) * 255))
-                       for value in clear["color"]]
-            for row in range(max(0, top), min(height, top + h)):
-                for column in range(max(0, x), min(width, x + w)):
-                    for channel in range(4):
-                        if clear["state"]["color_mask"][channel]:
-                            image[row, column, channel] = colours[channel]
-    return image.tobytes()
-
 def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                    prepared: tuple) -> dict:
     workload, directory, reference, omission, draw_images, omit_images,         _evidence = prepared
@@ -1313,6 +1260,7 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                 "the trusted observer did not report the pinned draw boundaries")
         check_environment(environment, case.get("environment"))
         buffer_native = {}
+        texture_native = {}
         for ordinal, draw in enumerate(draws):
             operation = dict(draw, ordinal=ordinal)
             target = targets[draw["target"]]
@@ -1393,6 +1341,25 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                 owners = [target for target in targets.values()
                           if target.get("color_texture") == texture["id"]]
                 if not owners:
+                    observed_binding = next(
+                        item for item in rows[ordinal * 2 + 1]["rendering"][
+                            "texture_bindings"] if item["unit"] == binding["unit"])
+                    try:
+                        native_index = int(
+                            observed_binding["texture"].rsplit("-", 1)[1])
+                    except (IndexError, ValueError):
+                        native_index = -1
+                    observed_native = rows[ordinal * 2 + 1].get(
+                        "native", {}).get("textures", [])
+                    native_name = (observed_native[native_index]
+                                   if 0 <= native_index < len(observed_native)
+                                   else None)
+                    if texture["id"] in texture_native and texture_native[
+                            texture["id"]] != native_name:
+                        problems.append(
+                            f"draw {ordinal} recreated sampled texture "
+                            f"{texture['id']}")
+                    texture_native[texture["id"]] = native_name
                     continue
                 owner = owners[0]
                 producer = max((prior for prior in range(ordinal)
@@ -1410,29 +1377,40 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                 record = next(item for item in rows[ordinal * 2 + 1][
                     "rendering"]["resources"] if item["id"] == level["data"])
                 if mode == "draw":
-                    expected = canonical_pixels(
-                        target_image_at(workload, owner["id"],
-                                        draw["operation_index"], draw_images),
-                        width=owner["width"], height=owner["height"],
-                        layout="RGBA8", origin="top_left")[::-1].tobytes()
-                    if sha256_bytes(expected) != record["sha256"]:
+                    expected = case.get("sampled_sha256", {}).get(
+                        f"{ordinal}:{binding['unit']}")
+                    if expected is None:
+                        problems.append(
+                            f"draw {ordinal}.{binding['unit']} sampled digest is not pinned")
+                    elif expected != record["sha256"]:
                         problems.append(
                             f"draw {ordinal} sampled attachment payload differs")
+                try:
+                    native_index = int(
+                        observed_binding["texture"].rsplit("-", 1)[1])
+                except (IndexError, ValueError):
+                    native_index = -1
+                observed_native = rows[ordinal * 2 + 1].get(
+                    "native", {}).get("textures", [])
+                native_name = (observed_native[native_index]
+                               if 0 <= native_index < len(observed_native)
+                               else None)
                 attachment = rows[producer * 2]["continuity"].get(
                     "attachment_name")
-                if attachment not in rows[ordinal * 2 + 1].get(
-                        "native", {}).get("textures", []):
+                if native_name != attachment:
                     problems.append(
-                        f"draw {ordinal} sampled attachment native identity differs")
+                        f"draw {ordinal} sampled unit {binding['unit']} native "
+                        "identity differs")
         if len(buffer_native) != len(set(buffer_native.values())):
             problems.append("distinct buffers collapsed to one native allocation")
         problems.extend(ordered_continuity_problems(rows, draws, workload, mode))
-        last_post = admitted_observation(
-            mode_dir / f"observed-{len(draws) - 1}-post.bgra", mode_dir)
-        if result != last_post.read_bytes():
-            problems.append(
-                f"ordered GL {mode}: candidate readback differs from the "
-                "trusted final observation")
+        if case.get("ends_with_output"):
+            last_post = admitted_observation(
+                mode_dir / f"observed-{len(draws) - 1}-post.bgra", mode_dir)
+            if result != last_post.read_bytes():
+                problems.append(
+                    f"ordered GL {mode}: candidate readback differs from the "
+                    "trusted final observation")
         observations[mode] = {"result": result, "environment": environment}
     statistics = {
         "post_vs_reference": compare_native(
@@ -1660,11 +1638,12 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                                                 "linker_sha256", "sdk_version",
                                                 "sdk_settings_sha256")}
                     architecture = case.get("architecture", "arm64")
-                    key = (case["kind"], architecture)
+                    compiler = COMPILERS[case["kind"]]
+                    key = (compiler.__name__, architecture)
                     if key not in builds:
                         build_dir = Path(temporary) / f"build-{key[0]}-{key[1]}"
                         build_dir.mkdir()
-                        builds[key] = COMPILERS[case["kind"]](
+                        builds[key] = compiler(
                             sources, build_dir, architecture, tools)
                     executable, recipe = builds[key]
                     entry["recipe"] = recipe

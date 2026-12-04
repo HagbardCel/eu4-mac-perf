@@ -297,13 +297,21 @@ class ShaderTranslationTests(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
-    @unittest.skipUnless(HAVE_COMPILERS,
-                         "glslangValidator and spirv-cross are not installed")
     def test_ordered_multi_program_preparation(self):
         directory, document, _reference = support.ordered_continuity(support.scratch(self))
         first = support.scratch(self) / "first"
-        self.assertEqual(shader_translate.main(
-            ["--input", str(directory), "--out", str(first)]), 0)
+        calls = []
+        original = shader_translate.translate_program
+
+        def counting(*arguments, **keywords):
+            calls.append(arguments[0])
+            return original(*arguments, **keywords)
+
+        with mock.patch.object(shader_translate, "translate_program",
+                               side_effect=counting):
+            self.assertEqual(shader_translate.main(
+                ["--input", str(directory), "--out", str(first)]), 0)
+        self.assertEqual(len(calls), 2)
         index = json.loads((first / "program.json").read_text())
         self.assertEqual([entry["program"] for entry in index["programs"]],
                          [0, 1])
@@ -318,21 +326,6 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertEqual([member["name"] for member in
                           artifacts[0]["uniforms"]["members"]],
                          ["u_Color", "u_Offset"])
-        # Each program is translated exactly once for one preparation.
-        calls = []
-        original = shader_translate.translate_program
-
-        def counting(*arguments, **keywords):
-            calls.append(arguments[0])
-            return original(*arguments, **keywords)
-
-        second = support.scratch(self) / "second"
-        with mock.patch.object(shader_translate, "translate_program",
-                               side_effect=counting):
-            self.assertEqual(shader_translate.main(
-                ["--input", str(directory), "--out", str(second)]), 0)
-        self.assertEqual(len(calls), 2)
-
         # The target-backed sampler is transformed through one generated
         # helper, so the coordinate expression is evaluated exactly once.
         effective = (first / "program-1/fragment.glsl").read_text()
@@ -346,6 +339,15 @@ class ShaderTranslationTests(unittest.TestCase):
             shader_translate._rewrite_sampling(
                 "texture2D(MapSampler, uv, 1.0)", {"MapSampler"},
                 {"MapSampler"}, "eu4_target_uv")
+        self.assertEqual(
+            shader_translate._rewrite_sampling(
+                "texture2D(Uploaded, texture2D(Surface, uv).rg)",
+                {"Surface"}, {"Uploaded", "Surface"}, "eu4_target_uv"),
+            "texture(Uploaded, texture(Surface, eu4_target_uv(uv)).rg)")
+        with self.assertRaises(shader_translate.TranslationError):
+            shader_translate._rewrite_sampling(
+                "vec4 f(sampler2D Surface) { return texture2D(MapSampler, uv); }",
+                {"Surface"}, {"MapSampler"}, "eu4_target_uv")
 
         # Ordinary uniform values and buffer contents are not part of the
         # executable; changing them must not change the derived program.

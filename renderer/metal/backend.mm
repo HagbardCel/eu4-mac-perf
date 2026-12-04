@@ -128,16 +128,6 @@ struct Eu4MetalPipelineKey {
     uint32_t eq_rgb = 0;
     uint32_t eq_alpha = 0;
     uint32_t color_mask = 0;
-    bool depth_test = false;
-    bool depth_write = false;
-    uint32_t depth_func = 0;
-    bool stencil_test = false;
-    uint32_t stencil_func = 0;
-    uint32_t stencil_fail = 0;
-    uint32_t stencil_zfail = 0;
-    uint32_t stencil_zpass = 0;
-    uint32_t stencil_value_mask = 0;
-    uint32_t stencil_write_mask = 0;
     std::vector<Eu4MetalVertexAttributeKey> attributes;
     std::vector<Eu4MetalLayoutKey> layouts;
 
@@ -148,15 +138,7 @@ struct Eu4MetalPipelineKey {
                src_rgb == other.src_rgb && dst_rgb == other.dst_rgb &&
                src_alpha == other.src_alpha && dst_alpha == other.dst_alpha &&
                eq_rgb == other.eq_rgb && eq_alpha == other.eq_alpha &&
-               color_mask == other.color_mask && depth_test == other.depth_test &&
-               depth_write == other.depth_write &&
-               depth_func == other.depth_func && stencil_test == other.stencil_test &&
-               stencil_func == other.stencil_func &&
-               stencil_fail == other.stencil_fail &&
-               stencil_zfail == other.stencil_zfail &&
-               stencil_zpass == other.stencil_zpass &&
-               stencil_value_mask == other.stencil_value_mask &&
-               stencil_write_mask == other.stencil_write_mask &&
+               color_mask == other.color_mask &&
                attributes == other.attributes && layouts == other.layouts;
     }
 };
@@ -164,7 +146,6 @@ struct Eu4MetalPipelineKey {
 struct Eu4MetalPipelineEntry {
     Eu4MetalPipelineKey key;
     __strong id<MTLRenderPipelineState> state = nil;
-    __strong id<MTLDepthStencilState> depth_stencil = nil;
 };
 
 struct Eu4MetalClearPipelineEntry {
@@ -181,6 +162,7 @@ struct Eu4MetalVertexBinding {
 
 struct Eu4MetalDrawRecord {
     uint32_t pipeline = 0;
+    __strong id<MTLDepthStencilState> depth_stencil = nil;
     Eu4DrawOperation draw = {};
     std::vector<Eu4MetalVertexBinding> vertex_bindings;
     std::array<Eu4MetalSamplerSlot, EU4_METAL_MAX_SAMPLER_INDEX + 1> sampled;
@@ -190,7 +172,6 @@ struct Eu4MetalDrawRecord {
 };
 
 struct Eu4MetalClearRecord {
-    uint32_t target = 0;
     bool draw_color = false;
     uint32_t clear_pipeline = 0;
     bool clear_depth = false;
@@ -1433,13 +1414,6 @@ static Eu4Status prepare_targets(Eu4MetalResources *resources, char *reason,
     return EU4_OK;
 }
 
-static const Eu4TextureLevel *declared_level(const Eu4Texture *texture,
-                                             int32_t level) {
-    for (size_t i = 0; i < texture->level_count; i++) {
-        if (texture->levels[i].level == (uint32_t)level) return &texture->levels[i];
-    }
-    return NULL;
-}
 
 
 /* Required mip depth and chain at canonical absolute levels. */
@@ -1552,7 +1526,7 @@ static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
         const Eu4Texture *texture = &workload->textures[i];
         if (texture->level_count == 0) continue;
         const Eu4TextureLevel *base_level =
-            declared_level(texture, texture->base_level);
+            eu4_gfx_texture_level(texture, texture->base_level);
         if (base_level == NULL) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "texture %zu has no declared base level", i);
@@ -1569,7 +1543,7 @@ static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
         for (int32_t offset = 0; offset <= resources->texture_depths[i];
              offset++) {
             const Eu4TextureLevel *level =
-                declared_level(texture, texture->base_level + offset);
+                eu4_gfx_texture_level(texture, texture->base_level + offset);
             if (level == NULL) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "texture %zu is missing required mip level %d",
@@ -1617,7 +1591,7 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
             continue;
         }
         const Eu4TextureLevel *base_level =
-            declared_level(texture, texture->base_level);
+            eu4_gfx_texture_level(texture, texture->base_level);
         MTLPixelFormat format = MTLPixelFormatInvalid;
         Eu4Status status = texture_pixel_format(base_level, &format, reason,
                                                 reason_size);
@@ -1642,7 +1616,7 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
         }
         for (int32_t offset = 0; offset <= depth; offset++) {
             const Eu4TextureLevel *level =
-                declared_level(texture, texture->base_level + offset);
+                eu4_gfx_texture_level(texture, texture->base_level + offset);
             if (level->data.size != 0) {
                 [prepared replaceRegion:MTLRegionMake2D(0, 0, level->width,
                                                         level->height)
@@ -1795,9 +1769,8 @@ static Eu4Status validate_sampler_descriptor(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the captured address mode has no Metal equivalent");
     }
-    return required_mip_depth(&workload->textures[binding->texture_index],
-                              binding->texture_index, state, &config->required,
-                              reason, reason_size);
+    config->required = resources->texture_depths[binding->texture_index];
+    return EU4_OK;
 }
 
 static Eu4Status prepare_sampler_slot(Eu4MetalResources *resources,
@@ -1936,8 +1909,7 @@ static Eu4Status assign_vertex_bindings(const Eu4MetalProgram *program,
 }
 
 /* Normalized pipeline configuration for one draw. */
-static void draw_pipeline_key(const Eu4Workload *workload,
-                              const Eu4DrawOperation *draw,
+static void draw_pipeline_key(const Eu4DrawOperation *draw,
                               const Eu4MetalResources *resources,
                               const std::vector<uint32_t> &attribute_bindings,
                               Eu4MetalPipelineKey *key) {
@@ -1959,18 +1931,6 @@ static void draw_pipeline_key(const Eu4Workload *workload,
         key->eq_alpha = state->blend_eq_alpha;
     }
     key->color_mask = (uint32_t)eu4_gfx_color_write_mask(state->color_mask);
-    key->depth_test = state->depth_test;
-    key->depth_write = state->depth_test && state->depth_write;
-    key->depth_func = state->depth_test ? state->depth_func : 0;
-    key->stencil_test = state->stencil_test;
-    if (state->stencil_test) {
-        key->stencil_func = state->stencil_func;
-        key->stencil_fail = state->stencil_fail;
-        key->stencil_zfail = state->stencil_zfail;
-        key->stencil_zpass = state->stencil_zpass;
-        key->stencil_value_mask = state->stencil_value_mask & 0xFFu;
-        key->stencil_write_mask = state->stencil_write_mask & 0xFFu;
-    }
     key->attributes.clear();
     key->layouts.clear();
     for (size_t i = 0; i < draw->attribute_count; i++) {
@@ -2109,57 +2069,71 @@ static Eu4Status prepare_pipeline(Eu4MetalResources *resources,
     Eu4Status status = check_reflection(reflection, &program, key, reason,
                                         reason_size);
     if (status != EU4_OK) return status;
-    __strong id<MTLDepthStencilState> depth_stencil = nil;
-    if (key.depth_format != 0 || key.stencil_format != 0) {
-        MTLDepthStencilDescriptor *state = [[MTLDepthStencilDescriptor alloc] init];
-        MTLCompareFunction depth_compare = MTLCompareFunctionAlways;
-        if (key.depth_test && !compare_function(key.depth_func, &depth_compare)) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "the captured depth function has no Metal equivalent");
-        }
-        state.depthCompareFunction = key.depth_test ? depth_compare
-                                                    : MTLCompareFunctionAlways;
-        state.depthWriteEnabled = key.depth_write ? YES : NO;
-        if (key.stencil_format != 0) {
-            MTLStencilDescriptor *face = [[MTLStencilDescriptor alloc] init];
-            MTLCompareFunction stencil_compare = MTLCompareFunctionAlways;
-            MTLStencilOperation fail = MTLStencilOperationKeep;
-            MTLStencilOperation zfail = MTLStencilOperationKeep;
-            MTLStencilOperation zpass = MTLStencilOperationKeep;
-            if (key.stencil_test &&
-                (!compare_function(key.stencil_func, &stencil_compare) ||
-                 !stencil_operation(key.stencil_fail, &fail) ||
-                 !stencil_operation(key.stencil_zfail, &zfail) ||
-                 !stencil_operation(key.stencil_zpass, &zpass))) {
-                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                  "the captured stencil state has no Metal equivalent");
-            }
-            face.stencilCompareFunction = key.stencil_test
-                                              ? stencil_compare
-                                              : MTLCompareFunctionAlways;
-            face.stencilFailureOperation = fail;
-            face.depthFailureOperation = zfail;
-            face.depthStencilPassOperation = zpass;
-            face.readMask = key.stencil_test
-                                ? (uint8_t)(key.stencil_value_mask & 0xFFu) : 0;
-            face.writeMask = key.stencil_test
-                                 ? (uint8_t)(key.stencil_write_mask & 0xFFu)
-                                 : 0;
-            state.frontFaceStencil = face;
-            state.backFaceStencil = face;
-        }
-        depth_stencil = [resources->device newDepthStencilStateWithDescriptor:state];
-        if (depth_stencil == nil) {
-            return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                              "the depth/stencil state could not be created");
-        }
-    }
     Eu4MetalPipelineEntry entry;
     entry.key = key;
     entry.state = prepared;
-    entry.depth_stencil = depth_stencil;
     resources->pipelines.push_back(entry);
     *out = (uint32_t)(resources->pipelines.size() - 1);
+    return EU4_OK;
+}
+
+/* Depth/stencil comparison state is independent of render-pipeline equivalence.
+ * Creating one native state object per applicable draw avoids recompiling the
+ * pipeline when only comparison or mask state changes. */
+static Eu4Status prepare_depth_stencil(
+    Eu4MetalResources *resources, const Eu4DrawOperation *draw,
+    __strong id<MTLDepthStencilState> *out, char *reason,
+    size_t reason_size) {
+    *out = nil;
+    const Eu4MetalTargetEntry &target = resources->targets[draw->target];
+    if (!target.depth_present && !target.stencil_present) return EU4_OK;
+    const Eu4State *captured = &draw->state;
+    MTLDepthStencilDescriptor *descriptor =
+        [[MTLDepthStencilDescriptor alloc] init];
+    MTLCompareFunction depth_compare = MTLCompareFunctionAlways;
+    if (captured->depth_test &&
+        !compare_function(captured->depth_func, &depth_compare)) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the captured depth function has no Metal equivalent");
+    }
+    descriptor.depthCompareFunction = captured->depth_test
+                                          ? depth_compare
+                                          : MTLCompareFunctionAlways;
+    descriptor.depthWriteEnabled =
+        (captured->depth_test && captured->depth_write) ? YES : NO;
+    if (target.stencil_present) {
+        MTLStencilDescriptor *face = [[MTLStencilDescriptor alloc] init];
+        MTLCompareFunction stencil_compare = MTLCompareFunctionAlways;
+        MTLStencilOperation fail = MTLStencilOperationKeep;
+        MTLStencilOperation zfail = MTLStencilOperationKeep;
+        MTLStencilOperation zpass = MTLStencilOperationKeep;
+        if (captured->stencil_test &&
+            (!compare_function(captured->stencil_func, &stencil_compare) ||
+             !stencil_operation(captured->stencil_fail, &fail) ||
+             !stencil_operation(captured->stencil_zfail, &zfail) ||
+             !stencil_operation(captured->stencil_zpass, &zpass))) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "the captured stencil state has no Metal equivalent");
+        }
+        face.stencilCompareFunction = captured->stencil_test
+                                          ? stencil_compare
+                                          : MTLCompareFunctionAlways;
+        face.stencilFailureOperation = fail;
+        face.depthFailureOperation = zfail;
+        face.depthStencilPassOperation = zpass;
+        face.readMask = captured->stencil_test
+                            ? (uint8_t)(captured->stencil_value_mask & 0xFFu) : 0;
+        face.writeMask = captured->stencil_test
+                             ? (uint8_t)(captured->stencil_write_mask & 0xFFu)
+                             : 0;
+        descriptor.frontFaceStencil = face;
+        descriptor.backFaceStencil = face;
+    }
+    *out = [resources->device newDepthStencilStateWithDescriptor:descriptor];
+    if (*out == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the depth/stencil state could not be created");
+    }
     return EU4_OK;
 }
 
@@ -2193,9 +2167,12 @@ static Eu4Status prepare_draws(Eu4MetalResources *resources, char *reason,
                                reason, reason_size);
         if (status != EU4_OK) return status;
         Eu4MetalPipelineKey key;
-        draw_pipeline_key(workload, draw, resources, attribute_bindings, &key);
+        draw_pipeline_key(draw, resources, attribute_bindings, &key);
         status = prepare_pipeline(resources, key, &record.pipeline, reason,
                                   reason_size);
+        if (status != EU4_OK) return status;
+        status = prepare_depth_stencil(resources, draw, &record.depth_stencil,
+                                       reason, reason_size);
         if (status != EU4_OK) return status;
     }
     return EU4_OK;
@@ -2212,10 +2189,6 @@ static Eu4Status prepare_clears(Eu4MetalResources *resources, char *reason,
         const Eu4Clear *clear = &operation.value.clear;
         const Eu4Target *target = eu4_workload_target(workload, clear->target);
         Eu4MetalClearRecord &record = resources->clear_records[i];
-        record.target = clear->target;
-        Eu4Status checked = check_clear_supported(workload, clear, reason,
-                                                  reason_size);
-        if (checked != EU4_OK) return checked;
         bool color_writable = (clear->mask & EU4_CLEAR_COLOR) != 0;
         bool any_color = false;
         for (int channel = 0; channel < 4; channel++) {
@@ -2394,8 +2367,8 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
     const Eu4MetalPipelineEntry &pipeline = resources->pipelines[record.pipeline];
     const Eu4MetalProgramState &program = resources->programs[draw->program];
     [encoder setRenderPipelineState:pipeline.state];
-    if (pipeline.depth_stencil != nil) {
-        [encoder setDepthStencilState:pipeline.depth_stencil];
+    if (record.depth_stencil != nil) {
+        [encoder setDepthStencilState:record.depth_stencil];
         const int32_t reference = state->stencil_ref < 0 ? 0
                                 : state->stencil_ref > 255 ? 255
                                                            : state->stencil_ref;
@@ -2512,12 +2485,12 @@ static Eu4Status execute_clear(Eu4MetalResources *resources, size_t index,
                                size_t reason_size) {
     const Eu4MetalClearRecord &record = resources->clear_records[index];
     const Eu4Clear *clear = &resources->workload->operations[index].value.clear;
-    Eu4Status status = ensure_target_initialized(resources, record.target,
+    Eu4Status status = ensure_target_initialized(resources, clear->target,
                                                  command, reason, reason_size);
     if (status != EU4_OK) return status;
     const Eu4Target *target =
-        eu4_workload_target(resources->workload, record.target);
-    const Eu4MetalTargetEntry &target_entry = resources->targets[record.target];
+        eu4_workload_target(resources->workload, clear->target);
+    const Eu4MetalTargetEntry &target_entry = resources->targets[clear->target];
     if (record.clear_depth || record.clear_stencil) {
         MTLRenderPassDescriptor *pass =
             [MTLRenderPassDescriptor renderPassDescriptor];
@@ -2909,17 +2882,17 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; no later operation is admitted");
     }
-    if (resources->command == nil) {
-        resources->command = command;
-    } else if (resources->command != command) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "a prepared execution is bound to one command buffer");
-    }
     const size_t operations =
         eu4_workload_operation_count(resources->workload);
     if (index >= operations || index != resources->next_operation) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "operation %zu is not the next admissible operation", index);
+    }
+    if (resources->command == nil) {
+        resources->command = command;
+    } else if (resources->command != command) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "a prepared execution is bound to one command buffer");
     }
     Eu4Operation operation = eu4_workload_operation(resources->workload, index);
     char detail[512] = {0};

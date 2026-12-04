@@ -116,7 +116,9 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
 /* Execute the next operation in workload order. The single-draw form is the
  * one-operation special case: callers execute index 0. Only the next admissible
  * operation may execute; a failure is sticky and prevents any successor. The
- * caller owns submission and completion. */
+ * first admitted operation binds the command buffer, which must remain
+ * encodable until every operation has been submitted; the caller owns
+ * submission and completion. A rejected index does not bind or advance. */
 Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
                                   id<MTLCommandBuffer> command, char *reason,
                                   size_t reason_size);

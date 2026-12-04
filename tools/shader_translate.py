@@ -394,6 +394,9 @@ def _rewrite_sampling(code: str, flipped: set[str],
     indirect sampler would make the required orientation ambiguous.
     """
     strict = bool(flipped)
+    if strict and re.search(r"\bsampler2D\s+[A-Za-z_]\w*\s*[,)]", code):
+        raise TranslationError(
+            "a target-backed program cannot take a sampler-typed parameter")
     output = []
     position = 0
     while True:
@@ -433,15 +436,18 @@ def _rewrite_sampling(code: str, flipped: set[str],
             position = end
             continue
         output.append(code[position:start])
+        rewritten = [parts[0]]
+        for part in parts[1:]:
+            rewritten.append(
+                _rewrite_sampling(part, flipped, declared, helper))
         if sampler in flipped:
             if len(parts) != 2:
                 raise TranslationError(
                     "target-backed sampling admits exactly the two-argument "
                     "texture2D form")
-            coordinate = _rewrite_sampling(parts[1], flipped, declared, helper)
-            output.append(f"texture({sampler}, {helper}({coordinate}))")
+            output.append(f"texture({sampler}, {helper}({rewritten[1]}))")
         else:
-            output.append(f"texture({', '.join(parts)})")
+            output.append(f"texture({', '.join(rewritten)})")
         position = end
 
 def _rewrite(code: str, stage: str, records: dict[int, tuple],
