@@ -46,48 +46,27 @@ def _bounded(items: list, limit: int = DISCOVERY_LIMIT) -> list:
 
 def _workload_summary(input_dir: Path) -> dict:
     """Declared counts of one admitted workload; payloads are never read."""
-    from tools.workload_view import view
+    from tools.workload_view import summary
 
-    record = _read_json(input_dir / "workload.json")
+    payload = (input_dir / "workload.json").read_bytes()
+    try:
+        record = json.loads(payload)
+    except ValueError as error:
+        raise ValueError(f"workload.json is not valid JSON: {error}") from None
     if not isinstance(record, dict):
         raise ValueError("workload.json is not an object")
-    document = view(record)
-    operations = document.get("operations")
-    programs = document.get("programs")
-    targets = document.get("targets")
-    textures = document.get("textures")
-    resources = document.get("resources")
-    if not all(isinstance(value, list)
-               for value in (operations, programs, targets, textures, resources)):
-        raise ValueError("workload tables are not arrays")
-    output = document.get("output")
-    target = next((item for item in targets if isinstance(item, dict)
-                   and item.get("id") == output), None)
-    extent = None
-    if isinstance(target, dict) and all(
-            isinstance(target.get(key), int) and not isinstance(target.get(key), bool)
-            for key in ("width", "height")):
-        extent = [target["width"], target["height"]]
+    declared = summary(record, payload)
     return {
-        "sha256": sha256_bytes((input_dir / "workload.json").read_bytes()),
-        "operations": len(operations),
-        "programs": len(programs),
-        "targets": len(targets),
-        "textures": len(textures),
-        "resources": len(resources),
-        "output": output if isinstance(output, str) else None,
-        "extent": extent,
-        "operation_kinds": _operation_kinds(operations),
+        "sha256": declared["sha256"],
+        "operations": declared["counts"]["operations"],
+        "programs": declared["counts"]["programs"],
+        "targets": declared["counts"]["targets"],
+        "textures": declared["counts"]["textures"],
+        "resources": declared["counts"]["resources"],
+        "output": declared["output"],
+        "extent": declared["extent"],
+        "operation_kinds": declared["operation_kinds"],
     }
-
-
-def _operation_kinds(operations: list) -> dict:
-    kinds: dict[str, int] = {}
-    for operation in operations:
-        kind = operation.get("kind") if isinstance(operation, dict) else None
-        if isinstance(kind, str):
-            kinds[kind] = kinds.get(kind, 0) + 1
-    return kinds
 
 
 def _verification(path: Path) -> dict:

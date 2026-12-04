@@ -525,6 +525,40 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(surface["producer_operation"], 2)
         self.assertEqual(surface["texture"]["levels"]["count"], 0)
 
+    def test_output_consumers_follow_the_written_target(self):
+        from tools.workload_view import inspect
+
+        directory, document, _ = support.ordered_continuity(support.scratch(self))
+        targets = {record["id"]: record for record in document["targets"]}
+        for index, operation in enumerate(document["operations"]):
+            if operation.get("kind") != "draw":
+                continue
+            target = targets.get(operation.get("target"))
+            color = target.get("color_texture") if target else None
+            if not isinstance(color, str):
+                continue
+            later = [other for other in range(index + 1, len(document["operations"]))
+                     if any(binding.get("texture") == color
+                            for binding in document["operations"][other]
+                            .get("texture_bindings", []))]
+            if not later:
+                continue
+            selected = inspect(directory, operation=index)["selected"]
+            consumers = selected["later_consumers_of_output"]["entries"]
+            self.assertEqual(consumers, later)
+            return
+        self.fail("the ordered fixture has no target output with a later consumer")
+
+    def test_malformed_operation_record_is_refused(self):
+        from tools.workload_view import inspect
+
+        directory, _, _ = support.ordered_continuity(support.scratch(self))
+        document = json.loads((directory / "workload.json").read_text())
+        document["operations"].append("junk")
+        (directory / "workload.json").write_text(json.dumps(document))
+        with self.assertRaises(ValueError):
+            inspect(directory)
+
     def test_inspection_refuses_ambiguous_or_unavailable_selectors(self):
         from tools.workload_view import inspect
 

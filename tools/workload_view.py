@@ -83,7 +83,10 @@ def _records(document: dict, key: str) -> list:
     table = document.get(key)
     if not isinstance(table, list):
         raise ValueError(f"workload table {key!r} is not an array")
-    return [record for record in table if isinstance(record, dict)]
+    for record in table:
+        if not isinstance(record, dict):
+            raise ValueError(f"workload table {key!r} contains a non-object record")
+    return list(table)
 
 
 def _find(table: list, identity: object, label: str) -> tuple[int, dict]:
@@ -156,7 +159,8 @@ def _texture(document: dict, identity: str) -> dict:
         "max_level": record.get("max_level"),
         "levels": _bounded([{key: level.get(key) for key in
                              ("level", "width", "height", "internal_format",
-                              "layout", "compressed", "row_stride", "data")}
+                              "layout", "compressed", "row_stride", "data",
+                              "faces") if key in level}
                             for level in levels]),
     }
 
@@ -173,9 +177,15 @@ def _target(document: dict, identity: str) -> dict:
 
 
 def _target_owners(document: dict) -> dict[str, str]:
-    return {record["color_texture"]: record["id"]
-            for record in _records(document, "targets")
-            if isinstance(record.get("color_texture"), str)}
+    owners: dict[str, str] = {}
+    for record in _records(document, "targets"):
+        color = record.get("color_texture")
+        if not isinstance(color, str):
+            continue
+        if color in owners:
+            raise ValueError(f"texture {color!r} is owned by more than one target")
+        owners[color] = record["id"]
+    return owners
 
 
 def _operation(document: dict, index: int) -> dict:
@@ -197,7 +207,7 @@ def _operation(document: dict, index: int) -> dict:
         return next((other for other in range(index - 1, -1, -1)
                      if operations[other].get("target") == target_identity), None)
 
-    textures, consumers = [], []
+    textures = []
     for binding in operation.get("texture_bindings") or []:
         if not isinstance(binding, dict):
             continue
@@ -210,29 +220,25 @@ def _operation(document: dict, index: int) -> dict:
         if owner is not None:
             sample["target"] = owner
             sample["producer_operation"] = producing(owner)
-            consumers.extend(
-                other for other, candidate in enumerate(operations[index + 1:], index + 1)
-                if isinstance(candidate, dict)
-                and any(isinstance(entry, dict)
-                        and entry.get("texture") == identity
-                        for entry in candidate.get("texture_bindings") or []))
         textures.append(sample)
+    outputs: list[int] = []
+    if isinstance(target, str):
+        target_record = next(record for record in _records(document, "targets")
+                             if record.get("id") == target)
+        color = target_record.get("color_texture")
+        if isinstance(color, str):
+            for other in range(index + 1, len(operations)):
+                candidate = operations[other]
+                if any(isinstance(entry, dict) and entry.get("texture") == color
+                       for entry in candidate.get("texture_bindings") or []):
+                    outputs.append(other)
 
-    attributes = []
-    for attribute in operation.get("attributes") or []:
-        if isinstance(attribute, dict):
-            attributes.append({
-                key: attribute.get(key) for key in
-                ("location", "name", "enabled", "components", "gl_type",
-                 "normalized", "integer", "stride", "offset", "divisor", "buffer")
-                if key in attribute
-            })
+    attributes = [dict(attribute) for attribute in operation.get("attributes") or []
+                  if isinstance(attribute, dict)]
     uniforms = []
     for uniform in operation.get("uniforms") or []:
         if isinstance(uniform, dict):
-            entry = {key: uniform.get(key) for key in
-                     ("name", "type", "components", "elements", "buffer")
-                     if key in uniform}
+            entry = dict(uniform)
             if isinstance(uniform.get("buffer"), str):
                 entry["resource"] = _resource(document, uniform["buffer"])
             uniforms.append(entry)
@@ -264,13 +270,46 @@ def _operation(document: dict, index: int) -> dict:
         "state": operation.get("state"),
         "attributes": _bounded(attributes),
         "uniforms": _bounded(uniforms),
-        "samplers": _bounded([entry for entry in operation.get("samplers") or []
+        "samplers": _bounded([dict(entry) for entry in operation.get("samplers") or []
                               if isinstance(entry, dict)]),
         "sampled_textures": _bounded(textures),
         "preceding_operations_on_target": _bounded(producers),
         "preceding_buffer_updates": _bounded(buffer_writes),
         "following_operations_on_target": _bounded(later),
-        "later_consumers_of_target_textures": _bounded(consumers),
+        "later_consumers_of_output": _bounded(outputs),
+    }
+
+
+def summary(document: dict, payload: bytes) -> dict:
+    """The one declared workload summary, derived from one parsed payload."""
+    canonical = view(document)
+    operations = _records(canonical, "operations")
+    programs = _records(canonical, "programs")
+    targets = _records(canonical, "targets")
+    _records(canonical, "textures")
+    _records(canonical, "resources")
+    kinds: dict[str, int] = {}
+    for item in operations:
+        kind = item.get("kind")
+        if isinstance(kind, str):
+            kinds[kind] = kinds.get(kind, 0) + 1
+    output = canonical.get("output")
+    target = next((item for item in targets if item.get("id") == output), None)
+    extent = None
+    if isinstance(target, dict) and all(
+            isinstance(target.get(key), int) and not isinstance(target.get(key), bool)
+            for key in ("width", "height")):
+        extent = [target["width"], target["height"]]
+    return {
+        "format": "ordered" if "operations" in document else "historical-single-draw",
+        "sha256": sha256_bytes(payload),
+        "counts": {"resources": len(_records(canonical, "resources")),
+                   "textures": len(_records(canonical, "textures")),
+                   "programs": len(programs), "targets": len(targets),
+                   "operations": len(operations)},
+        "operation_kinds": kinds,
+        "output": output if isinstance(output, str) else None,
+        "extent": extent,
     }
 
 
@@ -319,14 +358,10 @@ def inspect(directory: Path | str, *, operation: int | None = None,
     if not isinstance(document, dict):
         raise EvidenceError("workload.json is not an object")
     canonical = view(document)
+    declared = summary(document, payload)
     operations = _records(canonical, "operations")
     programs = _records(canonical, "programs")
     targets = _records(canonical, "targets")
-    kinds: dict[str, int] = {}
-    for item in operations:
-        kind = item.get("kind")
-        if isinstance(kind, str):
-            kinds[kind] = kinds.get(kind, 0) + 1
     program_table = []
     for index, record in enumerate(programs):
         entry = {"index": index, "id": record.get("id"),
@@ -342,17 +377,10 @@ def inspect(directory: Path | str, *, operation: int | None = None,
                                 "sha256": resource_record.get("sha256"),
                                 "bytes": resource_record.get("bytes")}
         program_table.append(entry)
-    output = canonical.get("output")
     return {
         "input": str(input_dir),
-        "format": "ordered" if "operations" in document else "historical-single-draw",
-        "workload_sha256": sha256_bytes(payload),
-        "counts": {"resources": len(_records(canonical, "resources")),
-                   "textures": len(_records(canonical, "textures")),
-                   "programs": len(programs), "targets": len(targets),
-                   "operations": len(operations)},
-        "operation_kinds": kinds,
-        "output": output if isinstance(output, str) else None,
+        **declared,
+        "workload_sha256": declared["sha256"],
         "programs": _bounded(program_table),
         "targets": _bounded([_target(canonical, record["id"])
                              for record in targets
