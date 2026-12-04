@@ -29,7 +29,6 @@ from validation import worker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ALLOWLIST = (
-    "renderer/engine/function_adapters.cpp",
     "renderer/engine/function_adapters.hpp",
     "renderer/engine/gfx_force_wireframe.cpp",
     "renderer/engine/gfx_force_wireframe.hpp",
@@ -49,6 +48,7 @@ ALLOWLIST = (
 # not redefine it without review.
 TRUSTED_ABI = (
     "renderer/engine/function_adapters.hpp",
+    "renderer/engine/gfx_force_wireframe.hpp",
     "renderer/engine/gfx_set_constant_buffer.hpp",
     "renderer/gl/backend.h",
     "renderer/metal/backend.h",
@@ -413,7 +413,7 @@ def compile_function(candidate_sources: Path, build_dir: Path,
                     "-isysroot", tools["sdk"], "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
                     "-fsanitize=undefined", "-fno-sanitize-recover=all",
                     str(REPO_ROOT / "validation/function_host.cpp"),
-                    str(candidate_sources / "renderer/engine/function_adapters.cpp"),
+                    str(REPO_ROOT / "renderer/engine/function_adapters.cpp"),
                     str(candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"),
                     str(candidate_sources / "renderer/engine/gfx_force_wireframe.cpp"),
                     "-fsanitize=undefined", "-o", str(executable)],
