@@ -31,7 +31,12 @@ def _region_records(experiment: dict, result: dict) -> dict[str, dict]:
     for record in result["regions"]:
         if not isinstance(record, dict) or not isinstance(record.get("address"), str):
             raise ExperimentError("the emulation result has an invalid region")
-        returned[record["address"]] = record
+        previous = returned.get(record["address"])
+        # Aliased authentic regions (a handle overlapping its context base) keep
+        # the larger extent; role-specific slices still read their own bytes.
+        if previous is None or len(str(record.get("pre", ""))) > len(
+                str(previous.get("pre", ""))):
+            returned[record["address"]] = record
     return returned
 
 
@@ -57,6 +62,9 @@ def set_constant_roles(experiment: dict, result: dict) -> dict:
     buffer_address = _register(experiment, "RSI")
     handle_region, handle_start = _containing(experiment, handle_address, 8)
     handle_pre, handle_post = _bytes(returned[handle_region["address"]])
+    # An authentic invocation may alias the handle region with the context base;
+    # the handle role compares only its declared eight bytes.
+    handle_pre, handle_post = handle_pre[:8], handle_post[:8]
     offset = handle_address - handle_start
     if len(handle_pre) < offset + 8:
         raise ExperimentError("the handle region does not contain the pointer")

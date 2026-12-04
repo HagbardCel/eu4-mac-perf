@@ -111,7 +111,10 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
                             "reason": "the admitted authentic observation is incomplete"}
     frame = observation.get("function") or {}
     original = experiment["original"]
-    if frame.get("frame") != original["name"]:
+    # The LLDB frame symbol omits the Mach-O leading underscore of the static name.
+    def identity(name):
+        return name.lstrip("_") if isinstance(name, str) else name
+    if identity(frame.get("frame")) != identity(original["name"]):
         raise DifferentialError(
             "the observed frame is not the declared original function")
     entry = frame.get("entry_rva")
@@ -143,15 +146,16 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
             raise DifferentialError(f"the {name} memory effect changed extent")
     adapter_experiment = dict(
         experiment,
-        registers={name: hex(value) for name, value in entry_regs.items()},
+        registers={name.upper(): hex(value) for name, value in entry_regs.items()},
         regions=[{"address": hex(record["address"]), "bytes": record["bytes"]}
                  for record in entry_mem.values()])
     result = {
         "regions": [{"address": hex(entry_mem[name]["address"]),
                      "pre": entry_mem[name]["bytes"],
                      "post": exit_mem[name]["bytes"]} for name in entry_mem],
-        "registers": {name: hex(value) for name, value in exit_regs.items()},
-        "initial_registers": {name: hex(value)
+        "registers": {name.upper(): hex(value)
+                      for name, value in exit_regs.items()},
+        "initial_registers": {name.upper(): hex(value)
                               for name, value in entry_regs.items()},
     }
     return adapter_experiment, result, None
