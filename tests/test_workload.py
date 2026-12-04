@@ -7,6 +7,7 @@ the current backend cannot execute (unsupported).
 
 from __future__ import annotations
 
+import json
 import unittest
 
 import struct
@@ -72,6 +73,17 @@ class WorkloadContractTests(unittest.TestCase):
         cases = {
             "mistyped uniforms collection": (lambda d: d.__setitem__("uniforms", {}),
                                              "invalid_input", "array"),
+            "missing attributes collection": (lambda d: d.pop("attributes"),
+                                             "invalid_input", "attribute must be an array"),
+            "missing uniforms collection": (lambda d: d.pop("uniforms"),
+                                           "invalid_input", "uniform must be an array"),
+            "missing samplers collection": (lambda d: d.pop("samplers"),
+                                           "invalid_input", "sampler must be an array"),
+            "negative mip level": (
+                lambda d: (texture(d, 0x8058, False, 2, 2, 8),
+                           d["textures"][0]["levels"][0].__setitem__(
+                               "level", -1)),
+                "invalid_input", "negative mip level"),
             "missing textures collection": (lambda d: d.pop("textures"),
                                             "invalid_input", "textures must be an array"),
             "contradictory srgb declaration": (
@@ -207,6 +219,18 @@ class ResourceResolutionTests(unittest.TestCase):
         with self.assertRaises(EvidenceError) as refused:
             workload_resource(document, directory, identity)
         self.assertIn("exactly one", str(refused.exception))
+
+
+    def test_canonical_view_reports_output_and_resources(self):
+        from tools.workload_view import view
+
+        document = json.loads(
+            (support.FIXTURES / "tiny-gl/workload.json").read_text())
+        canonical = view(document)
+        self.assertEqual(canonical["output"], "target-0")
+        self.assertEqual(canonical["resources"], document["resources"])
+        self.assertEqual(canonical["targets"][0]["id"], "target-0")
+        self.assertEqual(canonical["programs"][0]["id"], "program-0")
 
 
 class OrderedWorkloadContractTests(unittest.TestCase):

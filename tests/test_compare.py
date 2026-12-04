@@ -245,3 +245,19 @@ class ObservationComparisonTests(unittest.TestCase):
         document = json.loads((missing / "observations.json").read_text())
         (missing / document["observations"][0]["file"]).unlink()
         self.assertEqual(run(missing), 2)
+
+        for arguments in (
+                ["--reference-manifest", str(reference / "observations.json"),
+                 "--actual-manifest", str(reference / "observations.json"),
+                 "--width", "2"],
+                ["--reference", str(reference / "observations.json"),
+                 "--actual", str(reference / "observations.json"),
+                 "--actual-manifest", str(reference / "observations.json")],
+                ["--reference", str(reference / "observations.json"),
+                 "--actual", str(reference / "observations.json"),
+                 "--first-operation", "0"]):
+            with self.subTest(arguments=arguments):
+                completed = subprocess.run(
+                    [sys.executable, "-m", "tools.compare", *arguments],
+                    cwd=REPO_ROOT, capture_output=True, text=True)
+                self.assertEqual(completed.returncode, 2, completed.stderr)

@@ -39,6 +39,7 @@ static unsigned submitted_draws;
 static const Eu4Observation *selection;
 static size_t selection_count;
 static uint32_t current_operation;
+static size_t selection_cursor;
 static bool observe_current = true;
 
 static void die(int code, NSString *message) {
@@ -166,6 +167,7 @@ extern "C" void eu4_observer_configure(const char *output_dir, int omit,
     omit_draw = omit;
     selection = observations;
     selection_count = count;
+    selection_cursor = 0;
     observe_current = count == 0;
 }
 
@@ -178,11 +180,10 @@ extern "C" void eu4_observer_operation(uint32_t operation) {
         observe_current = true;
         return;
     }
-    observe_current = false;
-    for (size_t i = 0; i < selection_count; i++) {
-        if (selection[i].operation == operation) {
-            observe_current = true;
-            break;
-        }
+    while (selection_cursor < selection_count &&
+           selection[selection_cursor].operation < operation) {
+        selection_cursor++;
     }
+    observe_current = selection_cursor < selection_count &&
+                      selection[selection_cursor].operation == operation;
 }

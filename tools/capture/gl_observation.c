@@ -901,7 +901,7 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
                                "unsupported_texture_format %u", unit);
         }
         Eu4TextureLevel level_record = {
-            .level = (uint32_t)level,
+            .level = (int32_t)level,
             .width = (uint32_t)first.width,
             .height = (uint32_t)first.height,
             .internal_format = (uint32_t)first.format,
@@ -1199,12 +1199,26 @@ static Eu4Status fill_target(Eu4GlObservation *observation, Eu4Target *target,
     return EU4_OK;
 }
 
+/* Common start for an observation phase: context identity and the pending GL
+ * error boundary. */
+static Eu4Status begin_phase(Eu4GlObservation *observation, int phase,
+                             char *reason, size_t reason_size) {
+    Eu4Status status = collect_context(observation, reason, reason_size);
+    if (status != EU4_OK) return status;
+    return pending_error(observation, phase, reason, reason_size);
+}
+
+/* One transaction-level finalization: consume observation-induced errors and
+ * publish the phase only when it succeeded. */
+static Eu4Status finish_phase(Eu4Status status, Eu4GlObservation *observation,
+                              int phase, char *reason, size_t reason_size) {
+    return finish_phase(status, observation, phase, reason, reason_size);
+}
+
 /* One complete effective-input observation, finalized at the boundary. */
 static Eu4Status observe_state(Eu4GlObservation *observation, int phase,
                                char *reason, size_t reason_size) {
-    Eu4Status status = collect_context(observation, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = pending_error(observation, phase, reason, reason_size);
+    Eu4Status status = begin_phase(observation, phase, reason, reason_size);
     if (status != EU4_OK) return status;
     status = admit_readback(observation, reason, reason_size);
     if (status == EU4_OK) {
@@ -1299,9 +1313,7 @@ Eu4Status eu4_gl_observe_continuity(Eu4GlObservation *observation, char *reason,
     if (observation == NULL || !observation->state_present[0]) {
         return invalid(reason, reason_size, "no_before_observation");
     }
-    Eu4Status status = collect_context(observation, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = pending_error(observation, 1, reason, reason_size);
+    Eu4Status status = begin_phase(observation, 1, reason, reason_size);
     if (status != EU4_OK) return status;
     status = collect_continuity(observation, 1, reason, reason_size);
     Eu4Status final = drain_errors(status, reason, reason_size);

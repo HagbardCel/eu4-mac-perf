@@ -48,6 +48,7 @@ static const size_t kBlitAlignment = 4u;
 
 struct Eu4MetalTextureEntry {
     __strong id<MTLTexture> texture = nil;
+    MTLPixelFormat format = MTLPixelFormatInvalid;
     int32_t owner_target = -1;
 };
 
@@ -164,9 +165,14 @@ struct Eu4MetalDrawRecord {
     __strong NSData *uniform_data = nil;
     __strong id<MTLBuffer> uniform_buffer = nil;
     size_t uniform_size = 0;
+    MTLIndexType index_type = MTLIndexTypeUInt16;
+    uint32_t index_width = 0;
 };
 
 struct Eu4MetalClearRecord {
+    bool color_clear = false;   /* colour clear requested and any channel writable */
+    bool fast_color = false;    /* full, unmasked clear can use loadActionClear */
+    bool zero_color = false;    /* effective scissor empties the colour clear */
     bool draw_color = false;
     uint32_t clear_pipeline = 0;
     bool clear_depth = false;
@@ -1352,7 +1358,7 @@ static Eu4Status prepare_targets(Eu4MetalResources *resources, char *reason,
     const size_t target_count = workload->target_count;
     resources->targets.resize(target_count);
     for (size_t i = 0; i < target_count; i++) {
-        const Eu4Target *definition = eu4_workload_target(workload, (uint32_t)i);
+        const Eu4Target *definition = &workload->targets[(uint32_t)i];
         Eu4MetalTargetEntry &target = resources->targets[i];
         MTLTextureDescriptor *descriptor = [MTLTextureDescriptor
             texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
@@ -1511,10 +1517,10 @@ static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
                                             size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
     resources->texture_depths.assign(workload->texture_count, 0);
-    for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
-        if (operation.kind != EU4_OP_DRAW) continue;
-        const Eu4DrawOperation *draw = &operation.value.draw;
+    for (size_t i = 0; i < workload->operation_count; i++) {
+        const Eu4Operation *operation = &workload->operations[i];
+        if (operation->kind != EU4_OP_DRAW) continue;
+        const Eu4DrawOperation *draw = &operation->value.draw;
         for (size_t j = 0; j < draw->texture_binding_count; j++) {
             const Eu4TextureBinding *binding = &draw->texture_bindings[j];
             if (binding->texture_index >= workload->texture_count) continue;
@@ -1542,6 +1548,7 @@ static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
         Eu4Status status = texture_pixel_format(base_level, &format, reason,
                                                 reason_size);
         if (status != EU4_OK) return status;
+        resources->textures[i].format = format;
         if (format == MTLPixelFormatBC3_RGBA &&
             resources->device.supportsBCTextureCompression == NO) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -1599,10 +1606,7 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
         }
         const Eu4TextureLevel *base_level =
             eu4_gfx_texture_level(texture, texture->base_level);
-        MTLPixelFormat format = MTLPixelFormatInvalid;
-        Eu4Status status = texture_pixel_format(base_level, &format, reason,
-                                                reason_size);
-        if (status != EU4_OK) return status;
+        const MTLPixelFormat format = resources->textures[i].format;
         const int32_t depth = resources->texture_depths[i];
         MTLTextureDescriptor *descriptor = [[MTLTextureDescriptor alloc] init];
         descriptor.textureType = MTLTextureType2D;
@@ -1643,19 +1647,9 @@ static Eu4Status prepare_programs(Eu4MetalResources *resources, char *reason,
                                   size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
     const size_t program_count = workload->program_count;
-    std::vector<bool> used(program_count, false);
-    for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
-        if (operation.kind != EU4_OP_DRAW) continue;
-        if (operation.value.draw.program >= program_count) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a draw references a program outside the table");
-        }
-        used[operation.value.draw.program] = true;
-    }
     for (size_t i = 0; i < program_count; i++) {
         Eu4MetalProgramState &state = resources->programs[i];
-        if (!used[i] || state.description == nullptr) continue;
+        if (state.description == nullptr) continue;
         const Eu4MetalProgram *description = state.description;
         Eu4Status status = compile_functions(resources->device, description,
                                              &state.vertex, &state.fragment,
@@ -1674,7 +1668,7 @@ static Eu4Status prepare_programs(Eu4MetalResources *resources, char *reason,
                 (size_t)((uint64_t)last->offset + uniform_member_extent(last));
         }
         if (description->constants_binding != EU4_METAL_NO_BINDING) {
-            const Eu4Program *source = eu4_workload_program(workload, (uint32_t)i);
+            const Eu4Program *source = &workload->programs[(uint32_t)i];
             const Eu4ConstantBinding *constants = &source->constants[0];
             state.constants =
                 [resources->device newBufferWithBytes:constants->data.data
@@ -1691,13 +1685,10 @@ static Eu4Status prepare_programs(Eu4MetalResources *resources, char *reason,
 
 static Eu4Status pack_uniforms(Eu4MetalResources *resources,
                                const Eu4DrawOperation *draw,
-                               const Eu4MetalProgram *program,
+                               const Eu4MetalProgram *program, size_t extent,
                                Eu4MetalDrawRecord *record, char *reason,
                                size_t reason_size) {
-    if (program->uniform_count == 0) return EU4_OK;
-    const Eu4MetalUniform *last = &program->uniforms[program->uniform_count - 1];
-    const size_t extent =
-        (size_t)((uint64_t)last->offset + uniform_member_extent(last));
+    if (extent == 0) return EU4_OK;
     NSMutableData *data = [NSMutableData dataWithLength:extent];
     if (data == nil) {
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
@@ -1980,27 +1971,6 @@ static Eu4Status prepare_pipeline(Eu4MetalResources *resources,
     const Eu4MetalProgramState &program = resources->programs[key.program];
     MTLVertexDescriptor *vertex = [[MTLVertexDescriptor alloc] init];
     for (const Eu4MetalVertexAttributeKey &attribute : key.attributes) {
-        const Eu4MetalProgram *description = program.description;
-        if (attribute.location > EU4_METAL_MAX_BUFFER_INDEX) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a draw attribute is outside the Metal domain");
-        }
-        const uint8_t required =
-            description->attributes[attribute.location].components;
-        /* An enabled but inactive attribute is captured state, not an
-           executable interface violation. */
-        if (required != 0) {
-            if (attribute.gl_type == 0x1402u) {
-                if (attribute.components != 4 || required != 2) {
-                    return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                                      "a translated program reads a four-component "
-                                      "GL_SHORT attribute as float2 only");
-                }
-            } else if (required != attribute.components) {
-                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                                  "a draw attribute does not match the executable interface");
-            }
-        }
         MTLVertexFormat format = vertex_format(attribute.gl_type,
                                                attribute.components);
         if ((int)format < 0) {
@@ -2142,7 +2112,7 @@ static Eu4Status prepare_depth_stencil(
 static Eu4Status prepare_draws(Eu4MetalResources *resources, char *reason,
                                size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
-    const size_t operations = eu4_workload_operation_count(workload);
+    const size_t operations = workload->operation_count;
     resources->draw_records.resize(operations);
     for (size_t i = 0; i < operations; i++) {
         const Eu4Operation *operation = &workload->operations[i];
@@ -2165,8 +2135,16 @@ static Eu4Status prepare_draws(Eu4MetalResources *resources, char *reason,
                 &record.sampled[binding->unit], reason, reason_size);
             if (status != EU4_OK) return status;
         }
-        status = pack_uniforms(resources, draw, description, &record,
-                               reason, reason_size);
+        if (draw->draw.indexed) {
+            record.index_type = draw->draw.index_type == 0x1403u
+                                    ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32;
+            record.index_width =
+                record.index_type == MTLIndexTypeUInt16 ? 2u : 4u;
+        }
+        status = pack_uniforms(
+            resources, draw, description,
+            resources->programs[draw->program].uniform_extent, &record, reason,
+            reason_size);
         if (status != EU4_OK) return status;
         Eu4MetalPipelineKey key;
         draw_pipeline_key(draw, resources, attribute_bindings, &key);
@@ -2183,24 +2161,27 @@ static Eu4Status prepare_draws(Eu4MetalResources *resources, char *reason,
 static Eu4Status prepare_clears(Eu4MetalResources *resources, char *reason,
                                 size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
-    const size_t operations = eu4_workload_operation_count(workload);
+    const size_t operations = workload->operation_count;
     resources->clear_records.resize(operations);
     for (size_t i = 0; i < operations; i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
+        Eu4Operation operation = workload->operations[i];
         if (operation.kind != EU4_OP_CLEAR) continue;
         const Eu4Clear *clear = &operation.value.clear;
-        const Eu4Target *target = eu4_workload_target(workload, clear->target);
+        const Eu4Target *target = &workload->targets[clear->target];
         Eu4MetalClearRecord &record = resources->clear_records[i];
-        bool color_writable = (clear->mask & EU4_CLEAR_COLOR) != 0;
         bool any_color = false;
         for (int channel = 0; channel < 4; channel++) {
             if (clear->state.color_mask[channel]) any_color = true;
         }
-        if (color_writable && any_color) {
+        record.color_clear = (clear->mask & EU4_CLEAR_COLOR) != 0 && any_color;
+        record.zero_color = clear->state.scissor &&
+            (clear->state.scissor_box[2] <= 0 || clear->state.scissor_box[3] <= 0);
+        if (record.color_clear && !record.zero_color) {
             const bool full = !clear->state.scissor ||
                               scissor_full(clear->state.scissor_box,
                                            target->width, target->height);
-            if (!all_color_channels_writable(&clear->state) || !full) {
+            record.fast_color = all_color_channels_writable(&clear->state) && full;
+            if (!record.fast_color) {
                 record.draw_color = true;
                 Eu4Status status = ensure_clear_pipeline(
                     resources, resources->targets[clear->target].color_format,
@@ -2223,10 +2204,10 @@ static Eu4Status prepare_clears(Eu4MetalResources *resources, char *reason,
 static Eu4Status prepare_updates(Eu4MetalResources *resources, char *reason,
                                  size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
-    const size_t operations = eu4_workload_operation_count(workload);
+    const size_t operations = workload->operation_count;
     resources->update_records.resize(operations);
     for (size_t i = 0; i < operations; i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
+        Eu4Operation operation = workload->operations[i];
         if (operation.kind != EU4_OP_BUFFER_UPDATE) continue;
         const Eu4BufferUpdate *update = &operation.value.buffer_update;
         Eu4MetalUpdateRecord &record = resources->update_records[i];
@@ -2250,6 +2231,20 @@ static Eu4Status prepare_updates(Eu4MetalResources *resources, char *reason,
 /* ------------------------------------------------------------------------- */
 /* Execution                                                                  */
 
+/* The one command-buffer association rule for execution and readback. */
+static Eu4Status bind_command_buffer(Eu4MetalResources *resources,
+                                     id<MTLCommandBuffer> command, char *reason,
+                                     size_t reason_size) {
+    if (resources->command == nil) {
+        resources->command = command;
+        return EU4_OK;
+    }
+    return resources->command == command
+               ? EU4_OK
+               : set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                            "a prepared execution is bound to one command buffer");
+}
+
 static Eu4Status ensure_target_initialized(Eu4MetalResources *resources,
                                            uint32_t target_index,
                                            id<MTLCommandBuffer> command,
@@ -2261,7 +2256,7 @@ static Eu4Status ensure_target_initialized(Eu4MetalResources *resources,
     Eu4MetalTargetEntry &target = resources->targets[target_index];
     if (target.initialized) return EU4_OK;
     const Eu4Target *definition =
-        eu4_workload_target(resources->workload, target_index);
+        &resources->workload->targets[target_index];
     /* A seeded colour attachment was uploaded during preparation; only the
        depth/stencil attachments still need explicit initialization. */
     const bool needs_pass =
@@ -2352,7 +2347,7 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
          (state->scissor_box[2] <= 0 || state->scissor_box[3] <= 0))) {
         return EU4_OK;
     }
-    const Eu4Target *target = eu4_workload_target(resources->workload, draw->target);
+    const Eu4Target *target = &resources->workload->targets[draw->target];
     const Eu4MetalTargetEntry &target_entry = resources->targets[draw->target];
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     apply_attachment(pass.colorAttachments[0], target_entry.color);
@@ -2445,23 +2440,6 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
                           "admitted draw mode has no Metal primitive");
     }
     if (draw->draw.indexed) {
-        MTLIndexType type;
-        if (draw->draw.index_type == 0x1403u) {
-            type = MTLIndexTypeUInt16;
-        } else if (draw->draw.index_type == 0x1405u) {
-            type = MTLIndexTypeUInt32;
-        } else {
-            [encoder endEncoding];
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "index type 0x%x is not representable",
-                              draw->draw.index_type);
-        }
-        const size_t width = type == MTLIndexTypeUInt16 ? 2u : 4u;
-        if (draw->draw.index_offset % width != 0) {
-            [encoder endEncoding];
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "the captured index offset is not representable");
-        }
         id<MTLBuffer> indexes =
             resources->buffers[draw->draw.index_buffer];
         if (indexes == nil) {
@@ -2471,7 +2449,7 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
         }
         [encoder drawIndexedPrimitives:primitive
                             indexCount:draw->draw.count
-                             indexType:type
+                             indexType:record.index_type
                            indexBuffer:indexes
                      indexBufferOffset:draw->draw.index_offset
                          instanceCount:1];
@@ -2493,7 +2471,7 @@ static Eu4Status execute_clear(Eu4MetalResources *resources, size_t index,
                                                  command, reason, reason_size);
     if (status != EU4_OK) return status;
     const Eu4Target *target =
-        eu4_workload_target(resources->workload, clear->target);
+        &resources->workload->targets[clear->target];
     const Eu4MetalTargetEntry &target_entry = resources->targets[clear->target];
     if (record.clear_depth || record.clear_stencil) {
         MTLRenderPassDescriptor *pass =
@@ -2528,21 +2506,8 @@ static Eu4Status execute_clear(Eu4MetalResources *resources, size_t index,
         }
         [encoder endEncoding];
     }
-    const bool color_writable = (clear->mask & EU4_CLEAR_COLOR) != 0;
-    bool any_color = false;
-    for (int channel = 0; channel < 4; channel++) {
-        if (clear->state.color_mask[channel]) any_color = true;
-    }
-    if (!color_writable || !any_color) return EU4_OK;
-    /* A zero-area effective scissor modifies nothing. */
-    if (clear->state.scissor &&
-        (clear->state.scissor_box[2] <= 0 || clear->state.scissor_box[3] <= 0)) {
-        return EU4_OK;
-    }
-    const bool full = !clear->state.scissor ||
-                      scissor_full(clear->state.scissor_box, target->width,
-                                   target->height);
-    if (full && all_color_channels_writable(&clear->state)) {
+    if (!record.color_clear || record.zero_color) return EU4_OK;
+    if (record.fast_color) {
         MTLRenderPassDescriptor *pass =
             [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = target_entry.color;
@@ -2619,7 +2584,7 @@ static Eu4Status execute_update(Eu4MetalResources *resources, size_t index,
 static Eu4Status check_clear_supported(const Eu4Workload *workload,
                                        const Eu4Clear *clear, char *reason,
                                        size_t reason_size) {
-    const Eu4Target *target = eu4_workload_target(workload, clear->target);
+    const Eu4Target *target = &workload->targets[clear->target];
     if (clear->state.gl_captured == false) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "a recorded clear does not carry captured GL render state");
@@ -2652,10 +2617,10 @@ static Eu4Status check_clear_supported(const Eu4Workload *workload,
 static Eu4Status check_sampler_descriptors(Eu4MetalResources *resources,
                                            char *reason, size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
-    for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
-        if (operation.kind != EU4_OP_DRAW) continue;
-        const Eu4DrawOperation *draw = &operation.value.draw;
+    for (size_t i = 0; i < workload->operation_count; i++) {
+        const Eu4Operation *operation = &workload->operations[i];
+        if (operation->kind != EU4_OP_DRAW) continue;
+        const Eu4DrawOperation *draw = &operation->value.draw;
         const bool captured = !resources->programs[draw->program].reconstructed;
         for (size_t j = 0; j < draw->texture_binding_count; j++) {
             const Eu4TextureBinding *binding = &draw->texture_bindings[j];
@@ -2676,11 +2641,11 @@ static Eu4Status check_sampler_descriptors(Eu4MetalResources *resources,
 static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
                                   size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
-    const size_t operations = eu4_workload_operation_count(workload);
+    const size_t operations = workload->operation_count;
     for (size_t i = 0; i < operations; i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
-        if (operation.kind == EU4_OP_DRAW) {
-            const Eu4DrawOperation *draw = &operation.value.draw;
+        const Eu4Operation *operation = &workload->operations[i];
+        if (operation->kind == EU4_OP_DRAW) {
+            const Eu4DrawOperation *draw = &operation->value.draw;
             if (draw->target >= resources->targets.size()) {
                 return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                                   "operation %zu draws to a missing target", i);
@@ -2690,9 +2655,9 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
                                   "operation %zu draws with a missing program", i);
             }
             const Eu4Target *target =
-                eu4_workload_target(workload, draw->target);
+                &workload->targets[draw->target];
             const Eu4Program *source =
-                eu4_workload_program(workload, draw->program);
+                &workload->programs[draw->program];
             const Eu4MetalProgramState &program = resources->programs[draw->program];
             Eu4Status status = check_supported_state(draw, target,
                                                      program.reconstructed, reason,
@@ -2736,8 +2701,8 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "operation %zu has no Metal primitive", i);
             }
-        } else if (operation.kind == EU4_OP_CLEAR) {
-            const Eu4Clear *clear = &operation.value.clear;
+        } else if (operation->kind == EU4_OP_CLEAR) {
+            const Eu4Clear *clear = &operation->value.clear;
             if (clear->target >= resources->targets.size()) {
                 return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                                   "operation %zu clears a missing target", i);
@@ -2745,8 +2710,8 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
             Eu4Status status = check_clear_supported(workload, clear, reason,
                                                      reason_size);
             if (status != EU4_OK) return status;
-        } else if (operation.kind == EU4_OP_BUFFER_UPDATE) {
-            const Eu4BufferUpdate *update = &operation.value.buffer_update;
+        } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
+            const Eu4BufferUpdate *update = &operation->value.buffer_update;
             if (update->buffer >= workload->buffer_count) {
                 return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                                   "operation %zu updates a missing buffer", i);
@@ -2764,39 +2729,6 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
         }
     }
     return EU4_OK;
-}
-
-static Eu4Status check_output_initialization(Eu4MetalResources *resources,
-                                             char *reason, size_t reason_size) {
-    const Eu4Workload *workload = resources->workload;
-    const Eu4Target *output = eu4_workload_output(workload);
-    if (output == NULL) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the workload has no output attachment");
-    }
-    if (output->initialization != EU4_ATTACHMENT_CLEAR) return EU4_OK;
-    for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
-        if (operation.kind == EU4_OP_DRAW) {
-            if (operation.value.draw.target == workload->output_target) {
-                return EU4_OK;
-            }
-            for (size_t j = 0; j < operation.value.draw.texture_binding_count; j++) {
-                const Eu4TextureBinding *binding =
-                    &operation.value.draw.texture_bindings[j];
-                if (resources->textures[binding->texture_index].owner_target ==
-                    (int32_t)workload->output_target) {
-                    return EU4_OK;
-                }
-            }
-        } else if (operation.kind == EU4_OP_CLEAR &&
-                   operation.value.clear.target == workload->output_target) {
-            return EU4_OK;
-        }
-    }
-    return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                      "the clear-initialized output target is not initialized "
-                      "by any operation");
 }
 
 Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
@@ -2834,18 +2766,18 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
 
     /* Admit program identity before any GPU object exists. */
     std::vector<bool> used_programs(expected_programs, false);
-    for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
-        if (operation.kind == EU4_OP_DRAW &&
-            operation.value.draw.program < expected_programs) {
-            used_programs[operation.value.draw.program] = true;
+    for (size_t i = 0; i < workload->operation_count; i++) {
+        const Eu4Operation *operation = &workload->operations[i];
+        if (operation->kind == EU4_OP_DRAW &&
+            operation->value.draw.program < expected_programs) {
+            used_programs[operation->value.draw.program] = true;
         }
     }
     for (size_t i = 0; i < expected_programs; i++) {
         if (!used_programs[i]) continue;
         const Eu4MetalProgram *supplied =
             programs != NULL ? programs[i] : NULL;
-        const Eu4Program *source = eu4_workload_program(workload, (uint32_t)i);
+        const Eu4Program *source = &workload->programs[(uint32_t)i];
         const Eu4MetalProgram *resolved = NULL;
         bool reconstructed = false;
         Eu4Status status = resolve_program(source, supplied, &resolved,
@@ -2860,7 +2792,7 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     for (size_t i = 0; status == EU4_OK &&
                        i < resources->targets.size(); i++) {
         status = check_target_supported(
-            eu4_workload_target(workload, (uint32_t)i), i, reason, reason_size);
+            &workload->targets[(uint32_t)i], i, reason, reason_size);
     }
     if (status == EU4_OK) status = check_operations(resources, reason, reason_size);
     if (status == EU4_OK) status = check_texture_capabilities(resources, reason, reason_size);
@@ -2872,9 +2804,6 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     if (status == EU4_OK) status = prepare_draws(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_clears(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_updates(resources, reason, reason_size);
-    if (status == EU4_OK) {
-        status = check_output_initialization(resources, reason, reason_size);
-    }
     if (status != EU4_OK) {
         metal_release(resources);
         return status;
@@ -2895,25 +2824,21 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
                           "execution already failed; no later operation is admitted");
     }
     const size_t operations =
-        eu4_workload_operation_count(resources->workload);
+        resources->workload->operation_count;
     if (index >= operations || index != resources->next_operation) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "operation %zu is not the next admissible operation", index);
     }
-    if (resources->command == nil) {
-        resources->command = command;
-    } else if (resources->command != command) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "a prepared execution is bound to one command buffer");
-    }
-    Eu4Operation operation = eu4_workload_operation(resources->workload, index);
+    Eu4Status status = bind_command_buffer(resources, command, reason,
+                                           reason_size);
+    if (status != EU4_OK) return status;
+    const Eu4Operation *operation = &resources->workload->operations[index];
     char detail[512] = {0};
-    Eu4Status status = EU4_OK;
-    if (operation.kind == EU4_OP_DRAW) {
+    if (operation->kind == EU4_OP_DRAW) {
         status = execute_draw(resources, index, command, detail, sizeof(detail));
-    } else if (operation.kind == EU4_OP_CLEAR) {
+    } else if (operation->kind == EU4_OP_CLEAR) {
         status = execute_clear(resources, index, command, detail, sizeof(detail));
-    } else if (operation.kind == EU4_OP_BUFFER_UPDATE) {
+    } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
         status = execute_update(resources, index, command, detail, sizeof(detail));
     } else {
         status = set_reason(detail, sizeof(detail), EU4_INVALID_INPUT,
@@ -2949,14 +2874,11 @@ Eu4Status metal_prepare_readback(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the requested readback target is not prepared");
     }
-    if (resources->command == nil) {
-        resources->command = command;
-    } else if (resources->command != command) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "a prepared execution is bound to one command buffer");
-    }
-    Eu4Status status = ensure_target_initialized(resources, target_index,
-                                                 command, reason, reason_size);
+    Eu4Status status = bind_command_buffer(resources, command, reason,
+                                           reason_size);
+    if (status != EU4_OK) return status;
+    status = ensure_target_initialized(resources, target_index, command, reason,
+                                       reason_size);
     if (status != EU4_OK) return status;
     *texture = resources->targets[target_index].color;
     return EU4_OK;

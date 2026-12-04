@@ -103,6 +103,22 @@ typedef struct {
     Eu4Buffer buffers[2];
 } Trial;
 
+static void reset_fixture(Trial *trial, const Trial *source) {
+    trial->target = source->target;
+    trial->program = source->program;
+    trial->operation = source->operation;
+    trial->attributes[0] = source->attributes[0];
+    trial->attributes[1] = source->attributes[1];
+    trial->buffers[0] = source->buffers[0];
+    trial->buffers[1] = source->buffers[1];
+    trial->workload = source->workload;
+    trial->workload.targets = &trial->target;
+    trial->workload.programs = &trial->program;
+    trial->workload.operations = &trial->operation;
+    trial->workload.buffers = trial->buffers;
+    trial->operation.value.draw.attributes = trial->attributes;
+}
+
 static void expect_status(const char *label, const Eu4Workload *workload,
                           Eu4Status expected, const char *fragment,
                           int *failures) {
@@ -116,6 +132,12 @@ static void expect_status(const char *label, const Eu4Workload *workload,
 }
 
 
+
+static const struct {
+    size_t index;
+    Eu4Status expected;
+} kCursorSequence[] = {
+    {1, EU4_INVALID_INPUT}, {0, EU4_OK}, {0, EU4_INVALID_INPUT}, {1, EU4_OK}};
 
 /* Injected-interception control. The capture workload is built as canonical
  * typed state and prepared through the ordinary backend; only the three direct
@@ -594,20 +616,16 @@ int main(int argc, char **argv) {
                             reason);
                     failures++;
                 } else {
-                    const struct {
-                        size_t index;
-                        Eu4Status expected;
-                    } sequence[] = {{1, EU4_INVALID_INPUT}, {0, EU4_OK},
-                                    {0, EU4_INVALID_INPUT}, {1, EU4_OK}};
                     for (size_t step = 0;
-                         step < sizeof(sequence) / sizeof(sequence[0]); step++) {
+                         step < sizeof(kCursorSequence) / sizeof(kCursorSequence[0]);
+                         step++) {
                         Eu4Status observed = gl_execute_operation(
-                            cursor, sequence[step].index, reason,
+                            cursor, kCursorSequence[step].index, reason,
                             sizeof(reason));
-                        if (observed != sequence[step].expected) {
+                        if (observed != kCursorSequence[step].expected) {
                             fprintf(stderr,
                                     "ordered control step %zu: expected %d, got %d (%s)\n",
-                                    step, (int)sequence[step].expected,
+                                    step, (int)kCursorSequence[step].expected,
                                     (int)observed, reason);
                             failures++;
                             break;
@@ -695,20 +713,16 @@ fragment float4 direct_fragment() {
                                 "rejected operation bound the command buffer\n");
                         failures++;
                     }
-                    const struct {
-                        size_t index;
-                        Eu4Status expected;
-                    } sequence[] = {{1, EU4_INVALID_INPUT}, {0, EU4_OK},
-                                    {0, EU4_INVALID_INPUT}, {1, EU4_OK}};
                     for (size_t step = 0;
-                         step < sizeof(sequence) / sizeof(sequence[0]); step++) {
+                         step < sizeof(kCursorSequence) / sizeof(kCursorSequence[0]);
+                         step++) {
                         Eu4Status observed = metal_execute_operation(
-                            metal, sequence[step].index, command, reason,
+                            metal, kCursorSequence[step].index, command, reason,
                             sizeof(reason));
-                        if (observed != sequence[step].expected) {
+                        if (observed != kCursorSequence[step].expected) {
                             fprintf(stderr,
                                     "ordered Metal step %zu: expected %d, got %d (%s)\n",
-                                    step, (int)sequence[step].expected,
+                                    step, (int)kCursorSequence[step].expected,
                                     (int)observed, reason);
                             failures++;
                             break;
@@ -779,22 +793,22 @@ fragment float4 direct_fragment() {
                 failures++;
             }
         }
+        Trial baseline;
+        baseline.workload = workload;
+        baseline.target = target;
+        baseline.program = program;
+        baseline.operation = operation;
+        baseline.attributes[0] = attributes[0];
+        baseline.attributes[1] = attributes[1];
+        baseline.buffers[0] = buffers[0];
+        baseline.buffers[1] = buffers[1];
+        baseline.workload.targets = &baseline.target;
+        baseline.workload.programs = &baseline.program;
+        baseline.workload.operations = &baseline.operation;
+        baseline.workload.buffers = baseline.buffers;
+        baseline.operation.value.draw.attributes = baseline.attributes;
         Trial trial;
-        auto reset = [&] {
-            trial.target = target;
-            trial.program = program;
-            trial.operation = operation;
-            trial.attributes[0] = attributes[0];
-            trial.attributes[1] = attributes[1];
-            trial.buffers[0] = buffers[0];
-            trial.buffers[1] = buffers[1];
-            trial.workload = workload;
-            trial.workload.targets = &trial.target;
-            trial.workload.programs = &trial.program;
-            trial.workload.operations = &trial.operation;
-            trial.workload.buffers = trial.buffers;
-            trial.operation.value.draw.attributes = trial.attributes;
-        };
+        auto reset = [&] { reset_fixture(&trial, &baseline); };
         auto expect = [&](const char *label, Eu4Status status,
                           const char *fragment = nullptr) {
             expect_status(label, &trial.workload, status, fragment, &failures);

@@ -47,6 +47,7 @@ TRUSTED_ABI = (
     "renderer/engine/gfx_set_constant_buffer.hpp",
     "renderer/gl/backend.h",
     "renderer/metal/backend.h",
+    "tools/workload_view.py",
 )
 
 CASES = {
@@ -1027,8 +1028,6 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     if case["contribution"] is not None and changed != case["contribution"]:
         problems.append(f"the draw changed {changed} pixels, expected "
                         f"{case['contribution']} in the protected reference")
-    if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
-        problems.append("the compared extent differs from the pinned case")
     require_extent(problems, statistics, case)
     return outcome(problems, statistics, draw["environment"])
 
@@ -1218,11 +1217,15 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
     require_extent(problems, statistics, case)
     return outcome(problems, statistics, environment, translation)
 
-def compare_ordered_descriptor(workload: dict, operation: dict,
-                               rendering: dict) -> list[str]:
-    """Compare one observed draw to the trusted effective operation."""
+def compare_ordered_descriptor(operation: dict, target: dict, expected: dict,
+                               state: dict, rendering: dict) -> list[str]:
+    """Compare one observed draw to the trusted effective operation.
+
+    The expected descriptor and applicable state are computed once per draw and
+    reused for the restore and post observations.
+    """
     problems = []
-    expected = canonical_rendering(workload, expected=True, operation=operation)
+    expected = dict(expected)
     actual = canonical_rendering(rendering)
     expected_textures = expected.pop("textures", {})
     actual_textures = actual.pop("textures", {})
@@ -1246,10 +1249,7 @@ def compare_ordered_descriptor(workload: dict, operation: dict,
                 if observed.get(field) != value.get(field):
                     problems.append(
                         f"draw {operation.get('ordinal')}.texture {key}.{field} differs")
-    targets = {item["id"]: item for item in workload["targets"]}
-    target = targets[operation["target"]]
-    compare_state(problems, applicable_state(workload, operation["state"]),
-                  rendering.get("state"), target,
+    compare_state(problems, state, rendering.get("state"), target,
                   f"draw {operation.get('ordinal')}")
     return problems
 
@@ -1299,11 +1299,31 @@ def ordered_continuity_problems(rows: list[dict], draws: list[dict],
 
 def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                    prepared: tuple) -> dict:
-    workload, directory, reference, omission, draw_images, omit_images,         _evidence = prepared
+    (workload, directory, reference, omission, draw_images, omit_images,
+     _evidence) = prepared
     output = workload_output_target(workload)
     width, height = output["width"], output["height"]
     draws = ordered_draws(workload)
     targets = {item["id"]: item for item in workload["targets"]}
+    textures_by_id = {item["id"]: item for item in workload["textures"]}
+    owner_by_texture = {target["color_texture"]: target
+                        for target in targets.values()
+                        if target.get("color_texture") is not None}
+    prior_producers: list[dict[str, int]] = []
+    last_producer: dict[str, int] = {}
+    descriptors = []
+    for ordinal, draw in enumerate(draws):
+        prior_producers.append(dict(last_producer))
+        last_producer[draw["target"]] = ordinal
+        operation = dict(draw, ordinal=ordinal)
+        target = targets[draw["target"]]
+        descriptors.append((
+            operation, target,
+            canonical_rendering(workload, expected=True, operation=operation),
+            applicable_state(workload, operation["state"])))
+    expected_rows = [(ordinal, draw["operation_index"], phase)
+                     for ordinal, draw in enumerate(draws)
+                     for phase in ("restore", "post")]
     problems: list[str] = []
     observations = {}
     schedule = ordered_observation_schedule(workload)
@@ -1313,9 +1333,6 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         mode_dir, rows, restore, post, result, environment, manifest = \
             execute_gl(case, executable, workdir, directory, mode,
                        observations=schedule if mode == "draw" else None)
-        expected_rows = [(ordinal, draw["operation_index"], phase)
-                         for ordinal, draw in enumerate(draws)
-                         for phase in ("restore", "post")]
         if [(row.get("transition"), row.get("operation"), row.get("phase"))
                 for row in rows] != expected_rows:
             raise QualificationProblem(
@@ -1325,8 +1342,8 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         buffer_native = {}
         texture_native = {}
         for ordinal, draw in enumerate(draws):
-            operation = dict(draw, ordinal=ordinal)
-            target = targets[draw["target"]]
+            operation, target, expected_descriptor, expected_state = \
+                descriptors[ordinal]
             draw_width, draw_height = target["width"], target["height"]
             restore = admitted_observation(
                 mode_dir / f"observed-{ordinal}-restore.bgra", mode_dir)
@@ -1348,7 +1365,8 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                         f"draw {ordinal} {label} differs")
             for row in (rows[ordinal * 2], rows[ordinal * 2 + 1]):
                 problems.extend(compare_ordered_descriptor(
-                    workload, operation, row["rendering"]))
+                    operation, target, expected_descriptor, expected_state,
+                    row["rendering"]))
             rendering = rows[ordinal * 2 + 1]["rendering"]
             resource_buffers = [record["id"] for record in
                                 rendering.get("resources", [])
@@ -1390,8 +1408,7 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                                 f"draw {ordinal} recreated index buffer {canonical}")
                         buffer_native[canonical] = native
             for binding in draw.get("texture_bindings", []):
-                texture = next(item for item in workload["textures"]
-                               if item["id"] == binding["texture"])
+                texture = textures_by_id[binding["texture"]]
                 rendered = rows[ordinal * 2 + 1]["rendering"]
                 observed_binding = next(
                     item for item in rendered["texture_bindings"]
@@ -1406,9 +1423,8 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                 native_name = (observed_native[native_index]
                                if 0 <= native_index < len(observed_native)
                                else None)
-                owners = [target for target in targets.values()
-                          if target.get("color_texture") == texture["id"]]
-                if not owners:
+                owner = owner_by_texture.get(texture["id"])
+                if owner is None:
                     if texture["id"] in texture_native and texture_native[
                             texture["id"]] != native_name:
                         problems.append(
@@ -1416,10 +1432,7 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                             f"{texture['id']}")
                     texture_native[texture["id"]] = native_name
                     continue
-                owner = owners[0]
-                producer = max((prior for prior in range(ordinal)
-                                if draws[prior]["target"] == owner["id"]),
-                               default=None)
+                producer = prior_producers[ordinal].get(owner["id"])
                 if producer is None:
                     continue
                 observed_texture = next(
@@ -1491,7 +1504,8 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
 
 def run_ordered_metal(case: dict, executable: Path, workdir: Path,
                       constants: dict, prepared: tuple) -> dict:
-    workload, directory, reference, omission, draw_images, _omit_images,         _evidence = prepared
+    (workload, directory, reference, omission, draw_images, _omit_images,
+     _evidence) = prepared
     output = workload_output_target(workload)
     width, height = output["width"], output["height"]
     schedule = ordered_observation_schedule(workload)

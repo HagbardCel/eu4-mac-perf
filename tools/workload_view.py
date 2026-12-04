@@ -42,6 +42,7 @@ def view(document: dict) -> dict:
                              "sampler": sampler})
     return {
         "programs": [program], "targets": [target], "textures": textures,
+        "resources": document.get("resources", []),
         "operations": [{
             "kind": "draw", "target": "target-0", "program": "program-0",
             "state": document["state"], "draw": document["draw"],

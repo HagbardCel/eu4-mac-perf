@@ -94,6 +94,32 @@ def replay_observed(test, directory, draw_count):
                      list(range(draw_count)))
     return out, {row["transition"]: row for row in posts}
 
+def replace_resource(directory: Path, document: dict, identity: str,
+                     body: bytes) -> None:
+    """Replace one declared resource payload and update its admission identity."""
+    from tools.evidence import sha256_bytes
+
+    record = next(record for record in document["resources"]
+                  if record["id"] == identity)
+    (directory / record["blob"]).write_bytes(body)
+    record["bytes"] = len(body)
+    record["sha256"] = sha256_bytes(body)
+
+
+def replay_run(test, backend: str, directory: Path, program: Path | None = None,
+               observations=None):
+    """Replay once and return the output, report and admitted manifest."""
+    from tools.replay import replay as run
+
+    out = scratch(test)
+    report = run(backend, directory, out, program=program,
+                 observations=observations)
+    test.assertTrue(report["ok"], (backend, report))
+    manifest = (json.loads((out / "observations.json").read_text())
+                if observations else None)
+    return out, report, manifest
+
+
 def attribute(name: str = "in_POSITION", location: int = 0,
               buffer: str = "vertex-buffer", components: int = 2,
               stride: int = 8, offset: int = 0) -> dict:
