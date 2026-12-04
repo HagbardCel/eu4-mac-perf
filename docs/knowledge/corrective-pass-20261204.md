@@ -82,5 +82,5 @@ the operator decision is recorded there.
 | P12 retained artifact | Emulation artifact mandatory; bounded summary | CLI/DSH controls |
 
 Census: `dac6b496` 24,174 → `e8b48c44` 29,097 → `e2ee261f` 30,236 → this
-boundary **30,754** (+518; 1,254 over 29,500). The read-isolation decision is in
+boundary **30,691** (+455; 1,191 over 29,500). The read-isolation decision is in
 [architecture.md](../architecture.md); it remains an operator gate.

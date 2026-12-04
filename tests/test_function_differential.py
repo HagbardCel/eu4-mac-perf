@@ -73,85 +73,55 @@ def _set_experiment() -> dict:
 
 
 class FunctionDifferentialTests(unittest.TestCase):
-    def test_set_constant_roles_and_matching_candidate(self):
-        experiment = {
-            "function": "gfx_set_constant_buffer",
-            "entry_rva": "0x15ec36a", "end_rva": "0x15ec3b5",
-            "scope": "instruction_window",
-            "original": {"name": "_GfxSetConstantBuffer",
-                         "scope": "instruction_window"},
-            "regions": [
-                {"address": "0x101de4000", "bytes": "0041de0101000000",
-                 "access": "read"},
-                {"address": "0x101de4100", "size": 0x200, "fill": 0,
-                 "access": "read_write"},
-                {"address": "0x101de4300", "bytes": "10000000" + "00" * 12,
-                 "access": "read"}],
-            "registers": {"RDI": "0x101de4000", "RSI": "0x101de4300",
-                          "RCX": "0x0", "R9": "0xffffffff"}}
-        with mock.patch.object(fd.research, "query",
-                               return_value=_address("_GfxSetConstantBuffer",
-                                                     "0x15ec36a", "0x15ec3b5")), \
-                mock.patch.object(fd.research, "emulate",
-                                  return_value=_emulation_set_constant()), \
+    def _evaluate(self, experiment, *, function="gfx_set_constant_buffer",
+                  emulated=None, candidate=None):
+        if emulated is None:
+            emulated = _emulation_set_constant()
+        if candidate is None:
+            candidate = _candidate_set_constant()
+        address = _address(experiment["original"]["name"],
+                           experiment["entry_rva"], experiment["end_rva"])
+        with mock.patch.object(fd.research, "query", return_value=address), \
+                mock.patch.object(fd.research, "emulate", return_value=emulated), \
                 mock.patch.object(fd.fc, "run_host",
-                                  return_value=(_candidate_set_constant(), None)):
-            document = fd.evaluate("gfx_set_constant_buffer", experiment,
-                                   Path(SONAME), Path("/tmp"))
+                                  return_value=(candidate, None)):
+            return fd.evaluate(function, experiment, Path(SONAME), Path("/tmp"))
+
+    def test_set_constant_roles_and_matching_candidate(self):
+        document = self._evaluate(_set_experiment())
         self.assertEqual(document["verdict"], "agree")
         self.assertEqual(document["identity"]["candidate_build_association"],
                          "unverified")
         self.assertEqual(document["normalised_roles"]["slot"], 0)
         self.assertEqual(document["normalised_roles"]["selector"], 0xFFFFFFFF)
 
-    def test_altered_candidate_is_falsified(self):
-        candidate = _candidate_set_constant()
-        post = bytearray.fromhex(candidate["post"])
-        post[0xC8:0xCC] = (9).to_bytes(4, "little")
-        candidate["post"] = bytes(post).hex()
-        experiment = _set_experiment()
-        with mock.patch.object(fd.research, "query",
-                               return_value=_address("_GfxSetConstantBuffer",
-                                                     "0x15ec36a", "0x15ec3b5")), \
-                mock.patch.object(fd.research, "emulate",
-                                  return_value=_emulation_set_constant()), \
-                mock.patch.object(fd.fc, "run_host",
-                                  return_value=(candidate, None)):
-            document = fd.evaluate("gfx_set_constant_buffer", experiment,
-                                   Path(SONAME), Path("/tmp"))
-        self.assertEqual(document["verdict"], "differ")
-        self.assertTrue(any("0xc8" in failure for failure in document["failures"]))
-
-    def test_altered_candidate_byte_outside_the_common_window_is_falsified(self):
-        candidate = _candidate_set_constant()
-        post = bytearray.fromhex(candidate["post"])
-        post[0x20] = 0xFF
-        candidate["post"] = bytes(post).hex()
-        with mock.patch.object(fd.research, "query",
-                               return_value=_address("_GfxSetConstantBuffer",
-                                                     "0x15ec36a", "0x15ec3b5")), \
-                mock.patch.object(fd.research, "emulate",
-                                  return_value=_emulation_set_constant()), \
-                mock.patch.object(fd.fc, "run_host",
-                                  return_value=(candidate, None)):
-            document = fd.evaluate("gfx_set_constant_buffer", _set_experiment(),
-                                   Path(SONAME), Path("/tmp"))
-        self.assertEqual(document["verdict"], "differ")
-        self.assertTrue(any("0x20" in failure for failure in document["failures"]))
+    def test_set_constant_mutation_matrix(self):
+        for name, offset, value, fragment in (
+                ("word count", 0xC8, 9, "0xc8"),
+                ("outside the common window", 0x20, 0xFF, "0x20")):
+            with self.subTest(name=name):
+                candidate = _candidate_set_constant()
+                post = bytearray.fromhex(candidate["post"])
+                post[offset] = value
+                candidate["post"] = bytes(post).hex()
+                document = self._evaluate(_set_experiment(), candidate=candidate)
+                self.assertEqual(document["verdict"], "differ")
+                self.assertTrue(any(fragment in failure
+                                    for failure in document["failures"]))
+        emulated = _emulation_set_constant()
+        post = bytearray.fromhex(emulated["result"]["regions"][1]["post"])
+        post[0x180] = 0x5A
+        emulated["result"]["regions"][1]["post"] = bytes(post).hex()
+        document = self._evaluate(_set_experiment(), emulated=emulated)
+        self.assertEqual(document["verdict"], "incomplete")
+        self.assertEqual(document["unaccounted_effects"][0]["offset"], 0x130)
+        self.assertEqual(document["unaccounted_effects"][0]["length"], 0xD0)
 
     def test_uncompared_declared_region_is_incomplete(self):
         experiment = _set_experiment()
         experiment["regions"].append(
             {"address": "0x101de4400", "bytes": "00" * 4, "access": "read"})
-        with mock.patch.object(fd.research, "query",
-                               return_value=_address("_GfxSetConstantBuffer",
-                                                     "0x15ec36a", "0x15ec3b5")), \
-                mock.patch.object(fd.research, "emulate",
-                                  return_value=_emulation_set_constant()), \
-                mock.patch.object(fd.fc, "run_host",
-                                  return_value=(_candidate_set_constant(), None)):
-            document = fd.evaluate("gfx_set_constant_buffer", experiment,
-                                   Path(SONAME), Path("/tmp"))
+        document = self._evaluate(experiment)
         self.assertEqual(document["verdict"], "incomplete")
         self.assertEqual(document["uncompared_regions"], ["0x101de4400"])
 
@@ -233,50 +203,17 @@ class FunctionDifferentialTests(unittest.TestCase):
                                     Path(SONAME), Path("/tmp"))
                     self.assertIn(message, str(refused.exception))
 
-    def test_guard_byte_mutation_is_unaccounted(self):
-        emulated = _emulation_set_constant()
-        post = bytearray.fromhex(emulated["result"]["regions"][1]["post"])
-        post[0x180] = 0x5A
-        emulated["result"]["regions"][1]["post"] = bytes(post).hex()
-        with mock.patch.object(fd.research, "query",
-                               return_value=_address("_GfxSetConstantBuffer",
-                                                     "0x15ec36a", "0x15ec3b5")), \
-                mock.patch.object(fd.research, "emulate", return_value=emulated), \
-                mock.patch.object(fd.fc, "run_host",
-                                  return_value=(_candidate_set_constant(), None)):
-            document = fd.evaluate("gfx_set_constant_buffer", _set_experiment(),
-                                   Path(SONAME), Path("/tmp"))
-        self.assertEqual(document["verdict"], "incomplete")
-        self.assertEqual(document["unaccounted_effects"][0]["offset"], 0x130)
-        self.assertEqual(document["unaccounted_effects"][0]["length"], 0xD0)
-
     def test_pointer_role_is_normalised_and_checked(self):
         candidate = _candidate_set_constant()
         post = bytearray.fromhex(candidate["post"])
         post[0xD0:0xD8] = (0x123456789).to_bytes(8, "little")
         candidate["post"] = bytes(post).hex()
-        with mock.patch.object(fd.research, "query",
-                               return_value=_address("_GfxSetConstantBuffer",
-                                                     "0x15ec36a", "0x15ec3b5")), \
-                mock.patch.object(fd.research, "emulate",
-                                  return_value=_emulation_set_constant()), \
-                mock.patch.object(fd.fc, "run_host",
-                                  return_value=(candidate, None)):
-            document = fd.evaluate("gfx_set_constant_buffer", _set_experiment(),
-                                   Path(SONAME), Path("/tmp"))
-        self.assertEqual(document["verdict"], "agree")
+        self.assertEqual(self._evaluate(_set_experiment(),
+                                        candidate=candidate)["verdict"], "agree")
         candidate = _candidate_set_constant()
         candidate["stored_buffer"] = "foreign"
-        with mock.patch.object(fd.research, "query",
-                               return_value=_address("_GfxSetConstantBuffer",
-                                                     "0x15ec36a", "0x15ec3b5")), \
-                mock.patch.object(fd.research, "emulate",
-                                  return_value=_emulation_set_constant()), \
-                mock.patch.object(fd.fc, "run_host",
-                                  return_value=(candidate, None)):
-            document = fd.evaluate("gfx_set_constant_buffer", _set_experiment(),
-                                   Path(SONAME), Path("/tmp"))
-        self.assertEqual(document["verdict"], "differ")
+        self.assertEqual(self._evaluate(_set_experiment(),
+                                        candidate=candidate)["verdict"], "differ")
 
     def test_interior_force_wireframe_pointer_is_scoped(self):
         size = 0x1B0
