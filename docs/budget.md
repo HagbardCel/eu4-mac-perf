@@ -5,10 +5,10 @@ By operator approval on 2026-12-04, the original 22,500 consolidation ceiling is
 superseded by an exceptional maximum of **24,175** maintained physical lines.
 The preferred target remains 24,000 and the architectural budget remains 29,500.
 
-**Measured current total: 25,799.** The consolidated baseline was 24,174. The
-workbench expansion described below adds 1,625 maintained physical lines and
-therefore exceeds the previous exceptional maximum of 24,175 by 1,623 lines. It
-remains inside the 29,500 architectural target with 3,701 lines of headroom.
+**Measured current total: 25,872.** The consolidated baseline was 24,174. The
+workbench expansion described below adds 1,698 maintained physical lines and
+therefore exceeds the previous exceptional maximum of 24,175 by 1,696 lines. It
+remains inside the 29,500 architectural target with 3,628 lines of headroom.
 The increase requires explicit operator approval under the growth policy; this
 document records it and does not treat it as approved.
 
@@ -52,7 +52,7 @@ evidence inspection and shader translation. The census is measured from
 | Engine reconstruction (`_GfxForceWireframe`) | 150 | 186 | +36 |
 | Canonical workload contract (inspection) | 2,795 | 3,111 | +316 |
 | OpenGL backend | 1,453 | 1,453 | 0 |
-| Metal backend (stage scope and cubes) | 3,121 | 3,192 | +71 |
+| Metal backend (stage scope, cubes and RGB8) | 3,121 | 3,214 | +93 |
 | Acquisition, adapters and replay (sampler stages) | 3,982 | 4,002 | +20 |
 | Independent qualification (second function dispatch) | 2,898 | 3,006 | +108 |
 | Static reverse engineering | 810 | 810 | 0 |
@@ -60,8 +60,8 @@ evidence inspection and shader translation. The census is measured from
 | Native agent integration | 793 | 874 | +81 |
 | Shared enabling primitives (discovery, diagnostics) | 884 | 1,084 | +200 |
 | Build and configuration | 163 | 164 | +1 |
-| Tests | 6,204 | 6,724 | +520 |
-| **Total** | **24,174** | **25,799** | **+1,625** |
+| Tests | 6,204 | 6,775 | +571 |
+| **Total** | **24,174** | **25,872** | **+1,698** |
 
 Per work package the measured growth is: native tools +81 (planning 60–135),
 evidence inspection and diagnostics +516 implementation plus its tests (planning

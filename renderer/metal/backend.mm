@@ -57,6 +57,7 @@ struct Eu4MetalTargetEntry {
     __strong id<MTLTexture> depth = nil;
     __strong id<MTLTexture> stencil = nil;  /* combined texture when both present */
     MTLPixelFormat color_format = MTLPixelFormatInvalid;
+    bool color_alpha_absent = false;
     MTLPixelFormat depth_format = MTLPixelFormatInvalid;
     MTLPixelFormat stencil_format = MTLPixelFormatInvalid;
     bool depth_present = false;
@@ -117,6 +118,7 @@ struct Eu4MetalPipelineKey {
     uint32_t depth_format = 0;
     uint32_t stencil_format = 0;
     bool blend = false;
+    bool color_alpha_absent = false;
     uint32_t src_rgb = 0;
     uint32_t dst_rgb = 0;
     uint32_t src_alpha = 0;
@@ -131,6 +133,7 @@ struct Eu4MetalPipelineKey {
         return program == other.program && color_format == other.color_format &&
                depth_format == other.depth_format &&
                stencil_format == other.stencil_format && blend == other.blend &&
+               color_alpha_absent == other.color_alpha_absent &&
                src_rgb == other.src_rgb && dst_rgb == other.dst_rgb &&
                src_alpha == other.src_alpha && dst_alpha == other.dst_alpha &&
                eq_rgb == other.eq_rgb && eq_alpha == other.eq_alpha &&
@@ -374,7 +377,8 @@ static BOOL upload_target_image(id<MTLTexture> target, const Eu4Target *definiti
     const uint8_t *source = definition->initial_color.data;
     BOOL flip = definition->initial_origin == EU4_ORIGIN_LOWER_LEFT;
     BOOL swap = definition->initial_layout == EU4_LAYOUT_RGBA8;
-    if (!flip && !swap) {
+    const BOOL force_alpha = definition->internal_format == 0x8051u;
+    if (!flip && !swap && !force_alpha) {
         [target replaceRegion:MTLRegionMake2D(0, 0, width, rows) mipmapLevel:0
                   withBytes:source bytesPerRow:row_bytes];
         return YES;
@@ -392,6 +396,11 @@ static BOOL upload_target_image(id<MTLTexture> target, const Eu4Target *definiti
                 uint8_t red = to[pixel];
                 to[pixel] = to[pixel + 2];
                 to[pixel + 2] = red;
+            }
+        }
+        if (force_alpha) {
+            for (NSUInteger pixel = 3; pixel < width * 4; pixel += 4) {
+                to[pixel] = 0xFF;
             }
         }
     }
@@ -606,13 +615,15 @@ static Eu4Status check_target_supported(const Eu4Target *target, size_t index,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal backend does not implement sRGB targets");
     }
-    if (target->internal_format != GL_FORMAT_RGBA8) {
+    const bool rgb8 = target->internal_format == 0x8051u;
+    if (!rgb8 && target->internal_format != GL_FORMAT_RGBA8) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "target %zu internal format 0x%x is not reconstructed",
                           index, target->internal_format);
     }
     for (int i = 0; i < 4; i++) {
-        if (target->color_bits[i] != 8) {
+        const uint32_t expected = rgb8 && i == 3 ? 0u : 8u;
+        if (target->color_bits[i] != expected) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "the Metal backend reconstructs 8-bit colour targets only");
         }
@@ -1401,6 +1412,7 @@ static Eu4Status prepare_targets(Eu4MetalResources *resources, char *reason,
                               "target %zu has no shared-storage colour texture", i);
         }
         target.color_format = MTLPixelFormatBGRA8Unorm;
+        target.color_alpha_absent = definition->internal_format == 0x8051u;
         if (definition->color_texture >= 0) {
             resources->textures[(size_t)definition->color_texture].texture =
                 target.color;
@@ -1980,7 +1992,11 @@ static void draw_pipeline_key(const Eu4DrawOperation *draw,
         key->eq_rgb = state->blend_eq_rgb;
         key->eq_alpha = state->blend_eq_alpha;
     }
+    key->color_alpha_absent = target_entry.color_alpha_absent;
     key->color_mask = (uint32_t)eu4_gfx_color_write_mask(state->color_mask);
+    if (key->color_alpha_absent) {
+        key->color_mask &= ~(uint32_t)MTLColorWriteMaskAlpha;
+    }
     key->attributes.clear();
     key->layouts.clear();
     for (size_t i = 0; i < draw->attribute_count; i++) {
@@ -2238,8 +2254,11 @@ static Eu4Status prepare_clears(Eu4MetalResources *resources, char *reason,
             if (record.color == EU4_METAL_CLEAR_DRAW) {
                 Eu4Status status = ensure_clear_pipeline(
                     resources, resources->targets[clear->target].color_format,
-                    (MTLColorWriteMask)eu4_gfx_color_write_mask(
-                        clear->state.color_mask),
+                    (MTLColorWriteMask)(eu4_gfx_color_write_mask(
+                        clear->state.color_mask) &
+                        (resources->targets[clear->target].color_alpha_absent
+                             ? ~(uint32_t)MTLColorWriteMaskAlpha
+                             : ~0u)),
                     &record.clear_pipeline, reason, reason_size);
                 if (status != EU4_OK) return status;
             }
@@ -2326,7 +2345,9 @@ static Eu4Status ensure_target_initialized(Eu4MetalResources *resources,
                 MTLClearColorMake(definition->initial_color_clear[0],
                                   definition->initial_color_clear[1],
                                   definition->initial_color_clear[2],
-                                  definition->initial_color_clear[3]);
+                                  target.color_alpha_absent
+                                      ? 1.0
+                                      : definition->initial_color_clear[3]);
         } else {
             pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
         }
@@ -2573,7 +2594,8 @@ static Eu4Status execute_clear(Eu4MetalResources *resources, size_t index,
         pass.colorAttachments[0].loadAction = MTLLoadActionClear;
         pass.colorAttachments[0].clearColor =
             MTLClearColorMake(clear->color[0], clear->color[1], clear->color[2],
-                              clear->color[3]);
+                              target_entry.color_alpha_absent ? 1.0
+                                                              : clear->color[3]);
         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
         id<MTLRenderCommandEncoder> encoder =
             [command renderCommandEncoderWithDescriptor:pass];

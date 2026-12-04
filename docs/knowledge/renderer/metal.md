@@ -112,6 +112,9 @@ buffers at prepared and unprepared indices, an unsupported texture element type,
 the sampler-domain limit, and the Sprite-only culling exception. The authenticated Sprite result remains at its
 recorded qualified revision; see [docs/status.md](../../status.md).
 
+These limitations describe that historical M7 subset; the current admitted
+scope is in [docs/status.md](../../status.md).
+
 Limitations: no depth/stencil, sRGB, polygon offset, alpha test, logic
 operations or presentation; `GL_FRONT_AND_BACK` culling; one colour attachment;
 single-level uncompressed 2D textures; sampled-texture origin is established
@@ -136,6 +139,9 @@ The ordered backend adds:
 - One target initialization, `Load`/`Store` continuity, full/partial/scissored
   colour clears and recorded depth/stencil clears. Recorded-clear scissor
   rectangles use the shared draw admission helper.
+- RGB8 colour targets use four-channel storage with the alpha channel absent:
+  alpha writes are masked off, initial and recorded clear colours and seeds force
+  alpha to one, and target-backed sampling and readback observe one.
 - Target-backed sampling through the owner's native texture. The translator
   emits `eu4_target_uv` for a direct target-backed sampler and
   `eu4_orient_uv` for a sampler-typed parameter, evaluates each transformed

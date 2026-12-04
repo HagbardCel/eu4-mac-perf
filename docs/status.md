@@ -55,11 +55,12 @@ mandatory cases; the receipt above remains the authoritative scope.
 | Capability | State |
 | --- | --- |
 | Single-sample 8-bit RGBA8 colour targets | Admitted; depth/stencil variants below are development-tested |
+| Single-sample 8-bit RGB8 colour target | Admitted and development-tested; absent alpha: alpha writes are discarded, initial/recorded clear and seed alpha are forced to one, and sampling/readback observe one |
 | 32-bit depth attachment | Admitted and development-tested (`depth_stencil_sequence`) |
 | 8-bit stencil attachment | Admitted and development-tested (`depth_stencil_sequence`) |
 | BC3 sampled texture | Admitted and development-tested (ordered texture fixture) |
 | RGBA16F sampled texture | Admitted and development-tested (ordered texture fixture) |
-| Constant vertex attributes, cube textures, framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range, instanced draws | Explicitly refused |
+| Constant vertex attributes, framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range, instanced draws | Explicitly refused |
 
 None of the rows above extends the ten-case aggregate qualification.
 
@@ -100,6 +101,7 @@ qualification.
 | Diagnostic access | reference inputs may name `evidence:research/...`; protected evidence and qualification references remain unreachable |
 | Authentic shader inventory | 304 of 317 menu-frame draws translate (16 of 17 programs); the remaining three programs declare a 23-element array against an 18/19-element captured interface and access beyond that prefix |
 | Focused translation controls | exact GL/Metal output for a target-backed sampler parameter, explicit LOD, active vertex-stage sampling, cube sampling and fragment derivative sign |
+| RGB8 target semantics | a clear with non-unit alpha, a draw that writes alpha, target-backed sampling and readback are exact between GL and Metal; the absent alpha is observed as one |
 | Second-function control | `_GfxForceWireframe` executes through the same host and comparison as `_GfxSetConstantBuffer`; a corrupted stored byte, a canary byte, a wrong value and a wrong pre-state are each detected |
 | Image diagnostics | divergence extent, per-channel errors and bounded sample pixels are reported in addition to exact equality |
 
@@ -139,15 +141,13 @@ report SHA-256. Historical receipts are provenance, not current authority.
 - The authentic menu-frame composite discrepancy is unresolved: the terrain
   prepass and the final composite differ from the retained reference. Resolving
   it requires further original-shader semantics.
-- Metal refuses constant vertex attributes, cube textures, target internal formats other than single-sample RGBA8,
-  framebuffer sRGB conversion, alpha test, colour logic operations, polygon
-  offset, non-default depth range and instanced draws. These are explicit refusals,
-  not approximations.
+- Metal refuses constant vertex attributes, framebuffer sRGB conversion, alpha
+  test, colour logic operations, polygon offset, non-default depth range and
+  instanced draws. These are explicit refusals, not approximations.
 - Complete-frame acquisition and live EU4 execution are not implemented.
 - The authentic menu-frame cannot yet execute as a complete Metal workload:
-  the Metal backend refuses RGB8 colour attachments, and three programs remain
-  untranslated because their declared uniform-array extent contradicts the
-  captured active interface.
+  three programs remain untranslated because their declared uniform-array extent
+  contradicts the captured active interface.
 - Shader translation covers the qualified legacy subset only. Sampler-typed
   parameters, explicit LOD-only sampling, vertex-stage and cube sampling, plain
   derivatives and captured array-prefix extents are translated;

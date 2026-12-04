@@ -416,6 +416,57 @@ class RenderingTests(unittest.TestCase):
                                  origin="top_left")
         self.assertEqual(metal.tobytes(), gl.tobytes())
 
+    def test_rgb8_target_alpha_semantics(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad", support.quad_geometry())
+        support.add_resource(directory, document, "shader-fill-vertex",
+                             FILL_VERTEX)
+        support.add_resource(directory, document, "shader-fill-fragment",
+                             FILL_COLOUR_FRAGMENT)
+        support.add_resource(directory, document, "shader-sample-vertex",
+                             SAMPLE_VERTEX)
+        support.add_resource(directory, document, "shader-sample-fragment",
+                             SAMPLE_FRAGMENT)
+        support.add_resource(directory, document, "u-green",
+                             struct.pack("<4f", 0.0, 1.0, 0.0, 0.25))
+        document["programs"] = [
+            {"id": "fill", "vertex": {"source": "shader-fill-vertex"},
+             "fragment": {"source": "shader-fill-fragment"}},
+            {"id": "sample", "vertex": {"source": "shader-sample-vertex"},
+             "fragment": {"source": "shader-sample-fragment"}}]
+        document["targets"] = [
+            {"id": "scene", "width": 4, "height": 4,
+             "internal_format": 0x8051, "samples": 1, "depth_bits": 0,
+             "stencil_bits": 0, "color_bits": [8, 8, 8, 0], "srgb": False,
+             "initialization": "clear", "clear_color": [0.0, 0.0, 1.0, 0.5],
+             "color_texture": "surface"},
+            support.ordered_target("output", clear=(0, 0, 0, 1))]
+        document["textures"] = [{"id": "surface", "target": 3553,
+                                 "base_level": 0, "max_level": 0,
+                                 "levels": []}]
+        attribute = support.attribute(buffer="quad")
+        document["operations"] = [
+            {"kind": "clear", "target": "scene", "mask": 0x4000,
+             "color": [1.0, 0.0, 0.0, 0.25], "depth": 1.0, "stencil": 0,
+             "state": support.render_state()},
+            support.draw_operation(
+                "scene", "fill", attributes=[attribute],
+                uniforms=[{"name": "u_Color", "type": "float",
+                           "components": 4, "elements": 1,
+                           "buffer": "u-green"}]),
+            support.draw_operation(
+                "output", "sample", attributes=[attribute],
+                texture_bindings=[{"unit": 0, "texture": "surface",
+                                   "sampler": support.nearest_sampler()}],
+                samplers=[{"name": "MapSampler", "unit": 0}])]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        self.assert_backend_exact(
+            directory, program, bytes([0, 255, 0, 255]) * 16)
+
     def test_translated_cube_sampling(self):
         support.host(self, "gl")
         support.host(self, "metal")
