@@ -343,6 +343,36 @@ class RenderingTests(unittest.TestCase):
             self.assert_backend_exact(
                 directory, program, expected if visible else bytes(16 * 4))
 
+    def test_ordered_buffer_recreate_uses_new_contents(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "vertices", support.quad_geometry())
+        support.add_resource(directory, document, "left-quad",
+                             support.quad_geometry(-1.0, -1.0, 0.0, 1.0))
+        support.fill_program(directory, document)
+        support.add_resource(directory, document, "u-red",
+                             struct.pack("<4f", 1.0, 0.0, 0.0, 1.0))
+        document["targets"] = [support.ordered_target("output")]
+
+        def draw():
+            return support.draw_operation(
+                "output", "fill", attributes=[support.attribute(buffer="vertices")],
+                uniforms=[support.colour_uniform("u_Color", "u-red")])
+
+        document["operations"] = [
+            draw(),
+            {"kind": "buffer_destroy", "buffer": "vertices"},
+            {"kind": "buffer_recreate", "buffer": "vertices",
+             "data": "left-quad"},
+            draw()]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        red = bytes([255, 0, 0, 255])
+        black = bytes([0, 0, 0, 255])
+        expected = b"".join([red * 2 + black * 2 for _ in range(4)])
+        self.assert_backend_exact(directory, None, expected)
+
     def test_ordered_texture_update_is_ordered_and_visible(self):
         support.host(self, "gl")
         support.host(self, "metal")

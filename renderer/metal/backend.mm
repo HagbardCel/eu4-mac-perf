@@ -3084,6 +3084,15 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
         } else if (operation->kind == EU4_OP_FRAME) {
             /* A frame boundary is submitted by the adapter; it carries no
                state of its own. */
+        } else if (operation->kind == EU4_OP_BUFFER_DESTROY ||
+                   operation->kind == EU4_OP_BUFFER_RECREATE) {
+            uint32_t buffer = operation->kind == EU4_OP_BUFFER_DESTROY
+                ? operation->value.buffer_destroy.buffer
+                : operation->value.buffer_recreate.buffer;
+            if (buffer >= workload->buffer_count) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "operation %zu names a missing buffer", i);
+            }
         } else if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
             const Eu4TextureUpdate *update = &operation->value.texture_update;
             if (update->texture >= resources->textures.size()) {
@@ -3229,6 +3238,25 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
     } else if (operation->kind == EU4_OP_BUFFER_UPDATE ||
                operation->kind == EU4_OP_TEXTURE_UPDATE) {
         status = execute_update(resources, index, command, detail, sizeof(detail));
+    } else if (operation->kind == EU4_OP_BUFFER_DESTROY) {
+        uint32_t buffer = operation->value.buffer_destroy.buffer;
+        if (buffer < resources->buffers.size()) resources->buffers[buffer] = nil;
+        status = EU4_OK;
+    } else if (operation->kind == EU4_OP_BUFFER_RECREATE) {
+        const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
+        if (recreate->buffer < resources->buffers.size()) {
+            resources->buffers[recreate->buffer] =
+                [resources->device newBufferWithBytes:recreate->data.data
+                                               length:recreate->data.size
+                                              options:MTLResourceStorageModeShared];
+            status = resources->buffers[recreate->buffer] == nil
+                ? set_reason(detail, sizeof(detail), EU4_EXECUTION_ERROR,
+                             "the recreated buffer could not be created")
+                : EU4_OK;
+        } else {
+            status = set_reason(detail, sizeof(detail), EU4_INVALID_INPUT,
+                                "the recreated buffer is outside the table");
+        }
     } else if (operation->kind == EU4_OP_FRAME) {
         status = EU4_OK;
     } else {

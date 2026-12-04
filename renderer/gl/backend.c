@@ -328,6 +328,8 @@ static Eu4Status check_operation(const Eu4Workload *workload,
         return EU4_OK;
     }
     if (operation->kind == EU4_OP_BUFFER_UPDATE) return EU4_OK;
+    if (operation->kind == EU4_OP_BUFFER_DESTROY) return EU4_OK;
+    if (operation->kind == EU4_OP_BUFFER_RECREATE) return EU4_OK;
     if (operation->kind == EU4_OP_TEXTURE_UPDATE) return EU4_OK;
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
     return set_reason(reason, reason_size, EU4_INVALID_INPUT,
@@ -1317,6 +1319,35 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
             return fail(reason, reason_size,
                         "the texture update produced a GL error");
         }
+        return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_BUFFER_DESTROY) {
+        const Eu4BufferDestroy *destroy = &operation->value.buffer_destroy;
+        if (destroy->buffer >= resources->workload->buffer_count) {
+            return fail(reason, reason_size, "a destroy names a missing buffer");
+        }
+        if (resources->buffers[destroy->buffer] != 0) {
+            glDeleteBuffers(1, &resources->buffers[destroy->buffer]);
+            resources->buffers[destroy->buffer] = 0;
+        }
+        return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_BUFFER_RECREATE) {
+        const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
+        if (recreate->buffer >= resources->workload->buffer_count) {
+            return fail(reason, reason_size, "a recreate names a missing buffer");
+        }
+        GLuint name = 0;
+        glGenBuffers(1, &name);
+        glBindBuffer(GL_ARRAY_BUFFER, name);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)recreate->data.size,
+                     recreate->data.data, GL_STATIC_DRAW);
+        if (glGetError() != GL_NO_ERROR) {
+            glDeleteBuffers(1, &name);
+            return fail(reason, reason_size,
+                        "the buffer recreation produced a GL error");
+        }
+        resources->buffers[recreate->buffer] = name;
         return EU4_OK;
     }
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
