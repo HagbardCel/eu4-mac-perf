@@ -17,22 +17,32 @@ from tools import trace
 
 
 TARGET = json.loads(trace.TARGET.read_text())
-MANIFEST = {"status": "observed", "image_base": 0x100000000,
+MANIFEST = {"schema": "native-function-observation/v2",
+            "status": "observed", "image_base": 0x100000000,
             "returned": True, "caller": "caller",
-            "registers": {"entry": {"rdi": 1}, "exit": {"rdi": 1}}}
+            "thread_id": 7, "return_thread_id": 7,
+            "return_address": 0x100000FF0, "return_pc": 0x100000FF0,
+            "entry_rsp": 0x700000000, "exit_rsp": 0x700000008,
+            "return_matched": True, "stack_matched": True}
 
 
 def observation(spec: dict, *, status: str = "observed") -> dict:
     rva = int(spec["rva"], 16)
     memory = {
-        phase: {record["name"]: {"bytes": "00" * record["size"]}
+        phase: {record["name"]: {"address": 0x2000,
+                                 "bytes": "00" * record["size"]}
                 for record in spec["memory"]}
+        for phase in ("entry", "exit")}
+    memory["exit_resolved"] = {
+        record["name"]: 0x2000 for record in spec["memory"]}
+    registers = {
+        phase: {name: 0x2000 for name in spec.get("registers", [])}
         for phase in ("entry", "exit")}
     return dict(MANIFEST, status=status,
                 launch={"executable": spec["exe"]},
                 function={"frame": spec["function"], "entry_rva": spec["rva"],
                           "frame_pc": 0x100000000 + rva},
-                memory=memory)
+                registers=registers, memory=memory)
 
 
 class TraceRequestTests(unittest.TestCase):
@@ -50,28 +60,36 @@ class TraceRequestTests(unittest.TestCase):
 
     def test_observation_admission(self):
         request = {"executable": "/pinned/eu4", "function": "GfxSetConstantBuffer",
-                   "rva": "0x15ec36a",
+                   "rva": "0x15ec36a", "registers": ["rdi"],
                    "memory": [{"name": "context", "size": 304}]}
-        document = trace._admit(observation({"exe": "/pinned/eu4",
-                                             "function": "GfxSetConstantBuffer",
-                                             "rva": "0x15ec36a",
-                                             "memory": request["memory"]}),
-                                request, Path("/tmp"))
+        base = {"exe": "/pinned/eu4", "function": "GfxSetConstantBuffer",
+                "rva": "0x15ec36a", "registers": ["rdi"],
+                "memory": request["memory"]}
+        document = trace._admit(observation(base), request, Path("/tmp"))
         self.assertEqual(document["status"], "observed")
-        refused = observation({"exe": "/pinned/eu4",
-                               "function": "GfxSetConstantBuffer",
-                               "rva": "0x15ec36a",
-                               "memory": request["memory"]})
+        refused = observation(base)
         refused["function"]["frame"] = "other"
         with self.assertRaises(trace.TraceError):
             trace._admit(refused, request, Path("/tmp"))
-        refused = observation({"exe": "/pinned/eu4",
-                               "function": "GfxSetConstantBuffer",
-                               "rva": "0x15ec36a",
-                               "memory": request["memory"]})
+        refused = observation(base)
         refused["function"]["frame_pc"] = 0x100000000
         with self.assertRaises(trace.TraceError):
             trace._admit(refused, request, Path("/tmp"))
+        for name, mutate in (
+                ("schema", lambda item: item.update(schema="native-function-observation/v1")),
+                ("memory identity", lambda item: item["memory"]["exit"]["context"].update(address=0x3000)),
+                ("register unavailable", lambda item: item["registers"]["exit"].update(rdi=None)),
+                ("return pc", lambda item: item.update(return_pc=0x100000FF1)),
+                ("stack", lambda item: item.update(exit_rsp=0x700000010)),
+                ("thread", lambda item: item.update(return_thread_id=8))):
+            with self.subTest(name=name):
+                refused = observation(base)
+                mutate(refused)
+                with self.assertRaises(trace.TraceError):
+                    trace._admit(refused, request, Path("/tmp"))
+        incomplete = trace._admit(observation(base, status="incomplete"), request,
+                                  Path("/tmp"))
+        self.assertEqual(incomplete["status"], "incomplete")
 
     def test_identity_and_isolation_are_refused_before_launch(self):
         root = support.scratch(self)

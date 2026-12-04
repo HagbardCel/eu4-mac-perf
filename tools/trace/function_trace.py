@@ -16,6 +16,11 @@ import time
 import lldb
 
 
+def _register_value(frame, name):
+    register = frame.FindRegister(name)
+    return register.GetValueAsUnsigned() if register.IsValid() else None
+
+
 def _registers(frame, names):
     values = {}
     for name in names:
@@ -37,12 +42,21 @@ def _resolve(process, frame, source, indirection, offset, error):
     return address + offset
 
 
-def _memory(process, frame, records, error):
+def _resolved(process, frame, records, error):
+    """Resolve the declared memory addresses once; they identify the regions."""
+    return {
+        record["name"]: _resolve(process, frame, record["source"],
+                                 record.get("indirection", False),
+                                 record.get("offset", 0), error)
+        for record in records
+    }
+
+
+def _memory(process, addresses, records, error):
+    """Read the declared regions at the addresses resolved at function entry."""
     values = {}
     for record in records:
-        address = _resolve(process, frame, record["source"],
-                           record.get("indirection", False),
-                           record.get("offset", 0), error)
+        address = addresses.get(record["name"])
         if address is None:
             values[record["name"]] = {"address": None, "bytes": None}
             continue
@@ -57,7 +71,7 @@ def _memory(process, frame, records, error):
 def main(debugger):
     spec = json.loads(open(os.environ["EU4_TRACE_SPEC"], encoding="utf-8").read())
     observation = {
-        "schema": "native-function-observation/v1",
+        "schema": "native-function-observation/v2",
         "evidence_tier": "authentic-original",
         "status": "started",
         "launch": {
@@ -136,17 +150,44 @@ def main(debugger):
         observation["registers"] = {
             "entry": _registers(frame, spec["registers"]),
         }
-        observation["memory"] = {"entry": _memory(process, frame, spec["memory"], error)}
+        entry_addresses = _resolved(process, frame, spec["memory"], error)
+        observation["memory"] = {
+            "entry": _memory(process, entry_addresses, spec["memory"], error)}
+        entry_rsp = _register_value(frame, "rsp")
+        observation["entry_rsp"] = entry_rsp
         step_error = thread.StepOut()
         frame = thread.GetSelectedFrame()
         observation["registers"]["exit"] = _registers(frame, spec["registers"])
         observation["caller"] = frame.GetFunctionName()
-        observation["memory"]["exit"] = _memory(process, frame, spec["memory"], error)
+        observation["memory"]["exit"] = _memory(
+            process, entry_addresses, spec["memory"], error)
+        observation["memory"]["exit_resolved"] = _resolved(
+            process, frame, spec["memory"], error)
         observation["step_out_error"] = (None if step_error is None
                                          or step_error.Success()
                                          else str(step_error))
         observation["returned"] = observation["step_out_error"] is None
-        observation["status"] = "observed"
+        observation["return_pc"] = frame.GetPC()
+        observation["return_thread_id"] = thread.GetThreadID()
+        exit_rsp = observation["registers"]["exit"].get("rsp")
+        observation["exit_rsp"] = exit_rsp
+        observation["return_matched"] = (
+            isinstance(observation.get("return_address"), int)
+            and observation["return_address"] == observation["return_pc"])
+        observation["stack_matched"] = (
+            isinstance(entry_rsp, int) and isinstance(exit_rsp, int)
+            and exit_rsp == entry_rsp + 8)
+        complete = (
+            observation["returned"] and observation["return_matched"]
+            and observation["stack_matched"]
+            and all(value is not None
+                    for phase in ("entry", "exit")
+                    for value in observation["registers"][phase].values())
+            and all(record.get("address") is not None
+                    and record.get("bytes") is not None
+                    for phase in ("entry", "exit")
+                    for record in observation["memory"][phase].values()))
+        observation["status"] = "observed" if complete else "incomplete"
     finally:
         process.Kill()
         _write(spec, observation)

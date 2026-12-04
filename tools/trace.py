@@ -137,10 +137,13 @@ def observe(exe: Path, function: str, rva: str, *, registers: list[str],
 
 def _admit(observation: dict, request: dict, destination: Path) -> dict:
     status = observation.get("status")
-    if status not in ("observed", "no-invocation", "unknown-function", "launch-failed"):
+    if status not in ("observed", "incomplete", "no-invocation",
+                      "unknown-function", "launch-failed"):
         raise TraceError(f"trace produced an unknown status {status!r}")
     if observation.get("launch", {}).get("executable") != request["executable"]:
         raise TraceError("trace observation does not name the requested executable")
+    if observation.get("schema") != "native-function-observation/v2":
+        raise TraceError("the trace observation schema is not supported")
     if status != "observed":
         return observation
     function = observation.get("function") or {}
@@ -156,8 +159,29 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
     registers = observation.get("registers") or {}
     if not isinstance(registers.get("entry"), dict) or not isinstance(registers.get("exit"), dict):
         raise TraceError("the trace has no register observations")
+    for selector in request.get("registers", ()):
+        for phase in ("entry", "exit"):
+            value = registers[phase].get(selector)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise TraceError(
+                    f"the {selector} {phase} register was not observed")
     if observation.get("returned") is not True:
         raise TraceError("the function did not return to the caller")
+    return_address = observation.get("return_address")
+    return_pc = observation.get("return_pc")
+    if (not isinstance(return_address, int) or not isinstance(return_pc, int)
+            or return_address != return_pc):
+        raise TraceError("the traced invocation did not return to the expected boundary")
+    thread_id = observation.get("thread_id")
+    return_thread_id = observation.get("return_thread_id")
+    if (not isinstance(thread_id, int) or not isinstance(return_thread_id, int)
+            or thread_id != return_thread_id):
+        raise TraceError("the return was observed on a different thread")
+    entry_rsp = observation.get("entry_rsp")
+    exit_rsp = observation.get("exit_rsp")
+    if (not isinstance(entry_rsp, int) or not isinstance(exit_rsp, int)
+            or exit_rsp != entry_rsp + 8):
+        raise TraceError("the traced invocation has no normal stack relationship")
     memory = observation.get("memory") or {}
     for phase in ("entry", "exit"):
         values = memory.get(phase)
@@ -165,10 +189,17 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
             raise TraceError(f"the trace has no {phase} memory observations")
         for selector in request["memory"]:
             record = values.get(selector["name"])
-            if not isinstance(record, dict) or not isinstance(record.get("bytes"), str):
+            if (not isinstance(record, dict) or
+                    not isinstance(record.get("address"), int) or
+                    not isinstance(record.get("bytes"), str)):
                 raise TraceError(f"the trace has no {selector['name']} {phase} memory")
             if len(record["bytes"]) != 2 * selector["size"]:
                 raise TraceError(f"the {selector['name']} {phase} payload has the wrong extent")
+    for selector in request["memory"]:
+        if (memory["entry"][selector["name"]]["address"] !=
+                memory["exit"][selector["name"]]["address"]):
+            raise TraceError(
+                f"the {selector['name']} memory identity changed between entry and exit")
     observation["image_base"] = image_base
     observation["return_address"] = observation.get("return_address")
     return observation

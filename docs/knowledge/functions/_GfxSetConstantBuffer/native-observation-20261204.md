@@ -44,6 +44,27 @@ No other context byte in `[0, 0x130)` changed. The observed word count is
 `words_from_buffer(0x10) = 4`; the stored pointer equals `RSI`; the dirty byte
 is one. These are exactly the contract's declared fields.
 
+## Corrected trace v2 (2026-12-04)
+
+A second operator-authorized live trace was captured after the trace contract was
+corrected to resolve each declared memory region once at entry and read that same
+region at exit, and to establish the return boundary, invocation thread and stack
+relationship.
+
+| Record | Value |
+| --- | --- |
+| Observation | `$EU4_EVIDENCE_ROOT/research/native-trace-v2-20261204/observation.json` |
+| SHA-256 | `7342d042ef40d82dfa9e9d6a9be675936d52569fe4f1fc1a4da614e131e4f274` |
+| Entry/exit memory identity | context `0x7fed4e046150` at both boundaries; buffer `0x6000033c99c0` at both |
+| Return boundary | `return_pc == return_address` (`0x100edfc67`); same thread `33496045`; `exit_rsp = entry_rsp + 8` |
+| Inputs | slot `0`, selector `-1`, buffer first dword `0x10`; context handle `0x7fed4e046150` |
+| Effects | word count `4`, stored buffer pointer `0x6000033c99c0`, dirty byte `1`, `RAX` = context, `RBP` preserved |
+
+`memory.exit_resolved` separately records the addresses the exit registers would
+resolve; in this invocation they match the entry addresses. The earlier v1
+observation remains retained as the first receipt; it did not establish these
+address-identity and return-boundary properties.
+
 ## Scope and limitations
 
 - One loading-screen invocation. It does not establish the full input domain,
