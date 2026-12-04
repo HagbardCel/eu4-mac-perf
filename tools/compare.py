@@ -196,7 +196,11 @@ def compare_observations(reference: dict, candidate: dict, *,
                       if isinstance(reference, dict) else None)
     actual_input = (candidate.get("input_sha256")
                     if isinstance(candidate, dict) else None)
-    if (isinstance(expected_input, str) and isinstance(actual_input, str)
+    if ((expected_input is not None and not isinstance(expected_input, str)) or
+            (actual_input is not None and not isinstance(actual_input, str))):
+        problems.append("an observation manifest has a malformed workload identity")
+        correspondence = "malformed"
+    elif (isinstance(expected_input, str) and isinstance(actual_input, str)
             and expected_input != actual_input):
         problems.append("the observation manifests describe different workloads")
         correspondence = "mismatched"
@@ -350,7 +354,7 @@ def compare_observations(reference: dict, candidate: dict, *,
         "verified_prefix": ({
             "first_operation": first_operation,
             "last_operation": verified[-1],
-        } if verified and schedule_valid else None),
+        } if verified and schedule_valid and correspondence == "matched" else None),
         "first_observed_divergence": first_divergence,
         "first_evidence_gap": first_gap,
         "missing": [{"operation": key[0], "target": key[1]} for key in missing],

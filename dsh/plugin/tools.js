@@ -174,13 +174,16 @@ const DEFINITIONS = [
       + 'explicit memory regions; the result is emulated-original evidence, not native execution.',
     parameters: {
       request: { type: 'string', required: true },
+      out: { type: 'string' },
       timeout: { type: 'number' },
     },
     module: 'tools.emulate',
     root: config => config.infra,
-    argv: (args, config) => optional([
-      '--request', candidate(args.request, 'request', config),
-    ], '--timeout', args.timeout),
+    argv: (args, config) => {
+      const argv = ['--request', candidate(args.request, 'request', config)]
+      if (args.out !== undefined) argv.push('--out', candidate(args.out, 'out', config))
+      return optional(argv, '--timeout', args.timeout)
+    },
   },
   {
     name: 'eu4_inspect',

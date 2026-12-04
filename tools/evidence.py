@@ -40,8 +40,21 @@ def _read_json(path: Path) -> object:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _bounded(items: list, limit: int = DISCOVERY_LIMIT) -> list:
-    return items[:limit]
+def page(entries: list, limit: int = DISCOVERY_LIMIT, offset: int = 0, *,
+         maximum: int = 200) -> dict:
+    """The one validated bounded page used by discovery and inspection."""
+    if (isinstance(limit, bool) or not isinstance(limit, int) or
+            not 1 <= limit <= maximum):
+        raise ValueError(f"limit must be an integer from 1 to {maximum}")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("offset must be a non-negative integer")
+    selected = entries[offset:offset + limit]
+    following = offset + limit
+    following = following if following < len(entries) else None
+    if following is not None and following <= offset:
+        raise ValueError("a page continuation must advance")
+    return {"entries": selected, "count": len(entries), "offset": offset,
+            "limit": limit, "next": following}
 
 
 def _workload_summary(input_dir: Path) -> dict:
@@ -91,19 +104,7 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
     declared metadata; their tier and reference members are not independently
     re-verified here.
     """
-    if (isinstance(limit, bool) or not isinstance(limit, int) or
-            not 1 <= limit <= 200):
-        raise ValueError("limit must be an integer from 1 to 200")
-    if (isinstance(offset, bool) or not isinstance(offset, int) or offset < 0):
-        raise ValueError("offset must be a non-negative integer")
     evidence = root()
-
-    def page(entries: list) -> dict:
-        selected = entries[offset:offset + limit]
-        following = offset + limit
-        return {"entries": selected, "count": len(entries), "offset": offset,
-                "limit": limit,
-                "next": following if following < len(entries) else None}
 
     workloads, functions, rendering, requests = [], [], [], []
     for entry in sorted((evidence / "workloads").glob("*/input/workload.json")):
@@ -167,9 +168,9 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
         "evidence_root": str(evidence),
         "diagnostic_root": str(diagnostic_root()),
         "collections": collections,
-        "workloads": page(workloads),
-        "functions": page(functions),
-        "rendering": page(rendering),
+        "workloads": page(workloads, limit, offset),
+        "functions": page(functions, limit, offset),
+        "rendering": page(rendering, limit, offset),
         "research": page(diagnostics),
         "qualification": page(requests),
         "limits": {"payloads_read": False, "listing_limit": limit,

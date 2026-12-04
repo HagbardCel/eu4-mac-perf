@@ -264,6 +264,27 @@ class ResearchTests(unittest.TestCase):
         document = json.loads(completed.stdout)
         self.assertEqual(document["status"], "invalid")
 
+    def test_emulation_summary_is_bounded(self):
+        from tools import emulate as emulator
+        document = {
+            "operation": "emulate", "status": "completed",
+            "evidence_tier": "emulated-original",
+            "result": {
+                "status": "completed", "scope": "instruction_window",
+                "completion": "instruction_window", "termination": "return",
+                "normal_return": True, "executed_instructions": 3,
+                "max_steps": 64,
+                "access": {"reads": 3, "writes": 1, "undeclared": 0},
+                "unsupported": [],
+                "regions": [{"address": "0x101de4000", "size": 0x10000,
+                             "pre": "00" * 0x10000, "post": "00" * 0x10000}],
+            }}
+        bounded = emulator.summary(document, {"path": "/tmp/e.json",
+                                               "sha256": "a" * 64})
+        self.assertEqual(bounded["result"]["regions"], 1)
+        self.assertLess(len(json.dumps(bounded)), 4096)
+        self.assertNotIn("00" * 0x100, json.dumps(bounded))
+
     def test_emulation_result_classification(self):
         request = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
                    "max_steps": 1,

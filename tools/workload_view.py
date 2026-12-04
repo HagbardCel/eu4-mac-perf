@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from tools.evidence import (EvidenceError, sha256_bytes, workload_record)
+from tools.evidence import EvidenceError, page, sha256_bytes, workload_record
 
 MAX_REFERENCES = 64
 
@@ -142,11 +142,7 @@ def _references(document: dict) -> dict[str, list[dict]]:
 
 def _bounded(entries: list, limit: int = MAX_REFERENCES,
              offset: int = 0) -> dict:
-    selected = entries[offset:offset + limit]
-    following = offset + limit
-    return {"entries": selected, "count": len(entries), "offset": offset,
-            "limit": limit,
-            "next": following if following < len(entries) else None}
+    return page(entries, limit, offset, maximum=MAX_REFERENCES)
 
 
 def _target_owners(document: dict) -> dict[str, str]:
@@ -159,6 +155,34 @@ def _target_owners(document: dict) -> dict[str, str]:
             raise ValueError(f"texture {color!r} is owned by more than one target")
         owners[color] = record["id"]
     return owners
+
+
+def _resource_identities(document: dict, operation: dict) -> list[str]:
+    identities = set()
+
+    def add(value: object) -> None:
+        if isinstance(value, str):
+            identities.add(value)
+
+    draw = operation.get("draw")
+    if isinstance(draw, dict):
+        add(draw.get("index_buffer"))
+    for attribute in operation.get("attributes") or []:
+        if isinstance(attribute, dict):
+            add(attribute.get("buffer"))
+    for uniform in operation.get("uniforms") or []:
+        if isinstance(uniform, dict):
+            add(uniform.get("buffer"))
+    if operation.get("kind") == "buffer_update":
+        add(operation.get("data"))
+    for binding in operation.get("texture_bindings") or []:
+        if not isinstance(binding, dict) or not isinstance(binding.get("texture"), str):
+            continue
+        _, texture = _find(_records(document, "textures"), binding["texture"], "texture")
+        for level in texture.get("levels") or []:
+            if isinstance(level, dict):
+                add(level.get("data"))
+    return sorted(identities)
 
 
 def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
@@ -195,7 +219,11 @@ def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
         owner = target_owners.get(identity)
         if owner is not None:
             sample["target"] = owner
-            sample["producer_operation"] = producing(owner)
+            producer = producing(owner)
+            sample["producer"] = (
+                {"operation": producer, "inferred": True,
+                 "basis": "latest preceding operation targeting the attached target"}
+                if producer is not None else None)
         textures.append(sample)
     outputs: list[int] = []
     if isinstance(target, str):
@@ -209,23 +237,16 @@ def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
                        for entry in candidate.get("texture_bindings") or []):
                     outputs.append(other)
 
-    attributes = [dict(attribute) for attribute in operation.get("attributes") or []
-                  if isinstance(attribute, dict)]
-    uniforms = []
-    for uniform in operation.get("uniforms") or []:
-        if isinstance(uniform, dict):
-            entry = dict(uniform)
-            if isinstance(uniform.get("buffer"), str):
-                entry["resource"] = dict(workload_record(document, uniform["buffer"]))
-            uniforms.append(entry)
     program = operation.get("program")
     program_record = None
     if isinstance(program, str):
         program_record = dict(_find(_records(document, "programs"), program, "program")[1])
-    buffers = {entry.get("buffer") for entry in attributes}
+    buffers = {entry.get("buffer") for entry in operation.get("attributes") or []
+               if isinstance(entry, dict)}
     if isinstance(operation.get("draw"), dict):
         buffers.add(operation["draw"].get("index_buffer"))
-    buffers.update(entry.get("buffer") for entry in uniforms)
+    buffers.update(entry.get("buffer") for entry in operation.get("uniforms") or []
+                   if isinstance(entry, dict))
     buffer_writes = [
         {"operation": other,
          **{key: candidate.get(key) for key in
@@ -236,16 +257,14 @@ def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
     ]
     return {
         "index": index,
-        "kind": operation.get("kind"),
-        "target": dict(_find(_records(document, "targets"), target, "target")[1])
-        if isinstance(target, str) else None,
+        "operation": operation,
         "program": program_record,
-        "draw": operation.get("draw"),
-        "state": operation.get("state"),
-        "attributes": _bounded(attributes, limit, offset),
-        "uniforms": _bounded(uniforms, limit, offset),
-        "samplers": _bounded([dict(entry) for entry in operation.get("samplers") or []
-                              if isinstance(entry, dict)], limit, offset),
+        "target": (dict(_find(_records(document, "targets"), target, "target")[1])
+                   if isinstance(target, str) else None),
+        "referenced_resources": _bounded(
+            [dict(workload_record(document, identity))
+             for identity in _resource_identities(document, operation)],
+            limit, offset),
         "sampled_textures": _bounded(textures, limit, offset),
         "preceding_operations_on_target": _bounded(producers, limit, offset),
         "preceding_buffer_updates": _bounded(buffer_writes, limit, offset),
@@ -342,7 +361,6 @@ def inspect(directory: Path | str, *, operation: int | None = None,
     return {
         "input": str(input_dir),
         **declared,
-        "workload_sha256": declared["sha256"],
         "programs": _bounded([dict(record) for record in programs], limit, offset),
         "targets": _bounded([dict(record) for record in targets], limit, offset),
         "selected": _selected(canonical, operation, resource, program,

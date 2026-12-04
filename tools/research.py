@@ -21,6 +21,7 @@ from tools import evidence, process
 
 MAX_OFFSET, MAX_ROWS, MAX_TEXT_CHARS = 2**31 - 1, 256, 16_384
 MAX_RESPONSE_BYTES, COLLECTION_LIMIT, DECOMPILE_LIMIT = 256 * 1024, 100, 8_000
+MAX_EMULATION_BYTES = 8 * 1024 * 1024
 PAGE_FIELDS = {"resolve": "matches", "decompile": "pseudocode",
                "disassemble": "instructions", "callers": "functions",
                "callees": "functions", "xrefs": "references", "pcode": "pcode"}
@@ -116,7 +117,8 @@ def _headless() -> Path:
 
 
 def _invoke(project: dict, headless: Path, request: dict, timeout: float,
-            script: str = SCRIPT) -> dict:
+            script: str = SCRIPT,
+            max_bytes: int = MAX_RESPONSE_BYTES) -> dict:
     with tempfile.TemporaryDirectory(prefix="eu4-research-") as temporary:
         folder = Path(temporary)
         ask, answer = folder / "request.json", folder / "response.json"
@@ -133,8 +135,9 @@ def _invoke(project: dict, headless: Path, request: dict, timeout: float,
                                 + (f": {last[:300]}" if last else ""))
         if not answer.is_file():
             raise ResearchError("Ghidra produced no response")
-        if answer.stat().st_size > MAX_RESPONSE_BYTES:
-            raise ResearchError(f"Ghidra response exceeds {MAX_RESPONSE_BYTES} bytes; request a smaller page")
+        if answer.stat().st_size > max_bytes:
+            raise ResearchError(
+                f"Ghidra response exceeds {max_bytes} bytes; request a smaller page")
         try:
             raw = json.loads(answer.read_bytes())
         except ValueError as exc:
@@ -644,7 +647,7 @@ def emulate(request: object, *, project_metadata: Path | None = None,
         project = _load_project(metadata, target_document)
         document["project_metadata_sha256"] = project["metadata_sha256"]
         raw = _invoke(project, _headless(), normalized, timeout,
-                      script=EMULATION_SCRIPT)
+                      script=EMULATION_SCRIPT, max_bytes=MAX_EMULATION_BYTES)
     except TimeoutError:
         document.update(status="timeout",
                         detail=f"Ghidra exceeded {timeout}s")

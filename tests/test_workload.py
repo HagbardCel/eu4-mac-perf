@@ -491,15 +491,15 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(summary["counts"]["programs"], 1)
         self.assertEqual(summary["output"], "target-0")
         self.assertIsNone(summary["selected"])
-        self.assertEqual(len(summary["workload_sha256"]), 64)
+        self.assertEqual(len(summary["sha256"]), 64)
 
         operation = inspect(directory, operation=0)["selected"]
         self.assertEqual(operation["selection"], "operation")
-        self.assertEqual(operation["kind"], "draw")
+        self.assertEqual(operation["operation"]["kind"], "draw")
         self.assertEqual(operation["program"]["id"], "program-0")
         self.assertEqual(operation["target"]["id"], "target-0")
         self.assertEqual(operation["target"]["width"], 4)
-        self.assertEqual(operation["state"], document["state"])
+        self.assertEqual(operation["operation"]["state"], document["state"])
 
         program = inspect(directory, program="program-0")["selected"]
         self.assertEqual(program["program"]["id"], "program-0")
@@ -515,14 +515,15 @@ class InspectionTests(unittest.TestCase):
 
         directory, _, _ = support.ordered_continuity(support.scratch(self))
         indexed = inspect(directory, operation=5)["selected"]
-        self.assertTrue(indexed["draw"]["indexed"])
+        self.assertTrue(indexed["operation"]["draw"]["indexed"])
         self.assertEqual(
             [entry["operation"] for entry in indexed["preceding_buffer_updates"]["entries"]],
             [4])
         sampled = inspect(directory, operation=3)["selected"]["sampled_textures"]["entries"]
         surface = next(entry for entry in sampled if entry["texture"]["id"] == "surface")
         self.assertEqual(surface["target"], "scene")
-        self.assertEqual(surface["producer_operation"], 2)
+        self.assertEqual(surface["producer"]["operation"], 2)
+        self.assertTrue(surface["producer"]["inferred"])
         self.assertEqual(surface["texture"]["levels"], [])
 
     def test_output_consumers_follow_the_written_target(self):
@@ -549,17 +550,23 @@ class InspectionTests(unittest.TestCase):
             return
         self.fail("the ordered fixture has no target output with a later consumer")
 
-    def test_inspection_pages_selected_lists(self):
+    def test_inspection_pages_and_validates(self):
         from tools.workload_view import inspect
 
-        directory, _ = support.copy("tiny-gl", support.scratch(self))
-        first = inspect(directory, operation=0, limit=1, offset=0)["selected"]["attributes"]
-        second = inspect(directory, operation=0, limit=1, offset=1)["selected"]["attributes"]
+        directory, _, _ = support.ordered_continuity(support.scratch(self))
+        first = inspect(directory, limit=1, offset=0)["programs"]
+        second = inspect(directory, limit=1, offset=1)["programs"]
+        self.assertEqual(first["count"], 2)
         self.assertEqual(len(first["entries"]), 1)
         self.assertEqual(first["next"], 1)
         self.assertEqual(len(second["entries"]), 1)
         self.assertIsNone(second["next"])
         self.assertNotEqual(first["entries"], second["entries"])
+        for call in (lambda: inspect(directory, limit=0),
+                     lambda: inspect(directory, limit=65),
+                     lambda: inspect(directory, offset=-1)):
+            with self.subTest(call=call), self.assertRaises(ValueError):
+                call()
 
     def test_malformed_operation_record_is_refused(self):
         from tools.workload_view import inspect

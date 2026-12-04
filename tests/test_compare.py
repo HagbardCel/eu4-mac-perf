@@ -48,6 +48,7 @@ class ObservationComparisonTests(unittest.TestCase):
         reference = self.manifest(reference_dir, reference_entries, "reference")
         candidate = self.manifest(candidate_dir, candidate_entries,
                                   candidate_execution)
+        reference["input_sha256"] = candidate["input_sha256"] = "f" * 64
         return compare_observations(
             reference, candidate, reference_dir=reference_dir,
             candidate_dir=candidate_dir, first_operation=first_operation,
@@ -213,15 +214,22 @@ class ObservationComparisonTests(unittest.TestCase):
                 candidate_dir=candidate_dir, first_operation=0)
         matching = run("a" * 64, "a" * 64)
         self.assertEqual(matching["correspondence"]["workload"], "matched")
+        self.assertIsNotNone(matching["verified_prefix"])
         mismatched = run("a" * 64, "b" * 64)
         self.assertEqual(mismatched["correspondence"]["workload"], "mismatched")
         self.assertEqual(mismatched["status"], "incomplete")
         self.assertIn("different workloads",
                       " ".join(mismatched["duplicate_or_malformed"]))
-        self.assertEqual(run("a" * 64, None)["correspondence"]["workload"],
-                         "declared-only")
-        self.assertEqual(run(None, None)["correspondence"]["workload"],
-                         "undeclared")
+        declared = run("a" * 64, None)
+        self.assertEqual(declared["correspondence"]["workload"], "declared-only")
+        self.assertIsNone(declared["verified_prefix"])
+        undeclared = run(None, None)
+        self.assertEqual(undeclared["correspondence"]["workload"], "undeclared")
+        self.assertIsNone(undeclared["verified_prefix"])
+        malformed = run(7, None)
+        self.assertEqual(malformed["correspondence"]["workload"], "malformed")
+        self.assertEqual(malformed["status"], "incomplete")
+        self.assertIsNone(malformed["verified_prefix"])
 
     def test_replay_manifest_binds_workload_identity(self):
         support.host(self, "gl")

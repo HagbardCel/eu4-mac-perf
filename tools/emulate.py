@@ -1,9 +1,9 @@
-"""Bounded emulated-original function experimentation through the pinned Ghidra project.
+"""Bounded emulated-original function experimentation through the pinned project.
 
-One request describes an original instruction window, initial registers,
-explicit memory regions with access modes, execution limits and the observations.
-The result is an
-emulated-original evidence tier, not a native or live observation.
+The complete observation is retained in an admitted candidate artifact; stdout
+carries a bounded summary so a multi-region experiment cannot exceed a tool
+result limit. The result remains emulated-original evidence, not native or live
+observation.
 """
 
 from __future__ import annotations
@@ -13,7 +13,21 @@ import json
 import sys
 from pathlib import Path
 
-from tools import research
+from tools import evidence, research
+
+
+def summary(document: dict, artifact: dict | None) -> dict:
+    result = document.get("result")
+    bounded = {key: document.get(key) for key in
+               ("operation", "status", "evidence_tier", "detail")}
+    bounded["artifact"] = artifact
+    if isinstance(result, dict):
+        bounded["result"] = {
+            key: result.get(key) for key in
+            ("status", "scope", "completion", "termination", "normal_return",
+             "executed_instructions", "max_steps", "access", "unsupported")}
+        bounded["result"]["regions"] = len(result.get("regions") or [])
+    return bounded
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -21,6 +35,8 @@ def main(argv: list[str] | None = None) -> int:
         description="Run one bounded original-function emulation experiment.")
     parser.add_argument("--request", required=True, type=Path,
                         help="JSON request describing the declared experiment")
+    parser.add_argument("--out", type=Path,
+                        help="fresh directory for the complete observation")
     parser.add_argument("--timeout", type=float, default=180)
     arguments = parser.parse_args(argv)
     try:
@@ -29,7 +45,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"emulate: {exc}", file=sys.stderr)
         return 2
     document = research.emulate(request, timeout=arguments.timeout)
-    print(json.dumps(document, indent=2, sort_keys=True))
+    artifact = None
+    if arguments.out is not None:
+        try:
+            destination = evidence.admit_output(arguments.out.expanduser().resolve())
+            destination.mkdir(parents=True, exist_ok=True)
+        except evidence.EvidenceError as exc:
+            print(f"emulate: {exc}", file=sys.stderr)
+            return 2
+        path = destination / "emulation.json"
+        path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8")
+        artifact = {"path": str(path), "sha256": evidence.sha256_file(path)}
+    print(json.dumps(summary(document, artifact), indent=2, sort_keys=True))
     # Every structured scientific result is a successful tool invocation; only a
     # malformed request or failed subprocess is an execution error.
     return 0
