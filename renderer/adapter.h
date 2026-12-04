@@ -87,6 +87,7 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
 
 typedef struct {
     char device[256];
+    uint32_t submissions;
 } Eu4MetalIdentity;
 
 /* Replay on Metal. A non-NULL `program_path` names a derived program artifact

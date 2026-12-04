@@ -2427,6 +2427,18 @@ static Eu4Status bind_command_buffer(Eu4MetalResources *resources,
                             "a prepared execution is bound to one command buffer");
 }
 
+Eu4Status metal_frame_boundary(Eu4MetalResources *resources,
+                               id<MTLCommandBuffer> command, char *reason,
+                               size_t reason_size) {
+    if (resources == NULL || command == nil) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "a frame boundary requires a prepared execution and a "
+                          "command buffer");
+    }
+    resources->command = command;
+    return EU4_OK;
+}
+
 static Eu4Status ensure_target_initialized(Eu4MetalResources *resources,
                                            uint32_t target_index,
                                            id<MTLCommandBuffer> command,
@@ -2913,6 +2925,9 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
             Eu4Status status = check_clear_supported(workload, clear, reason,
                                                      reason_size);
             if (status != EU4_OK) return status;
+        } else if (operation->kind == EU4_OP_FRAME) {
+            /* A frame boundary is submitted by the adapter; it carries no
+               state of its own. */
         } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
             const Eu4BufferUpdate *update = &operation->value.buffer_update;
             if (update->buffer >= workload->buffer_count) {
@@ -3043,6 +3058,8 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
         status = execute_clear(resources, index, command, detail, sizeof(detail));
     } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
         status = execute_update(resources, index, command, detail, sizeof(detail));
+    } else if (operation->kind == EU4_OP_FRAME) {
+        status = EU4_OK;
     } else {
         status = set_reason(detail, sizeof(detail), EU4_INVALID_INPUT,
                             "operation kind is not executable");

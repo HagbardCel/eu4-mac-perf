@@ -124,11 +124,18 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
  * one-operation special case: callers execute index 0. Only the next admissible
  * operation may execute; a failure is sticky and prevents any successor. The
  * first admitted operation binds the command buffer, which must remain
- * encodable until every operation has been submitted; the caller owns
- * submission and completion. A rejected index does not bind or advance. */
+ * encodable until the frame boundary explicitly reassociates a submitted
+ * successor and every operation has been submitted; the caller owns submission
+ * and completion. A rejected index does not bind or advance. */
 Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
                                   id<MTLCommandBuffer> command, char *reason,
                                   size_t reason_size);
+
+/* Associate the next frame's command buffer after the adapter has submitted the
+ * previous one. A prepared execution otherwise binds exactly one command. */
+Eu4Status metal_frame_boundary(Eu4MetalResources *resources,
+                               id<MTLCommandBuffer> command, char *reason,
+                               size_t reason_size);
 
 /* The actual render target, so the calling adapter reads what was rendered
  * instead of trusting a backend-provided copy. Rows are top-left. */

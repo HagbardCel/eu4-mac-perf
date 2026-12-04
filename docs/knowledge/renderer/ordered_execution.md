@@ -18,7 +18,8 @@ original workloads later.
   program.
 - Operations execute in their declared order in one native context. A recorded
   clear is a rendering operation with its own captured state; attachment
-  initialization is harness state and cannot be reordered with it.
+  initialization is harness state and cannot be reordered with it. On Metal the
+  command buffer may change only at an explicit frame boundary (see below).
 - A buffer update changes bytes inside the existing allocation. Every later
   indexed draw is validated against the effective bytes, and its attribute
   pointers continue to consume the same buffer identity.
@@ -42,6 +43,27 @@ original workloads later.
   bound index buffer and its bytes, and every allocated level of each sampled
   texture. Sampling a target's storage is therefore observable as the same
   process-local texture object that is attached to the framebuffer.
+
+## Frame boundaries and persistent execution
+
+- A `frame` operation is a submission boundary with no target, draw state or
+  payload. It partitions the ordered stream; it does not reset resources,
+  targets or programs.
+- The OpenGL backend executes it as a no-op in the persistent context.
+- The Metal adapter commits and waits for the current command buffer, creates a
+  new one and reassociates it through `metal_frame_boundary` after the
+  submission. Target contents are loaded rather than reseeded; the target's
+  initialized state is unchanged.
+- A trailing frame boundary adds no submission. A boundary between operations
+  adds one ordered submission. The Metal execution report exposes
+  `gpu.submissions` so the lifecycle is observable.
+- The development control clears a target red in the first frame and draws a
+  blue half-frame quad in the second without clearing. Both backends produce the
+  persisted red/blue result exactly; Metal reports two submissions for the split
+  form and one for a trailing boundary with the same result.
+- Frame boundaries are representation and lifecycle, not presentation.
+  Presentation, swapchain acquisition and startup image sequencing remain
+  adapter/live concerns.
 
 ## Metal implementation
 

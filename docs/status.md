@@ -34,7 +34,7 @@ clean and distinct.
 | Canonical rendering input | Implemented | One operation-based typed workload and one serialized canonical shape. A single draw is a one-operation workload. |
 | Historical single-draw input | Compatible at the input boundary | The loader normalizes the frozen record before native decoding; bytes, units, mip limits and sampler state are preserved. No protected evidence was rewritten. |
 | OpenGL execution | Implemented and development-verified | Persistent resources, ordered execution, recorded clears, buffer updates, sRGB state, RGB8 terrain attachment and exact readback. Independently qualified in the current ten-case aggregate closure. |
-| Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations and omission control. The complete authentic 317-operation menu frame executes with translated programs, including RGB8, cube sampling, normalized/constant vertex attributes and captured sampler LOD limits. Framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range and instanced draws remain deliberately unsupported; the development-tested subsets are listed below. |
+| Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations, omission control and explicit frame boundaries with persistent resources/targets across ordered command-buffer submissions. The complete authentic 317-operation menu frame executes with translated programs, including RGB8, cube sampling, normalized/constant vertex attributes and captured sampler LOD limits. Framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range and instanced draws remain deliberately unsupported; the development-tested subsets are listed below. |
 | Ordered observation | Implemented and development-verified | Selected `(operation, target)` boundaries on the same prepared resources. A target with declared initialization is readable before its first operation on both backends. |
 | Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, captured active array prefixes, default attribute components reconstructed from the captured vertex-pointer width, normalized integer and constant vertex attributes, sampler2D and samplerCube (including vertex-stage sampling), sampler-typed parameters with propagated orientation, explicit LOD-only sampling, plain derivatives and target-backed orientation. All 17 authentic menu-frame programs translate. Biased/gradient/projective sampling and Fine/Coarse derivatives remain refused. |
 | Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
@@ -99,7 +99,7 @@ qualification.
 
 | Control | Result |
 | --- | --- |
-| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 101 tests, all pass; six evidence- or host-dependent cases skipped |
+| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 102 tests, all pass; six evidence- or host-dependent cases skipped |
 | Native DSH integration (`node --test dsh/plugin/tests/integration.test.js`) | 6 tests, all pass |
 | Trusted qualification self-test | all ten mandatory cases returned `exact`; `--self-test` never produces an aggregate pass |
 | Native tool surface | `eu4_replay` ordered observations, `eu4_compare` image and manifest modes, `eu4_translate` and `eu4_inspect` route through the existing CLIs; path admission and mixed-mode refusal are unchanged |
@@ -109,6 +109,7 @@ qualification.
 | Focused translation controls | exact GL/Metal output for a target-backed sampler parameter, explicit LOD, active vertex-stage sampling, cube sampling and fragment derivative sign |
 | RGB8 target semantics | a clear with non-unit alpha, a draw that writes alpha, target-backed sampling and readback are exact between GL and Metal; the absent alpha is observed as one |
 | Authentic complete-frame execution | all 317 operations execute on both backends; textures 431, 432, 447 and 443 are exact on both; terrain texture 433 differs (GL 571,007/max 2, Metal 573,377/max 114); Metal final frame 25 pixels/max 1 and reconstructed GL 18,603 pixels/max 231 |
+| Persistent multi-frame execution | a two-frame workload with an explicit boundary preserves target contents across frames on both backends; Metal reports two ordered submissions; a trailing boundary reports one submission and the same result |
 | Vertex-attribute conversion | normalized UByte4, constant attributes, 2/3/4-component GL_SHORT and 3-float default-component reconstruction are exact between GL and Metal |
 | Second-function control | `_GfxForceWireframe` executes through the same host and comparison as `_GfxSetConstantBuffer`; a corrupted stored byte, a canary byte, a wrong value and a wrong pre-state are each detected |
 | Emulated-original control | Ghidra P-code execution of `_GfxForceWireframe` reports five executed instructions, boundary termination, the stored byte, unchanged canaries and preserved RAX/RBP; a one-step bound reports an incomplete execution with no store |
@@ -158,7 +159,9 @@ report SHA-256. Historical receipts are provenance, not current authority.
   are explicit refusals, not approximations.
 - Complete-frame acquisition and broad live EU4 execution are not implemented.
   Native function observation exists as an operator-authorized, bounded tool;
-  it is not exposed through the autonomous DSH tools.
+  it is not exposed through the autonomous DSH tools. Multi-frame execution is
+  development-tested with synthetic two-frame workloads; authentic frame
+  sequences and startup execution are not acquired or replayed.
 - The complete authentic menu frame executes on both backends. The reconstructed
   GL composite still diverges from the original (18,603 pixels), while the
   translated Metal composite is near-exact (25 pixels, maximum error 1). The GL

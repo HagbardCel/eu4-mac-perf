@@ -5,10 +5,10 @@ By operator approval on 2026-12-04, the original 22,500 consolidation ceiling is
 superseded by an exceptional maximum of **24,175** maintained physical lines.
 The preferred target remains 24,000 and the architectural budget remains 29,500.
 
-**Measured current total: 27,406.** The consolidated baseline was 24,174. The
-workbench expansion described below adds 3,232 maintained physical lines and
-therefore exceeds the previous exceptional maximum of 24,175 by 3,230 lines. It
-remains inside the 29,500 architectural target with 2,094 lines of headroom.
+**Measured current total: 27,514.** The consolidated baseline was 24,174. The
+workbench expansion described below adds 3,340 maintained physical lines and
+therefore exceeds the previous exceptional maximum of 24,175 by 3,338 lines. It
+remains inside the 29,500 architectural target with 1,986 lines of headroom.
 The increase requires explicit operator approval under the growth policy; this
 document records it and does not treat it as approved.
 
@@ -18,7 +18,7 @@ document records it and does not treat it as approved.
 | --- | ---: | ---: | ---: | ---: |
 | Engine reconstruction | 150 | 150 | 0 | 0 |
 | Canonical workload contract | 2,765 | 2,795 | +30 | +15 |
-| OpenGL backend | 1,453 | 1,453 | 0 | 0 |
+| OpenGL backend | 1,453 | 1,455 | +2 | 0 |
 | Metal backend | 3,141 | 3,121 | −20 | −68 |
 | Acquisition, adapters and replay | 3,924 | 3,982 | +58 | +12 |
 | Independent qualification | 2,923 | 2,898 | −25 | +17 |
@@ -50,18 +50,18 @@ The census is measured from `dac6b496` to the current development revision.
 | Responsibility | Baseline | Current | Net |
 | --- | ---: | ---: | ---: |
 | Engine reconstruction (`_GfxForceWireframe`) | 150 | 186 | +36 |
-| Canonical workload contract (inspection) | 2,795 | 3,111 | +316 |
+| Canonical workload contract (inspection, frame boundaries) | 2,795 | 3,117 | +322 |
 | OpenGL backend | 1,453 | 1,453 | 0 |
-| Metal backend (stage scope, cubes, RGB8, attributes, sampler state) | 3,121 | 3,351 | +230 |
+| Metal backend (stage scope, cubes, RGB8, attributes, sampler state, frames) | 3,121 | 3,402 | +281 |
 | Acquisition, adapters and replay (sampler stages) | 3,982 | 4,002 | +20 |
-| Independent qualification (second function dispatch) | 2,898 | 3,006 | +108 |
+| Independent qualification (second function dispatch, submission report) | 2,898 | 3,007 | +109 |
 | Reverse engineering (emulated and native) | 810 | 1,652 | +842 |
 | Shader translation (provenance, LOD, stages, cubes, derivatives, extents, defaults) | 921 | 1,276 | +355 |
 | Native agent integration (`eu4_emulate`) | 793 | 889 | +96 |
 | Shared enabling primitives (discovery, diagnostics) | 884 | 1,084 | +200 |
 | Build and configuration | 163 | 164 | +1 |
-| Tests | 6,204 | 7,232 | +1,028 |
-| **Total** | **24,174** | **27,406** | **+3,232** |
+| Tests | 6,204 | 7,280 | +1,076 |
+| **Total** | **24,174** | **27,514** | **+3,340** |
 
 Per work package the measured growth is: native tools +81 (planning 60–135),
 evidence inspection and diagnostics +516 implementation plus its tests (planning
@@ -75,7 +75,8 @@ pass added Metal normalized/constant attributes, 2/3/4-component short
 attributes, sampler LOD limits and their controls. The test census includes the
 new native-tool, inspection, discovery, diagnostic, sampler-parameter,
 explicit-LOD, stage-scope, cube, derivative, authentic-inventory, attribute
-conversion, complete-frame and observation-schedule controls.
+conversion, complete-frame, observation-schedule and persistent multi-frame
+controls.
 
 No scientific control was removed and no source was artificially compressed.
 

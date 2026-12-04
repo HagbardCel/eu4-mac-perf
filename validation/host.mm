@@ -192,7 +192,8 @@ int main(int argc, char **argv) {
         detail = @{@"gpu": @{@"mode": omit ? @"omit" : @"draw",
                              @"prepared": @(status == EU4_OK),
                              @"completed": @(!omit && status == EU4_OK),
-                             @"device": @(identity.device)}};
+                             @"device": @(identity.device),
+                             @"submissions": @(identity.submissions)}};
 #endif
         free(observations);
         eu4_workload_release(&workload);

@@ -929,6 +929,10 @@ static Eu4Status load_operation(Eu4Loader *loader, Eu4Workload *workload,
         update->offset = offset;
         return EU4_OK;
     }
+    if ([kind isEqualToString:@"frame"]) {
+        operation->kind = EU4_OP_FRAME;
+        return EU4_OK;
+    }
     if ([kind isEqualToString:@"texture_update"] ||
         [kind isEqualToString:@"copy"]) {
         /* No admitted canonical workload exercises these semantics. The
@@ -1867,6 +1871,7 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                    update->data.size);
             continue;
         }
+        if (operation->kind == EU4_OP_FRAME) continue;
         result = fail(reason, reason_size, @"operation %zu has an unknown kind", i);
     }
     for (size_t i = 0; i < workload->buffer_count; i++) free(effective[i]);

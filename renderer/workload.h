@@ -293,7 +293,8 @@ enum {
 typedef enum {
     EU4_OP_DRAW = 0,
     EU4_OP_CLEAR,
-    EU4_OP_BUFFER_UPDATE
+    EU4_OP_BUFFER_UPDATE,
+    EU4_OP_FRAME
 } Eu4OperationKind;
 
 /* One draw with its complete applicable per-draw state. The program, target

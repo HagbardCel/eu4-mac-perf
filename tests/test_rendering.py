@@ -1264,6 +1264,54 @@ vertex vout vertex_main(vin in [[stage_in]],
                 layout="BGRA8", origin=origin)
             self.assertEqual(pixels.tobytes(), reference, backend)
 
+    def test_persistent_multi_frame_execution(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad", support.quad_geometry())
+        support.add_resource(
+            directory, document, "shader-vertex",
+            b"#version 120\nattribute vec2 in_POSITION;\n"
+            b"void main() { gl_Position = vec4(in_POSITION.x * 0.5 - 0.5, "
+            b"in_POSITION.y, 0.0, 1.0); }\n")
+        support.add_resource(directory, document, "shader-fragment",
+                             FILL_COLOUR_FRAGMENT)
+        support.add_resource(directory, document, "u-blue",
+                             struct.pack("<4f", 0.0, 0.0, 1.0, 1.0))
+        document["programs"] = [{
+            "id": "fill", "vertex": {"source": "shader-vertex"},
+            "fragment": {"source": "shader-fragment"}}]
+        document["targets"] = [support.ordered_target("t")]
+        clear = {"kind": "clear", "target": "t", "mask": 0x4000,
+                 "color": [1.0, 0.0, 0.0, 1.0], "depth": 1.0, "stencil": 0,
+                 "state": support.render_state()}
+        draw = support.draw_operation(
+            "t", "fill", attributes=[support.attribute(buffer="quad")],
+            uniforms=[support.colour_uniform("u_Color", "u-blue")])
+        expected = b"".join(
+            bytes([0, 0, 255, 255]) * 2 + bytes([255, 0, 0, 255]) * 2
+            for _ in range(4))
+        for split, submissions in ((True, 2), (False, 1)):
+            with self.subTest(split=split):
+                document["operations"] = (
+                    [clear, {"kind": "frame"}, draw] if split
+                    else [clear, draw, {"kind": "frame"}])
+                document["output"] = "t"
+                support.write_workload(directory, document)
+                program = support.translate(self, directory)
+                for backend, origin in (("gl", "lower_left"),
+                                        ("metal", "top_left")):
+                    out, report, _ = support.replay_run(
+                        self, backend, directory,
+                        program=program if backend == "metal" else None)
+                    pixels = canonical_pixels(
+                        (out / "result.bgra").read_bytes(), width=4, height=4,
+                        layout="BGRA8", origin=origin)
+                    self.assertEqual(pixels.tobytes(), expected, backend)
+                    if backend == "metal":
+                        self.assertEqual(report["gpu"]["submissions"],
+                                         submissions)
+
     def test_ordered_vertex_buffer_update(self):
         support.host(self, "gl")
         support.host(self, "metal")
