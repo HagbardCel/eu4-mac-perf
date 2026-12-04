@@ -340,13 +340,13 @@ qualified.
 | Fresh x86_64 Release build | Passed, no new warnings |
 | `python3.14 -m unittest discover -s tests` | 57 tests passed, 0 skipped |
 | `npm test` in `dsh/plugin` | 6 tests passed |
-| Full ten-case self-test | every case `exact`; aggregate verdict `fail` by construction. Report: `$EU4_EVIDENCE_ROOT/qualification/f2-development-9707c6dc-r1/qualification.json`, SHA-256 `0d48a479…` |
+| Full ten-case self-test | every case `exact`; aggregate verdict `fail` by construction. Report: `$EU4_EVIDENCE_ROOT/qualification/f2-development-ac709990-r1/qualification.json`, SHA-256 `d374e2bc…` |
 | Focused ordered GL/Metal self-tests | `exact` |
 | Two independent ordered Metal executions | Identical raw results |
 | Ordered GL omission control | Exact independent omission image; differs from the ordinary result |
 | Source census | 21,910 maintained lines; F2 +2,996 over E2 18,914; combined +3,496 over the post-D2 base 18,414 |
 
-The development-qualified source closure is `9707c6dc`; subsequent commits on
+The development-qualified source closure is `ac709990`; subsequent commits on
 the branch change tests and documentation only. The synthetic
 `ordered-resource-continuity` package remains unchanged and is recorded in
 [docs/evidence.md](evidence.md). The ordered import record is

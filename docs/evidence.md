@@ -131,14 +131,14 @@ OpenGL observation before the package was admitted.
 | Omission reference SHA-256 | `577c18e7087501cba4e970698977f9f1ec6bca15aa3b0b31e64f35bd725e3e5f` |
 | Evidence tier | `synthetic` |
 | Imported source revision | `1b27ebda` |
-| Development self-test report SHA-256 | `0d48a47950479cfe32bf4c53a2a2d73948cfaa6485fe9c4adfe66723566c8644` |
+| Development self-test report SHA-256 | `d374e2bc359df0cfd3b554421cf6f6eab29706fea9764432b96479c7feea015e` |
 
 The two qualification cases `ordered-gl` and `ordered-metal` reference this one
 protected input. The GL runner compares every restore/post image, the effective draw descriptor,
 native buffer and attachment identity, sampled attachment payloads and the
 omission result. The Metal runner executes the derived program index twice and
 requires identical raw results and an exact final image. The report at
-`$EU4_EVIDENCE_ROOT/qualification/f2-development-9707c6dc-r1/qualification.json`
+`$EU4_EVIDENCE_ROOT/qualification/f2-development-ac709990-r1/qualification.json`
 is a development self-test, not an independent qualification. Neither runner receives
 the protected reference during candidate execution.
 
