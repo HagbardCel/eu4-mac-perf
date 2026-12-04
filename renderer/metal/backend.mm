@@ -1679,7 +1679,6 @@ static Eu4Status prepare_programs(Eu4MetalResources *resources, char *reason,
     return EU4_OK;
 }
 
-/* Per-draw immutable ordinary uniforms. */
 static Eu4Status pack_uniforms(Eu4MetalResources *resources,
                                const Eu4DrawOperation *draw,
                                const Eu4MetalProgram *program,
@@ -1853,7 +1852,6 @@ static Eu4Status ensure_clear_pipeline(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
-/* Assign compact per-draw vertex slots. */
 static Eu4Status assign_vertex_bindings(const Eu4MetalProgram *program,
                                         const Eu4DrawOperation *draw,
                                         std::vector<uint32_t> *attribute_bindings,
@@ -2073,9 +2071,7 @@ static Eu4Status prepare_pipeline(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
-/* Depth/stencil comparison state is independent of render-pipeline equivalence.
- * Creating one native state object per applicable draw avoids recompiling the
- * pipeline when only comparison or mask state changes. */
+/* Depth/stencil state is independent of render-pipeline equivalence. */
 static Eu4Status prepare_depth_stencil(
     Eu4MetalResources *resources, const Eu4DrawOperation *draw,
     __strong id<MTLDepthStencilState> *out, char *reason,
@@ -2750,7 +2746,6 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
     return EU4_OK;
 }
 
-/* Refuse an output that no operation touches. */
 static Eu4Status check_output_initialization(Eu4MetalResources *resources,
                                              char *reason, size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
