@@ -40,7 +40,7 @@ and the decisions required are recorded in the
 | Foundation source census | 31,033 maintained lines, **within** the proposed 31,100 exceptional foundation ceiling (67 headroom) and 1,533 over the 29,500 target; see [budget.md](budget.md) |
 | Maintained Python suite | 139 tests, all pass; five evidence/host-dependent skips |
 | Native DSH integration | 6 tests, all pass |
-| Trusted self-test | Last executed at `0aec2b5c`; ten mandatory cases exact, aggregate `fail` by design. The later `9523d08b` and acceptance-preparation commits change documentation, tests and non-qualification tooling; no execution on those heads is claimed. |
+| Trusted self-test | Executed at `c83c35d4` (acceptance-preparation head) and at `0aec2b5c`; ten mandatory cases exact, aggregate `fail` by design. `9523d08b` is documentation-only after the 0aec2b5c execution; no independent qualification is claimed. |
 | Read isolation | Tool-level path admission only; DSH read denial not established |
 | Remaining workbench allocation | 2,700–4,400 lines submitted for operator review |
 
