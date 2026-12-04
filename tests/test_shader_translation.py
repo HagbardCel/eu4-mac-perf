@@ -298,6 +298,16 @@ class ShaderTranslationTests(unittest.TestCase):
                 self.assertIn("not proven within that prefix",
                               str(refused.exception))
 
+        escaped = (
+            b"#version 120\nuniform vec4 Values[9];\nvarying vec2 v_coord;\n"
+            b"vec4 helper(vec4 data[9]) { return data[8]; }\n"
+            b"void main() { gl_FragColor = helper(Values) + Values[0] * "
+            b"vec4(v_coord, 0.0, 1.0); }\n")
+        with self.assertRaises(shader_translate.TranslationError) as refused:
+            self.translate(SAMPLING_VERTEX, escaped, locations={"Position": 0},
+                           uniforms={"Values": Uniform(4, 4, True)})
+        self.assertIn("not proven within that prefix", str(refused.exception))
+
         small = (
             b"#version 120\nuniform vec4 Values[4];\nvarying vec2 v_coord;\n"
             b"void main() { gl_FragColor = Values[0] * "

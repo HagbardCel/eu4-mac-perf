@@ -337,14 +337,18 @@ def _array_accesses(code: str, name: str,
                   and function["name"] in reachable]
     indexes: set[int] = set()
     dynamic = False
+    pattern = re.compile(r"\b" + re.escape(name) + r"\s*\[\s*([^\]]+)\s*\]")
     for body in bodies:
-        for match in re.finditer(r"\b" + re.escape(name) + r"\s*\[\s*([^\]]+)\s*\]",
-                                 body):
+        for match in pattern.finditer(body):
             item = match.group(1).strip()
             if re.fullmatch(r"[0-9]+", item):
                 indexes.add(int(item))
             else:
                 dynamic = True
+        # Any remaining use of the whole array -- a whole-array argument, an
+        # alias or an assignment -- can hide an access this scan cannot prove.
+        if re.search(r"\b" + re.escape(name) + r"\b", pattern.sub(" ", body)):
+            dynamic = True
     return indexes, dynamic
 
 
