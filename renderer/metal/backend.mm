@@ -26,7 +26,7 @@ static const Eu4MetalProgram kSpriteProgram = {
     "ec699d5ff0c9a9cd8b512dccd0ed8b3c5e4eb88130e53a03dd2e21eedeb5485f",
     "117a1a697ece90d45ae072216e4a16d7a9f461ef8e25caa8ed5e1d73b8f5aa53",
     {{{""}, 3}, {{""}, 2}},
-    {{"MapSampler", false}},
+    {{"MapSampler", EU4_STAGE_FRAGMENT, false}},
     1u,
     96u,
     NULL,
@@ -1208,6 +1208,46 @@ static bool layout_key_prepared(const Eu4MetalPipelineKey &key,
     return false;
 }
 
+static Eu4Status admit_sampled_binding(id<MTLBinding> binding,
+                                       const Eu4MetalProgram *description,
+                                       uint32_t stage, uint32_t *texture_stages,
+                                       uint32_t *sampler_stages, char *reason,
+                                       size_t reason_size) {
+    const char *name = stage == EU4_STAGE_VERTEX ? "vertex" : "fragment";
+    if (binding.index > EU4_METAL_MAX_SAMPLER_INDEX ||
+        description->samplers[binding.index].name[0] == 0 ||
+        (description->samplers[binding.index].stages & stage) == 0) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the compiled %s function samples an unsupported "
+                          "texture or sampler interface", name);
+    }
+    if (binding.type == MTLBindingTypeTexture) {
+        id<MTLTextureBinding> texture = (id<MTLTextureBinding>)binding;
+        if (texture.textureType != MTLTextureType2D ||
+            texture.textureDataType != MTLDataTypeFloat ||
+            texture.arrayLength != 1 || texture.depthTexture ||
+            binding.access != MTLBindingAccessReadOnly) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "the compiled %s function samples an unsupported "
+                              "texture interface", name);
+        }
+        texture_stages[binding.index] |= stage;
+        return EU4_OK;
+    }
+    if (binding.type == MTLBindingTypeSampler) {
+        if (binding.access != MTLBindingAccessReadOnly) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "the compiled %s function uses an unsupported "
+                              "sampler interface", name);
+        }
+        sampler_stages[binding.index] |= stage;
+        return EU4_OK;
+    }
+    return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                      "the compiled %s function uses an unsupported resource",
+                      name);
+}
+
 static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
                                   const Eu4MetalProgramState *program,
                                   const Eu4MetalPipelineKey &key,
@@ -1218,15 +1258,20 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
     }
     const Eu4MetalProgram *description = program->description;
     bool uniform_seen[2] = {false, false};
-    bool texture_seen[EU4_METAL_MAX_SAMPLER_INDEX + 1] = {false};
-    bool sampler_seen[EU4_METAL_MAX_SAMPLER_INDEX + 1] = {false};
+    uint32_t texture_stages[EU4_METAL_MAX_SAMPLER_INDEX + 1] = {0};
+    uint32_t sampler_stages[EU4_METAL_MAX_SAMPLER_INDEX + 1] = {0};
     for (id<MTLBinding> binding in reflection.vertexBindings) {
         if (binding.used == false) continue;
-        if (binding.type != MTLBindingTypeBuffer) {
+        if (binding.type == MTLBindingTypeTexture ||
+            binding.type == MTLBindingTypeSampler) {
+            Eu4Status status = admit_sampled_binding(
+                binding, description, EU4_STAGE_VERTEX, &texture_stages[0],
+                &sampler_stages[0], reason, reason_size);
+            if (status != EU4_OK) return status;
+        } else if (binding.type != MTLBindingTypeBuffer) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "the compiled vertex function uses an unsupported resource");
-        }
-        if (binding.isArgument) {
+        } else if (binding.isArgument) {
             Eu4Status status = admit_buffer_argument(
                 binding, program, EU4_STAGE_VERTEX, &uniform_seen[0], reason,
                 reason_size);
@@ -1252,31 +1297,14 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
                 if (status != EU4_OK) return status;
                 break;
             }
-            case MTLBindingTypeTexture: {
-                id<MTLTextureBinding> texture = (id<MTLTextureBinding>)binding;
-                if (binding.index > EU4_METAL_MAX_SAMPLER_INDEX ||
-                    description->samplers[binding.index].name[0] == 0 ||
-                    texture.textureType != MTLTextureType2D ||
-                    texture.textureDataType != MTLDataTypeFloat ||
-                    texture.arrayLength != 1 || texture.depthTexture ||
-                    binding.access != MTLBindingAccessReadOnly) {
-                    return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                      "the compiled fragment function samples an "
-                                      "unsupported texture interface");
-                }
-                texture_seen[binding.index] = true;
+            case MTLBindingTypeTexture:
+            case MTLBindingTypeSampler: {
+                Eu4Status status = admit_sampled_binding(
+                    binding, description, EU4_STAGE_FRAGMENT, &texture_stages[0],
+                    &sampler_stages[0], reason, reason_size);
+                if (status != EU4_OK) return status;
                 break;
             }
-            case MTLBindingTypeSampler:
-                if (binding.index > EU4_METAL_MAX_SAMPLER_INDEX ||
-                    description->samplers[binding.index].name[0] == 0 ||
-                    binding.access != MTLBindingAccessReadOnly) {
-                    return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                      "the compiled fragment function uses an "
-                                      "unsupported sampler interface");
-                }
-                sampler_seen[binding.index] = true;
-                break;
             default:
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "the compiled fragment function uses an unsupported resource");
@@ -1293,16 +1321,15 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
     }
     for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
         if (description->samplers[unit].name[0] == 0) continue;
-        if (texture_seen[unit] == false || sampler_seen[unit] == false) {
+        if (texture_stages[unit] == 0 || sampler_stages[unit] == 0) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "the compiled fragment function does not consume "
+                              "the compiled stage interface does not consume "
                               "sampler %s on unit %u",
                               description->samplers[unit].name, unit);
         }
     }
     return EU4_OK;
 }
-
 
 /* ------------------------------------------------------------------------- */
 /* Persistent resource preparation                                            */
@@ -2426,8 +2453,14 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
     for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
         const Eu4MetalSamplerSlot &slot = record.sampled[unit];
         if (slot.texture == nil) continue;
-        [encoder setFragmentTexture:slot.texture atIndex:unit];
-        [encoder setFragmentSamplerState:slot.sampler atIndex:unit];
+        if ((program.description->samplers[unit].stages & EU4_STAGE_VERTEX) != 0) {
+            [encoder setVertexTexture:slot.texture atIndex:unit];
+            [encoder setVertexSamplerState:slot.sampler atIndex:unit];
+        }
+        if ((program.description->samplers[unit].stages & EU4_STAGE_FRAGMENT) != 0) {
+            [encoder setFragmentTexture:slot.texture atIndex:unit];
+            [encoder setFragmentSamplerState:slot.sampler atIndex:unit];
+        }
     }
     MTLPrimitiveType primitive = primitive_type(draw->draw.mode);
     if ((int)primitive < 0) {

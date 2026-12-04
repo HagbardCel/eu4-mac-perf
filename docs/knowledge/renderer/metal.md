@@ -140,9 +140,11 @@ The ordered backend adds:
   emits `eu4_target_uv` for a direct target-backed sampler and
   `eu4_orient_uv` for a sampler-typed parameter, evaluates each transformed
   coordinate once, and passes the proven orientation through nested calls as an
-  extra bool argument. Indirect provenance is refused. Explicit LOD-only
-  sampling is admitted; biased, gradient, projective and cube sampling forms are
-  not part of the current subset.
+  extra bool argument. Indirect provenance is refused. The derived sampler
+  record carries the declaring stage mask and the backend binds vertex and/or
+  fragment arguments accordingly. Explicit LOD-only, vertex-stage and captured
+  array-prefix extents are admitted; biased, gradient, projective, cube and
+  derivative forms are not part of the current subset.
 - Stencil comparison and write masks, clamped 8-bit reference and 32-bit-only
   depth admission. The visible development fixture separates comparison-mask,
   write-mask, depth-only-clear, stencil-only-clear and target-switch outcomes.

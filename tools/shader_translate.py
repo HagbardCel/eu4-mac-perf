@@ -48,6 +48,7 @@ UNIFORM_BINDING = 30
 # them; if it does, the generated interface binds this index and translation is
 # refused. The Metal backend independently refuses the unexpected argument.
 INACTIVE_UNIFORM_BINDING = 29
+INACTIVE_SAMPLER_BINDING = 28
 UNIFORM_SLOT = 16
 MAX_ARRAY_ELEMENTS = 512
 TIMEOUT_SECONDS = 60.0
@@ -179,9 +180,6 @@ def _scan(code: str, stage: str) -> dict[int, tuple]:
         uniform = _UNIFORM.match(line)
         declaration = _DECLARATION.match(line)
         if sampler:
-            if stage != "fragment":
-                raise TranslationError(
-                    "the vertex stage declares a sampled texture")
             kind, type_name, name, array_length = "sampler", "", sampler.group(1), 0
         elif uniform:
             kind, type_name, name, extent = "uniform", *uniform.groups()
@@ -268,6 +266,23 @@ def _referenced_identifiers(code: str, records: dict[int, tuple]) -> set[str]:
                       if number not in records)
     return set(_IDENTIFIER.findall(body))
 
+def _array_accesses(code: str, name: str,
+                    records: dict[int, tuple]) -> tuple[set[int], bool]:
+    """Constant indices used to read one declared array, and dynamic use."""
+    body = "\n".join(line for number, line in enumerate(code.splitlines())
+                     if number not in records)
+    indexes: set[int] = set()
+    dynamic = False
+    for match in re.finditer(r"\b" + re.escape(name) + r"\s*\[\s*([^\]]+)\s*\]",
+                             body):
+        item = match.group(1).strip()
+        if re.fullmatch(r"[0-9]+", item):
+            indexes.add(int(item))
+        else:
+            dynamic = True
+    return indexes, dynamic
+
+
 def _unique_identifier(code: str, stem: str) -> str:
     """Choose a generated identifier that does not collide with the source."""
     identifiers = set(_IDENTIFIER.findall(code))
@@ -276,11 +291,41 @@ def _unique_identifier(code: str, stem: str) -> str:
         name += "_"
     return name
 
+def _link_samplers(declared: list[str],
+                   observed: dict[str, int]) -> tuple[dict[str, int], set[str]]:
+    """Active sampler name-to-unit map and declared-but-uncaptured names."""
+    active: dict[str, int] = {}
+    inactive: set[str] = set()
+    used_units: dict[int, str] = {}
+    for name in declared:
+        if name not in observed:
+            inactive.add(name)
+            continue
+        unit = observed[name]
+        if not isinstance(unit, int) or isinstance(unit, bool) or not (
+                0 <= unit <= MAX_SAMPLER_UNIT):
+            raise TranslationError(
+                f"sampler {name} binds unit {unit!r} outside the 0..15 Metal "
+                "domain")
+        if unit in used_units:
+            raise TranslationError(
+                f"samplers {used_units[unit]} and {name} share one unit")
+        used_units[unit] = name
+        active[name] = unit
+    extra = sorted(set(observed) - set(declared))
+    if extra:
+        raise TranslationError(
+            "the captured sampler bindings do not match the shader; the shader "
+            f"does not declare {extra}")
+    return active, inactive
+
+
 def _link_uniforms(vertex: list[tuple[str, str, int]],
                    vertex_referenced: set[str],
                    fragment: list[tuple[str, str, int]],
                    fragment_referenced: set[str],
-                   observed: dict[str, Uniform]) -> dict[str, dict]:
+                   observed: dict[str, Uniform],
+                   accesses: dict[str, tuple[set[int], bool]] | None = None) -> dict[str, dict]:
     """Merge both stages' ordinary uniforms and fix one derived layout.
 
     A cross-stage declaration must agree on type and extent. The original
@@ -324,10 +369,19 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
                 f"uniform {name} is {type_name} in the shader but the captured "
                 f"uniform has {record.components} components")
         expected_elements = max(1, array_length)
-        if record.elements != expected_elements:
+        if record.elements > expected_elements:
             raise TranslationError(
                 f"uniform {name} declares {expected_elements} elements but the "
                 f"captured array has {record.elements}")
+        derived_length = array_length
+        if record.elements < expected_elements:
+            indexes, dynamic = (accesses or {}).get(name, (set(), True))
+            if dynamic or not indexes or max(indexes) >= record.elements:
+                raise TranslationError(
+                    f"uniform {name} declares {expected_elements} elements but "
+                    f"the captured array has {record.elements} and its accesses "
+                    "are not proven within that prefix")
+            derived_length = record.elements
         if record.array_alias and array_length == 0:
             raise TranslationError(
                 f"captured uniform {name}[0] names an array but the shader "
@@ -340,9 +394,9 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
             "components": components,
             "stages": stages,
             "offset": extent,
-            "array_length": array_length,
+            "array_length": derived_length,
         }
-        extent += UNIFORM_SLOT * expected_elements
+        extent += UNIFORM_SLOT * max(1, derived_length)
     return layout
 
 def _uniform_block(binding: int, block_name: str, members: list[tuple]) -> list[str]:
@@ -610,13 +664,17 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
              attributes: dict[str, int], varyings: dict[str, int],
              samplers: dict[str, int], uniforms: dict[str, dict],
              uniform_block: str | None, inactive_block: str | None,
-             fragment_output: str, flipped_samplers: set[str]) -> str:
+             fragment_output: str, flipped_samplers: set[str],
+             inactive_samplers: set[str]) -> str:
     output = ["#version 450"]
     stage_mask = EU4_STAGE_FRAGMENT if stage == "fragment" else EU4_STAGE_VERTEX
     if stage == "fragment":
         output.append(f"layout(location = 0) out vec4 {fragment_output};")
+    stage_samplers = {name for kind, _type, name, _array
+                      in records.values() if kind == "sampler"}
+    stage_flipped = flipped_samplers & stage_samplers
     helper = orient_helper = None
-    if stage == "fragment" and flipped_samplers:
+    if stage_flipped:
         helper = _unique_identifier(code + "\n" + "\n".join(output),
                                     "eu4_target_uv")
         orient_helper = _unique_identifier(
@@ -632,9 +690,10 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
         if record is not None:
             kind, type_name, name, array_length = record
             if kind == "sampler":
+                binding = (INACTIVE_SAMPLER_BINDING if name in inactive_samplers
+                           else samplers[name])
                 output.append(
-                    f"layout(binding = {samplers[name]}) uniform sampler2D "
-                    f"{name};")
+                    f"layout(binding = {binding}) uniform sampler2D {name};")
             elif kind == "attribute":
                 output.append(
                     f"layout(location = {attributes[name]}) in {type_name} {name};")
@@ -666,8 +725,9 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
               uniforms[name]["array_length"], uniforms[name]["offset"])
              for name in sorted(members, key=lambda item: uniforms[item]["offset"])])
     text = "\n".join(output) + "\n"
-    if stage == "fragment":
-        text = _rewrite_sampling(text, flipped_samplers, set(samplers),
+    if stage_flipped:
+        text = _rewrite_sampling(text, stage_flipped,
+                                 set(samplers) & stage_samplers,
                                  helper, orient_helper)
     text = _LEGACY_TEXTURE_CALL.sub(
         lambda match: _LEGACY_TEXTURE[match.group(0)], text)
@@ -797,6 +857,8 @@ def translate_program(vertex: bytes, fragment: bytes,
     vertex_attributes = declarations(vertex_records, "attribute")
     vertex_varyings = declarations(vertex_records, "varying")
     fragment_varyings = declarations(fragment_records, "varying")
+    vertex_samplers = [name for _type, name, _array
+                       in declarations(vertex_records, "sampler")]
     fragment_samplers = [name for _type, name, _array
                          in declarations(fragment_records, "sampler")]
     if _FRAGMENT_COLOR.search(fragment_code) is None:
@@ -808,20 +870,36 @@ def translate_program(vertex: bytes, fragment: bytes,
     varyings = _link_varyings(
         [(type_name, name) for type_name, name, _array in vertex_varyings],
         [(type_name, name) for type_name, name, _array in fragment_varyings])
-    samplers = _link_names(fragment_samplers, sampler_units or {},
-                           "sampler bindings", MAX_SAMPLER_UNIT)
+    declared_samplers = sorted(set(vertex_samplers) | set(fragment_samplers))
+    samplers, inactive_samplers = _link_samplers(
+        declared_samplers, sampler_units or {})
+    sampler_stages = {name: 0 for name in declared_samplers}
+    for name in vertex_samplers:
+        sampler_stages[name] |= EU4_STAGE_VERTEX
+    for name in fragment_samplers:
+        sampler_stages[name] |= EU4_STAGE_FRAGMENT
     flipped_samplers = set(flipped_samplers or ())
     unknown = flipped_samplers - set(samplers)
     if unknown:
         raise TranslationError(
             "target-backed orientation requested for undeclared sampler "
             f"{sorted(unknown)[0]}")
+    accesses: dict[str, tuple[set[int], bool]] = {}
+    for _type, name, _array in (declarations(vertex_records, "uniform") +
+                                declarations(fragment_records, "uniform")):
+        indexes, dynamic = accesses.get(name, (set(), False))
+        for code, records in ((vertex_code, vertex_records),
+                              (fragment_code, fragment_records)):
+            current, current_dynamic = _array_accesses(code, name, records)
+            indexes.update(current)
+            dynamic = dynamic or current_dynamic
+        accesses[name] = (indexes, dynamic)
     uniform_layout = _link_uniforms(
         declarations(vertex_records, "uniform"),
         _referenced_identifiers(vertex_code, vertex_records),
         declarations(fragment_records, "uniform"),
         _referenced_identifiers(fragment_code, fragment_records),
-        uniforms or {})
+        uniforms or {}, accesses)
     combined = vertex_code + "\n" + fragment_code
     uniform_block = (_unique_identifier(combined, "EU4UniformBlock")
                      if uniform_layout else None)
@@ -835,8 +913,10 @@ def translate_program(vertex: bytes, fragment: bytes,
             for name, location in sorted(attributes.items())},
         "varyings": dict(sorted(varyings.items())),
         "samplers": [{"name": name, "unit": unit,
+                      "stages": sampler_stages[name],
                       **({"flip_v": True} if name in flipped_samplers else {})}
                      for name, unit in sorted(samplers.items())],
+        "inactive_samplers": sorted(inactive_samplers),
         "uniforms": None if not uniform_layout else {
             "binding": UNIFORM_BINDING,
             "members": [{"name": name, **uniform_layout[name]}
@@ -853,7 +933,8 @@ def translate_program(vertex: bytes, fragment: bytes,
         effective = _rewrite(preprocessed[stage], stage, records,
                              stage_attributes, varyings, samplers,
                              uniform_layout, uniform_block, inactive_block,
-                             fragment_output, flipped_samplers)
+                             fragment_output, flipped_samplers,
+                             inactive_samplers)
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective.encode("utf-8"))
         spirv_path = output / f"{stage}.spv"
@@ -869,10 +950,14 @@ def translate_program(vertex: bytes, fragment: bytes,
                f"glslangValidator ({stage})")
         _refuse_active_sampling(spirv_path, stage)
         invoke(stage, "spirv-cross", cross, f"spirv-cross ({stage})")
-        if (f"[[buffer({INACTIVE_UNIFORM_BINDING})]]"
-                in metal_path.read_text()):
+        metal = metal_path.read_text()
+        if f"[[buffer({INACTIVE_UNIFORM_BINDING})]]" in metal:
             raise TranslationError(
                 f"the translated {stage} executable consumes a declared uniform "
+                "that was not captured")
+        if f"[[texture({INACTIVE_SAMPLER_BINDING})]]" in metal:
+            raise TranslationError(
+                f"the translated {stage} executable samples a declared sampler "
                 "that was not captured")
         report["stages"][stage] = {
             "stage": stage,

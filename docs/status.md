@@ -36,7 +36,7 @@ clean and distinct.
 | OpenGL execution | Implemented and development-verified | Persistent resources, ordered execution, recorded clears, buffer updates, sRGB state, RGB8 terrain attachment and exact readback. Independently qualified in the current ten-case aggregate closure. |
 | Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations and omission control. Framebuffer sRGB conversion, alpha test, logic operations, polygon offset, cube textures and constant vertex attributes remain deliberately unsupported; the development-tested depth/stencil, BC3 and RGBA16F subsets are listed below. |
 | Ordered observation | Implemented and development-verified | Selected `(operation, target)` boundaries on the same prepared resources. A target with declared initialization is readable before its first operation on both backends. |
-| Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, bounded float arrays, sampler2D, sampler-typed parameters with propagated orientation, explicit LOD-only sampling and target-backed orientation. Cubes, biased/gradient/projective sampling and vertex-stage sampling remain refused. |
+| Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, captured-prefix array extents, sampler2D, sampler-typed parameters with propagated orientation, explicit LOD-only sampling, vertex-stage sampling and target-backed orientation. Cubes, derivatives, biased/gradient/projective sampling remain refused. |
 | Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
 | Evidence discovery and inspection | Implemented | One bounded inventory over the evidence root's existing records, and declared-metadata inspection of a workload, operation, resource or program. Payloads are not read. Reference inputs may name `evidence:` diagnostics under `research/` only. |
 | Original-process capture | Implemented and development-verified | Isolated interception, exactly-once forwarding, executable/library identity, protected output admission and acquisition scope admission. |
@@ -122,9 +122,9 @@ report SHA-256. Historical receipts are provenance, not current authority.
   not approximations.
 - Complete-frame acquisition and live EU4 execution are not implemented.
 - Shader translation covers the qualified legacy subset only. Sampler-typed
-  parameters and explicit LOD-only sampling are translated; vertex-stage
-  sampling, cube samplers and biased/gradient/projective sampling are refused
-  with the construct named.
+  parameters, explicit LOD-only sampling, vertex-stage sampling and captured
+  array-prefix extents are translated; cube samplers, derivative operations and
+  biased/gradient/projective sampling are refused with the construct named.
 - The consolidated candidate requires a reviewed validator revision and a new
   independent aggregate run before any qualified claim.
 

@@ -54,6 +54,7 @@ typedef struct {
  * fragment stage applies `v = 1 - v` at every sampling site for this sampler. */
 typedef struct {
     char name[EU4_NAME_CAP];
+    uint32_t stages;
     bool flip_v;
 } Eu4MetalSampler;
 

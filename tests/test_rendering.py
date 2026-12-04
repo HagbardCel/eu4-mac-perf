@@ -388,6 +388,32 @@ class RenderingTests(unittest.TestCase):
         support.assert_refusal(self, "metal", directory, program,
                                "unsupported", "captured gl sampler")
 
+    def test_translated_vertex_stage_sampling(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document, identities = self.sampled_workload(
+            support.nearest_sampler(), [bytes([255, 0, 0, 255])])
+        support.replace_resource(
+            directory, document, "shader-sample-vertex",
+            b"#version 120\nuniform sampler2D MapSampler;\n"
+            b"attribute vec2 in_POSITION;\nvarying vec4 v_color;\n"
+            b"void main() { v_color = texture2D(MapSampler, vec2(0.5)); "
+            b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        support.replace_resource(
+            directory, document, "shader-sample-fragment",
+            b"#version 120\nvarying vec4 v_color;\n"
+            b"void main() { gl_FragColor = v_color; }\n")
+        document["textures"] = [{
+            "id": "image", "target": 3553, "base_level": 0, "max_level": 1000,
+            "levels": [{"level": 0, "width": 1, "height": 1,
+                        "internal_format": 32856, "layout": "RGBA8",
+                        "compressed": False, "row_stride": 4,
+                        "data": identities[0]}]}]
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        self.assert_backend_exact(
+            directory, program, bytes([255, 0, 0, 255]) * 16)
+
     def test_translated_target_sampler_parameter(self):
         support.host(self, "gl")
         support.host(self, "metal")
@@ -410,7 +436,8 @@ class RenderingTests(unittest.TestCase):
         program = support.translate(self, directory)
         artifact = support.artifact(program)
         self.assertEqual(artifact["samplers"], [
-            {"name": "First", "unit": 3}, {"name": "Second", "unit": 7}])
+            {"name": "First", "unit": 3, "stages": 2},
+            {"name": "Second", "unit": 7, "stages": 2}])
         self.assertEqual(artifact["uniforms"], {
             "binding": 30,
             "members": [
