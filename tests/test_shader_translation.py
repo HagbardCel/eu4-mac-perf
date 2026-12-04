@@ -52,12 +52,14 @@ class ShaderTranslationTests(unittest.TestCase):
     def translate(self, vertex: bytes = VERTEX, fragment: bytes = FRAGMENT,
                   locations: dict[str, int] | None = None,
                   samplers: dict[str, int] | None = None,
-                  uniforms: dict[str, Uniform] | None = None) -> tuple:
+                  uniforms: dict[str, Uniform] | None = None,
+                  flipped: set[str] | None = None) -> tuple:
         output = support.scratch(self) / "translation"
         report = shader_translate.translate_program(
             vertex, fragment,
             {"Position": 3, "TexCoord": 1} if locations is None else locations,
-            samplers, output, uniforms=uniforms)
+            samplers, output, uniforms=uniforms,
+            flipped_samplers=flipped)
         return report, output
 
     @unittest.skipUnless(HAVE_COMPILERS,
@@ -128,6 +130,44 @@ class ShaderTranslationTests(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
+    def test_sampler_parameters_receive_provenance(self):
+        fragment = (
+            b"#version 120\n"
+            b"uniform sampler2D MapSampler;\n"
+            b"varying vec2 v_coord;\n"
+            b"vec4 fetch(sampler2D map, vec2 uv) { return texture2D(map, uv); }\n"
+            b"void main() { gl_FragColor = fetch(MapSampler, v_coord); }\n")
+        report, output = self.translate(
+            SAMPLING_VERTEX, fragment, locations={"Position": 0},
+            samplers={"MapSampler": 0}, flipped={"MapSampler"})
+        self.assertEqual(report["samplers"], [
+            {"name": "MapSampler", "unit": 0, "flip_v": True}])
+        effective = (output / "fragment.glsl").read_text()
+        self.assertIn("vec4 fetch(sampler2D map, bool map_flip, vec2 uv)",
+                      effective)
+        self.assertIn("fetch(MapSampler, true, v_coord)", effective)
+        self.assertIn("texture(map, eu4_orient_uv(uv, map_flip))", effective)
+        self.assertTrue((output / "fragment.metal").read_text())
+
+    @unittest.skipUnless(HAVE_COMPILERS,
+                         "glslangValidator and spirv-cross are not installed")
+    def test_explicit_lod_sampling_is_admitted(self):
+        fragment = (
+            b"#version 120\n"
+            b"#extension GL_ARB_shader_texture_lod : enable\n"
+            b"uniform sampler2D MapSampler;\n"
+            b"varying vec2 v_coord;\n"
+            b"void main() { gl_FragColor = "
+            b"texture2DLod(MapSampler, v_coord, 0.0); }\n")
+        report, output = self.translate(
+            SAMPLING_VERTEX, fragment, locations={"Position": 0},
+            samplers={"MapSampler": 0})
+        self.assertIn("textureLod",
+                      (output / "fragment.glsl").read_text())
+        self.assertTrue((output / "fragment.metal").read_text())
+
+    @unittest.skipUnless(HAVE_COMPILERS,
+                         "glslangValidator and spirv-cross are not installed")
     def test_refuses_unsupported_programs(self):
         sampling = {"Position": 0}
         sampler = {"MapSampler": 0}
@@ -184,13 +224,6 @@ class ShaderTranslationTests(unittest.TestCase):
                     b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
                     b"gl_FragData[0] = vec4(1.0);"),
                 None, None, None, "gl_FragData"),
-            "macro-expanded explicit LOD": (
-                SAMPLING_VERTEX,
-                b"#version 120\n#extension GL_ARB_shader_texture_lod : enable\n"
-                b"#define SAMPLE(t, uv) texture2DLod(t, uv, 0.0)\n"
-                b"uniform sampler2D MapSampler;\nvarying vec2 v_coord;\n"
-                b"void main() { gl_FragColor = SAMPLE(MapSampler, v_coord); }\n",
-                sampling, sampler, None, "sampling operation"),
             "biased sampling": (
                 SAMPLING_VERTEX, SAMPLING_FRAGMENT.replace(
                     b"texture2D(MapSampler, v_coord)",
@@ -333,21 +366,46 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertIn("texture(MapSampler, eu4_target_uv(v_uv))", effective)
         with self.assertRaises(shader_translate.TranslationError):
             shader_translate._rewrite_sampling(
-                "texture2D(indirect, uv)", {"MapSampler"},
-                {"MapSampler"}, "eu4_target_uv")
-        with self.assertRaises(shader_translate.TranslationError):
-            shader_translate._rewrite_sampling(
-                "texture2D(MapSampler, uv, 1.0)", {"MapSampler"},
-                {"MapSampler"}, "eu4_target_uv")
+                "void main() { gl_FragColor = texture2D(indirect, uv); }",
+                {"MapSampler"}, {"MapSampler"}, "eu4_target_uv",
+                "eu4_orient_uv")
         self.assertEqual(
             shader_translate._rewrite_sampling(
-                "texture2D(Uploaded, texture2D(Surface, uv).rg)",
-                {"Surface"}, {"Uploaded", "Surface"}, "eu4_target_uv"),
-            "texture(Uploaded, texture(Surface, eu4_target_uv(uv)).rg)")
-        with self.assertRaises(shader_translate.TranslationError):
+                "void main() { gl_FragColor = texture2D(MapSampler, uv, 1.0); }",
+                {"MapSampler"}, {"MapSampler"}, "eu4_target_uv",
+                "eu4_orient_uv"),
+            "void main() { gl_FragColor = "
+            "texture2D(MapSampler, eu4_target_uv(uv), 1.0); }")
+        self.assertEqual(
+            shader_translate._rewrite_sampling(
+                "void main() { gl_FragColor = "
+                "texture2D(Uploaded, texture2D(Surface, uv).rg); }",
+                {"Surface"}, {"Uploaded", "Surface"}, "eu4_target_uv",
+                "eu4_orient_uv"),
+            "void main() { gl_FragColor = "
+            "texture2D(Uploaded, texture2D(Surface, eu4_target_uv(uv)).rg); }")
+        self.assertEqual(
             shader_translate._rewrite_sampling(
                 "vec4 f(sampler2D Surface) { return texture2D(MapSampler, uv); }",
-                {"Surface"}, {"MapSampler"}, "eu4_target_uv")
+                {"Surface"}, {"MapSampler"}, "eu4_target_uv", "eu4_orient_uv"),
+            "vec4 f(sampler2D Surface, bool Surface_flip) { "
+            "return texture2D(MapSampler, uv); }")
+        nested = shader_translate._rewrite_sampling(
+            "vec4 inner(sampler2D s, vec2 uv) { return texture2D(s, uv); }\n"
+            "vec4 outer(sampler2D s, vec2 uv) { return inner(s, uv); }\n"
+            "void main() { gl_FragColor = outer(MapSampler, v_uv); }",
+            {"MapSampler"}, {"MapSampler"}, "eu4_target_uv", "eu4_orient_uv")
+        self.assertIn("vec4 inner(sampler2D s, bool s_flip, vec2 uv)", nested)
+        self.assertIn("vec4 outer(sampler2D s, bool s_flip, vec2 uv)", nested)
+        self.assertIn("return inner(s, s_flip, uv)", nested)
+        self.assertIn("outer(MapSampler, true, v_uv)", nested)
+        self.assertIn("texture2D(s, eu4_orient_uv(uv, s_flip))", nested)
+        with self.assertRaises(shader_translate.TranslationError):
+            shader_translate._rewrite_sampling(
+                "vec4 f(sampler2D s) { return texture2D(s, uv); }\n"
+                "void main() { gl_FragColor = f(g()); }",
+                {"MapSampler"}, {"MapSampler"}, "eu4_target_uv",
+                "eu4_orient_uv")
 
         # Ordinary uniform values and buffer contents are not part of the
         # executable; changing them must not change the derived program.

@@ -78,9 +78,10 @@ additions and remaining boundaries are:
   depth-only or stencil-only clear preserves the other attachment.
 - **Target sampling.** A render-target texture is the target's one native colour
   texture. The translator records the target-backed orientation for a sampler
-  bound to that texture and emits one `eu4_target_uv` helper so the coordinate is
-  evaluated once; indirect or extra-argument sampling is refused. The backend
-  validates the declaration against the actual binding before
+  bound to that texture and emits `eu4_target_uv` so the coordinate is evaluated
+  once. A sampler-typed function parameter carries a propagated bool orientation
+  argument instead, so nested calls keep the same provenance; indirect
+  provenance is refused. The backend validates the declaration against the actual binding before
   allocation. No sampled copy, re-upload or snapshot is used. A program cannot
   switch one sampler between target-backed and uploaded origins in the currently
   derived ABI.

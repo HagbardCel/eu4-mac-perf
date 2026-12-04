@@ -137,9 +137,12 @@ The ordered backend adds:
   colour clears and recorded depth/stencil clears. Recorded-clear scissor
   rectangles use the shared draw admission helper.
 - Target-backed sampling through the owner's native texture. The translator
-  emits one `eu4_target_uv` helper, recursively rewrites nested sampling
-  arguments and evaluates each transformed coordinate once; target-backed
-  programs refuse indirect, extra-argument and sampler-parameter forms.
+  emits `eu4_target_uv` for a direct target-backed sampler and
+  `eu4_orient_uv` for a sampler-typed parameter, evaluates each transformed
+  coordinate once, and passes the proven orientation through nested calls as an
+  extra bool argument. Indirect provenance is refused. Explicit LOD-only
+  sampling is admitted; biased, gradient, projective and cube sampling forms are
+  not part of the current subset.
 - Stencil comparison and write masks, clamped 8-bit reference and 32-bit-only
   depth admission. The visible development fixture separates comparison-mask,
   write-mask, depth-only-clear, stencil-only-clear and target-switch outcomes.

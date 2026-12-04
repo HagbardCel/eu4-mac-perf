@@ -132,21 +132,22 @@ original intermediate value. That limitation remains explicit.
 
 ## Authentic Metal translation inventory
 
-The existing translator was invoked per program over the retained 331-operation
-workload (17 programs, 317 draw operations). Five programs (32 operations) were
-accepted: `prog-340`, `prog-352`, `prog-22`, `prog-7` and `prog-103`. Twelve
-programs (285 operations) were refused:
+The translator was invoked per program over the retained 331-operation
+workload (17 programs, 317 draw operations). Ten programs (288 operations) were
+accepted. Sampler-typed function parameters now carry a propagated orientation
+argument, so a target-backed sampler keeps its orientation through nested calls;
+explicit LOD-only sampling is admitted. Seven programs (29 operations) remain
+refused:
 
 | Refusal | Programs | Affected draws |
 | --- | --- | ---: |
-| Target-backed program takes a sampler-typed parameter | `prog-331`, `prog-349`, `prog-358`, `prog-367`, `prog-370` | 256 |
 | Vertex stage declares a sampled texture | `prog-310`, `prog-301` | 12 |
-| `uniform` declarations outside the supported subset | `prog-316`, `prog-343`, `prog-346` | 7 |
+| Cube sampler declarations outside the supported subset | `prog-316`, `prog-343`, `prog-346` | 7 |
 | Captured sampler bindings do not match the shader | `prog-262` | 6 |
 | Captured uniform array extent differs | `prog-43` | 4 |
 
-The dominant refusal is the target-backed-sampler restriction in `prog-331`,
-which covers 252 of the 317 draws. Successful translation of every program would
+The former dominant refusal, the target-backed sampler-typed parameter, covered
+252 draws and is now translated. Successful translation of every program would
 still not establish authentic Metal execution. The retained backend capability
 gaps are:
 

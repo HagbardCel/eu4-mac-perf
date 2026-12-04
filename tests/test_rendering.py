@@ -388,6 +388,21 @@ class RenderingTests(unittest.TestCase):
         support.assert_refusal(self, "metal", directory, program,
                                "unsupported", "captured gl sampler")
 
+    def test_translated_target_sampler_parameter(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document, reference = support.ordered_continuity(
+            support.scratch(self))
+        support.replace_resource(
+            directory, document, "shader-sample-fragment",
+            b"#version 120\nuniform sampler2D MapSampler;\nvarying vec2 v_uv;\n"
+            b"vec4 fetch(sampler2D map, vec2 coords) { "
+            b"return texture2D(map, coords); }\n"
+            b"void main() { gl_FragColor = fetch(MapSampler, v_uv); }\n")
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        self.assert_backend_exact(directory, program, reference)
+
     def test_translated_uniform_bindings_and_shared_samplers(self):
         support.host(self, "gl")
         support.host(self, "metal")
