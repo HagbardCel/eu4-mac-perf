@@ -45,3 +45,18 @@ observation (word count 9 instead of 4) is falsified by the unit control.
   `RBP` preservation is checked.
 - Emulated-original plus candidate execution is not native/live evidence and not
   independent qualification.
+
+
+## Authentic original-side reference (Phase B)
+
+An admitted authentic original-function observation may replace the emulated
+original for the same experiment. The observation's entry registers and
+entry-pinned memory regions are the original authority; the existing
+function-specific role adapters, trusted host and comparator are reused. The
+result records the evidence tier (`authentic-original` versus
+`emulated-original`), the observation artifact and, when a declared register or
+memory effect is absent, an explicit `incomplete` classification with the
+additional observation required rather than substituted emulator defaults. The
+trace request carries a 1-based invocation selector and a bounded count so a
+later authentic invocation can be used for repeatability. Development evidence,
+not qualification until deterministic acceptance and independent qualification.
