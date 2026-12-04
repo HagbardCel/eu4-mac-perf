@@ -281,12 +281,14 @@ def compare_force_wireframe(roles: dict, observed: dict | None,
 REGISTRY = {
     "gfx_set_constant_buffer": {
         "original": "_GfxSetConstantBuffer",
+        "scope": "function",
         "roles": set_constant_roles,
         "protocol": set_constant_protocol,
         "compare": compare_set_constant,
     },
     "gfx_force_wireframe": {
         "original": "_GfxForceWireframe",
+        "scope": "function",
         "roles": force_wireframe_roles,
         "protocol": force_wireframe_protocol,
         "compare": compare_force_wireframe,

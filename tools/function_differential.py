@@ -139,6 +139,10 @@ def evaluate(function: str, experiment: dict, host: Path,
         raise DifferentialError(
             "the declared original function is incomparable with the "
             "candidate adapter")
+    if adapter.get("scope") != original["scope"]:
+        raise DifferentialError(
+            "the admitted original semantic scope is not supported by the "
+            "candidate adapter")
     emulated = research.emulate(_emulation_request(experiment), timeout=300)
     if emulated.get("status") != "completed":
         raise DifferentialError(
@@ -153,8 +157,14 @@ def evaluate(function: str, experiment: dict, host: Path,
         raise DifferentialError(str(error)) from None
     uncompared = roles.get("uncompared_regions") or []
     unaccounted = roles.get("unaccounted_effects") or []
-    verdict = ("incomplete" if (uncompared or unaccounted)
-               else "agree" if not failures else "differ")
+    execution = "failed" if error is not None or observed is None else "completed"
+    observed_state = ("unobserved" if execution == "failed"
+                      else "agree" if not failures else "diverge")
+    completeness = ("incomplete" if (uncompared or unaccounted)
+                    else "complete")
+    verdict = ("error" if execution == "failed"
+               else "incomplete" if completeness == "incomplete"
+               else "agree" if observed_state == "agree" else "differ")
     identity = _build_identity(host)
     identity.update({
         "original_executable_sha256": (emulated.get("identity") or {}).get(
@@ -176,6 +186,9 @@ def evaluate(function: str, experiment: dict, host: Path,
         "format": FORMAT,
         "function": function,
         "verdict": verdict,
+        "execution": execution,
+        "observed": observed_state,
+        "completeness": completeness,
         "failures": failures,
         "uncompared_regions": uncompared,
         "unaccounted_effects": unaccounted,
