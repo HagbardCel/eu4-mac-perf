@@ -1925,6 +1925,37 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                    update->data.size);
             continue;
         }
+        if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
+            const Eu4TextureUpdate *update = &operation->value.texture_update;
+            if (update->texture >= workload->texture_count) {
+                result = fail(reason, reason_size,
+                              @"operation %zu updates a missing texture", i);
+                break;
+            }
+            const Eu4Texture *texture = &workload->textures[update->texture];
+            const Eu4TextureLevel *declared = NULL;
+            for (size_t j = 0; j < texture->level_count; j++) {
+                if (texture->levels[j].level == update->level) {
+                    declared = &texture->levels[j];
+                    break;
+                }
+            }
+            if (declared == NULL) {
+                result = fail(reason, reason_size,
+                              @"operation %zu names an undeclared texture level", i);
+                break;
+            }
+            uint64_t payload = 0;
+            result = level_payload(declared, false, &payload, reason,
+                                   reason_size);
+            if (result != EU4_OK) break;
+            if (!valid_bytes(update->data) || update->data.size != payload) {
+                result = fail(reason, reason_size,
+                              @"operation %zu texture payload has the wrong extent", i);
+                break;
+            }
+            continue;
+        }
         if (operation->kind == EU4_OP_FRAME) {
             if (i == 0) {
                 result = fail(reason, reason_size,
