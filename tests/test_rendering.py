@@ -1046,25 +1046,20 @@ vertex vout vertex_main(vin in [[stage_in]],
         support.host(self, "metal")
         ordered, _document, _reference = support.ordered_continuity(
             support.scratch(self))
-        program = support.translate(self, ordered)
-        out = support.scratch(self)
-        report = replay("metal", ordered, out, program=program, omit=True)
-        self.assertEqual((report.get("execution"), report["exit_code"]),
-                         ("unsupported", 3), report)
-        self.assertIn("omission", report["reason"])
-        self.assertFalse((out / "result.bgra").exists())
         clear_dir, document = support.copy("tiny-gl", support.scratch(self))
         document["target"].pop("initial_color", None)
         document["target"]["initialization"] = "clear"
         document["target"]["clear_color"] = [0, 0, 0, 1]
         support.write_workload(clear_dir, document)
-        program = support.translate(self, clear_dir)
-        out = support.scratch(self)
-        report = replay("metal", clear_dir, out, program=program, omit=True)
-        self.assertEqual((report.get("execution"), report["exit_code"]),
-                         ("unsupported", 3), report)
-        self.assertIn("omission", report["reason"])
-        self.assertFalse((out / "result.bgra").exists())
+        for directory in (ordered, clear_dir):
+            program = support.translate(self, directory)
+            out = support.scratch(self)
+            report = replay("metal", directory, out, program=program,
+                            omit=True)
+            self.assertEqual((report.get("execution"), report["exit_code"]),
+                             ("unsupported", 3), report)
+            self.assertIn("omission", report["reason"])
+            self.assertFalse((out / "result.bgra").exists())
 
     def test_single_draw_and_ordered_execution_are_equivalent(self):
         support.host(self, "gl")

@@ -47,10 +47,6 @@ static const size_t kBlitAlignment = 4u;
 #define GL_FORMAT_RGBA16F 0x881Au
 #define GL_FORMAT_BC3 0x83F3u
 
-struct Eu4MetalBufferEntry {
-    __strong id<MTLBuffer> buffer = nil;
-};
-
 struct Eu4MetalTextureEntry {
     __strong id<MTLTexture> texture = nil;
     int32_t owner_target = -1;
@@ -188,7 +184,7 @@ struct Eu4MetalResources {
     std::vector<Eu4MetalTargetEntry> targets;
     std::vector<Eu4MetalTextureEntry> textures;
     std::vector<int32_t> texture_depths;
-    std::vector<Eu4MetalBufferEntry> buffers;
+    std::vector<__strong id<MTLBuffer>> buffers;
     std::vector<Eu4MetalProgramState> programs;
     std::vector<Eu4MetalPipelineEntry> pipelines;
     std::vector<Eu4MetalClearPipelineEntry> clear_pipelines;
@@ -1324,11 +1320,11 @@ static Eu4Status prepare_buffers(Eu4MetalResources *resources, char *reason,
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "buffer %zu exceeds the device limit", i);
         }
-        resources->buffers[i].buffer =
+        resources->buffers[i] =
             [resources->device newBufferWithBytes:bytes.data
                                            length:bytes.size
                                           options:MTLResourceStorageModeShared];
-        if (resources->buffers[i].buffer == nil) {
+        if (resources->buffers[i] == nil) {
             return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                               "buffer %zu could not be created", i);
         }
@@ -2229,7 +2225,7 @@ static Eu4Status prepare_updates(Eu4MetalResources *resources, char *reason,
         const Eu4BufferUpdate *update = &operation.value.buffer_update;
         Eu4MetalUpdateRecord &record = resources->update_records[i];
         if (update->data.size == 0) continue;
-        if (resources->buffers[update->buffer].buffer == nil) {
+        if (resources->buffers[update->buffer] == nil) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "a buffer update references an unprepared buffer");
         }
@@ -2396,7 +2392,7 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
         [encoder setCullMode:MTLCullModeNone];
     }
     for (const Eu4MetalVertexBinding &binding : record.vertex_bindings) {
-        [encoder setVertexBuffer:resources->buffers[binding.buffer_index].buffer
+        [encoder setVertexBuffer:resources->buffers[binding.buffer_index]
                          offset:0
                         atIndex:binding.binding];
     }
@@ -2459,7 +2455,7 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
                               "the captured index offset is not representable");
         }
         id<MTLBuffer> indexes =
-            resources->buffers[draw->draw.index_buffer].buffer;
+            resources->buffers[draw->draw.index_buffer];
         if (indexes == nil) {
             [encoder endEncoding];
             return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
@@ -2601,7 +2597,7 @@ static Eu4Status execute_update(Eu4MetalResources *resources, size_t index,
     }
     [encoder copyFromBuffer:record.source
                sourceOffset:0
-                   toBuffer:resources->buffers[update->buffer].buffer
+                   toBuffer:resources->buffers[update->buffer]
           destinationOffset:update->offset
                        size:update->data.size];
     [encoder endEncoding];
