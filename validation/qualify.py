@@ -519,39 +519,32 @@ def ordered_observation_schedule(workload: dict) -> list[tuple[int, int]]:
     return [(draw["operation_index"], targets[draw["target"]])
             for draw in ordered_draws(workload)]
 
-def ordered_observation_reference(workload: dict, draw_images: list[tuple],
-                                  directory: Path) -> tuple[dict, Path]:
-    """Pinned draw-post images as the trusted intermediate observations.
+def ordered_observation_reference(case: dict, workload: dict) -> dict:
+    """The pinned draw-post images as trusted intermediate observations.
 
-    The reference directory is owned by the validator work directory, never by
-    the candidate input directory.
+    The manifest points at the protected reference members; no second copy of
+    the reference payloads is created.
     """
-    directory.mkdir(parents=True, exist_ok=True)
-    targets = {item["id"]: item for item in workload["targets"]}
+    targets = {item["id"]: (index, item)
+               for index, item in enumerate(workload["targets"])}
     observations = []
     for ordinal, draw in enumerate(ordered_draws(workload)):
-        target = targets[draw["target"]]
-        body = draw_images[ordinal][1]
-        name = f"draw-{ordinal}-post.rgba"
-        (directory / name).write_bytes(body)
+        index, target = targets[draw["target"]]
         observations.append({
-            "operation": draw["operation_index"],
-            "target": list(targets).index(draw["target"]),
+            "operation": draw["operation_index"], "target": index,
             "width": target["width"], "height": target["height"],
             "layout": "RGBA8", "origin": "top_left",
-            "sha256": sha256_bytes(body), "file": name})
-    manifest = {"format_version": 1, "execution": "reference",
-                "observations": observations}
-    (directory / "observations.json").write_text(json.dumps(manifest))
-    return manifest, directory
+            "sha256": case["post_sha256"][ordinal],
+            "file": f"draw-{ordinal}-post.rgba"})
+    return {"format_version": 1, "execution": "reference",
+            "observations": observations}
 
-def compare_ordered_observations(reference: dict, candidate: dict,
-                                 reference_dir: Path, candidate_dir: Path,
-                                 operation_count: int) -> dict:
-    return compare_observations(
-        reference, candidate, reference_dir=reference_dir,
-        candidate_dir=candidate_dir, first_operation=0,
-        operation_count=operation_count)
+def observation_summary(report: dict) -> dict:
+    return {"expected": report["observations"],
+            "matched": len(report["matched_observations"]),
+            "status": report["status"],
+            "first_observed_divergence": report["first_observed_divergence"],
+            "first_evidence_gap": report["first_evidence_gap"]}
 
 def effective_buffer_bytes(workload: dict, operation_index: int,
                            identity: str) -> bytes:
@@ -1283,6 +1276,19 @@ def ordered_continuity_problems(rows: list[dict], draws: list[dict],
         if (restore.get("phase"), post.get("phase")) != ("restore", "post"):
             problems.append(f"{mode} draw {ordinal} has no restore/post pair")
             continue
+        for phase, row in (("restore", restore), ("post", post)):
+            if row.get("operation") != draw["operation_index"]:
+                problems.append(
+                    f"{mode} draw {ordinal} {phase} operation identity differs")
+            expected_submitted = 0 if mode == "omit" or phase == "restore" else 1
+            expected_count = 0 if mode == "omit" else (
+                ordinal if phase == "restore" else ordinal + 1)
+            if row.get("submitted") != expected_submitted:
+                problems.append(
+                    f"{mode} draw {ordinal} {phase} submission witness differs")
+            if row.get("submitted_draws") != expected_count:
+                problems.append(
+                    f"{mode} draw {ordinal} {phase} cumulative submission differs")
         for key in ("context", "draw_framebuffer", "read_framebuffer"):
             before = restore["continuity"].get(key)
             if not before or before != post["continuity"].get(key):
@@ -1325,15 +1331,17 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     problems: list[str] = []
     observations = {}
     schedule = ordered_observation_schedule(workload)
-    reference_manifest, reference_dir = ordered_observation_reference(
-        workload, draw_images, workdir / "observation-reference")
+    reference_manifest = ordered_observation_reference(case, workload)
+    reference_dir = root() / "workloads" / case["workload"] / "reference"
     for mode in ("draw", "omit"):
         mode_dir, rows, restore, post, result, environment, manifest = \
             execute_gl(case, executable, workdir, directory, mode,
                        observations=schedule if mode == "draw" else None)
-        expected_rows = [(ordinal, phase) for ordinal in range(len(draws))
+        expected_rows = [(ordinal, draw["operation_index"], phase)
+                         for ordinal, draw in enumerate(draws)
                          for phase in ("restore", "post")]
-        if [(row.get("transition"), row.get("phase")) for row in rows] != expected_rows:
+        if [(row.get("transition"), row.get("operation"), row.get("phase"))
+                for row in rows] != expected_rows:
             raise QualificationProblem(
                 "execution_error",
                 "the trusted observer did not report the pinned draw boundaries")
@@ -1508,17 +1516,21 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         problems.append("the ordered attachment differs from the pinned reference")
     if statistics["omission_vs_reference"]["exact"] is False:
         problems.append("the omission result differs from the pinned omission image")
+    observation_report = None
     if observations["draw"]["manifest"] is not None:
-        report = compare_ordered_observations(
+        observation_report = compare_observations(
             reference_manifest, observations["draw"]["manifest"],
-            reference_dir, observations["draw"]["dir"],
-            len(workload["operations"]))
-        if report["status"] != "exact":
+            reference_dir=reference_dir,
+            candidate_dir=observations["draw"]["dir"],
+            first_operation=0, operation_count=len(workload["operations"]))
+        if observation_report["status"] != "exact":
             problems.append(
-                f"selected GL observations are {report['status']}: "
-                f"{report['first_evidence_gap'] or report['first_observed_divergence']}")
+                f"selected GL observations are {observation_report['status']}: "
+                f"{observation_report['first_evidence_gap'] or observation_report['first_observed_divergence']}")
     else:
         problems.append("the GL adapter did not retain a selected observation manifest")
+    if observation_report is not None:
+        statistics["ordered_observations"] = observation_summary(observation_report)
     if observations["draw"]["result"] == observations["omit"]["result"]:
         problems.append("the omission control did not differ from the ordinary result")
     if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
@@ -1532,6 +1544,8 @@ def run_ordered_metal(case: dict, executable: Path, workdir: Path,
     output = workload_output_target(workload)
     width, height = output["width"], output["height"]
     schedule = ordered_observation_schedule(workload)
+    reference_manifest = ordered_observation_reference(case, workload)
+    reference_dir = root() / "workloads" / case["workload"] / "reference"
     translation, executed, environment = execute_metal(
         case, executable, workdir, constants, directory, ["draw", "draw"],
         observations=schedule)
@@ -1539,15 +1553,16 @@ def run_ordered_metal(case: dict, executable: Path, workdir: Path,
     problems = []
     if results[0] != results[1]:
         problems.append("two independent ordered Metal executions differ")
-    reference_manifest, reference_dir = ordered_observation_reference(
-        workload, draw_images, workdir / "observation-reference")
+    observation_reports = []
     for _result, _gpu, manifest, run_dir in executed:
         if manifest is None:
             problems.append("the Metal adapter did not retain a selected observation manifest")
             continue
-        report = compare_ordered_observations(
-            reference_manifest, manifest, reference_dir, run_dir,
-            len(workload["operations"]))
+        report = compare_observations(
+            reference_manifest, manifest, reference_dir=reference_dir,
+            candidate_dir=run_dir, first_operation=0,
+            operation_count=len(workload["operations"]))
+        observation_reports.append(report)
         if report["status"] != "exact":
             problems.append(
                 f"selected Metal observations are {report['status']}: "
@@ -1557,6 +1572,9 @@ def run_ordered_metal(case: dict, executable: Path, workdir: Path,
             reference, results[0], case, width, height, "top_left"),
         "pixels": width * height,
     }
+    if observation_reports:
+        statistics["ordered_observations"] = [
+            observation_summary(report) for report in observation_reports]
     if statistics["post_vs_reference"]["exact"] is False:
         problems.append("the ordered Metal attachment differs from the pinned reference")
     if statistics["post_vs_reference"]["pixels"] != case["pixels"]:

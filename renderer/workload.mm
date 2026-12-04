@@ -1108,6 +1108,12 @@ static Eu4Status validate_target_descriptor(const Eu4Target *target, char *reaso
         return fail(reason, reason_size,
                     @"target srgb declaration disagrees with its internal format");
     }
+    if (target->internal_format == GL_RGB8 &&
+        (target->color_bits[0] != 8 || target->color_bits[1] != 8 ||
+         target->color_bits[2] != 8 || target->color_bits[3] != 0)) {
+        return fail(reason, reason_size,
+                    @"RGB8 target has an invalid component precision");
+    }
 
     bool has_seed = target->initial_color.data != NULL ||
                     target->initial_color.size != 0;

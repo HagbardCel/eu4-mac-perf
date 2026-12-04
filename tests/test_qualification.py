@@ -507,6 +507,8 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(failed_match["matched_observations"],
                          [{"operation": 0, "target": 0}])
         self.assertIsNone(failed_match["verified_prefix"])
+        self.assertIn("did not complete",
+                      str(failed_match["duplicate_or_malformed"]))
 
         sparse = self.compare(
             [(1, 0, a, 2, 2, "RGBA8"), (5, 0, a, 2, 2, "RGBA8")],
@@ -523,13 +525,6 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(empty["status"], "incomplete")
         self.assertFalse(empty["exact"])
         self.assertIn("empty", str(empty["duplicate_or_malformed"]))
-
-        failed = self.compare([(0, 0, a, 2, 2, "RGBA8")],
-                              [(0, 0, a, 2, 2, "BGRA8")],
-                              candidate_execution="failed")
-        self.assertEqual(failed["status"], "incomplete")
-        self.assertFalse(failed["exact"])
-        self.assertIn("did not complete", str(failed["duplicate_or_malformed"]))
 
     def test_observation_manifest_identity_and_order_are_enforced(self):
         reference_dir = support.scratch(self, prefix="reference-")

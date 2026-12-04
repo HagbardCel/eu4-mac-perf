@@ -38,6 +38,14 @@ class RenderingTests(unittest.TestCase):
                          ("invalid_input", 2), report)
         self.assertIn("srgb declaration", report["reason"].lower())
 
+        document["target"]["srgb"] = False
+        document["target"]["color_bits"] = [8, 8, 8, 8]
+        support.write_workload(directory, document)
+        report = replay("gl", directory, support.scratch(self))
+        self.assertEqual((report["execution"], report["exit_code"]),
+                         ("invalid_input", 2), report)
+        self.assertIn("component precision", report["reason"].lower())
+
     def test_public_fixture_rendering_contract(self):
         support.host(self, "gl")
         direct = support.direct(self)
@@ -1075,11 +1083,14 @@ vertex vout vertex_main(vin in [[stage_in]],
                              support.quad_geometry())
         support.add_resource(
             directory, document, "fill-vertex",
-            b"#version 120\nattribute vec2 in_POSITION;\n"
-            b"void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+            b"#version 120\nattribute vec2 in_POSITION;\nvarying vec2 v_uv;\n"
+            b"void main() { v_uv = in_POSITION * 0.5 + 0.5;\n"
+            b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
         support.add_resource(
             directory, document, "fill-fragment",
-            b"#version 120\nvoid main() { gl_FragColor = vec4(1, 0, 0, 1); }\n")
+            b"#version 120\nvarying vec2 v_uv;\n"
+            b"void main() { float top = step(0.25, v_uv.y);\n"
+            b" gl_FragColor = vec4(top, 0.0, 1.0 - top, 1.0); }\n")
         document["programs"] = [{"id": "p", "vertex": {"source": "fill-vertex"},
                                  "fragment": {"source": "fill-fragment"}}]
         document["targets"] = [{
@@ -1088,9 +1099,11 @@ vertex vout vertex_main(vin in [[stage_in]],
             "stencil_bits": 0, "color_bits": [8, 8, 8, 8], "srgb": False,
             "initialization": "clear", "clear_color": [0, 0, 0, 1]}]
         document["output"] = "output"
+        state = support.render_state()
+        state["viewport"] = [0, 0, 5, 3]
         document["operations"] = [{
             "kind": "draw", "target": "output", "program": "p",
-            "state": support.render_state(),
+            "state": state,
             "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
                      "base_vertex": 0, "instance_count": 1},
             "attributes": [support.attribute(buffer="quad")],
@@ -1109,6 +1122,9 @@ vertex vout vertex_main(vin in [[stage_in]],
         observed = (out / record["file"]).read_bytes()
         self.assertEqual(len(observed), 5 * 3 * 4)
         self.assertEqual(observed, (out / "result.bgra").read_bytes())
+        red = bytes([0, 0, 255, 255])
+        blue = bytes([255, 0, 0, 255])
+        self.assertEqual(observed, (red * 5) * 2 + blue * 5)
 
     def test_single_draw_and_ordered_execution_are_equivalent(self):
         support.host(self, "gl")
@@ -1216,9 +1232,11 @@ vertex vout vertex_main(vin in [[stage_in]],
                                program=program, observations=schedule)
         self.assertTrue(mutated_gl["ok"], mutated_gl)
         self.assertTrue(mutated_metal["ok"], mutated_metal)
+        mutated_manifests = []
         for candidate_out in (mutated_gl_out, mutated_metal_out):
             candidate_manifest = json.loads(
                 (candidate_out / "observations.json").read_text())
+            mutated_manifests.append(candidate_manifest)
             causal = compare_observations(
                 gl_manifest, candidate_manifest, reference_dir=gl_out,
                 candidate_dir=candidate_out, first_operation=0,
@@ -1227,6 +1245,15 @@ vertex vout vertex_main(vin in [[stage_in]],
             self.assertEqual(
                 causal["first_observed_divergence"]["operation"], 2)
             self.assertIsNone(causal["verified_prefix"])
+            comparisons = {(item["operation"], item["target"]):
+                           item["statistics"] for item in causal["comparisons"]}
+            for boundary in ((2, 0), (3, 1)):
+                self.assertFalse(comparisons[boundary]["exact"], boundary)
+        cross = compare_observations(
+            mutated_manifests[0], mutated_manifests[1],
+            reference_dir=mutated_gl_out, candidate_dir=mutated_metal_out,
+            first_operation=0, operation_count=operation_count)
+        self.assertEqual(cross["status"], "exact", cross)
 
     def test_texture_formats_levels_and_sampler_state(self):
         support.host(self, "gl")

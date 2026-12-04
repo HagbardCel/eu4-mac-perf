@@ -38,9 +38,11 @@ and the cube skybox 428 are initial resources at the reconstruction boundary.
 | texture 433 after the terrain prepass | divergent | 571,007 | 2 |
 | final framebuffer | divergent | 18,603 | 231 |
 
-The four exact offscreen observations establish the ordered execution,
-persistent resources, buffer updates, offscreen sampling, constant
-vertex-attribute values and cube sampling on authentic input.
+The four exact offscreen observations establish ordered execution, persistent
+resources, buffer updates, offscreen sampling and causal producer-consumer
+continuity for those boundaries on authentic input. Constant vertex-attribute
+values and cube sampling have separate synthetic controls; the four images do
+not by themselves establish every underlying operation.
 
 The first observed divergence is the terrain prepass texture 433 after operation
 5 (the sixth prepass draw): 571,007 pixels differ by at most two channel steps,
@@ -50,17 +52,28 @@ textures. The retained event stream does not record the original compressed
 blocks or the `other` internal format, so this residual is bounded by the
 retained evidence; it is not corrected by a tolerance.
 
-The final frame divergence is **not** explained by 433. The prepass is not
-load-bearing for the final image (the historical `UNIFORM0` mutation produced
-zero final pixels), and the visible map is produced by the direct terrain draws.
-The earliest final-frame divergence is the bloom composite (event 291, operation
-275): its two textures, uniform payload, draw state, shader source and vertex
-buffer match the capture exactly, so the residual is a shader numerical or
-unobserved-state difference. That remains an open scientific gap; no full-frame
-exactness is claimed. A controlled variant that treats the final attachment as
-sRGB-encoded was falsified: it diverges on 1,927,499 pixels (mean absolute error
-51.8), so the final target is linear and the residual is not an sRGB-state
-omission.
+The final-frame divergence is **not** explained by 433. A new causal mutation
+on the reconstructed workload changed the 433 producer's vertex buffer and a
+producer uniform: texture 433 changed by 1,706,007 pixels (maximum 184), while
+bloom texture 443 after its producer and the final framebuffer were
+byte-identical. Texture 433 is therefore not load-bearing for this final image.
+This supersedes the earlier historical `UNIFORM0` mutation, which ran on the old
+captured-state implementation.
+
+The final `RestoreScene` composite is operation 283 (event 291). Operation 275,
+earlier misidentified as the composite, is a bloom prepass. The composite's
+descriptor and render state match the intended workload; static texture 442 is
+exact by digest and target-backed bloom texture 443 was observed exact after its
+producer at operation 281. Changing the preceding clear at operation 282 to
+green versus blue left the composite and final framebuffer pixel-identical in
+RGB and alpha, so the tested destination perturbation does not explain the
+residual. The remaining explanation is the composite shader evaluation or an
+unobserved execution factor; no original intermediate composite observation is
+retained, so a differential can falsify hypotheses but cannot establish equality
+with an unobserved original intermediate value. No full-frame exactness is
+claimed. A controlled variant that treats the final attachment as sRGB-encoded
+was falsified: it diverges on 1,927,499 pixels (mean absolute error 51.8), so
+that sRGB-state hypothesis is not supported for this workload.
 
 ## Evidence limitations recorded with the conversion
 
@@ -98,10 +111,13 @@ descriptor/state mismatch at the composite.
 
 The composite's destination was then perturbed directly: the retained clear at
 operation 282 was set to two very different colours (green and blue), with every
-other input unchanged. The composite at operation 283 and the final framebuffer
-at operation 330 were pixel-identical in both runs, for RGB and alpha. The
-composite therefore overwrites the destination for the admitted state; the
-unretained pre-composite attachment is not needed to explain the RGB residual.
+other input unchanged. The clear variants differed across the entire
+pre-composite attachment immediately after operation 282 (1,930,176 pixels,
+maximum 255). The composite at operation 283 and the final framebuffer at
+operation 330 were nevertheless pixel-identical in both runs, for RGB and alpha.
+The effective perturbation therefore establishes destination independence for
+the admitted state; the unretained original pre-composite attachment is not
+needed to explain the RGB residual.
 
 The historical texture-433 claim was repeated on the new causal workload, not
 on the old captured-state implementation. Mutating the 433 producer's vertex

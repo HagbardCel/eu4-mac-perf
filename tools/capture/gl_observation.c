@@ -757,12 +757,18 @@ static Eu4Status query_native_level(GLenum target, GLint level, uint32_t unit,
     descriptor->width = descriptor->height = descriptor->format = 0;
     descriptor->row_bytes = 0;
     descriptor->payload = 0;
+    while (glGetError() != GL_NO_ERROR) {}
     glGetTexLevelParameteriv(target, level, GL_TEXTURE_WIDTH,
                              &descriptor->width);
     glGetTexLevelParameteriv(target, level, GL_TEXTURE_HEIGHT,
                              &descriptor->height);
     glGetTexLevelParameteriv(target, level, GL_TEXTURE_INTERNAL_FORMAT,
                              &descriptor->format);
+    GLenum query_error = glGetError();
+    if (query_error != GL_NO_ERROR) {
+        return execution(reason, reason_size,
+                         "texture_level_query_failed 0x%x", (unsigned)query_error);
+    }
     if (descriptor->width <= 0 || descriptor->height <= 0) {
         return EU4_OK; /* an unallocated level; the caller decides */
     }
@@ -808,8 +814,9 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
     GLint base_level = 0, max_level = 0;
     glGetTexParameteriv(target, GL_TEXTURE_BASE_LEVEL, &base_level);
     glGetTexParameteriv(target, GL_TEXTURE_MAX_LEVEL, &max_level);
+    const bool cube = target == GL_TEXTURE_CUBE_MAP;
     GLint max_size = 0;
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size);
+    glGetIntegerv(cube ? 0x851Cu : GL_MAX_TEXTURE_SIZE, &max_size);
     GLint native_levels = 0;
     while (max_size > 0) {
         native_levels++;
@@ -838,65 +845,46 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
     size_t allocated = 0;
     PackState pack;
     begin_tight_pack(&pack);
-    const bool cube = target == GL_TEXTURE_CUBE_MAP;
-    const GLenum first_target = cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X
-                                     : GL_TEXTURE_2D;
+    const uint32_t face_count = cube ? 6u : 1u;
     for (GLint level = 0; level <= last_level; level++) {
-        NativeLevelDescriptor first = {0};
-        Eu4Status status = query_native_level(first_target, level, unit, &first,
-                                              reason, reason_size);
-        if (status != EU4_OK) {
-            end_tight_pack(&pack);
-            return status;
-        }
-        if (first.width <= 0) {
-            if (cube) {
-                /* A defined face with a missing first face is not readable. */
-                for (uint32_t face = 0; face < 6; face++) {
-                    NativeLevelDescriptor other = {0};
-                    status = query_native_level(
-                        (GLenum)(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face), level,
-                        unit, &other, reason, reason_size);
-                    if (status != EU4_OK) {
-                        end_tight_pack(&pack);
-                        return status;
-                    }
-                    if (other.width > 0) {
-                        end_tight_pack(&pack);
-                        return unsupported(reason, reason_size,
-                                           "cube_face_incomplete %u", unit);
-                    }
-                }
+        NativeLevelDescriptor faces[6] = {{0}};
+        uint32_t present = 0;
+        for (uint32_t face = 0; face < face_count; face++) {
+            GLenum face_target = cube
+                ? (GLenum)(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face)
+                : GL_TEXTURE_2D;
+            Eu4Status status = query_native_level(
+                face_target, level, unit, &faces[face], reason, reason_size);
+            if (status != EU4_OK) {
+                end_tight_pack(&pack);
+                return status;
             }
-            continue;
+            if (faces[face].width > 0) present++;
+        }
+        if (present == 0) continue;
+        if (present != face_count) {
+            end_tight_pack(&pack);
+            return unsupported(reason, reason_size,
+                               "cube_face_incomplete %u", unit);
+        }
+        const NativeLevelDescriptor first = faces[0];
+        if (cube && first.width != first.height) {
+            end_tight_pack(&pack);
+            return unsupported(reason, reason_size,
+                               "cube_texture_level_not_square %u", unit);
+        }
+        for (uint32_t face = 1; face < face_count; face++) {
+            if (!same_native_extent(&faces[face], &first)) {
+                end_tight_pack(&pack);
+                return unsupported(reason, reason_size,
+                                   "cube_face_extent_mismatch %u", unit);
+            }
         }
         if (observation->scope == EU4_GL_SCOPE_CAPTURE &&
             first.format != GL_RGBA8) {
             end_tight_pack(&pack);
             return unsupported(reason, reason_size,
                                "unsupported_texture_format %u", unit);
-        }
-        NativeLevelDescriptor faces[6] = {{0}};
-        uint32_t face_count = cube ? 6u : 1u;
-        faces[0] = first;
-        for (uint32_t face = 1; face < face_count; face++) {
-            status = query_native_level(
-                (GLenum)(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face), level, unit,
-                &faces[face], reason, reason_size);
-            if (status != EU4_OK) {
-                end_tight_pack(&pack);
-                return status;
-            }
-            if (faces[face].width <= 0) {
-                end_tight_pack(&pack);
-                return unsupported(reason, reason_size,
-                                   "cube_face_incomplete %u", unit);
-            }
-            if (!same_native_extent(&faces[face], &first)) {
-                end_tight_pack(&pack);
-                return unsupported(reason, reason_size,
-                                   "cube_face_extent_mismatch %u", unit);
-            }
         }
         Eu4TextureLevel level_record = {
             .level = (uint32_t)level,
