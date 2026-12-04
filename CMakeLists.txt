@@ -66,7 +66,8 @@ target_link_libraries(eu4-direct-workload PRIVATE "-framework OpenGL" "-framewor
 # Trusted host for one reconstructed engine function.
 add_executable(eu4-function-host
   validation/function_host.cpp
-  renderer/engine/gfx_set_constant_buffer.cpp)
+  renderer/engine/gfx_set_constant_buffer.cpp
+  renderer/engine/gfx_force_wireframe.cpp)
 target_include_directories(eu4-function-host PRIVATE renderer)
 target_compile_options(eu4-function-host PRIVATE
   -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all)

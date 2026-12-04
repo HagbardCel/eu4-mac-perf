@@ -29,6 +29,8 @@ from validation import worker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ALLOWLIST = (
+    "renderer/engine/gfx_force_wireframe.cpp",
+    "renderer/engine/gfx_force_wireframe.hpp",
     "renderer/engine/gfx_set_constant_buffer.cpp",
     "renderer/engine/gfx_set_constant_buffer.hpp",
     "renderer/gl/backend.c",
@@ -409,6 +411,7 @@ def compile_function(candidate_sources: Path, build_dir: Path,
                     "-fsanitize=undefined", "-fno-sanitize-recover=all",
                     str(REPO_ROOT / "validation/function_host.cpp"),
                     str(candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"),
+                    str(candidate_sources / "renderer/engine/gfx_force_wireframe.cpp"),
                     "-fsanitize=undefined", "-o", str(executable)],
                    directory=build_dir, readable=readable,
                    linker=Path(tools["linker"]))

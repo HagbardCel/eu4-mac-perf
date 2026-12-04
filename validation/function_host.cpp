@@ -6,6 +6,7 @@
 // checks. There is no path to the reference, so the host cannot agree by construction.
 // Diagnostics go to stderr with a nonzero exit status; nothing is printed on refusal.
 
+#include "../renderer/engine/gfx_force_wireframe.hpp"
 #include "../renderer/engine/gfx_set_constant_buffer.hpp"
 
 #include <charconv>
@@ -14,6 +15,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -121,12 +123,40 @@ void write_result(const Scenario &scenario, const std::uint8_t *pre, const std::
               << "}\n";
 }
 
-}  // namespace
+int run_force_wireframe() {
+    std::string line;
+    const auto next_line = [&] {
+        if (!std::getline(std::cin, line)) return false;
+        line.erase(0, line.find_first_not_of(" \t\r"));
+        line.erase(line.find_last_not_of(" \t\r") + 1);
+        return true;
+    };
+    std::uint64_t value = 0;
+    std::uint64_t size = 0;
+    if (!next_line() || !parse_hex(line, 2, value) || value > 0xFF) {
+        return fail("bad-force-wireframe-value");
+    }
+    if (!next_line() || !parse_dec(line, size) || size < 0x195 ||
+        size > 0x100000) {
+        return fail("bad-force-wireframe-extent");
+    }
+    std::vector<std::uint8_t> object(static_cast<std::size_t>(size));
+    for (std::size_t i = 0; i < object.size(); ++i) {
+        object[i] = static_cast<std::uint8_t>((i * 7u + 3u) & 0xFFu);
+    }
+    const std::vector<std::uint8_t> pre = object;
+    eu4::re::gfx::gfx_force_wireframe(object.data(),
+                                      static_cast<std::uint8_t>(value));
+    std::cout << "{\"function\":\"gfx_force_wireframe\",\"object_size\":"
+              << size << ",\"value\":" << value << ",\"pre\":\""
+              << hex_bytes(pre.data(), pre.size()) << "\",\"post\":\""
+              << hex_bytes(object.data(), object.size()) << "\"}\n";
+    return 0;
+}
 
-int main() {
+int run_set_constant_buffer() {
     Scenario scenario;
     if (!load_scenario(scenario)) return fail("bad-scenario");
-
     std::uint8_t pre[kContextSize];
     std::memcpy(pre, scenario.context, kContextSize);
     Context ctx{};
@@ -177,4 +207,16 @@ int main() {
                      static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(buffer)),
                  handle_preserved, buffer_preserved);
     return 0;
+}
+
+}  // namespace
+
+int main() {
+    std::string function;
+    if (!std::getline(std::cin, function)) return fail("missing-function");
+    function.erase(0, function.find_first_not_of(" \t\r"));
+    function.erase(function.find_last_not_of(" \t\r") + 1);
+    if (function == "gfx_set_constant_buffer") return run_set_constant_buffer();
+    if (function == "gfx_force_wireframe") return run_force_wireframe();
+    return fail("unknown-function");
 }
