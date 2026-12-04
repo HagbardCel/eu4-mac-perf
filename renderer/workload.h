@@ -294,6 +294,8 @@ typedef enum {
     EU4_OP_DRAW = 0,
     EU4_OP_CLEAR,
     EU4_OP_BUFFER_UPDATE,
+    EU4_OP_BUFFER_DESTROY,
+    EU4_OP_BUFFER_RECREATE,
     EU4_OP_TEXTURE_UPDATE,
     EU4_OP_FRAME
 } Eu4OperationKind;
@@ -342,11 +344,22 @@ typedef struct {
 } Eu4TextureUpdate;
 
 typedef struct {
+    uint32_t buffer;
+} Eu4BufferDestroy;
+
+typedef struct {
+    uint32_t buffer;
+    Eu4Bytes data;
+} Eu4BufferRecreate;
+
+typedef struct {
     Eu4OperationKind kind;
     union {
         Eu4DrawOperation draw;
         Eu4Clear clear;
         Eu4BufferUpdate buffer_update;
+        Eu4BufferDestroy buffer_destroy;
+        Eu4BufferRecreate buffer_recreate;
         Eu4TextureUpdate texture_update;
     } value;
 } Eu4Operation;

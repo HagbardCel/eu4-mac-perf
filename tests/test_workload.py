@@ -347,6 +347,11 @@ class OrderedWorkloadContractTests(unittest.TestCase):
             "feedback alias": (
                 lambda directory, d: feedback_alias(d), "invalid_input",
                 "samples the attachment it writes"),
+            "buffer used after destruction": (
+                lambda directory, d: d["operations"].extend([
+                    {"kind": "buffer_destroy", "buffer": "vertex-buffer"},
+                    dict(d["operations"][0])]),
+                "invalid_input", "destroyed"),
             "texture update without identity": (
                 lambda directory, d: d["operations"].append(
                     {"kind": "texture_update", "level": 0}),

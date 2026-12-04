@@ -991,6 +991,27 @@ static Eu4Status load_operation(Eu4Loader *loader, Eu4Workload *workload,
         update->level = (int32_t)level;
         return EU4_OK;
     }
+    if ([kind isEqualToString:@"buffer_destroy"]) {
+        operation->kind = EU4_OP_BUFFER_DESTROY;
+        return loader_buffer_index(loader, workload,
+                                   eu4_io_string(record, @"buffer"),
+                                   &operation->value.buffer_destroy.buffer,
+                                   reason, size);
+    }
+    if ([kind isEqualToString:@"buffer_recreate"]) {
+        operation->kind = EU4_OP_BUFFER_RECREATE;
+        Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
+        Eu4Status status = loader_buffer_index(
+            loader, workload, eu4_io_string(record, @"buffer"),
+            &recreate->buffer, reason, size);
+        if (status != EU4_OK) return status;
+        if (!resource_bytes(loader, record, @"data", &recreate->data)) {
+            return fail(reason, size,
+                        @"buffer recreate %lu is missing its payload",
+                        (unsigned long)i);
+        }
+        return EU4_OK;
+    }
     if ([kind isEqualToString:@"copy"]) {
         return unsupported(reason, size,
                            @"operation %@ has no admitted execution semantics", kind);
@@ -1785,13 +1806,17 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
        effective indices a later draw decodes. */
     bool *indexed = (bool *)calloc(workload->buffer_count == 0 ? 1 :
                                    workload->buffer_count, sizeof(bool));
+    bool *alive = (bool *)calloc(workload->buffer_count == 0 ? 1 :
+                                 workload->buffer_count, sizeof(bool));
     uint8_t **effective = (uint8_t **)calloc(workload->buffer_count == 0 ? 1 :
                                              workload->buffer_count, sizeof(uint8_t *));
-    if (indexed == NULL || effective == NULL) {
+    if (indexed == NULL || effective == NULL || alive == NULL) {
         free(indexed);
         free(effective);
+        free(alive);
         return fail(reason, reason_size, @"out of memory");
     }
+    for (size_t i = 0; i < workload->buffer_count; i++) alive[i] = true;
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
         if (operation->kind == EU4_OP_DRAW && operation->value.draw.draw.indexed &&
@@ -1817,10 +1842,21 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             const Eu4Target *target = &workload->targets[draw->target];
             const uint8_t *index_bytes = NULL;
             size_t index_size = 0;
-            if (draw->draw.indexed) {
-                if (draw->draw.index_buffer >= workload->buffer_count) {
+            for (size_t j = 0; j < draw->attribute_count; j++) {
+                uint32_t bound = draw->attributes[j].buffer_index;
+                if (bound != EU4_NO_BUFFER &&
+                    (bound >= workload->buffer_count || !alive[bound])) {
                     result = fail(reason, reason_size,
-                                  @"operation %zu indexes a missing buffer", i);
+                                  @"operation %zu reads a destroyed buffer", i);
+                    break;
+                }
+            }
+            if (result != EU4_OK) break;
+            if (draw->draw.indexed) {
+                if (draw->draw.index_buffer >= workload->buffer_count ||
+                    !alive[draw->draw.index_buffer]) {
+                    result = fail(reason, reason_size,
+                                  @"operation %zu indexes a destroyed buffer", i);
                     break;
                 }
                 if (effective[draw->draw.index_buffer] != NULL) {
@@ -1899,9 +1935,9 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
         }
         if (operation->kind == EU4_OP_BUFFER_UPDATE) {
             const Eu4BufferUpdate *update = &operation->value.buffer_update;
-            if (update->buffer >= workload->buffer_count) {
+            if (update->buffer >= workload->buffer_count || !alive[update->buffer]) {
                 result = fail(reason, reason_size,
-                              @"operation %zu updates a missing buffer", i);
+                              @"operation %zu updates a destroyed buffer", i);
                 break;
             }
             size_t size = workload->buffers[update->buffer].bytes.size;
@@ -1956,6 +1992,36 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             }
             continue;
         }
+        if (operation->kind == EU4_OP_BUFFER_DESTROY) {
+            uint32_t buffer = operation->value.buffer_destroy.buffer;
+            if (buffer >= workload->buffer_count || !alive[buffer]) {
+                result = fail(reason, reason_size,
+                              @"operation %zu destroys a missing or dead buffer", i);
+                break;
+            }
+            alive[buffer] = false;
+            continue;
+        }
+        if (operation->kind == EU4_OP_BUFFER_RECREATE) {
+            const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
+            if (recreate->buffer >= workload->buffer_count ||
+                alive[recreate->buffer]) {
+                result = fail(reason, reason_size,
+                              @"operation %zu recreates a live or missing buffer", i);
+                break;
+            }
+            if (!valid_bytes(recreate->data)) {
+                result = fail(reason, reason_size,
+                              @"operation %zu recreates with no payload", i);
+                break;
+            }
+            ((Eu4Buffer *)&workload->buffers[recreate->buffer])->bytes =
+                recreate->data;
+            free(effective[recreate->buffer]);
+            effective[recreate->buffer] = NULL;
+            alive[recreate->buffer] = true;
+            continue;
+        }
         if (operation->kind == EU4_OP_FRAME) {
             if (i == 0) {
                 result = fail(reason, reason_size,
@@ -1969,6 +2035,7 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     for (size_t i = 0; i < workload->buffer_count; i++) free(effective[i]);
     free(effective);
     free(indexed);
+    free(alive);
     return result;
 }
 
