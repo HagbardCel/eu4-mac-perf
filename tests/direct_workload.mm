@@ -347,7 +347,7 @@ static GLuint compile_control_program(const char *vertex_source,
     return program;
 }
 
-static int run_cube_observation_control(NSString *output) {
+static int run_cube_observation_control(NSString *output, bool inject_error) {
     void *context = NULL, *pixel_format = NULL;
     char reason[512] = {0};
     if (eu4_gl_context_open(&context, &pixel_format, reason, sizeof(reason)) !=
@@ -412,6 +412,7 @@ static int run_cube_observation_control(NSString *output) {
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_STENCIL_TEST);
 
+    if (inject_error) glEnable(0xFFFFu); /* GL_INVALID_ENUM, deliberately pending */
     eu4_observer_configure(output.UTF8String, 0, NULL, 0);
     eu4_observer_operation(0);
     eu4_observed_draw_arrays(GL_TRIANGLES, 0, 6);
@@ -424,7 +425,7 @@ int main(int argc, char **argv) {
         NSString *input = nil;
         NSString *output = nil;
         bool capture = false, depth = false, rgb_texture = false;
-        bool cube_observation = false;
+        bool cube_observation = false, preexisting_error = false;
         for (int i = 1; i < argc; i++) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
             if ([flag isEqualToString:@"--capture"]) capture = true;
@@ -432,6 +433,8 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--rgb-texture"]) rgb_texture = true;
             else if ([flag isEqualToString:@"--observe-cube-inconsistent"])
                 cube_observation = true;
+            else if ([flag isEqualToString:@"--observe-preexisting-error"])
+                preexisting_error = true;
             else if ([flag isEqualToString:@"--input"] && i + 1 < argc) input = @(argv[++i]);
             else if ([flag isEqualToString:@"--out"] && i + 1 < argc) output = @(argv[++i]);
             else {
@@ -455,7 +458,8 @@ int main(int argc, char **argv) {
             return run_capture_control(input, output, depth ? 1 : 0,
                                        rgb_texture ? 1 : 0);
         }
-        if (cube_observation) return run_cube_observation_control(output);
+        if (cube_observation || preexisting_error)
+            return run_cube_observation_control(output, preexisting_error);
         /* The borrowed byte views are only valid while these objects live. */
         NSData *seed __attribute__((objc_precise_lifetime)) =
             read_blob(input, "blobs/seed.bgra");

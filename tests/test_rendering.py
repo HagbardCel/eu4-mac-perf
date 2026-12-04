@@ -27,24 +27,32 @@ def image_rows(*rows: list[tuple[int, ...]], repeat: int = 1) -> bytes:
         b"".join(bytes(pixel) * repeat for pixel in row) * 2 for row in rows)
 
 class RenderingTests(unittest.TestCase):
+    def test_native_observation_argument_rejects_malformed(self):
+        executable = support.host(self, "gl")
+        for value in ("1:2junk", "-1:2", "1:", "1:4294967296",
+                      "18446744073709551616:1", "+1:2"):
+            with self.subTest(value=value):
+                completed = subprocess.run(
+                    [str(executable), "--input",
+                     str(support.FIXTURES / "tiny-gl"), "--out",
+                     str(support.scratch(self)), "--mode", "draw",
+                     "--observe", value], capture_output=True, text=True)
+                self.assertEqual(completed.returncode, 2, value)
+
     def test_rgb8_target_rejects_srgb_declaration(self):
         directory, document = support.copy("tiny-gl", support.scratch(self))
         document["target"]["internal_format"] = 0x8051
         document["target"]["color_bits"] = [8, 8, 8, 0]
         document["target"]["srgb"] = True
         support.write_workload(directory, document)
-        report = replay("gl", directory, support.scratch(self))
-        self.assertEqual((report["execution"], report["exit_code"]),
-                         ("invalid_input", 2), report)
-        self.assertIn("srgb declaration", report["reason"].lower())
+        support.assert_refusal(self, "gl", directory, None, "invalid_input",
+                               "srgb declaration")
 
         document["target"]["srgb"] = False
         document["target"]["color_bits"] = [8, 8, 8, 8]
         support.write_workload(directory, document)
-        report = replay("gl", directory, support.scratch(self))
-        self.assertEqual((report["execution"], report["exit_code"]),
-                         ("invalid_input", 2), report)
-        self.assertIn("component precision", report["reason"].lower())
+        support.assert_refusal(self, "gl", directory, None, "invalid_input",
+                               "component precision")
 
     def test_public_fixture_rendering_contract(self):
         support.host(self, "gl")
@@ -1076,56 +1084,6 @@ vertex vout vertex_main(vin in [[stage_in]],
             self.assertIn("omission", report["reason"])
             self.assertFalse((out / "result.bgra").exists())
 
-    def test_metal_observation_non_aligned_extent(self):
-        support.host(self, "metal")
-        directory, document = support.ordered_fixture(support.scratch(self))
-        support.add_resource(directory, document, "quad",
-                             support.quad_geometry())
-        support.add_resource(
-            directory, document, "fill-vertex",
-            b"#version 120\nattribute vec2 in_POSITION;\nvarying vec2 v_uv;\n"
-            b"void main() { v_uv = in_POSITION * 0.5 + 0.5;\n"
-            b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
-        support.add_resource(
-            directory, document, "fill-fragment",
-            b"#version 120\nvarying vec2 v_uv;\n"
-            b"void main() { float top = step(0.25, v_uv.y);\n"
-            b" gl_FragColor = vec4(top, 0.0, 1.0 - top, 1.0); }\n")
-        document["programs"] = [{"id": "p", "vertex": {"source": "fill-vertex"},
-                                 "fragment": {"source": "fill-fragment"}}]
-        document["targets"] = [{
-            "id": "output", "width": 5, "height": 3,
-            "internal_format": 0x8058, "samples": 1, "depth_bits": 0,
-            "stencil_bits": 0, "color_bits": [8, 8, 8, 8], "srgb": False,
-            "initialization": "clear", "clear_color": [0, 0, 0, 1]}]
-        document["output"] = "output"
-        state = support.render_state()
-        state["viewport"] = [0, 0, 5, 3]
-        document["operations"] = [{
-            "kind": "draw", "target": "output", "program": "p",
-            "state": state,
-            "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
-                     "base_vertex": 0, "instance_count": 1},
-            "attributes": [support.attribute(buffer="quad")],
-            "uniforms": [], "samplers": [], "texture_bindings": []}]
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
-        out = support.scratch(self)
-        report = replay("metal", directory, out, program=program,
-                        observations=[(0, 0)])
-        self.assertTrue(report["ok"], report)
-        manifest = json.loads((out / "observations.json").read_text())
-        record, = manifest["observations"]
-        self.assertEqual((record["width"], record["height"]), (5, 3))
-        self.assertEqual(record["layout"], "BGRA8")
-        self.assertEqual(record["origin"], "top_left")
-        observed = (out / record["file"]).read_bytes()
-        self.assertEqual(len(observed), 5 * 3 * 4)
-        self.assertEqual(observed, (out / "result.bgra").read_bytes())
-        red = bytes([0, 0, 255, 255])
-        blue = bytes([255, 0, 0, 255])
-        self.assertEqual(observed, (red * 5) * 2 + blue * 5)
-
     def test_single_draw_and_ordered_execution_are_equivalent(self):
         support.host(self, "gl")
         support.host(self, "metal")
@@ -1161,44 +1119,26 @@ vertex vout vertex_main(vin in [[stage_in]],
         schedule = [(2, 0), (3, 1), (10, 1)]
         operation_count = len(document["operations"])
 
-        gl_plain_out = support.scratch(self)
-        gl_plain = replay("gl", directory, gl_plain_out)
-        metal_plain_out = support.scratch(self)
-        metal_plain = replay("metal", directory, metal_plain_out,
-                             program=program)
-        self.assertTrue(gl_plain["ok"], gl_plain)
-        self.assertTrue(metal_plain["ok"], metal_plain)
-        self.assertTrue(compare_pixels(
-            (gl_plain_out / "result.bgra").read_bytes(),
-            (metal_plain_out / "result.bgra").read_bytes(),
-            width=4, height=4, reference_layout="BGRA8",
-            reference_origin="lower_left", actual_layout="BGRA8",
-            actual_origin="top_left")["exact"])
-
-        gl_out = support.scratch(self)
-        gl = replay("gl", directory, gl_out, observations=schedule)
-        metal_out = support.scratch(self)
-        metal = replay("metal", directory, metal_out, program=program,
-                       observations=schedule)
-        self.assertTrue(gl["ok"], gl)
-        self.assertTrue(metal["ok"], metal)
-        # Selection is transparent on both backends.
-        self.assertEqual((gl_out / "result.bgra").read_bytes(),
-                         (gl_plain_out / "result.bgra").read_bytes())
-        self.assertEqual((metal_out / "result.bgra").read_bytes(),
-                         (metal_plain_out / "result.bgra").read_bytes())
-        gl_manifest = json.loads((gl_out / "observations.json").read_text())
-        metal_manifest = json.loads(
-            (metal_out / "observations.json").read_text())
-        self.assertEqual(gl_manifest["execution"], "completed")
-        self.assertEqual(metal_manifest["execution"], "completed")
-        for out, manifest, origin in (
-                (gl_out, gl_manifest, "lower_left"),
-                (metal_out, metal_manifest, "top_left")):
+        runs = {}
+        for backend, backend_program in (("gl", None), ("metal", program)):
+            plain_out = support.scratch(self)
+            plain = replay(backend, directory, plain_out, program=backend_program)
+            self.assertTrue(plain["ok"], plain)
+            out = support.scratch(self)
+            observed = replay(backend, directory, out,
+                              program=backend_program, observations=schedule)
+            self.assertTrue(observed["ok"], observed)
+            self.assertEqual((out / "result.bgra").read_bytes(),
+                             (plain_out / "result.bgra").read_bytes())
+            manifest = json.loads((out / "observations.json").read_text())
+            self.assertEqual(manifest["execution"], "completed")
             final = next(item for item in manifest["observations"]
                          if (item["operation"], item["target"]) == (10, 1))
             self.assertEqual((out / final["file"]).read_bytes(),
                              (out / "result.bgra").read_bytes())
+            runs[backend] = (out, manifest)
+        gl_out, gl_manifest = runs["gl"]
+        metal_out, metal_manifest = runs["metal"]
 
         # The ordered comparator evaluates the native artifacts; the schedule
         # is sparse from the boundary, so no verified prefix is claimed.
@@ -1224,22 +1164,17 @@ vertex vout vertex_main(vin in [[stage_in]],
         red["bytes"] = len(body)
         red["sha256"] = sha256_bytes(body)
         (mutated_input / "workload.json").write_text(json.dumps(mutated_document))
-        mutated_gl_out = support.scratch(self)
-        mutated_gl = replay("gl", mutated_input, mutated_gl_out,
-                            observations=schedule)
-        mutated_metal_out = support.scratch(self)
-        mutated_metal = replay("metal", mutated_input, mutated_metal_out,
-                               program=program, observations=schedule)
-        self.assertTrue(mutated_gl["ok"], mutated_gl)
-        self.assertTrue(mutated_metal["ok"], mutated_metal)
-        mutated_manifests = []
-        for candidate_out in (mutated_gl_out, mutated_metal_out):
-            candidate_manifest = json.loads(
-                (candidate_out / "observations.json").read_text())
-            mutated_manifests.append(candidate_manifest)
+        mutated_runs = {}
+        for backend, backend_program in (("gl", None), ("metal", program)):
+            out = support.scratch(self)
+            observed = replay(backend, mutated_input, out,
+                              program=backend_program, observations=schedule)
+            self.assertTrue(observed["ok"], observed)
+            manifest = json.loads((out / "observations.json").read_text())
+            mutated_runs[backend] = (out, manifest)
             causal = compare_observations(
-                gl_manifest, candidate_manifest, reference_dir=gl_out,
-                candidate_dir=candidate_out, first_operation=0,
+                gl_manifest, manifest, reference_dir=gl_out,
+                candidate_dir=out, first_operation=0,
                 operation_count=operation_count)
             self.assertEqual(causal["status"], "divergent", causal)
             self.assertEqual(
@@ -1249,11 +1184,58 @@ vertex vout vertex_main(vin in [[stage_in]],
                            item["statistics"] for item in causal["comparisons"]}
             for boundary in ((2, 0), (3, 1)):
                 self.assertFalse(comparisons[boundary]["exact"], boundary)
+        mutated_gl_out, mutated_gl_manifest = mutated_runs["gl"]
+        mutated_metal_out, mutated_metal_manifest = mutated_runs["metal"]
         cross = compare_observations(
-            mutated_manifests[0], mutated_manifests[1],
+            mutated_gl_manifest, mutated_metal_manifest,
             reference_dir=mutated_gl_out, candidate_dir=mutated_metal_out,
             first_operation=0, operation_count=operation_count)
         self.assertEqual(cross["status"], "exact", cross)
+
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        support.add_resource(
+            directory, document, "fill-vertex",
+            b"#version 120\nattribute vec2 in_POSITION;\nvarying vec2 v_uv;\n"
+            b"void main() { v_uv = in_POSITION * 0.5 + 0.5;\n"
+            b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        support.add_resource(
+            directory, document, "fill-fragment",
+            b"#version 120\nvarying vec2 v_uv;\n"
+            b"void main() { float top = step(0.25, v_uv.y);\n"
+            b" gl_FragColor = vec4(top, 0.0, 1.0 - top, 1.0); }\n")
+        document["program"] = {"vertex": {"source": "fill-vertex"},
+                               "fragment": {"source": "fill-fragment"}}
+        document["target"].pop("initial_color", None)
+        document["target"].update(width=5, height=3, depth_bits=0,
+                                  stencil_bits=0, initialization="clear",
+                                  clear_color=[0, 0, 0, 1])
+        document["attributes"] = [support.attribute(
+            buffer="vertex-buffer", stride=20, offset=0)]
+        document["uniforms"] = []
+        document["samplers"] = []
+        document["texture_bindings"] = []
+        document["state"] = support.render_state()
+        document["state"]["viewport"] = [0, 0, 5, 3]
+        support.as_ordered(document, target="output", program="p")
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        out = support.scratch(self)
+        report = replay("metal", directory, out, program=program,
+                        observations=[(0, 0)])
+        self.assertTrue(report["ok"], report)
+        manifest = json.loads((out / "observations.json").read_text())
+        record, = manifest["observations"]
+        self.assertEqual((record["width"], record["height"]), (5, 3))
+        self.assertEqual(record["layout"], "BGRA8")
+        self.assertEqual(record["origin"], "top_left")
+        observed = (out / record["file"]).read_bytes()
+        self.assertEqual(len(observed), 5 * 3 * 4)
+        self.assertEqual(observed, (out / "result.bgra").read_bytes())
+        red = bytes([0, 0, 255, 255])
+        blue = bytes([255, 0, 0, 255])
+        self.assertEqual(observed, (red * 5) * 2 + blue * 5)
+
 
     def test_texture_formats_levels_and_sampler_state(self):
         support.host(self, "gl")
@@ -1585,10 +1567,8 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                 "unit": 0, "texture": "surface",
                 "sampler": support.nearest_sampler()}]
         support.write_workload(directory, mismatch)
-        refused = replay("gl", directory, support.scratch(self))
-        self.assertEqual((refused["execution"], refused["exit_code"]),
-                         ("unsupported", 3), refused)
-        self.assertIn("requires native target", refused["reason"])
+        support.assert_refusal(self, "gl", directory, None, "unsupported",
+                               "requires native target")
 
         # The cube level representation rejects incomplete faces, a
         # simultaneously supplied 2D payload and a non-square face set.
@@ -1597,7 +1577,7 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
             ("incomplete", lambda level: level.update(faces=faces[:5]),
              "six cube faces"),
             ("both", lambda level: level.update(data="cube-face-0"),
-             "both cube faces and a 2D payload"),
+             "both cube faces and a 2d payload"),
             ("square", lambda level: level.update(width=4, row_stride=16),
              "not square"),
         ]:
@@ -1607,19 +1587,21 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                 refusal_document = json.loads(json.dumps(document))
                 refusal_document["textures"][0]["levels"] = [level]
                 support.write_workload(directory, refusal_document)
-                refused = replay("gl", directory, support.scratch(self))
-                self.assertEqual(refused["execution"], "invalid_input", refused)
-                self.assertIn(expected_reason, refused["reason"])
+                support.assert_refusal(self, "gl", directory, None,
+                                       "invalid_input", expected_reason)
 
-    def test_cube_face_extent_mismatch_is_refused_before_readback(self):
-        completed = subprocess.run(
-            [str(support.direct(self, "arm64")),
-             "--observe-cube-inconsistent",
-             "--input", str(support.FIXTURES / "tiny-gl"),
-             "--out", str(support.scratch(self))],
-            capture_output=True, text=True)
-        self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("cube_face_extent_mismatch", completed.stderr)
+    def test_native_observer_safety_controls(self):
+        for flag, code, reason in (
+                ("--observe-cube-inconsistent", 7, "cube_face_extent_mismatch"),
+                ("--observe-preexisting-error", 9, "preexisting_gl_error")):
+            with self.subTest(flag=flag):
+                completed = subprocess.run(
+                    [str(support.direct(self, "arm64")), flag,
+                     "--input", str(support.FIXTURES / "tiny-gl"),
+                     "--out", str(support.scratch(self))],
+                    capture_output=True, text=True)
+                self.assertEqual(completed.returncode, code)
+                self.assertIn(reason, completed.stderr)
 
     def test_shared_program_attribute_value_transitions(self):
         support.host(self, "gl")

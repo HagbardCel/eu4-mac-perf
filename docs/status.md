@@ -134,6 +134,20 @@ disposition receipt and conversion receipt are retained under
 `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and are not protected evidence.
 [Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
 
+### Proposed G2 completion boundary (pending operator approval)
+
+The proposed boundary for G2 infrastructure completion is: the unified canonical
+ordered workload; correct persistent GL and Metal execution for the admitted
+capability domain; shared scheduled intermediate observations; reliable exact
+ordered comparison; independent qualification of the observation mechanism; the
+existing mandatory cases preserved; authentic causal GL development execution;
+and the authentic Metal capability inventory. Exact complete authentic-frame
+equivalence, complete authentic shader coverage and full authentic Metal
+execution are explicitly **deferred** to subsequent scientific work. The
+authentic menu frame remains unqualified and no `workloads/menu-frame` case is
+admitted. This boundary is a recommendation pending operator approval; it is not
+recorded as an approved scope.
+
 ## Ordered OpenGL execution — historical development controls
 
 The OpenGL backend now executes the ordered form of the workload contract in

@@ -56,6 +56,29 @@ static int finish(NSString *directory, Eu4Status status, NSDictionary *detail,
     return status_code(status);
 }
 
+static bool parse_observation_identity(const char *text, uint32_t *operation,
+                                      uint32_t *target) {
+    if (text == NULL || text[0] < '0' || text[0] > '9') return false;
+    char *end = NULL;
+    errno = 0;
+    unsigned long long operation_value = strtoull(text, &end, 10);
+    if (errno != 0 || end == text || *end != ':' ||
+        operation_value > UINT32_MAX) {
+        return false;
+    }
+    const char *second = end + 1;
+    if (second[0] < '0' || second[0] > '9') return false;
+    errno = 0;
+    unsigned long long target_value = strtoull(second, &end, 10);
+    if (errno != 0 || end == second || *end != '\0' ||
+        target_value > UINT32_MAX) {
+        return false;
+    }
+    *operation = (uint32_t)operation_value;
+    *target = (uint32_t)target_value;
+    return true;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
@@ -120,9 +143,9 @@ int main(int argc, char **argv) {
                           @"out of memory for the observation schedule");
         }
         for (size_t i = 0; i < observation_count; i++) {
-            unsigned operation = 0, target = 0;
-            if (sscanf(observe_arguments[i].UTF8String, "%u:%u", &operation,
-                       &target) != 2) {
+            uint32_t operation = 0, target = 0;
+            if (!parse_observation_identity(observe_arguments[i].UTF8String,
+                                            &operation, &target)) {
                 free(observations);
                 eu4_workload_release(&workload);
                 return finish(output, EU4_INVALID_INPUT, nil,

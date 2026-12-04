@@ -960,7 +960,6 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     workload, directory, reference, seed, _evidence = prepared
     width, height = workload["target"]["width"], workload["target"]["height"]
     seed_declaration = workload["target"]["initial_color"]
-    translated = case["architecture"] == "x86_64"
 
     observations = {}
     for mode in ("draw", "omit"):
@@ -1273,13 +1272,7 @@ def ordered_continuity_problems(rows: list[dict], draws: list[dict],
     names: dict[str, object] = {}
     for ordinal, draw in enumerate(draws):
         restore, post = rows[ordinal * 2:ordinal * 2 + 2]
-        if (restore.get("phase"), post.get("phase")) != ("restore", "post"):
-            problems.append(f"{mode} draw {ordinal} has no restore/post pair")
-            continue
         for phase, row in (("restore", restore), ("post", post)):
-            if row.get("operation") != draw["operation_index"]:
-                problems.append(
-                    f"{mode} draw {ordinal} {phase} operation identity differs")
             expected_submitted = 0 if mode == "omit" or phase == "restore" else 1
             expected_count = 0 if mode == "omit" else (
                 ordinal if phase == "restore" else ordinal + 1)
@@ -1293,10 +1286,6 @@ def ordered_continuity_problems(rows: list[dict], draws: list[dict],
             before = restore["continuity"].get(key)
             if not before or before != post["continuity"].get(key):
                 problems.append(f"{mode} draw {ordinal} continuity failed on {key}")
-        if post["submitted"] != int(mode == "draw"):
-            problems.append(f"{mode} draw {ordinal} has an incorrect submission witness")
-        if restore["submitted"] != 0:
-            problems.append(f"{mode} draw {ordinal} submitted during restore")
         target = targets[draw["target"]]
         expected_continuity = {
             "framebuffer_status": 0x8CD5, "draw_buffer": 0x8CE0,
@@ -1327,7 +1316,6 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     width, height = output["width"], output["height"]
     draws = ordered_draws(workload)
     targets = {item["id"]: item for item in workload["targets"]}
-    translated = case["architecture"] == "x86_64"
     problems: list[str] = []
     observations = {}
     schedule = ordered_observation_schedule(workload)

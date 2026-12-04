@@ -52,28 +52,10 @@ textures. The retained event stream does not record the original compressed
 blocks or the `other` internal format, so this residual is bounded by the
 retained evidence; it is not corrected by a tolerance.
 
-The final-frame divergence is **not** explained by 433. A new causal mutation
-on the reconstructed workload changed the 433 producer's vertex buffer and a
-producer uniform: texture 433 changed by 1,706,007 pixels (maximum 184), while
-bloom texture 443 after its producer and the final framebuffer were
-byte-identical. Texture 433 is therefore not load-bearing for this final image.
-This supersedes the earlier historical `UNIFORM0` mutation, which ran on the old
-captured-state implementation.
-
-The final `RestoreScene` composite is operation 283 (event 291). Operation 275,
-earlier misidentified as the composite, is a bloom prepass. The composite's
-descriptor and render state match the intended workload; static texture 442 is
-exact by digest and target-backed bloom texture 443 was observed exact after its
-producer at operation 281. Changing the preceding clear at operation 282 to
-green versus blue left the composite and final framebuffer pixel-identical in
-RGB and alpha, so the tested destination perturbation does not explain the
-residual. The remaining explanation is the composite shader evaluation or an
-unobserved execution factor; no original intermediate composite observation is
-retained, so a differential can falsify hypotheses but cannot establish equality
-with an unobserved original intermediate value. No full-frame exactness is
-claimed. A controlled variant that treats the final attachment as sRGB-encoded
-was falsified: it diverges on 1,927,499 pixels (mean absolute error 51.8), so
-that sRGB-state hypothesis is not supported for this workload.
+The final-frame residual is **not** explained by texture 433 or by the composite
+destination; the causal mutation and effective destination-perturbation
+experiments are recorded in [the composite diagnostics](#composite-state-check-and-dependency-diagnostics)
+below. No full-frame exactness is claimed.
 
 ## Evidence limitations recorded with the conversion
 
@@ -150,9 +132,16 @@ programs (285 operations) were refused:
 
 The dominant refusal is the target-backed-sampler restriction in `prog-331`,
 which covers 252 of the 317 draws. Successful translation of every program would
-still not establish authentic Metal execution: the current Metal backend refuses
-constant attributes and cube textures, and the authentic frame uses both. The
-retained inventory is `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/translation-inventory.json`.
+still not establish authentic Metal execution. The retained backend capability
+gaps are:
+
+| Backend gap | Authentic-frame impact |
+| --- | --- |
+| Constant vertex attributes refused | The frame uses captured constant attributes. |
+| Cube textures refused | The frame samples the skybox cube. |
+| RGB8 color attachments refused | The terrain prepass target is RGB8. |
+
+The retained inventory is `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/translation-inventory.json`.
 
 ## Consequence
 
