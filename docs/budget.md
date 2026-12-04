@@ -5,11 +5,12 @@ By operator approval on 2026-12-04, the original 22,500 consolidation ceiling is
 superseded by an exceptional maximum of **24,175** maintained physical lines.
 The preferred target remains 24,000 and the architectural budget remains 29,500.
 
-**Measured current total: 24,174.** This is 174 above the preferred target of
-24,000 and 1 below the approved exceptional maximum of 24,175. No scientific
-control was removed and no source was artificially compressed. This section
-records the actual reductions and the additions required by the corrective
-controls.
+**Measured current total: 25,603.** The consolidated baseline was 24,174. The
+workbench expansion described below adds 1,429 maintained physical lines and
+therefore exceeds the previous exceptional maximum of 24,175 by 1,428 lines. It
+remains inside the 29,500 architectural target with 3,897 lines of headroom.
+The increase requires explicit operator approval under the growth policy; this
+document records it and does not treat it as approved.
 
 ## Current functional census
 
@@ -39,6 +40,34 @@ primitives +20, canonical workload +15 and tests +168. The shared ordered
 constructors and helper merges offset part of the test growth but not all of it;
 the final review-mandated sticky/association/assertion controls account for the
 remaining increase.
+
+## Workbench expansion census
+
+This development pass implements the approved work packages for native tools,
+evidence inspection and shader translation. The census is measured from
+`dac6b496` to `c74fba5b` plus the final inventory control.
+
+| Responsibility | Baseline | Current | Net |
+| --- | ---: | ---: | ---: |
+| Canonical workload contract (inspection) | 2,795 | 3,111 | +316 |
+| Metal backend (stage scope and cubes) | 3,121 | 3,192 | +71 |
+| Acquisition, adapters and replay (sampler stages) | 3,982 | 4,002 | +20 |
+| Shader translation (provenance, LOD, stages, cubes, derivatives, extents) | 921 | 1,193 | +272 |
+| Native agent integration | 793 | 874 | +81 |
+| Shared enabling primitives (discovery, diagnostics) | 884 | 1,084 | +200 |
+| Tests | 6,204 | 6,637 | +433 |
+| **Total** | **24,174** | **25,603** | **+1,429** |
+
+Per work package the measured growth is: native tools +81 (planning 60–135),
+evidence inspection and diagnostics +516 implementation plus its tests (planning
+150–350 total, so the implementation overran the planning estimate by
+consolidating discovery, inspection and pixel diagnostics into the two existing
+owners), and shader translation +363 implementation plus its tests (planning
+450–1,100 total). The test census includes the new native-tool, inspection,
+discovery, diagnostic, sampler-parameter, explicit-LOD, stage-scope, cube,
+derivative and authentic-inventory controls.
+
+No scientific control was removed and no source was artificially compressed.
 
 ## Delivered reductions
 

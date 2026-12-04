@@ -84,6 +84,27 @@ The menu-frame reproduction is regression detection against the previous
 candidate output, not original-EU4 equivalence and not admission of the frame.
 See [the reconstruction note](knowledge/renderer/menu_frame_reconstruction.md).
 
+## Workbench expansion verification (development)
+
+Executed on the expanded source closure; none of these results is independent
+qualification.
+
+| Control | Result |
+| --- | --- |
+| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 86 tests, all pass; five evidence- or host-dependent cases skipped |
+| Native DSH integration (`node --test dsh/plugin/tests/integration.test.js`) | 6 tests, all pass |
+| Trusted qualification self-test | all ten mandatory cases returned `exact`; `--self-test` never produces an aggregate pass |
+| Native tool surface | `eu4_replay` ordered observations, `eu4_compare` image and manifest modes, `eu4_translate` and `eu4_inspect` route through the existing CLIs; path admission and mixed-mode refusal are unchanged |
+| Evidence discovery and inspection | the evidence root's existing workload, function, rendering, qualification and research records are enumerated without reading payloads; a declared operation, resource or program is inspectable |
+| Diagnostic access | reference inputs may name `evidence:research/...`; protected evidence and qualification references remain unreachable |
+| Authentic shader inventory | 304 of 317 menu-frame draws translate (16 of 17 programs); the remaining three programs declare a 23-element array against an 18/19-element captured interface and access beyond that prefix |
+| Focused translation controls | exact GL/Metal output for a target-backed sampler parameter, explicit LOD, active vertex-stage sampling, cube sampling and fragment derivative sign |
+| Image diagnostics | divergence extent, per-channel errors and bounded sample pixels are reported in addition to exact equality |
+
+The authentic inventory result is a translation-coverage result. It does not
+establish that every translated program renders correctly, and the remaining
+evidence contradiction is not resolved by tooling.
+
 ## Authoritative independent qualification
 
 The current authoritative receipt is the consolidation qualification recorded
@@ -121,6 +142,10 @@ report SHA-256. Historical receipts are provenance, not current authority.
   offset, non-default depth range and instanced draws. These are explicit refusals,
   not approximations.
 - Complete-frame acquisition and live EU4 execution are not implemented.
+- The authentic menu-frame cannot yet execute as a complete Metal workload:
+  the Metal backend refuses RGB8 colour attachments, and three programs remain
+  untranslated because their declared uniform-array extent contradicts the
+  captured active interface.
 - Shader translation covers the qualified legacy subset only. Sampler-typed
   parameters, explicit LOD-only sampling, vertex-stage and cube sampling, plain
   derivatives and captured array-prefix extents are translated;

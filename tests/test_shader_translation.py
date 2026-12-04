@@ -17,7 +17,8 @@ from pathlib import Path
 
 from tests import support
 from tools import shader_translate
-from tools.evidence import sha256_bytes, sha256_file
+from tools.evidence import root, sha256_bytes, sha256_file, workload_resource
+from tools.workload_view import view
 
 Uniform = shader_translate.Uniform
 HAVE_COMPILERS = all(
@@ -162,6 +163,41 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertIn("eu4_dFdy(", effective)
         self.assertIn("return -dFdy(x);", effective)
         self.assertNotIn("eu4_dFdx", effective)
+
+    @unittest.skipUnless(HAVE_COMPILERS,
+                         "glslangValidator and spirv-cross are not installed")
+    def test_authentic_menu_frame_translation_inventory(self):
+        base = root() / "research/g2/menu-frame/input"
+        if not (base / "workload.json").is_file():
+            self.skipTest("the retained menu-frame workload is absent")
+        document = view(json.loads((base / "workload.json").read_text()))
+        grouped: dict[str, list[dict]] = {}
+        for operation in document["operations"]:
+            grouped.setdefault(operation.get("program"), []).append(operation)
+        accepted = refused = 0
+        refused_programs = set()
+        for index, program in enumerate(document["programs"]):
+            interface = shader_translate._program_interface(
+                document, grouped.get(program["id"], []))
+            attributes, samplers, uniforms, flipped = interface
+            try:
+                shader_translate.translate_program(
+                    workload_resource(document, base,
+                                      program["vertex"]["source"]),
+                    workload_resource(document, base,
+                                      program["fragment"]["source"]),
+                    {name: location
+                     for name, (location, _width) in attributes.items()},
+                    samplers, support.scratch(self) / f"program-{index}",
+                    uniforms=uniforms, flipped_samplers=flipped)
+            except shader_translate.TranslationError:
+                refused_programs.add(program["id"])
+                refused += len(grouped.get(program["id"], []))
+            else:
+                accepted += len(grouped.get(program["id"], []))
+        self.assertEqual((accepted, refused), (304, 13))
+        self.assertEqual(refused_programs,
+                         {"prog-310", "prog-262", "prog-346"})
 
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")

@@ -63,6 +63,28 @@ such invocations must respect the operator's protected-evidence policy.
 
 No additional sandboxing or authorization machinery is involved.
 
+## Discovery, inspection and diagnostic access
+
+`tools.evidence.inventory` enumerates the root's existing records: workload
+summaries from `workloads/*/input/workload.json`, import tiers and references,
+function and rendering verification records, the newest qualification receipts
+and research diagnostics. It writes no index and reads no payload. An invalid
+record is reported against its entry rather than aborting discovery.
+
+`tools.workload_view.inspect` summarizes one workload and selects one
+operation, resource or program. It normalizes through the canonical view, reads
+declared metadata only, and reports program sources and identities, targets and
+attachments, render state, attributes, uniforms and samplers, sampled textures,
+preceding producers and later consumers.
+
+The model-facing `eu4_inspect` tool exposes both operations. A model-supplied
+reference input may also use `evidence:<relative path>`, which resolves only
+under `$EU4_EVIDENCE_ROOT/research/`, the agent-readable diagnostic class.
+`workloads/`, `import/`, `original/` and `qualification/` are not reachable
+through that form; protected qualification references remain bound to the
+trusted validator. The diagnostic class is read-only in practice: the tool path
+admits only regular existing files or directories.
+
 ## Protected-evidence inventory
 
 Protected integrity is bound by path-and-SHA-256 manifests, not cardinality.
