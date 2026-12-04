@@ -7,6 +7,7 @@ the current backend cannot execute (unsupported).
 
 from __future__ import annotations
 
+import json
 import unittest
 
 import struct
@@ -72,6 +73,31 @@ class WorkloadContractTests(unittest.TestCase):
         cases = {
             "mistyped uniforms collection": (lambda d: d.__setitem__("uniforms", {}),
                                              "invalid_input", "array"),
+            "missing attributes collection": (lambda d: d.pop("attributes"),
+                                             "invalid_input", "attribute must be an array"),
+            "missing uniforms collection": (lambda d: d.pop("uniforms"),
+                                           "invalid_input", "uniform must be an array"),
+            "missing samplers collection": (lambda d: d.pop("samplers"),
+                                           "invalid_input", "sampler must be an array"),
+            "negative mip level": (
+                lambda d: (texture(d, 0x8058, False, 2, 2, 8),
+                           d["textures"][0]["levels"][0].__setitem__(
+                               "level", -1)),
+                "invalid_input", "negative mip level"),
+            "missing base mip limit": (
+                lambda d: (texture(d, 0x8058, False, 2, 2, 8),
+                           d["textures"][0]["gl_sampler"].pop("base_level")),
+                "invalid_input", "incomplete mip level limits"),
+            "fractional base mip limit": (
+                lambda d: (texture(d, 0x8058, False, 2, 2, 8),
+                           d["textures"][0]["gl_sampler"].__setitem__(
+                               "base_level", 1.5)),
+                "invalid_input", "incomplete resource descriptor"),
+            "maximum below base mip limit": (
+                lambda d: (texture(d, 0x8058, False, 2, 2, 8),
+                           d["textures"][0]["gl_sampler"].update(
+                               base_level=2, max_level=1)),
+                "unsupported", "invalid level range"),
             "missing textures collection": (lambda d: d.pop("textures"),
                                             "invalid_input", "textures must be an array"),
             "contradictory srgb declaration": (
@@ -207,6 +233,40 @@ class ResourceResolutionTests(unittest.TestCase):
         with self.assertRaises(EvidenceError) as refused:
             workload_resource(document, directory, identity)
         self.assertIn("exactly one", str(refused.exception))
+
+
+    def test_canonical_view_reports_output_and_resources(self):
+        from tools.workload_view import view
+
+        document = json.loads(
+            (support.FIXTURES / "tiny-gl/workload.json").read_text())
+        document["textures"] = [{
+            "unit": 0, "target": 3553, "target_name": "2D",
+            "min_filter": 9728, "mag_filter": 9728,
+            "wrap_s": 33071, "wrap_t": 33071,
+            "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0,
+                           "max_lod": 1000.0, "lod_bias": 0.0,
+                           "base_level": 2, "max_level": 5,
+                           "compare_mode": 0, "compare_func": 515,
+                           "anisotropy": 1.0},
+            "levels": [{"level": 2, "width": 2, "height": 2,
+                        "internal_format": 32856, "layout": "BGRA8",
+                        "compressed": False, "row_stride": 8,
+                        "data": "pre-color"}]}]
+        canonical = view(document)
+        self.assertEqual(canonical["output"], "target-0")
+        self.assertEqual(canonical["resources"], document["resources"])
+        self.assertEqual(canonical["targets"][0]["id"], "target-0")
+        self.assertEqual(canonical["programs"][0]["id"], "program-0")
+        texture = canonical["textures"][0]
+        self.assertEqual((texture["base_level"], texture["max_level"]),
+                         (2, 5))
+        sampler = canonical["operations"][0]["texture_bindings"][0]["sampler"]
+        self.assertEqual(sampler["min_filter"], 9728)
+        self.assertEqual(sampler["gl_sampler"]["wrap_r"], 10497)
+        document["textures"][0]["gl_sampler"] = None
+        with self.assertRaisesRegex(ValueError, "incomplete mip level limits"):
+            view(document)
 
 
 class OrderedWorkloadContractTests(unittest.TestCase):
@@ -387,7 +447,7 @@ class OrderedWorkloadContractTests(unittest.TestCase):
             draw(None, "green"),
             draw("indices-b", "blue")]
         support.write_workload(directory, document)
-        out, posts = support.replay_observed(self, directory, 3)
+        out, posts = support.replay_posts(self, directory, 3)
         black = bytes([0, 0, 0, 0])
         green = bytes([0, 255, 0, 255])
         blue = bytes([255, 0, 0, 255])

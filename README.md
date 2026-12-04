@@ -98,9 +98,9 @@ maintained build.
 ## Translate a shader program
 
 `python3.14 -m tools.shader_translate` translates a workload's original GLSL
-programs to Metal Shading Language into a fresh derived artifact directory. For
-an ordered workload it translates each used program once and writes a program
-index; for the single-draw form it writes the one program artifact. It requires
+programs to Metal Shading Language into a fresh derived artifact directory. It
+translates each used program once and writes the program index (a one-program
+index for a one-draw workload). It requires
 `glslang` and `spirv-cross` (`brew install glslang spirv-cross`):
 
 ```

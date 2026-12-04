@@ -20,6 +20,7 @@ import sys
 import tempfile
 
 from tools.compare import compare_observations, compare_pixels
+from tools.workload_view import view as workload_view
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root,
                             legacy_gl_context, sha256_bytes, sha256_file, workload_record, workload_resource)
@@ -37,6 +38,7 @@ ALLOWLIST = (
     "renderer/metal/shaders.metal",
     "renderer/draw_semantics.h",
     "tools/shader_translate.py",
+    "tools/workload_view.py",
 )
 
 # The engine declaration is a trusted ABI: a candidate may implement it but may
@@ -45,6 +47,7 @@ TRUSTED_ABI = (
     "renderer/engine/gfx_set_constant_buffer.hpp",
     "renderer/gl/backend.h",
     "renderer/metal/backend.h",
+    "tools/workload_view.py",
 )
 
 CASES = {
@@ -226,6 +229,10 @@ class QualificationProblem(RuntimeError):
     def __init__(self, status: str, message: str):
         super().__init__(message)
         self.status = status
+
+def read_observation(directory: Path, name: str) -> bytes:
+    """Read one candidate-owned observation payload through the one admission path."""
+    return admitted_observation(directory / name, directory).read_bytes()
 
 def admitted_observation(path: Path, directory: Path) -> Path:
     """Admit one candidate-generated file before trusted consumption."""
@@ -485,9 +492,10 @@ def verified_case_inputs(case: dict) -> tuple[dict, Path, bytes, bytes, str]:
     """Pin the manifest, reference and seed; the manifest is read exactly once."""
     name = case["workload"]
     workload, directory, identity = workload_manifest(case)
+    target = workload_view(workload)["targets"][0]
     reference = reference_bytes(name, case["reference"])
-    seed = seed_from_workload(workload)
-    declared = workload["target"]["initial_color"]
+    declared = target["initial_color"]
+    seed = blob_bytes(workload, declared["blob"])
     if (sha256_bytes(seed) != case["seed"]["sha256"] or
             declared["layout"] != case["seed"]["layout"] or
             declared["origin"] != case["seed"]["origin"]):
@@ -497,27 +505,27 @@ def verified_case_inputs(case: dict) -> tuple[dict, Path, bytes, bytes, str]:
     return workload, directory, reference, seed, identity
 
 def workload_output_target(workload: dict) -> dict:
-    """Resolve the effective output attachment from either workload form."""
-    if "operations" not in workload:
-        return workload["target"]
-    targets = {item["id"]: item for item in workload["targets"]}
-    output = workload.get("output")
+    """Resolve the effective output attachment."""
+    view = workload_view(workload)
+    targets = {item["id"]: item for item in view["targets"]}
+    output = view.get("output")
     if output not in targets:
         raise QualificationProblem("invalid_provenance",
-                                   "the ordered workload output is not a target")
+                                   "the workload output is not a target")
     return targets[output]
 
 def ordered_draws(workload: dict) -> list[dict]:
     return [dict(operation, operation_index=index)
-            for index, operation in enumerate(workload["operations"])
+            for index, operation in enumerate(workload_view(workload)["operations"])
             if operation.get("kind") == "draw"]
 
 def ordered_observation_schedule(workload: dict) -> list[tuple[int, int]]:
     """The selected boundaries are the draws' own target operations."""
-    targets = {item["id"]: index
-               for index, item in enumerate(workload["targets"])}
-    return [(draw["operation_index"], targets[draw["target"]])
-            for draw in ordered_draws(workload)]
+    view = workload_view(workload)
+    targets = {item["id"]: index for index, item in enumerate(view["targets"])}
+    return [(index, targets[operation["target"]])
+            for index, operation in enumerate(view["operations"])
+            if operation.get("kind") == "draw"]
 
 def ordered_observation_reference(case: dict, workload: dict) -> dict:
     """The pinned draw-post images as trusted intermediate observations.
@@ -627,6 +635,40 @@ def compare_native(reference: bytes, actual: bytes, case: dict, width: int,
                           reference_origin=case["reference"]["origin"],
                           actual_layout="BGRA8", actual_origin=actual_origin)
 
+def seed_comparison(seed: bytes, declaration: dict, actual: bytes, width: int,
+                    height: int, layout: str, origin: str) -> dict:
+    return compare_pixels(seed, actual, width=width, height=height,
+                          reference_layout=declaration["layout"],
+                          reference_origin=declaration["origin"],
+                          actual_layout=layout, actual_origin=origin)
+
+def require_extent(problems: list[str], statistics: dict, case: dict) -> None:
+    if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
+        problems.append("the compared extent differs from the pinned case")
+    statistics["pixels"] = statistics["post_vs_reference"]["pixels"]
+
+def require_exact(problems: list[str], label: str, statistics: dict) -> None:
+    if statistics["exact"] is False:
+        problems.append(label)
+
+def compare_state(problems: list[str], expected: dict, observed: dict,
+                  target: dict, label: str) -> None:
+    bits = target["stencil_bits"]
+    for path, value in expected.items():
+        seen = state_at(observed, path)
+        if (effective_state_value(path, seen, bits) !=
+                effective_state_value(path, value, bits)):
+            problems.append(f"{label}.state.{'.'.join(path)} differs: "
+                            f"expected {value!r} observed {seen!r}")
+
+def outcome(problems: list[str], statistics: dict, environment: dict,
+            translation: dict | None = None) -> dict:
+    result = {"problems": problems, "statistics": statistics,
+              "environment": environment}
+    if translation is not None:
+        result["translation"] = translation
+    return result
+
 def resource_labels(bindings: dict) -> dict:
     """Use the first binding as a process-independent resource identity."""
     representatives = {}
@@ -637,65 +679,40 @@ def canonical_rendering(workload: dict, *, expected: bool = False,
                         operation: dict | None = None) -> dict:
     """Normalize descriptors and payload identities from either source.
 
-    With `operation`, the view describes one draw from the ordered contract;
-    otherwise it describes the single-draw form. Resource labels are names or
-    units, never native names, so an expected manifest and an observed live
-    workload compare by role rather than by synthesized identifier.
+    With `operation`, the view describes one ordered draw; otherwise the
+    workload's canonical first operation. Resource labels are names or units,
+    never native names, so an expected manifest and an observed live workload
+    compare by role rather than by synthesized identifier.
     """
+    single = operation is None
+    view = workload_view(workload)
+    operation = view["operations"][0] if single else operation
+    operation_index = operation.get("operation_index")
+    programs = {item["id"]: item for item in view["programs"]}
+    targets = {item["id"]: item for item in view["targets"]}
+    program = programs[operation["program"]]
+    target = targets[operation["target"]]
+    attributes = [item for item in operation.get("attributes", [])
+                  if item["enabled"] or "constant_value" in item]
+    uniforms = operation.get("uniforms", [])
+    samplers = operation.get("samplers", [])
+    bindings = operation.get("texture_bindings", [])
+    referenced = {item["texture"] for item in bindings}
+    textures = (view["textures"] if single else
+                [item for item in view["textures"] if item["id"] in referenced])
+
     def digest(identity):
         return workload_record(workload, identity)["sha256"]
 
-    def bound_resources(records, key, reference):
-        return resource_labels({item[key]: item[reference] for item in records})
-
-    operation_index = None if operation is None else operation.get("operation_index")
-    if operation is None:
-        program = workload["program"]
-        target = workload["target"]
-        draw = workload["draw"]
-        attributes = [item for item in workload["attributes"]
-                      if item["enabled"] or "constant_value" in item]
-        uniforms = workload["uniforms"]
-        samplers = workload["samplers"]
-        bindings = workload.get("texture_bindings")
-        textures = workload["textures"]
-    else:
-        programs = {item["id"]: item for item in workload["programs"]}
-        targets = {item["id"]: item for item in workload["targets"]}
-        program = programs[operation["program"]]
-        target = targets[operation["target"]]
-        draw = operation["draw"]
-        attributes = [item for item in operation["attributes"]
-                      if item["enabled"] or "constant_value" in item]
-        uniforms = operation.get("uniforms", [])
-        samplers = operation.get("samplers", [])
-        bindings = operation.get("texture_bindings", [])
-        referenced = {item["texture"] for item in bindings}
-        textures = [item for item in workload["textures"]
-                    if item["id"] in referenced]
     def buffer_digest(identity):
         if operation_index is None:
             return digest(identity)
         return sha256_bytes(effective_buffer_bytes(workload, operation_index,
                                                    identity))
 
-    labels = bound_resources([item for item in attributes if item["enabled"]],
-                             "name", "buffer")
-    if bindings is None:
-        # Frozen manifests represent one distinct texture resource per unit.
-        legacy, textures, bindings = textures, [], []
-        for item in legacy:
-            gl = dict(item["gl_sampler"])
-            identity = str(item["unit"])
-            textures.append({"id": identity, "target": item["target"],
-                             "levels": item["levels"],
-                             "base_level": gl.pop("base_level"),
-                             "max_level": gl.pop("max_level")})
-            sampler = {key: item[key]
-                       for key in ("min_filter", "mag_filter", "wrap_s", "wrap_t")}
-            bindings.append({"unit": item["unit"], "texture": identity,
-                             "sampler": {**sampler, "gl_sampler": gl}})
-    units = bound_resources(bindings, "unit", "texture")
+    labels = resource_labels({item["name"]: item["buffer"]
+                              for item in attributes if item["enabled"]})
+    units = resource_labels({item["unit"]: item["texture"] for item in bindings})
     texture_labels = {item["texture"]: units[item["unit"]] for item in bindings}
     texture_ids = {item["id"] for item in textures}
     if texture_ids != set(texture_labels) or len(texture_ids) != len(textures):
@@ -714,6 +731,7 @@ def canonical_rendering(workload: dict, *, expected: bool = False,
 
     target_fields = ("width", "height", "internal_format", "samples", "srgb",
                      "color_bits", "depth_bits", "stencil_bits")
+    draw = operation["draw"]
     return {
         "draw": {**draw,
                  **({"index_buffer": buffer_digest(draw["index_buffer"])}
@@ -743,7 +761,7 @@ def canonical_rendering(workload: dict, *, expected: bool = False,
                 **level,
                 **({"data": digest(level["data"])} if "data" in level else
                    {"faces": [{**face, "data": digest(face["data"])}
-                              for face in level["faces"]]})
+                               for face in level["faces"]]})
             } for level in item["levels"]],
         } for item in textures},
         "texture_bindings": {item["unit"]: {"texture": units[item["unit"]],
@@ -825,12 +843,8 @@ def compare_gl_rows(comparison: dict, workload: dict) -> list[str]:
             for key, value in expected.items():
                 if actual[key] != value:
                     problems.append(f"{phase}.{key} differs: expected {value!r} observed {actual[key]!r}")
-            bits = target["stencil_bits"]
-            for path, value in state.items():
-                seen = state_at(rendering.get("state"), path)
-                if effective_state_value(path, seen, bits) != effective_state_value(path, value, bits):
-                    problems.append(f"{phase}.state.{'.'.join(path)} differs: "
-                                    f"expected {value!r} observed {seen!r}")
+            compare_state(problems, state, rendering.get("state"), target,
+                          phase)
             witness = row["continuity"]
             for key, value in continuity.items():
                 if witness.get(key) != value:
@@ -917,10 +931,6 @@ def check_environment(environment: dict, expected: dict | None) -> None:
                 "inapplicable_environment",
                 f"observed GL {key} {environment.get(key)!r} is not the qualified {value!r}")
 
-def seed_from_workload(workload: dict) -> bytes:
-    seed = workload["target"]["initial_color"]
-    return blob_bytes(workload, seed["blob"])
-
 def execute_gl(case: dict, executable: Path, workdir: Path,
                directory: Path, mode: str,
                observations: list[tuple[int, int]] | None = None) -> tuple:
@@ -958,8 +968,9 @@ def execute_gl(case: dict, executable: Path, workdir: Path,
 def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
            prepared: tuple) -> dict:
     workload, directory, reference, seed, _evidence = prepared
-    width, height = workload["target"]["width"], workload["target"]["height"]
-    seed_declaration = workload["target"]["initial_color"]
+    target = workload_view(workload)["targets"][0]
+    width, height = target["width"], target["height"]
+    seed_declaration = target["initial_color"]
 
     observations = {}
     for mode in ("draw", "omit"):
@@ -980,8 +991,6 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         }
 
     draw, omission = observations["draw"], observations["omit"]
-    for observation in observations.values():
-        check_environment(observation["environment"], case.get("environment"))
     try:
         problems = compare_gl_rows({mode: item["rows"] for mode, item in observations.items()},
                                    workload)
@@ -989,12 +998,9 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         raise QualificationProblem(
             "execution_error", f"malformed GL resource observation: {malformed}") from malformed
 
-    def compare_seed(actual: bytes, layout="BGRA8", origin="lower_left") -> dict:
-        return compare_pixels(
-            seed, actual, width=width, height=height,
-            reference_layout=seed_declaration["layout"],
-            reference_origin=seed_declaration["origin"],
-            actual_layout=layout, actual_origin=origin)
+    def compare_seed(actual, layout="BGRA8", origin="lower_left"):
+        return seed_comparison(seed, seed_declaration, actual, width, height,
+                               layout, origin)
 
     statistics = {
         "restore_vs_seed": compare_seed(draw["restore"]),
@@ -1008,14 +1014,14 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     changed = compare_seed(reference, case["reference"]["layout"],
                            case["reference"]["origin"])["mismatched_pixels"]
     statistics["draw_changes"] = changed
-    if statistics["restore_vs_seed"]["exact"] is False:
-        problems.append("the seeded attachment was not restored exactly")
-    if statistics["post_vs_reference"]["exact"] is False:
-        problems.append("the drawn attachment differs from the original observation")
-    if statistics["omitted_restore_vs_seed"]["exact"] is False:
-        problems.append("the omission control did not restore the seed image")
-    if statistics["omitted_post_vs_seed"]["exact"] is False:
-        problems.append("the omission control did not preserve the seed image")
+    require_exact(problems, "the seeded attachment was not restored exactly",
+                  statistics["restore_vs_seed"])
+    require_exact(problems, "the drawn attachment differs from the original "
+                  "observation", statistics["post_vs_reference"])
+    require_exact(problems, "the omission control did not restore the seed image",
+                  statistics["omitted_restore_vs_seed"])
+    require_exact(problems, "the omission control did not preserve the seed image",
+                  statistics["omitted_post_vs_seed"])
     if statistics["omitted_post_vs_reference"]["mismatched_pixels"] != changed:
         problems.append(
             "the omission control differs from the reference at "
@@ -1026,11 +1032,8 @@ def run_gl(case: dict, executable: Path, workdir: Path, constants: dict,
     if case["contribution"] is not None and changed != case["contribution"]:
         problems.append(f"the draw changed {changed} pixels, expected "
                         f"{case['contribution']} in the protected reference")
-    if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
-        problems.append("the compared extent differs from the pinned case")
-    statistics["pixels"] = statistics["post_vs_reference"]["pixels"]
-    return {"problems": problems, "statistics": statistics,
-            "environment": draw["environment"]}
+    require_extent(problems, statistics, case)
+    return outcome(problems, statistics, draw["environment"])
 
 def python_executables() -> tuple[Path, ...]:
     """The interpreter and the framework launcher it re-executes through."""
@@ -1076,9 +1079,10 @@ def prepare_translator_sources(sources: Path) -> Path:
     tools = package / "tools"
     tools.mkdir(parents=True, exist_ok=True)
     (tools / "__init__.py").write_text("")
-    (tools / "shader_translate.py").write_bytes(
-        (sources / "tools/shader_translate.py").read_bytes())
-    (tools / "evidence.py").write_bytes((REPO_ROOT / "tools/evidence.py").read_bytes())
+    for name in ("shader_translate.py", "workload_view.py", "evidence.py"):
+        source = (sources / "tools" / name
+                  if name != "evidence.py" else REPO_ROOT / "tools" / name)
+        (tools / name).write_bytes(source.read_bytes())
     return package
 
 def translator_runtime_inputs(toolchain: dict) -> tuple[Path, ...]:
@@ -1183,7 +1187,8 @@ def execute_metal(case: dict, executable: Path, workdir: Path,
 def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
              prepared: tuple) -> dict:
     workload, directory, reference, seed, _evidence = prepared
-    width, height = workload["target"]["width"], workload["target"]["height"]
+    target = workload_view(workload)["targets"][0]
+    width, height = target["width"], target["height"]
     translation, results, environment = execute_metal(
         case, executable, workdir, constants, directory,
         ["draw", "draw", "omit"])
@@ -1192,14 +1197,11 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
     problems = []
     if draw_a != draw_b:
         problems.append("two independent executions produced different raw results")
-    seed_declaration = workload["target"]["initial_color"]
+    seed_declaration = target["initial_color"]
 
-    def compare_seed(actual: bytes) -> dict:
-        return compare_pixels(
-            seed, actual, width=width, height=height,
-            reference_layout=seed_declaration["layout"],
-            reference_origin=seed_declaration["origin"],
-            actual_layout="BGRA8", actual_origin="top_left")
+    def compare_seed(actual):
+        return seed_comparison(seed, seed_declaration, actual, width, height,
+                               "BGRA8", "top_left")
 
     statistics = {
         "post_vs_reference": compare_native(reference, draw_a, case, width,
@@ -1208,28 +1210,26 @@ def run_metal(case: dict, executable: Path, workdir: Path, constants: dict,
         "omitted_post_vs_reference": compare_native(
             reference, omission, case, width, height, "top_left"),
     }
-    if statistics["post_vs_reference"]["exact"] is False:
-        problems.append("the rendered attachment differs from the original observation")
+    require_exact(problems, "the rendered attachment differs from the original "
+                  "observation", statistics["post_vs_reference"])
     statistics["contribution"] = compare_seed(draw_a)["mismatched_pixels"]
     if statistics["contribution"] != case["contribution"]:
         problems.append(f"the draw changed {statistics['contribution']} pixels, "
                         f"expected {case['contribution']}")
-    if statistics["omitted_post_vs_seed"]["exact"] is False:
-        problems.append("the omission control did not preserve the seed image")
-    if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
-        problems.append("the compared extent differs from the pinned case")
-    statistics["pixels"] = statistics["post_vs_reference"]["pixels"]
-    outcome = {"problems": problems, "statistics": statistics,
-               "environment": environment}
-    if translation is not None:
-        outcome["translation"] = translation
-    return outcome
+    require_exact(problems, "the omission control did not preserve the seed image",
+                  statistics["omitted_post_vs_seed"])
+    require_extent(problems, statistics, case)
+    return outcome(problems, statistics, environment, translation)
 
-def compare_ordered_descriptor(workload: dict, operation: dict,
-                               rendering: dict) -> list[str]:
-    """Compare one observed draw to the trusted effective operation."""
+def compare_ordered_descriptor(operation: dict, target: dict, expected: dict,
+                               state: dict, rendering: dict) -> list[str]:
+    """Compare one observed draw to the trusted effective operation.
+
+    The expected descriptor and applicable state are computed once per draw and
+    reused for the restore and post observations.
+    """
     problems = []
-    expected = canonical_rendering(workload, expected=True, operation=operation)
+    expected = dict(expected)
     actual = canonical_rendering(rendering)
     expected_textures = expected.pop("textures", {})
     actual_textures = actual.pop("textures", {})
@@ -1253,16 +1253,8 @@ def compare_ordered_descriptor(workload: dict, operation: dict,
                 if observed.get(field) != value.get(field):
                     problems.append(
                         f"draw {operation.get('ordinal')}.texture {key}.{field} differs")
-    targets = {item["id"]: item for item in workload["targets"]}
-    target = targets[operation["target"]]
-    state = applicable_state(workload, operation["state"])
-    bits = target["stencil_bits"]
-    for path, value in state.items():
-        seen = state_at(rendering.get("state"), path)
-        if (effective_state_value(path, seen, bits) !=
-                effective_state_value(path, value, bits)):
-            problems.append(f"draw {operation.get('ordinal')}.state."
-                            f"{'.'.join(path)} differs")
+    compare_state(problems, state, rendering.get("state"), target,
+                  f"draw {operation.get('ordinal')}")
     return problems
 
 def ordered_continuity_problems(rows: list[dict], draws: list[dict],
@@ -1311,11 +1303,31 @@ def ordered_continuity_problems(rows: list[dict], draws: list[dict],
 
 def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                    prepared: tuple) -> dict:
-    workload, directory, reference, omission, draw_images, omit_images,         _evidence = prepared
+    (workload, directory, reference, omission, draw_images, omit_images,
+     _evidence) = prepared
     output = workload_output_target(workload)
     width, height = output["width"], output["height"]
     draws = ordered_draws(workload)
     targets = {item["id"]: item for item in workload["targets"]}
+    textures_by_id = {item["id"]: item for item in workload["textures"]}
+    owner_by_texture = {target["color_texture"]: target
+                        for target in targets.values()
+                        if target.get("color_texture") is not None}
+    prior_producers: list[dict[str, int]] = []
+    last_producer: dict[str, int] = {}
+    descriptors = []
+    for ordinal, draw in enumerate(draws):
+        prior_producers.append(dict(last_producer))
+        last_producer[draw["target"]] = ordinal
+        operation = dict(draw, ordinal=ordinal)
+        target = targets[draw["target"]]
+        descriptors.append((
+            operation, target,
+            canonical_rendering(workload, expected=True, operation=operation),
+            applicable_state(workload, operation["state"])))
+    expected_rows = [(ordinal, draw["operation_index"], phase)
+                     for ordinal, draw in enumerate(draws)
+                     for phase in ("restore", "post")]
     problems: list[str] = []
     observations = {}
     schedule = ordered_observation_schedule(workload)
@@ -1325,9 +1337,6 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         mode_dir, rows, restore, post, result, environment, manifest = \
             execute_gl(case, executable, workdir, directory, mode,
                        observations=schedule if mode == "draw" else None)
-        expected_rows = [(ordinal, draw["operation_index"], phase)
-                         for ordinal, draw in enumerate(draws)
-                         for phase in ("restore", "post")]
         if [(row.get("transition"), row.get("operation"), row.get("phase"))
                 for row in rows] != expected_rows:
             raise QualificationProblem(
@@ -1337,41 +1346,30 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         buffer_native = {}
         texture_native = {}
         for ordinal, draw in enumerate(draws):
-            operation = dict(draw, ordinal=ordinal)
-            target = targets[draw["target"]]
+            operation, target, expected_descriptor, expected_state = \
+                descriptors[ordinal]
             draw_width, draw_height = target["width"], target["height"]
-            restore = admitted_observation(
-                mode_dir / f"observed-{ordinal}-restore.bgra", mode_dir)
-            post = admitted_observation(
-                mode_dir / f"observed-{ordinal}-post.bgra", mode_dir)
-            restore_bytes, post_bytes = restore.read_bytes(), post.read_bytes()
-            if mode == "draw":
-                expected_restore, expected_post = draw_images[ordinal]
+            restore_bytes = read_observation(
+                mode_dir, f"observed-{ordinal}-restore.bgra")
+            post_bytes = read_observation(
+                mode_dir, f"observed-{ordinal}-post.bgra")
+            expected_images = (draw_images[ordinal] if mode == "draw"
+                               else (omit_images[ordinal],) * 2)
+            for label, expected, image in zip(
+                    ("restore", "post"), expected_images,
+                    (restore_bytes, post_bytes)):
                 if not compare_pixels(
-                        expected_restore, restore_bytes, width=draw_width,
-                        height=draw_height, reference_layout="RGBA8",
-                        reference_origin="top_left", actual_layout="BGRA8",
+                        expected, image, width=draw_width, height=draw_height,
+                        reference_layout="RGBA8", reference_origin="top_left",
+                        actual_layout="BGRA8",
                         actual_origin="lower_left")["exact"]:
-                    problems.append(f"draw {ordinal} restore differs")
-                if not compare_pixels(
-                        expected_post, post_bytes, width=draw_width,
-                        height=draw_height, reference_layout="RGBA8",
-                        reference_origin="top_left", actual_layout="BGRA8",
-                        actual_origin="lower_left")["exact"]:
-                    problems.append(f"draw {ordinal} post differs")
-            else:
-                for label, image in (("restore", restore_bytes),
-                                     ("post", post_bytes)):
-                    if not compare_pixels(
-                            omit_images[ordinal], image, width=draw_width,
-                            height=draw_height, reference_layout="RGBA8",
-                            reference_origin="top_left", actual_layout="BGRA8",
-                            actual_origin="lower_left")["exact"]:
-                        problems.append(
-                            f"omission draw {ordinal} {label} differs")
+                    problems.append(
+                        f"{'omission ' if mode == 'omit' else ''}"
+                        f"draw {ordinal} {label} differs")
             for row in (rows[ordinal * 2], rows[ordinal * 2 + 1]):
                 problems.extend(compare_ordered_descriptor(
-                    workload, operation, row["rendering"]))
+                    operation, target, expected_descriptor, expected_state,
+                    row["rendering"]))
             rendering = rows[ordinal * 2 + 1]["rendering"]
             resource_buffers = [record["id"] for record in
                                 rendering.get("resources", [])
@@ -1413,55 +1411,11 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                                 f"draw {ordinal} recreated index buffer {canonical}")
                         buffer_native[canonical] = native
             for binding in draw.get("texture_bindings", []):
-                texture = next(item for item in workload["textures"]
-                               if item["id"] == binding["texture"])
-                owners = [target for target in targets.values()
-                          if target.get("color_texture") == texture["id"]]
-                if not owners:
-                    observed_binding = next(
-                        item for item in rows[ordinal * 2 + 1]["rendering"][
-                            "texture_bindings"] if item["unit"] == binding["unit"])
-                    try:
-                        native_index = int(
-                            observed_binding["texture"].rsplit("-", 1)[1])
-                    except (IndexError, ValueError):
-                        native_index = -1
-                    observed_native = rows[ordinal * 2 + 1].get(
-                        "native", {}).get("textures", [])
-                    native_name = (observed_native[native_index]
-                                   if 0 <= native_index < len(observed_native)
-                                   else None)
-                    if texture["id"] in texture_native and texture_native[
-                            texture["id"]] != native_name:
-                        problems.append(
-                            f"draw {ordinal} recreated sampled texture "
-                            f"{texture['id']}")
-                    texture_native[texture["id"]] = native_name
-                    continue
-                owner = owners[0]
-                producer = max((prior for prior in range(ordinal)
-                                if draws[prior]["target"] == owner["id"]),
-                               default=None)
-                if producer is None:
-                    continue
+                texture = textures_by_id[binding["texture"]]
+                rendered = rows[ordinal * 2 + 1]["rendering"]
                 observed_binding = next(
-                    item for item in rows[ordinal * 2 + 1]["rendering"][
-                        "texture_bindings"] if item["unit"] == binding["unit"])
-                observed_texture = next(
-                    item for item in rows[ordinal * 2 + 1]["rendering"][
-                        "textures"] if item["id"] == observed_binding["texture"])
-                level = observed_texture["levels"][0]
-                record = next(item for item in rows[ordinal * 2 + 1][
-                    "rendering"]["resources"] if item["id"] == level["data"])
-                if mode == "draw":
-                    expected = case.get("sampled_sha256", {}).get(
-                        f"{ordinal}:{binding['unit']}")
-                    if expected is None:
-                        problems.append(
-                            f"draw {ordinal}.{binding['unit']} sampled digest is not pinned")
-                    elif expected != record["sha256"]:
-                        problems.append(
-                            f"draw {ordinal} sampled attachment payload differs")
+                    item for item in rendered["texture_bindings"]
+                    if item["unit"] == binding["unit"])
                 try:
                     native_index = int(
                         observed_binding["texture"].rsplit("-", 1)[1])
@@ -1472,6 +1426,33 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
                 native_name = (observed_native[native_index]
                                if 0 <= native_index < len(observed_native)
                                else None)
+                owner = owner_by_texture.get(texture["id"])
+                if owner is None:
+                    if texture["id"] in texture_native and texture_native[
+                            texture["id"]] != native_name:
+                        problems.append(
+                            f"draw {ordinal} recreated sampled texture "
+                            f"{texture['id']}")
+                    texture_native[texture["id"]] = native_name
+                    continue
+                producer = prior_producers[ordinal].get(owner["id"])
+                if producer is None:
+                    continue
+                observed_texture = next(
+                    item for item in rendered["textures"]
+                    if item["id"] == observed_binding["texture"])
+                level = observed_texture["levels"][0]
+                record = next(item for item in rendered["resources"]
+                              if item["id"] == level["data"])
+                if mode == "draw":
+                    expected = case.get("sampled_sha256", {}).get(
+                        f"{ordinal}:{binding['unit']}")
+                    if expected is None:
+                        problems.append(
+                            f"draw {ordinal}.{binding['unit']} sampled digest is not pinned")
+                    elif expected != record["sha256"]:
+                        problems.append(
+                            f"draw {ordinal} sampled attachment payload differs")
                 attachment = rows[producer * 2]["continuity"].get(
                     "attachment_name")
                 if native_name != attachment:
@@ -1482,9 +1463,8 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             problems.append("distinct buffers collapsed to one native allocation")
         problems.extend(ordered_continuity_problems(rows, draws, workload, mode))
         if case.get("ends_with_output"):
-            last_post = admitted_observation(
-                mode_dir / f"observed-{len(draws) - 1}-post.bgra", mode_dir)
-            if result != last_post.read_bytes():
+            if result != read_observation(
+                    mode_dir, f"observed-{len(draws) - 1}-post.bgra"):
                 problems.append(
                     f"ordered GL {mode}: candidate readback differs from the "
                     "trusted final observation")
@@ -1500,10 +1480,10 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         "draws": len(draws),
         "pixels": width * height,
     }
-    if statistics["post_vs_reference"]["exact"] is False:
-        problems.append("the ordered attachment differs from the pinned reference")
-    if statistics["omission_vs_reference"]["exact"] is False:
-        problems.append("the omission result differs from the pinned omission image")
+    require_exact(problems, "the ordered attachment differs from the pinned "
+                  "reference", statistics["post_vs_reference"])
+    require_exact(problems, "the omission result differs from the pinned omission "
+                  "image", statistics["omission_vs_reference"])
     observation_report = None
     if observations["draw"]["manifest"] is not None:
         observation_report = compare_observations(
@@ -1521,14 +1501,13 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
         statistics["ordered_observations"] = observation_summary(observation_report)
     if observations["draw"]["result"] == observations["omit"]["result"]:
         problems.append("the omission control did not differ from the ordinary result")
-    if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
-        problems.append("the compared extent differs from the pinned case")
-    return {"problems": problems, "statistics": statistics,
-            "environment": observations["draw"]["environment"]}
+    require_extent(problems, statistics, case)
+    return outcome(problems, statistics, observations["draw"]["environment"])
 
 def run_ordered_metal(case: dict, executable: Path, workdir: Path,
                       constants: dict, prepared: tuple) -> dict:
-    workload, directory, reference, omission, draw_images, _omit_images,         _evidence = prepared
+    (workload, directory, reference, omission, draw_images, _omit_images,
+     _evidence) = prepared
     output = workload_output_target(workload)
     width, height = output["width"], output["height"]
     schedule = ordered_observation_schedule(workload)
@@ -1563,15 +1542,10 @@ def run_ordered_metal(case: dict, executable: Path, workdir: Path,
     if observation_reports:
         statistics["ordered_observations"] = [
             observation_summary(report) for report in observation_reports]
-    if statistics["post_vs_reference"]["exact"] is False:
-        problems.append("the ordered Metal attachment differs from the pinned reference")
-    if statistics["post_vs_reference"]["pixels"] != case["pixels"]:
-        problems.append("the compared extent differs from the pinned case")
-    outcome = {"problems": problems, "statistics": statistics,
-               "environment": environment}
-    if translation is not None:
-        outcome["translation"] = translation
-    return outcome
+    require_exact(problems, "the ordered Metal attachment differs from the pinned "
+                  "reference", statistics["post_vs_reference"])
+    require_extent(problems, statistics, case)
+    return outcome(problems, statistics, environment, translation)
 
 def run_function(case: dict, executable: Path, workdir: Path, constants: dict,
                  prepared: tuple) -> dict:
@@ -1615,10 +1589,10 @@ def run_function(case: dict, executable: Path, workdir: Path, constants: dict,
                         f"(first: {failed[0]})")
     if result["total"] != case["cases"]:
         problems.append(f"the corpus has {result['total']} rows, expected {case['cases']}")
-    return {"problems": problems,
-            "statistics": {"cases": result["total"], "passed": result["passed"],
-                           "failed": result["failed"]},
-            "environment": {"architecture": "arm64"}}
+    return outcome(problems, {"cases": result["total"],
+                              "passed": result["passed"],
+                              "failed": result["failed"]},
+                   {"architecture": "arm64"})
 
 def collect_observations(workdir: Path, output: Path) -> dict:
     """Hash retained observations without following candidate symlinks."""

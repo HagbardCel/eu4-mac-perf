@@ -1309,8 +1309,7 @@ static Eu4Status validate_buffers(const Eu4Buffer *buffers, size_t count,
 }
 
 static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
-                                      bool storage_only_allowed, char *reason,
-                                      size_t reason_size) {
+                                      char *reason, size_t reason_size) {
     if (count > INT32_MAX || (count > 0 && textures == NULL)) {
         return fail(reason, reason_size, @"texture descriptors are missing");
     }
@@ -1327,16 +1326,18 @@ static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
             return fail(reason, reason_size,
                         @"texture %zu level descriptors are missing", i);
         }
-        if (texture->level_count == 0) {
-            if (storage_only_allowed) continue;
-            return fail(reason, reason_size, @"texture %zu has no levels", i);
-        }
+        if (texture->level_count == 0) continue;
         for (size_t j = 0; j < texture->level_count; j++) {
             const Eu4TextureLevel *level = &texture->levels[j];
+            if (level->level < 0) {
+                return fail(reason, reason_size,
+                            @"texture %zu declares a negative mip level", i);
+            }
             for (size_t k = 0; k < j; k++) {
                 if (texture->levels[k].level == level->level) {
                     return fail(reason, reason_size,
-                                @"texture %zu repeats mip level %u", i, level->level);
+                                @"texture %zu repeats mip level %d", i,
+                                level->level);
                 }
             }
             uint64_t payload = 0;
@@ -1348,13 +1349,10 @@ static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
     }
     return EU4_OK;
 }
-/* Resource tables shared by both admitted forms. */
 static Eu4Status validate_resource_tables(const Eu4Workload *workload,
-                                          bool storage_only_allowed, char *reason,
-                                          size_t reason_size) {
+                                          char *reason, size_t reason_size) {
     Eu4Status status = validate_texture_set(workload->textures,
-                                            workload->texture_count,
-                                            storage_only_allowed, reason,
+                                            workload->texture_count, reason,
                                             reason_size);
     if (status != EU4_OK) return status;
     return validate_buffers(workload->buffers, workload->buffer_count, reason,
@@ -1690,7 +1688,7 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     if (workload->output_target >= workload->target_count) {
         return fail(reason, reason_size, @"ordered workload output is not a target");
     }
-    Eu4Status status = validate_resource_tables(workload, true, reason,
+    Eu4Status status = validate_resource_tables(workload, reason,
                                                 reason_size);
     if (status != EU4_OK) return status;
     for (size_t i = 0; i < workload->program_count; i++) {
@@ -1905,6 +1903,24 @@ static Eu4Status normalize_single_draw(NSDictionary *root,
         return fail(reason, size,
                     @"a single-draw target cannot alias a texture resource");
     }
+    if (![root[@"state"] isKindOfClass:NSDictionary.class]) {
+        return fail(reason, size, @"workload has no state");
+    }
+    if (![root[@"draw"] isKindOfClass:NSDictionary.class]) {
+        return fail(reason, size, @"workload has no draw description");
+    }
+    if (![root[@"attributes"] isKindOfClass:NSArray.class]) {
+        return fail(reason, size, @"attribute must be an array");
+    }
+    if (![root[@"uniforms"] isKindOfClass:NSArray.class]) {
+        return fail(reason, size, @"uniform must be an array");
+    }
+    if (![root[@"samplers"] isKindOfClass:NSArray.class]) {
+        return fail(reason, size, @"sampler must be an array");
+    }
+    if (![root[@"textures"] isKindOfClass:NSArray.class]) {
+        return fail(reason, size, @"textures must be an array");
+    }
     NSMutableDictionary *document = [root mutableCopy];
     for (NSString *key in @[@"target", @"program", @"draw", @"state",
                             @"attributes", @"uniforms", @"samplers",
@@ -1959,15 +1975,16 @@ static Eu4Status normalize_single_draw(NSDictionary *root,
         }
         id gl = record[@"gl_sampler"];
         if (gl != nil) {
-            uint32_t base_level = 0, max_level = 0;
             if (![gl isKindOfClass:NSDictionary.class] ||
-                !eu4_io_field(gl, @"base_level", &base_level) ||
-                !eu4_io_field(gl, @"max_level", &max_level)) {
+                !eu4_io_number(gl[@"base_level"]) ||
+                !eu4_io_number(gl[@"max_level"])) {
                 return fail(reason, size,
                             @"legacy texture has incomplete mip level limits");
             }
-            resource[@"base_level"] = @(base_level);
-            resource[@"max_level"] = @(max_level);
+            /* Keep the original numeric fields so the canonical decoder
+               applies the signed descriptor domain. */
+            resource[@"base_level"] = gl[@"base_level"];
+            resource[@"max_level"] = gl[@"max_level"];
             NSMutableDictionary *extras = [gl mutableCopy];
             [extras removeObjectForKey:@"base_level"];
             [extras removeObjectForKey:@"max_level"];
@@ -2025,6 +2042,7 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
     if (workload->buffers == NULL) return fail(reason, reason_size, @"out of memory");
     loader.buffer_capacity = resources.count;
 
+    NSDictionary *document = root;
     if (root[@"operations"] != nil) {
         static NSString *const single_keys[] = {
             @"target", @"program", @"draw", @"state", @"attributes", @"uniforms",
@@ -2046,14 +2064,10 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
         Eu4Status status = normalize_single_draw(root, &normalized, reason,
                                                  reason_size);
         if (status != EU4_OK) return status;
-        Eu4Status loaded = load_ordered(&loader, workload, normalized, reason,
-                                        reason_size);
-        if (loaded == EU4_OK) {
-            loaded = eu4_workload_validate(workload, reason, reason_size);
-        }
-        return loaded;
+        document = normalized;
     }
-    Eu4Status status = load_ordered(&loader, workload, root, reason, reason_size);
+    Eu4Status status = load_ordered(&loader, workload, document, reason,
+                                    reason_size);
     if (status == EU4_OK) {
         status = eu4_workload_validate(workload, reason, reason_size);
     }

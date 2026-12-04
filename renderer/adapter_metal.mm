@@ -343,11 +343,11 @@ static Eu4Status load_program_index(NSString *path, size_t program_count,
 
 static size_t uniform_bound(const Eu4Workload *workload) {
     size_t bound = 0;
-    for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
-        if (operation.kind == EU4_OP_DRAW &&
-            operation.value.draw.uniform_count > bound) {
-            bound = operation.value.draw.uniform_count;
+    for (size_t i = 0; i < workload->operation_count; i++) {
+        const Eu4Operation *operation = &workload->operations[i];
+        if (operation->kind == EU4_OP_DRAW &&
+            operation->value.draw.uniform_count > bound) {
+            bound = operation->value.draw.uniform_count;
         }
     }
     return bound;
@@ -403,7 +403,7 @@ static Eu4Status replay(const Eu4Workload *workload,
     } else if (status == EU4_OK) {
         id<MTLCommandBuffer> command = [queue commandBuffer];
         for (size_t i = 0;
-             status == EU4_OK && i < eu4_workload_operation_count(workload);
+             status == EU4_OK && i < workload->operation_count;
              i++) {
             status = metal_execute_operation(resources, i, command, reason,
                                              reason_size);
@@ -413,7 +413,7 @@ static Eu4Status replay(const Eu4Workload *workload,
                 const Eu4Observation *request =
                     &observations->items[next_observation];
                 const Eu4Target *target =
-                    eu4_workload_target(workload, request->target);
+                    &workload->targets[request->target];
                 if (target == NULL) {
                     snprintf(reason, reason_size,
                              "observed target is outside the workload");

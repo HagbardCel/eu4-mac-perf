@@ -323,38 +323,58 @@ def main(argv: list[str] | None = None) -> int:
                         help="candidate observations.json; payloads are relative to it")
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
-    parser.add_argument("--reference-layout", default="BGRA8")
-    parser.add_argument("--reference-origin", default="lower_left")
-    parser.add_argument("--actual-layout", default="BGRA8")
-    parser.add_argument("--actual-origin", default="top_left")
-    parser.add_argument("--first-operation", type=int, default=0)
+    parser.add_argument("--reference-layout")
+    parser.add_argument("--reference-origin")
+    parser.add_argument("--actual-layout")
+    parser.add_argument("--actual-origin")
+    parser.add_argument("--first-operation", type=int)
     parser.add_argument("--operation-count", type=int)
     arguments = parser.parse_args(argv)
+
+    def reject_mixed(*names_and_values) -> None:
+        mixed = [name for name, value in names_and_values if value is not None]
+        if mixed:
+            parser.error("the selected comparison mode does not accept "
+                         + ", ".join(mixed))
+
     try:
         if arguments.reference_manifest is not None:
             if arguments.actual_manifest is None:
                 parser.error("--reference-manifest requires --actual-manifest")
+            reject_mixed(
+                ("--actual", arguments.actual),
+                ("--width", arguments.width),
+                ("--height", arguments.height),
+                ("--reference-layout", arguments.reference_layout),
+                ("--reference-origin", arguments.reference_origin),
+                ("--actual-layout", arguments.actual_layout),
+                ("--actual-origin", arguments.actual_origin))
             reference_dir = arguments.reference_manifest.parent
             candidate_dir = arguments.actual_manifest.parent
             result = compare_observations(
                 json.loads(arguments.reference_manifest.read_text()),
                 json.loads(arguments.actual_manifest.read_text()),
                 reference_dir=reference_dir, candidate_dir=candidate_dir,
-                first_operation=arguments.first_operation,
+                first_operation=(arguments.first_operation
+                                 if arguments.first_operation is not None else 0),
                 operation_count=arguments.operation_count)
             print(json.dumps(result, indent=2, sort_keys=True))
             return {"exact": 0, "divergent": 1}.get(result["status"], 2)
-        if arguments.actual is None or arguments.actual_manifest is not None:
-            parser.error("--reference requires --actual and no --actual-manifest")
+        if arguments.actual is None:
+            parser.error("--reference requires --actual")
+        reject_mixed(
+            ("--actual-manifest", arguments.actual_manifest),
+            ("--first-operation", arguments.first_operation),
+            ("--operation-count", arguments.operation_count))
         if arguments.width is None or arguments.height is None:
             parser.error("image comparison requires --width and --height")
         result = compare_files(
             arguments.reference, arguments.actual,
             width=arguments.width, height=arguments.height,
-            reference_layout=arguments.reference_layout,
-            reference_origin=arguments.reference_origin,
-            actual_layout=arguments.actual_layout,
-            actual_origin=arguments.actual_origin)
+            reference_layout=arguments.reference_layout or "BGRA8",
+            reference_origin=arguments.reference_origin or "lower_left",
+            actual_layout=arguments.actual_layout or "BGRA8",
+            actual_origin=arguments.actual_origin or "top_left")
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0 if result["exact"] else 1
     except (EvidenceError, OSError, ValueError) as refused:

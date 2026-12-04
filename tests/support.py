@@ -78,21 +78,36 @@ def add_resource(directory: Path, document: dict, identity: str,
                                   "sha256": sha256_bytes(body)})
     return blob
 
-def replay_observed(test, directory, draw_count):
-    """Replay and return the output plus post observations by transition."""
-    import json
+def replace_resource(directory: Path, document: dict, identity: str,
+                     body: bytes) -> None:
+    from tools.evidence import sha256_bytes
+    record = next(r for r in document["resources"] if r["id"] == identity)
+    (directory / record["blob"]).write_bytes(body)
+    record["bytes"] = len(body)
+    record["sha256"] = sha256_bytes(body)
 
-    from tools.replay import replay
 
+def replay_run(test, backend: str, directory: Path, program: Path | None = None,
+               observations=None):
+    from tools.replay import replay as run
     out = scratch(test)
-    report = replay("gl", directory, out)
-    test.assertTrue(report["ok"], report)
-    posts = [row for row in
-             (json.loads(line) for line in report["stdout"].splitlines()
-              if line.strip()) if row["phase"] == "post"]
+    report = run(backend, directory, out, program=program,
+                 observations=observations)
+    test.assertTrue(report["ok"], (backend, report))
+    manifest = (json.loads((out / "observations.json").read_text())
+                if observations else None)
+    return out, report, manifest
+
+
+def replay_posts(test, directory: Path, draw_count: int):
+    out, report, _ = replay_run(test, "gl", directory)
+    rows = (json.loads(line) for line in report["stdout"].splitlines()
+            if line.strip())
+    posts = [row for row in rows if row["phase"] == "post"]
     test.assertEqual([row["transition"] for row in posts],
                      list(range(draw_count)))
     return out, {row["transition"]: row for row in posts}
+
 
 def attribute(name: str = "in_POSITION", location: int = 0,
               buffer: str = "vertex-buffer", components: int = 2,
@@ -234,6 +249,43 @@ def ordered_fixture(destination: Path) -> tuple[Path, dict]:
     document["textures"] = []
     return directory, document
 
+def ordered_target(identity: str, *, clear=(0, 0, 0, 1), **overrides) -> dict:
+    target = {"id": identity, "width": 4, "height": 4,
+              "internal_format": 32856, "samples": 1, "depth_bits": 0,
+              "stencil_bits": 0, "color_bits": [8, 8, 8, 8], "srgb": False,
+              "initialization": "clear", "clear_color": list(clear)}
+    target.update(overrides)
+    return target
+
+
+def fill_program(directory: Path, document: dict, identity: str = "fill") -> None:
+    add_resource(directory, document, "shader-fill-vertex", FILL_VERTEX)
+    add_resource(directory, document, "shader-fill-fragment",
+                 FILL_COLOUR_FRAGMENT)
+    document["programs"] = [{
+        "id": identity, "vertex": {"source": "shader-fill-vertex"},
+        "fragment": {"source": "shader-fill-fragment"}}]
+
+
+def colour_uniform(name: str, identity: str) -> dict:
+    return {"name": name, "type": "float", "components": 4, "elements": 1,
+            "buffer": identity}
+
+
+def draw_operation(target: str, program: str, *, attributes=None, uniforms=(),
+                   samplers=(), texture_bindings=(), state=None,
+                   draw=None) -> dict:
+    return {
+        "kind": "draw", "target": target, "program": program,
+        "state": state if state is not None else render_state(),
+        "draw": draw if draw is not None else {
+            "mode": 4, "first": 0, "count": 6, "indexed": False,
+            "base_vertex": 0, "instance_count": 1},
+        "attributes": attributes if attributes is not None else [attribute()],
+        "uniforms": list(uniforms), "samplers": list(samplers),
+        "texture_bindings": list(texture_bindings)}
+
+
 def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
     """One analytically specified ordered continuity workload.
 
@@ -291,33 +343,25 @@ def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
         if indexed:
             draw.update(index_type=5123, index_buffer="indices",
                         index_offset=0)
-        return {
-            "kind": "draw", "target": "scene", "program": "fill",
-            "state": state(color_mask=color_mask),
-            "draw": draw,
-            "attributes": [fill_attribute],
-            "uniforms": [
+        return draw_operation(
+            "scene", "fill", attributes=[fill_attribute],
+            state=state(color_mask=color_mask), draw=draw,
+            uniforms=[
                 {"name": "u_Offset", "type": "float", "components": 2,
                  "elements": 1, "buffer": offset_id},
-                {"name": "u_Color", "type": "float", "components": 4,
-                 "elements": 1, "buffer": colour_id}],
-        }
+                colour_uniform("u_Color", colour_id)])
 
     def sample(box) -> dict:
-        return {
-            "kind": "draw", "target": "output", "program": "sample",
-            "state": state(scissor=box),
-            "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
-                     "base_vertex": 0, "instance_count": 1},
-            "attributes": [sample_attribute],
-            "texture_bindings": [{"unit": 0, "texture": "surface",
-                                  "sampler": sampler}],
-            "samplers": [{"name": "MapSampler", "unit": 0}],
-        }
+        return draw_operation(
+            "output", "sample", attributes=[sample_attribute],
+            state=state(scissor=box),
+            texture_bindings=[{"unit": 0, "texture": "surface",
+                               "sampler": sampler}],
+            samplers=[{"name": "MapSampler", "unit": 0}])
 
     def clear(target, color, box=None) -> dict:
-        return {"kind": "clear", "target": target, "mask": 16384,
-                "color": color, "depth": 1.0, "stencil": 0,
+        return {"kind": "clear", "target": target, "mask": 0x4000,
+                "color": list(color), "depth": 1.0, "stencil": 0,
                 "state": state(scissor=box)}
 
     document["programs"] = [
@@ -325,12 +369,8 @@ def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
          "fragment": {"source": "shader-fill-fragment"}},
         {"id": "sample", "vertex": {"source": "shader-sample-vertex"},
          "fragment": {"source": "shader-sample-fragment"}}]
-    base_target = {"width": 4, "height": 4, "internal_format": 32856,
-                   "samples": 1, "depth_bits": 0, "stencil_bits": 0,
-                   "color_bits": [8, 8, 8, 8], "srgb": False,
-                   "initialization": "clear", "clear_color": [0, 0, 0, 1]}
-    scene = dict(base_target, id="scene", color_texture="surface")
-    output = dict(base_target, id="output")
+    scene = ordered_target("scene", color_texture="surface")
+    output = ordered_target("output")
     document["targets"] = [scene, output]
     document["textures"] = [{"id": "surface", "target": 3553,
                              "base_level": 0, "max_level": 0, "levels": []}]

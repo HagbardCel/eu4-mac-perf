@@ -140,7 +140,7 @@ typedef struct {
 #define EU4_MAX_CUBE_FACES 6
 
 typedef struct {
-    uint32_t level;
+    int32_t level;              /* signed GL mip-level domain */
     uint32_t width;
     uint32_t height;
     uint32_t internal_format;
@@ -362,25 +362,6 @@ static inline const Eu4Target *eu4_workload_output(const Eu4Workload *workload) 
         return NULL;
     }
     return &workload->targets[workload->output_target];
-}
-
-static inline size_t eu4_workload_operation_count(const Eu4Workload *workload) {
-    return workload->operation_count;
-}
-
-static inline Eu4Operation eu4_workload_operation(const Eu4Workload *workload,
-                                                  size_t index) {
-    return workload->operations[index];
-}
-
-static inline const Eu4Target *eu4_workload_target(const Eu4Workload *workload,
-                                                   uint32_t index) {
-    return &workload->targets[index];
-}
-
-static inline const Eu4Program *eu4_workload_program(const Eu4Workload *workload,
-                                                     uint32_t index) {
-    return &workload->programs[index];
 }
 
 /* Fill the program's shader identity fields from its source bytes, using the

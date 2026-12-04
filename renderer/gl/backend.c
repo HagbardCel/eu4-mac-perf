@@ -254,7 +254,7 @@ static Eu4Status check_draw_operation(const Eu4Workload *workload,
                                "submission", ordinal, uniform->name);
         }
     }
-    const Eu4Program *program = eu4_workload_program(workload, draw->program);
+    const Eu4Program *program = &workload->programs[draw->program];
     for (size_t i = 0; i < program->constant_count; i++) {
         if (program->constants[i].consumed_bytes != 0) {
             return unsupported(reason, reason_size,
@@ -340,7 +340,7 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload,
                                           char *reason, size_t reason_size) {
     size_t targets = workload->target_count;
     for (size_t i = 0; i < targets; i++) {
-        Eu4Status status = check_target(eu4_workload_target(workload, (uint32_t)i),
+        Eu4Status status = check_target(&workload->targets[(uint32_t)i],
                                         i, reason, reason_size);
         if (status != EU4_OK) return status;
     }
@@ -350,13 +350,13 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload,
                                "buffer %zu exceeds the native signed size domain", i);
         }
     }
-    for (size_t i = 0; i < eu4_workload_operation_count(workload); i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
-        Eu4Status status = check_operation(workload, &operation, i, reason,
+    for (size_t i = 0; i < workload->operation_count; i++) {
+        const Eu4Operation *operation = &workload->operations[i];
+        Eu4Status status = check_operation(workload, operation, i, reason,
                                            reason_size);
         if (status != EU4_OK) return status;
-        if (operation.kind != EU4_OP_DRAW) continue;
-        const Eu4DrawOperation *draw = &operation.value.draw;
+        if (operation->kind != EU4_OP_DRAW) continue;
+        const Eu4DrawOperation *draw = &operation->value.draw;
         for (size_t j = 0; j < draw->attribute_count; j++) {
             if (draw->attributes[j].location >= (uint32_t)max_attributes) {
                 return unsupported(reason, reason_size,
@@ -453,7 +453,7 @@ static Eu4Status upload_level(const Eu4TextureLevel *level, GLenum target,
                               uint32_t face, char *reason, size_t reason_size) {
     uint32_t row_bytes = 0;
     uint64_t payload = 0;
-    if (level->level > INT32_MAX || level->width > INT32_MAX ||
+    if (level->width > INT32_MAX ||
         level->height > INT32_MAX ||
         !eu4_gfx_texture_extent(level->internal_format, level->width,
                                 level->height, &row_bytes, &payload) ||
@@ -483,7 +483,7 @@ static Eu4Status upload_level(const Eu4TextureLevel *level, GLenum target,
     }
     if (glGetError() != GL_NO_ERROR) {
         return fail(reason, reason_size,
-                    "texture level %u upload produced a GL error", level->level);
+                    "texture level %d upload produced a GL error", level->level);
     }
     return EU4_OK;
 }
@@ -710,7 +710,7 @@ static Eu4Status prepare_program(const Eu4Workload *workload, uint32_t index,
                                  const Eu4DrawOperation *representative,
                                  Eu4GlResources *resources, char *reason,
                                  size_t reason_size) {
-    const Eu4Program *definition = eu4_workload_program(workload, (uint32_t)index);
+    const Eu4Program *definition = &workload->programs[(uint32_t)index];
     GLuint vertex = compile_shader(GL_VERTEX_SHADER, definition->vertex, reason,
                                    reason_size);
     if (vertex == 0) return EU4_EXECUTION_ERROR;
@@ -834,17 +834,17 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
                                  reason_size);
     }
     for (size_t i = 0; status == EU4_OK && i < resources->target_count; i++) {
-        status = prepare_target(eu4_workload_target(workload, (uint32_t)i), i,
+        status = prepare_target(&workload->targets[(uint32_t)i], i,
                                 resources, reason, reason_size);
     }
     /* One effective operation traversal: the first draw referencing a program
      * links and reflects it; later draws validate compatible linkage and their
      * applicable uniform interface. */
-    size_t operations = eu4_workload_operation_count(workload);
+    size_t operations = workload->operation_count;
     for (size_t i = 0; status == EU4_OK && i < operations; i++) {
-        Eu4Operation operation = eu4_workload_operation(workload, i);
-        if (operation.kind != EU4_OP_DRAW) continue;
-        const Eu4DrawOperation *draw = &operation.value.draw;
+        const Eu4Operation *operation = &workload->operations[i];
+        if (operation->kind != EU4_OP_DRAW) continue;
+        const Eu4DrawOperation *draw = &operation->value.draw;
         if (draw->program >= resources->program_count) {
             status = unsupported(reason, reason_size,
                                  "a draw references a program outside the table");
@@ -858,10 +858,10 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
                                      reason, reason_size);
             entry->representative = i;
         } else {
-            Eu4Operation first = eu4_workload_operation(
-                workload, entry->representative);
-            if (!same_attrib_linkage(first.value.draw.attributes,
-                                     first.value.draw.attribute_count,
+            const Eu4Operation *first =
+                &workload->operations[entry->representative];
+            if (!same_attrib_linkage(first->value.draw.attributes,
+                                     first->value.draw.attribute_count,
                                      draw->attributes,
                                      draw->attribute_count)) {
                 status = unsupported(reason, reason_size,
@@ -1294,14 +1294,14 @@ Eu4Status gl_execute_operation(Eu4GlResources *resources, size_t index,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; no later operation is admitted");
     }
-    if (index >= eu4_workload_operation_count(resources->workload) ||
+    if (index >= resources->workload->operation_count ||
         index != resources->next_operation) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "operation %zu is not the next admissible operation", index);
     }
-    Eu4Operation operation = eu4_workload_operation(resources->workload, index);
+    const Eu4Operation *operation = &resources->workload->operations[index];
     char detail[512] = {0};
-    Eu4Status status = execute_operation(resources, &operation, detail,
+    Eu4Status status = execute_operation(resources, operation, detail,
                                          sizeof(detail));
     if (status != EU4_OK) {
         resources->execution_failed = true;
@@ -1317,12 +1317,12 @@ Eu4Status gl_bind(Eu4GlResources *resources, char *reason, size_t reason_size) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no prepared workload was supplied");
     }
-    Eu4Operation operation = eu4_workload_operation(resources->workload, 0);
-    if (operation.kind != EU4_OP_DRAW) {
+    const Eu4Operation *operation = &resources->workload->operations[0];
+    if (operation->kind != EU4_OP_DRAW) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "gl_bind requires the first operation to be a draw");
     }
-    return bind_draw(resources, &operation.value.draw, reason, reason_size);
+    return bind_draw(resources, &operation->value.draw, reason, reason_size);
 }
 
 Eu4Status gl_read_target(Eu4GlResources *resources, uint32_t target,
@@ -1334,7 +1334,7 @@ Eu4Status gl_read_target(Eu4GlResources *resources, uint32_t target,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "target %u is not prepared", target);
     }
-    const Eu4Target *definition = eu4_workload_target(resources->workload, target);
+    const Eu4Target *definition = &resources->workload->targets[target];
     glBindFramebuffer(GL_FRAMEBUFFER, resources->targets[target].framebuffer);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     tight_pack();

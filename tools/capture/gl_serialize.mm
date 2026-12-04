@@ -156,7 +156,7 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
                 NSMutableArray *faces = [NSMutableArray array];
                 for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; face++) {
                     NSString *data = [NSString stringWithFormat:
-                        @"%@-level-%u-face-%u", identity, level->level, face];
+                        @"%@-level-%d-face-%u", identity, level->level, face];
                     if (!retain_resource(table, payloads, data,
                                          resource_path(data), level->faces[face], nil))
                         return nil;
@@ -164,7 +164,7 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
                 }
                 entry[@"faces"] = faces;
             } else {
-                NSString *data = [NSString stringWithFormat:@"%@-level-%u",
+                NSString *data = [NSString stringWithFormat:@"%@-level-%d",
                                   identity, level->level];
                 if (!retain_resource(table, payloads, data, resource_path(data),
                                      level->data, nil)) return nil;

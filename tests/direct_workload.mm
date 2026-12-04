@@ -5,6 +5,7 @@
  * This is a test host, not a maintained execution mode. */
 #define GL_SILENCE_DEPRECATION
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
@@ -103,6 +104,22 @@ typedef struct {
     Eu4Buffer buffers[2];
 } Trial;
 
+static void reset_fixture(Trial *trial, const Trial *source) {
+    trial->target = source->target;
+    trial->program = source->program;
+    trial->operation = source->operation;
+    trial->attributes[0] = source->attributes[0];
+    trial->attributes[1] = source->attributes[1];
+    trial->buffers[0] = source->buffers[0];
+    trial->buffers[1] = source->buffers[1];
+    trial->workload = source->workload;
+    trial->workload.targets = &trial->target;
+    trial->workload.programs = &trial->program;
+    trial->workload.operations = &trial->operation;
+    trial->workload.buffers = trial->buffers;
+    trial->operation.value.draw.attributes = trial->attributes;
+}
+
 static void expect_status(const char *label, const Eu4Workload *workload,
                           Eu4Status expected, const char *fragment,
                           int *failures) {
@@ -116,6 +133,22 @@ static void expect_status(const char *label, const Eu4Workload *workload,
 }
 
 
+
+static bool g_fail_metal_encoder = false;
+static IMP g_metal_encoder_original = NULL;
+
+static id fail_metal_encoder(id buffer, SEL command,
+                             MTLRenderPassDescriptor *descriptor) {
+    if (g_fail_metal_encoder) return nil;
+    return ((id (*)(id, SEL, id))g_metal_encoder_original)(buffer, command,
+                                                           descriptor);
+}
+
+static const struct {
+    size_t index;
+    Eu4Status expected;
+} kCursorSequence[] = {
+    {1, EU4_INVALID_INPUT}, {0, EU4_OK}, {0, EU4_INVALID_INPUT}, {1, EU4_OK}};
 
 /* Injected-interception control. The capture workload is built as canonical
  * typed state and prepared through the ordinary backend; only the three direct
@@ -156,13 +189,6 @@ static void establish_scratch(GLuint scratch_texture, GLuint scratch_buffer,
  * fixture controls its own context, so it need not preserve the non-default
  * state; the caller re-establishes it before the next observation. */
 static int read_target(Eu4GlResources *resources, const char *path) {
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
-    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-    glPixelStorei(GL_PACK_SWAP_BYTES, 0);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
     uint8_t pixels[64];
     char reason[256] = {0};
     if (gl_read_target(resources, 0, pixels, reason, sizeof(reason)) != EU4_OK) {
@@ -199,8 +225,8 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     }
     CGLSetCurrentContext((CGLContextObj)context);
 
-    Eu4Buffer buffers[2];
-    Eu4Attribute attributes[3];
+    Eu4Buffer buffers[2] = {};
+    Eu4Attribute attributes[3] = {};
     Eu4TextureLevel levels[2] = {{
         .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
         .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
@@ -494,11 +520,11 @@ int main(int argc, char **argv) {
             return 2;
         }
 
-        Eu4Buffer buffers[2];
-        Eu4Attribute attributes[2];
-        Eu4Target target;
-        Eu4Program program;
-        Eu4Operation operation;
+        Eu4Buffer buffers[2] = {};
+        Eu4Attribute attributes[2] = {};
+        Eu4Target target = {};
+        Eu4Program program = {};
+        Eu4Operation operation = {};
         Eu4Workload workload;
         fill_shared_workload(&workload, &target, &program, &operation, seed,
                              vertices, buffers, attributes);
@@ -594,20 +620,16 @@ int main(int argc, char **argv) {
                             reason);
                     failures++;
                 } else {
-                    const struct {
-                        size_t index;
-                        Eu4Status expected;
-                    } sequence[] = {{1, EU4_INVALID_INPUT}, {0, EU4_OK},
-                                    {0, EU4_INVALID_INPUT}, {1, EU4_OK}};
                     for (size_t step = 0;
-                         step < sizeof(sequence) / sizeof(sequence[0]); step++) {
+                         step < sizeof(kCursorSequence) / sizeof(kCursorSequence[0]);
+                         step++) {
                         Eu4Status observed = gl_execute_operation(
-                            cursor, sequence[step].index, reason,
+                            cursor, kCursorSequence[step].index, reason,
                             sizeof(reason));
-                        if (observed != sequence[step].expected) {
+                        if (observed != kCursorSequence[step].expected) {
                             fprintf(stderr,
                                     "ordered control step %zu: expected %d, got %d (%s)\n",
-                                    step, (int)sequence[step].expected,
+                                    step, (int)kCursorSequence[step].expected,
                                     (int)observed, reason);
                             failures++;
                             break;
@@ -676,6 +698,11 @@ fragment float4 direct_fragment() {
             Eu4Workload metal_ordered = ordered;
             metal_ordered.programs = &direct_source;
             metal_ordered.program_count = 1;
+            if (eu4_workload_validate(&metal_ordered, reason, sizeof(reason)) !=
+                EU4_OK) {
+                fprintf(stderr, "direct Metal workload invalid: %s\n", reason);
+                return 4;
+            }
             const Eu4MetalProgram *table[1] = {&direct_program};
             Eu4MetalResources *metal = NULL;
             Eu4Status status = metal_prepare(metal_device, &metal_ordered, table,
@@ -686,29 +713,35 @@ fragment float4 direct_fragment() {
                     fprintf(stderr, "ordered Metal control has no queue\n");
                     failures++;
                 } else {
+                    auto fail = [&](const char *message) {
+                        fprintf(stderr, "%s\n", message);
+                        failures++;
+                    };
                     id<MTLCommandBuffer> command = [queue commandBuffer];
                     /* A rejected first operation must not bind the buffer. */
                     id<MTLCommandBuffer> rejected = [queue commandBuffer];
                     if (metal_execute_operation(metal, 1, rejected, reason,
                                                 sizeof(reason)) != EU4_INVALID_INPUT) {
-                        fprintf(stderr,
-                                "rejected operation bound the command buffer\n");
-                        failures++;
+                        fail("rejected operation bound the command buffer");
                     }
-                    const struct {
-                        size_t index;
-                        Eu4Status expected;
-                    } sequence[] = {{1, EU4_INVALID_INPUT}, {0, EU4_OK},
-                                    {0, EU4_INVALID_INPUT}, {1, EU4_OK}};
+                    bool associated = false;
                     for (size_t step = 0;
-                         step < sizeof(sequence) / sizeof(sequence[0]); step++) {
+                         step < sizeof(kCursorSequence) / sizeof(kCursorSequence[0]);
+                         step++) {
+                        if (associated && metal_execute_operation(
+                                metal, kCursorSequence[step].index, rejected,
+                                reason, sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("alternate command buffer admitted an operation");
+                            break;
+                        }
                         Eu4Status observed = metal_execute_operation(
-                            metal, sequence[step].index, command, reason,
+                            metal, kCursorSequence[step].index, command, reason,
                             sizeof(reason));
-                        if (observed != sequence[step].expected) {
+                        if (observed == EU4_OK) associated = true;
+                        if (observed != kCursorSequence[step].expected) {
                             fprintf(stderr,
                                     "ordered Metal step %zu: expected %d, got %d (%s)\n",
-                                    step, (int)sequence[step].expected,
+                                    step, (int)kCursorSequence[step].expected,
                                     (int)observed, reason);
                             failures++;
                             break;
@@ -723,39 +756,90 @@ fragment float4 direct_fragment() {
                                     ?: "status");
                         failures++;
                     }
-                    /* One prepared execution is bound to one command buffer. */
                     Eu4MetalResources *bound = NULL;
                     status = metal_prepare(metal_device, &metal_ordered, table,
                                            1, &bound, reason, sizeof(reason));
-                    if (status == EU4_OK) {
-                        id<MTLCommandBuffer> first = [queue commandBuffer];
-                        id<MTLCommandBuffer> second = [queue commandBuffer];
-                        if (metal_execute_operation(bound, 0, first, reason,
-                                                    sizeof(reason)) != EU4_OK) {
-                            fprintf(stderr, "command-buffer control step 0 failed\n");
-                            failures++;
-                        }
-                        if (metal_execute_operation(bound, 1, second, reason,
-                                                    sizeof(reason))
-                                != EU4_INVALID_INPUT) {
-                            fprintf(stderr,
-                                    "alternate command buffer was not refused\n");
-                            failures++;
-                        }
-                        if (metal_execute_operation(bound, 1, first, reason,
-                                                    sizeof(reason)) != EU4_OK) {
-                            fprintf(stderr,
-                                    "admitted command buffer could not continue\n");
-                            failures++;
-                        }
-                        [first commit];
-                        [first waitUntilCompleted];
+                    if (status != EU4_OK) {
+                        fail("command-buffer control preparation failed");
                     } else {
-                        fprintf(stderr,
-                                "command-buffer control preparation failed\n");
-                        failures++;
+                        id<MTLCommandBuffer> a = [queue commandBuffer];
+                        id<MTLCommandBuffer> b = [queue commandBuffer];
+                        id<MTLTexture> readback = nil;
+                        auto prepare_readback = [&](uint32_t target,
+                                                    id<MTLCommandBuffer> buffer) {
+                            readback = nil;
+                            return metal_prepare_readback(
+                                bound, target, buffer, &readback, reason,
+                                sizeof(reason));
+                        };
+                        if (prepare_readback(99, b) != EU4_INVALID_INPUT ||
+                            prepare_readback(0, a) != EU4_OK ||
+                            prepare_readback(0, b) != EU4_INVALID_INPUT ||
+                            metal_execute_operation(bound, 0, b, reason,
+                                                    sizeof(reason)) != EU4_INVALID_INPUT ||
+                            metal_execute_operation(bound, 0, a, reason,
+                                                    sizeof(reason)) != EU4_OK ||
+                            prepare_readback(0, a) != EU4_OK ||
+                            readback == nil) {
+                            fail("command-buffer association failed");
+                        }
+                        [a commit];
+                        [a waitUntilCompleted];
                     }
                     metal_release(bound);
+
+                    /* Test-local injection: initialization failure is sticky. */
+                    Eu4Target clear_target = target;
+                    clear_target.initialization = EU4_ATTACHMENT_CLEAR;
+                    clear_target.initial_color = (Eu4Bytes){NULL, 0};
+                    clear_target.initial_color_clear_present = true;
+                    clear_target.initial_color_clear[3] = 1.0f;
+                    Eu4Workload clear_workload = metal_ordered;
+                    clear_workload.targets = &clear_target;
+                    clear_workload.target_count = 1;
+                    Eu4MetalResources *fresh = NULL;
+                    if (eu4_workload_validate(&clear_workload, reason,
+                                              sizeof(reason)) != EU4_OK ||
+                        metal_prepare(metal_device, &clear_workload, table, 1,
+                                      &fresh, reason, sizeof(reason)) != EU4_OK) {
+                        fprintf(stderr, "sticky readback preparation failed\n");
+                        failures++;
+                    } else {
+                        id<MTLCommandBuffer> pending = [queue commandBuffer];
+                        Method method = class_getInstanceMethod(
+                            [pending class],
+                            @selector(renderCommandEncoderWithDescriptor:));
+                        if (method == NULL) {
+                            fail("Metal encoder method is unavailable");
+                        } else {
+                            g_metal_encoder_original =
+                                method_getImplementation(method);
+                            method_setImplementation(method,
+                                                     (IMP)fail_metal_encoder);
+                            g_fail_metal_encoder = true;
+                            id<MTLTexture> texture = nil;
+                            Eu4Status encoded = metal_prepare_readback(
+                                fresh, 0, pending, &texture, reason,
+                                sizeof(reason));
+                            g_fail_metal_encoder = false;
+                            method_setImplementation(method,
+                                                     g_metal_encoder_original);
+                            if (encoded != EU4_EXECUTION_ERROR || texture != nil) {
+                                fail("injected initialization failure was not "
+                                     "sticky");
+                            } else if (
+                                metal_prepare_readback(
+                                    fresh, 0, pending, &texture, reason,
+                                    sizeof(reason)) != EU4_INVALID_INPUT ||
+                                metal_execute_operation(
+                                    fresh, 0, pending, reason,
+                                    sizeof(reason)) != EU4_INVALID_INPUT) {
+                                fail("sticky failure did not reject the same "
+                                     "command buffer");
+                            }
+                        }
+                    }
+                    metal_release(fresh);
                 }
             } else {
                 fprintf(stderr, "ordered Metal preparation failed: %d (%s)\n",
@@ -779,22 +863,17 @@ fragment float4 direct_fragment() {
                 failures++;
             }
         }
-        Trial trial;
-        auto reset = [&] {
-            trial.target = target;
-            trial.program = program;
-            trial.operation = operation;
-            trial.attributes[0] = attributes[0];
-            trial.attributes[1] = attributes[1];
-            trial.buffers[0] = buffers[0];
-            trial.buffers[1] = buffers[1];
-            trial.workload = workload;
-            trial.workload.targets = &trial.target;
-            trial.workload.programs = &trial.program;
-            trial.workload.operations = &trial.operation;
-            trial.workload.buffers = trial.buffers;
-            trial.operation.value.draw.attributes = trial.attributes;
-        };
+        Trial baseline = {};
+        baseline.workload = workload;
+        baseline.target = target;
+        baseline.program = program;
+        baseline.operation = operation;
+        baseline.attributes[0] = attributes[0];
+        baseline.attributes[1] = attributes[1];
+        baseline.buffers[0] = buffers[0];
+        baseline.buffers[1] = buffers[1];
+        Trial trial = {};
+        auto reset = [&] { reset_fixture(&trial, &baseline); };
         auto expect = [&](const char *label, Eu4Status status,
                           const char *fragment = nullptr) {
             expect_status(label, &trial.workload, status, fragment, &failures);

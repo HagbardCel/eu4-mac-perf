@@ -177,7 +177,7 @@ static inline bool eu4_gfx_mipmapped_filter(uint32_t filter) {
 static inline const Eu4TextureLevel *eu4_gfx_texture_level(
     const Eu4Texture *texture, int32_t level) {
     for (size_t i = 0; i < texture->level_count; i++) {
-        if (texture->levels[i].level == (uint32_t)level) {
+        if (texture->levels[i].level == level) {
             return &texture->levels[i];
         }
     }

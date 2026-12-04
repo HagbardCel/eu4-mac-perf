@@ -111,7 +111,7 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
     Eu4GlResources *resources = NULL;
     status = gl_prepare(workload, &resources, reason, reason_size);
     NSMutableArray *records = [NSMutableArray array];
-    size_t operations = eu4_workload_operation_count(workload);
+    size_t operations = workload->operation_count;
     size_t next_observation = 0;
     for (size_t i = 0; status == EU4_OK && i < operations; i++) {
         eu4_observer_operation((uint32_t)i);
