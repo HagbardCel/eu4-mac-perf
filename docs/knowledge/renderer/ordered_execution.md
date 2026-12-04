@@ -104,9 +104,9 @@ continue, and a selected readback does not change subsequent rendering. The
 trusted observer's state observation is limited to the same operation
 selection; a non-selected draw is forwarded without observation. A missing
 observation is an incomplete comparison, never an exact one. The Metal adapter
-establishes a command-buffer completion boundary for each selected observation
-and reads the prepared target; this selected readback is development-only and
-is not part of the independently qualified Metal receipt.
+refuses a selected intermediate readback precisely: the prepared execution is
+bound to one command buffer, so a second completion boundary is not admitted.
+The F2 Metal receipt therefore still does not include intermediate readback.
 
 ## Constant vertex attributes
 

@@ -2,10 +2,10 @@
 
 Scope: the retained 326-event title-menu frame
 (`$EU4_EVIDENCE_ROOT/original/rendering/menu-frame/`, reference
-`ff2f4e2b…`, event stream `47bda04c…`), reconstructed on the `aec62e48`
-redevelopment base with the x86-64 legacy-CGL OpenGL host. This is a development
-differential, not independent qualification, and the full frame is **not
-admitted** to `workloads/`.
+`ff2f4e2b…`, event stream `47bda04c…`), reconstructed on the updated
+`redevelopment` at `11909891` (D2, E2 and F2 integrated) with the x86-64
+legacy-CGL OpenGL host. This is a development differential, not independent
+qualification, and the full frame is **not admitted** to `workloads/`.
 
 ## Normalisation
 

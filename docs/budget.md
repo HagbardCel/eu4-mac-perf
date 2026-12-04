@@ -289,30 +289,31 @@ all three allocations.
 
 ## G2 authentic frame development
 
-Measured against the integrated `aec62e48` baseline. D2, E2 and F2 are not
-merged into this baseline; the G2 change is the enabling and scientific work
-that the integrated architecture supports, not the full phase.
+Measured against the updated `redevelopment` at `11909891`, which already
+includes D2, E2 and F2: 21,910 maintained physical lines (16,751 implementation
+and enabling, 5,159 tests). G2 measures 22,776 (17,349 implementation and
+enabling, 5,427 tests), a net +866.
 
-| Responsibility | Base `aec62e48` | G2 | Net |
+| Responsibility | Base `11909891` | G2 | Net |
 | --- | ---: | ---: | ---: |
-| Observation schedule, adapter and host | — | — | +222 |
+| Observation schedule, adapter and host | — | — | +226 |
 | Trusted observer selection | — | — | +46 |
 | Ordered comparison | — | — | +145 |
-| Replay CLI | — | — | +14 |
-| **Enabling infrastructure** | — | — | **+411** |
+| Replay CLI | — | — | 0 |
+| **Enabling infrastructure** | — | — | **+417** |
 | RGB8 attachment and depth renderbuffer | — | — | +36 |
 | Constant vertex attributes | — | — | +118 |
-| Cube textures, observation capture and Metal refusal | — | — | +19 |
+| Cube textures, observation capture and Metal refusal | — | — | +27 |
 | **Scientific corrections** | — | — | **+181** |
-| Tests | — | — | +243 |
-| **Total** | **18,043** | **18,878** | **+835** |
+| Tests | — | — | +268 |
+| **Total** | **21,910** | **22,776** | **+866** |
 
-The measured total is 14,500 implementation and enabling and 4,378 test lines
-(18,878), against the G2 proposal's preferred +950 and ceiling +1,600. The
-enabling and scientific shares are below their preferred allocations; tests are
-above the preferred +230 but below the +350 ceiling. The one-time converter and
-the retained workload/receipt are outside the census under
-`$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and are not a runtime dependency.
+The measured total is within the G2 proposal's preferred +950 and below the
++1,600 ceiling. Enabling (+417) and scientific corrections (+181) are below
+their preferred allocations; tests (+268) are above the preferred +230 and
+below the +350 ceiling. The one-time converter and the retained workload/receipt
+are outside the census under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and
+are not a runtime dependency.
 
 The full-frame development differential is not exact, so this is development
 growth, not qualified capability. The frame is not admitted and no `menu-frame`

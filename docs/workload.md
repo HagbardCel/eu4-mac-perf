@@ -539,7 +539,9 @@ operations; a non-selected draw is forwarded without observation. The exact
 ordered comparator (`tools.compare.compare_observations`) treats a missing
 observation as incomplete, detects duplicates and unexpected identities, and
 reports the earliest observed divergence together with the contiguous verified
-prefix and any unobserved intervals.
+prefix and any unobserved intervals. The OpenGL adapter implements selected
+readback; the Metal adapter refuses it because the prepared execution is bound
+to one command buffer.
 
 ## draw
 
