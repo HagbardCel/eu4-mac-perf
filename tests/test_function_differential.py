@@ -99,6 +99,8 @@ class FunctionDifferentialTests(unittest.TestCase):
             document = fd.evaluate("gfx_set_constant_buffer", experiment,
                                    Path(SONAME), Path("/tmp"))
         self.assertEqual(document["verdict"], "agree")
+        self.assertEqual(document["identity"]["candidate_build_association"],
+                         "unverified")
         self.assertEqual(document["normalised_roles"]["slot"], 0)
         self.assertEqual(document["normalised_roles"]["selector"], 0xFFFFFFFF)
 
@@ -230,6 +232,88 @@ class FunctionDifferentialTests(unittest.TestCase):
                                     dict(experiment, **change),
                                     Path(SONAME), Path("/tmp"))
                     self.assertIn(message, str(refused.exception))
+
+    def test_guard_byte_mutation_is_unaccounted(self):
+        emulated = _emulation_set_constant()
+        post = bytearray.fromhex(emulated["result"]["regions"][1]["post"])
+        post[0x180] = 0x5A
+        emulated["result"]["regions"][1]["post"] = bytes(post).hex()
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxSetConstantBuffer",
+                                                     "0x15ec36a", "0x15ec3b5")), \
+                mock.patch.object(fd.research, "emulate", return_value=emulated), \
+                mock.patch.object(fd.fc, "run_host",
+                                  return_value=(_candidate_set_constant(), None)):
+            document = fd.evaluate("gfx_set_constant_buffer", _set_experiment(),
+                                   Path(SONAME), Path("/tmp"))
+        self.assertEqual(document["verdict"], "incomplete")
+        self.assertEqual(document["unaccounted_effects"][0]["offset"], 0x130)
+        self.assertEqual(document["unaccounted_effects"][0]["length"], 0xD0)
+
+    def test_pointer_role_is_normalised_and_checked(self):
+        candidate = _candidate_set_constant()
+        post = bytearray.fromhex(candidate["post"])
+        post[0xD0:0xD8] = (0x123456789).to_bytes(8, "little")
+        candidate["post"] = bytes(post).hex()
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxSetConstantBuffer",
+                                                     "0x15ec36a", "0x15ec3b5")), \
+                mock.patch.object(fd.research, "emulate",
+                                  return_value=_emulation_set_constant()), \
+                mock.patch.object(fd.fc, "run_host",
+                                  return_value=(candidate, None)):
+            document = fd.evaluate("gfx_set_constant_buffer", _set_experiment(),
+                                   Path(SONAME), Path("/tmp"))
+        self.assertEqual(document["verdict"], "agree")
+        candidate = _candidate_set_constant()
+        candidate["stored_buffer"] = "foreign"
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxSetConstantBuffer",
+                                                     "0x15ec36a", "0x15ec3b5")), \
+                mock.patch.object(fd.research, "emulate",
+                                  return_value=_emulation_set_constant()), \
+                mock.patch.object(fd.fc, "run_host",
+                                  return_value=(candidate, None)):
+            document = fd.evaluate("gfx_set_constant_buffer", _set_experiment(),
+                                   Path(SONAME), Path("/tmp"))
+        self.assertEqual(document["verdict"], "differ")
+
+    def test_interior_force_wireframe_pointer_is_scoped(self):
+        size = 0x1B0
+        offset = 0x10
+        pattern = bytes((index * 11 + 7) & 0xFF for index in range(size))
+        post = bytearray(pattern)
+        post[offset + fc.FORCE_WIREFRAME_OFFSET] = 0x7F
+        experiment = {
+            "function": "gfx_force_wireframe",
+            "entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+            "scope": "instruction_window",
+            "original": {"name": "_GfxForceWireframe",
+                         "scope": "instruction_window"},
+            "regions": [{"address": "0x101de4000", "bytes": pattern.hex(),
+                         "access": "read_write"}],
+            "registers": {"RDI": hex(0x101de4000 + offset), "RSI": "0x7f"}}
+        emulated = {"status": "completed", "result": {
+            "status": "completed", "regions": [
+                {"address": "0x101de4000", "size": size,
+                 "access": "read_write", "pre": pattern.hex(),
+                 "post": bytes(post).hex()}],
+            "registers": {"RAX": "0xdeadbeef", "RBP": "0xfeedface"},
+            "initial_registers": {"RBP": "0xfeedface"}}}
+        candidate = {"function": "gfx_force_wireframe",
+                     "object_size": size - offset, "value": 0x7F,
+                     "pre": pattern[offset:].hex(), "post": bytes(post)[offset:].hex()}
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxForceWireframe",
+                                                     "0x15ed175", "0x15ed182")), \
+                mock.patch.object(fd.research, "emulate", return_value=emulated), \
+                mock.patch.object(fd.fc, "run_host", return_value=(candidate, None)):
+            document = fd.evaluate("gfx_force_wireframe", experiment,
+                                   Path(SONAME), Path("/tmp"))
+        self.assertEqual(document["verdict"], "agree", document["failures"])
+        self.assertEqual(document["comparison"]["accounting"]["compared"][0]["offset"],
+                         offset)
+        self.assertEqual(document["normalised_roles"]["size"], size - offset)
 
     def test_registry_adapter_reaches_shared_runner(self):
         adapter = {

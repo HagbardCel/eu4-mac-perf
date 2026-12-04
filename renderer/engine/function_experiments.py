@@ -74,6 +74,45 @@ def set_constant_roles(experiment: dict, result: dict) -> dict:
         raise ExperimentError("the buffer region does not contain the pointer")
     compared = {handle_region["address"], context_region["address"],
                 buffer_region["address"]}
+    context_end = context_offset + fc.CONTEXT_SIZE
+    guard_ranges = []
+    if context_offset:
+        guard_ranges.append((0, context_offset))
+    if context_end < len(context_pre):
+        guard_ranges.append((context_end, len(context_pre) - context_end))
+    pointer = fc.BUFFER_BASE + (_register(experiment, "RCX") & 0xFFFFFFFF) * fc.SLOT_STRIDE
+    unaccounted = [
+        {"region": context_region["address"], "offset": start, "length": length,
+         "reason": "original-only guard bytes changed"}
+        for start, length in guard_ranges
+        if context_pre[start:start + length] != context_post[start:start + length]
+    ]
+    unobserved = [
+        {"region": region["address"], "reason": "not compared by this adapter"}
+        for region in experiment.get("regions", [])
+        if region["address"] not in compared
+    ]
+    accounting = {
+        "compared": [
+            {"region": handle_region["address"], "offset": 0,
+             "length": len(handle_pre), "kind": "preservation"},
+            {"region": buffer_region["address"], "offset": 0,
+             "length": len(buffer_pre), "kind": "preservation"},
+            {"region": context_region["address"], "offset": context_offset,
+             "length": fc.CONTEXT_SIZE, "kind": "candidate-observed object"},
+        ],
+        "pointer_roles": [
+            {"region": context_region["address"],
+             "offset": context_offset + pointer, "length": 8,
+             "role": "stored_buffer"},
+        ],
+        "guards": [
+            {"region": context_region["address"], "offset": start,
+             "length": length, "kind": "original-only unchanged"}
+            for start, length in guard_ranges
+        ],
+        "unobserved": unobserved,
+    }
     return {
         "slot": _register(experiment, "RCX") & 0xFFFFFFFF,
         "selector": _register(experiment, "R9") & 0xFFFFFFFF,
@@ -89,10 +128,10 @@ def set_constant_roles(experiment: dict, result: dict) -> dict:
         "rbp": int(result["registers"]["RBP"], 16),
         "rbp_initial": int(result["initial_registers"]["RBP"], 16),
         "compared_regions": sorted(compared),
-        "uncompared_regions": sorted(
-            region["address"] for region in experiment.get("regions", [])
-            if region["address"] not in compared),
-        "original_only_context_bytes": len(context_post) - fc.CONTEXT_SIZE,
+        "uncompared_regions": sorted(record["region"] for record in unobserved),
+        "unaccounted_effects": unaccounted,
+        "accounting": accounting,
+        "original_only_context_bytes": sum(length for _start, length in guard_ranges),
     }
 
 
@@ -100,20 +139,45 @@ def force_wireframe_roles(experiment: dict, result: dict) -> dict:
     returned = _region_records(experiment, result)
     object_address = _register(experiment, "RDI")
     value = _register(experiment, "RSI") & 0xFF
-    region, _start = _containing(experiment, object_address, 1)
+    region, start = _containing(experiment, object_address, 1)
     pre, post = _bytes(returned[region["address"]])
+    offset = object_address - start
+    if offset >= len(pre):
+        raise ExperimentError("the object pointer is outside the declared region")
+    object_pre, object_post = pre[offset:], post[offset:]
+    if len(object_pre) < 0x195:
+        raise ExperimentError(
+            "the object from the declared interior pointer is too small")
+    guard_changed = offset > 0 and pre[:offset] != post[:offset]
+    unobserved = [
+        {"region": other["address"], "reason": "not compared by this adapter"}
+        for other in experiment.get("regions", [])
+        if other["address"] != region["address"]
+    ]
+    accounting = {
+        "compared": [{"region": region["address"], "offset": offset,
+                      "length": len(object_pre), "kind": "object"}],
+        "pointer_roles": [],
+        "guards": ([{"region": region["address"], "offset": 0,
+                     "length": offset, "kind": "original-only unchanged"}]
+                   if offset else []),
+        "unobserved": unobserved,
+    }
     return {
         "value": value,
-        "size": len(pre),
-        "pre": pre,
-        "post": post,
+        "size": len(object_pre),
+        "pre": object_pre,
+        "post": object_post,
         "rax": int(result["registers"]["RAX"], 16),
         "rbp": int(result["registers"]["RBP"], 16),
         "rbp_initial": int(result["initial_registers"]["RBP"], 16),
         "compared_regions": [region["address"]],
-        "uncompared_regions": sorted(
-            other["address"] for other in experiment.get("regions", [])
-            if other["address"] != region["address"]),
+        "uncompared_regions": sorted(record["region"] for record in unobserved),
+        "unaccounted_effects": ([{"region": region["address"], "offset": 0,
+                                  "length": offset,
+                                  "reason": "original-only guard bytes changed"}]
+                                if guard_changed else []),
+        "accounting": accounting,
     }
 
 

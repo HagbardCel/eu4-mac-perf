@@ -100,7 +100,11 @@ def _build_identity(host: Path) -> dict:
     identity = {"candidate_host": str(host),
                 "candidate_host_sha256": None,
                 "candidate_commit": None,
-                "candidate_worktree_dirty": None}
+                "candidate_worktree_dirty": None,
+                "candidate_build_association": "unverified",
+                "candidate_build_note": "the host digest and worktree commit are "
+                                        "recorded independently; no build receipt "
+                                        "binds the binary to that source revision"}
     try:
         if host.is_file():
             identity["candidate_host_sha256"] = sha256_file(host)
@@ -148,7 +152,8 @@ def evaluate(function: str, experiment: dict, host: Path,
     except experiments.ExperimentError as error:
         raise DifferentialError(str(error)) from None
     uncompared = roles.get("uncompared_regions") or []
-    verdict = ("incomplete" if uncompared
+    unaccounted = roles.get("unaccounted_effects") or []
+    verdict = ("incomplete" if (uncompared or unaccounted)
                else "agree" if not failures else "differ")
     identity = _build_identity(host)
     identity.update({
@@ -163,7 +168,8 @@ def evaluate(function: str, experiment: dict, host: Path,
     })
     comparisons = {
         "regions": roles.get("compared_regions"),
-        "original_only_context_bytes": roles.get("original_only_context_bytes", 0),
+        "accounting": roles.get("accounting"),
+        "unaccounted_effects": unaccounted,
         "uncompared_regions": uncompared,
     }
     return {
@@ -172,6 +178,7 @@ def evaluate(function: str, experiment: dict, host: Path,
         "verdict": verdict,
         "failures": failures,
         "uncompared_regions": uncompared,
+        "unaccounted_effects": unaccounted,
         "identity": identity,
         "original": original,
         "comparison": comparisons,
