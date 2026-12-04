@@ -1,7 +1,8 @@
 """Bounded emulated-original function experimentation through the pinned Ghidra project.
 
 One request describes an original instruction window, initial registers,
-explicit scratch memory, execution limits and the observations. The result is an
+explicit memory regions with access modes, execution limits and the observations.
+The result is an
 emulated-original evidence tier, not a native or live observation.
 """
 

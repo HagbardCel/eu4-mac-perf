@@ -106,7 +106,8 @@ output is an execution failure.
 `eu4_emulate` runs one bounded emulated-original function experiment through the
 pinned Ghidra project. It requires `GHIDRA_INSTALL` and `JAVA_HOME` in the bound
 environment; the request describes the instruction window, initial registers
-and scratch memory, and the result is emulated-original evidence.
+and explicit memory regions with access modes, and the result is
+emulated-original evidence.
 
 `eu4_inspect` summarizes a workload, operation, resource or program from declared
 metadata without reading payloads; with no input it enumerates admitted evidence.

@@ -154,7 +154,7 @@ const DEFINITIONS = [
     name: 'eu4_emulate',
     description: 'Run one bounded emulated-original function experiment through the pinned '
       + 'Ghidra project. The request describes the instruction window, initial registers and '
-      + 'scratch memory; the result is emulated-original evidence, not native execution.',
+      + 'explicit memory regions; the result is emulated-original evidence, not native execution.',
     parameters: {
       request: { type: 'string', required: true },
       timeout: { type: 'number' },

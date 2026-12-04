@@ -43,7 +43,7 @@ clean and distinct.
 | Independent qualification | Current: ten-case aggregate `pass` | `62294822` candidate and validator, clean distinct checkouts; all ten mandatory cases `exact`; receipt above. |
 | Static reverse engineering | Implemented | Ghidra query interface through `tools/research.py`; findings in `docs/knowledge/functions/`. |
 | Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. |
-| Emulated original-function execution | Implemented and development-verified | Bounded Ghidra P-code execution of a declared instruction window with explicit initial registers, scratch memory, step limits and register/memory observations. `_GfxForceWireframe` reproduces its static contract: five instructions, the byte store, canary preservation and RAX/RBP preservation. Emulated-original evidence is distinct from native and live observation. |
+| Emulated original-function execution | Implemented and development-verified | Bounded Ghidra P-code execution of a declared instruction window with explicit registers, multiple declared memory regions, access modes, a bounded stack and register/memory observations. Undeclared reads and writes are classified and refuse a completed status. `_GfxForceWireframe` reproduces its static contract; a new [`_GfxSetConstantBuffer` emulated observation](knowledge/functions/_GfxSetConstantBuffer/emulated-observation-20261204.md) exercises the handle, context and buffer regions with zero undeclared accesses. Emulated-original evidence is distinct from native and live observation. |
 | Native original-function observation | Implemented, one bounded observation | Operator-authorized LLDB launch of the pinned original, one declared function entry, entry/exit registers, selected memory before/after, caller and thread identity. One [`_GfxSetConstantBuffer` loading-screen invocation](knowledge/functions/_GfxSetConstantBuffer/native-observation-20261204.md) was captured and matches the contract's declared fields. Retained as a research observation, not qualification; broad live capture remains operator-controlled. |
 | Authentic menu frame | Development only | 331-operation OpenGL workload retained under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/`. Four offscreen observations are exact; the terrain-prepass texture and final composite retain known residuals. Not admitted and not qualified. |
 | DSH integration | Implemented and tested | `dsh/` is unchanged by the consolidation; it exposes the existing scientific CLIs as native tools. |
@@ -99,7 +99,7 @@ qualification.
 
 | Control | Result |
 | --- | --- |
-| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 103 tests, all pass; six evidence- or host-dependent cases skipped |
+| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 104 tests, all pass; five evidence- or host-dependent cases skipped in the Ghidra-provisioned run |
 | Native DSH integration (`node --test dsh/plugin/tests/integration.test.js`) | 6 tests, all pass |
 | Trusted qualification self-test | all ten mandatory cases returned `exact`; `--self-test` never produces an aggregate pass |
 | Native tool surface | `eu4_replay` ordered observations, `eu4_compare` image and manifest modes, `eu4_translate` and `eu4_inspect` route through the existing CLIs; path admission and mixed-mode refusal are unchanged |
@@ -112,7 +112,7 @@ qualification.
 | Persistent multi-frame execution | a two-frame workload with an explicit boundary preserves target contents across frames on both backends; Metal reports two ordered submissions; a trailing boundary reports one submission and the same result |
 | Vertex-attribute conversion | normalized UByte4, constant attributes, 2/3/4-component GL_SHORT and 3-float default-component reconstruction are exact between GL and Metal |
 | Second-function control | `_GfxForceWireframe` executes through the same host and comparison as `_GfxSetConstantBuffer`; a corrupted stored byte, a canary byte, a wrong value and a wrong pre-state are each detected |
-| Emulated-original control | Ghidra P-code execution of `_GfxForceWireframe` reports five executed instructions, boundary termination, the stored byte, unchanged canaries and preserved RAX/RBP; a one-step bound reports an incomplete execution with no store |
+| Emulated-original control | Ghidra P-code execution of `_GfxForceWireframe` reports five executed instructions, the stored byte and preserved RAX/RBP; `_GfxSetConstantBuffer` reports fifteen executed instructions, word count 4, the stored buffer pointer, dirty byte 1 and no undeclared accesses; deliberately truncated regions report `unsupported` with classified undeclared reads/writes; a one-step bound reports an incomplete execution |
 | Native observation control | one authentic `_GfxSetConstantBuffer` invocation captured through LLDB at slot 0, selector `-1`, first dword `0x10`: word count `4`, buffer pointer stored, dirty byte set, no other context byte changed, RBP preserved |
 | Image diagnostics | divergence extent, per-channel errors and bounded sample pixels are reported in addition to exact equality |
 
