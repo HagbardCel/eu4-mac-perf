@@ -29,6 +29,9 @@ from validation import worker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ALLOWLIST = (
+    "renderer/engine/function_adapters.hpp",
+    "renderer/engine/gfx_force_wireframe.cpp",
+    "renderer/engine/gfx_force_wireframe.hpp",
     "renderer/engine/gfx_set_constant_buffer.cpp",
     "renderer/engine/gfx_set_constant_buffer.hpp",
     "renderer/gl/backend.c",
@@ -44,6 +47,8 @@ ALLOWLIST = (
 # The engine declaration is a trusted ABI: a candidate may implement it but may
 # not redefine it without review.
 TRUSTED_ABI = (
+    "renderer/engine/function_adapters.hpp",
+    "renderer/engine/gfx_force_wireframe.hpp",
     "renderer/engine/gfx_set_constant_buffer.hpp",
     "renderer/gl/backend.h",
     "renderer/metal/backend.h",
@@ -408,7 +413,9 @@ def compile_function(candidate_sources: Path, build_dir: Path,
                     "-isysroot", tools["sdk"], "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror",
                     "-fsanitize=undefined", "-fno-sanitize-recover=all",
                     str(REPO_ROOT / "validation/function_host.cpp"),
+                    str(REPO_ROOT / "renderer/engine/function_adapters.cpp"),
                     str(candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"),
+                    str(candidate_sources / "renderer/engine/gfx_force_wireframe.cpp"),
                     "-fsanitize=undefined", "-o", str(executable)],
                    directory=build_dir, readable=readable,
                    linker=Path(tools["linker"]))
@@ -1490,7 +1497,8 @@ def run_ordered_gl(case: dict, executable: Path, workdir: Path, constants: dict,
             reference_manifest, observations["draw"]["manifest"],
             reference_dir=reference_dir,
             candidate_dir=observations["draw"]["dir"],
-            first_operation=0, operation_count=len(workload["operations"]))
+            first_operation=0, operation_count=len(workload["operations"]),
+            established=True)
         if observation_report["status"] != "exact":
             problems.append(
                 f"selected GL observations are {observation_report['status']}: "
@@ -1528,7 +1536,7 @@ def run_ordered_metal(case: dict, executable: Path, workdir: Path,
         report = compare_observations(
             reference_manifest, manifest, reference_dir=reference_dir,
             candidate_dir=run_dir, first_operation=0,
-            operation_count=len(workload["operations"]))
+            operation_count=len(workload["operations"]), established=True)
         observation_reports.append(report)
         if report["status"] != "exact":
             problems.append(

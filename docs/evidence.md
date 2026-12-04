@@ -63,6 +63,46 @@ such invocations must respect the operator's protected-evidence policy.
 
 No additional sandboxing or authorization machinery is involved.
 
+## Discovery, inspection and diagnostic access
+
+`tools.evidence.inventory` enumerates the root's existing records: workload
+summaries from `workloads/*/input/workload.json`, import tiers and references,
+function and rendering verification records, the newest qualification receipts
+and research diagnostics. It writes no index and reads no payload. An invalid
+record is reported against its entry rather than aborting discovery.
+
+`tools.workload_view.inspect` summarizes one workload and selects one
+operation, resource or program. It normalizes through the canonical view, reads
+declared metadata only, and reports program sources and identities, targets and
+attachments, render state, attributes, uniforms and samplers, sampled textures,
+preceding producers and later consumers.
+
+The model-facing `eu4_inspect` tool exposes both operations. A model-supplied
+reference input may also use `evidence:<relative path>`, which resolves only
+under `$EU4_EVIDENCE_ROOT/research/`, the agent-readable diagnostic class.
+`workloads/`, `import/`, `original/` and `qualification/` are not reachable
+through that form; protected qualification references remain bound to the
+trusted validator. The diagnostic class is read-only in practice: the tool path
+admits only regular existing files or directories.
+
+## Native function observations
+
+`tools/trace.py` is the operator-side bounded native observer. It launches the
+pinned executable under LLDB with the qualified background display environment
+and isolation libraries, verifies the executable identity, stops at one
+declared function entry, captures declared registers and memory before and
+after the function returns, and retains `request.json`, `observation.json` and
+`lldb.log` in a fresh admitted directory. The result is authentic-original
+evidence for that invocation; it is not independent qualification and is not
+exposed through the autonomous DSH tools.
+
+The tool requires the explicit executable path, LLDB function symbol, entry
+RVA, display isolation libraries, SDL window position and observation
+selectors. Live launches remain operator-authorized and must follow the
+background-display procedure in [AGENTS.md](../AGENTS.md). A captured
+observation does not by itself establish window placement or focus isolation;
+those remain separate operator-side checks.
+
 ## Protected-evidence inventory
 
 Protected integrity is bound by path-and-SHA-256 manifests, not cardinality.

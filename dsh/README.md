@@ -1,7 +1,7 @@
 # Native DSH integration
 
 DSH owns the model, `/goal`, continuation, sessions and the standard tools. This
-directory adds only the bounded session, the four scientific tools and the Git
+directory adds only the bounded session, the scientific tools and the Git
 checkpoint. Scientific implementation stays in `tools/` and `validation/`, and
 the workbench remains fully usable without DSH.
 
@@ -85,8 +85,11 @@ Model rounds are DSH rounds; nothing in this directory drives continuation.
 | Tool | Implementation | Execution root |
 | --- | --- | --- |
 | `eu4_research` | `tools.research` | trusted integration checkout |
+| `eu4_emulate` | `tools.emulate` | trusted integration checkout |
 | `eu4_replay` | `tools.replay` | candidate worktree |
 | `eu4_compare` | `tools.compare` | trusted integration checkout |
+| `eu4_translate` | `tools.shader_translate` | candidate worktree |
+| `eu4_inspect` | `tools.workload_view`, `tools.evidence` | trusted integration checkout |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout |
 
 Each tool maps model arguments to an argument array and spawns the Python
@@ -100,6 +103,23 @@ accepted: exit 0 or 1 returns the scientific result, a signalled process is an
 interruption, and malformed, truncated, scalar/array or unexpectedly exited
 output is an execution failure.
 
+`eu4_emulate` runs one bounded emulated-original function experiment through the
+pinned Ghidra project. It requires `GHIDRA_INSTALL` and `JAVA_HOME` in the bound
+environment; the request describes the instruction window, initial registers
+and explicit memory regions with access modes, and the result is
+emulated-original evidence.
+
+`eu4_inspect` summarizes a workload, operation, resource or program from declared
+metadata without reading payloads; with no input it enumerates admitted evidence.
+Reference inputs may name the agent-readable diagnostic class as
+`evidence:<path>` under `$EU4_EVIDENCE_ROOT/research/`. Protected evidence trees
+(`workloads/`, `import/`, `original/`) and qualification references are not
+reachable through that form.
+
+`eu4_replay` accepts an ordered `<operation>:<target>` observation schedule.
+`eu4_compare` forwards the supplied arguments to the one exact comparator, which
+decides whether they select image or manifest comparison. `eu4_translate`
+translates the used programs of a retained workload into derived Metal artifacts.
 `eu4_replay` executes the candidate checkout and its development hosts. It is
 not independent qualification, which runs from the approved validator checkout
 with its own compilation and observation.
@@ -153,8 +173,10 @@ Reconnecting to an existing session is not a new authorisation window.
 
 ## Honest limits
 
-- Offline retained evidence only. Live EU4 launch, capture, profiling, agent
-  delegation and automatic promotion are outside this integration.
+- Retained evidence and development execution; authentic live EU4 observation is
+  the intended next workbench capability. Live launch/capture runs only within an
+  operator-authorized bounded session; profiling, agent delegation and automatic
+  promotion remain outside this integration.
 - Workers deliberately detached beyond DSH's process-group observation, or
   killed by an unconditional `SIGKILL`, are outside the cancellation guarantee.
 - `workspace-write` restricts writes; it is not a filesystem-read boundary.

@@ -785,8 +785,104 @@ fragment float4 direct_fragment() {
                         }
                         [a commit];
                         [a waitUntilCompleted];
+                        if (metal_execute_operation(bound, 1, a, reason,
+                                                    sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("a submitted command admitted an operation");
+                        }
+                        id<MTLTexture> stale = nil;
+                        if (metal_prepare_readback(bound, 0, a, &stale, reason,
+                                                   sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("a submitted command admitted a readback");
+                        }
+                        if (metal_complete_submission(bound, a, reason,
+                                                      sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("completion outside an admissible boundary was admitted");
+                        }
                     }
                     metal_release(bound);
+
+                    /* Interior frame boundary: the update is submitted, the
+                       draw executes on the successor command buffer, and the
+                       index-buffer contents persist across the submission. */
+                    Eu4MetalResources *framed = NULL;
+                    Eu4Operation frame_ops[3] = {};
+                    frame_ops[0] = metal_ordered.operations[0];
+                    frame_ops[1].kind = EU4_OP_FRAME;
+                    frame_ops[2] = metal_ordered.operations[1];
+                    Eu4Workload frame_workload = metal_ordered;
+                    frame_workload.operations = frame_ops;
+                    frame_workload.operation_count = 3;
+                    if (eu4_workload_validate(&frame_workload, reason,
+                                              sizeof(reason)) != EU4_OK ||
+                        metal_prepare(metal_device, &frame_workload, table, 1,
+                                      &framed, reason, sizeof(reason)) != EU4_OK) {
+                        fail("frame-boundary workload preparation failed");
+                    } else {
+                        id<MTLCommandBuffer> first = [queue commandBuffer];
+                        id<MTLCommandBuffer> next = [queue commandBuffer];
+                        id<MTLCommandBuffer> repeated = [queue commandBuffer];
+                        if (metal_frame_transition(framed, 0, first, reason,
+                                                   sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("transition admitted a non-frame operation");
+                        }
+                        if (metal_execute_operation(framed, 0, first, reason,
+                                                    sizeof(reason)) != EU4_OK) {
+                            fail("frame-boundary update failed");
+                        }
+                        if (metal_frame_transition(framed, 1, next, reason,
+                                                   sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("transition admitted an incomplete preceding submission");
+                        }
+                        [first commit];
+                        [first waitUntilCompleted];
+                        if (first.status != MTLCommandBufferStatusCompleted ||
+                            first.error != nil ||
+                            metal_complete_submission(framed, first, reason,
+                                                      sizeof(reason)) != EU4_OK) {
+                            fail("frame-boundary submission did not complete");
+                        }
+                        if (metal_complete_submission(framed, first, reason,
+                                                      sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("completed submission was released twice");
+                        }
+                        {
+                            id<MTLCommandBuffer> direct = [queue commandBuffer];
+                            id<MTLTexture> observed = nil;
+                            if (metal_prepare_readback(framed, 0, direct, &observed,
+                                                       reason, sizeof(reason)) !=
+                                EU4_INVALID_INPUT) {
+                                fail("readback reassociated after completion");
+                            }
+                            if (metal_execute_operation(framed, 2, direct, reason,
+                                                        sizeof(reason)) !=
+                                EU4_INVALID_INPUT) {
+                                fail("ordinary operation reassociated after completion");
+                            }
+                        }
+                        if (metal_frame_transition(framed, 1, first, reason,
+                                                   sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("transition admitted a completed successor");
+                        }
+                        if (metal_frame_transition(framed, 1, next, reason,
+                                                   sizeof(reason)) != EU4_OK) {
+                            fail("valid frame transition was refused");
+                        }
+                        if (metal_frame_transition(framed, 1, repeated, reason,
+                                                   sizeof(reason)) != EU4_INVALID_INPUT) {
+                            fail("repeated frame transition was admitted");
+                        }
+                        if (metal_execute_operation(framed, 2, next, reason,
+                                                    sizeof(reason)) != EU4_OK) {
+                            fail("post-boundary draw failed");
+                        }
+                        [next commit];
+                        [next waitUntilCompleted];
+                        if (next.status != MTLCommandBufferStatusCompleted ||
+                            next.error != nil) {
+                            fail("post-boundary submission failed");
+                        }
+                    }
+                    metal_release(framed);
 
                     /* Test-local injection: initialization failure is sticky. */
                     Eu4Target clear_target = target;

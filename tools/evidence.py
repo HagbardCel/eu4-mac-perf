@@ -9,11 +9,17 @@ by replay and qualification.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import sys
 from pathlib import Path
 
 DEFAULT_ROOT = Path.home() / "eu4-science"
 PROTECTED_TREES = ("workloads", "import", "original")
+# The agent-readable diagnostic class is the research tree. Original evidence,
+# import records, workloads and qualification references remain protected.
+DIAGNOSTIC_TREE = "research"
+DISCOVERY_LIMIT = 40
 
 
 class EvidenceError(RuntimeError):
@@ -23,6 +29,153 @@ class EvidenceError(RuntimeError):
 def root() -> Path:
     """The one canonical resolution of the external evidence root."""
     return Path(os.environ.get("EU4_EVIDENCE_ROOT", DEFAULT_ROOT)).expanduser().resolve()
+
+
+def diagnostic_root() -> Path:
+    """The one agent-readable diagnostic reference class."""
+    return root() / DIAGNOSTIC_TREE
+
+
+def _read_json(path: Path) -> object:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def page(entries: list, limit: int = DISCOVERY_LIMIT, offset: int = 0, *,
+         maximum: int = 200) -> dict:
+    """The one validated bounded page used by discovery and inspection."""
+    if (isinstance(limit, bool) or not isinstance(limit, int) or
+            not 1 <= limit <= maximum):
+        raise ValueError(f"limit must be an integer from 1 to {maximum}")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("offset must be a non-negative integer")
+    selected = entries[offset:offset + limit]
+    following = offset + limit
+    following = following if following < len(entries) else None
+    if following is not None and following <= offset:
+        raise ValueError("a page continuation must advance")
+    return {"entries": selected, "count": len(entries), "offset": offset,
+            "limit": limit, "next": following}
+
+
+def _workload_summary(input_dir: Path) -> dict:
+    """Declared counts of one admitted workload; payloads are never read."""
+    from tools.workload_view import summary
+
+    payload = (input_dir / "workload.json").read_bytes()
+    try:
+        record = json.loads(payload)
+    except ValueError as error:
+        raise ValueError(f"workload.json is not valid JSON: {error}") from None
+    if not isinstance(record, dict):
+        raise ValueError("workload.json is not an object")
+    declared = summary(record, payload)
+    return {
+        "sha256": declared["sha256"],
+        "operations": declared["counts"]["operations"],
+        "programs": declared["counts"]["programs"],
+        "targets": declared["counts"]["targets"],
+        "textures": declared["counts"]["textures"],
+        "resources": declared["counts"]["resources"],
+        "output": declared["output"],
+        "extent": declared["extent"],
+        "operation_kinds": declared["operation_kinds"],
+    }
+
+
+def _verification(path: Path) -> dict:
+    record = _read_json(path)
+    if not isinstance(record, dict):
+        raise ValueError(f"{path} is not an object")
+    return {
+        "tier": record.get("evidence_tier"),
+        "result": record.get("result"),
+        "files": record.get("files"),
+        "bytes": record.get("bytes"),
+        "scope": record.get("scientific_scope"),
+        "limitations": record.get("known_limitations", []),
+    }
+
+
+def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
+    """Enumerate declared evidence metadata, bounded and pageable.
+
+    The listing reads no payload. A collection that is absent is reported as
+    such rather than as an empty verified collection. Import records remain
+    declared metadata; their tier and reference members are not independently
+    re-verified here.
+    """
+    evidence = root()
+
+    workloads, functions, rendering, requests = [], [], [], []
+    for entry in sorted((evidence / "workloads").glob("*/input/workload.json")):
+        name = entry.parent.parent.name
+        record = {"name": name, "tier": None, "tier_source": None,
+                  "reference": False, "import_record": False}
+        import_path = evidence / "import" / f"{name}.json"
+        if import_path.is_file():
+            try:
+                imported = _read_json(import_path)
+                record["import_record"] = True
+                record["tier"] = imported.get("evidence_tier")
+                record["tier_source"] = "import-record"
+                record["reference"] = bool(imported.get("reference_members"))
+            except (OSError, ValueError):
+                record["import_record"] = "invalid"
+        try:
+            record.update(_workload_summary(entry.parent))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            record["error"] = str(error)
+        workloads.append(record)
+    for section, target in (("functions", functions), ("rendering", rendering)):
+        for manifest in sorted((evidence / "original" / section).glob(
+                "*/verification.json")):
+            item = {"name": manifest.parent.name,
+                    "manifest": str(manifest.relative_to(evidence))}
+            try:
+                item.update(_verification(manifest))
+            except (OSError, ValueError) as error:
+                item["error"] = str(error)
+            target.append(item)
+    for manifest in sorted((evidence / "qualification").glob(
+            "*/qualification.json"), key=lambda path: path.stat().st_mtime,
+            reverse=True):
+        try:
+            record = _read_json(manifest)
+            requests.append({
+                "path": str(manifest.relative_to(evidence)),
+                "verdict": record.get("verdict"),
+                "candidate_commit": record.get("candidate_commit"),
+                "validator_commit": record.get("validator_commit"),
+                "independent": record.get("independent"),
+                "focused": record.get("focused"),
+                "cases": len(record.get("cases", [])),
+                "mandatory": record.get("mandatory"),
+            })
+        except (OSError, ValueError, AttributeError):
+            continue
+    diagnostics = []
+    research = evidence / DIAGNOSTIC_TREE
+    if research.is_dir():
+        for entry in sorted(research.iterdir()):
+            diagnostics.append({
+                "path": str(entry.relative_to(evidence)),
+                "kind": "directory" if entry.is_dir() else "file"})
+    collections = {
+        name: (evidence / name).is_dir()
+        for name in ("workloads", "import", "original", "qualification",
+                     DIAGNOSTIC_TREE)}
+    return {
+        "evidence_root": str(evidence),
+        "diagnostic_root": str(diagnostic_root()),
+        "collections": collections,
+        "workloads": page(workloads, limit, offset),
+        "functions": page(functions, limit, offset),
+        "rendering": page(rendering, limit, offset),
+        "research": page(diagnostics),
+        "qualification": page(requests),
+        "limits": {"payloads_read": False, "listing_limit": limit,
+                   "offset": offset},
+    }
 
 
 def legacy_gl_context(record: object) -> dict:
@@ -123,3 +276,25 @@ def admit_output(path: Path | str) -> Path:
         if any(resolved.iterdir()):
             raise EvidenceError(f"output {resolved} is not fresh")
     return resolved
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Enumerate declared evidence metadata.")
+    parser.add_argument("--limit", type=int, default=DISCOVERY_LIMIT)
+    parser.add_argument("--offset", type=int, default=0)
+    arguments = parser.parse_args(argv)
+    try:
+        print(json.dumps(inventory(limit=arguments.limit,
+                                   offset=arguments.offset),
+                         indent=2, sort_keys=True))
+        return 0
+    except (EvidenceError, OSError, ValueError) as error:
+        print(f"evidence: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

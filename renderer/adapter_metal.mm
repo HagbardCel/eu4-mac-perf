@@ -137,8 +137,26 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
         NSDictionary *record = (NSDictionary *)item;
         char name[EU4_NAME_CAP] = {0};
         uint32_t unit = 0;
+        uint32_t stages = EU4_STAGE_FRAGMENT;
+        bool cube = false;
         bool flip = false;
-        id value = record[@"flip_v"];
+        id value = record[@"stages"];
+        if (value != nil && value != [NSNull null] &&
+            !eu4_io_decode(value, &stages)) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program sampler stage scope is invalid");
+        }
+        if (stages == 0 ||
+            (stages & ~(EU4_STAGE_VERTEX | EU4_STAGE_FRAGMENT)) != 0) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program sampler stage scope is invalid");
+        }
+        value = record[@"cube"];
+        if (value != nil && value != [NSNull null] && !eu4_io_decode(value, &cube)) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program sampler type is invalid");
+        }
+        value = record[@"flip_v"];
         if (value != nil && value != [NSNull null] && !eu4_io_decode(value, &flip)) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "a program sampler orientation is invalid");
@@ -154,6 +172,8 @@ static Eu4Status load_samplers(NSArray *records, Eu4MetalProgram *program,
                               "two samplers share one Metal unit");
         }
         memcpy(program->samplers[unit].name, name, sizeof(name));
+        program->samplers[unit].stages = stages;
+        program->samplers[unit].cube = cube;
         program->samplers[unit].flip_v = flip;
     }
     return EU4_OK;
@@ -199,6 +219,22 @@ static Eu4Status load_uniforms(NSDictionary *record, size_t uniform_bound,
             !eu4_io_field(item, @"array_length", &decoded[i].array_length)) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "a program uniform member is invalid");
+        }
+        decoded[i].captured_elements =
+            decoded[i].array_length > 0 ? decoded[i].array_length : 1;
+        id captured = item[@"captured_elements"];
+        if (captured != nil && captured != (id)[NSNull null] &&
+            !eu4_io_field(item, @"captured_elements",
+                          &decoded[i].captured_elements)) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program uniform captured extent is invalid");
+        }
+        if (decoded[i].captured_elements == 0 ||
+            decoded[i].captured_elements > (decoded[i].array_length > 0
+                                                ? decoded[i].array_length : 1)) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program uniform captured extent is outside the "
+                              "declared array");
         }
     }
     program->uniforms = decoded;
@@ -353,6 +389,23 @@ static size_t uniform_bound(const Eu4Workload *workload) {
     return bound;
 }
 
+static Eu4Status submit_command(id<MTLCommandBuffer> command, char *reason,
+                                size_t reason_size) {
+    [command commit];
+    [command waitUntilCompleted];
+    if (command.status != MTLCommandBufferStatusCompleted) {
+        snprintf(reason, reason_size, "Metal command buffer status %ld",
+                 (long)command.status);
+        return EU4_EXECUTION_ERROR;
+    }
+    if (command.error != nil) {
+        snprintf(reason, reason_size, "Metal command buffer error: %s",
+                 command.error.localizedDescription.UTF8String);
+        return EU4_EXECUTION_ERROR;
+    }
+    return EU4_OK;
+}
+
 static Eu4Status replay(const Eu4Workload *workload,
                         const Eu4MetalProgram *const *programs,
                         size_t program_count, bool omit, const char *out_dir,
@@ -395,6 +448,7 @@ static Eu4Status replay(const Eu4Workload *workload,
        command buffer; the prepared resource lifecycle is unchanged. */
     NSMutableArray *retained = [NSMutableArray array];
     size_t next_observation = 0;
+    size_t submissions = 0;
     if (status == EU4_OK && omit) {
         /* Omission prepares the real target, programs and resources and reads
            the prepared attachment without submitting a draw. A seeded target
@@ -405,8 +459,28 @@ static Eu4Status replay(const Eu4Workload *workload,
         for (size_t i = 0;
              status == EU4_OK && i < workload->operation_count;
              i++) {
-            status = metal_execute_operation(resources, i, command, reason,
-                                             reason_size);
+            if (workload->operations[i].kind == EU4_OP_FRAME &&
+                i + 1 < workload->operation_count) {
+                status = submit_command(command, reason, reason_size);
+                if (status == EU4_OK) {
+                    status = metal_complete_submission(resources, command,
+                                                       reason, reason_size);
+                }
+                if (status != EU4_OK) break;
+                submissions++;
+                command = [queue commandBuffer];
+                if (command == nil) {
+                    snprintf(reason, reason_size,
+                             "no Metal command buffer is available for the next frame");
+                    status = EU4_EXECUTION_ERROR;
+                    break;
+                }
+                status = metal_frame_transition(resources, i, command, reason,
+                                                reason_size);
+            } else {
+                status = metal_execute_operation(resources, i, command, reason,
+                                                 reason_size);
+            }
             while (status == EU4_OK && observations != NULL &&
                    next_observation < observations->count &&
                    observations->items[next_observation].operation == i) {
@@ -481,17 +555,8 @@ static Eu4Status replay(const Eu4Workload *workload,
                                             reason_size);
         }
         if (status == EU4_OK) {
-            [command commit];
-            [command waitUntilCompleted];
-            if (command.status != MTLCommandBufferStatusCompleted) {
-                snprintf(reason, reason_size, "Metal command buffer status %ld",
-                         (long)command.status);
-                status = EU4_EXECUTION_ERROR;
-            } else if (command.error != nil) {
-                snprintf(reason, reason_size, "Metal command buffer error: %s",
-                         command.error.localizedDescription.UTF8String);
-                status = EU4_EXECUTION_ERROR;
-            }
+            status = submit_command(command, reason, reason_size);
+            if (status == EU4_OK) submissions++;
         }
     }
     if (status == EU4_OK) {
@@ -539,6 +604,7 @@ static Eu4Status replay(const Eu4Workload *workload,
             snprintf(reason, reason_size, "%s", detail);
         }
     }
+    if (identity != NULL) identity->submissions = (uint32_t)submissions;
     metal_release(resources);
     return status;
 }

@@ -17,7 +17,8 @@ from pathlib import Path
 
 from tests import support
 from tools import shader_translate
-from tools.evidence import sha256_bytes, sha256_file
+from tools.evidence import root, sha256_bytes, sha256_file, workload_resource
+from tools.workload_view import view
 
 Uniform = shader_translate.Uniform
 HAVE_COMPILERS = all(
@@ -52,12 +53,14 @@ class ShaderTranslationTests(unittest.TestCase):
     def translate(self, vertex: bytes = VERTEX, fragment: bytes = FRAGMENT,
                   locations: dict[str, int] | None = None,
                   samplers: dict[str, int] | None = None,
-                  uniforms: dict[str, Uniform] | None = None) -> tuple:
+                  uniforms: dict[str, Uniform] | None = None,
+                  flipped: set[str] | None = None) -> tuple:
         output = support.scratch(self) / "translation"
         report = shader_translate.translate_program(
             vertex, fragment,
             {"Position": 3, "TexCoord": 1} if locations is None else locations,
-            samplers, output, uniforms=uniforms)
+            samplers, output, uniforms=uniforms,
+            flipped_samplers=flipped)
         return report, output
 
     @unittest.skipUnless(HAVE_COMPILERS,
@@ -115,7 +118,8 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertEqual(report["uniforms"], {
             "binding": 30,
             "members": [{"name": "Color", "components": 4, "stages": 2,
-                         "offset": 0, "array_length": 0}]})
+                         "offset": 0, "array_length": 0,
+                         "captured_elements": 1}]})
         self.assertNotIn("EU4UniformBlock",
                          (output / "vertex.glsl").read_text())
         self.assertIn("layout(offset = 0) vec4 Color;",
@@ -125,6 +129,193 @@ class ShaderTranslationTests(unittest.TestCase):
                          (output / "fragment.metal").read_text())
         preprocessed = (output / "fragment.preprocessed.glsl").read_text()
         self.assertNotIn("ACTIVE_CHANNEL", preprocessed)
+
+    @unittest.skipUnless(HAVE_COMPILERS,
+                         "glslangValidator and spirv-cross are not installed")
+    def test_sampler_parameters_receive_provenance(self):
+        fragment = (
+            b"#version 120\n"
+            b"uniform sampler2D MapSampler;\n"
+            b"varying vec2 v_coord;\n"
+            b"vec4 fetch(sampler2D map, vec2 uv) { return texture2D(map, uv); }\n"
+            b"void main() { gl_FragColor = fetch(MapSampler, v_coord); }\n")
+        report, output = self.translate(
+            SAMPLING_VERTEX, fragment, locations={"Position": 0},
+            samplers={"MapSampler": 0}, flipped={"MapSampler"})
+        self.assertEqual(report["samplers"], [
+            {"name": "MapSampler", "unit": 0, "stages": 2, "flip_v": True}])
+        effective = (output / "fragment.glsl").read_text()
+        self.assertIn("vec4 fetch(sampler2D map, bool map_flip, vec2 uv)",
+                      effective)
+        self.assertIn("fetch(MapSampler, true, v_coord)", effective)
+        self.assertIn("texture(map, eu4_orient_uv(uv, map_flip))", effective)
+        self.assertTrue((output / "fragment.metal").read_text())
+
+    def test_sampler_parameter_overload_positions(self):
+        fragment = (
+            b"#version 120\n"
+            b"uniform sampler2D MapSampler;\n"
+            b"varying vec2 v_coord;\n"
+            b"vec4 fetch(float scale, sampler2D map) { "
+            b"return texture2D(map, vec2(scale)); }\n"
+            b"vec4 fetch(sampler2D map, vec2 uv) { "
+            b"return texture2D(map, uv); }\n"
+            b"void main() { gl_FragColor = fetch(MapSampler, v_coord); }\n")
+        _report, output = self.translate(
+            SAMPLING_VERTEX, fragment, locations={"Position": 0},
+            samplers={"MapSampler": 0}, flipped={"MapSampler"})
+        effective = (output / "fragment.glsl").read_text()
+        self.assertIn("vec4 fetch(float scale, sampler2D map, bool map_flip)",
+                      effective)
+        self.assertIn("vec4 fetch(sampler2D map, bool map_flip, vec2 uv)",
+                      effective)
+        self.assertIn("fetch(MapSampler, true, v_coord)", effective)
+
+    @unittest.skipUnless(HAVE_COMPILERS,
+                         "glslangValidator and spirv-cross are not installed")
+    def test_derivative_orientation_rewrite(self):
+        fragment = (
+            b"#version 120\nvarying vec2 v_coord;\n"
+            b"void main() { gl_FragColor = vec4(dFdx(v_coord).x, "
+            b"dFdy(v_coord).y, fwidth(v_coord).x, 1.0); }\n")
+        _report, output = self.translate(
+            SAMPLING_VERTEX, fragment, locations={"Position": 0})
+        effective = (output / "fragment.glsl").read_text()
+        self.assertIn("eu4_dFdy(", effective)
+        self.assertIn("return -dFdy(x);", effective)
+        self.assertNotIn("eu4_dFdx", effective)
+
+    @unittest.skipUnless(HAVE_COMPILERS,
+                         "glslangValidator and spirv-cross are not installed")
+    def test_authentic_menu_frame_translation_inventory(self):
+        base = root() / "research/g2/menu-frame/input"
+        if not (base / "workload.json").is_file():
+            self.skipTest("the retained menu-frame workload is absent")
+        document = view(json.loads((base / "workload.json").read_text()))
+        grouped: dict[str, list[dict]] = {}
+        for operation in document["operations"]:
+            grouped.setdefault(operation.get("program"), []).append(operation)
+        accepted = refused = 0
+        refused_programs = set()
+        for index, program in enumerate(document["programs"]):
+            interface = shader_translate._program_interface(
+                document, grouped.get(program["id"], []))
+            attributes, samplers, uniforms, flipped = interface
+            try:
+                shader_translate.translate_program(
+                    workload_resource(document, base,
+                                      program["vertex"]["source"]),
+                    workload_resource(document, base,
+                                      program["fragment"]["source"]),
+                    {name: location
+                     for name, (location, _width) in attributes.items()},
+                    samplers, support.scratch(self) / f"program-{index}",
+                    uniforms=uniforms, flipped_samplers=flipped,
+                    attribute_components={name: width
+                                         for name, (_location, width)
+                                         in attributes.items()})
+            except shader_translate.TranslationError:
+                refused_programs.add(program["id"])
+                refused += len(grouped.get(program["id"], []))
+            else:
+                accepted += len(grouped.get(program["id"], []))
+        self.assertEqual((accepted, refused), (310, 7))
+        self.assertEqual(refused_programs, {"prog-262", "prog-346"})
+
+    @unittest.skipUnless(HAVE_COMPILERS,
+                         "glslangValidator and spirv-cross are not installed")
+    def test_inactive_sampler_declaration_is_not_admitted(self):
+        fragment = (
+            b"#version 120\n"
+            b"uniform sampler2D Used;\n"
+            b"uniform sampler2D Unused;\n"
+            b"varying vec2 v_coord;\n"
+            b"void main() { gl_FragColor = texture2D(Used, v_coord); }\n")
+        report, output = self.translate(
+            SAMPLING_VERTEX, fragment, locations={"Position": 0},
+            samplers={"Used": 0})
+        self.assertEqual(report["inactive_samplers"], ["Unused"])
+        self.assertNotIn("[[texture(28)]]",
+                         (output / "fragment.metal").read_text())
+
+    @unittest.skipUnless(HAVE_COMPILERS,
+                         "glslangValidator and spirv-cross are not installed")
+    def test_explicit_lod_sampling_is_admitted(self):
+        fragment = (
+            b"#version 120\n"
+            b"#extension GL_ARB_shader_texture_lod : enable\n"
+            b"uniform sampler2D MapSampler;\n"
+            b"varying vec2 v_coord;\n"
+            b"void main() { gl_FragColor = "
+            b"texture2DLod(MapSampler, v_coord, 0.0); }\n")
+        report, output = self.translate(
+            SAMPLING_VERTEX, fragment, locations={"Position": 0},
+            samplers={"MapSampler": 0})
+        self.assertIn("textureLod",
+                      (output / "fragment.glsl").read_text())
+        self.assertTrue((output / "fragment.metal").read_text())
+
+    @unittest.skipUnless(HAVE_COMPILERS,
+                         "glslangValidator and spirv-cross are not installed")
+    def test_uniform_array_extent_reconciliation(self):
+        fragment = (
+            b"#version 120\nuniform vec4 Values[9];\nvarying vec2 v_coord;\n"
+            b"void main() { gl_FragColor = Values[0] * "
+            b"vec4(v_coord, 0.0, 1.0); }\n")
+        report, output = self.translate(
+            SAMPLING_VERTEX, fragment, locations={"Position": 0},
+            uniforms={"Values": Uniform(4, 4, True)})
+        member, = report["uniforms"]["members"]
+        self.assertEqual((member["name"], member["array_length"],
+                          member["captured_elements"]),
+                         ("Values", 9, 4))
+        self.assertIn("vec4 Values[9];", (output / "fragment.glsl").read_text())
+
+        dead = (
+            b"#version 120\nuniform vec4 Values[9];\nvarying vec2 v_coord;\n"
+            b"vec4 unused_helper() { return Values[8]; }\n"
+            b"void main() { gl_FragColor = Values[0] * "
+            b"vec4(v_coord, 0.0, 1.0); }\n")
+        report, output = self.translate(
+            SAMPLING_VERTEX, dead, locations={"Position": 0},
+            uniforms={"Values": Uniform(4, 4, True)})
+        self.assertEqual(report["dead_functions"]["fragment"], ["unused_helper"])
+        self.assertEqual(report["uniforms"]["members"][0]["captured_elements"], 4)
+        self.assertIn("vec4 Values[9];", (output / "fragment.glsl").read_text())
+
+        for body in (b"int Index = 0; gl_FragColor = Values[Index]",
+                     b"gl_FragColor = Values[8]"):
+            with self.subTest(body=body):
+                fragment = (
+                    b"#version 120\nuniform vec4 Values[9];\n"
+                    b"varying vec2 v_coord;\n"
+                    b"void main() { " + body +
+                    b" * vec4(v_coord, 0.0, 1.0); }\n")
+                with self.assertRaises(shader_translate.TranslationError) as refused:
+                    self.translate(
+                        SAMPLING_VERTEX, fragment, locations={"Position": 0},
+                        uniforms={"Values": Uniform(4, 4, True)})
+                self.assertIn("not proven within that prefix",
+                              str(refused.exception))
+
+        escaped = (
+            b"#version 120\nuniform vec4 Values[9];\nvarying vec2 v_coord;\n"
+            b"vec4 helper(vec4 data[9]) { return data[8]; }\n"
+            b"void main() { gl_FragColor = helper(Values) + Values[0] * "
+            b"vec4(v_coord, 0.0, 1.0); }\n")
+        with self.assertRaises(shader_translate.TranslationError) as refused:
+            self.translate(SAMPLING_VERTEX, escaped, locations={"Position": 0},
+                           uniforms={"Values": Uniform(4, 4, True)})
+        self.assertIn("not proven within that prefix", str(refused.exception))
+
+        small = (
+            b"#version 120\nuniform vec4 Values[4];\nvarying vec2 v_coord;\n"
+            b"void main() { gl_FragColor = Values[0] * "
+            b"vec4(v_coord, 0.0, 1.0); }\n")
+        with self.assertRaises(shader_translate.TranslationError) as refused:
+            self.translate(SAMPLING_VERTEX, small, locations={"Position": 0},
+                           uniforms={"Values": Uniform(4, 6, True)})
+        self.assertIn("declares 4 elements", str(refused.exception))
 
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
@@ -153,11 +344,6 @@ class ShaderTranslationTests(unittest.TestCase):
             "unsupported integer array": (
                 VERTEX.replace(b"void main", b"uniform ivec4 Values[4];\nvoid main"),
                 FRAGMENT, None, None, None, "uniform"),
-            "array length differs from capture": (
-                VERTEX,
-                b"#version 120\nuniform vec4 Values[9];\nvarying vec2 v_coord;\n"
-                b"void main() { gl_FragColor = Values[0] * vec4(v_coord, 0.0, 1.0); }\n",
-                None, None, {"Values": Uniform(4, 4, True)}, "9 elements"),
             "captured alias names a scalar": (
                 VERTEX,
                 b"#version 120\nuniform vec4 Tint;\nvarying vec2 v_coord;\n"
@@ -184,13 +370,6 @@ class ShaderTranslationTests(unittest.TestCase):
                     b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
                     b"gl_FragData[0] = vec4(1.0);"),
                 None, None, None, "gl_FragData"),
-            "macro-expanded explicit LOD": (
-                SAMPLING_VERTEX,
-                b"#version 120\n#extension GL_ARB_shader_texture_lod : enable\n"
-                b"#define SAMPLE(t, uv) texture2DLod(t, uv, 0.0)\n"
-                b"uniform sampler2D MapSampler;\nvarying vec2 v_coord;\n"
-                b"void main() { gl_FragColor = SAMPLE(MapSampler, v_coord); }\n",
-                sampling, sampler, None, "sampling operation"),
             "biased sampling": (
                 SAMPLING_VERTEX, SAMPLING_FRAGMENT.replace(
                     b"texture2D(MapSampler, v_coord)",
@@ -210,24 +389,19 @@ class ShaderTranslationTests(unittest.TestCase):
                 FRAGMENT, None, None, None, "extension"),
             "missing sampler binding": (
                 SAMPLING_VERTEX, SAMPLING_FRAGMENT, sampling, {}, None,
-                "sampler bindings"),
+                "samples a declared sampler"),
             "two sampler names on one unit": (
                 SAMPLING_VERTEX, SAMPLING_FRAGMENT.replace(
                     b"void main", b"uniform sampler2D Other;\nvoid main"
                 ).replace(b"texture2D(MapSampler, v_coord)",
                           b"texture2D(MapSampler, v_coord) + "
                           b"texture2D(Other, v_coord)"),
-                sampling, {"MapSampler": 0, "Other": 0}, None, "share one index"),
+                sampling, {"MapSampler": 0, "Other": 0}, None, "share one unit"),
             "unestablished coordinate builtin": (
                 VERTEX, FRAGMENT.replace(
                     b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
                     b"gl_FragColor = gl_FragCoord;"),
                 None, None, None, "gl_FragCoord"),
-            "derivative operation": (
-                VERTEX, FRAGMENT.replace(
-                    b"gl_FragColor = vec4(v_coord, 0.0, 1.0);",
-                    b"gl_FragColor = vec4(dFdy(v_coord), 0.0, 1.0);"),
-                None, None, None, "dFdy"),
             "sampler unit outside the Metal domain": (
                 SAMPLING_VERTEX, SAMPLING_FRAGMENT, sampling,
                 {"MapSampler": 16}, None, "0..15"),
@@ -321,7 +495,7 @@ class ShaderTranslationTests(unittest.TestCase):
         # Target-backed sampling is represented per sampler in the derived
         # artifact, and the ordinary-uniform interface is shared.
         self.assertEqual(artifacts[1]["samplers"], [
-            {"name": "MapSampler", "unit": 0, "flip_v": True}])
+            {"name": "MapSampler", "unit": 0, "stages": 2, "flip_v": True}])
         self.assertEqual(artifacts[0]["samplers"], [])
         self.assertEqual([member["name"] for member in
                           artifacts[0]["uniforms"]["members"]],
@@ -333,21 +507,46 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertIn("texture(MapSampler, eu4_target_uv(v_uv))", effective)
         with self.assertRaises(shader_translate.TranslationError):
             shader_translate._rewrite_sampling(
-                "texture2D(indirect, uv)", {"MapSampler"},
-                {"MapSampler"}, "eu4_target_uv")
-        with self.assertRaises(shader_translate.TranslationError):
-            shader_translate._rewrite_sampling(
-                "texture2D(MapSampler, uv, 1.0)", {"MapSampler"},
-                {"MapSampler"}, "eu4_target_uv")
+                "void main() { gl_FragColor = texture2D(indirect, uv); }",
+                {"MapSampler"}, {"MapSampler"}, "eu4_target_uv",
+                "eu4_orient_uv")
         self.assertEqual(
             shader_translate._rewrite_sampling(
-                "texture2D(Uploaded, texture2D(Surface, uv).rg)",
-                {"Surface"}, {"Uploaded", "Surface"}, "eu4_target_uv"),
-            "texture(Uploaded, texture(Surface, eu4_target_uv(uv)).rg)")
-        with self.assertRaises(shader_translate.TranslationError):
+                "void main() { gl_FragColor = texture2D(MapSampler, uv, 1.0); }",
+                {"MapSampler"}, {"MapSampler"}, "eu4_target_uv",
+                "eu4_orient_uv"),
+            "void main() { gl_FragColor = "
+            "texture2D(MapSampler, eu4_target_uv(uv), 1.0); }")
+        self.assertEqual(
+            shader_translate._rewrite_sampling(
+                "void main() { gl_FragColor = "
+                "texture2D(Uploaded, texture2D(Surface, uv).rg); }",
+                {"Surface"}, {"Uploaded", "Surface"}, "eu4_target_uv",
+                "eu4_orient_uv"),
+            "void main() { gl_FragColor = "
+            "texture2D(Uploaded, texture2D(Surface, eu4_target_uv(uv)).rg); }")
+        self.assertEqual(
             shader_translate._rewrite_sampling(
                 "vec4 f(sampler2D Surface) { return texture2D(MapSampler, uv); }",
-                {"Surface"}, {"MapSampler"}, "eu4_target_uv")
+                {"Surface"}, {"MapSampler"}, "eu4_target_uv", "eu4_orient_uv"),
+            "vec4 f(sampler2D Surface, bool Surface_flip) { "
+            "return texture2D(MapSampler, uv); }")
+        nested = shader_translate._rewrite_sampling(
+            "vec4 inner(sampler2D s, vec2 uv) { return texture2D(s, uv); }\n"
+            "vec4 outer(sampler2D s, vec2 uv) { return inner(s, uv); }\n"
+            "void main() { gl_FragColor = outer(MapSampler, v_uv); }",
+            {"MapSampler"}, {"MapSampler"}, "eu4_target_uv", "eu4_orient_uv")
+        self.assertIn("vec4 inner(sampler2D s, bool s_flip, vec2 uv)", nested)
+        self.assertIn("vec4 outer(sampler2D s, bool s_flip, vec2 uv)", nested)
+        self.assertIn("return inner(s, s_flip, uv)", nested)
+        self.assertIn("outer(MapSampler, true, v_uv)", nested)
+        self.assertIn("texture2D(s, eu4_orient_uv(uv, s_flip))", nested)
+        with self.assertRaises(shader_translate.TranslationError):
+            shader_translate._rewrite_sampling(
+                "vec4 f(sampler2D s) { return texture2D(s, uv); }\n"
+                "void main() { gl_FragColor = f(g()); }",
+                {"MapSampler"}, {"MapSampler"}, "eu4_target_uv",
+                "eu4_orient_uv")
 
         # Ordinary uniform values and buffer contents are not part of the
         # executable; changing them must not change the derived program.

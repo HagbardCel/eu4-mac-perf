@@ -52,22 +52,27 @@ Established semantics:
   immutable buffer, so advancing to the next draw never observes stale values.
   A captured name is either the canonical identifier or, for an array, its
   terminal `[0]` alias; both resolve to one binding and ambiguity is refused. A
-  non-array member never admits the alias. The captured element count must equal
-  the derived array extent and the captured payload must carry every element.
-  The reflected element type, length and 16-byte stride must all agree. The
-  native layout calculation is independent admission of the translator's
-  generated layout, sharing the capture-domain 512-element bound.
+  non-array member never admits the alias. The captured element count is the
+  original active prefix and may be smaller than the derived array extent; the
+  derived block keeps the declared extent, packs the captured prefix at its
+  offsets and leaves the unobserved tail zero. The original executable never
+  reads that tail. The reflected element type, declared length and 16-byte
+  stride must all agree. The native layout calculation is independent admission
+  of the translator's generated layout, sharing the capture-domain 512-element
+  bound.
 - **Vertex data.** Workload-wide vertex layouts map one canonical buffer identity
   and effective stride to a stable Metal vertex-buffer index. The same buffer is
   bound at that index for every draw that uses the layout; it is never uploaded
   per draw. Layout indices avoid the Sprite constant binding and the derived
   uniform binding. An enabled but inactive attribute remains captured state and
-  may appear in the pipeline descriptor without being consumed by the shader. A
-  captured four-component `GL_SHORT` pointer is read through
-  `MTLVertexFormatShort4`; the shader may consume fewer components than the
-  captured pointer (`Short4` feeding `float2` reproduces GL's conversion). A
-  wider shader input, another short width, a normalized integer pointer and any
-  other pointer type are refused.
+  may appear in the pipeline descriptor without being consumed by the shader.
+  Captured `GL_SHORT` pointers map to `MTLVertexFormatShort2/3/4`, and
+  normalized `GL_BYTE`/`GL_UNSIGNED_BYTE`/`GL_SHORT`/`GL_UNSIGNED_SHORT` pointers
+  map to the corresponding normalized formats. The shader may consume fewer
+  components than the captured pointer. When it consumes more, the derived
+  shader reads the captured width and reconstructs the GL default components
+  (0, 0, 1). A constant generic attribute is supplied through a constant-step
+  vertex buffer. Other pointer types are refused.
 - **Attachment initialization.** Captured RGBA8/BGRA8 seeds with either row
   origin are accepted. A single traversal reverses rows where needed and
   exchanges red and blue for RGBA8 input, preserving alpha; the target remains
@@ -112,6 +117,9 @@ buffers at prepared and unprepared indices, an unsupported texture element type,
 the sampler-domain limit, and the Sprite-only culling exception. The authenticated Sprite result remains at its
 recorded qualified revision; see [docs/status.md](../../status.md).
 
+These limitations describe that historical M7 subset; the current admitted
+scope is in [docs/status.md](../../status.md).
+
 Limitations: no depth/stencil, sRGB, polygon offset, alpha test, logic
 operations or presentation; `GL_FRONT_AND_BACK` culling; one colour attachment;
 single-level uncompressed 2D textures; sampled-texture origin is established
@@ -136,10 +144,23 @@ The ordered backend adds:
 - One target initialization, `Load`/`Store` continuity, full/partial/scissored
   colour clears and recorded depth/stencil clears. Recorded-clear scissor
   rectangles use the shared draw admission helper.
+- RGB8 colour targets use four-channel storage with the alpha channel absent:
+  alpha writes are masked off, initial and recorded clear colours and seeds force
+  alpha to one, and target-backed sampling and readback observe one.
 - Target-backed sampling through the owner's native texture. The translator
-  emits one `eu4_target_uv` helper, recursively rewrites nested sampling
-  arguments and evaluates each transformed coordinate once; target-backed
-  programs refuse indirect, extra-argument and sampler-parameter forms.
+  emits `eu4_target_uv` for a direct target-backed sampler and
+  `eu4_orient_uv` for a sampler-typed parameter, evaluates each transformed
+  coordinate once, and passes the proven orientation through nested calls as an
+  extra bool argument. Indirect provenance is refused. The derived sampler
+  record carries the declaring stage mask and the backend binds vertex and/or
+  fragment arguments accordingly. Explicit LOD-only, vertex-stage, cube and
+  plain-derivative forms are admitted; captured array-prefix extents are
+  reconciled only when every source access is inside the prefix. Biased,
+  gradient, projective and Fine/Coarse derivative forms are not part of the
+  current subset. `dFdy` is negated in the derived fragment stage because the
+  clip-space fixup flips the window-origin convention. Functions unreachable
+  from `main` are removed before captured array-prefix reconciliation; an
+  out-of-prefix access in reachable code is still refused.
 - Stencil comparison and write masks, clamped 8-bit reference and 32-bit-only
   depth admission. The visible development fixture separates comparison-mask,
   write-mask, depth-only-clear, stencil-only-clear and target-switch outcomes.
@@ -329,8 +350,8 @@ Supported and explicitly rejected values are projected through
 - DXT1 RGB (`0x83F0`) uses the decoded representation because Metal has no BC1
   RGB format; DXT1_ALPHA/DXT3/DXT5 map to BC1/BC2/BC3;
 - `GL_FRONT_AND_BACK` culling is emulated with an empty scissor;
-- sampler identity includes min/mag, S/T/R wrap, LOD clamps, bias and compare
-  state;
+- sampler identity includes min/mag, S/T/R wrap, captured LOD clamps and
+  anisotropy; a nonzero LOD bias and comparison sampling are refused;
 - signed scissor boxes are intersected from both endpoints.
 
 See [render state](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/renderer-reconstruction-and-differential-validation.md) and

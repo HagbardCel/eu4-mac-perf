@@ -27,7 +27,10 @@ resources with no uploaded levels, so later draws consume the candidate-produced
 contents. They are not re-uploaded from captured snapshots. Static 2D textures
 and the cube skybox 428 are initial resources at the reconstruction boundary.
 
-## Results
+## Reconstructed GL results (legacy consolidated replay)
+
+These observations belong to the reconstructed OpenGL backend. The translated
+Metal execution of the same complete workload is reported separately below.
 
 | Observation | Result | Pixels | Max channel error |
 | --- | --- | ---: | ---: |
@@ -57,8 +60,9 @@ operation 281 target 5, operation 283 target 1 and operation 330 target 1. This
 is regression detection against the previous candidate output, not original-EU4
 equivalence and not qualification.
 
-The first observed divergence is the terrain prepass texture 433 after operation
-5 (the sixth prepass draw): 571,007 pixels differ by at most two channel steps,
+In the reconstructed GL backend, the first observed divergence is the terrain
+prepass texture 433 after operation 5 (the sixth prepass draw): 571,007 pixels
+differ by at most two channel steps,
 with a systematic `-1` bias. Its inputs are the captured 386 (DXT5 decoded
 fallback), 370 (`other` internal format, represented as RGBA8) and 369 (RGB8)
 textures. The retained event stream does not record the original compressed
@@ -132,31 +136,89 @@ original intermediate value. That limitation remains explicit.
 
 ## Authentic Metal translation inventory
 
-The existing translator was invoked per program over the retained 331-operation
-workload (17 programs, 317 draw operations). Five programs (32 operations) were
-accepted: `prog-340`, `prog-352`, `prog-22`, `prog-7` and `prog-103`. Twelve
-programs (285 operations) were refused:
+Fifteen programs and 310 of the 317 draw operations of the retained menu frame
+translate. Two programs (`prog-262`, `prog-346`; seven draws) access uniform
+element 22 from a reachable helper against the captured 19-element active
+prefix and are refused. A complete active-interface capture is required before
+the full frame can be replayable.
+Sampler-typed function parameters carry a propagated orientation argument, so a
+target-backed sampler keeps its orientation through nested calls; explicit
+LOD-only sampling, vertex-stage sampling, cube sampling, fragment derivatives,
+captured active uniform-array prefixes, normalized integer and constant vertex
+attributes, and default attribute components are represented in the derived
+programs.
 
-| Refusal | Programs | Affected draws |
-| --- | --- | ---: |
-| Target-backed program takes a sampler-typed parameter | `prog-331`, `prog-349`, `prog-358`, `prog-367`, `prog-370` | 256 |
-| Vertex stage declares a sampled texture | `prog-310`, `prog-301` | 12 |
-| `uniform` declarations outside the supported subset | `prog-316`, `prog-343`, `prog-346` | 7 |
-| Captured sampler bindings do not match the shader | `prog-262` | 6 |
-| Captured uniform array extent differs | `prog-43` | 4 |
+The uniform-array extent is resolved from the original active interface, not
+from a source-level guess. `glGetActiveUniform` reports 19 active elements for a
+declared 23-element array. That is authoritative: the linked original
+executable does not read the unobserved tail. The derived uniform block keeps
+the declared 23 slots so the source interface is preserved, packs the 19
+captured elements at their offsets and leaves the unobserved tail zero. The
+original executable never reads that tail, so it cannot affect an applicable
+output; this is a scoped assumption, not an observed value. A captured extent
+larger than the declaration is still refused.
 
-The dominant refusal is the target-backed-sampler restriction in `prog-331`,
-which covers 252 of the 317 draws. Successful translation of every program would
-still not establish authentic Metal execution. The retained backend capability
-gaps are:
+Attribute conversion is reconstructed from the captured vertex-pointer width.
+A three-component float pointer feeding a four-component shader input receives
+the GL default `w = 1.0`; a two-component short input maps to `Short2`; a
+four-component short input to `Short4`; normalized `GL_UNSIGNED_BYTE` maps to
+`UChar4Normalized`; a constant attribute is supplied through a constant-step
+vertex buffer. A nonzero LOD bias and comparison sampling remain refused.
+`dFdy` is negated once to preserve the OpenGL window-origin derivative after
+the clip-space Y fixup; focused GL/Metal controls establish the sign.
 
-| Backend gap | Authentic-frame impact |
-| --- | --- |
-| Constant vertex attributes refused | The frame uses captured constant attributes. |
-| Cube textures refused | The frame samples the skybox cube. |
-| RGB8 color attachments refused | The terrain prepass target is RGB8. |
+## Historical complete translated Metal execution (superseded admission)
+
+> **Superseded.** The following result was produced when a captured array prefix
+> was zero-filled without proving that the executable stayed inside it. The
+> corrected admission refuses `prog-262` and `prog-346`, so the complete frame
+> no longer replays. The retained outputs and report are historical diagnostics,
+> not a current reconstruction baseline or qualification.
+
+Under that superseded admission, the translated 331-operation workload executed
+to completion on both backends.
+The translated Metal final frame differs from the original reference in **25
+pixels, maximum channel error 1**. The reconstructed GL final frame differs in
+18,603 pixels, maximum channel error 231, matching the established legacy
+residual. Both executions are development results, not independent
+qualification, and no tolerance is introduced.
+
+The observation schedule (`5:0`, `6:3`, `7:2`, `280:4`, `281:5`, `283:1`,
+`330:1`) localizes the differential. Textures 431, 432, 447 and 443 are **exact**
+on both backends. The first divergence is texture 433 after the terrain prepass
+(operation 5): reconstructed GL differs in 571,007 pixels with maximum error 2,
+bounded by the decoded DXT5/unknown-format fallback; translated Metal differs in
+573,377 pixels with maximum error 114. Texture 433 is **not load-bearing** on
+this final-frame path: the retained producer mutation changed it by 1,706,007
+pixels while bloom texture 443 and the final framebuffer stayed byte-identical
+(`research/g2/menu-frame/diagnostics.json`). The Metal terrain difference is
+therefore a downstream numerical difference in a non-load-bearing target, not a
+final-composite discrepancy. The final Metal residual is 25 scattered pixels
+with one-step RGB differences and no alpha difference; the reconstructed GL
+residual remains 18,603 pixels/max 231. The operation 283 intermediate has no
+retained reference and is not compared.
+
+The differential is scientifically informative: original versus reconstructed
+GL is divergent, while original versus translated Metal is near-exact. The
+translation and Metal backend reproduce most of the frame from the same captured
+state. The remaining work is therefore to localize the reconstructed GL
+semantics that diverge from the original and to explain the residual 25-pixel
+Metal difference; the current evidence does not establish equivalence. The
+earlier blockers (constant attributes, cube textures, RGB8 attachments) are now
+implemented; Metal features not exercised by this frame (sRGB conversion, alpha
+test, logic operations, polygon offset, non-default depth range, instancing)
+remain explicit refusals.
 
 The retained inventory is `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/translation-inventory.json`.
+The complete-frame GL and Metal outputs and the differential report are retained
+under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/complete-frame-20261204/`
+(report SHA-256 `c0a0838b2993d71cd86aaac72f68b090ba25eddf6b9bbd2b803bd222451214e7`);
+the retained `observations/` directory contains both backends' scheduled
+observations.
+They are development diagnostics, not admitted evidence. The report records the
+candidate commit `d4f7772d`, the reference and output identities, both completed
+executions, the 25-pixel Metal and 18,603-pixel GL differentials, and the
+zero-filled unobserved-array-tail assumption.
 
 ## Consequence
 

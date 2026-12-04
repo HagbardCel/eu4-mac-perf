@@ -11,8 +11,20 @@ The behavioural contract, the gate verdict, and the rejected candidates are in
 
 **RE0→RE1: PASS.** The four written criteria and the evidence for each are in
 the contract section *Written gate, criterion by criterion*.
-**G2 has not started.** There is no RE1 source, no P-code pilot, no harness,
-and no replay adapter in this directory.
+
+**G2 status (historical):** not started when this package was written. The
+current redevelopment now has a candidate semantic reconstruction at
+[`renderer/engine/gfx_force_wireframe.hpp`](../../../../renderer/engine/gfx_force_wireframe.hpp)
+and a function-specific protocol in the shared trusted function host
+(`validation/function_host.cpp`). The development control compares the stored
+byte and the surrounding object bytes, and detects a wrong value, a canary
+change and a wrong pre-state. This is synthetic constructed-state candidate
+execution. A bounded Ghidra P-code emulation of the declared instruction
+window is now also available through `tools/emulate.py`: it reports five
+executed instructions, boundary termination, the stored byte, unchanged
+canaries and preserved RAX/RBP. That result is emulated-original evidence,
+distinct from native original execution and live observation, which remain
+unacquired.
 
 ## What this package is
 

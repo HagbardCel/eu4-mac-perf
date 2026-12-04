@@ -1,11 +1,11 @@
-/** Four native scientific tools over the repository's existing Python CLIs.
+/** Native scientific tools over the repository's existing Python CLIs.
  *
  * Model-supplied paths are relative to the bound candidate workspace. Python
  * owns scientific validation and result classification; there is no Python
  * tool dispatcher.
  */
 import { randomBytes } from 'node:crypto'
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { confined } from './session.js'
@@ -25,11 +25,11 @@ const present = (value, name) => {
   if (value === undefined || value === null) throw new Error(`${name} is required`)
   return String(value)
 }
+function inside(root, path) {
+  const location = relative(root, path)
+  return !isAbsolute(location) && location !== '..' && !location.startsWith('..' + sep)
+}
 function candidate(value, name, config) {
-  const inside = (root, path) => {
-    const location = relative(root, path)
-    return !isAbsolute(location) && location !== '..' && !location.startsWith('..' + sep)
-  }
   const path = resolve(config.workspace, required(value, name))
   const refused = () => new Error(`${name} must be a candidate-relative path inside the workspace`)
   if (isAbsolute(value) || !inside(config.workspace, path)) throw refused()
@@ -44,6 +44,44 @@ function candidate(value, name, config) {
   }
   return path
 }
+/** A model-supplied input may also name the one agent-readable diagnostic class. */
+function source(value, name, config, kind = 'file') {
+  const prefix = 'evidence:'
+  if (!value.startsWith(prefix)) return candidate(value, name, config)
+  const relativePath = value.slice(prefix.length)
+  const base = resolve(config.evidenceRoot, 'research')
+  const refused = () => new Error(
+    `${name} must name an admitted diagnostic reference under evidence:research/`)
+  if (!relativePath || isAbsolute(relativePath) ||
+      relativePath.split(/[\\/]/).some(part => part === '..')) throw refused()
+  const path = resolve(base, relativePath)
+  if (!inside(base, path)) throw refused()
+  try {
+    const resolved = realpathSync(path)
+    const admitted = kind === 'directory' ? statSync(resolved).isDirectory() : statSync(resolved).isFile()
+    if (!inside(realpathSync(base), resolved) || !admitted) throw refused()
+    if (kind === 'directory') verifyEvidenceTree(resolved, realpathSync(base), refused)
+  } catch {
+    throw refused()
+  }
+  return path
+}
+/** Reject symlinks and entries resolving outside the admitted diagnostic class. */
+function verifyEvidenceTree(root, base, refused) {
+  const pending = [root]
+  let entries = 0
+  while (pending.length) {
+    const current = pending.pop()
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (++entries > 20000 || entry.isSymbolicLink()) throw refused()
+      const child = join(current, entry.name)
+      const real = realpathSync(child)
+      if (!inside(base, real)) throw refused()
+      if (entry.isDirectory()) pending.push(child)
+    }
+  }
+}
+
 const optional = (argv, flag, value) => value === undefined ? argv : [...argv, flag, String(value)]
 
 const DEFINITIONS = [
@@ -76,39 +114,118 @@ const DEFINITIONS = [
       backend: { type: 'string', enum: ['gl', 'metal'], required: true },
       input: { type: 'string', required: true }, out: { type: 'string', required: true },
       program: { type: 'string', description: 'Derived Metal program artifact.' },
+      observations: { type: 'array', items: { type: 'string' },
+        description: 'Ordered <operation>:<target> observations.' },
       timeout: { type: 'number' },
     },
     module: 'tools.replay',
     root: config => config.workspace,
-    argv: (args, config) => optional([
-      '--backend', present(args.backend, 'backend'),
-      '--input', candidate(args.input, 'input', config),
-      '--out', candidate(args.out, 'out', config),
-      ...(args.program === undefined ? [] : ['--program', candidate(args.program, 'program', config)]),
-    ], '--timeout', args.timeout),
+    argv: (args, config) => {
+      const argv = [
+        '--backend', present(args.backend, 'backend'),
+        '--input', source(args.input, 'input', config, 'directory'),
+        '--out', candidate(args.out, 'out', config),
+        ...(args.program === undefined ? [] : ['--program', candidate(args.program, 'program', config)]),
+      ]
+      if (args.observations !== undefined) {
+        for (const observation of args.observations) {
+          argv.push('--observe', required(observation, 'observations'))
+        }
+      }
+      return optional(argv, '--timeout', args.timeout)
+    },
   },
   {
     name: 'eu4_compare',
-    description: 'Compare two retained images exactly. Differences are a scientific result, '
-      + 'not a tool failure.',
+    description: 'Compare two retained images or two ordered observation manifests exactly. '
+      + 'Differences are a scientific result, not a tool failure; Python decides which mode '
+      + 'the supplied arguments select.',
     parameters: {
-      reference: { type: 'string', required: true }, actual: { type: 'string', required: true },
-      width: { type: 'integer', required: true }, height: { type: 'integer', required: true },
-      reference_layout: { type: 'string', required: true },
-      reference_origin: { type: 'string', required: true },
-      actual_layout: { type: 'string', required: true },
-      actual_origin: { type: 'string', required: true },
+      reference: { type: 'string' }, actual: { type: 'string' },
+      width: { type: 'integer' }, height: { type: 'integer' },
+      reference_layout: { type: 'string' }, reference_origin: { type: 'string' },
+      actual_layout: { type: 'string' }, actual_origin: { type: 'string' },
+      reference_manifest: { type: 'string' }, actual_manifest: { type: 'string' },
+      first_operation: { type: 'integer' }, operation_count: { type: 'integer' },
     },
     module: 'tools.compare',
     root: config => config.infra,
+    argv: (args, config) => {
+      const argv = []
+      for (const name of ['reference', 'reference_manifest']) {
+        if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, source(args[name], name, config))
+      }
+      for (const name of ['actual', 'actual_manifest']) {
+        if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, candidate(args[name], name, config))
+      }
+      for (const name of ['width', 'height', 'first_operation', 'operation_count']) {
+        if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, present(args[name], name))
+      }
+      for (const name of ['reference_layout', 'reference_origin', 'actual_layout', 'actual_origin']) {
+        if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, required(args[name], name))
+      }
+      return argv
+    },
+  },
+  {
+    name: 'eu4_emulate',
+    description: 'Run one bounded emulated-original function experiment through the pinned '
+      + 'Ghidra project. The request describes the instruction window, initial registers and '
+      + 'explicit memory regions; the result is emulated-original evidence, not native execution.',
+    parameters: {
+      request: { type: 'string', required: true },
+      out: { type: 'string', required: true },
+      timeout: { type: 'number' },
+    },
+    module: 'tools.emulate',
+    root: config => config.infra,
+    argv: (args, config) => {
+      const argv = ['--request', candidate(args.request, 'request', config)]
+      if (args.out !== undefined) argv.push('--out', candidate(args.out, 'out', config))
+      return optional(argv, '--timeout', args.timeout)
+    },
+  },
+  {
+    name: 'eu4_inspect',
+    description: 'Inspect one retained workload, operation, resource or program without reading '
+      + 'payloads. With no input, enumerate admitted evidence from its existing records. '
+      + 'Reference inputs may name the agent-readable diagnostic class as evidence:<path>.',
+    parameters: {
+      input: { type: 'string' },
+      operation: { type: 'integer' },
+      resource: { type: 'string' },
+      program: { type: 'string' },
+      limit: { type: 'integer' },
+      offset: { type: 'integer' },
+    },
+    module: args => args.input === undefined ? 'tools.evidence' : 'tools.workload_view',
+    root: config => config.infra,
+    argv: (args, config) => {
+      if (args.input === undefined) {
+        if (args.operation !== undefined || args.resource !== undefined || args.program !== undefined) {
+          throw new Error('inspection selectors require input')
+        }
+        return optional(optional([], '--limit', args.limit), '--offset', args.offset)
+      }
+      const argv = ['--input', source(args.input, 'input', config, 'directory')]
+      if (args.operation !== undefined) argv.push('--operation', present(args.operation, 'operation'))
+      if (args.resource !== undefined) argv.push('--resource', required(args.resource, 'resource'))
+      if (args.program !== undefined) argv.push('--program', required(args.program, 'program'))
+      return optional(optional(argv, '--limit', args.limit), '--offset', args.offset)
+    },
+  },
+  {
+    name: 'eu4_translate',
+    description: 'Translate the used GLSL programs of one retained workload into derived Metal '
+      + 'program artifacts. Refusals name the unsupported construct.',
+    parameters: {
+      input: { type: 'string', required: true }, out: { type: 'string', required: true },
+    },
+    module: 'tools.shader_translate',
+    root: config => config.workspace,
     argv: (args, config) => [
-      '--reference', candidate(args.reference, 'reference', config),
-      '--actual', candidate(args.actual, 'actual', config),
-      '--width', present(args.width, 'width'), '--height', present(args.height, 'height'),
-      '--reference-layout', required(args.reference_layout, 'reference_layout'),
-      '--reference-origin', required(args.reference_origin, 'reference_origin'),
-      '--actual-layout', required(args.actual_layout, 'actual_layout'),
-      '--actual-origin', required(args.actual_origin, 'actual_origin'),
+      '--input', source(args.input, 'input', config, 'directory'),
+      '--out', candidate(args.out, 'out', config),
     ],
   },
   {
@@ -163,7 +280,8 @@ async function invoke(ctx, config, definition, args, exec) {
   const signal = session.signal(exec.signal)
   signal.throwIfAborted()
   const argv = await definition.argv(args, config)
-  const command = [config.python, '-E', '-s', '-B', '-m', definition.module, ...argv]
+  const moduleName = typeof definition.module === 'function' ? definition.module(args) : definition.module
+  const command = [config.python, '-E', '-s', '-B', '-m', moduleName, ...argv]
   let spawned = command
   if (!definition.privileged) {
     const policy = ctx.get('sandboxPolicy').resolve({ session: exec.agent.session })

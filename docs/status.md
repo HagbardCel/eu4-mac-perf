@@ -27,6 +27,23 @@ ten mandatory cases are `synthetic-gl`, `offscreen`,
 `pass`. Candidate and validator revisions are identical and both checkouts were
 clean and distinct.
 
+## Corrective boundary (2026-12-04)
+
+The N01–N17 corrective pass is committed on `plan/redevelopment-2026` (PR #337,
+open and unmerged). The boundary is **not** independently qualified and no
+autonomous migration session was started. Findings, dispositions, verification
+and the decisions required are recorded in the
+[corrective-pass report](knowledge/corrective-pass-20261204.md).
+
+| Record | Value |
+| --- | --- |
+| Foundation source census | 30,896 maintained lines after the Phase A process simplification, **within** the proposed 31,100 exceptional foundation ceiling (204 headroom) and 1,396 over the 29,500 target; see [budget.md](budget.md) |
+| Maintained Python suite | 134 tests, all pass; five evidence/host-dependent skips |
+| Native DSH integration | 6 tests, all pass |
+| Trusted self-test | Executed at `2faa34f8` (Phase A head) and previously at `c83c35d4` and `0aec2b5c`; ten mandatory cases exact, aggregate `fail` by design. The final commit is documentation-only; no independent qualification is claimed. |
+| Reference corpus | Regression and independent-execution reference, not a blinded holdout; additional read isolation is not established and is not a completion gate (operator-accepted limitation) |
+| Remaining workbench allocation | 2,700–4,400 lines submitted for operator review |
+
 ## Capability status
 
 | Capability | State | Evidence and limitation |
@@ -34,13 +51,18 @@ clean and distinct.
 | Canonical rendering input | Implemented | One operation-based typed workload and one serialized canonical shape. A single draw is a one-operation workload. |
 | Historical single-draw input | Compatible at the input boundary | The loader normalizes the frozen record before native decoding; bytes, units, mip limits and sampler state are preserved. No protected evidence was rewritten. |
 | OpenGL execution | Implemented and development-verified | Persistent resources, ordered execution, recorded clears, buffer updates, sRGB state, RGB8 terrain attachment and exact readback. Independently qualified in the current ten-case aggregate closure. |
-| Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations and omission control. Framebuffer sRGB conversion, alpha test, logic operations, polygon offset, cube textures and constant vertex attributes remain deliberately unsupported; the development-tested depth/stencil, BC3 and RGBA16F subsets are listed below. |
+| Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations, omission control and explicit frame boundaries with persistent resources/targets across ordered command-buffer submissions. The admitted 310 of 317 menu-frame draws execute with translated programs, including RGB8, cube sampling, normalized/constant vertex attributes and captured sampler LOD limits. The remaining seven draws (prog-262, prog-346) are refused because their executable code accesses uniform elements outside the captured active prefix; a complete active-interface capture is required before the full frame is replayable. Framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range and instanced draws remain deliberately unsupported; the development-tested subsets are listed below. |
 | Ordered observation | Implemented and development-verified | Selected `(operation, target)` boundaries on the same prepared resources. A target with declared initialization is readable before its first operation on both backends. |
-| Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, bounded float arrays, sampler2D and target-backed orientation only. |
-| Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Sparse observations never establish complete-frame equivalence. |
+| Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, captured active array prefixes, default attribute components reconstructed from the captured vertex-pointer width, normalized integer and constant vertex attributes, sampler2D and samplerCube (including vertex-stage sampling), sampler-typed parameters with propagated orientation, explicit LOD-only sampling, plain derivatives and target-backed orientation. 15 of 17 authentic menu-frame programs translate; the two refused draws (prog-262, prog-346) require the missing active-interface capture, so 310 of 317 draws are admitted. Biased/gradient/projective sampling and Fine/Coarse derivatives remain refused. |
+| Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
+| Evidence discovery and inspection | Implemented | One bounded, pageable inventory of declared evidence metadata and canonical inspection of a workload operation, resource or program. Payloads are not read. Reference inputs may name `evidence:` diagnostics under `research/` only. Tool-level path admission refuses protected references; the DSH shell/file read boundary is not established. |
 | Original-process capture | Implemented and development-verified | Isolated interception, exactly-once forwarding, executable/library identity, protected output admission and acquisition scope admission. |
 | Independent qualification | Current: ten-case aggregate `pass` | `62294822` candidate and validator, clean distinct checkouts; all ten mandatory cases `exact`; receipt above. |
 | Static reverse engineering | Implemented | Ghidra query interface through `tools/research.py`; findings in `docs/knowledge/functions/`. |
+| Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. |
+| Original-function differential | Implemented for two functions | One experiment declares the candidate function, resolved original function identity and comparison scope, runs the original window as emulated-original evidence and the reconstructed function through the trusted generic host, and compares the complete declared effects. Development roles/protocols/comparison live in `renderer/engine/function_experiments.py`; the trusted qualification observation adapter is compiled from the validator. The Ghidra controls are two positive whole-function original/candidate comparisons (`_GfxSetConstantBuffer`, `_GfxForceWireframe`) and one original-identity refusal integration; offset-`0x20`, uncompared-region and identity/scope violations are falsified. See [function-differential.md](knowledge/functions/function-differential.md). |
+| Emulated original-function execution | Implemented and development-verified | Bounded Ghidra P-code execution of a declared instruction window or function invocation with explicit registers, multiple declared memory regions, access modes, a bounded stack and register/memory observations. Window completion is distinct from a verified normal return; executable writes are refused; requested initial memory/registers, region identities and access counts are admitted; the supported register domain is declared. `_GfxForceWireframe` reproduces its static contract; the [`_GfxSetConstantBuffer` observation](knowledge/functions/_GfxSetConstantBuffer/emulated-observation-20261204.md) exercises the handle, context and buffer regions. Emulated-original evidence is distinct from native and live observation. |
+| Native original-function observation | Implemented, five bounded observations | Operator-authorized LLDB launch through the shared original-process owner: pinned executable and loaded-library identity (path, UUID, supplied digest), entry/exit registers, memory resolved once at entry, return boundary, thread and stack checks, the actual qualified display and window geometry checks, and a verified debuggee termination with settings restoration. Phase A simplified the owner: the completed debugger is the termination owner and is not signalled again; an interrupted or timed-out launch receives bounded emergency PID cleanup from the positive acquired receipt, without process-generation identity checks. Five `_GfxSetConstantBuffer` observations are retained; v5 records the corrected window/lifecycle evidence. Retained as research evidence, not qualification. |
 | Authentic menu frame | Development only | 331-operation OpenGL workload retained under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/`. Four offscreen observations are exact; the terrain-prepass texture and final composite retain known residuals. Not admitted and not qualified. |
 | DSH integration | Implemented and tested | `dsh/` is unchanged by the consolidation; it exposes the existing scientific CLIs as native tools. |
 
@@ -53,11 +75,16 @@ mandatory cases; the receipt above remains the authoritative scope.
 | Capability | State |
 | --- | --- |
 | Single-sample 8-bit RGBA8 colour targets | Admitted; depth/stencil variants below are development-tested |
+| Single-sample 8-bit RGB8 colour target | Admitted and development-tested; absent alpha: alpha writes are discarded, initial/recorded clear and seed alpha are forced to one, and sampling/readback observe one |
 | 32-bit depth attachment | Admitted and development-tested (`depth_stencil_sequence`) |
 | 8-bit stencil attachment | Admitted and development-tested (`depth_stencil_sequence`) |
 | BC3 sampled texture | Admitted and development-tested (ordered texture fixture) |
 | RGBA16F sampled texture | Admitted and development-tested (ordered texture fixture) |
-| Constant vertex attributes, cube textures, framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range, instanced draws | Explicitly refused |
+| 2/3/4-component GL_SHORT vertex attributes | Admitted and development-tested; the shader may read up to the captured width |
+| Normalized integer vertex attributes | Admitted and development-tested (UByte4 normalizes to the same values in GL and Metal) |
+| Constant vertex attributes | Admitted and development-tested; the four captured values are supplied through a constant-step vertex buffer |
+| Captured sampler LOD limits and anisotropy | Admitted and development-tested; a nonzero LOD bias remains refused |
+| Framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range, instanced draws | Explicitly refused |
 
 None of the rows above extends the ten-case aggregate qualification.
 
@@ -77,11 +104,39 @@ independent qualification.
 | Attachment-initialization regression | declared initial contents are exact before the first operation; a partial draw preserves distinguishable contents across a later observation; an output target no operation references is initialized for readback |
 | Boundary refusals | mixed comparison modes are rejected; missing historical collections are refused; negative mip levels are refused |
 | Single-draw/canonical compatibility | the frozen single-draw record and its canonical equivalent produce identical GL and Metal results |
-| Authentic menu-frame development reproduction | four offscreen observations exact (431, 432, 447, 443); texture 433 residual 571,007 pixels / max 2; final framebuffer residual 18,603 pixels / max 231; candidate digests match the retained diagnostics |
+| Authentic menu-frame development reproduction (historical) | a 317-operation frame was executed on both backends under the superseded zero-filled array-prefix admission. Metal final frame: 25 pixels / max 1; reconstructed GL: 18,603 pixels / max 231. The corrected admission refuses seven draws, so the full frame is no longer replayable; the retained outputs and report are historical diagnostics, not current capability or qualification. |
 
 The menu-frame reproduction is regression detection against the previous
 candidate output, not original-EU4 equivalence and not admission of the frame.
 See [the reconstruction note](knowledge/renderer/menu_frame_reconstruction.md).
+
+## Workbench expansion verification (development)
+
+Executed on the expanded source closure; none of these results is independent
+qualification.
+
+| Control | Result |
+| --- | --- |
+| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 134 tests, all pass; five evidence- or host-dependent cases skipped in the Ghidra-provisioned run |
+| Native DSH integration (`node --test dsh/plugin/tests/integration.test.js`) | 6 tests, all pass |
+| Trusted qualification self-test | all ten mandatory cases returned `exact`; `--self-test` never produces an aggregate pass |
+| Native tool surface | `eu4_replay` ordered observations, `eu4_compare` image and manifest modes, `eu4_translate` and `eu4_inspect` route through the existing CLIs; path admission and mixed-mode refusal are unchanged |
+| Evidence discovery and inspection | the evidence root's existing workload, function, rendering, qualification and research records are enumerated without reading payloads; a declared operation, resource or program is inspectable |
+| Diagnostic access | native tools admit read-only `evidence:research/...` inputs for inspection, reference comparison, replay and translation; directories are walked and nested symlinks or entries resolving outside the research class are refused. This is path admission, not proof of protected-reference read denial: the external DSH sandbox and operator must enforce read isolation, and the current development session runs with full file access. |
+| Authentic shader inventory | 310 of 317 menu-frame draws translate (15 of 17 programs). A captured array prefix is admitted only when every executable access is a constant index inside it; prog-262 and prog-346 access element 22 and are refused |
+| Focused translation controls | exact GL/Metal output for a target-backed sampler parameter, explicit LOD, active vertex-stage sampling, cube sampling and fragment derivative sign |
+| RGB8 target semantics | a clear with non-unit alpha, a draw that writes alpha, target-backed sampling and readback are exact between GL and Metal; the absent alpha is observed as one |
+| Authentic complete-frame execution (historical) | under the superseded admission all 317 operations executed on both backends; textures 431, 432, 447 and 443 were exact; terrain 433 was not load-bearing; Metal final 25 RGB-only one-step pixels and GL 18,603/max 231. The corrected admission refuses seven draws, so this is not a current capability. |
+| Persistent multi-frame execution | a two-frame workload with an explicit boundary preserves target contents across frames on both backends; Metal reports two ordered submissions; a trailing boundary reports one submission and the same result |
+| Vertex-attribute conversion | normalized UByte4, constant attributes, 2/3/4-component GL_SHORT and 3-float default-component reconstruction are exact between GL and Metal |
+| Second-function control | `_GfxForceWireframe` executes through the same host and comparison as `_GfxSetConstantBuffer`; a corrupted stored byte, a canary byte, a wrong value and a wrong pre-state are each detected |
+| Emulated-original control | Ghidra P-code execution of `_GfxForceWireframe` reports five executed instructions, the stored byte and preserved RAX/RBP; `_GfxSetConstantBuffer` reports fifteen executed instructions, word count 4, the stored buffer pointer, dirty byte 1 and no undeclared accesses; deliberately truncated regions report `unsupported` with classified undeclared reads/writes; a one-step bound reports an incomplete execution |
+| Native observation control | four authentic `_GfxSetConstantBuffer` invocations captured through LLDB at slot 0, selector `-1`, first dword `0x10`: word count `4`, buffer pointer stored, dirty byte set, RBP preserved; the corrected v2 also verifies entry/exit memory address identity, the return PC, invocation thread and stack relationship |
+| Image diagnostics | divergence extent, per-channel errors and bounded sample pixels are reported in addition to exact equality |
+
+The authentic inventory result is a translation-coverage result. It does not
+establish that every translated program renders correctly, and the remaining
+evidence contradiction is not resolved by tooling.
 
 ## Authoritative independent qualification
 
@@ -112,16 +167,33 @@ report SHA-256. Historical receipts are provenance, not current authority.
 
 ## Current limitations
 
-- The authentic menu-frame composite discrepancy is unresolved: the terrain
-  prepass and the final composite differ from the retained reference. Resolving
-  it requires further original-shader semantics.
-- Metal refuses constant vertex attributes, cube textures, target internal formats other than single-sample RGBA8,
-  framebuffer sRGB conversion, alpha test, colour logic operations, polygon
-  offset, non-default depth range and instanced draws. These are explicit refusals,
-  not approximations.
-- Complete-frame acquisition and live EU4 execution are not implemented.
-- Shader translation covers the qualified legacy subset only. Unmapped GLSL
-  constructs are refused with the construct named.
+- The historical reconstructed-GL menu-frame composite retained an 18,603-pixel
+  / max-231 residual; the historical translated Metal frame was within 25
+  pixels / max 1. Both were produced under the superseded array-prefix
+  admission and are not current capability. The full frame awaits a complete
+  active-interface capture; the GL reconstruction discrepancy remains
+  unresolved.
+- Metal refuses framebuffer sRGB conversion, alpha test, colour logic
+  operations, polygon offset, non-default depth range and instanced draws. These
+  are explicit refusals, not approximations.
+- Authentic live function observation and continuous rendering acquisition are
+  the next development priority (Phases B–D), not yet implemented. Native
+  function observation exists as an operator-authorized, bounded tool; the native
+  live tools and the authentic original-side differential are not yet exposed.
+  Multi-frame execution is development-tested with synthetic two-frame
+  workloads; authentic frame sequences and startup execution are not acquired or
+  replayed.
+- The complete authentic menu frame is not currently replayable: the corrected
+  array-prefix admission refuses seven draws until a complete active-interface
+  capture exists. The historical 25-pixel Metal and 18,603-pixel GL results are
+  superseded diagnostics. The GL reconstruction discrepancy remains the next
+  localization target, and no result is an independent qualification.
+- Shader translation covers the qualified legacy subset only. Sampler-typed
+  parameters, explicit LOD-only sampling, vertex-stage and cube sampling, plain
+  derivatives, captured active array prefixes and attribute default components
+  are translated; biased/gradient/projective sampling and Fine/Coarse
+  derivatives are refused with the construct named. The unobserved tail of a
+  captured array prefix is zero and is never read by the original executable.
 - The consolidated candidate requires a reviewed validator revision and a new
   independent aggregate run before any qualified claim.
 

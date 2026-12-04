@@ -55,6 +55,9 @@ target_link_libraries(eu4-gl-host PRIVATE "-framework OpenGL")
 target_link_libraries(eu4-metal-host PRIVATE "-framework Metal")
 
 # Native control that builds the typed workload without the serialized loader.
+add_executable(eu4-window-probe tools/window_probe.mm)
+target_link_libraries(eu4-window-probe PRIVATE "-framework AppKit" "-framework CoreGraphics" "-framework Foundation")
+
 add_executable(eu4-direct-workload tests/direct_workload.mm renderer/workload.mm
   renderer/adapter_gl.mm renderer/gl/backend.c renderer/metal/backend.mm
   $<TARGET_OBJECTS:eu4-gl-observer>)
@@ -66,7 +69,9 @@ target_link_libraries(eu4-direct-workload PRIVATE "-framework OpenGL" "-framewor
 # Trusted host for one reconstructed engine function.
 add_executable(eu4-function-host
   validation/function_host.cpp
-  renderer/engine/gfx_set_constant_buffer.cpp)
+  renderer/engine/function_adapters.cpp
+  renderer/engine/gfx_set_constant_buffer.cpp
+  renderer/engine/gfx_force_wireframe.cpp)
 target_include_directories(eu4-function-host PRIVATE renderer)
 target_compile_options(eu4-function-host PRIVATE
   -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all)

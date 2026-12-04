@@ -48,10 +48,11 @@ class ObservationComparisonTests(unittest.TestCase):
         reference = self.manifest(reference_dir, reference_entries, "reference")
         candidate = self.manifest(candidate_dir, candidate_entries,
                                   candidate_execution)
+        reference["input_sha256"] = candidate["input_sha256"] = "f" * 64
         return compare_observations(
             reference, candidate, reference_dir=reference_dir,
             candidate_dir=candidate_dir, first_operation=first_operation,
-            operation_count=operation_count)
+            operation_count=operation_count, established=True)
 
     def test_ordered_observation_failure_modes(self):
         a = (10, 20, 30, 255)
@@ -195,6 +196,64 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(report["status"], "incomplete")
         self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")
 
+    def test_manifest_workload_correspondence(self):
+        from tools.compare import compare_observations
+        a = (10, 20, 30, 255)
+        entries = [(0, 0, a, 2, 2, "RGBA8")]
+        def run(reference_hash, candidate_hash):
+            reference_dir = support.scratch(self, prefix="reference-")
+            candidate_dir = support.scratch(self, prefix="candidate-")
+            reference = self.manifest(reference_dir, entries, "reference")
+            candidate = self.manifest(candidate_dir, entries, "completed")
+            if reference_hash is not None:
+                reference["input_sha256"] = reference_hash
+            if candidate_hash is not None:
+                candidate["input_sha256"] = candidate_hash
+            return compare_observations(
+                reference, candidate, reference_dir=reference_dir,
+                candidate_dir=candidate_dir, first_operation=0)
+        matching = run("a" * 64, "a" * 64)
+        self.assertEqual(matching["correspondence"]["workload"], "matched")
+        self.assertEqual(matching["correspondence"]["provenance"], "declared")
+        self.assertIsNone(matching["verified_prefix"])
+        reference_dir = support.scratch(self, prefix="reference-")
+        candidate_dir = support.scratch(self, prefix="candidate-")
+        reference = self.manifest(reference_dir, entries, "reference")
+        candidate = self.manifest(candidate_dir, entries, "completed")
+        reference["input_sha256"] = candidate["input_sha256"] = "a" * 64
+        established = compare_observations(
+            reference, candidate, reference_dir=reference_dir,
+            candidate_dir=candidate_dir, first_operation=0, established=True)
+        self.assertEqual(established["correspondence"]["provenance"],
+                         "established")
+        self.assertIsNotNone(established["verified_prefix"])
+        mismatched = run("a" * 64, "b" * 64)
+        self.assertEqual(mismatched["correspondence"]["workload"], "mismatched")
+        self.assertEqual(mismatched["status"], "incomplete")
+        self.assertIn("different workloads",
+                      " ".join(mismatched["duplicate_or_malformed"]))
+        declared = run("a" * 64, None)
+        self.assertEqual(declared["correspondence"]["workload"], "declared-only")
+        self.assertIsNone(declared["verified_prefix"])
+        undeclared = run(None, None)
+        self.assertEqual(undeclared["correspondence"]["workload"], "undeclared")
+        self.assertIsNone(undeclared["verified_prefix"])
+        malformed = run(7, None)
+        self.assertEqual(malformed["correspondence"]["workload"], "malformed")
+        self.assertEqual(malformed["status"], "incomplete")
+        self.assertIsNone(malformed["verified_prefix"])
+        same_invalid = run("z" * 64, "z" * 64)
+        self.assertEqual(same_invalid["correspondence"]["workload"], "malformed")
+        self.assertIsNone(same_invalid["verified_prefix"])
+
+    def test_replay_manifest_binds_workload_identity(self):
+        support.host(self, "gl")
+        directory, _ = support.copy("tiny-gl", support.scratch(self))
+        _out, _report, manifest = support.replay_run(
+            self, "gl", directory, observations=[(0, 0)])
+        self.assertEqual(Path(manifest["input"]).resolve(), directory.resolve())
+        self.assertEqual(len(manifest["input_sha256"]), 64)
+
     def test_image_comparison_detects_channel_and_alpha_changes(self):
         rgba = bytes([10, 20, 30, 40, 50, 60, 70, 80,
                       90, 100, 110, 120, 130, 140, 150, 160])
@@ -216,6 +275,15 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(statistics["mismatched_channels"], 1)
         self.assertEqual(statistics["alpha_mismatches"], 1)
         self.assertEqual(statistics["max_channel_error"], 1)
+        self.assertEqual(statistics["extent"],
+                         {"x": 0, "y": 1, "width": 1, "height": 1})
+        self.assertEqual([entry for entry in statistics["channel_errors"]
+                          if entry["mismatched_pixels"]],
+                         [{"channel": "alpha", "mismatched_pixels": 1,
+                           "max_error": 1}])
+        self.assertEqual(statistics["selected_pixels"], [{
+            "x": 0, "y": 1, "reference": [90, 100, 110, 120],
+            "actual": [90, 100, 110, 121]}])
 
     def test_cli_exit_codes(self):
         root = support.scratch(self)

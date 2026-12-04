@@ -21,6 +21,7 @@ from tools import evidence, process
 
 MAX_OFFSET, MAX_ROWS, MAX_TEXT_CHARS = 2**31 - 1, 256, 16_384
 MAX_RESPONSE_BYTES, COLLECTION_LIMIT, DECOMPILE_LIMIT = 256 * 1024, 100, 8_000
+MAX_EMULATION_BYTES = 8 * 1024 * 1024
 PAGE_FIELDS = {"resolve": "matches", "decompile": "pseudocode",
                "disassemble": "instructions", "callers": "functions",
                "callees": "functions", "xrefs": "references", "pcode": "pcode"}
@@ -30,6 +31,13 @@ INCOMING = {"present", "absent", "ambiguous", "unmapped", "unavailable", "timeou
 TARGET_PATH = Path(__file__).resolve().parent.parent / "docs/knowledge/target.json"
 SCRIPT_DIR = Path(__file__).resolve().parent / "ghidra"
 SCRIPT = "QueryProgram.java"
+EMULATION_SCRIPT = "EmulateFunction.java"
+EMULATION_REGISTERS = frozenset({
+    "RAX", "RBX", "RCX", "RDX", "RSI", "RDI", "RBP",
+    "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"})
+EMULATION_KEYS = frozenset({
+    "entry_rva", "end_rva", "max_steps", "registers", "regions", "scope",
+    "return_rva"})
 _RVA = re.compile(r"0[xX][0-9a-fA-F]+")
 _MAX_ADDRESS = 0x7FFF_FFFF_FFFF_FFFF
 
@@ -108,7 +116,9 @@ def _headless() -> Path:
     return path
 
 
-def _invoke(project: dict, headless: Path, request: dict, timeout: float) -> dict:
+def _invoke(project: dict, headless: Path, request: dict, timeout: float,
+            script: str = SCRIPT,
+            max_bytes: int = MAX_RESPONSE_BYTES) -> dict:
     with tempfile.TemporaryDirectory(prefix="eu4-research-") as temporary:
         folder = Path(temporary)
         ask, answer = folder / "request.json", folder / "response.json"
@@ -116,7 +126,7 @@ def _invoke(project: dict, headless: Path, request: dict, timeout: float) -> dic
         completed = process.run([
             headless, project["dir"], project["name"], "-process",
             project["program"], "-noanalysis", "-readOnly", "-scriptPath",
-            SCRIPT_DIR, "-postScript", SCRIPT, ask, answer,
+            SCRIPT_DIR, "-postScript", script, ask, answer,
         ], timeout=timeout, cwd=folder)
         if completed.returncode != 0:
             tail = (completed.stderr or completed.stdout or "").strip()
@@ -125,8 +135,9 @@ def _invoke(project: dict, headless: Path, request: dict, timeout: float) -> dic
                                 + (f": {last[:300]}" if last else ""))
         if not answer.is_file():
             raise ResearchError("Ghidra produced no response")
-        if answer.stat().st_size > MAX_RESPONSE_BYTES:
-            raise ResearchError(f"Ghidra response exceeds {MAX_RESPONSE_BYTES} bytes; request a smaller page")
+        if answer.stat().st_size > max_bytes:
+            raise ResearchError(
+                f"Ghidra response exceeds {max_bytes} bytes; request a smaller page")
         try:
             raw = json.loads(answer.read_bytes())
         except ValueError as exc:
@@ -292,6 +303,371 @@ def query(operation: str, target: str, *, project_metadata: Path | None = None,
                         detail=f"Ghidra identity does not match: {exc}")
         return document
     return _admit(document, raw, offset, limit)
+
+
+def _emulation_request(request: object) -> dict:
+    """Validate one bounded original-function experiment request."""
+    if not isinstance(request, dict):
+        raise ResearchError("emulation request must be an object")
+    unknown = sorted(set(request) - EMULATION_KEYS)
+    if unknown:
+        raise ResearchError(f"unknown emulation request field: {unknown[0]}")
+    normalized = {}
+    for key in ("entry_rva", "end_rva"):
+        value = request.get(key)
+        if not isinstance(value, str) or not re.fullmatch(r"0[xX][0-9a-fA-F]{1,12}", value.strip()):
+            raise ResearchError(f"{key} must be a 0x-prefixed RVA")
+        normalized[key] = f"0x{int(value, 16):x}"
+    if int(normalized["end_rva"], 16) <= int(normalized["entry_rva"], 16):
+        raise ResearchError("end_rva must follow entry_rva")
+    if int(normalized["end_rva"], 16) - int(normalized["entry_rva"], 16) > 0x10000:
+        raise ResearchError("the emulation window exceeds 0x10000 bytes")
+    value = request.get("max_steps")
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 4096:
+        raise ResearchError("max_steps must be an integer from 1 to 4096")
+    normalized["max_steps"] = value
+    scope = request.get("scope", "instruction_window")
+    if scope not in ("instruction_window", "function_invocation"):
+        raise ResearchError(
+            "scope must be instruction_window or function_invocation")
+    normalized["scope"] = scope
+    if scope == "function_invocation":
+        value = request.get("return_rva")
+        if (not isinstance(value, str) or
+                not re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}", value.strip())):
+            raise ResearchError(
+                "function_invocation requires a 0x-prefixed return_rva")
+        return_rva = int(value, 16)
+        if int(normalized["entry_rva"], 16) <= return_rva < int(normalized["end_rva"], 16):
+            raise ResearchError(
+                "return_rva must lie outside the instruction window")
+        normalized["return_rva"] = f"0x{return_rva:x}"
+    elif "return_rva" in request:
+        raise ResearchError("return_rva requires function_invocation")
+    registers = request.get("registers", {})
+    if not isinstance(registers, dict):
+        raise ResearchError("registers must be an object")
+    normalized_registers = {}
+    for name, value in registers.items():
+        if name not in EMULATION_REGISTERS:
+            raise ResearchError(f"unsupported or engine-established register {name}")
+        if isinstance(value, bool):
+            raise ResearchError(f"register {name} has an invalid value")
+        if isinstance(value, int):
+            if not 0 <= value <= 2**64 - 1:
+                raise ResearchError(f"register {name} is outside the 64-bit domain")
+        elif isinstance(value, str) and re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}|[0-9]{1,20}", value):
+            if int(value, 0) > 2**64 - 1:
+                raise ResearchError(f"register {name} is outside the 64-bit domain")
+        else:
+            raise ResearchError(f"register {name} has an invalid value")
+        normalized_registers[name] = value
+    normalized["registers"] = normalized_registers
+    records = request.get("regions", [])
+    if not isinstance(records, list) or len(records) > 16:
+        raise ResearchError("regions must be an array of at most 16 records")
+    normalized_regions = []
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise ResearchError(f"region {index} must be an object")
+        unknown = sorted(set(record) - {"address", "bytes", "size", "fill", "access"})
+        if unknown:
+            raise ResearchError(f"unknown region {index} field: {unknown[0]}")
+        address = record.get("address")
+        if (not isinstance(address, str) or
+                not re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}", address.strip()) or
+                int(address, 16) > _MAX_ADDRESS):
+            raise ResearchError(f"region {index} address is invalid")
+        has_bytes = "bytes" in record
+        has_size = "size" in record
+        if has_bytes == has_size:
+            raise ResearchError(
+                f"region {index} must provide exactly one of bytes or size")
+        entry = {"address": f"0x{int(address, 16):x}"}
+        if has_bytes:
+            if "fill" in record:
+                raise ResearchError(f"region {index} cannot combine bytes and fill")
+            payload = record["bytes"]
+            if (not isinstance(payload, str) or not payload or
+                    len(payload) % 2 != 0 or len(payload) // 2 > 0x10000 or
+                    not re.fullmatch(r"[0-9a-fA-F]+", payload)):
+                raise ResearchError(f"region {index} payload is invalid")
+            entry["bytes"] = payload.lower()
+        else:
+            size = record["size"]
+            if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 0x10000:
+                raise ResearchError(f"region {index} size is invalid")
+            fill = record.get("fill", 0)
+            if isinstance(fill, bool) or not isinstance(fill, int) or not 0 <= fill <= 255:
+                raise ResearchError(f"region {index} fill is invalid")
+            entry["size"] = size
+            entry["fill"] = fill
+        access = record.get("access")
+        if access not in ("read", "read_write", "write"):
+            raise ResearchError(f"region {index} access is invalid")
+        entry["access"] = access
+        normalized_regions.append(entry)
+    normalized_regions.sort(key=lambda record: int(record["address"], 16))
+    normalized["regions"] = normalized_regions
+    return normalized
+
+
+def _admit_emulation(raw: dict, request: dict) -> dict:
+    result = raw.get("result")
+    if not isinstance(result, dict):
+        raise ResearchError("emulation response has no result object")
+    status = result.get("status")
+    if status not in ("completed", "step_limit", "unsupported", "execution_error"):
+        raise ResearchError(f"emulation produced unknown status {status!r}")
+    if (result.get("entry_rva") != request["entry_rva"] or
+            result.get("end_rva") != request["end_rva"] or
+            result.get("max_steps") != request["max_steps"]):
+        raise ResearchError("emulation result does not describe the requested experiment")
+    executed = result.get("executed_instructions")
+    if (isinstance(executed, bool) or not isinstance(executed, int) or
+            not 0 <= executed <= request["max_steps"]):
+        raise ResearchError("emulation result has an invalid instruction count")
+    scope = request["scope"]
+    if result.get("scope") != scope:
+        raise ResearchError("emulation result does not describe the requested scope")
+    completion = result.get("completion")
+    normal_return = result.get("normal_return")
+    if not isinstance(normal_return, bool):
+        raise ResearchError("emulation result does not declare its return status")
+    if scope == "function_invocation":
+        if (status != "completed" or completion != "function_invocation" or
+                not normal_return):
+            raise ResearchError(
+                "the function invocation did not complete a normal return")
+        image_base = raw.get("image_base")
+        if isinstance(image_base, bool) or not isinstance(image_base, int):
+            raise ResearchError("emulation result has no image base")
+        expected_return = image_base + int(request["return_rva"], 16)
+        return_pc = result.get("return_pc")
+        entry_rsp = result.get("entry_rsp")
+        exit_rsp = result.get("exit_rsp")
+        try:
+            return_ok = int(return_pc, 16) == expected_return
+            stack_ok = int(exit_rsp, 16) == int(entry_rsp, 16) + 8
+        except (TypeError, ValueError):
+            raise ResearchError("emulation result has no return or stack observation") from None
+        if not return_ok or not stack_ok:
+            raise ResearchError(
+                "the function invocation return PC or stack invariant does not hold")
+    else:
+        if completion != "instruction_window":
+            raise ResearchError(
+                "the result claims a function invocation outside a function experiment")
+        if status == "completed" and result.get("termination") not in (
+                "boundary", "return"):
+            raise ResearchError(
+                "the result claims completion without reaching the window boundary "
+                "or a normal return")
+    returned_regions = result.get("regions")
+    if (not isinstance(returned_regions, list) or
+            len(returned_regions) != len(request["regions"])):
+        raise ResearchError("emulation result does not describe the declared regions")
+    returned_by_address = {}
+    for returned in returned_regions:
+        if not isinstance(returned, dict):
+            raise ResearchError("a returned region is not an object")
+        address = returned.get("address")
+        if not isinstance(address, str) or address in returned_by_address:
+            raise ResearchError("a returned region has no unique address")
+        returned_by_address[address] = returned
+    regions = []
+    for requested in sorted(request["regions"],
+                            key=lambda record: int(record["address"], 16)):
+        returned = returned_by_address.get(requested["address"])
+        if returned is None:
+            raise ResearchError("the result omits a requested region")
+        requested_size = requested.get("size", len(requested.get("bytes", "")) // 2)
+        if (returned.get("size") != requested_size or
+                returned.get("access") != requested["access"]):
+            raise ResearchError("a returned region does not match the request")
+        try:
+            pre = bytes.fromhex(returned["pre"])
+            post = bytes.fromhex(returned["post"])
+        except (KeyError, TypeError, ValueError):
+            raise ResearchError("a region payload is not valid hex") from None
+        if len(pre) != requested_size or len(post) != requested_size:
+            raise ResearchError("a region payload is not the declared extent")
+        if "bytes" in requested:
+            requested_pre = bytes.fromhex(requested["bytes"])
+        else:
+            requested_pre = bytes([requested["fill"]]) * requested_size
+        if pre != requested_pre:
+            raise ResearchError(
+                "the returned pre-state does not match the requested initial memory")
+        regions.append({"address": requested["address"], "size": requested_size,
+                        "access": requested["access"], "pre": pre.hex(),
+                        "post": post.hex()})
+    stack = result.get("stack")
+    if not isinstance(stack, dict):
+        raise ResearchError("emulation result has no stack observation")
+    try:
+        stack_pre = bytes.fromhex(stack["pre"])
+        stack_post = bytes.fromhex(stack["post"])
+    except (KeyError, TypeError, ValueError):
+        raise ResearchError("the stack payload is not valid hex") from None
+    if (not isinstance(stack.get("address"), str) or
+            isinstance(stack.get("size"), bool) or
+            not isinstance(stack.get("size"), int) or
+            not 1 <= stack["size"] <= 0x20000 or
+            len(stack_pre) != stack["size"] or len(stack_post) != stack["size"] or
+            stack.get("access") != "read_write"):
+        raise ResearchError("the stack observation is malformed")
+    writable = result.get("writable_block")
+    if (not isinstance(writable, dict) or not isinstance(writable.get("name"), str) or
+            not isinstance(writable.get("address"), str) or
+            isinstance(writable.get("size"), bool) or
+            not isinstance(writable.get("size"), int) or writable["size"] <= 0):
+        raise ResearchError("emulation result has no writable block identity")
+    access = result.get("access")
+    access_keys = ("reads", "writes", "code_reads", "code_writes",
+                   "stack_reads", "stack_writes", "declared_reads",
+                   "declared_writes", "undeclared_reads",
+                   "undeclared_writes", "executable_writes")
+    if (not isinstance(access, dict) or
+            any(isinstance(access.get(key), bool) or
+                not isinstance(access.get(key), int) or access[key] < 0
+                for key in access_keys)):
+        raise ResearchError("emulation result has an invalid access summary")
+    if access["reads"] != (access["code_reads"] + access["stack_reads"] +
+                           access["declared_reads"] + access["undeclared_reads"]):
+        raise ResearchError("the read access summary does not reconcile")
+    if access["writes"] != (access["code_writes"] + access["stack_writes"] +
+                            access["declared_writes"] + access["undeclared_writes"]):
+        raise ResearchError("the write access summary does not reconcile")
+    access = dict(access)
+    access["undeclared"] = access["undeclared_reads"] + access["undeclared_writes"]
+    violations = result.get("violations", [])
+    if not isinstance(violations, list) or len(violations) > 16:
+        raise ResearchError("emulation result has an invalid violation sample")
+    for item in violations:
+        if (not isinstance(item, dict) or item.get("kind") not in ("read", "write") or
+                item.get("classification") not in ("undeclared", "executable_write") or
+                not isinstance(item.get("address"), str) or
+                isinstance(item.get("size"), bool) or
+                not isinstance(item.get("size"), int)):
+            raise ResearchError("a violation record is malformed")
+    undeclared = [item for item in violations
+                  if item.get("classification") == "undeclared"]
+    if access["executable_writes"] > 0:
+        raise ResearchError(
+            "the function wrote executable memory, which the experiment refuses")
+    if "completed" == {"step_limit": "incomplete"}.get(status, status) and (
+            access["undeclared"] > 0):
+        raise ResearchError(
+            "a completed experiment reported undeclared memory accesses")
+    registers = result.get("registers")
+    initial_registers = result.get("initial_registers")
+    if not isinstance(registers, dict) or not isinstance(initial_registers, dict):
+        raise ResearchError("emulation result has no register observations")
+    for observations in (registers, initial_registers):
+        for name in ("RDI", "RSP", "RIP"):
+            if not isinstance(observations.get(name), str):
+                raise ResearchError(f"emulation result has no {name} observation")
+    for name, requested_value in request["registers"].items():
+        observed = initial_registers.get(name)
+        if not isinstance(observed, str):
+            raise ResearchError(f"the result omits requested initial register {name}")
+        try:
+            expected = (int(requested_value, 0)
+                        if isinstance(requested_value, str) else int(requested_value))
+            actual = int(observed, 16)
+        except (TypeError, ValueError):
+            raise ResearchError(f"initial register {name} is not comparable") from None
+        if actual != expected:
+            raise ResearchError(
+                f"the observed initial register {name} does not match the request")
+    supported = result.get("supported")
+    if (not isinstance(supported, dict) or
+            not isinstance(supported.get("registers"), list) or
+            not set(request["registers"]) <= set(supported["registers"]) or
+            not isinstance(supported.get("excluded_state"), list)):
+        raise ResearchError("the result does not declare the supported register domain")
+    tool = result.get("tool")
+    if (not isinstance(tool, dict) or tool.get("name") != "ghidra-pcode-emulator" or
+            not isinstance(tool.get("version"), str)):
+        raise ResearchError("emulation result has no emulator identity")
+    unsupported = result.get("unsupported", [])
+    if not isinstance(unsupported, list):
+        raise ResearchError("emulation result has an invalid unsupported list")
+    return {
+        "status": {"step_limit": "incomplete"}.get(status, status),
+        "scope": scope,
+        "completion": completion,
+        "normal_return": normal_return,
+        "return_pc": result.get("return_pc"),
+        "entry_rsp": result.get("entry_rsp"),
+        "exit_rsp": result.get("exit_rsp"),
+        "supported": supported,
+        "termination": result.get("termination"),
+        "entry_rva": result["entry_rva"], "end_rva": result["end_rva"],
+        "executed_instructions": executed,
+        "max_steps": request["max_steps"],
+        "writable_block": writable,
+        "regions": regions,
+        "stack": {"address": stack["address"], "size": stack["size"],
+                  "access": "read_write", "pre": stack_pre.hex(),
+                  "post": stack_post.hex()},
+        "initial_registers": initial_registers,
+        "registers": registers,
+        "access": access,
+        "undeclared": undeclared,
+        "violations": violations,
+        "tool": tool,
+        "unsupported": unsupported,
+        "detail": result.get("detail"),
+    }
+
+
+def emulate(request: object, *, project_metadata: Path | None = None,
+            timeout: float = 180) -> dict:
+    """Run one bounded emulated-original function experiment through Ghidra."""
+    document = {"operation": "emulate", "evidence_tier": "emulated-original"}
+    try:
+        normalized = _emulation_request(request)
+    except (ResearchError, ValueError) as exc:
+        document.update(status="invalid", detail=str(exc))
+        return document
+    try:
+        target_document = load_target()
+        image_base = int(target_document["image_base"])
+    except (OSError, KeyError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        document.update(status="unavailable", detail=str(exc))
+        return document
+    metadata = (Path(project_metadata).expanduser().resolve() if project_metadata
+                else evidence.root() / "original" / "ghidra_project.json")
+    document["project_metadata"] = str(metadata)
+    try:
+        project = _load_project(metadata, target_document)
+        document["project_metadata_sha256"] = project["metadata_sha256"]
+        raw = _invoke(project, _headless(), normalized, timeout,
+                      script=EMULATION_SCRIPT, max_bytes=MAX_EMULATION_BYTES)
+    except TimeoutError:
+        document.update(status="timeout",
+                        detail=f"Ghidra exceeded {timeout}s")
+        return document
+    except (OSError, ValueError, ResearchError) as exc:
+        document.update(status="unavailable", detail=str(exc))
+        return document
+    try:
+        document["identity"] = _verified_identity(raw, target_document, project)
+    except ResearchError as exc:
+        document.update(status="identity_mismatch",
+                        detail=f"Ghidra identity does not match: {exc}")
+        return document
+    try:
+        document["result"] = _admit_emulation(raw, normalized)
+    except ResearchError as exc:
+        document.update(status="invalid", detail=str(exc))
+        return document
+    document["status"] = document["result"]["status"]
+    document["image_base"] = image_base
+    document["request"] = normalized
+    return document
 
 
 def _parser() -> argparse.ArgumentParser:

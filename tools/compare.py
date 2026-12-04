@@ -9,8 +9,10 @@ either is a difference in the image, never in the file convention.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
+
 
 import numpy as np
 
@@ -44,17 +46,56 @@ def compare_pixels(reference: bytes, actual: bytes, *, width: int, height: int,
                                 layout=reference_layout, origin=reference_origin)
     observed = canonical_pixels(actual, width=width, height=height,
                                 layout=actual_layout, origin=actual_origin)
+    if np.array_equal(expected, observed):
+        return {
+            "pixels": int(width * height), "mismatched_pixels": 0,
+            "mismatched_channels": 0, "alpha_mismatches": 0,
+            "max_channel_error": 0, "mean_absolute_error": 0.0,
+            "extent": None,
+            "channel_errors": [
+                {"channel": name, "mismatched_pixels": 0, "max_error": 0}
+                for name in ("red", "green", "blue", "alpha")],
+            "selected_pixels": [], "exact": True,
+        }
     difference = np.abs(expected.astype(np.int16) - observed.astype(np.int16))
     per_pixel = difference.max(axis=2)
-    mismatched_pixels = int(np.count_nonzero(per_pixel))
+    mismatched = per_pixel != 0
+    mismatch_count = int(np.count_nonzero(mismatched))
+    extent = None
+    if mismatch_count:
+        rows = np.flatnonzero(mismatched.any(axis=1))
+        columns = np.flatnonzero(mismatched.any(axis=0))
+        top, bottom = int(rows[0]), int(rows[-1])
+        left, right = int(columns[0]), int(columns[-1])
+        extent = {"x": left, "y": top, "width": right - left + 1,
+                  "height": bottom - top + 1}
+    channel_errors = [
+        {"channel": name,
+         "mismatched_pixels": int(np.count_nonzero(difference[:, :, index])),
+         "max_error": int(difference[:, :, index].max())}
+        for index, name in enumerate(("red", "green", "blue", "alpha"))]
+    selected_pixels = []
+    for row in range(height):
+        for column in np.flatnonzero(mismatched[row]):
+            selected_pixels.append({
+                "x": int(column), "y": int(row),
+                "reference": expected[row, column].tolist(),
+                "actual": observed[row, column].tolist()})
+            if len(selected_pixels) >= 8:
+                break
+        if len(selected_pixels) >= 8:
+            break
     return {
         "pixels": int(width * height),
-        "mismatched_pixels": mismatched_pixels,
+        "mismatched_pixels": mismatch_count,
         "mismatched_channels": int(np.count_nonzero(difference)),
         "alpha_mismatches": int(np.count_nonzero(difference[:, :, 3])),
         "max_channel_error": int(difference.max()),
         "mean_absolute_error": float(difference.mean()),
-        "exact": mismatched_pixels == 0,
+        "extent": extent,
+        "channel_errors": channel_errors,
+        "selected_pixels": selected_pixels,
+        "exact": mismatch_count == 0,
     }
 
 
@@ -138,7 +179,8 @@ def _manifest_records(manifest: dict, *,
 def compare_observations(reference: dict, candidate: dict, *,
                          reference_dir: Path, candidate_dir: Path,
                          first_operation: int = 0,
-                         operation_count: int | None = None) -> dict:
+                         operation_count: int | None = None,
+                         established: bool = False) -> dict:
     """Compare ordered observation manifests exactly and fail closed.
 
     The identity is (operation, target). A match requires an admitted reference
@@ -153,6 +195,30 @@ def compare_observations(reference: dict, candidate: dict, *,
     actual, actual_problems = _manifest_records(
         candidate, require_completed=True)
     problems = expected_problems + actual_problems
+    def identity(value: object) -> str | None | bool:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            return False
+        return value if re.fullmatch(r"[0-9a-f]{64}", value) else False
+
+    expected_input = identity(reference.get("input_sha256")
+                              if isinstance(reference, dict) else None)
+    actual_input = identity(candidate.get("input_sha256")
+                            if isinstance(candidate, dict) else None)
+    if expected_input is False or actual_input is False:
+        problems.append("an observation manifest has a malformed workload identity")
+        correspondence = "malformed"
+    elif expected_input is not None and actual_input is not None:
+        if expected_input != actual_input:
+            problems.append("the observation manifests describe different workloads")
+            correspondence = "mismatched"
+        else:
+            correspondence = "matched"
+    elif expected_input is not None or actual_input is not None:
+        correspondence = "declared-only"
+    else:
+        correspondence = "undeclared"
     if (not isinstance(first_operation, int) or
             isinstance(first_operation, bool) or first_operation < 0):
         problems.append("the declared reconstruction boundary is invalid")
@@ -248,6 +314,7 @@ def compare_observations(reference: dict, candidate: dict, *,
                 "kind": "divergent", "operation": operation, "target": target,
                 "differing_pixels": statistics["mismatched_pixels"],
                 "max_channel_error": statistics["max_channel_error"],
+                "extent": statistics["extent"],
                 "reference_sha256": observed["sha256"],
                 "candidate_sha256": candidate_record["sha256"],
             }
@@ -289,13 +356,19 @@ def compare_observations(reference: dict, candidate: dict, *,
     return {
         "status": status,
         "exact": status == "exact",
+        "correspondence": {
+            "workload": correspondence,
+            "provenance": ("established" if established and correspondence == "matched"
+                           else "declared" if correspondence == "matched"
+                           else "unestablished")},
         "observations": len(keys),
         "matched_observations": [
             {"operation": key[0], "target": key[1]} for key in matched],
         "verified_prefix": ({
             "first_operation": first_operation,
             "last_operation": verified[-1],
-        } if verified and schedule_valid else None),
+        } if (verified and schedule_valid and correspondence == "matched"
+              and established) else None),
         "first_observed_divergence": first_divergence,
         "first_evidence_gap": first_gap,
         "missing": [{"operation": key[0], "target": key[1]} for key in missing],

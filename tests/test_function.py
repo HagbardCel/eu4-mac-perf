@@ -37,8 +37,9 @@ class FunctionComparisonTests(unittest.TestCase):
             item for item in corpus["scenarios"]
             if fc.path_label(fc.hexint(item["r9d"])) == "explicit_length"
             and item["buffer_first_dword"] is None)
-        observed, error = fc.run_host(host, fc.scenario_protocol(scenario, context),
-                                      support.scratch(self))
+        observed, error = fc.run_host(
+            host, fc._protocol_text(fc.scenario_protocol(scenario, context)),
+            support.scratch(self))
         self.assertIsNone(error)
         expected = recorded[scenario["id"]]
         slot = int(scenario["slot"])
@@ -62,6 +63,58 @@ class FunctionComparisonTests(unittest.TestCase):
             altered = dict(observed)
             mutate(altered)
             self.assertTrue(compare(altered), name)
+
+    def test_force_wireframe_second_function(self):
+        host = support.REPO_ROOT / ".build/arm64/eu4-function-host"
+        if not host.is_file():
+            self.skipTest(f"function host is not built: {host}")
+        size = fc.FORCE_WIREFRAME_SIZE
+        workdir = support.scratch(self)
+        observations = {}
+        for value in (0, 1, 0x7F, 0xFF):
+            failures, error = fc.run_force_wireframe(host, value, size, workdir)
+            self.assertIsNone(error)
+            self.assertEqual(failures, [], value)
+            observed, error = fc.run_host(
+                host, fc._protocol_text(fc.force_wireframe_protocol(value, size)),
+                workdir)
+            self.assertIsNone(error)
+            observations[value] = observed
+
+        observed = observations[0x7F]
+        post = bytearray.fromhex(observed["post"])
+        post[fc.FORCE_WIREFRAME_OFFSET] ^= 0x01
+        altered = dict(observed, post=post.hex())
+        self.assertTrue(fc.compare_force_wireframe(0x7F, size, altered))
+        post = bytearray.fromhex(observed["post"])
+        post[0] ^= 0x01
+        altered = dict(observed, post=post.hex())
+        self.assertTrue(fc.compare_force_wireframe(0x7F, size, altered))
+        altered = dict(observed, value=0x7E)
+        self.assertTrue(fc.compare_force_wireframe(0x7F, size, altered))
+        pre = bytearray.fromhex(observed["pre"])
+        pre[1] ^= 0x01
+        altered = dict(observed, pre=pre.hex())
+        self.assertTrue(fc.compare_force_wireframe(0x7F, size, altered))
+
+    def test_force_wireframe_protocol_refusals(self):
+        host = support.REPO_ROOT / ".build/arm64/eu4-function-host"
+        if not host.is_file():
+            self.skipTest(f"function host is not built: {host}")
+        workdir = support.scratch(self)
+        for value, size, message in (
+                (0, 0x100, "bad-force-wireframe-extent"),
+                (0x100, fc.FORCE_WIREFRAME_SIZE, "bad-force-wireframe-value")):
+            with self.subTest(value=value, size=size):
+                failures, error = fc.run_force_wireframe(
+                    host, value, size, workdir)
+                self.assertIsNone(failures)
+                self.assertIn(message, error)
+        completed = subprocess.run(
+            [str(host)], input="unknown-function\n", capture_output=True,
+            text=True)
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("unknown-function", completed.stderr)
 
     def test_unverified_reference_is_refused_before_execution(self):
         scenarios, reference = self.corpus()

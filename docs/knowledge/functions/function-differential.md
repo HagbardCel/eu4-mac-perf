@@ -1,0 +1,47 @@
+# Original-versus-candidate function differential
+
+`tools/function_differential.py` is the candidate-development entry point for one
+function experiment. It connects the two evidence tiers through the existing
+adapters rather than a new execution harness:
+
+1. The declared experiment (instruction window, registers, explicit regions)
+   executes as **emulated-original** evidence through `tools/research.emulate`.
+2. The reconstructed function executes through the existing trusted
+   `validation/function_host.cpp` with a function-specific typed scenario.
+3. Pointer roles are normalised; the memory and register-role effects are
+   compared; the result is retained.
+
+This is a development diagnostic. The trusted host and comparison constants are
+consumed read-only and the frozen qualification corpus is unchanged.
+
+## Function adapters
+
+| Function | Typed adapter | Role normalisation |
+| --- | --- | --- |
+| `gfx_set_constant_buffer` | `scenario_protocol` from `validation.function_compare` | The handle region yields the context address; the context region yields the pre-state; the buffer region yields its first dword; the stored pointer is compared as the buffer role, not an absolute address. |
+| `gfx_force_wireframe` | `force_wireframe_protocol` | The object region at `RDI` is the observed object; `RSI` is the stored value. |
+
+The comparison covers the declared memory changes (the common context region
+with the stored-pointer field normalised), `RAX` as the returned-context role,
+the handle/buffer preservation roles, and the original `RBP` preservation. The
+C++ candidate does not expose its own `RBP` value, so that specific register is
+not compared on the candidate side.
+
+## Retained results
+
+| Function | Differential | SHA-256 |
+| --- | --- | --- |
+| `gfx_set_constant_buffer` | `$EU4_EVIDENCE_ROOT/research/g2/functions/_GfxSetConstantBuffer/differential-20261204-gfx_set_constant_buffer/differential.json` | `173d90c3fa84032d9a6c1d996bae2b2103e0ad05c14690c67544657013c61d71` |
+| `gfx_force_wireframe` | `$EU4_EVIDENCE_ROOT/research/g2/functions/_GfxForceWireframe/differential-20261204-gfx_force_wireframe/differential.json` | `b3d82adebd55b8a1d15d11da06dba11af612ad056602921f320c7ad91dc92c45` |
+
+Both report `agree` with zero failures. A deliberately altered candidate
+observation (word count 9 instead of 4) is falsified by the unit control.
+
+## Limitations
+
+- Two functions are wired. A new function needs a small typed adapter here and
+  the matching trusted-host case; it must not require a new harness.
+- The candidate-side `RBP` is not observable through the C++ host; the original
+  `RBP` preservation is checked.
+- Emulated-original plus candidate execution is not native/live evidence and not
+  independent qualification.

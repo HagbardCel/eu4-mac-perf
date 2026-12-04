@@ -60,6 +60,12 @@ static inline Eu4Status eu4_observation_schedule_check(
                      i);
             return EU4_INVALID_INPUT;
         }
+        if (workload->operations[observation->operation].kind == EU4_OP_FRAME) {
+            snprintf(reason, reason_size,
+                     "observation %zu is scheduled at a frame boundary; observe "
+                     "the preceding or following operation", i);
+            return EU4_UNSUPPORTED;
+        }
         if (i > 0) {
             const Eu4Observation *previous = &schedule->items[i - 1];
             if (observation->operation < previous->operation ||
@@ -87,6 +93,7 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
 
 typedef struct {
     char device[256];
+    uint32_t submissions;
 } Eu4MetalIdentity;
 
 /* Replay on Metal. A non-NULL `program_path` names a derived program artifact

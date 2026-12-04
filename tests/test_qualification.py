@@ -23,6 +23,7 @@ from tools.evidence import (EvidenceError, admit_output,
                             root, sha256_bytes, verified_file)
 from tools.replay import replay
 from validation import qualify
+from validation import function_compare as fc
 from validation import worker
 
 MANDATORY_IDS = ("constant-buffer", "offscreen", "offscreen-isolated-capture",
@@ -299,6 +300,41 @@ except PermissionError: print('child-denied')
             for marker in ("read allowed", "outside-denied",
                            "compiler 0", "child-denied"):
                 self.assertIn(marker, completed.stdout)
+
+    def test_candidate_development_adapter_cannot_enter_trusted_observation(self):
+        scenarios = root() / "workloads/constant-buffer/input/scenarios.json"
+        reference = root() / "workloads/constant-buffer/reference/reference.json"
+        if not (scenarios.is_file() and reference.is_file()):
+            self.skipTest("frozen constant-buffer corpus is absent")
+        candidate = self.worktree()
+        adapter = candidate / "renderer/engine/function_adapters.cpp"
+        source = adapter.read_text()
+        tampered = source.replace("hex_bytes(post, kContextSize)",
+                                  "hex_bytes(pre, kContextSize)")
+        self.assertNotEqual(tampered, source)
+        adapter.write_text(tampered)
+        qualify.git(candidate, "add", "-A")
+        qualify.git(candidate, "-c", "user.email=test@example.invalid",
+                    "-c", "user.name=test", "commit", "-qm",
+                    "tamper the candidate development observation adapter")
+        commit = qualify.git(candidate, "rev-parse", "HEAD").strip()
+        scratch = support.scratch(self)
+        sources = scratch / "sources"
+        qualify.materialise(candidate, commit, sources)
+        self.assertFalse(
+            (sources / "renderer/engine/function_adapters.cpp").exists(),
+            "the candidate development adapter entered the qualification closure")
+        self.assertNotIn("renderer/engine/function_adapters.cpp", qualify.ALLOWLIST)
+        self.assertIn("renderer/engine/function_adapters.hpp", qualify.TRUSTED_ABI)
+        tools = qualify.toolchain()
+        build_dir = scratch / "build"
+        build_dir.mkdir()
+        executable, _ = qualify.compile_function(
+            sources, build_dir, "arm64", tools)
+        report = fc.run_corpus(executable, scenarios, reference)
+        self.assertTrue(report["executed"], report)
+        self.assertEqual(report["failed"], 0, report)
+        self.assertGreaterEqual(report["total"], 1)
 
     def test_trusted_interfaces_cannot_be_redefined(self):
         interfaces = ("renderer/engine/gfx_set_constant_buffer.hpp",

@@ -33,6 +33,8 @@ DIRTY_OFFSET = 0x128
 COMMON_START = 0xB8
 COMMON_END = CONTEXT_SIZE
 BUFFER_MARKER = 0xFFFFFFFF
+FORCE_WIREFRAME_OFFSET = 0x194
+FORCE_WIREFRAME_SIZE = 0x1A0
 HOST_TIMEOUT = 60
 
 
@@ -63,6 +65,7 @@ def scenario_protocol(scenario: dict, context: bytes) -> dict:
     """The host input for one frozen scenario; shared with the tests."""
     first_dword = scenario["buffer_first_dword"]
     return {
+        "function": "gfx_set_constant_buffer",
         "slot": scenario["slot"],
         "selector": f"{hexint(scenario['r9d']):08x}",
         "buffer_first_dword": (
@@ -70,6 +73,24 @@ def scenario_protocol(scenario: dict, context: bytes) -> dict:
         ),
         "context": context.hex(),
     }
+
+
+def force_wireframe_protocol(value: int, size: int = FORCE_WIREFRAME_SIZE) -> dict:
+    """The host input for one `_GfxForceWireframe` observation."""
+    return {"function": "gfx_force_wireframe", "value": value, "size": size}
+
+
+def _protocol_text(spec: dict) -> str:
+    if spec.get("function") == "gfx_force_wireframe":
+        return "\n".join((spec["function"], f"{spec['value']:02x}",
+                          str(spec["size"]))) + "\n"
+    return "\n".join((
+        spec["function"],
+        str(spec["slot"]),
+        spec["selector"],
+        "absent" if spec["buffer_first_dword"] is None else spec["buffer_first_dword"],
+        spec["context"],
+    )) + "\n"
 
 
 def layout_failures(corpus: dict) -> list[str]:
@@ -108,15 +129,12 @@ def identity_failures(scenarios_data: bytes, reference_data: bytes) -> list[str]
     return failures
 
 
-def run_host(host: Path, spec: dict, workdir: Path,
+def run_host(host: Path, stdin_text: str, workdir: Path,
              runner=None) -> tuple[dict | None, str | None]:
-    """Execute one declared input and return the host's observation."""
-    protocol = "\n".join((
-        str(spec["slot"]),
-        spec["selector"],
-        "absent" if spec["buffer_first_dword"] is None else spec["buffer_first_dword"],
-        spec["context"],
-    )) + "\n"
+    """Execute one already serialized experiment input through the shared host."""
+    if not isinstance(stdin_text, str) or not stdin_text:
+        return None, "the host input is not serialized experiment text"
+    protocol = stdin_text
     command = [str(host)]
     try:
         if runner is None:
@@ -136,6 +154,54 @@ def run_host(host: Path, spec: dict, workdir: Path,
     if not isinstance(observation, dict):
         return None, "host observation is not a JSON object"
     return observation, None
+
+
+def _wireframe_pattern(size: int) -> bytes:
+    return bytes((index * 7 + 3) & 0xFF for index in range(size))
+
+
+def compare_force_wireframe(value: int, size: int, observed: dict | None) -> list[str]:
+    """Reconcile one `_GfxForceWireframe` observation with its static contract."""
+    if observed is None:
+        return ["no observation"]
+    failures: list[str] = []
+    if observed.get("function") != "gfx_force_wireframe":
+        return ["the observation is for a different function"]
+    if observed.get("object_size") != size:
+        return [f"the observation extent is {observed.get('object_size')!r}, expected {size}"]
+    if observed.get("value") != value:
+        return [f"the observation value is {observed.get('value')!r}, expected {value}"]
+    try:
+        pre = bytes.fromhex(observed["pre"])
+        post = bytes.fromhex(observed["post"])
+    except (KeyError, TypeError, ValueError):
+        return ["the observation payloads are not valid hex"]
+    if len(pre) != size or len(post) != size:
+        return [f"the observation payloads are not {size} bytes"]
+    pattern = _wireframe_pattern(size)
+    if pre != pattern:
+        failures.append("the candidate did not start from the declared object pre-state")
+    if post[FORCE_WIREFRAME_OFFSET] != (value & 0xFF):
+        failures.append(
+            f"the stored byte is {post[FORCE_WIREFRAME_OFFSET]}, expected {value & 0xFF}")
+    differing = [index for index in range(size)
+                 if index != FORCE_WIREFRAME_OFFSET and post[index] != pre[index]]
+    if differing:
+        failures.append(
+            f"the candidate changed bytes outside the declared field: {differing[:8]}"
+            + (" ..." if len(differing) > 8 else ""))
+    return failures
+
+
+def run_force_wireframe(host: Path, value: int, size: int,
+                        workdir: Path, runner=None) -> tuple[list[str] | None, str | None]:
+    """Execute one declared second-function input and compare its observation."""
+    observed, error = run_host(
+        host, _protocol_text(force_wireframe_protocol(value, size)),
+        workdir, runner=runner)
+    if error is not None:
+        return None, error
+    return compare_force_wireframe(value, size, observed), None
 
 
 def _observed_context(observed: dict, field: str, tag: str) -> bytes:
@@ -294,7 +360,8 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
         workdir = Path(temporary)
         for scenario in corpus["scenarios"]:
             spec = scenario_protocol(scenario, context)
-            observed, error = run_host(Path(host), spec, workdir, runner=runner)
+            observed, error = run_host(Path(host), _protocol_text(spec), workdir,
+                                       runner=runner)
             if error is not None:
                 case_failures = [f"{scenario['id']}: {error}"]
                 kind = "execution_error"

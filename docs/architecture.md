@@ -14,6 +14,7 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
 | Offline shader translation           | `tools/shader_translate.py` |
+| Evidence discovery and inspection    | `tools/evidence.py`, `tools/workload_view.py` |
 | Evidence and offline execution       | `tools/`             |
 | Static reverse engineering           | `tools/research.py`, `tools/ghidra/` |
 | Independent qualification            | `validation/`        |
@@ -145,8 +146,17 @@ The typed contract additionally represents a generic constant vertex-attribute
 value and cube textures with six faces per level. Both are required by the
 retained authentic frame; neither introduces a second renderer or a case-specific
 branch. Target-backed attachment storage remains 2D-only. OpenGL admits RGB8
-attachments for the retained terrain prepass; Metal refuses constant
-attributes, cube textures and target internal formats other than single-sample RGBA8 precisely.
+attachments for the retained terrain prepass; Metal admits normalized and
+constant vertex attributes, cube textures with captured LOD limits, and
+single-sample RGB8 and RGBA8 colour attachments, while other target internal
+formats remain refused precisely.
+
+Evidence discovery (`tools/evidence.inventory`) reads the root's existing
+records; it writes no index and reads no payload. Bounded workload inspection
+(`tools/workload_view.inspect`) normalizes through the canonical view and reads
+declared metadata only. The agent-readable diagnostic class is the `research/`
+tree; protected evidence and qualification references are reachable only by the
+trusted validator or an explicitly bound trusted operation.
 
 Evidence staging (`tools/capture.py`) is the one boundary between a verified raw
 acquisition and the protected input/reference layout. It copies the canonical
@@ -165,7 +175,7 @@ review and publication remain outside candidate execution.
 - Attachment allocation and attachment initialization are distinct. `seed` uploads the authorized image once, `clear` establishes known contents without inheriting a preceding operation's write masks or scissor, and a recorded clear reproduces an actual captured clear with its own captured state.
 - One OpenGL backend, one Metal backend. No generic backend class, factory or virtual dispatch layer.
 - Both backends execute the same lifecycle: validate the immutable workload, prepare persistent resources and programs once, execute operations in order, read the declared output attachment, release.
-- A backend must preserve resource identity and effective resource contents across ordered operations. Reinitializing a resource from captured intermediate data is not faithful execution.
+- A backend must preserve resource identity and effective resource contents across ordered operations and frame boundaries. A `frame` operation declares a submission boundary without resetting resources, targets or programs. Reinitializing a resource from captured intermediate data is not faithful execution.
 - GPU-visible updates preserve execution order, including values consumed by previously encoded but not yet completed commands. A buffer update is a GPU-ordered copy into the persistent allocation, never a CPU write interleaved with pending reads.
 - Resource-coordinate conversions are derived from the native resource representation and the executable interface, never from a case identity or an expected image. A render-target texture sampled as a shader input carries its required orientation in the derived program interface and is validated against the actual binding.
 - Shared mathematical draw semantics live in `renderer/draw_semantics.h`: index decoding, signed base-vertex addition, accessed-vertex and attribute ranges, topology mapping and colour-write masks. There are no separate capture, GL, Metal and replay variants.
@@ -195,7 +205,7 @@ requirement needs it, not because the contract lists it.
 ## Native agent integration
 
 DSH owns model interaction, goal continuation, session persistence and the
-standard tools. `dsh/` owns only the bounded session and the four scientific
+standard tools. `dsh/` owns only the bounded session and the scientific
 tool definitions; those definitions map arguments to the existing Python CLIs
 instead of reimplementing them. Scientific operations remain usable without
 DSH. The integration is not a second agent runtime, scheduler, campaign
@@ -233,3 +243,21 @@ validator revision before an aggregate pass can be claimed.
 ## Evidence tiers
 
 Static analysis, emulated original execution, authentic original EU4 execution, synthetic fixtures and candidate execution remain distinguishable in every conclusion. Qualification decisions belong to `validation/`, never to the code under test.
+
+## Reference-corpus limitations (accepted)
+
+Routine development runs under the same user identity as the trusted validator.
+The installed DSH sandbox restricts writes, not reads; tool-level path admission
+governs only the native scientific tools. The agent's shell, ordinary file tools,
+language runtimes and candidate descendants can read protected expected
+references. Additional agent-wide read isolation is therefore **not established**.
+
+The operator accepts this limitation for initial autonomous migration. The
+qualification corpus is a regression and independent-execution reference corpus,
+not a demonstrated blinded holdout. The retained boundaries remain: the candidate
+is compiled and executed independently of the validator; the validator owns case
+selection, observation and verdict; protected evidence has write restrictions;
+the trusted worker confinement and path-admission rules apply; and case-specific
+rendering logic or expected-output substitution remain prohibited. If actual
+agent behaviour demonstrates inappropriate reference use or case specialization,
+a targeted response follows the observed mechanism.

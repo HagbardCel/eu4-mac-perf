@@ -54,6 +54,8 @@ typedef struct {
  * fragment stage applies `v = 1 - v` at every sampling site for this sampler. */
 typedef struct {
     char name[EU4_NAME_CAP];
+    uint32_t stages;
+    bool cube;
     bool flip_v;
 } Eu4MetalSampler;
 
@@ -61,13 +63,18 @@ typedef struct {
  * source-reference-derived required stage mask. `array_length == 0` is a
  * non-array scalar/vector; a positive value is a one-dimensional array whose
  * elements each occupy one 16-byte slot. `components` is the float component
- * width of one element and `offset` its starting byte offset. */
+ * width of one element and `offset` its starting byte offset.
+ * `captured_elements` is the captured active prefix: the original executable's
+ * active interface proves that elements beyond it are never read, so the
+ * derived block retains `array_length` slots and packs only the captured
+ * prefix. */
 typedef struct {
     char name[EU4_NAME_CAP];
     uint32_t components;
     uint32_t stages;
     uint32_t offset;
     uint32_t array_length;
+    uint32_t captured_elements;
 } Eu4MetalUniform;
 
 typedef struct {
@@ -117,11 +124,26 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
  * one-operation special case: callers execute index 0. Only the next admissible
  * operation may execute; a failure is sticky and prevents any successor. The
  * first admitted operation binds the command buffer, which must remain
- * encodable until every operation has been submitted; the caller owns
- * submission and completion. A rejected index does not bind or advance. */
+ * encodable until the frame boundary explicitly reassociates a submitted
+ * successor and every operation has been submitted; the caller owns submission
+ * and completion. A rejected index does not bind or advance. */
 Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
                                   id<MTLCommandBuffer> command, char *reason,
                                   size_t reason_size);
+
+/* Release the one command buffer bound to a prepared execution after the
+ * adapter has submitted it and observed successful completion. */
+Eu4Status metal_complete_submission(Eu4MetalResources *resources,
+                                    id<MTLCommandBuffer> command, char *reason,
+                                    size_t reason_size);
+
+/* Execute the one interior frame boundary: advance the operation cursor and
+ * bind the next frame's command buffer. The preceding submission must have
+ * been completed and released, the operation must be the next admissible frame
+ * boundary, and the successor must still be encodable. */
+Eu4Status metal_frame_transition(Eu4MetalResources *resources, size_t index,
+                                 id<MTLCommandBuffer> command, char *reason,
+                                 size_t reason_size);
 
 /* The actual render target, so the calling adapter reads what was rendered
  * instead of trusting a backend-provided copy. Rows are top-left. */

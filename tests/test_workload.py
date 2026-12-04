@@ -8,6 +8,8 @@ the current backend cannot execute (unsupported).
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import unittest
 
 import struct
@@ -474,3 +476,135 @@ class OrderedWorkloadContractTests(unittest.TestCase):
 
         self.assertEqual(observed_index_digest(first), sha256_bytes(good_a))
         self.assertEqual(observed_index_digest(last), sha256_bytes(indices_b))
+
+
+class InspectionTests(unittest.TestCase):
+    """Bounded inspection reads declared metadata and never a payload."""
+
+    def test_historical_workload_is_summarized_and_selectable(self):
+        from tools.workload_view import inspect
+
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        summary = inspect(directory)
+        self.assertEqual(summary["format"], "historical-single-draw")
+        self.assertEqual(summary["counts"]["operations"], 1)
+        self.assertEqual(summary["counts"]["programs"], 1)
+        self.assertEqual(summary["output"], "target-0")
+        self.assertIsNone(summary["selected"])
+        self.assertEqual(len(summary["sha256"]), 64)
+
+        operation = inspect(directory, operation=0)["selected"]
+        self.assertEqual(operation["selection"], "operation")
+        self.assertEqual(operation["operation"]["kind"], "draw")
+        self.assertEqual(operation["program"]["id"], "program-0")
+        self.assertEqual(operation["target"]["id"], "target-0")
+        self.assertEqual(operation["target"]["width"], 4)
+        self.assertEqual(operation["operation"]["state"], document["state"])
+
+        program = inspect(directory, program="program-0")["selected"]
+        self.assertEqual(program["program"]["id"], "program-0")
+        self.assertEqual(program["operations"]["count"], 1)
+
+        identity = document["attributes"][0]["buffer"]
+        resource = inspect(directory, resource=identity)["selected"]
+        self.assertEqual(resource["resource"]["id"], identity)
+        self.assertGreaterEqual(resource["references"]["count"], 1)
+
+    def test_ordered_workload_reports_producers_and_consumers(self):
+        from tools.workload_view import inspect
+
+        directory, _, _ = support.ordered_continuity(support.scratch(self))
+        indexed = inspect(directory, operation=5)["selected"]
+        self.assertTrue(indexed["operation"]["draw"]["indexed"])
+        self.assertEqual(
+            [entry["operation"] for entry in indexed["preceding_buffer_updates"]["entries"]],
+            [4])
+        sampled = inspect(directory, operation=3)["selected"]["sampled_textures"]["entries"]
+        surface = next(entry for entry in sampled if entry["texture"]["id"] == "surface")
+        self.assertEqual(surface["target"], "scene")
+        self.assertEqual(surface["producer"]["operation"], 2)
+        self.assertTrue(surface["producer"]["inferred"])
+        self.assertEqual(surface["texture"]["levels"], [])
+
+    def test_output_consumers_follow_the_written_target(self):
+        from tools.workload_view import inspect
+
+        directory, document, _ = support.ordered_continuity(support.scratch(self))
+        targets = {record["id"]: record for record in document["targets"]}
+        for index, operation in enumerate(document["operations"]):
+            if operation.get("kind") != "draw":
+                continue
+            target = targets.get(operation.get("target"))
+            color = target.get("color_texture") if target else None
+            if not isinstance(color, str):
+                continue
+            later = [other for other in range(index + 1, len(document["operations"]))
+                     if any(binding.get("texture") == color
+                            for binding in document["operations"][other]
+                            .get("texture_bindings", []))]
+            if not later:
+                continue
+            selected = inspect(directory, operation=index)["selected"]
+            consumers = selected["later_consumers_of_output"]["entries"]
+            self.assertEqual(consumers, later)
+            return
+        self.fail("the ordered fixture has no target output with a later consumer")
+
+    def test_inspection_pages_and_validates(self):
+        from tools.workload_view import inspect
+
+        directory, _, _ = support.ordered_continuity(support.scratch(self))
+        first = inspect(directory, limit=1, offset=0)["programs"]
+        second = inspect(directory, limit=1, offset=1)["programs"]
+        self.assertEqual(first["count"], 2)
+        self.assertEqual(len(first["entries"]), 1)
+        self.assertEqual(first["next"], 1)
+        self.assertEqual(len(second["entries"]), 1)
+        self.assertIsNone(second["next"])
+        self.assertNotEqual(first["entries"], second["entries"])
+        for call in (lambda: inspect(directory, limit=0),
+                     lambda: inspect(directory, limit=65),
+                     lambda: inspect(directory, offset=-1)):
+            with self.subTest(call=call), self.assertRaises(ValueError):
+                call()
+
+    def test_malformed_operation_record_is_refused(self):
+        from tools.workload_view import inspect
+
+        directory, _, _ = support.ordered_continuity(support.scratch(self))
+        document = json.loads((directory / "workload.json").read_text())
+        document["operations"].append("junk")
+        (directory / "workload.json").write_text(json.dumps(document))
+        with self.assertRaises(ValueError):
+            inspect(directory)
+
+    def test_inspection_refuses_ambiguous_or_unavailable_selectors(self):
+        from tools.workload_view import inspect
+
+        directory, _ = support.copy("tiny-gl", support.scratch(self))
+        for call in (
+                lambda: inspect(directory, operation=1),
+                lambda: inspect(directory, operation=-1),
+                lambda: inspect(directory, operation=0, program="program-0")):
+            with self.subTest(call=call), self.assertRaises(ValueError):
+                call()
+        with self.assertRaises(EvidenceError):
+            inspect(directory, resource="absent")
+        with self.assertRaises(EvidenceError):
+            inspect(support.scratch(self))
+
+    def test_cli_reports_selection_and_refusal(self):
+        directory, _ = support.copy("tiny-gl", support.scratch(self))
+        completed = subprocess.run(
+            [sys.executable, "-m", "tools.workload_view",
+             "--input", str(directory), "--operation", "0"],
+            cwd=support.REPO_ROOT, capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout)["selected"]["selection"],
+                         "operation")
+        refused = subprocess.run(
+            [sys.executable, "-m", "tools.workload_view",
+             "--input", str(directory), "--operation", "9"],
+            cwd=support.REPO_ROOT, capture_output=True, text=True)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("outside", refused.stdout)

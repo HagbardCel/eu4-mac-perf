@@ -328,6 +328,7 @@ static Eu4Status check_operation(const Eu4Workload *workload,
         return EU4_OK;
     }
     if (operation->kind == EU4_OP_BUFFER_UPDATE) return EU4_OK;
+    if (operation->kind == EU4_OP_FRAME) return EU4_OK;
     return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                       "operation %zu has an unknown kind", ordinal);
 }
@@ -1280,6 +1281,7 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
         }
         return EU4_OK;
     }
+    if (operation->kind == EU4_OP_FRAME) return EU4_OK;
     return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                       "operation kind is not executable");
 }

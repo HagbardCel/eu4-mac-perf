@@ -388,6 +388,294 @@ class RenderingTests(unittest.TestCase):
         support.assert_refusal(self, "metal", directory, program,
                                "unsupported", "captured gl sampler")
 
+    def test_translated_derivative_sign(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document, _identities = self.sampled_workload(
+            support.nearest_sampler())
+        document["textures"] = []
+        document["texture_bindings"] = []
+        document["samplers"] = []
+        support.replace_resource(
+            directory, document, "shader-sample-vertex",
+            b"#version 120\nattribute vec2 in_POSITION;\n"
+            b"varying vec2 v_uv;\n"
+            b"void main() { v_uv = in_POSITION * 0.5 + 0.5; "
+            b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        support.replace_resource(
+            directory, document, "shader-sample-fragment",
+            b"#version 120\nvarying vec2 v_uv;\n"
+            b"void main() { gl_FragColor = vec4(dFdx(v_uv).x, "
+            b"dFdy(v_uv).y, fwidth(v_uv).x, 1.0); }\n")
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        gl = canonical_pixels(self.execute("gl", directory), width=4, height=4,
+                              layout="BGRA8", origin="lower_left")
+        metal = canonical_pixels(self.execute("metal", directory, program),
+                                 width=4, height=4, layout="BGRA8",
+                                 origin="top_left")
+        self.assertEqual(metal.tobytes(), gl.tobytes())
+
+    def test_rgb8_target_alpha_semantics(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad", support.quad_geometry())
+        support.add_resource(directory, document, "shader-fill-vertex",
+                             FILL_VERTEX)
+        support.add_resource(directory, document, "shader-fill-fragment",
+                             FILL_COLOUR_FRAGMENT)
+        support.add_resource(directory, document, "shader-sample-vertex",
+                             SAMPLE_VERTEX)
+        support.add_resource(directory, document, "shader-sample-fragment",
+                             SAMPLE_FRAGMENT)
+        support.add_resource(directory, document, "u-green",
+                             struct.pack("<4f", 0.0, 1.0, 0.0, 0.25))
+        document["programs"] = [
+            {"id": "fill", "vertex": {"source": "shader-fill-vertex"},
+             "fragment": {"source": "shader-fill-fragment"}},
+            {"id": "sample", "vertex": {"source": "shader-sample-vertex"},
+             "fragment": {"source": "shader-sample-fragment"}}]
+        document["targets"] = [
+            {"id": "scene", "width": 4, "height": 4,
+             "internal_format": 0x8051, "samples": 1, "depth_bits": 0,
+             "stencil_bits": 0, "color_bits": [8, 8, 8, 0], "srgb": False,
+             "initialization": "clear", "clear_color": [0.0, 0.0, 1.0, 0.5],
+             "color_texture": "surface"},
+            support.ordered_target("output", clear=(0, 0, 0, 1))]
+        document["textures"] = [{"id": "surface", "target": 3553,
+                                 "base_level": 0, "max_level": 0,
+                                 "levels": []}]
+        attribute = support.attribute(buffer="quad")
+        document["operations"] = [
+            {"kind": "clear", "target": "scene", "mask": 0x4000,
+             "color": [1.0, 0.0, 0.0, 0.25], "depth": 1.0, "stencil": 0,
+             "state": support.render_state()},
+            support.draw_operation(
+                "scene", "fill", attributes=[attribute],
+                uniforms=[{"name": "u_Color", "type": "float",
+                           "components": 4, "elements": 1,
+                           "buffer": "u-green"}]),
+            support.draw_operation(
+                "output", "sample", attributes=[attribute],
+                texture_bindings=[{"unit": 0, "texture": "surface",
+                                   "sampler": support.nearest_sampler()}],
+                samplers=[{"name": "MapSampler", "unit": 0}])]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        self.assert_backend_exact(
+            directory, program, bytes([0, 255, 0, 255]) * 16)
+
+    def test_translated_normalized_and_constant_attributes(self):
+        vertex = (
+            "#version 120\nattribute vec2 in_POSITION;\n"
+            "attribute vec4 in_COLOR;\nvarying vec4 v_color;\n"
+            "void main() { v_color = in_COLOR; "
+            "gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        fragment = (
+            "#version 120\nvarying vec4 v_color;\n"
+            "void main() { gl_FragColor = v_color; }\n")
+        for name, color, expected in (
+                ("normalized", {"location": 1, "name": "in_COLOR",
+                                "enabled": True, "normalized": True,
+                                "integer": False, "components": 4,
+                                "gl_type": 5121, "stride": 4, "offset": 0,
+                                "divisor": 0, "buffer": "colors"},
+                 bytes([0, 128, 255, 255])),
+                ("constant", {"location": 1, "name": "in_COLOR",
+                              "enabled": False, "components": 1,
+                              "constant_value": [0.0, 1.0, 0.0, 1.0]},
+                 bytes([0, 255, 0, 255]))):
+            with self.subTest(name=name):
+                support.host(self, "gl")
+                support.host(self, "metal")
+                directory, document = support.ordered_fixture(
+                    support.scratch(self))
+                support.add_resource(directory, document, "quad",
+                                     support.quad_geometry())
+                support.add_resource(directory, document, "colors",
+                                     bytes([0, 128, 255, 255]) * 6)
+                support.add_resource(directory, document, "vertex", vertex.encode())
+                support.add_resource(directory, document, "fragment",
+                                     fragment.encode())
+                document["programs"] = [{"id": "fill",
+                                         "vertex": {"source": "vertex"},
+                                         "fragment": {"source": "fragment"}}]
+                document["targets"] = [support.ordered_target("t")]
+                document["operations"] = [support.draw_operation(
+                    "t", "fill",
+                    attributes=[support.attribute(buffer="quad"),
+                                color])]
+                document["output"] = "t"
+                support.write_workload(directory, document)
+                program = support.translate(self, directory)
+                self.assert_backend_exact(directory, program, expected * 16)
+
+    def test_translated_attribute_default_component(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        for supplied, declared in ((1, 2), (2, 3), (2, 4), (3, 4)):
+            with self.subTest(supplied=supplied, declared=declared):
+                directory, document = support.ordered_fixture(
+                    support.scratch(self))
+                support.add_resource(directory, document, "quad",
+                                     support.quad_geometry())
+                values = b"".join(
+                    struct.pack("<%df" % supplied,
+                                1.0, *([0.0] * (supplied - 1)))
+                    for _ in range(6))
+                support.add_resource(directory, document, "value", values)
+                y = "in_VALUE.y" if declared >= 2 else "0.0"
+                z = "in_VALUE.z" if declared >= 3 else "0.0"
+                w = "in_VALUE.w" if declared >= 4 else "1.0"
+                support.add_resource(
+                    directory, document, "shader-vertex",
+                    (f"#version 120\nattribute vec2 in_POSITION;\n"
+                     f"attribute vec{declared} in_VALUE;\n"
+                     f"varying vec4 v_color;\n"
+                     f"void main() {{\n"
+                     f"  v_color = vec4(in_VALUE.x, {y}, {z}, {w});\n"
+                     f"  gl_Position = vec4(in_POSITION, 0.0, 1.0);\n"
+                     f"}}\n").encode())
+                support.add_resource(
+                    directory, document, "shader-fragment",
+                    b"#version 120\nvarying vec4 v_color;\n"
+                    b"void main() { gl_FragColor = v_color; }\n")
+                value_attribute = dict(
+                    support.attribute(name="in_VALUE", location=1,
+                                      buffer="value"),
+                    components=supplied, gl_type=5126, stride=supplied * 4)
+                document["programs"] = [{
+                    "id": "fill", "vertex": {"source": "shader-vertex"},
+                    "fragment": {"source": "shader-fragment"}}]
+                document["targets"] = [support.ordered_target("t")]
+                document["operations"] = [support.draw_operation(
+                    "t", "fill",
+                    attributes=[support.attribute(buffer="quad"),
+                                value_attribute])]
+                document["output"] = "t"
+                support.write_workload(directory, document)
+                program = support.translate(self, directory)
+                artifact = support.artifact(program)
+                self.assertEqual(
+                    artifact["attributes"]["in_VALUE"]["components"], supplied)
+                self.assertIn("in_VALUE_raw",
+                              (program.parent / "program-0/vertex.glsl").read_text())
+                self.assert_backend_exact(
+                    directory, program, bytes([255, 0, 0, 255]) * 16)
+
+    def test_translated_short_attributes(self):
+        for components, shader_expression, stride in (
+                (2, "in_POSITION / 32767.0", 4),
+                (4, "in_POSITION.xy / 32767.0", 8)):
+            with self.subTest(components=components):
+                support.host(self, "gl")
+                support.host(self, "metal")
+                directory, document = support.ordered_fixture(support.scratch(self))
+                quad = struct.unpack("<12f", support.quad_geometry())
+                values = b"".join(
+                    struct.pack(
+                        "<%dh" % components,
+                        *([int(round(quad[vertex * 2] * 32767)),
+                           int(round(quad[vertex * 2 + 1] * 32767))]
+                          + ([0, 32767] if components == 4 else [])))
+                    for vertex in range(6))
+                support.add_resource(directory, document, "quad", values)
+                support.add_resource(directory, document, "shader-fill-vertex",
+                                     ("#version 120\nattribute vec%d in_POSITION;\n"
+                                      "void main() { gl_Position = vec4(%s, 0.0, 1.0); }\n"
+                                      % (components, shader_expression)).encode())
+                support.add_resource(directory, document, "shader-fill-fragment",
+                                     FILL_COLOUR_FRAGMENT)
+                support.add_resource(directory, document, "u-red",
+                                     struct.pack("<4f", 1.0, 0.0, 0.0, 1.0))
+                attribute = dict(support.attribute(buffer="quad"),
+                                 components=components, gl_type=5122,
+                                 stride=stride)
+                document["programs"] = [{
+                    "id": "fill", "vertex": {"source": "shader-fill-vertex"},
+                    "fragment": {"source": "shader-fill-fragment"}}]
+                document["targets"] = [support.ordered_target("t")]
+                document["operations"] = [support.draw_operation(
+                    "t", "fill", attributes=[attribute],
+                    uniforms=[{"name": "u_Color", "type": "float",
+                               "components": 4, "elements": 1,
+                               "buffer": "u-red"}])]
+                document["output"] = "t"
+                support.write_workload(directory, document)
+                program = support.translate(self, directory)
+                self.assert_backend_exact(
+                    directory, program, bytes([255, 0, 0, 255]) * 16)
+
+    def test_translated_cube_sampling(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document, _identities = self.sampled_workload(
+            support.nearest_sampler())
+        support.add_resource(directory, document, "face",
+                             bytes([255, 0, 0, 255]))
+        support.replace_resource(
+            directory, document, "shader-sample-fragment",
+            b"#version 120\nuniform samplerCube MapSampler;\n"
+            b"varying vec2 v_uv;\n"
+            b"void main() { gl_FragColor = textureCube(MapSampler, "
+            b"vec3(1.0, 0.0, 0.0)); }\n")
+        document["textures"] = [{
+            "id": "cube", "target": 0x8513, "base_level": 0, "max_level": 0,
+            "levels": [{"level": 0, "width": 1, "height": 1,
+                        "internal_format": 32856, "layout": "RGBA8",
+                        "compressed": False, "row_stride": 4,
+                        "faces": [{"face": face, "data": "face"}
+                                  for face in range(6)]}]}]
+        document["texture_bindings"] = [{"unit": 0, "texture": "cube",
+                                          "sampler": support.nearest_sampler()}]
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        self.assert_backend_exact(
+            directory, program, bytes([255, 0, 0, 255]) * 16)
+
+    def test_translated_vertex_stage_sampling(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document, identities = self.sampled_workload(
+            support.nearest_sampler(), [bytes([255, 0, 0, 255])])
+        support.replace_resource(
+            directory, document, "shader-sample-vertex",
+            b"#version 120\nuniform sampler2D MapSampler;\n"
+            b"attribute vec2 in_POSITION;\nvarying vec4 v_color;\n"
+            b"void main() { v_color = texture2D(MapSampler, vec2(0.5)); "
+            b"gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        support.replace_resource(
+            directory, document, "shader-sample-fragment",
+            b"#version 120\nvarying vec4 v_color;\n"
+            b"void main() { gl_FragColor = v_color; }\n")
+        document["textures"] = [{
+            "id": "image", "target": 3553, "base_level": 0, "max_level": 1000,
+            "levels": [{"level": 0, "width": 1, "height": 1,
+                        "internal_format": 32856, "layout": "RGBA8",
+                        "compressed": False, "row_stride": 4,
+                        "data": identities[0]}]}]
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        self.assert_backend_exact(
+            directory, program, bytes([255, 0, 0, 255]) * 16)
+
+    def test_translated_target_sampler_parameter(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document, reference = support.ordered_continuity(
+            support.scratch(self))
+        support.replace_resource(
+            directory, document, "shader-sample-fragment",
+            b"#version 120\nuniform sampler2D MapSampler;\nvarying vec2 v_uv;\n"
+            b"vec4 fetch(sampler2D map, vec2 coords) { "
+            b"return texture2D(map, coords); }\n"
+            b"void main() { gl_FragColor = fetch(MapSampler, v_uv); }\n")
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        self.assert_backend_exact(directory, program, reference)
+
     def test_translated_uniform_bindings_and_shared_samplers(self):
         support.host(self, "gl")
         support.host(self, "metal")
@@ -395,18 +683,19 @@ class RenderingTests(unittest.TestCase):
         program = support.translate(self, directory)
         artifact = support.artifact(program)
         self.assertEqual(artifact["samplers"], [
-            {"name": "First", "unit": 3}, {"name": "Second", "unit": 7}])
+            {"name": "First", "unit": 3, "stages": 2},
+            {"name": "Second", "unit": 7, "stages": 2}])
         self.assertEqual(artifact["uniforms"], {
             "binding": 30,
             "members": [
                 {"name": "Alpha", "components": 1, "stages": 2, "offset": 0,
-                 "array_length": 0},
+                 "array_length": 0, "captured_elements": 1},
                 {"name": "Tint", "components": 3, "stages": 3, "offset": 16,
-                 "array_length": 0},
+                 "array_length": 0, "captured_elements": 1},
                 {"name": "UVScale", "components": 2, "stages": 1, "offset": 32,
-                 "array_length": 0},
+                 "array_length": 0, "captured_elements": 1},
                 {"name": "Weights", "components": 4, "stages": 2, "offset": 48,
-                 "array_length": 0}]})
+                 "array_length": 0, "captured_elements": 1}]})
 
         expected = image_rows([(0, 32, 191, 96), (64, 64, 0, 0)],
                               [(64, 96, 0, 32), (0, 127, 0, 64)], repeat=2)
@@ -560,11 +849,11 @@ class RenderingTests(unittest.TestCase):
             "binding": 30,
             "members": [
                 {"name": "Alpha", "components": 1, "stages": 2, "offset": 0,
-                 "array_length": 0},
+                 "array_length": 0, "captured_elements": 1},
                 {"name": "Palette", "components": 4, "stages": 2, "offset": 16,
-                 "array_length": 9},
+                 "array_length": 9, "captured_elements": 9},
                 {"name": "Tail", "components": 4, "stages": 2, "offset": 160,
-                 "array_length": 0}]})
+                 "array_length": 0, "captured_elements": 1}]})
         self.assertNotIn("EU4UniformBlock",
                          (program.parent / "program-0/vertex.glsl").read_text())
 
@@ -614,7 +903,8 @@ class RenderingTests(unittest.TestCase):
             lambda _, d: d["uniforms"]["members"][index].update(update))
         mutations = {
             "derived array length": (
-                member(1, array_length=8), "invalid_input", "16-byte-slot"),
+                member(1, array_length=8, captured_elements=8),
+                "invalid_input", "16-byte-slot"),
             "reflected array length": (
                 self.stage_mutation("fragment", lambda body: body.replace(
                     b"float4 Palette[9]", b"float4 Palette[8]")),
@@ -948,6 +1238,74 @@ vertex vout vertex_main(vin in [[stage_in]],
                 layout="BGRA8", origin=origin)
             self.assertEqual(pixels.tobytes(), reference, backend)
 
+    def test_persistent_multi_frame_execution(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad", support.quad_geometry())
+        support.add_resource(
+            directory, document, "shader-vertex",
+            b"#version 120\nattribute vec2 in_POSITION;\n"
+            b"void main() { gl_Position = vec4(in_POSITION.x * 0.5 - 0.5, "
+            b"in_POSITION.y, 0.0, 1.0); }\n")
+        support.add_resource(directory, document, "shader-fragment",
+                             FILL_COLOUR_FRAGMENT)
+        support.add_resource(directory, document, "u-blue",
+                             struct.pack("<4f", 0.0, 0.0, 1.0, 1.0))
+        document["programs"] = [{
+            "id": "fill", "vertex": {"source": "shader-vertex"},
+            "fragment": {"source": "shader-fragment"}}]
+        document["targets"] = [support.ordered_target("t")]
+        clear = {"kind": "clear", "target": "t", "mask": 0x4000,
+                 "color": [1.0, 0.0, 0.0, 1.0], "depth": 1.0, "stencil": 0,
+                 "state": support.render_state()}
+        draw = support.draw_operation(
+            "t", "fill", attributes=[support.attribute(buffer="quad")],
+            uniforms=[support.colour_uniform("u_Color", "u-blue")])
+        expected = b"".join(
+            bytes([0, 0, 255, 255]) * 2 + bytes([255, 0, 0, 255]) * 2
+            for _ in range(4))
+        for split, submissions in ((True, 2), (False, 1)):
+            with self.subTest(split=split):
+                document["operations"] = (
+                    [clear, {"kind": "frame"}, draw] if split
+                    else [clear, draw, {"kind": "frame"}])
+                document["output"] = "t"
+                support.write_workload(directory, document)
+                program = support.translate(self, directory)
+                for backend, origin in (("gl", "lower_left"),
+                                        ("metal", "top_left")):
+                    out, report, _ = support.replay_run(
+                        self, backend, directory,
+                        program=program if backend == "metal" else None)
+                    pixels = canonical_pixels(
+                        (out / "result.bgra").read_bytes(), width=4, height=4,
+                        layout="BGRA8", origin=origin)
+                    self.assertEqual(pixels.tobytes(), expected, backend)
+                    if backend == "metal":
+                        self.assertEqual(report["gpu"]["submissions"],
+                                         submissions)
+        # Observation before and after an interior frame boundary is ordered;
+        # an observation scheduled at the boundary itself is refused consistently.
+        from tools.replay import replay
+        document["operations"] = [clear, {"kind": "frame"}, draw]
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        for backend in ("gl", "metal"):
+            with self.subTest(observations=backend):
+                _, _, manifest = support.replay_run(
+                    self, backend, directory,
+                    program=program if backend == "metal" else None,
+                    observations=[(0, 0), (2, 0)])
+                self.assertEqual(len(manifest["observations"]), 2)
+                refused = replay(
+                    backend, directory, support.scratch(self),
+                    program=program if backend == "metal" else None,
+                    observations=[(0, 0), (1, 0), (2, 0)])
+                self.assertFalse(refused["ok"], refused)
+                self.assertEqual(refused["execution"], "unsupported", refused)
+                self.assertIn("frame boundary", refused["reason"].lower())
+
     def test_ordered_vertex_buffer_update(self):
         support.host(self, "gl")
         support.host(self, "metal")
@@ -1130,7 +1488,10 @@ vertex vout vertex_main(vin in [[stage_in]],
                 gl_manifest, manifest, reference_dir=gl_out,
                 candidate_dir=out, first_operation=0,
                 operation_count=operation_count)
-            self.assertEqual(causal["status"], "divergent", causal)
+            self.assertEqual(causal["status"], "incomplete", causal)
+            self.assertEqual(causal["correspondence"]["workload"], "mismatched")
+            self.assertIn("different workloads",
+                          " ".join(causal["duplicate_or_malformed"]))
             self.assertEqual(
                 causal["first_observed_divergence"]["operation"], 2)
             self.assertIsNone(causal["verified_prefix"])
