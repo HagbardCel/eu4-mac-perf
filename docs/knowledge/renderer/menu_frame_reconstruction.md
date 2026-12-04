@@ -184,8 +184,13 @@ test, logic operations, polygon offset, non-default depth range, instancing)
 remain explicit refusals.
 
 The retained inventory is `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/translation-inventory.json`.
-The complete-frame outputs and comparison statistics remain research
-diagnostics under `.build/` during development; they are not admitted evidence.
+The complete-frame GL and Metal outputs and the differential report are retained
+under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/complete-frame-20261204/`
+(report SHA-256 `a7052571f9125f6903ae4fb35fb0b724f16b5809fca00e1758a44ba65cf72d60`).
+They are development diagnostics, not admitted evidence. The report records the
+candidate commit `d4f7772d`, the reference and output identities, both completed
+executions, the 25-pixel Metal and 18,603-pixel GL differentials, and the
+zero-filled unobserved-array-tail assumption.
 
 ## Consequence
 

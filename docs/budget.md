@@ -5,10 +5,10 @@ By operator approval on 2026-12-04, the original 22,500 consolidation ceiling is
 superseded by an exceptional maximum of **24,175** maintained physical lines.
 The preferred target remains 24,000 and the architectural budget remains 29,500.
 
-**Measured current total: 27,352.** The consolidated baseline was 24,174. The
-workbench expansion described below adds 3,178 maintained physical lines and
-therefore exceeds the previous exceptional maximum of 24,175 by 3,176 lines. It
-remains inside the 29,500 architectural target with 2,148 lines of headroom.
+**Measured current total: 27,382.** The consolidated baseline was 24,174. The
+workbench expansion described below adds 3,208 maintained physical lines and
+therefore exceeds the previous exceptional maximum of 24,175 by 3,206 lines. It
+remains inside the 29,500 architectural target with 2,118 lines of headroom.
 The increase requires explicit operator approval under the growth policy; this
 document records it and does not treat it as approved.
 
@@ -56,18 +56,18 @@ The census is measured from `dac6b496` to the current development revision.
 | Acquisition, adapters and replay (sampler stages) | 3,982 | 4,002 | +20 |
 | Independent qualification (second function dispatch) | 2,898 | 3,006 | +108 |
 | Reverse engineering (emulated and native) | 810 | 1,652 | +842 |
-| Shader translation (provenance, LOD, stages, cubes, derivatives, extents, defaults) | 921 | 1,246 | +325 |
+| Shader translation (provenance, LOD, stages, cubes, derivatives, extents, defaults) | 921 | 1,276 | +355 |
 | Native agent integration (`eu4_emulate`) | 793 | 889 | +96 |
 | Shared enabling primitives (discovery, diagnostics) | 884 | 1,084 | +200 |
 | Build and configuration | 163 | 164 | +1 |
 | Tests | 6,204 | 7,208 | +1,004 |
-| **Total** | **24,174** | **27,352** | **+3,178** |
+| **Total** | **24,174** | **27,382** | **+3,208** |
 
 Per work package the measured growth is: native tools +81 (planning 60–135),
 evidence inspection and diagnostics +516 implementation plus its tests (planning
 150–350 total, so the implementation overran the planning estimate by
 consolidating discovery, inspection and pixel diagnostics into the two existing
-owners), shader translation +325 implementation plus its tests (planning
+owners), shader translation +355 implementation plus its tests (planning
 450–1,100 total), second-function execution +144 implementation plus its tests
 (within the dynamic-RE planning range), and bounded emulated-original plus
 native observation +842 implementation (the dynamic-RE row). The complete-frame
