@@ -1012,6 +1012,34 @@ static Eu4Status load_operation(Eu4Loader *loader, Eu4Workload *workload,
         }
         return EU4_OK;
     }
+    if ([kind isEqualToString:@"texture_destroy"]) {
+        operation->kind = EU4_OP_TEXTURE_DESTROY;
+        NSString *identity = eu4_io_string(record, @"texture");
+        NSNumber *resolved = identity.length > 0 ? loader->texture_by_id[identity]
+                                                 : nil;
+        if (resolved == nil) {
+            return fail(reason, size,
+                        @"texture destroy %lu references an undeclared texture",
+                        (unsigned long)i);
+        }
+        operation->value.texture_destroy.texture = resolved.unsignedIntValue;
+        return EU4_OK;
+    }
+    if ([kind isEqualToString:@"texture_recreate"]) {
+        operation->kind = EU4_OP_TEXTURE_RECREATE;
+        Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
+        NSString *identity = eu4_io_string(record, @"texture");
+        NSNumber *resolved = identity.length > 0 ? loader->texture_by_id[identity]
+                                                 : nil;
+        if (resolved == nil ||
+            !resource_bytes(loader, record, @"data", &recreate->data)) {
+            return fail(reason, size,
+                        @"texture recreate %lu is missing its identity or payload",
+                        (unsigned long)i);
+        }
+        recreate->texture = resolved.unsignedIntValue;
+        return EU4_OK;
+    }
     if ([kind isEqualToString:@"copy"]) {
         return unsupported(reason, size,
                            @"operation %@ has no admitted execution semantics", kind);
