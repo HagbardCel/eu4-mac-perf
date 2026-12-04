@@ -86,15 +86,44 @@ path.
 ## Ordered authentic workloads
 
 The retained `original/rendering/menu-frame/` collection remains the principal
-ordered-workload target, with its recorded event-stream and image identities
-unchanged. No normalised ordered input has been admitted into `workloads/` yet;
-the converter, the disposition of every source event and the protected
-intermediate references belong to the evidence-admission work. The execution
-implementation does not read or reinterpret the historical event format, and it
-does not replace candidate-produced intermediate contents with captured
-snapshots. A captured-state replay therefore remains distinguishable from a
-causally reconstructed one, and neither is claimed before an admitted input and
-independent qualification exist.
+ordered-workload target, with its recorded event-stream (`47bda04c…`) and image
+(`ff2f4e2b…`) identities unchanged. The updated `redevelopment` at `11909891`
+integrates D2, E2 and F2; a development normalisation and receipt are retained
+at:
+
+```
+$EU4_EVIDENCE_ROOT/research/g2/menu-frame/
+    convert_menu_frame.py        one-time converter (not a runtime dependency)
+    menu-frame-conversion.json   source, converter and workload identities, event dispositions,
+                                 reconstruction boundary, protected references, assumptions
+    input/                       canonical ordered workload (331 operations, six targets)
+    reference/                   captured intermediate and final observations
+```
+
+The converter disposes every one of the 326 source events: 317 draws, seven
+initial clears folded into target initialization, one mid-frame clear, one clear
+of a never-reused target, and 13 inferred ordered buffer updates. The five
+sampled offscreen textures are target-backed and are not re-uploaded from
+captured snapshots. The four offscreen observations 431, 432, 443 and 447 match
+exactly; 433 differs by at most two channel steps and the final frame differs on
+18,603 pixels. The full frame is therefore **not admitted** into `workloads/`,
+no `menu-frame` mandatory case exists, and no independent qualification is
+claimed. The frame was not executed through the F2 Metal ordered path and no authentic
+E2 translation of its seventeen programs was established. Metal selected
+observation is implemented with ordered GPU-side blits and tested on the
+ordered continuity fixture, not on the authentic frame. The per-event
+disposition receipt and resource-continuity observations are retained beside
+the conversion receipt.
+
+Independent qualification of the redevelopment infrastructure (approved
+candidate/validator `e29f56b2f3237930818a019afd4c172f9d121ada`) passed all ten
+mandatory cases. The report at
+`$EU4_EVIDENCE_ROOT/qualification/g2-final-20261204T1115/qualification.json`
+has SHA-256 `2e07c5d351bc6b5f1295e6eabec508ea202b0e1b57686421d4fa683e8601b597`;
+the protected evidence inventory was unchanged before and after (3,816 files,
+SHA-256 `5140acc6fe19cfbbb7ec70d192e78f03cd7005df1623b4d0c4a68fc3e3186625`).
+This receipt qualifies the infrastructure and observation mechanism, not the
+authentic menu frame. [Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
 
 Framebuffer-to-texture transfers have no admitted execution semantics: no
 currently admitted canonical workload exercises the relevant transfer

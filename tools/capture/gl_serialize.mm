@@ -143,13 +143,31 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
         NSMutableArray *levels = [NSMutableArray array];
         for (size_t j = 0; j < texture->level_count; j++) {
             const Eu4TextureLevel *level = &texture->levels[j];
-            NSString *data = [NSString stringWithFormat:@"%@-level-%u", identity, level->level];
-            if (!retain_resource(table, payloads, data, resource_path(data), level->data, nil))
-                return nil;
-            [levels addObject:@{@"level": @(level->level), @"width": @(level->width),
-                @"height": @(level->height), @"internal_format": @(level->internal_format),
-                @"layout": layout_name(level->layout), @"compressed": @(level->compressed),
-                @"row_stride": @(level->row_stride), @"data": data}];
+            NSMutableDictionary *entry = [@{@"level": @(level->level),
+                @"width": @(level->width), @"height": @(level->height),
+                @"internal_format": @(level->internal_format),
+                @"layout": layout_name(level->layout),
+                @"compressed": @(level->compressed),
+                @"row_stride": @(level->row_stride)} mutableCopy];
+            if (texture->target == 0x8513u) {
+                NSMutableArray *faces = [NSMutableArray array];
+                for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; face++) {
+                    NSString *data = [NSString stringWithFormat:
+                        @"%@-level-%u-face-%u", identity, level->level, face];
+                    if (!retain_resource(table, payloads, data,
+                                         resource_path(data), level->faces[face], nil))
+                        return nil;
+                    [faces addObject:@{@"face": @(face), @"data": data}];
+                }
+                entry[@"faces"] = faces;
+            } else {
+                NSString *data = [NSString stringWithFormat:@"%@-level-%u",
+                                  identity, level->level];
+                if (!retain_resource(table, payloads, data, resource_path(data),
+                                     level->data, nil)) return nil;
+                entry[@"data"] = data;
+            }
+            [levels addObject:entry];
         }
         [textures addObject:@{@"id": identity, @"target": @(texture->target),
                               @"base_level": @(texture->base_level),
@@ -167,11 +185,21 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
     }
     for (size_t i = 0; i < w->attribute_count; i++) {
         const Eu4Attribute *a = &w->attributes[i];
-        [attributes addObject:@{@"name": text(a->name), @"location": @(a->location),
-            @"enabled": @(a->enabled), @"components": @(a->components), @"gl_type": @(a->gl_type),
-            @"stride": @(a->stride), @"offset": @(a->offset), @"normalized": @(a->normalized),
-            @"integer": @(a->integer), @"divisor": @(a->divisor),
-            @"buffer": [NSString stringWithFormat:@"buffer-%u", a->buffer_index]}];
+        NSMutableDictionary *entry = [@{@"name": text(a->name),
+            @"location": @(a->location), @"enabled": @(a->enabled),
+            @"components": @(a->components), @"gl_type": @(a->gl_type),
+            @"stride": @(a->stride), @"offset": @(a->offset),
+            @"normalized": @(a->normalized), @"integer": @(a->integer),
+            @"divisor": @(a->divisor)} mutableCopy];
+        if (a->constant) {
+            entry[@"constant_value"] = @[@(a->constant_value[0]),
+                @(a->constant_value[1]), @(a->constant_value[2]),
+                @(a->constant_value[3])];
+        } else if (a->enabled) {
+            entry[@"buffer"] = [NSString stringWithFormat:@"buffer-%u",
+                                a->buffer_index];
+        }
+        [attributes addObject:entry];
     }
     for (size_t i = 0; i < w->texture_binding_count; i++) {
         const Eu4TextureBinding *b = &w->texture_bindings[i];

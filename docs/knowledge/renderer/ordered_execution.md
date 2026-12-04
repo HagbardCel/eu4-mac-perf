@@ -2,9 +2,11 @@
 
 Established by candidate execution in the reconstructed OpenGL and Metal
 backends with synthetic fixtures. The synthetic ordered workload is
-independently qualified at `ac709990`; this note remains synthetic evidence, not
-original-EU4 evidence, and states how the reconstructed execution model behaves
-as the prerequisite for testing retained original workloads later.
+independently qualified at `e29f56b2f3237930818a019afd4c172f9d121ada`
+([authoritative receipt](../../status.md#current-integrated-qualification)); this
+note remains synthetic evidence, not original-EU4 evidence, and states how the
+reconstructed execution model behaves as the prerequisite for testing retained
+original workloads later.
 
 ## Resource identity and order
 
@@ -93,18 +95,107 @@ additions and remaining boundaries are:
   supports it; declared mip chains are shifted so the canonical base level is
   native level zero, with sampler LOD clamps derived per operation.
 
+## Exact comparison contract
+
+`tools.compare.compare_observations` is fail-closed. It requires a nonempty
+reference schedule and a candidate manifest whose execution status is
+`completed`; a failed or absent execution never yields an exact verdict. The
+manifest order is the declared `(operation, target)` order, with multiple
+targets allowed at one operation and no duplicates. Each compared payload is
+admitted through the same evidence path as the rest of the retained inputs and
+hashed once; the comparator does not retain every full-frame image while
+traversing a schedule.
+
+The result separates `matched_observations` from
+`first_observed_divergence`, `first_evidence_gap`, incompatible metadata,
+missing, invalid, duplicate and unexpected records. It traverses the whole
+schedule instead of stopping at the first mismatch, so a later exact
+observation cannot erase an earlier failure and a later incompatible
+observation is still reported. A verified prefix exists only when the expected
+schedule covers operations contiguously from the declared boundary and every
+observation in that range matched exactly; sparse exact observations never
+claim that the unobserved operations between them were verified.
+
+## Observation selection
+
+The native adapter takes an optional schedule of `(operation, target)` requests.
+After the requested operation completes against the persistent resources, the
+adapter reads the target through the same readback path used for the final
+result and retains the image with a SHA-256 identity in `observations.json`. The
+schedule is data, not a second execution model: the same prepared resources
+continue, and a selected readback does not change subsequent rendering. The
+trusted observer's state observation is limited to the same operation
+selection; a non-selected draw is forwarded without observation. A missing
+observation is an incomplete comparison, never an exact one. The Metal adapter
+encodes each selected observation as an ordered texture-to-buffer blit on the
+one prepared command buffer, then serializes the retained buffers after the
+single completion. The prepared-resource lifecycle is unchanged. The trusted
+observer validates every native cube face's extent, format and compressed size
+before allocating or reading any payload. The selected Metal observation path is
+tested against OpenGL on the ordered continuity fixture and is integrated into
+the existing `ordered-gl`/`ordered-metal` qualification runners through a
+scheduled intermediate comparison against the pinned draw-post images. The
+selected Metal observation path is independently qualified in the current G2
+receipt: seven intermediate observations are exact in each of the two ordered
+Metal executions, and seven in ordered GL (21/21).
+
+## Constant vertex attributes
+
+An active shader input may be supplied by a generic vertex-attribute value
+rather than an array. The canonical attribute records `enabled: false`,
+`constant_value: [r, g, b, a]` and no buffer. Linkage includes every named
+attribute (array or generic), and the draw applies the value with
+`glVertexAttrib4f` after the array state is reset. The Metal pipeline refuses a
+constant attribute precisely. The trusted observer captures the current generic
+value for an active disabled input and serializes the same typed descriptor.
+
+## Cube textures
+
+A cube texture resource declares `target: 0x8513` and six faces per level; the
+captured RGBA8 rows are uploaded to each face. The binding, sampler state and
+uniform interface use the texture's own target, so one unit can sample a 2D or
+cube resource. Target-backed attachment storage remains 2D only. Cube levels are
+represented because the retained menu frame samples a skybox; the Metal pipeline
+does not execute cube textures.
+
+## RGB8 attachments
+
+The retained terrain prepass writes a `GL_RGB8` colour attachment with a depth
+renderbuffer. The OpenGL backend allocates the declared `RGB8` storage, checks
+the obtained attachment precision, and reads it back as BGRA8 (alpha 255). The
+captured RGB8 payload rows are stored as RGBA8, matching the acquisition
+readback encoding. This is a target/output format, not a claim that every RGB8
+texture form is represented; Metal still admits RGBA8 targets only.
+
+## Authentic frame development result
+
+The retained 326-event menu frame was normalised and executed on OpenGL as a
+development diagnostic. Offscreen textures 431, 432, 443 and 447 are reproduced
+exactly; the terrain-prepass texture 433 differs by at most two channel steps and
+the final frame differs on 18,603 pixels. The full frame is not admitted or
+qualified. [Authentic menu-frame reconstruction](menu_frame_reconstruction.md)
+records the boundary, dispositions and remaining gaps.
+
 ## Not established
 
 No retained ordered original workload has been admitted, so none of these
 invariants is yet shown to suffice for an original frame. The synthetic
-`ordered-resource-continuity` workload is independently qualified at `ac709990`
-through both backends. The ordered GL receipt verifies native buffer and
-attachment continuity, all seven intermediate restore/post observations, the
-omission control and pinned sampled-content digests. The ordered Metal receipt
-verifies the exact final image and two independent byte-identical executions;
-Metal intermediate readback is intentionally not implemented, so the fixture
-keeps earlier contributions observable in the final output instead.
+`ordered-resource-continuity` workload is independently qualified at
+`e29f56b2f3237930818a019afd4c172f9d121ada` through both backends. The ordered GL
+receipt verifies native buffer and attachment continuity, all seven intermediate
+restore/post observations, the omission control and pinned sampled-content
+digests. The ordered Metal receipt verifies the exact final image, two
+independent byte-identical executions and seven selected intermediate
+observations in each execution. The intermediate observation mechanism is
+therefore qualified; the authentic frame remains unqualified.
 Framebuffer-to-texture transfers, texture updates, nonzero base vertices,
 instancing, multisampled attachments, ordered and clear-initialized Metal
 omission, and general depth/stencil precision equivalence have no execution
 record here; those operations are refused or their scope is bounded explicitly.
+
+The full authentic frame is not exact, and the final-frame divergence's owner is
+unresolved. The trusted observer captures cube faces and cube sampler bindings;
+the frame's cube draws were not selected for state observation. The selected
+Metal observation path is qualified on the synthetic ordered fixture, not on the
+authentic frame.
+

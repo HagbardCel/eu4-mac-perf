@@ -286,3 +286,47 @@ F2's gross source changes are 4,207 additions and 1,211 deletions. The third
 review round corrected the candidate-relative OpenGL header dependency and
 strengthened the depth/stencil clear and target-switch controls while retaining
 all three allocations.
+
+## G2 authentic frame development
+
+Measured against the updated `redevelopment` at `11909891`, which already
+includes D2, E2 and F2: 21,910 maintained physical lines (16,751 implementation
+and enabling, 5,159 tests). G2 measures 23,801 (17,889 implementation and
+enabling, 5,912 tests), a net +1,891.
+
+| Responsibility | Base `11909891` | G2 | Net |
+| --- | ---: | ---: | ---: |
+| Observation schedule, adapter and host | — | — | +497 |
+| Trusted observer selection, cube safety and error handling | — | — | +47 |
+| Ordered comparison | — | — | +242 |
+| Qualification observation integration and submission identities | — | — | +107 |
+| Evidence admission primitive | — | — | +9 |
+| Build configuration | — | — | +1 |
+| Replay CLI | — | — | 0 |
+| **Enabling infrastructure** | — | — | **+903** |
+| RGB8 attachment and depth renderbuffer | — | — | +40 |
+| Constant vertex attributes and value-source enforcement | — | — | +120 |
+| Cube textures and sampler-target validation | — | — | +60 |
+| Metal per-operation admission | — | — | +15 |
+| **Scientific corrections** | — | — | **+235** |
+| Tests | — | — | +753 |
+| **Total** | **21,910** | **23,801** | **+1,891** |
+
+The operator approved (2026-12-04) the revised G2 completion boundary
+(infrastructure, not exact authentic frame) and the exceptional final ceiling of
++1,900 maintained LOC against `11909891`. The measured total of +1,891 is 9 below
+the approved ceiling and 291 above the original proposed +1,600 ceiling. The
+approved scope excludes complete authentic-frame equivalence, full authentic
+Metal execution and additional shader/backend capabilities. The final pass adds
+the strict host argument boundary and its malformed-argument controls; the
+observer safety, non-aligned extent and refusal controls are consolidated. The
+one-time converter, disposition/diagnostic generators, translation inventory and
+retained workload/receipt are outside the census under
+`$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and are not a runtime dependency.
+
+The +1,891 growth is independently qualified redevelopment infrastructure: the
+current [G2 receipt](status.md#current-integrated-qualification) records all ten
+mandatory cases exact. The authentic menu-frame differential is separate
+development evidence: it is not exact, the frame is not admitted and no
+`menu-frame` mandatory qualification case exists.
+[Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).

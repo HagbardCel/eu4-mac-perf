@@ -7,6 +7,7 @@ suite checks the machinery around it without running a second qualification.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -20,7 +21,8 @@ from unittest import mock
 from tests import support
 from tools import capture
 from tools.evidence import (EvidenceError, admit_output,
-                            admitted_output_file, root)
+                            admitted_output_file, root, sha256_bytes,
+                            verified_file)
 from tools.replay import replay
 from validation import qualify
 from validation import worker
@@ -95,6 +97,9 @@ class QualificationTests(unittest.TestCase):
         expected["target"]["stencil_bits"] = 8
         expected["state"]["stencil"]["test"] = True
         expected["state"]["gl_state"]["stencil"]["ref"] = 511
+        expected["attributes"].append({
+            "name": "in_CONST", "location": 2, "enabled": False,
+            "components": 4, "constant_value": [1.0, 0.0, 0.0, 1.0]})
         attachment = {"framebuffer_status": 0x8CD5, "draw_buffer": 0x8CE0,
                       "read_buffer": 0x8CE0, "format": 0x8058, "width": 4,
                       "height": 4, "samples": 0, "attachment_type": 0x1702,
@@ -124,6 +129,8 @@ class QualificationTests(unittest.TestCase):
             (lambda r: r["rendering"]["attributes"].pop(), "attributes"),
             (lambda r: r["rendering"]["attributes"].append(
                 dict(r["rendering"]["attributes"][0], name="unexpected")), "attributes"),
+            (lambda r: r["rendering"]["attributes"][2].update(
+                constant_value=[0.0, 1.0, 0.0, 1.0]), "attributes"),
         ]:
             with self.subTest(error=error):
                 rows = {mode: [observed(mode, phase) for phase in ("restore", "post")]
@@ -359,6 +366,15 @@ except PermissionError: print('child-denied')
         with self.assertRaises(EvidenceError):
             admit_output(not_a_directory)
 
+    def test_evidence_read_failure_is_an_evidence_error(self):
+        directory = support.scratch(self)
+        (directory / "payload.bgra").write_bytes(b"1234")
+        with mock.patch.object(Path, "read_bytes",
+                               side_effect=OSError("permission denied")):
+            with self.assertRaisesRegex(EvidenceError, "cannot be read"):
+                verified_file(directory, "payload.bgra", 4,
+                              sha256_bytes(b"1234"))
+
     def test_generated_output_file_admission(self):
         workspace = support.scratch(self, prefix="output-admission-")
         run = workspace / "run"
@@ -393,3 +409,184 @@ except PermissionError: print('child-denied')
         with self.assertRaises(qualify.QualificationProblem) as refused:
             qualify.admit_qualification_output(root_link)
         self.assertIn("symlink", str(refused.exception))
+
+
+class ObservationComparisonTests(unittest.TestCase):
+    """The ordered observation comparator's fail-closed contract."""
+
+    @staticmethod
+    def pixel(rgba, width: int, height: int, layout: str) -> bytes:
+        pixel = bytes(rgba) if layout == "RGBA8" else bytes(
+            [rgba[2], rgba[1], rgba[0], rgba[3]])
+        return pixel * (width * height)
+
+    def manifest(self, directory: Path, entries, execution: str) -> dict:
+        observations = []
+        for operation, target, rgba, width, height, layout in entries:
+            body = self.pixel(rgba, width, height, layout)
+            name = f"observation-{operation}-{target}.bgra"
+            (directory / name).write_bytes(body)
+            observations.append({
+                "operation": operation, "target": target,
+                "width": width, "height": height, "layout": layout,
+                "origin": "lower_left",
+                "sha256": hashlib.sha256(body).hexdigest(),
+                "file": name})
+        return {"format_version": 1, "execution": execution,
+                "observations": observations}
+
+    def compare(self, reference_entries, candidate_entries, *,
+                candidate_execution="completed", first_operation=0,
+                operation_count=None):
+        from tools.compare import compare_observations
+        reference_dir = support.scratch(self, prefix="reference-")
+        candidate_dir = support.scratch(self, prefix="candidate-")
+        reference = self.manifest(reference_dir, reference_entries, "reference")
+        candidate = self.manifest(candidate_dir, candidate_entries,
+                                  candidate_execution)
+        return compare_observations(
+            reference, candidate, reference_dir=reference_dir,
+            candidate_dir=candidate_dir, first_operation=first_operation,
+            operation_count=operation_count)
+
+    def test_ordered_observation_failure_modes(self):
+        a = (10, 20, 30, 255)
+        b = (40, 50, 60, 255)
+        c = (70, 80, 90, 255)
+        exact = [(0, 0, a, 2, 2, "RGBA8"), (1, 0, b, 2, 2, "RGBA8")]
+        cases = [
+            ("exact", exact,
+             [(0, 0, a, 2, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8")],
+             "exact", None, 1),
+            ("earliest-divergence",
+             [(0, 0, a, 2, 2, "RGBA8"), (2, 0, b, 2, 2, "RGBA8")],
+             [(0, 0, c, 2, 2, "BGRA8"), (2, 0, b, 2, 2, "BGRA8")],
+             "divergent", 0, None),
+            ("missing", exact, [(0, 0, a, 2, 2, "BGRA8")],
+             "incomplete", None, None),
+            ("incompatible", exact,
+             [(0, 0, a, 3, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8")],
+             "incomplete", None, None),
+            ("unexpected", exact,
+             [(0, 0, a, 2, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8"),
+              (2, 0, c, 2, 2, "BGRA8")],
+             "incomplete", None, None),
+            ("verified-prefix",
+             [(0, 0, a, 2, 2, "RGBA8"), (1, 0, b, 2, 2, "RGBA8"),
+              (2, 0, c, 2, 2, "RGBA8")],
+             [(0, 0, a, 2, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8"),
+              (2, 0, a, 2, 2, "BGRA8")],
+             "divergent", 2, 1),
+        ]
+        for name, reference, candidate, status, operation, verified in cases:
+            with self.subTest(name=name):
+                report = self.compare(reference, candidate)
+                self.assertEqual(report["status"], status)
+                self.assertEqual(report["exact"], status == "exact")
+                if operation is not None:
+                    self.assertEqual(
+                        report["first_observed_divergence"]["operation"],
+                        operation)
+                if verified is not None:
+                    self.assertEqual(report["verified_prefix"]["last_operation"],
+                                     verified)
+
+        outside = self.compare(
+            [(0, 0, a, 2, 2, "RGBA8"), (2, 0, a, 2, 2, "RGBA8")],
+            [(0, 0, a, 2, 2, "BGRA8"), (2, 0, a, 2, 2, "BGRA8")],
+            operation_count=2)
+        self.assertEqual(outside["status"], "incomplete")
+        self.assertIsNone(outside["verified_prefix"])
+        self.assertIn("outside the declared reconstruction domain",
+                      str(outside["duplicate_or_malformed"]))
+
+        failed_match = self.compare([(0, 0, a, 2, 2, "RGBA8")],
+                                    [(0, 0, a, 2, 2, "BGRA8")],
+                                    candidate_execution="failed")
+        self.assertEqual(failed_match["status"], "incomplete")
+        self.assertEqual(failed_match["matched_observations"],
+                         [{"operation": 0, "target": 0}])
+        self.assertIsNone(failed_match["verified_prefix"])
+        self.assertIn("did not complete",
+                      str(failed_match["duplicate_or_malformed"]))
+
+        sparse = self.compare(
+            [(1, 0, a, 2, 2, "RGBA8"), (5, 0, a, 2, 2, "RGBA8")],
+            [(1, 0, a, 2, 2, "BGRA8"), (5, 0, a, 2, 2, "BGRA8")],
+            operation_count=8)
+        self.assertEqual(sparse["status"], "exact")
+        self.assertIsNone(sparse["verified_prefix"])
+        self.assertEqual(sparse["unobserved_intervals"],
+                         [{"first_operation": 0, "last_operation": 0},
+                          {"first_operation": 2, "last_operation": 4},
+                          {"first_operation": 6, "last_operation": 7}])
+
+        empty = self.compare([], [], first_operation=0)
+        self.assertEqual(empty["status"], "incomplete")
+        self.assertFalse(empty["exact"])
+        self.assertIn("empty", str(empty["duplicate_or_malformed"]))
+
+    def test_observation_manifest_identity_and_order_are_enforced(self):
+        reference_dir = support.scratch(self, prefix="reference-")
+        candidate_dir = support.scratch(self, prefix="candidate-")
+        from tools.compare import compare_observations
+        reference = self.manifest(
+            reference_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
+            "reference")
+        candidate = self.manifest(
+            candidate_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
+            "completed")
+        path = candidate_dir / candidate["observations"][0]["file"]
+        body = bytearray(path.read_bytes())
+        body[0] ^= 0xFF
+        path.write_bytes(bytes(body))
+        report = compare_observations(reference, candidate,
+                                      reference_dir=reference_dir,
+                                      candidate_dir=candidate_dir)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")
+
+        # Two distinct targets at one operation are valid; a repeated
+        # identity or a decreasing one is not.
+        candidate = self.manifest(
+            candidate_dir,
+            [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8"),
+             (0, 1, (1, 2, 3, 255), 2, 2, "RGBA8")], "completed")
+        reference = self.manifest(
+            reference_dir,
+            [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8"),
+             (0, 1, (1, 2, 3, 255), 2, 2, "RGBA8")], "reference")
+        self.assertEqual(compare_observations(
+            reference, candidate, reference_dir=reference_dir,
+            candidate_dir=candidate_dir)["status"], "exact")
+        candidate = self.manifest(
+            candidate_dir,
+            [(1, 0, (1, 2, 3, 255), 2, 2, "RGBA8"),
+             (0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")], "completed")
+        report = compare_observations(reference, candidate,
+                                      reference_dir=reference_dir,
+                                      candidate_dir=candidate_dir)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertTrue(any("out of order" in item
+                            for item in report["duplicate_or_malformed"]))
+
+        # A payload path outside the evidence directory is refused; a missing
+        # admitted payload is an evidence gap, not an exact comparison.
+        candidate = self.manifest(
+            candidate_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
+            "completed")
+        candidate["observations"][0]["file"] = "../outside.bgra"
+        report = compare_observations(reference, candidate,
+                                      reference_dir=reference_dir,
+                                      candidate_dir=candidate_dir)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")
+        candidate = self.manifest(
+            candidate_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
+            "completed")
+        (candidate_dir / candidate["observations"][0]["file"]).unlink()
+        report = compare_observations(reference, candidate,
+                                      reference_dir=reference_dir,
+                                      candidate_dir=candidate_dir)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")

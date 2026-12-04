@@ -437,7 +437,8 @@ Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
     }
     for (size_t i = 0; i < workload->attribute_count; i++) {
         const Eu4Attribute *a = &workload->attributes[i];
-        if (!a->enabled || !a->name[0] || a->integer || a->divisor)
+        if ((!a->enabled && !a->constant) || !a->name[0] || a->integer ||
+            a->divisor)
             return unsupported(reason, reason_size, "unsupported_captured_attribute");
     }
     for (size_t i = 0; i < workload->uniform_count; i++) {
@@ -610,10 +611,22 @@ static Eu4Status collect_buffers_and_attributes(Eu4GlObservation *observation,
         GLuint index = (GLuint)location;
         glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &enabled);
         if (enabled != GL_TRUE) {
-            status = unsupported(reason, reason_size,
-                                 "unobserved_constant_attribute %s",
-                                 attribute->name);
-            break;
+            attribute->location = (uint32_t)location;
+            attribute->enabled = false;
+            attribute->constant = true;
+            attribute->normalized = false;
+            attribute->integer = false;
+            attribute->components = shader_type == GL_FLOAT ? 1u
+                                    : shader_type == GL_FLOAT_VEC2 ? 2u
+                                    : shader_type == GL_FLOAT_VEC3 ? 3u : 4u;
+            attribute->gl_type = GL_FLOAT;
+            attribute->stride = 0;
+            attribute->offset = 0;
+            attribute->divisor = 0;
+            attribute->buffer_index = EU4_NO_BUFFER;
+            glGetVertexAttribfv(index, GL_CURRENT_VERTEX_ATTRIB,
+                                attribute->constant_value);
+            continue;
         }
         glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_SIZE, &components);
         glGetVertexAttribiv(index, GL_VERTEX_ATTRIB_ARRAY_TYPE, &gl_type);
@@ -678,8 +691,8 @@ static Eu4Status collect_buffers_and_attributes(Eu4GlObservation *observation,
 /* Effective sampling parameters for one texture unit. The texture must stay
  * selected on the unit for the whole query set. */
 static Eu4Status sampler_params(Eu4GlObservation *observation, uint32_t unit,
-                                Eu4SamplerState *sampler, char *reason,
-                                size_t reason_size) {
+                                GLenum target, Eu4SamplerState *sampler,
+                                char *reason, size_t reason_size) {
     const GLenum params[10] = {
         GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S,
         GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R, GL_TEXTURE_MIN_LOD,
@@ -688,18 +701,18 @@ static Eu4Status sampler_params(Eu4GlObservation *observation, uint32_t unit,
     };
     GLfloat values[10] = {0};
     for (size_t i = 0; i < 10; i++) {
-        glGetTexParameterfv(GL_TEXTURE_2D, params[i], &values[i]);
+        glGetTexParameterfv(target, params[i], &values[i]);
     }
     GLfloat anisotropy = 1.0f;
     if (extension_supported((const char *)glGetString(GL_EXTENSIONS),
                             "GL_EXT_texture_filter_anisotropic")) {
-        glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
+        glGetTexParameterfv(target, GL_TEXTURE_MAX_ANISOTROPY_EXT,
                             &anisotropy);
     }
     Eu4Status status = EU4_OK;
     if (observation->scope == EU4_GL_SCOPE_CAPTURE) {
         GLfloat border[4] = {0};
-        glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+        glGetTexParameterfv(target, GL_TEXTURE_BORDER_COLOR, border);
         for (size_t i = 0; i < 4; i++) {
             if (border[i] != 0.0f) {
                 status = unsupported(reason, reason_size,
@@ -727,18 +740,87 @@ static Eu4Status sampler_params(Eu4GlObservation *observation, uint32_t unit,
     return status;
 }
 
-/* Every allocated level of one texture object. One traversal queries, reads and
- * records each level with its already calculated payload extent; the native
- * level domain preserves absolute level numbers and skips gaps. Tight packing
- * is restored on every path. */
+/* One native level descriptor. Extent calculation remains owned by
+ * eu4_gfx_texture_extent; this helper only gathers the native fields a safe
+ * readback needs, so ordinary levels and cube faces share one validation. */
+typedef struct {
+    GLint width;
+    GLint height;
+    GLint format;
+    uint32_t row_bytes;
+    uint64_t payload;
+} NativeLevelDescriptor;
+
+static Eu4Status query_native_level(GLenum target, GLint level, uint32_t unit,
+                                    NativeLevelDescriptor *descriptor,
+                                    char *reason, size_t reason_size) {
+    descriptor->width = descriptor->height = descriptor->format = 0;
+    descriptor->row_bytes = 0;
+    descriptor->payload = 0;
+    glGetTexLevelParameteriv(target, level, GL_TEXTURE_WIDTH,
+                             &descriptor->width);
+    glGetTexLevelParameteriv(target, level, GL_TEXTURE_HEIGHT,
+                             &descriptor->height);
+    glGetTexLevelParameteriv(target, level, GL_TEXTURE_INTERNAL_FORMAT,
+                             &descriptor->format);
+    Eu4Status query_status = drain_errors(EU4_OK, reason, reason_size);
+    if (query_status != EU4_OK) return query_status;
+    if (descriptor->width <= 0 || descriptor->height <= 0) {
+        return EU4_OK; /* an unallocated level; the caller decides */
+    }
+    if (descriptor->width > EU4_GL_MAX_EXTENT ||
+        descriptor->height > EU4_GL_MAX_EXTENT) {
+        return unsupported(reason, reason_size, "attachment_extent_unsupported");
+    }
+    if (!eu4_gfx_texture_extent((uint32_t)descriptor->format,
+                                (uint32_t)descriptor->width,
+                                (uint32_t)descriptor->height,
+                                &descriptor->row_bytes, &descriptor->payload) ||
+        descriptor->payload == 0 ||
+        descriptor->payload > EU4_GL_MAX_IMAGE_BYTES) {
+        return unsupported(reason, reason_size, "unsupported_texture_format %u",
+                           unit);
+    }
+    if (descriptor->format == 0x83F3u) {
+        GLint compressed_size = 0;
+        glGetTexLevelParameteriv(target, level, GL_TEXTURE_COMPRESSED_IMAGE_SIZE,
+                                 &compressed_size);
+        Eu4Status compressed_status = drain_errors(EU4_OK, reason, reason_size);
+        if (compressed_status != EU4_OK) return compressed_status;
+        if (compressed_size <= 0 ||
+            (uint64_t)compressed_size != descriptor->payload) {
+            return unsupported(reason, reason_size,
+                               "compressed_texture_extent_mismatch %u", unit);
+        }
+    }
+    return EU4_OK;
+}
+
+static bool same_native_extent(const NativeLevelDescriptor *a,
+                               const NativeLevelDescriptor *b) {
+    return a->width == b->width && a->height == b->height &&
+           a->format == b->format && a->payload == b->payload;
+}
+
+/* Every allocated level of one texture object. A cube level validates all six
+ * faces before allocating or reading any payload, so an inconsistent native
+ * face cannot overrun the extent derived from another face. */
 static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
-                                 uint32_t min_filter, Eu4Texture *texture,
-                                 char *reason, size_t reason_size) {
+                                 GLenum target, uint32_t min_filter,
+                                 Eu4Texture *texture, char *reason,
+                                 size_t reason_size) {
     GLint base_level = 0, max_level = 0;
-    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, &base_level);
-    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, &max_level);
+    glGetTexParameteriv(target, GL_TEXTURE_BASE_LEVEL, &base_level);
+    glGetTexParameteriv(target, GL_TEXTURE_MAX_LEVEL, &max_level);
+    const bool cube = target == GL_TEXTURE_CUBE_MAP;
     GLint max_size = 0;
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size);
+    glGetIntegerv(cube ? 0x851Cu : GL_MAX_TEXTURE_SIZE, &max_size);
+    Eu4Status limit_status = drain_errors(EU4_OK, reason, reason_size);
+    if (limit_status != EU4_OK) return limit_status;
+    if (max_size <= 0) {
+        return unsupported(reason, reason_size,
+                           "unsupported_texture_max_size %u", unit);
+    }
     GLint native_levels = 0;
     while (max_size > 0) {
         native_levels++;
@@ -749,8 +831,6 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
     if (base_level < 0 || max_level < base_level) {
         return unsupported(reason, reason_size, "unsupported_texture_levels %u", unit);
     }
-    /* Acquisition keeps its original level-zero scope; full observation retains
-       the generalized allocated-level traversal. */
     GLint last_level = native_levels - 1;
     if (observation->scope == EU4_GL_SCOPE_CAPTURE) {
         if (!capture_texture_levels(min_filter, base_level, max_level)) {
@@ -758,6 +838,10 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
                                "unsupported_texture_levels %u", unit);
         }
         last_level = 0;
+        if (target != GL_TEXTURE_2D) {
+            return unsupported(reason, reason_size,
+                               "unsupported_texture_target %u", unit);
+        }
     }
     Eu4TextureLevel *levels = take(
         observation, (size_t)(last_level + 1) * sizeof(Eu4TextureLevel));
@@ -765,73 +849,93 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
     size_t allocated = 0;
     PackState pack;
     begin_tight_pack(&pack);
+    const uint32_t face_count = cube ? 6u : 1u;
     for (GLint level = 0; level <= last_level; level++) {
-        GLint width = 0, height = 0, format = 0;
-        glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_WIDTH, &width);
-        glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_HEIGHT, &height);
-        if (width <= 0 || height <= 0) continue;
-        if (width > EU4_GL_MAX_EXTENT || height > EU4_GL_MAX_EXTENT) {
-            end_tight_pack(&pack);
-            return unsupported(reason, reason_size, "attachment_extent_unsupported");
+        NativeLevelDescriptor faces[6] = {{0}};
+        uint32_t present = 0;
+        for (uint32_t face = 0; face < face_count; face++) {
+            GLenum face_target = cube
+                ? (GLenum)(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face)
+                : GL_TEXTURE_2D;
+            Eu4Status status = query_native_level(
+                face_target, level, unit, &faces[face], reason, reason_size);
+            if (status != EU4_OK) {
+                end_tight_pack(&pack);
+                return status;
+            }
+            if (faces[face].width > 0) present++;
         }
-        glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_INTERNAL_FORMAT,
-                                 &format);
-        if (observation->scope == EU4_GL_SCOPE_CAPTURE && format != GL_RGBA8) {
-            end_tight_pack(&pack);
-            return unsupported(reason, reason_size,
-                               "unsupported_texture_format %u", unit);
-        }
-        uint32_t row_bytes = 0;
-        uint64_t payload = 0;
-        if (!eu4_gfx_texture_extent((uint32_t)format, (uint32_t)width,
-                                    (uint32_t)height, &row_bytes, &payload) ||
-            payload == 0 || payload > EU4_GL_MAX_IMAGE_BYTES) {
+        if (present == 0) continue;
+        if (present != face_count) {
             end_tight_pack(&pack);
             return unsupported(reason, reason_size,
-                               "unsupported_texture_format %u", unit);
+                               "cube_face_incomplete %u", unit);
         }
-        uint8_t *pixels = take(observation, (size_t)payload);
-        if (pixels == NULL) {
+        const NativeLevelDescriptor first = faces[0];
+        if (cube && first.width != first.height) {
             end_tight_pack(&pack);
-            return execution(reason, reason_size, "out_of_memory");
+            return unsupported(reason, reason_size,
+                               "cube_texture_level_not_square %u", unit);
         }
-        if (format == 0x83F3u) {
-            GLint compressed_size = 0;
-            glGetTexLevelParameteriv(GL_TEXTURE_2D, level,
-                                     GL_TEXTURE_COMPRESSED_IMAGE_SIZE,
-                                     &compressed_size);
-            if (compressed_size <= 0 || (uint64_t)compressed_size != payload) {
+        for (uint32_t face = 1; face < face_count; face++) {
+            if (!same_native_extent(&faces[face], &first)) {
                 end_tight_pack(&pack);
                 return unsupported(reason, reason_size,
-                                   "compressed_texture_extent_mismatch %u", unit);
+                                   "cube_face_extent_mismatch %u", unit);
             }
-            glGetCompressedTexImage(GL_TEXTURE_2D, level, pixels);
-        } else {
-            glGetTexImage(GL_TEXTURE_2D, level, GL_RGBA,
-                          format == 0x881Au ? 0x140Bu : GL_UNSIGNED_BYTE, pixels);
         }
-        GLenum error = glGetError();
-        if (error != GL_NO_ERROR) {
+        if (observation->scope == EU4_GL_SCOPE_CAPTURE &&
+            first.format != GL_RGBA8) {
             end_tight_pack(&pack);
-            return execution(reason, reason_size, "texture_readback_failed 0x%x",
-                             (unsigned)error);
+            return unsupported(reason, reason_size,
+                               "unsupported_texture_format %u", unit);
         }
-        levels[allocated++] = (Eu4TextureLevel){
+        Eu4TextureLevel level_record = {
             .level = (uint32_t)level,
-            .width = (uint32_t)width,
-            .height = (uint32_t)height,
-            .internal_format = (uint32_t)format,
-            .layout = format == 0x881Au ? EU4_LAYOUT_RGBA16F : EU4_LAYOUT_RGBA8,
-            .compressed = format == 0x83F3u,
-            .row_stride = row_bytes,
-            .data = (Eu4Bytes){pixels, (size_t)payload},
+            .width = (uint32_t)first.width,
+            .height = (uint32_t)first.height,
+            .internal_format = (uint32_t)first.format,
+            .layout = first.format == 0x881Au ? EU4_LAYOUT_RGBA16F
+                                              : EU4_LAYOUT_RGBA8,
+            .compressed = first.format == 0x83F3u,
+            .row_stride = first.row_bytes,
         };
+        for (uint32_t face = 0; face < face_count; face++) {
+            GLenum read_target = cube
+                ? (GLenum)(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face)
+                : GL_TEXTURE_2D;
+            uint8_t *pixels = take(observation, (size_t)faces[face].payload);
+            if (pixels == NULL) {
+                end_tight_pack(&pack);
+                return execution(reason, reason_size, "out_of_memory");
+            }
+            if (faces[face].format == 0x83F3u) {
+                glGetCompressedTexImage(read_target, level, pixels);
+            } else {
+                glGetTexImage(read_target, level, GL_RGBA,
+                              faces[face].format == 0x881Au ? 0x140Bu
+                                                            : GL_UNSIGNED_BYTE,
+                              pixels);
+            }
+            Eu4Status read_status = drain_errors(EU4_OK, reason, reason_size);
+            if (read_status != EU4_OK) {
+                end_tight_pack(&pack);
+                return read_status;
+            }
+            if (face_count == 1) {
+                level_record.data = (Eu4Bytes){pixels, (size_t)faces[face].payload};
+            } else {
+                level_record.faces[face] =
+                    (Eu4Bytes){pixels, (size_t)faces[face].payload};
+            }
+        }
+        levels[allocated++] = level_record;
     }
     end_tight_pack(&pack);
     if (allocated == 0) {
         return unsupported(reason, reason_size, "unsupported_texture_format %u", unit);
     }
-    texture->target = GL_TEXTURE_2D;
+    texture->target = target;
     texture->base_level = base_level;
     texture->max_level = max_level;
     texture->levels = levels;
@@ -887,7 +991,10 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
             return unsupported(reason, reason_size, "unsupported_uniform_name %s",
                                name);
         }
-        if (type == GL_SAMPLER_2D) {
+        GLenum sampler_target = type == GL_SAMPLER_2D ? GL_TEXTURE_2D
+                              : type == GL_SAMPLER_CUBE ? GL_TEXTURE_CUBE_MAP
+                                                        : 0;
+        if (sampler_target != 0) {
             if (array_size != 1) {
                 return unsupported(reason, reason_size,
                                    "unsupported_uniform_type %s", name);
@@ -909,10 +1016,19 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                                    "sampler_object_state_unobserved %s", name);
             }
             Eu4Status status = EU4_OK;
-            if (binding_for_unit[unit] < 0) {
+            if (binding_for_unit[unit] >= 0) {
+                uint32_t existing = workload->texture_bindings[
+                    binding_for_unit[unit]].texture_index;
+                if (workload->textures[existing].target != sampler_target) {
+                    status = unsupported(reason, reason_size,
+                                         "sampler_target_conflict %s", name);
+                }
+            } else {
                 GLint previous_active = query_int(GL_ACTIVE_TEXTURE);
                 glActiveTexture(GL_TEXTURE0 + (GLenum)unit);
-                GLint native = query_int(GL_TEXTURE_BINDING_2D);
+                GLint native = sampler_target == GL_TEXTURE_CUBE_MAP
+                                   ? query_int(GL_TEXTURE_BINDING_CUBE_MAP)
+                                   : query_int(GL_TEXTURE_BINDING_2D);
                 if (native == 0) {
                     status = unsupported(reason, reason_size, "unbound_sampler %u",
                                          (unsigned)unit);
@@ -936,12 +1052,13 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                     sampler = workload->texture_bindings[
                         texture_owner[texture_index]].sampler;
                 } else if (status == EU4_OK) {
-                    status = sampler_params(observation, (uint32_t)unit, &sampler,
-                                            reason, reason_size);
+                    status = sampler_params(observation, (uint32_t)unit,
+                                            sampler_target, &sampler, reason,
+                                            reason_size);
                     if (status == EU4_OK && texture_index == EU4_NO_BUFFER) {
                         texture_index = (uint32_t)workload->texture_count;
                         status = texture_content(
-                            observation, (uint32_t)unit,
+                            observation, (uint32_t)unit, sampler_target,
                             sampler.min_filter,
                             &workload->textures[texture_index], reason,
                             reason_size);

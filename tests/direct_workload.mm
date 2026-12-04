@@ -16,6 +16,13 @@
 
 #include "adapter.h"
 #include "draw_semantics.h"
+
+extern "C" void eu4_observer_configure(const char *output_dir, int omit,
+                                       const Eu4Observation *observations,
+                                       size_t count);
+extern "C" void eu4_observer_operation(uint32_t operation);
+extern "C" void eu4_observed_draw_arrays(GLenum mode, GLint first,
+                                          GLsizei count);
 #include "gl/backend.h"
 #include "metal/backend.h"
 #include "workload.h"
@@ -179,7 +186,7 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     CGLSetCurrentContext((CGLContextObj)context);
 
     Eu4Buffer buffers[2];
-    Eu4Attribute attributes[2];
+    Eu4Attribute attributes[3];
     Eu4TextureLevel levels[2] = {{
         .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
         .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
@@ -214,6 +221,13 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     };
     Eu4Workload workload;
     fill_shared_workload(&workload, seed, vertices, buffers, attributes);
+    /* The capture fixture carries one active generic attribute so the raw
+       acquisition-to-verification path exercises the constant representation. */
+    attributes[2] = (Eu4Attribute){
+        .location = 2, .name = "in_CONST", .enabled = false, .components = 4,
+        .buffer_index = EU4_NO_BUFFER, .constant = true,
+        .constant_value = {1.0f, 1.0f, 1.0f, 1.0f}};
+    workload.attribute_count = 3;
     workload.program = (Eu4Program){.vertex = borrowed(vertex_source),
                                     .fragment = borrowed(fragment_source)};
     workload.uniforms = uniforms;
@@ -314,16 +328,113 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     return failures == 0 ? 0 : 4;
 }
 
+/* Trusted-observer safety control: a native cube whose faces have different
+ * extents must be refused before any face payload is allocated or read. */
+static GLuint compile_control_program(const char *vertex_source,
+                                      const char *fragment_source) {
+    GLuint vertex = glCreateShader(GL_VERTEX_SHADER);
+    GLuint fragment = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(vertex, 1, &vertex_source, NULL);
+    glShaderSource(fragment, 1, &fragment_source, NULL);
+    glCompileShader(vertex);
+    glCompileShader(fragment);
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vertex);
+    glAttachShader(program, fragment);
+    glLinkProgram(program);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    return program;
+}
+
+static int run_cube_observation_control(NSString *output, bool inject_error) {
+    void *context = NULL, *pixel_format = NULL;
+    char reason[512] = {0};
+    if (eu4_gl_context_open(&context, &pixel_format, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fprintf(stderr, "cube observation control: %s\n", reason);
+        return 4;
+    }
+    CGLSetCurrentContext((CGLContextObj)context);
+
+    GLuint framebuffer = 0, colour = 0;
+    glGenTextures(1, &colour);
+    glBindTexture(GL_TEXTURE_2D, colour);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           colour, 0);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glViewport(0, 0, 4, 4);
+
+    /* Face zero is 2x2; face one is 4x4. The observed level extent comes from
+     * the first face, so the old traversal would allocate 16 bytes for a face
+     * that reads 64. */
+    GLuint cube = 0;
+    glGenTextures(1, &cube);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, cube);
+    uint8_t face2[2 * 2 * 4] = {0};
+    uint8_t face4[4 * 4 * 4] = {0};
+    for (GLenum face = GL_TEXTURE_CUBE_MAP_POSITIVE_X;
+         face <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z; face++) {
+        const bool large = face == GL_TEXTURE_CUBE_MAP_POSITIVE_Y;
+        glTexImage2D(face, 0, GL_RGBA8, large ? 4 : 2, large ? 4 : 2, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, large ? face4 : face2);
+    }
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    GLuint program = compile_control_program(
+        "#version 120\nattribute vec2 in_POSITION;\n"
+        "void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n",
+        "#version 120\nuniform samplerCube MapSampler;\n"
+        "void main() { gl_FragColor = textureCube(MapSampler, vec3(0, 0, 1)); }\n");
+    glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program, "MapSampler"), 0);
+
+    const float vertices[12] = {-1, -1, 1, -1, -1, 1,
+                                -1, 1, 1, -1, 1, 1};
+    GLuint buffer = 0;
+    glGenBuffers(1, &buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, buffer);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), NULL);
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
+
+    if (inject_error) glEnable(0xFFFFu); /* GL_INVALID_ENUM, deliberately pending */
+    eu4_observer_configure(output.UTF8String, 0, NULL, 0);
+    eu4_observer_operation(0);
+    eu4_observed_draw_arrays(GL_TRIANGLES, 0, 6);
+    fprintf(stderr, "cube observation control: unsafe read was not refused\n");
+    return 5;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
         bool capture = false, depth = false, rgb_texture = false;
+        bool cube_observation = false, preexisting_error = false;
         for (int i = 1; i < argc; i++) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
             if ([flag isEqualToString:@"--capture"]) capture = true;
             else if ([flag isEqualToString:@"--depth"]) depth = true;
             else if ([flag isEqualToString:@"--rgb-texture"]) rgb_texture = true;
+            else if ([flag isEqualToString:@"--observe-cube-inconsistent"])
+                cube_observation = true;
+            else if ([flag isEqualToString:@"--observe-preexisting-error"])
+                preexisting_error = true;
             else if ([flag isEqualToString:@"--input"] && i + 1 < argc) input = @(argv[++i]);
             else if ([flag isEqualToString:@"--out"] && i + 1 < argc) output = @(argv[++i]);
             else {
@@ -347,6 +458,8 @@ int main(int argc, char **argv) {
             return run_capture_control(input, output, depth ? 1 : 0,
                                        rgb_texture ? 1 : 0);
         }
+        if (cube_observation || preexisting_error)
+            return run_cube_observation_control(output, preexisting_error);
         /* The borrowed byte views are only valid while these objects live. */
         NSData *seed __attribute__((objc_precise_lifetime)) =
             read_blob(input, "blobs/seed.bgra");
@@ -723,6 +836,40 @@ fragment float4 direct_fragment() {
         levels[0].data.size = 63;
         expect("truncated BC3 payload", EU4_INVALID_INPUT, "payload is too small");
         levels[0].data.size = 64;
+
+        /* Direct-native representation contradictions are rejected even when
+           the field was not produced by the serialized loader. */
+        uint8_t direct_payload[64] = {0};
+        Eu4TextureLevel direct_level = {
+            .level = 0, .width = 2, .height = 2,
+            .internal_format = 0x8058u, .layout = EU4_LAYOUT_RGBA8,
+            .compressed = false, .row_stride = 8,
+            .data = {direct_payload, sizeof(direct_payload)}};
+        Eu4Texture direct_texture = {.target = 0x0DE1u,
+                                     .levels = &direct_level,
+                                     .level_count = 1};
+        reset();
+        trial.workload.textures = &direct_texture;
+        trial.workload.texture_count = 1;
+        expect("direct 2D texture level", EU4_OK);
+        direct_level.faces[3] = (Eu4Bytes){direct_payload,
+                                           sizeof(direct_payload)};
+        expect("direct 2D level with a later cube face", EU4_INVALID_INPUT,
+               "supplies cube faces");
+        direct_level.faces[3] = (Eu4Bytes){NULL, 4};
+        expect("direct 2D level with a cube-face extent only", EU4_INVALID_INPUT,
+               "supplies cube faces");
+        direct_level.faces[3] = (Eu4Bytes){NULL, 0};
+        direct_texture.target = 0x8513u;
+        for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; face++) {
+            direct_level.faces[face] =
+                (Eu4Bytes){direct_payload, sizeof(direct_payload)};
+        }
+        expect("direct cube level with a 2D payload", EU4_INVALID_INPUT,
+               "supplies a 2D payload");
+        direct_level.data = (Eu4Bytes){NULL, 0};
+        expect("direct cube texture level", EU4_OK);
+
         reset();
         texture.level_count = 2;
         trial.workload.textures = &texture;
@@ -835,8 +982,8 @@ fragment float4 direct_fragment() {
         }
 
         Eu4GlIdentity identity = {};
-        Eu4Status status = eu4_replay_gl(&workload, output.UTF8String, &identity,
-                                         reason, sizeof(reason));
+        Eu4Status status = eu4_replay_gl(&workload, output.UTF8String, NULL,
+                                         &identity, reason, sizeof(reason));
         if (status != EU4_OK) {
             fprintf(stderr, "direct workload: status %d: %s\n", (int)status, reason);
             return status == EU4_UNSUPPORTED ? 3 : 4;

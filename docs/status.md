@@ -4,44 +4,45 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `ac709990ac9cceda182331a75fee72986a436f03`, clean candidate checkout |
-| Approved validator commit | `ac709990ac9cceda182331a75fee72986a436f03`, clean, distinct validator checkout |
-| Operator approval | 2026-12-04, authorized F2 final independent qualification |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/f2-independent-ac709990/qualification.json` |
-| Report SHA-256 | `e404803e257c0d2a622b2934b4f067fb8119209679021ec6be7027359efe7819` |
+| Candidate commit | `e29f56b2f3237930818a019afd4c172f9d121ada`, clean candidate checkout |
+| Approved validator commit | `e29f56b2f3237930818a019afd4c172f9d121ada`, clean, distinct validator checkout |
+| Operator approval | 2026-12-04, approved the revised G2 completion boundary, the +1,900 exceptional ceiling and independent qualification |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/g2-final-20261204T1115/qualification.json` |
+| Report SHA-256 | `2e07c5d351bc6b5f1295e6eabec508ea202b0e1b57686421d4fa683e8601b597` |
 | Verdict | Independent `pass`, all ten mandatory cases `exact` |
 | Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
-| Protected evidence integrity | Ordered inventory: 39 source/reference members verified; manifest `1d4893d2…`, import digest `04104769…`; no writes to protected workload, reference or import paths. Qualification observations and report are under `qualification/f2-independent-ac709990/` |
-| Final source census | 21,910 physical LOC, including 16,751 implementation and enabling LOC and 5,159 test LOC; F2 +2,996 over E2 `91d0744d`. [Accounting](budget.md) |
+| Protected evidence integrity | Ordered inventory unchanged before and after: 3,816 protected files, SHA-256 `5140acc6fe19cfbbb7ec70d192e78f03cd7005df1623b4d0c4a68fc3e3186625`; no writes to protected workload, reference or import paths |
+| Final source census | 23,801 physical LOC, including 17,889 implementation and enabling LOC and 5,912 test LOC; G2 +1,891 over `11909891` within the approved +1,900 ceiling. [Accounting](budget.md) |
 
-The report retains the per-case build recipes, candidate source digests,
-compiler and SDK identities, executable digests, evidence and import-record
-identities and the native observations that were compared. The ten mandatory
-cases are `synthetic-gl`, `offscreen`, `offscreen-isolated-capture`, `sprite`,
-`translated-geometry`, `translated-bindings`, `constant-buffer`, `ordered-gl`,
-`ordered-metal` and `offscreen-metal-translated`; each returned `exact` and the
-aggregate verdict was `pass`. Candidate and validator revisions are identical
-and both checkouts were clean and distinct. The ordered GL receipt verifies native buffer and attachment continuity, all
-seven intermediate restore/post observations, the omission control and the
-pinned sampled-content digests. The ordered Metal receipt verifies the exact
-final image and two independent byte-identical executions; Metal intermediate
-readback is not part of that comparison. The reviewed integrated base `redevelopment` remains
-`b2fec46c`. Commits after `ac709990` are documentation only; the evidence import
-record was preserved rather than re-pinned in the final correction round.
+The G2 receipt above is the current authoritative qualification. The ten
+mandatory cases are `synthetic-gl`, `offscreen`, `offscreen-isolated-capture`,
+`sprite`, `translated-geometry`, `translated-bindings`, `constant-buffer`,
+`ordered-gl`, `ordered-metal` and `offscreen-metal-translated`; each returned
+`exact` and the aggregate verdict was `pass`. Candidate and validator revisions
+are identical and both checkouts were clean and distinct. The ordered GL receipt
+verifies native buffer and attachment continuity, all seven intermediate
+restore/post observations, the omission control and the pinned sampled-content
+digests. The ordered Metal receipt verifies the exact final image, two
+independent byte-identical executions and seven selected intermediate
+observations in each execution (21/21 ordered intermediate observations in
+total). The G2 receipt qualifies the redevelopment infrastructure and the
+observation mechanism; the authentic menu frame remains **unqualified**.
 
 ### Historical qualification receipt index
 
 | Scope | Candidate / validator | Report | Report SHA-256 |
 | --- | --- | --- | --- |
+| F2 ten-case | `ac709990ac9cceda182331a75fee72986a436f03` | `$EU4_EVIDENCE_ROOT/qualification/f2-independent-ac709990/qualification.json` | `e404803e257c0d2a622b2934b4f067fb8119209679021ec6be7027359efe7819` |
 | E2 eight-case | `a8cce65cf8aaf10d269fb2ab21f2772330faa6a4` | `$EU4_EVIDENCE_ROOT/qualification/e2-final-a8cce65c/qualification.json` | `e1d43be0b47e6bde869dd12616376581cc545cf8fc65c152f6666e20a15e6d56` |
 | D2 seven-case | `0038b59a580fb7e264febf05bc5a0d57a0862133` | `$EU4_EVIDENCE_ROOT/qualification/d2-isolated-20261203T220837Z/qualification.json` | `245cf5e6a911b82fd55311e4e9c27bc5400872f8e04b20f922b5840eb564f5e6` |
 | Integrated six-case | `c55b20714f4f89599497d10760d215db3d3ae878` | `$EU4_EVIDENCE_ROOT/qualification/integrated-c55b2071/qualification.json` | `e44db3e06222010d4a7fc037eefd218eb876c89d45d46efb5f1fe410d320a25f` |
 | Isolated C2 six-case | `c8aa27c4f70d4badf7af128560155739af2d676d` | `$EU4_EVIDENCE_ROOT/qualification/c2-final-c8aa27c4/qualification.json` | `4e0600e9898022ad1ee3aa33422fa69d3f4b218e19eee513e4e737a365cfd247` |
 | Consolidated five-case | `51fe739b691049fd8032494dc48ed8f7b2f592e8` | `$EU4_EVIDENCE_ROOT/qualification/consolidation-51fe739-20261203T173926Z/qualification.json` | `0e9db19c8cd8936e66ae734fb5de4aa8800126e86a741123b867e3861a69271f` |
 
-These receipts are retained as historical provenance; the current F2 receipt
-above is authoritative. Details remain in the historical sections of this
-document and [docs/evidence.md](evidence.md).
+These receipts are retained as historical provenance; the current G2 receipt
+above is authoritative. The F2 ten-case receipt qualifies its predecessor
+revision only. Details remain in the historical sections of this document and
+[docs/evidence.md](evidence.md).
 
 ## Authentic translated Metal execution — independently qualified
 
@@ -83,6 +84,71 @@ verdict `pass`. The dither differential was also reproduced on the x86-64
 OpenGL host with the recorded legacy context: 16 distinct colours, byte-identical
 output with `GL_DITHER` on and off, and an exact 0/16-pixel comparison.
 
+## Phase G2 — ordered authentic frame (development)
+
+Baseline: the updated `redevelopment` at `11909891`, which integrates D2, E2
+and F2 (ordered Metal execution and authentic shader translation). The current
+G2 receipt above qualifies this revision's redevelopment infrastructure and
+observation mechanism; the authentic menu frame remains development-only.
+
+Implemented on this baseline:
+
+| Capability | Result |
+| --- | --- |
+| Optional adapter observation schedule (`operation`, `target`) | OpenGL reads the selected target through the same `gl_read_target` path after the operation and retains `observations.json` with per-boundary SHA-256 identities; the trusted observer observes only the selected operations. The Metal adapter encodes each selected observation as an ordered texture-to-buffer blit on the one prepared command buffer and serializes the retained buffers after completion; the prepared-resource lifecycle is unchanged. |
+| Exact ordered comparison | `tools.compare.compare_observations` fails closed: the reference schedule must be nonempty and the candidate execution completed; observations outside the declared reconstruction domain, missing, invalid, duplicate, out-of-order, incompatible and unexpected observations are evidence failures. The verified prefix is withheld when the schedule or execution identity is invalid. It reports `matched_observations`, `first_observed_divergence`, `first_evidence_gap`, the contiguous verified prefix and leading/intermediate/trailing unobserved intervals; it never stops comparing at the first divergence. |
+| Constant vertex attributes | A disabled active input carries a captured `constant_value`; the GL backend applies `glVertexAttrib4f`, the observer captures it, and Metal refuses it precisely. |
+| Cube textures | Six faces per level selected by the texture target, all-six-face admission and trusted observation, and GL execution. Each native face's extent, format and compressed size is validated before allocation or readback; incomplete, non-square or mismatched faces are refused. Metal execution refuses cube textures. |
+| RGB8 attachments and depth renderbuffers | The retained terrain prepass uses the sized `GL_RGB8` (0x8051) representation on OpenGL; attachment precision and the sRGB declaration are checked. Seeded RGB8 remains unsupported. |
+| F2 observation qualification | The existing `ordered-gl` and `ordered-metal` cases derive a selected-boundary schedule from pinned draws/targets, pass it through the existing executors, admit the manifests and compare intermediate observations through `compare_observations` against pinned draw-post images. Independently qualified in the current G2 receipt: 7/7 ordered GL and 7/7 in each of two ordered Metal executions. |
+| Metal selected observation | Ordered texture-to-buffer blits on the single prepared command buffer, including a non-square, non-aligned 5×3 extent; top-left records. |
+
+Authentic development result (retained 326-event menu frame, x86-64 legacy CGL):
+
+| Observation | Result |
+| --- | --- |
+| textures 431, 432, 443, 447 after their producers | `exact` |
+| texture 433 after the terrain prepass | 571,007 pixels differ, maximum channel error 2 |
+| final framebuffer | 18,603 pixels differ (1%), maximum channel error 231 |
+
+The four exact offscreen observations establish causal resource continuity on
+authentic input. The texture-433 residual is bounded by the retained evidence
+(decoded compressed fallback and an unestablished `other` internal format). A
+new causal dependency control mutated the 433 producer's inputs: 433 changed by
+1,706,007 pixels while the bloom texture and final framebuffer were byte-
+identical, so 433 is not load-bearing on the final path. The final composite's
+descriptor/state matches the intended workload and its bound static/bloom inputs
+are exact; perturbing the preceding clear to two different colours left the
+composite and final RGB/alpha pixel-identical. The remaining residual is the
+composite shader evaluation or an unobserved execution factor; no original
+intermediate composite observation is retained. That is an open scientific gap.
+
+Not done or not qualified: no `workloads/menu-frame` input or mandatory frame
+case was admitted; no authentic frame was executed through the F2 Metal ordered
+path; no authentic E2 translation of the frame's seventeen programs was
+established; no independent qualification of the frame was run. Metal selected
+observation is implemented and tested against OpenGL on the ordered continuity
+fixture, not on the authentic frame. The normalisation, converter, per-event
+disposition receipt and conversion receipt are retained under
+`$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and are not protected evidence.
+[Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
+
+### Approved G2 completion boundary
+
+The approved boundary for G2 infrastructure completion is: the unified canonical
+ordered workload; correct persistent GL and Metal execution for the admitted
+capability domain; shared scheduled intermediate observations; reliable exact
+ordered comparison; independent qualification of the observation mechanism; the
+existing mandatory cases preserved; authentic causal GL development execution;
+and the authentic Metal capability inventory. Exact complete authentic-frame
+equivalence, complete authentic shader coverage and full authentic Metal
+execution are explicitly **deferred** to subsequent scientific work. The
+authentic menu frame remains unqualified and no `workloads/menu-frame` case is
+admitted. The operator approved this boundary and the exceptional +1,900
+maintained-LOC ceiling against `11909891` on 2026-12-04. The authentic menu frame
+itself remains unqualified and deferred, as are full authentic Metal execution,
+complete shader coverage and additional backend capabilities.
+
 ## Ordered OpenGL execution — historical development controls
 
 The OpenGL backend now executes the ordered form of the workload contract in
@@ -122,6 +188,8 @@ Established and refused:
 | Mipmapped sampling without the consumed levels | Refused; mipmaps are never generated. |
 | Ordered workloads on Metal | Implemented and independently qualified within the synthetic `ordered-resource-continuity` case; see the current receipt and [ordered execution](knowledge/renderer/ordered_execution.md). |
 | Authentic ordered workload (`menu-frame`) | Not admitted yet. The retained identities are unchanged; normalisation and reference selection belong to the evidence-ownership work. No final-image or intermediate claim is made. |
+| Authentic ordered workload (`menu-frame`) | Normalised as a development diagnostic and executed on OpenGL. Four offscreen intermediates are exact; texture 433 differs by at most two channel steps and the final frame on 18,603 pixels. Not admitted and not qualified. See [the G2 development section](#phase-g2--ordered-authentic-frame-development). |
+
 
 ### Native autonomous demonstration
 
@@ -648,11 +716,12 @@ Refused with a precise unsupported result, never approximated:
   reuse and externally owned render targets are not implemented.
 - Translated shader execution is independently qualified for the pinned
   synthetic translated-geometry and translated-bindings workloads. The
-  authentic offscreen program now translates automatically and matches the
-  original EU4 reference exactly in development, including the newly admitted
-  `offscreen-isolated-capture` acquisition; it is not yet independently
-  qualified. That acquisition is the authoritative second workload for both
-  OpenGL and automatically translated Metal.
+  authentic offscreen program translates automatically and matches the original
+  EU4 reference exactly, including the admitted `offscreen-isolated-capture`
+  acquisition; the current G2 receipt records both
+  `offscreen-isolated-capture` and `offscreen-metal-translated` exact. That
+  acquisition is the authoritative second workload for both OpenGL and
+  automatically translated Metal.
 - The derived uniform block uses Metal buffer index 30 and one 16-byte slot per
   element; member offsets are cumulative over the preceding extents. A
   translated program whose vertex-stage uniform block occupies the last index

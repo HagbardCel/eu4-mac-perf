@@ -128,6 +128,27 @@ The renderer exposes the shared bind-before-submit operation (`gl_bind`) and the
 legacy context helper, so the native capture fixture reuses ordinary prepared
 resources instead of implementing a second renderer.
 
+## Ordered observation selection
+
+The native adapter accepts an optional `(operation, target)` schedule. After the
+requested operation completes against the same persistent resources, the adapter
+reads the target through the existing readback path and retains it with a
+SHA-256 identity in `observations.json`. This is selection data, not a second
+execution model: one prepared resource set, no restored intermediate. The
+trusted OpenGL observer is limited to the selected operation indices; the Metal
+adapter encodes each selected observation as an ordered texture-to-buffer blit
+on the same prepared command buffer and retains it after the single completion.
+The exact ordered comparator
+(`tools/compare.compare_observations`) owns observation comparison and the
+earliest-divergence report; it is not part of either backend.
+
+The typed contract additionally represents a generic constant vertex-attribute
+value and cube textures with six faces per level. Both are required by the
+retained authentic frame; neither introduces a second renderer or a case-specific
+branch. Target-backed attachment storage remains 2D-only. OpenGL admits RGB8
+attachments for the retained terrain prepass; Metal refuses constant
+attributes, cube textures and non-RGBA8 targets precisely.
+
 Evidence staging (`tools/capture.py`) is the one boundary between a verified raw
 acquisition and the protected input/reference layout. It copies the canonical
 manifest and every declared input resource unchanged, separates the authentic

@@ -317,7 +317,13 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             or {item["unit"] for item in bindings} != {item["unit"] for item in samplers}):
         problems.append("captured texture resources, bindings and sampler units disagree")
     resources = {workload["program"][stage]["source"] for stage in ("vertex", "fragment")}
-    resources.update(item["buffer"] for item in attributes + uniforms)
+    for attribute in attributes:
+        if attribute.get("enabled"):
+            resources.add(attribute["buffer"])
+        elif "constant_value" not in attribute:
+            problems.append(
+                "an active attribute has neither an array nor a generic value")
+    resources.update(item["buffer"] for item in uniforms)
     resources.update(level["data"] for texture in textures for level in texture["levels"])
     resources.add(workload["target"]["initial_color"]["blob"])
     if resources != {item["id"] for item in workload["resources"]}:

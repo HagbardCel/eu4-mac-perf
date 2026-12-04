@@ -5,12 +5,21 @@
 #include <OpenGL/gl.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "adapter.h"
 #include "adapter_io.h"
 #include "gl/backend.h"
+#include "sha256.h"
 
+/* The trusted observer supplies the per-draw state observation. It is absent
+ * from the direct-native control, which links this adapter without the
+ * observer; the weak default keeps one adapter implementation and is overridden
+ * by the observer's strong definition in the trusted host. */
+extern "C" __attribute__((weak)) void eu4_observer_operation(uint32_t operation) {
+    (void)operation;
+}
 
 Eu4Status eu4_gl_context_open(void **context_out, void **format_out,
                               char *reason, size_t reason_size) {
@@ -44,12 +53,48 @@ void eu4_gl_context_close(void *context, void *pixel_format) {
     if (pixel_format != NULL) CGLDestroyPixelFormat((CGLPixelFormatObj)pixel_format);
 }
 
+/* Read one target and retain it with a digest. The readback path is the same
+ * one used for the final result; observation never changes the resources. */
+static Eu4Status observe(const Eu4Workload *workload,
+                         Eu4GlResources *resources, const char *out_dir,
+                         const Eu4Observation *request, NSMutableArray *records,
+                         char *reason, size_t reason_size) {
+    const Eu4Target *definition =
+        eu4_workload_target(workload, request->target);
+    if (definition == NULL) {
+        snprintf(reason, reason_size, "observed target is outside the workload");
+        return EU4_INVALID_INPUT;
+    }
+    size_t bytes = (size_t)definition->width * definition->height * 4u;
+    uint8_t *pixels = (uint8_t *)malloc(bytes == 0 ? 1 : bytes);
+    if (pixels == NULL) {
+        snprintf(reason, reason_size, "out of memory for an observation");
+        return EU4_EXECUTION_ERROR;
+    }
+    Eu4Status status = gl_read_target(resources, request->target, pixels, reason,
+                                      reason_size);
+    if (status != EU4_OK) {
+        free(pixels);
+        return status;
+    }
+    status = retain_observation(out_dir, request->operation, request->target,
+                                definition->width, definition->height,
+                                @"lower_left", pixels, bytes, records, reason,
+                                reason_size);
+    free(pixels);
+    return status;
+}
+
 Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
+                        const Eu4ObservationSchedule *observations,
                         Eu4GlIdentity *identity, char *reason,
                         size_t reason_size) {
+    Eu4Status status = eu4_observation_schedule_check(workload, observations,
+                                                      reason, reason_size);
+    if (status != EU4_OK) return status;
     void *context = NULL;
     void *format = NULL;
-    Eu4Status status = eu4_gl_context_open(&context, &format, reason, reason_size);
+    status = eu4_gl_context_open(&context, &format, reason, reason_size);
     if (status != EU4_OK) return status;
     CGLSetCurrentContext((CGLContextObj)context);
     if (identity != NULL) {
@@ -65,9 +110,20 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
     }
     Eu4GlResources *resources = NULL;
     status = gl_prepare(workload, &resources, reason, reason_size);
-    for (size_t i = 0; status == EU4_OK &&
-                       i < eu4_workload_operation_count(workload); i++) {
+    NSMutableArray *records = [NSMutableArray array];
+    size_t operations = eu4_workload_operation_count(workload);
+    size_t next_observation = 0;
+    for (size_t i = 0; status == EU4_OK && i < operations; i++) {
+        eu4_observer_operation((uint32_t)i);
         status = gl_execute_operation(resources, i, reason, reason_size);
+        while (status == EU4_OK && observations != NULL &&
+               next_observation < observations->count &&
+               observations->items[next_observation].operation == i) {
+            status = observe(workload, resources, out_dir,
+                             &observations->items[next_observation], records,
+                             reason, reason_size);
+            next_observation++;
+        }
     }
     const Eu4Target *output = eu4_workload_output(workload);
     if (status == EU4_OK && output == NULL) {
@@ -78,14 +134,22 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
         status = readback_result(
             output->width, output->height, out_dir,
             [&](uint8_t *pixels) {
-                /* Synchronous glReadPixels establishes completion here; the
-                   trusted observer synchronises its own post-draw observation. */
                 uint32_t output_index =
                     workload->operations != NULL ? workload->output_target : 0;
                 return gl_read_target(resources, output_index, pixels, reason,
                                       reason_size);
             },
             reason, reason_size);
+    }
+    if (observations != NULL && observations->count > 0) {
+        char detail[512] = {0};
+        Eu4Status manifest = write_observation_manifest(
+            out_dir, status == EU4_OK ? @"completed" : @"failed", records,
+            detail, sizeof(detail));
+        if (status == EU4_OK && manifest != EU4_OK) {
+            status = manifest;
+            snprintf(reason, reason_size, "%s", detail);
+        }
     }
     gl_release(resources);
     eu4_gl_context_close(context, format);

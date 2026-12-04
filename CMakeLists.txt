@@ -56,7 +56,8 @@ target_link_libraries(eu4-metal-host PRIVATE "-framework Metal")
 
 # Native control that builds the typed workload without the serialized loader.
 add_executable(eu4-direct-workload tests/direct_workload.mm renderer/workload.mm
-  renderer/adapter_gl.mm renderer/gl/backend.c renderer/metal/backend.mm)
+  renderer/adapter_gl.mm renderer/gl/backend.c renderer/metal/backend.mm
+  $<TARGET_OBJECTS:eu4-gl-observer>)
 target_include_directories(eu4-direct-workload PRIVATE renderer)
 target_compile_options(eu4-direct-workload PRIVATE
   -fobjc-arc -Wno-deprecated-declarations -Wall)

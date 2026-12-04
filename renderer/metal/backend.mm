@@ -485,6 +485,13 @@ static Eu4Status check_supported_state(const Eu4DrawOperation *draw,
                                        const Eu4Target *target, bool reconstructed,
                                        char *reason, size_t reason_size) {
     const Eu4State *state = &draw->state;
+    for (size_t i = 0; i < draw->attribute_count; i++) {
+        if (draw->attributes[i].constant) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "the Metal pipeline does not supply constant vertex "
+                              "attributes");
+        }
+    }
     /* A translated program does not inherit Sprite assumptions. */
     if (state->gl_captured == false && reconstructed == false) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -2684,6 +2691,14 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
                                                      program.reconstructed, reason,
                                                      reason_size);
             if (status != EU4_OK) return status;
+            for (size_t j = 0; j < draw->texture_binding_count; j++) {
+                const Eu4Texture *texture =
+                    &workload->textures[draw->texture_bindings[j].texture_index];
+                if (texture->target != 0x0DE1u) {
+                    return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                      "the Metal pipeline does not execute cube textures");
+                }
+            }
             status = check_program_workload(workload, draw, source,
                                             program.description,
                                             program.reconstructed, reason,
