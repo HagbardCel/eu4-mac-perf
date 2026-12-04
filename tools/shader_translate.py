@@ -389,8 +389,7 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
                    vertex_referenced: set[str],
                    fragment: list[tuple[str, str, int]],
                    fragment_referenced: set[str],
-                   observed: dict[str, Uniform],
-                   accesses: dict[str, tuple[set[int], bool]] | None = None) -> dict[str, dict]:
+                   observed: dict[str, Uniform]) -> dict[str, dict]:
     """Merge both stages' ordinary uniforms and fix one derived layout.
 
     A cross-stage declaration must agree on type and extent. The original
@@ -438,15 +437,6 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
             raise TranslationError(
                 f"uniform {name} declares {expected_elements} elements but the "
                 f"captured array has {record.elements}")
-        derived_length = array_length
-        if record.elements < expected_elements:
-            indexes, dynamic = (accesses or {}).get(name, (set(), True))
-            if dynamic or not indexes or max(indexes) >= record.elements:
-                raise TranslationError(
-                    f"uniform {name} declares {expected_elements} elements but "
-                    f"the captured array has {record.elements} and its accesses "
-                    "are not proven within that prefix")
-            derived_length = record.elements
         if record.array_alias and array_length == 0:
             raise TranslationError(
                 f"captured uniform {name}[0] names an array but the shader "
@@ -459,9 +449,10 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
             "components": components,
             "stages": stages,
             "offset": extent,
-            "array_length": derived_length,
+            "array_length": array_length,
+            "captured_elements": record.elements,
         }
-        extent += UNIFORM_SLOT * max(1, derived_length)
+        extent += UNIFORM_SLOT * expected_elements
     return layout
 
 def _uniform_block(binding: int, block_name: str, members: list[tuple]) -> list[str]:
@@ -731,11 +722,13 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
              samplers: dict[str, int], uniforms: dict[str, dict],
              uniform_block: str | None, inactive_block: str | None,
              fragment_output: str, flipped_samplers: set[str],
-             inactive_samplers: set[str]) -> str:
+             inactive_samplers: set[str],
+             attribute_components: dict[str, int] | None = None) -> str:
     output = ["#version 450"]
     stage_mask = EU4_STAGE_FRAGMENT if stage == "fragment" else EU4_STAGE_VERTEX
     if stage == "fragment":
         output.append(f"layout(location = 0) out vec4 {fragment_output};")
+    attribute_replacements: list[tuple[str, str]] = []
     stage_samplers = {name for kind, _type, name, _array
                       in records.values() if kind == "sampler"}
     stage_flipped = flipped_samplers & stage_samplers
@@ -761,8 +754,21 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                 output.append(
                     f"layout(binding = {binding}) uniform {type_name} {name};")
             elif kind == "attribute":
-                output.append(
-                    f"layout(location = {attributes[name]}) in {type_name} {name};")
+                target = (attribute_components or {}).get(name,
+                                                           _TYPE_COMPONENTS[type_name])
+                declared = _TYPE_COMPONENTS[type_name]
+                if target < declared:
+                    raw = _unique_identifier(code, f"{name}_raw")
+                    output.append(
+                        f"layout(location = {attributes[name]}) in "
+                        f"{_TYPE_NAMES[target]} {raw};")
+                    defaults = ["0.0"] * (declared - target - 1) + ["1.0"]
+                    replacement = (f"({type_name}({raw}, "
+                                   f"{', '.join(defaults)}))")
+                    attribute_replacements.append((name, replacement))
+                else:
+                    output.append(
+                        f"layout(location = {attributes[name]}) in {type_name} {name};")
             elif kind == "uniform":
                 if name in uniforms:
                     if uniforms[name]["stages"] & stage_mask:
@@ -791,6 +797,8 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
               uniforms[name]["array_length"], uniforms[name]["offset"])
              for name in sorted(members, key=lambda item: uniforms[item]["offset"])])
     text = "\n".join(output) + "\n"
+    for name, replacement in attribute_replacements:
+        text = re.sub(r"\b" + re.escape(name) + r"\b", replacement, text)
     if stage == "fragment" and re.search(r"\bdFdy\s*\(", text):
         helper_name = _unique_identifier(code, "eu4_dFdy")
         text = re.sub(r"\bdFdy\s*\(", helper_name + "(", text)
@@ -878,7 +886,8 @@ def translate_program(vertex: bytes, fragment: bytes,
                       sampler_units: dict[str, int] | None,
                       output: Path, compilers: dict[str, str] | None = None,
                       uniforms: dict[str, Uniform] | None = None,
-                      flipped_samplers: set[str] | None = None) -> dict:
+                      flipped_samplers: set[str] | None = None,
+                      attribute_components: dict[str, int] | None = None) -> dict:
     """Translate one program; `uniforms` carries captured metadata only."""
     output = admit_output(output)
     stages = (("vertex", "vert", "vertex_main", vertex),
@@ -949,6 +958,17 @@ def translate_program(vertex: bytes, fragment: bytes,
                              attribute_locations, "attribute locations")
     components = dict((name, _TYPE_COMPONENTS[type_name])
                       for type_name, name, _array in vertex_attributes)
+    widths = dict(attribute_components or {})
+    for name, width in widths.items():
+        if name not in components:
+            raise TranslationError(
+                f"captured attribute width {name} is not declared")
+        if type(width) is not int or not 1 <= width <= 4:
+            raise TranslationError(
+                f"captured attribute {name} has an invalid component width")
+    report_components = dict(components)
+    for name, width in widths.items():
+        report_components[name] = min(width, components[name])
     varyings = _link_varyings(
         [(type_name, name) for type_name, name, _array in vertex_varyings],
         [(type_name, name) for type_name, name, _array in fragment_varyings])
@@ -966,26 +986,12 @@ def translate_program(vertex: bytes, fragment: bytes,
         raise TranslationError(
             "target-backed orientation requested for undeclared sampler "
             f"{sorted(unknown)[0]}")
-    accesses: dict[str, tuple[set[int], bool]] = {}
-    vertex_reachable = _reachable_functions(vertex_code)
-    fragment_reachable = _reachable_functions(fragment_code)
-    for _type, name, _array in (declarations(vertex_records, "uniform") +
-                                declarations(fragment_records, "uniform")):
-        indexes, dynamic = accesses.get(name, (set(), False))
-        for code, records, reachable in (
-                (vertex_code, vertex_records, vertex_reachable),
-                (fragment_code, fragment_records, fragment_reachable)):
-            current, current_dynamic = _array_accesses(code, name, records,
-                                                       reachable)
-            indexes.update(current)
-            dynamic = dynamic or current_dynamic
-        accesses[name] = (indexes, dynamic)
     uniform_layout = _link_uniforms(
         declarations(vertex_records, "uniform"),
         _referenced_identifiers(vertex_code, vertex_records),
         declarations(fragment_records, "uniform"),
         _referenced_identifiers(fragment_code, fragment_records),
-        uniforms or {}, accesses)
+        uniforms or {})
     combined = vertex_code + "\n" + fragment_code
     uniform_block = (_unique_identifier(combined, "EU4UniformBlock")
                      if uniform_layout else None)
@@ -995,7 +1001,7 @@ def translate_program(vertex: bytes, fragment: bytes,
     report = {
         "format_version": 2,
         "attributes": {
-            name: {"location": location, "components": components[name]}
+            name: {"location": location, "components": report_components[name]}
             for name, location in sorted(attributes.items())},
         "varyings": dict(sorted(varyings.items())),
         "samplers": [{"name": name, "unit": unit,
@@ -1023,7 +1029,7 @@ def translate_program(vertex: bytes, fragment: bytes,
                              stage, records, stage_attributes, varyings,
                              samplers, uniform_layout, uniform_block,
                              inactive_block, fragment_output, flipped_samplers,
-                             inactive_samplers)
+                             inactive_samplers, widths)
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective.encode("utf-8"))
         spirv_path = output / f"{stage}.spv"
@@ -1123,6 +1129,14 @@ def _observed_attributes(records: list[dict]) -> dict[str, tuple[int, int]]:
         name = record.get("name")
         location = record.get("location")
         components = record.get("components")
+        if record.get("enabled") is False and "constant_value" in record:
+            constant = record.get("constant_value")
+            if (not isinstance(constant, list) or len(constant) != 4 or
+                    not all(isinstance(value, (int, float))
+                            for value in constant)):
+                raise TranslationError(
+                    "a captured constant attribute is not a four-component value")
+            components = 4
         if (not isinstance(name, str) or not name or name in observed or
                 type(location) is not int or not 0 <= location <= MAX_LOCATION or
                 type(components) is not int or not 1 <= components <= 4):
@@ -1224,7 +1238,9 @@ def _prepare(arguments: argparse.Namespace) -> dict:
         translate_program(
             vertex, fragment,
             {name: location for name, (location, _width) in attributes.items()},
-            samplers, artifact, compilers, uniforms, flipped)
+            samplers, artifact, compilers, uniforms, flipped,
+            attribute_components={name: width
+                                  for name, (_location, width) in attributes.items()})
         entries.append({"program": index,
                         "artifact": f"program-{index}/program.json"})
     index_document = {"format_version": 1, "programs": entries}

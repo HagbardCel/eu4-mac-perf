@@ -52,22 +52,27 @@ Established semantics:
   immutable buffer, so advancing to the next draw never observes stale values.
   A captured name is either the canonical identifier or, for an array, its
   terminal `[0]` alias; both resolve to one binding and ambiguity is refused. A
-  non-array member never admits the alias. The captured element count must equal
-  the derived array extent and the captured payload must carry every element.
-  The reflected element type, length and 16-byte stride must all agree. The
-  native layout calculation is independent admission of the translator's
-  generated layout, sharing the capture-domain 512-element bound.
+  non-array member never admits the alias. The captured element count is the
+  original active prefix and may be smaller than the derived array extent; the
+  derived block keeps the declared extent, packs the captured prefix at its
+  offsets and leaves the unobserved tail zero. The original executable never
+  reads that tail. The reflected element type, declared length and 16-byte
+  stride must all agree. The native layout calculation is independent admission
+  of the translator's generated layout, sharing the capture-domain 512-element
+  bound.
 - **Vertex data.** Workload-wide vertex layouts map one canonical buffer identity
   and effective stride to a stable Metal vertex-buffer index. The same buffer is
   bound at that index for every draw that uses the layout; it is never uploaded
   per draw. Layout indices avoid the Sprite constant binding and the derived
   uniform binding. An enabled but inactive attribute remains captured state and
-  may appear in the pipeline descriptor without being consumed by the shader. A
-  captured four-component `GL_SHORT` pointer is read through
-  `MTLVertexFormatShort4`; the shader may consume fewer components than the
-  captured pointer (`Short4` feeding `float2` reproduces GL's conversion). A
-  wider shader input, another short width, a normalized integer pointer and any
-  other pointer type are refused.
+  may appear in the pipeline descriptor without being consumed by the shader.
+  Captured `GL_SHORT` pointers map to `MTLVertexFormatShort2/3/4`, and
+  normalized `GL_BYTE`/`GL_UNSIGNED_BYTE`/`GL_SHORT`/`GL_UNSIGNED_SHORT` pointers
+  map to the corresponding normalized formats. The shader may consume fewer
+  components than the captured pointer. When it consumes more, the derived
+  shader reads the captured width and reconstructs the GL default components
+  (0, 0, 1). A constant generic attribute is supplied through a constant-step
+  vertex buffer. Other pointer types are refused.
 - **Attachment initialization.** Captured RGBA8/BGRA8 seeds with either row
   origin are accepted. A single traversal reverses rows where needed and
   exchanges red and blue for RGBA8 input, preserving alpha; the target remains
@@ -345,8 +350,8 @@ Supported and explicitly rejected values are projected through
 - DXT1 RGB (`0x83F0`) uses the decoded representation because Metal has no BC1
   RGB format; DXT1_ALPHA/DXT3/DXT5 map to BC1/BC2/BC3;
 - `GL_FRONT_AND_BACK` culling is emulated with an empty scissor;
-- sampler identity includes min/mag, S/T/R wrap, LOD clamps, bias and compare
-  state;
+- sampler identity includes min/mag, S/T/R wrap, captured LOD clamps and
+  anisotropy; a nonzero LOD bias and comparison sampling are refused;
 - signed scissor boxes are intersected from both endpoints.
 
 See [render state](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/renderer-reconstruction-and-differential-validation.md) and

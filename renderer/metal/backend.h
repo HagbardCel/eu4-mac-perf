@@ -63,13 +63,18 @@ typedef struct {
  * source-reference-derived required stage mask. `array_length == 0` is a
  * non-array scalar/vector; a positive value is a one-dimensional array whose
  * elements each occupy one 16-byte slot. `components` is the float component
- * width of one element and `offset` its starting byte offset. */
+ * width of one element and `offset` its starting byte offset.
+ * `captured_elements` is the captured active prefix: the original executable's
+ * active interface proves that elements beyond it are never read, so the
+ * derived block retains `array_length` slots and packs only the captured
+ * prefix. */
 typedef struct {
     char name[EU4_NAME_CAP];
     uint32_t components;
     uint32_t stages;
     uint32_t offset;
     uint32_t array_length;
+    uint32_t captured_elements;
 } Eu4MetalUniform;
 
 typedef struct {

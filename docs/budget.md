@@ -5,10 +5,10 @@ By operator approval on 2026-12-04, the original 22,500 consolidation ceiling is
 superseded by an exceptional maximum of **24,175** maintained physical lines.
 The preferred target remains 24,000 and the architectural budget remains 29,500.
 
-**Measured current total: 27,083.** The consolidated baseline was 24,174. The
-workbench expansion described below adds 2,909 maintained physical lines and
-therefore exceeds the previous exceptional maximum of 24,175 by 2,907 lines. It
-remains inside the 29,500 architectural target with 2,417 lines of headroom.
+**Measured current total: 27,352.** The consolidated baseline was 24,174. The
+workbench expansion described below adds 3,178 maintained physical lines and
+therefore exceeds the previous exceptional maximum of 24,175 by 3,176 lines. It
+remains inside the 29,500 architectural target with 2,148 lines of headroom.
 The increase requires explicit operator approval under the growth policy; this
 document records it and does not treat it as approved.
 
@@ -44,35 +44,38 @@ remaining increase.
 ## Workbench expansion census
 
 This development pass implements the approved work packages for native tools,
-evidence inspection and shader translation. The census is measured from
-`dac6b496` to `c74fba5b` plus the final inventory control.
+evidence inspection, shader translation and the complete-frame capability work.
+The census is measured from `dac6b496` to the current development revision.
 
 | Responsibility | Baseline | Current | Net |
 | --- | ---: | ---: | ---: |
 | Engine reconstruction (`_GfxForceWireframe`) | 150 | 186 | +36 |
 | Canonical workload contract (inspection) | 2,795 | 3,111 | +316 |
 | OpenGL backend | 1,453 | 1,453 | 0 |
-| Metal backend (stage scope, cubes and RGB8) | 3,121 | 3,214 | +93 |
+| Metal backend (stage scope, cubes, RGB8, attributes, sampler state) | 3,121 | 3,351 | +230 |
 | Acquisition, adapters and replay (sampler stages) | 3,982 | 4,002 | +20 |
 | Independent qualification (second function dispatch) | 2,898 | 3,006 | +108 |
 | Reverse engineering (emulated and native) | 810 | 1,652 | +842 |
-| Shader translation (provenance, LOD, stages, cubes, derivatives, reachable extents) | 921 | 1,260 | +339 |
+| Shader translation (provenance, LOD, stages, cubes, derivatives, extents, defaults) | 921 | 1,246 | +325 |
 | Native agent integration (`eu4_emulate`) | 793 | 889 | +96 |
 | Shared enabling primitives (discovery, diagnostics) | 884 | 1,084 | +200 |
 | Build and configuration | 163 | 164 | +1 |
-| Tests | 6,204 | 7,062 | +858 |
-| **Total** | **24,174** | **27,083** | **+2,909** |
+| Tests | 6,204 | 7,208 | +1,004 |
+| **Total** | **24,174** | **27,352** | **+3,178** |
 
 Per work package the measured growth is: native tools +81 (planning 60–135),
 evidence inspection and diagnostics +516 implementation plus its tests (planning
 150–350 total, so the implementation overran the planning estimate by
 consolidating discovery, inspection and pixel diagnostics into the two existing
-owners), shader translation +363 implementation plus its tests (planning
-450–1,100 total), and second-function execution +144 implementation plus its
-tests (within the dynamic-RE planning range, excluding the emulation and native
-tracing that remain outstanding). The test census includes the new native-tool,
-inspection, discovery, diagnostic, sampler-parameter, explicit-LOD, stage-scope,
-cube, derivative, authentic-inventory and second-function controls.
+owners), shader translation +325 implementation plus its tests (planning
+450–1,100 total), second-function execution +144 implementation plus its tests
+(within the dynamic-RE planning range), and bounded emulated-original plus
+native observation +842 implementation (the dynamic-RE row). The complete-frame
+pass added Metal normalized/constant attributes, 2/3/4-component short
+attributes, sampler LOD limits and their controls. The test census includes the
+new native-tool, inspection, discovery, diagnostic, sampler-parameter,
+explicit-LOD, stage-scope, cube, derivative, authentic-inventory, attribute
+conversion and complete-frame controls.
 
 No scientific control was removed and no source was artificially compressed.
 

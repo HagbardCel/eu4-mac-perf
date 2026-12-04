@@ -87,6 +87,9 @@ struct Eu4MetalSamplerConfig {
     MTLSamplerAddressMode wrap_s = MTLSamplerAddressModeClampToEdge;
     MTLSamplerAddressMode wrap_t = MTLSamplerAddressModeClampToEdge;
     int32_t required = 0;
+    float min_lod = 0.0f;
+    float max_lod = 0.0f;
+    float anisotropy = 1.0f;
 };
 
 struct Eu4MetalVertexAttributeKey {
@@ -95,18 +98,21 @@ struct Eu4MetalVertexAttributeKey {
     uint32_t gl_type = 0;
     uint32_t offset = 0;
     uint32_t binding = 0;
+    bool normalized = false;
     bool operator==(const Eu4MetalVertexAttributeKey &other) const {
         return location == other.location && components == other.components &&
                gl_type == other.gl_type && offset == other.offset &&
-               binding == other.binding;
+               binding == other.binding && normalized == other.normalized;
     }
 };
 
 struct Eu4MetalLayoutKey {
     uint32_t binding = 0;
     uint32_t stride = 0;
+    bool constant = false;
     bool operator==(const Eu4MetalLayoutKey &other) const {
-        return binding == other.binding && stride == other.stride;
+        return binding == other.binding && stride == other.stride &&
+               constant == other.constant;
     }
 };
 
@@ -157,6 +163,8 @@ struct Eu4MetalVertexBinding {
     uint32_t binding = 0;
     uint32_t buffer_index = 0;
     int32_t stride = 0;
+    bool constant = false;
+    float constant_value[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 struct Eu4MetalDrawRecord {
@@ -220,11 +228,55 @@ static MTLPrimitiveType primitive_type(uint32_t mode) {
     return topology < 0 ? (MTLPrimitiveType)-1 : (MTLPrimitiveType)topology;
 }
 
-static MTLVertexFormat vertex_format(uint32_t gl_type, uint32_t components) {
-    /* GL_SHORT is admitted only at the four-component width established by the
-       authentic EU4 offscreen capture (Short4 feeding the shader's float2). */
+static MTLVertexFormat vertex_format(uint32_t gl_type, uint32_t components,
+                                     bool normalized) {
+    if (normalized) {
+        switch (gl_type) {
+            case 0x1400u: /* GL_BYTE */
+                switch (components) {
+                    case 1: return MTLVertexFormatCharNormalized;
+                    case 2: return MTLVertexFormatChar2Normalized;
+                    case 3: return MTLVertexFormatChar3Normalized;
+                    case 4: return MTLVertexFormatChar4Normalized;
+                    default: return (MTLVertexFormat)-1;
+                }
+            case 0x1401u: /* GL_UNSIGNED_BYTE */
+                switch (components) {
+                    case 1: return MTLVertexFormatUCharNormalized;
+                    case 2: return MTLVertexFormatUChar2Normalized;
+                    case 3: return MTLVertexFormatUChar3Normalized;
+                    case 4: return MTLVertexFormatUChar4Normalized;
+                    default: return (MTLVertexFormat)-1;
+                }
+            case 0x1402u: /* GL_SHORT */
+                switch (components) {
+                    case 1: return MTLVertexFormatShortNormalized;
+                    case 2: return MTLVertexFormatShort2Normalized;
+                    case 3: return MTLVertexFormatShort3Normalized;
+                    case 4: return MTLVertexFormatShort4Normalized;
+                    default: return (MTLVertexFormat)-1;
+                }
+            case 0x1403u: /* GL_UNSIGNED_SHORT */
+                switch (components) {
+                    case 1: return MTLVertexFormatUShortNormalized;
+                    case 2: return MTLVertexFormatUShort2Normalized;
+                    case 3: return MTLVertexFormatUShort3Normalized;
+                    case 4: return MTLVertexFormatUShort4Normalized;
+                    default: return (MTLVertexFormat)-1;
+                }
+            default:
+                return (MTLVertexFormat)-1;
+        }
+    }
+    /* GL_SHORT widths observed in authentic EU4 workloads: Short2 terrain
+       attributes and Short4 composite coordinates. */
     if (gl_type == 0x1402u) {
-        return components == 4 ? MTLVertexFormatShort4 : (MTLVertexFormat)-1;
+        switch (components) {
+            case 2: return MTLVertexFormatShort2;
+            case 3: return MTLVertexFormatShort3;
+            case 4: return MTLVertexFormatShort4;
+            default: return (MTLVertexFormat)-1;
+        }
     }
     if (gl_type != 0x1406u) return (MTLVertexFormat)-1; /* float components only */
     switch (components) {
@@ -429,11 +481,11 @@ static uint64_t uniform_member_payload_end(const Eu4MetalUniform *member) {
            (member->components == 3 ? 16u : member->components * 4u);
 }
 
-static const Eu4Attribute *enabled_attribute(const Eu4DrawOperation *draw,
-                                             uint32_t location) {
+static const Eu4Attribute *attribute_at(const Eu4DrawOperation *draw,
+                                        uint32_t location) {
     for (size_t i = 0; i < draw->attribute_count; i++) {
         const Eu4Attribute *item = &draw->attributes[i];
-        if (item->enabled && item->location == location) return item;
+        if ((item->enabled || item->constant) && item->location == location) return item;
     }
     return NULL;
 }
@@ -485,13 +537,6 @@ static Eu4Status check_supported_state(const Eu4DrawOperation *draw,
                                        const Eu4Target *target, bool reconstructed,
                                        char *reason, size_t reason_size) {
     const Eu4State *state = &draw->state;
-    for (size_t i = 0; i < draw->attribute_count; i++) {
-        if (draw->attributes[i].constant) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "the Metal pipeline does not supply constant vertex "
-                              "attributes");
-        }
-    }
     /* A translated program does not inherit Sprite assumptions. */
     if (state->gl_captured == false && reconstructed == false) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -758,10 +803,13 @@ static Eu4Status validate_program_metadata(const Eu4MetalProgram *program,
                               "a Metal uniform member has an invalid name, width or "
                               "stage mask");
         }
-        if (member->array_length > 512u) {
+        if (member->array_length > 512u ||
+            member->captured_elements == 0 ||
+            member->captured_elements > (member->array_length > 0
+                                             ? member->array_length : 1)) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a Metal uniform array exceeds the captured extent "
-                              "domain");
+                              "a Metal uniform array or captured extent is "
+                              "outside the derived domain");
         }
         if ((uint64_t)member->offset != next_offset) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
@@ -808,10 +856,11 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
             return set_reason(reason, reason_size, mismatch,
                               "instance-rate vertex attributes are not reconstructed");
         }
-        if (item->gl_type != 0x1406u && item->normalized) {
+        if (item->normalized &&
+            (item->gl_type < 0x1400u || item->gl_type > 0x1403u)) {
             return set_reason(reason, reason_size, mismatch,
-                              "normalized integer vertex attributes are not "
-                              "reconstructed");
+                              "a normalized vertex attribute has no reconstructed "
+                              "integer representation");
         }
         if (item->location > EU4_METAL_MAX_BUFFER_INDEX) {
             return set_reason(reason, reason_size, mismatch,
@@ -823,7 +872,7 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
          location++) {
         const Eu4MetalAttribute *required = &program->attributes[location];
         if (required->components == 0) continue;
-        const Eu4Attribute *attribute = enabled_attribute(draw, location);
+        const Eu4Attribute *attribute = attribute_at(draw, location);
         if (attribute == NULL) {
             return set_reason(reason, reason_size, mismatch,
                               "the program requires attribute location %u, which "
@@ -835,11 +884,22 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
                               "the program's attribute name at location %u does "
                               "not match the captured linkage", location);
         }
-        if (attribute->gl_type == 0x1402u) {
-            if (attribute->components != 4 || required->components != 2) {
+        if (attribute->enabled == false) {
+            if (required->components > 4) {
                 return set_reason(reason, reason_size, mismatch,
-                                  "a translated program reads a four-component "
-                                  "GL_SHORT attribute as float2 only");
+                                  "a constant vertex attribute feeds more than "
+                                  "four shader components");
+            }
+            continue;
+        }
+        if (attribute->gl_type == 0x1402u) {
+            if (attribute->components < 2 || attribute->components > 4 ||
+                required->components < 2 ||
+                required->components > attribute->components) {
+                return set_reason(reason, reason_size, mismatch,
+                                  "a translated program reads a GL_SHORT attribute "
+                                  "at an unsupported width or with more shader "
+                                  "components than the captured pointer provides");
             }
         } else if (required->components != attribute->components) {
             return set_reason(reason, reason_size, mismatch,
@@ -893,7 +953,7 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
                               "the program requires exactly one captured "
                               "uniform %s", member->name);
         }
-        uint32_t elements = uniform_element_count(member);
+        uint32_t elements = member->captured_elements;
         if (uniform->scalar != EU4_UNIFORM_FLOAT || uniform->columns != 1) {
             return set_reason(reason, reason_size, mismatch,
                               "captured uniform %s is not a floating-point "
@@ -1771,7 +1831,7 @@ static Eu4Status pack_uniforms(Eu4MetalResources *resources,
                               "an admitted uniform binding is unavailable");
         }
         size_t component_bytes = member->components * sizeof(float);
-        size_t elements = uniform_element_count(member);
+        size_t elements = member->captured_elements;
         const uint8_t *source = uniform->data.data;
         for (size_t element = 0; element < elements; element++) {
             memcpy(bytes + member->offset + 16u * element,
@@ -1815,11 +1875,9 @@ static Eu4Status validate_sampler_descriptor(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "comparison sampling is not reconstructed");
     }
-    if (require_captured &&
-        (state->min_lod != -1000.0f || state->max_lod != 1000.0f ||
-         state->lod_bias != 0.0f || state->anisotropy > 1.0f)) {
+    if (require_captured && state->lod_bias != 0.0f) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the captured sampling state has no Metal equivalent");
+                          "a captured LOD bias has no Metal equivalent");
     }
     if (!sampler_filters(state->min_filter, state->mag_filter,
                          &config->min_filter, &config->mag_filter,
@@ -1833,6 +1891,24 @@ static Eu4Status validate_sampler_descriptor(
                           "the captured address mode has no Metal equivalent");
     }
     config->required = resources->texture_depths[binding->texture_index];
+    config->min_lod = state->min_lod < 0.0f ? 0.0f : state->min_lod;
+    config->max_lod = state->max_lod < (float)config->required
+                          ? state->max_lod : (float)config->required;
+    if (config->min_lod > config->max_lod || config->max_lod > 15.0f) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the captured LOD limits exceed the Metal sampler domain");
+    }
+    config->anisotropy = state->anisotropy < 1.0f ? 1.0f : state->anisotropy;
+    if (config->anisotropy > 16.0f) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the captured anisotropy is outside the Metal domain");
+    }
+    if (config->anisotropy > 1.0f &&
+        (config->min_filter != MTLSamplerMinMagFilterLinear ||
+         config->mag_filter != MTLSamplerMinMagFilterLinear)) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "anisotropic sampling requires linear Metal filters");
+    }
     return EU4_OK;
 }
 
@@ -1856,8 +1932,9 @@ static Eu4Status prepare_sampler_slot(Eu4MetalResources *resources,
     descriptor.mipFilter = config.mip_filter;
     descriptor.sAddressMode = config.wrap_s;
     descriptor.tAddressMode = config.wrap_t;
-    descriptor.lodMinClamp = 0.0f;
-    descriptor.lodMaxClamp = (float)config.required;
+    descriptor.lodMinClamp = config.min_lod;
+    descriptor.lodMaxClamp = config.max_lod;
+    descriptor.maxAnisotropy = (NSUInteger)config.anisotropy;
     slot->sampler = [resources->device newSamplerStateWithDescriptor:descriptor];
     if (slot->sampler == nil) {
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
@@ -1928,7 +2005,9 @@ static Eu4Status assign_vertex_bindings(const Eu4MetalProgram *program,
     attribute_bindings->assign(draw->attribute_count, EU4_METAL_NO_BINDING);
     std::vector<size_t> order;
     for (size_t i = 0; i < draw->attribute_count; i++) {
-        if (draw->attributes[i].enabled) order.push_back(i);
+        if (draw->attributes[i].enabled || draw->attributes[i].constant) {
+            order.push_back(i);
+        }
     }
     std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
         return draw->attributes[a].location < draw->attributes[b].location;
@@ -1945,6 +2024,26 @@ static Eu4Status assign_vertex_bindings(const Eu4MetalProgram *program,
     uint32_t next_binding = 0;
     for (size_t index : order) {
         const Eu4Attribute *item = &draw->attributes[index];
+        if (item->enabled == false) {
+            while (next_binding <= EU4_METAL_MAX_BUFFER_INDEX &&
+                   reserved[next_binding]) {
+                next_binding++;
+            }
+            if (next_binding > EU4_METAL_MAX_BUFFER_INDEX) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "no Metal vertex-buffer index remains for this draw");
+            }
+            Eu4MetalVertexBinding constant;
+            constant.binding = next_binding++;
+            constant.stride = 16;
+            constant.constant = true;
+            for (int component = 0; component < 4; component++) {
+                constant.constant_value[component] = item->constant_value[component];
+            }
+            (*attribute_bindings)[index] = constant.binding;
+            bindings->push_back(constant);
+            continue;
+        }
         uint32_t slot = EU4_METAL_NO_BINDING;
         for (const Eu4MetalVertexBinding &existing : *bindings) {
             if (existing.buffer_index == item->buffer_index &&
@@ -1999,14 +2098,22 @@ static void draw_pipeline_key(const Eu4DrawOperation *draw,
     }
     key->attributes.clear();
     key->layouts.clear();
+    const Eu4MetalProgram *program = resources->programs[draw->program].description;
     for (size_t i = 0; i < draw->attribute_count; i++) {
         const Eu4Attribute *item = &draw->attributes[i];
-        if (item->enabled == false) continue;
+        if (item->enabled == false && item->constant == false) continue;
         const uint32_t binding = attribute_bindings[i];
         if (binding == EU4_METAL_NO_BINDING) continue;
+        if (item->enabled == false) {
+            const Eu4MetalAttribute *required = &program->attributes[item->location];
+            key->attributes.push_back({item->location, required->components,
+                                       0x1406u, 0, binding, false});
+            key->layouts.push_back({binding, 16, true});
+            continue;
+        }
         key->attributes.push_back({item->location, item->components,
                                    item->gl_type, (uint32_t)item->offset,
-                                   binding});
+                                   binding, item->normalized});
         bool seen = false;
         for (const Eu4MetalLayoutKey &existing : key->layouts) {
             if (existing.binding == binding) {
@@ -2043,7 +2150,8 @@ static Eu4Status prepare_pipeline(Eu4MetalResources *resources,
     MTLVertexDescriptor *vertex = [[MTLVertexDescriptor alloc] init];
     for (const Eu4MetalVertexAttributeKey &attribute : key.attributes) {
         MTLVertexFormat format = vertex_format(attribute.gl_type,
-                                               attribute.components);
+                                               attribute.components,
+                                               attribute.normalized);
         if ((int)format < 0) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "attribute location %u has no Metal vertex format",
@@ -2056,7 +2164,9 @@ static Eu4Status prepare_pipeline(Eu4MetalResources *resources,
     for (const Eu4MetalLayoutKey &layout : key.layouts) {
         vertex.layouts[layout.binding].stride = layout.stride;
         vertex.layouts[layout.binding].stepFunction =
-            MTLVertexStepFunctionPerVertex;
+            layout.constant ? MTLVertexStepFunctionConstant
+                            : MTLVertexStepFunctionPerVertex;
+        vertex.layouts[layout.binding].stepRate = layout.constant ? 0 : 1;
     }
     MTLRenderPipelineDescriptor *descriptor =
         [[MTLRenderPipelineDescriptor alloc] init];
@@ -2469,9 +2579,15 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
         [encoder setCullMode:MTLCullModeNone];
     }
     for (const Eu4MetalVertexBinding &binding : record.vertex_bindings) {
-        [encoder setVertexBuffer:resources->buffers[binding.buffer_index]
-                         offset:0
-                        atIndex:binding.binding];
+        if (binding.constant) {
+            [encoder setVertexBytes:binding.constant_value
+                             length:sizeof(binding.constant_value)
+                            atIndex:binding.binding];
+        } else {
+            [encoder setVertexBuffer:resources->buffers[binding.buffer_index]
+                             offset:0
+                            atIndex:binding.binding];
+        }
     }
     if (program.constants != nil) {
         [encoder setVertexBuffer:program.constants offset:0

@@ -27,7 +27,10 @@ resources with no uploaded levels, so later draws consume the candidate-produced
 contents. They are not re-uploaded from captured snapshots. Static 2D textures
 and the cube skybox 428 are initial resources at the reconstruction boundary.
 
-## Results
+## Reconstructed GL results (legacy consolidated replay)
+
+These observations belong to the reconstructed OpenGL backend. The translated
+Metal execution of the same complete workload is reported separately below.
 
 | Observation | Result | Pixels | Max channel error |
 | --- | --- | ---: | ---: |
@@ -57,8 +60,9 @@ operation 281 target 5, operation 283 target 1 and operation 330 target 1. This
 is regression detection against the previous candidate output, not original-EU4
 equivalence and not qualification.
 
-The first observed divergence is the terrain prepass texture 433 after operation
-5 (the sixth prepass draw): 571,007 pixels differ by at most two channel steps,
+In the reconstructed GL backend, the first observed divergence is the terrain
+prepass texture 433 after operation 5 (the sixth prepass draw): 571,007 pixels
+differ by at most two channel steps,
 with a systematic `-1` bias. Its inputs are the captured 386 (DXT5 decoded
 fallback), 370 (`other` internal format, represented as RGBA8) and 369 (RGB8)
 textures. The retained event stream does not record the original compressed
@@ -132,37 +136,56 @@ original intermediate value. That limitation remains explicit.
 
 ## Authentic Metal translation inventory
 
-The translator was invoked per program over the retained 331-operation
-workload (17 programs, 317 draw operations). Fifteen programs (310 operations)
-were accepted. Sampler-typed function parameters carry a propagated orientation
-argument, so a target-backed sampler keeps its orientation through nested calls;
-explicit LOD-only sampling, vertex-stage sampling, cube sampling and fragment
-derivatives are translated; captured prefix extents for declared uniform arrays
-are reconciled after removing functions unreachable from `main`. `prog-310`'s
-out-of-prefix accesses are all in unreachable helpers, so it is accepted after
-dead-function removal.
+All 17 programs and 317 draw operations of the retained menu frame translate.
+Sampler-typed function parameters carry a propagated orientation argument, so a
+target-backed sampler keeps its orientation through nested calls; explicit
+LOD-only sampling, vertex-stage sampling, cube sampling, fragment derivatives,
+captured active uniform-array prefixes, normalized integer and constant vertex
+attributes, and default attribute components are represented in the derived
+programs.
 
-Two programs (`prog-262`, `prog-346`; 7 draws) remain refused. They declare a
-23-element uniform array while the captured active interface has 19, and a
-reachable helper (`GetFoW`) accesses element 22. That is a live access outside
-the captured interface, so the translator refuses it instead of truncating or
-zero-filling. Resolving it requires a new authentic capture of the active
-uniform extent. Fragment `dFdy` is negated once to preserve the OpenGL
-window-origin derivative after the clip-space Y fixup; a focused GL/Metal
-control establishes the sign.
+The uniform-array extent is resolved from the original active interface, not
+from a source-level guess. `glGetActiveUniform` reports 19 active elements for a
+declared 23-element array. That is authoritative: the linked original
+executable does not read the unobserved tail. The derived uniform block keeps
+the declared 23 slots so the source interface is preserved, packs the 19
+captured elements at their offsets and leaves the unobserved tail zero. The
+original executable never reads that tail, so it cannot affect an applicable
+output; this is a scoped assumption, not an observed value. A captured extent
+larger than the declaration is still refused.
 
-The former dominant refusal, the target-backed sampler-typed parameter, covered
-252 draws and is now translated. Successful translation of every program would
-still not establish authentic Metal execution. The retained backend capability
-gaps are:
+Attribute conversion is reconstructed from the captured vertex-pointer width.
+A three-component float pointer feeding a four-component shader input receives
+the GL default `w = 1.0`; a two-component short input maps to `Short2`; a
+four-component short input to `Short4`; normalized `GL_UNSIGNED_BYTE` maps to
+`UChar4Normalized`; a constant attribute is supplied through a constant-step
+vertex buffer. A nonzero LOD bias and comparison sampling remain refused.
+`dFdy` is negated once to preserve the OpenGL window-origin derivative after
+the clip-space Y fixup; focused GL/Metal controls establish the sign.
 
-| Backend gap | Authentic-frame impact |
-| --- | --- |
-| Constant vertex attributes refused | The frame uses captured constant attributes. |
-| Cube textures refused | The frame samples the skybox cube. |
-| RGB8 color attachments refused | The terrain prepass target is RGB8. |
+## Complete translated Metal execution
+
+The translated 331-operation workload executes to completion on both backends.
+The translated Metal final frame differs from the original reference in **25
+pixels, maximum channel error 1**. The reconstructed GL final frame differs in
+18,603 pixels, maximum channel error 231, matching the established legacy
+residual. Both executions are development results, not independent
+qualification, and no tolerance is introduced.
+
+The differential is scientifically informative: original versus reconstructed
+GL is divergent, while original versus translated Metal is near-exact. The
+translation and Metal backend reproduce most of the frame from the same captured
+state. The remaining work is therefore to localize the reconstructed GL
+semantics that diverge from the original and to explain the residual 25-pixel
+Metal difference; the current evidence does not establish equivalence. The
+earlier blockers (constant attributes, cube textures, RGB8 attachments) are now
+implemented; Metal features not exercised by this frame (sRGB conversion, alpha
+test, logic operations, polygon offset, non-default depth range, instancing)
+remain explicit refusals.
 
 The retained inventory is `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/translation-inventory.json`.
+The complete-frame outputs and comparison statistics remain research
+diagnostics under `.build/` during development; they are not admitted evidence.
 
 ## Consequence
 

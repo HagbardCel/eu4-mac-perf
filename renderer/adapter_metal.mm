@@ -220,6 +220,22 @@ static Eu4Status load_uniforms(NSDictionary *record, size_t uniform_bound,
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "a program uniform member is invalid");
         }
+        decoded[i].captured_elements =
+            decoded[i].array_length > 0 ? decoded[i].array_length : 1;
+        id captured = item[@"captured_elements"];
+        if (captured != nil && captured != (id)[NSNull null] &&
+            !eu4_io_field(item, @"captured_elements",
+                          &decoded[i].captured_elements)) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program uniform captured extent is invalid");
+        }
+        if (decoded[i].captured_elements == 0 ||
+            decoded[i].captured_elements > (decoded[i].array_length > 0
+                                                ? decoded[i].array_length : 1)) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a program uniform captured extent is outside the "
+                              "declared array");
+        }
     }
     program->uniforms = decoded;
     program->uniform_count = (size_t)members.count;
