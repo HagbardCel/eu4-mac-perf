@@ -195,9 +195,8 @@ class ShaderTranslationTests(unittest.TestCase):
                 refused += len(grouped.get(program["id"], []))
             else:
                 accepted += len(grouped.get(program["id"], []))
-        self.assertEqual((accepted, refused), (304, 13))
-        self.assertEqual(refused_programs,
-                         {"prog-310", "prog-262", "prog-346"})
+        self.assertEqual((accepted, refused), (310, 7))
+        self.assertEqual(refused_programs, {"prog-262", "prog-346"})
 
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
@@ -246,6 +245,26 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertEqual((member["name"], member["array_length"]),
                          ("Values", 4))
         self.assertIn("vec4 Values[4];", (output / "fragment.glsl").read_text())
+
+        dead = (
+            b"#version 120\nuniform vec4 Values[9];\nvarying vec2 v_coord;\n"
+            b"vec4 unused_helper() { return Values[8]; }\n"
+            b"void main() { gl_FragColor = Values[0] * "
+            b"vec4(v_coord, 0.0, 1.0); }\n")
+        report, output = self.translate(
+            SAMPLING_VERTEX, dead, locations={"Position": 0},
+            uniforms={"Values": Uniform(4, 4, True)})
+        self.assertEqual(report["uniforms"]["members"][0]["array_length"], 4)
+        self.assertIn("vec4 Values[4];", (output / "fragment.glsl").read_text())
+
+        live = (
+            b"#version 120\nuniform vec4 Values[9];\nvarying vec2 v_coord;\n"
+            b"vec4 helper() { return Values[8]; }\n"
+            b"void main() { gl_FragColor = helper() * "
+            b"vec4(v_coord, 0.0, 1.0); }\n")
+        with self.assertRaises(shader_translate.TranslationError):
+            self.translate(SAMPLING_VERTEX, live, locations={"Position": 0},
+                           uniforms={"Values": Uniform(4, 4, True)})
 
         for body, message in (
                 (b"int Index = 0; gl_FragColor = Values[Index]",

@@ -153,7 +153,9 @@ The ordered backend adds:
   reconciled only when every source access is inside the prefix. Biased,
   gradient, projective and Fine/Coarse derivative forms are not part of the
   current subset. `dFdy` is negated in the derived fragment stage because the
-  clip-space fixup flips the window-origin convention.
+  clip-space fixup flips the window-origin convention. Functions unreachable
+  from `main` are removed before captured array-prefix reconciliation; an
+  out-of-prefix access in reachable code is still refused.
 - Stencil comparison and write masks, clamped 8-bit reference and 32-bit-only
   depth admission. The visible development fixture separates comparison-mask,
   write-mask, depth-only-clear, stencil-only-clear and target-switch outcomes.

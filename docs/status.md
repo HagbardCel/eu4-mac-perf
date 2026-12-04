@@ -36,7 +36,7 @@ clean and distinct.
 | OpenGL execution | Implemented and development-verified | Persistent resources, ordered execution, recorded clears, buffer updates, sRGB state, RGB8 terrain attachment and exact readback. Independently qualified in the current ten-case aggregate closure. |
 | Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations and omission control. Cube textures are prepared and sampled; framebuffer sRGB conversion, alpha test, logic operations, polygon offset and constant vertex attributes remain deliberately unsupported; the development-tested depth/stencil, BC3 and RGBA16F subsets are listed below. |
 | Ordered observation | Implemented and development-verified | Selected `(operation, target)` boundaries on the same prepared resources. A target with declared initialization is readable before its first operation on both backends. |
-| Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, captured-prefix array extents, sampler2D and samplerCube (including vertex-stage sampling), sampler-typed parameters with propagated orientation, explicit LOD-only sampling, plain derivatives and target-backed orientation. Biased/gradient/projective sampling, Fine/Coarse derivatives and contradictory array extents remain refused. |
+| Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, captured-prefix array extents reconciled after removing functions unreachable from `main`, sampler2D and samplerCube (including vertex-stage sampling), sampler-typed parameters with propagated orientation, explicit LOD-only sampling, plain derivatives and target-backed orientation. Biased/gradient/projective sampling, Fine/Coarse derivatives and live accesses outside the captured array prefix remain refused. |
 | Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
 | Evidence discovery and inspection | Implemented | One bounded inventory over the evidence root's existing records, and declared-metadata inspection of a workload, operation, resource or program. Payloads are not read. Reference inputs may name `evidence:` diagnostics under `research/` only. |
 | Original-process capture | Implemented and development-verified | Isolated interception, exactly-once forwarding, executable/library identity, protected output admission and acquisition scope admission. |
@@ -101,7 +101,7 @@ qualification.
 | Native tool surface | `eu4_replay` ordered observations, `eu4_compare` image and manifest modes, `eu4_translate` and `eu4_inspect` route through the existing CLIs; path admission and mixed-mode refusal are unchanged |
 | Evidence discovery and inspection | the evidence root's existing workload, function, rendering, qualification and research records are enumerated without reading payloads; a declared operation, resource or program is inspectable |
 | Diagnostic access | reference inputs may name `evidence:research/...`; protected evidence and qualification references remain unreachable |
-| Authentic shader inventory | 304 of 317 menu-frame draws translate (16 of 17 programs); the remaining three programs declare a 23-element array against an 18/19-element captured interface and access beyond that prefix |
+| Authentic shader inventory | 310 of 317 menu-frame draws translate (15 of 17 programs); `prog-310` is now accepted after dead-function reachability analysis. The remaining two programs access a 23-element array beyond the captured 19-element active interface from reachable code, which is a genuine capture/interface contradiction |
 | Focused translation controls | exact GL/Metal output for a target-backed sampler parameter, explicit LOD, active vertex-stage sampling, cube sampling and fragment derivative sign |
 | RGB8 target semantics | a clear with non-unit alpha, a draw that writes alpha, target-backed sampling and readback are exact between GL and Metal; the absent alpha is observed as one |
 | Second-function control | `_GfxForceWireframe` executes through the same host and comparison as `_GfxSetConstantBuffer`; a corrupted stored byte, a canary byte, a wrong value and a wrong pre-state are each detected |
@@ -152,8 +152,10 @@ report SHA-256. Historical receipts are provenance, not current authority.
   Native function observation exists as an operator-authorized, bounded tool;
   it is not exposed through the autonomous DSH tools.
 - The authentic menu-frame cannot yet execute as a complete Metal workload:
-  three programs remain untranslated because their declared uniform-array extent
-  contradicts the captured active interface.
+  two programs (7 draws) remain untranslated because reachable shader code
+  accesses a uniform-array element beyond the captured active extent. Resolving
+  it requires a new authentic capture of the active uniform interface, not a
+  translator workaround.
 - Shader translation covers the qualified legacy subset only. Sampler-typed
   parameters, explicit LOD-only sampling, vertex-stage and cube sampling, plain
   derivatives and captured array-prefix extents are translated;

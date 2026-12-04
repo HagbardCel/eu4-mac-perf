@@ -133,17 +133,22 @@ original intermediate value. That limitation remains explicit.
 ## Authentic Metal translation inventory
 
 The translator was invoked per program over the retained 331-operation
-workload (17 programs, 317 draw operations). Sixteen programs (304 operations)
+workload (17 programs, 317 draw operations). Fifteen programs (310 operations)
 were accepted. Sampler-typed function parameters carry a propagated orientation
 argument, so a target-backed sampler keeps its orientation through nested calls;
 explicit LOD-only sampling, vertex-stage sampling, cube sampling and fragment
 derivatives are translated; captured prefix extents for declared uniform arrays
-are admitted. One program (13 operations across `prog-310`, `prog-262` and
-`prog-346`) remains refused: it declares a 23-element uniform array while the
-captured active interface has 18 or 19, and source accesses extend beyond that
-prefix. The origin of the contradiction is not established, so the translator
-refuses it rather than guessing. Fragment `dFdy` is negated once to preserve the
-OpenGL window-origin derivative after the clip-space Y fixup; a focused GL/Metal
+are reconciled after removing functions unreachable from `main`. `prog-310`'s
+out-of-prefix accesses are all in unreachable helpers, so it is accepted after
+dead-function removal.
+
+Two programs (`prog-262`, `prog-346`; 7 draws) remain refused. They declare a
+23-element uniform array while the captured active interface has 19, and a
+reachable helper (`GetFoW`) accesses element 22. That is a live access outside
+the captured interface, so the translator refuses it instead of truncating or
+zero-filling. Resolving it requires a new authentic capture of the active
+uniform extent. Fragment `dFdy` is negated once to preserve the OpenGL
+window-origin derivative after the clip-space Y fixup; a focused GL/Metal
 control establishes the sign.
 
 The former dominant refusal, the target-backed sampler-typed parameter, covered

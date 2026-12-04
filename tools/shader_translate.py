@@ -270,20 +270,81 @@ def _referenced_identifiers(code: str, records: dict[int, tuple]) -> set[str]:
                       if number not in records)
     return set(_IDENTIFIER.findall(body))
 
-def _array_accesses(code: str, name: str,
-                    records: dict[int, tuple]) -> tuple[set[int], bool]:
-    """Constant indices used to read one declared array, and dynamic use."""
-    body = "\n".join(line for number, line in enumerate(code.splitlines())
-                     if number not in records)
+def _reachable_functions(code: str) -> set[str] | None:
+    """Function names reachable from `main`; None when the entry point is absent."""
+    _signatures, functions = _functions(code)
+    definitions: dict[str, list[dict]] = {}
+    for function in functions:
+        if function["body_start"] is not None:
+            definitions.setdefault(function["name"], []).append(function)
+    if "main" not in definitions:
+        return None
+    reachable: set[str] = set()
+    pending = ["main"]
+    while pending:
+        name = pending.pop()
+        if name in reachable:
+            continue
+        reachable.add(name)
+        for function in definitions.get(name, []):
+            body = code[function["body_start"]:function["body_end"]]
+            for call in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", body):
+                if call.group(1) in definitions:
+                    pending.append(call.group(1))
+    return reachable
+
+
+def _remove_unreachable_functions(code: str) -> tuple[str, list[str]]:
+    """Remove function definitions unreachable from `main`.
+
+    A function no reachable call can enter cannot affect the executable. Removing
+    it before the array-extent reconciliation lets a captured prefix extent be
+    applied without retaining dead out-of-prefix accesses; it is not a way to
+    accept a live access outside the captured interface.
+    """
+    reachable = _reachable_functions(code)
+    if reachable is None:
+        return code, []
+    _signatures, functions = _functions(code)
+    spans = []
+    removed = []
+    for function in functions:
+        if function["body_start"] is None or function["name"] in reachable:
+            continue
+        spans.append((function["header_start"], function["body_end"] + 1))
+        removed.append(function["name"])
+    for start, end in sorted(spans, reverse=True):
+        code = code[:start] + code[end:]
+    return code, sorted(set(removed))
+
+
+def _array_accesses(code: str, name: str, records: dict[int, tuple],
+                    reachable: set[str] | None) -> tuple[set[int], bool]:
+    """Constant indices used by reachable functions to read one declared array.
+
+    Accesses in functions unreachable from `main` cannot affect the executable
+    and are not used to reconcile a captured prefix extent. A missing entry
+    point keeps the whole source conservative.
+    """
+    _signatures, functions = _functions(code)
+    if reachable is None:
+        bodies = [code[function["body_start"]:function["body_end"]]
+                  for function in functions if function["body_start"] is not None]
+    else:
+        bodies = [code[function["body_start"]:function["body_end"]]
+                  for function in functions
+                  if function["body_start"] is not None
+                  and function["name"] in reachable]
     indexes: set[int] = set()
     dynamic = False
-    for match in re.finditer(r"\b" + re.escape(name) + r"\s*\[\s*([^\]]+)\s*\]",
-                             body):
-        item = match.group(1).strip()
-        if re.fullmatch(r"[0-9]+", item):
-            indexes.add(int(item))
-        else:
-            dynamic = True
+    for body in bodies:
+        for match in re.finditer(r"\b" + re.escape(name) + r"\s*\[\s*([^\]]+)\s*\]",
+                                 body):
+            item = match.group(1).strip()
+            if re.fullmatch(r"[0-9]+", item):
+                indexes.add(int(item))
+            else:
+                dynamic = True
     return indexes, dynamic
 
 
@@ -535,7 +596,8 @@ def _functions(code: str) -> tuple[dict[str, list[tuple[str | None, ...]]],
                     "unbalanced function body in the fragment stage")
         functions.append({
             "name": match.group(2), "parameters": parameters,
-            "params_start": match.start(3), "params_end": match.end(3),
+            "header_start": match.start(), "params_start": match.start(3),
+            "params_end": match.end(3),
             "body_start": body_start, "body_end": body_end,
             "cube": [name for name in (_cube_name(text[start:end])
                                        for start, end in pieces) if name],
@@ -856,8 +918,8 @@ def translate_program(vertex: bytes, fragment: bytes,
             text.encode("utf-8"))
         preprocessed[stage] = text
 
-    vertex_code = preprocessed["vertex"]
-    fragment_code = preprocessed["fragment"]
+    vertex_code, vertex_dead = _remove_unreachable_functions(preprocessed["vertex"])
+    fragment_code, fragment_dead = _remove_unreachable_functions(preprocessed["fragment"])
     vertex_records = _scan(vertex_code, "vertex")
     fragment_records = _scan(fragment_code, "fragment")
 
@@ -905,12 +967,16 @@ def translate_program(vertex: bytes, fragment: bytes,
             "target-backed orientation requested for undeclared sampler "
             f"{sorted(unknown)[0]}")
     accesses: dict[str, tuple[set[int], bool]] = {}
+    vertex_reachable = _reachable_functions(vertex_code)
+    fragment_reachable = _reachable_functions(fragment_code)
     for _type, name, _array in (declarations(vertex_records, "uniform") +
                                 declarations(fragment_records, "uniform")):
         indexes, dynamic = accesses.get(name, (set(), False))
-        for code, records in ((vertex_code, vertex_records),
-                              (fragment_code, fragment_records)):
-            current, current_dynamic = _array_accesses(code, name, records)
+        for code, records, reachable in (
+                (vertex_code, vertex_records, vertex_reachable),
+                (fragment_code, fragment_records, fragment_reachable)):
+            current, current_dynamic = _array_accesses(code, name, records,
+                                                       reachable)
             indexes.update(current)
             dynamic = dynamic or current_dynamic
         accesses[name] = (indexes, dynamic)
@@ -944,6 +1010,7 @@ def translate_program(vertex: bytes, fragment: bytes,
             "members": [{"name": name, **uniform_layout[name]}
                         for name in sorted(uniform_layout)]},
         "constants": None,
+        "dead_functions": {"vertex": vertex_dead, "fragment": fragment_dead},
         "fragment_output": {"name": fragment_output, "location": 0},
         "stages": {},
         "tools": tools,
@@ -952,10 +1019,10 @@ def translate_program(vertex: bytes, fragment: bytes,
     for stage, suffix, entry_point, source in stages:
         records = vertex_records if stage == "vertex" else fragment_records
         stage_attributes = attributes if stage == "vertex" else {}
-        effective = _rewrite(preprocessed[stage], stage, records,
-                             stage_attributes, varyings, samplers,
-                             uniform_layout, uniform_block, inactive_block,
-                             fragment_output, flipped_samplers,
+        effective = _rewrite(vertex_code if stage == "vertex" else fragment_code,
+                             stage, records, stage_attributes, varyings,
+                             samplers, uniform_layout, uniform_block,
+                             inactive_block, fragment_output, flipped_samplers,
                              inactive_samplers)
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective.encode("utf-8"))
