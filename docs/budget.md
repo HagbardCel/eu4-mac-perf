@@ -291,45 +291,36 @@ all three allocations.
 
 Measured against the updated `redevelopment` at `11909891`, which already
 includes D2, E2 and F2: 21,910 maintained physical lines (16,751 implementation
-and enabling, 5,159 tests). G2 measures 23,774 (17,882 implementation and
-enabling, 5,892 tests), a net +1,864.
+and enabling, 5,159 tests). G2 measures 23,801 (17,889 implementation and
+enabling, 5,912 tests), a net +1,891.
 
 | Responsibility | Base `11909891` | G2 | Net |
 | --- | ---: | ---: | ---: |
-| Observation schedule, adapter and host | — | — | +490 |
+| Observation schedule, adapter and host | — | — | +497 |
 | Trusted observer selection, cube safety and error handling | — | — | +47 |
 | Ordered comparison | — | — | +242 |
 | Qualification observation integration and submission identities | — | — | +107 |
 | Evidence admission primitive | — | — | +9 |
 | Build configuration | — | — | +1 |
 | Replay CLI | — | — | 0 |
-| **Enabling infrastructure** | — | — | **+896** |
+| **Enabling infrastructure** | — | — | **+903** |
 | RGB8 attachment and depth renderbuffer | — | — | +40 |
 | Constant vertex attributes and value-source enforcement | — | — | +120 |
 | Cube textures and sampler-target validation | — | — | +60 |
 | Metal per-operation admission | — | — | +15 |
 | **Scientific corrections** | — | — | **+235** |
-| Tests | — | — | +733 |
-| **Total** | **21,910** | **23,774** | **+1,864** |
+| Tests | — | — | +753 |
+| **Total** | **21,910** | **23,801** | **+1,891** |
 
 The proposed G2 completion boundary (infrastructure, not exact authentic frame)
-and the +1,900 exceptional allocation are recommendations of the final review,
-pending operator approval; neither is recorded as approved. The proposed G2 ceiling is +1,600; it is not
-operator-approved. The review's latest recommendation is an exceptional final G2 ceiling of
-+1,900, subject to operator approval. The measured total is 264 above the
-proposed +1,600 ceiling but 36 below the recommended +1,900 exception; no
-approval is claimed. The earlier +1,850 conditional target is exceeded by 14
-lines, which are the mandated error-handling and strict-parsing controls. The final pass adds the mandated native error-handling,
-strict observation parsing, operation/submission identities and their controls,
-and offsets them by consolidating the observer safety tests, the non-aligned
-extent control, the refusal assertions and the qualification checks. The
-shadowed definitions and duplicate observation test remain removed. The
-remaining 14 lines over the conditional exception are the mandated
-error-handling controls; deleting them would remove the proof that GL errors are
-not swallowed and that malformed observation identities are refused. The
-allocation requires an explicit operator decision. The one-time converter,
-disposition/diagnostic generators, translation inventory and retained
-workload/receipt are outside the census under
+and the final review's recommended +1,900 exceptional ceiling are recommendations
+pending operator approval; neither is recorded as approved. The measured total
+is 291 above the proposed +1,600 ceiling, 41 above the earlier conditional
++1,850 target and 9 below the recommended +1,900 exception. The final pass adds
+the strict host argument boundary and its malformed-argument controls; the
+observer safety, non-aligned extent and refusal controls are consolidated. No
+approval is claimed. The one-time converter, disposition/diagnostic generators,
+translation inventory and retained workload/receipt are outside the census under
 `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and are not a runtime dependency.
 
 The full-frame development differential is not exact, so this is development
