@@ -7,9 +7,10 @@ executed through the existing trusted function host with a function-specific
 typed scenario. Pointer roles are normalised; register and memory effects are
 compared; the result is retained as a candidate development diagnostic.
 
-This is not independent qualification. The trusted function host and comparison
-constants are consumed read-only; a new function needs a typed adapter here and
-the matching host case, not a new execution harness.
+This is not independent qualification. The trusted generic host consumes the
+candidate-owned typed adapter in renderer/engine/function_adapters.cpp read-only;
+the comparison constants remain in the trusted validator. A new function adds
+its execution adapter there and its role mapping here, not a new harness.
 """
 
 from __future__ import annotations
