@@ -16,6 +16,7 @@ export function apply(ctx, config) {
   }
   const session = createSession(ctx, native)
   mountTools(ctx, { python, infra, workspace: native.workspace, validator,
-    validatorCommit, evidenceRoot, qualifierEnvironment, session })
+    validatorCommit, evidenceRoot, qualifierEnvironment, session,
+    live: config?.live ?? null })
   return session
 }
