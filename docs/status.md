@@ -161,7 +161,9 @@ report SHA-256. Historical receipts are provenance, not current authority.
   Native function observation exists as an operator-authorized, bounded tool;
   it is not exposed through the autonomous DSH tools. Multi-frame execution is
   development-tested with synthetic two-frame workloads; authentic frame
-  sequences and startup execution are not acquired or replayed.
+  sequences and startup execution are not acquired or replayed. The WP4
+  complete-frame acquisition scope and its budget approval request are in
+  [docs/budget.md](budget.md#pending-growth-approval-complete-frame-acquisition).
 - The complete authentic menu frame executes on both backends. The reconstructed
   GL composite still diverges from the original (18,603 pixels), while the
   translated Metal composite is near-exact (25 pixels, maximum error 1). The GL

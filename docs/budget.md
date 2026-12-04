@@ -80,6 +80,41 @@ controls.
 
 No scientific control was removed and no source was artificially compressed.
 
+## Pending growth approval: complete-frame acquisition
+
+WP4 (ordered interval/frame/frame-sequence/startup acquisition) is the next
+dependency and cannot be implemented within the remaining headroom without an
+operator decision. The concrete package is:
+
+- **Requirement.** Capture a bounded complete frame, and a consecutive pair,
+  from the pinned original process through a maintained acquisition path and
+  replay it through the canonical workload and both backends.
+- **Existing implementation.** The one-draw interposer
+  (`tools/capture/gl_interpose.mm`) and shared observation builder
+  (`tools/capture/gl_observation.c`) already observe one draw's state,
+  resources and attachment continuity. The historical frame tracer is 10,048
+  lines plus dependencies and is a research reference, not a transplant target.
+- **Simplest credible alternative.** Add a frame/interval scope to the existing
+  interposer, accumulate canonical draw/clear/update operations with one
+  resource table and one attachment lifecycle, and add a maintained frame
+  assembler/validator. Buffer updates and clears must be captured as operations;
+  captured intermediate attachments must not seed later operations.
+- **Estimated maintained LOC.** 1,200–1,800 acquisition implementation,
+  300–500 assembler/CLI/validation, and 300–500 tests: roughly 1,800–2,800 total,
+  against the current **1,986-line** headroom. It would exceed the 29,500
+  architectural target by approximately 300–1,300 lines.
+- **Verification.** Capture the retained menu frame and a consecutive pair in
+  the isolated background display; assemble and validate; replay on GL and
+  Metal; compare the final and intermediate observations to the retained
+  originals; verify resource/attachment continuity and exactly-once forwarding.
+- **Alternative.** Stop at the current coherent boundary and use the retained
+  original frame for reconstruction-agent work. WP7 (live integration), WP8
+  (live differential) and authentic multi-frame startup execution remain
+  deferred. WP9 independent qualification additionally requires approval of a
+  validator revision.
+
+No implementation has begun pending this decision.
+
 ## Delivered reductions
 
 - four native workload accessors whose only responsibility was table access;
