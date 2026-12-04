@@ -832,45 +832,35 @@ vertex vout vertex_main(vin in [[stage_in]],
         directory, _document, _reference = support.ordered_continuity(support.scratch(self))
         program = support.translate(self, directory)
 
-        def nested(index, mutation):
-            def apply(directory, document):
-                artifact = directory / f"program-{index}" / "program.json"
-                body = json.loads(artifact.read_text())
-                mutation(body)
-                artifact.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n")
-            return apply
-
-        def wrong_identity(body):
-            body["stages"]["vertex"]["original_sha256"] = "0" * 64
-
-        def no_orientation(body):
-            for sampler in body["samplers"]:
-                sampler.pop("flip_v", None)
-
         cases = {
             "duplicate program entry": (
-                lambda _, document: document["programs"][1].update(program=0),
-                "invalid_input", "duplicated"),
+                lambda document: document["programs"][1].update(program=0),
+                "invalid_input", "duplicated", None),
             "program index outside the table": (
-                lambda _, document: document["programs"][1].update(program=2),
-                "invalid_input", "outside"),
+                lambda document: document["programs"][1].update(program=2),
+                "invalid_input", "outside", None),
             "unconfined artifact path": (
-                lambda _, document: document["programs"][0].update(
+                lambda document: document["programs"][0].update(
                     artifact="../program-0/program.json"),
-                "invalid_input", "unconfined"),
+                "invalid_input", "unconfined", None),
             "wrong original shader identity": (
-                nested(0, wrong_identity), "invalid_input", "identities"),
+                lambda body: body["stages"]["vertex"].update(
+                    original_sha256="0" * 64),
+                "invalid_input", "identities", 0),
             "missing target-backed orientation": (
-                nested(1, no_orientation), "invalid_input", "orientation"),
+                lambda body: [sampler.pop("flip_v", None)
+                              for sampler in body["samplers"]],
+                "invalid_input", "orientation", 1),
             "missing required program entry": (
-                lambda _, document: document["programs"].pop(1),
-                "unsupported", "no metal program matches"),
+                lambda document: document["programs"].pop(1),
+                "unsupported", "no metal program matches", None),
         }
-        for name, (mutation, status, reason) in cases.items():
+        for name, (mutation, status, reason, entry) in cases.items():
             with self.subTest(case=name):
-                support.assert_refusal(self, "metal", directory,
-                                       self.mutate_index(program, mutation),
-                                       status, reason)
+                support.assert_refusal(
+                    self, "metal", directory,
+                    self.mutate(program, mutation, index=True, entry=entry),
+                    status, reason)
 
     def test_recorded_partial_clear(self):
         support.host(self, "gl")
@@ -935,9 +925,7 @@ vertex vout vertex_main(vin in [[stage_in]],
             dict(base, state=draw_plain, draw=dict(draw)),
             dict(base, state=draw_linear, draw=dict(draw))]
         support.write_workload(directory, document)
-        out = support.scratch(self)
-        report = replay("gl", directory, out)
-        self.assertTrue(report["ok"], report)
+        out, _, _ = support.replay_run(self, "gl", directory)
         raw = bytes([128, 128, 128, 255])
         encoded = bytes([188, 188, 188, 255])
         expected = (encoded * 2 + raw * 2) * 2 + encoded * 8
@@ -969,35 +957,18 @@ vertex vout vertex_main(vin in [[stage_in]],
                              support.quad_geometry())
         support.add_resource(directory, document, "left-quad",
                              support.quad_geometry(-1.0, -1.0, 0.0, 1.0))
-        support.add_resource(directory, document, "shader-fill-vertex",
-                             support.FILL_VERTEX)
-        support.add_resource(directory, document, "shader-fill-fragment",
-                             support.FILL_COLOUR_FRAGMENT)
+        support.fill_program(directory, document)
         support.add_resource(directory, document, "u-red",
                              struct.pack("<4f", 1.0, 0.0, 0.0, 1.0))
         support.add_resource(directory, document, "u-green",
                              struct.pack("<4f", 0.0, 1.0, 0.0, 1.0))
-        attribute = support.attribute(buffer="vertices")
+        document["targets"] = [support.ordered_target("output")]
 
         def draw(colour):
-            return {"kind": "draw", "target": "output", "program": "fill",
-                    "state": support.render_state(),
-                    "draw": {"mode": 4, "first": 0, "count": 6,
-                             "indexed": False, "base_vertex": 0,
-                             "instance_count": 1},
-                    "attributes": [attribute],
-                    "uniforms": [{"name": "u_Color", "type": "float",
-                                  "components": 4, "elements": 1,
-                                  "buffer": colour}]}
+            return support.draw_operation(
+                "output", "fill", attributes=[support.attribute(buffer="vertices")],
+                uniforms=[support.colour_uniform("u_Color", colour)])
 
-        document["programs"] = [{"id": "fill",
-                                 "vertex": {"source": "shader-fill-vertex"},
-                                 "fragment": {"source": "shader-fill-fragment"}}]
-        document["targets"] = [{
-            "id": "output", "width": 4, "height": 4,
-            "internal_format": 32856, "samples": 1, "depth_bits": 0,
-            "stencil_bits": 0, "color_bits": [8, 8, 8, 8], "srgb": False,
-            "initialization": "clear", "clear_color": [0, 0, 0, 1]}]
         document["operations"] = [
             draw("u-red"),
             {"kind": "buffer_update", "buffer": "vertices", "offset": 0,
@@ -1013,10 +984,7 @@ vertex vout vertex_main(vin in [[stage_in]],
     def test_ordered_vertex_bindings_are_draw_local(self):
         support.host(self, "metal")
         directory, document = support.ordered_fixture(support.scratch(self))
-        support.add_resource(directory, document, "shader-fill-vertex",
-                             support.FILL_VERTEX)
-        support.add_resource(directory, document, "shader-fill-fragment",
-                             support.FILL_COLOUR_FRAGMENT)
+        support.fill_program(directory, document)
         for identity, colour in (("u-red", (1.0, 0.0, 0.0, 1.0)),
                                  ("u-green", (0.0, 1.0, 0.0, 1.0)),
                                  ("u-blue", (0.0, 0.0, 1.0, 1.0))):
@@ -1034,30 +1002,17 @@ vertex vout vertex_main(vin in [[stage_in]],
             support.add_resource(directory, document, identity, geometry)
             colour = ("u-red" if index < 38 else
                       "u-green" if index == 38 else "u-blue")
-            operations.append({
-                "kind": "draw", "target": "output", "program": "fill",
-                "state": state,
-                "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
-                         "base_vertex": 0, "instance_count": 1},
-                "attributes": [support.attribute(buffer=identity)],
-                "uniforms": [{"name": "u_Color", "type": "float",
-                              "components": 4, "elements": 1,
-                              "buffer": colour}]})
-        document["programs"] = [{"id": "fill",
-                                 "vertex": {"source": "shader-fill-vertex"},
-                                 "fragment": {"source": "shader-fill-fragment"}}]
-        document["targets"] = [{
-            "id": "output", "width": 4, "height": 4,
-            "internal_format": 32856, "samples": 1, "depth_bits": 0,
-            "stencil_bits": 0, "color_bits": [8, 8, 8, 8], "srgb": False,
-            "initialization": "clear", "clear_color": [0, 0, 0, 1]}]
+            operations.append(support.draw_operation(
+                "output", "fill", attributes=[support.attribute(buffer=identity)],
+                uniforms=[support.colour_uniform("u_Color", colour)],
+                state=state))
+        document["targets"] = [support.ordered_target("output")]
         document["operations"] = operations
         document["output"] = "output"
         support.write_workload(directory, document)
         program = support.translate(self, directory)
-        metal_out = support.scratch(self)
-        report = replay("metal", directory, metal_out, program=program)
-        self.assertTrue(report["ok"], report)
+        metal_out, _, _ = support.replay_run(
+            self, "metal", directory, program=program)
         self.assertEqual(canonical_pixels(
             (metal_out / "result.bgra").read_bytes(), width=4, height=4,
             layout="BGRA8", origin="top_left").tobytes(),
@@ -1221,11 +1176,9 @@ vertex vout vertex_main(vin in [[stage_in]],
         document["output"] = "output"
         support.write_workload(directory, document)
         program = support.translate(self, directory)
-        out = support.scratch(self)
-        report = replay("metal", directory, out, program=program,
-                        observations=[(0, 0)])
-        self.assertTrue(report["ok"], report)
-        manifest = json.loads((out / "observations.json").read_text())
+        out, _, manifest = support.replay_run(
+            self, "metal", directory, program=program,
+            observations=[(0, 0)])
         record, = manifest["observations"]
         self.assertEqual((record["width"], record["height"]), (5, 3))
         self.assertEqual(record["layout"], "BGRA8")
@@ -1241,30 +1194,18 @@ vertex vout vertex_main(vin in [[stage_in]],
         support.host(self, "gl")
         support.host(self, "metal")
         directory, document = support.ordered_fixture(support.scratch(self))
-        for identity, body in (
-                ("vertices", support.quad_geometry(-1.0, -1.0, 0.0, 0.0)),
-                ("shader-fill-vertex", FILL_VERTEX),
-                ("shader-fill-fragment", FILL_COLOUR_FRAGMENT),
-                ("u-blue", struct.pack("<4f", 0.0, 0.0, 1.0, 1.0))):
-            support.add_resource(directory, document, identity, body)
-        document["programs"] = [{
-            "id": "fill", "vertex": {"source": "shader-fill-vertex"},
-            "fragment": {"source": "shader-fill-fragment"}}]
-        document["targets"] = [{
-            "id": "b", "width": 4, "height": 4, "internal_format": 32856,
-            "samples": 1, "depth_bits": 0, "stencil_bits": 0,
-            "color_bits": [8, 8, 8, 8], "srgb": False,
-            "initialization": "clear", "clear_color": [1, 0, 0, 1]}]
+        support.add_resource(directory, document, "vertices",
+                             support.quad_geometry(-1.0, -1.0, 0.0, 0.0))
+        support.add_resource(directory, document, "u-blue",
+                             struct.pack("<4f", 0.0, 0.0, 1.0, 1.0))
+        support.fill_program(directory, document)
+        document["targets"] = [support.ordered_target("b", clear=[1, 0, 0, 1])]
         document["operations"] = [
             {"kind": "buffer_update", "buffer": "vertices", "offset": 0,
              "data": "vertices"},
-            {"kind": "draw", "target": "b", "program": "fill",
-             "state": support.render_state(),
-             "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
-                      "base_vertex": 0, "instance_count": 1},
-             "attributes": [support.attribute(buffer="vertices")],
-             "uniforms": [{"name": "u_Color", "type": "float",
-                           "components": 4, "elements": 1, "buffer": "u-blue"}]}]
+            support.draw_operation(
+                "b", "fill", attributes=[support.attribute(buffer="vertices")],
+                uniforms=[support.colour_uniform("u_Color", "u-blue")])]
         document["output"] = "b"
         support.write_workload(directory, document)
         program = support.translate(self, directory)
@@ -1305,9 +1246,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         document["operations"] = document["operations"][:1]
         support.write_workload(directory, document)
         for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
-            out = support.scratch(self)
-            result = replay(backend, directory, out)
-            self.assertTrue(result["ok"], (backend, result))
+            out, _, _ = support.replay_run(self, backend, directory)
             self.assertEqual(canonical_pixels(
                 (out / "result.bgra").read_bytes(), width=4, height=4,
                 layout="BGRA8", origin=origin).tobytes(), initial)
@@ -1490,18 +1429,9 @@ vertex vout vertex_main(vin in [[stage_in]],
         document["samplers"] = [{"name": "MapSampler", "unit": 0}]
         return directory, document, identifiers
 
-    def assert_gl_metal_pixels(self, directory, program, expected):
-        for backend, origin in [("gl", "lower_left"), ("metal", "top_left")]:
-            result = self.execute(backend, directory, program if backend == "metal" else None)
-            pixels = canonical_pixels(result, width=4, height=4, layout="BGRA8", origin=origin)
-            self.assertEqual(pixels.tobytes(), expected, backend)
-        return result
-
     def execute(self, backend: str, directory: Path,
                 program: Path | None = None) -> bytes:
-        out = support.scratch(self)
-        report = replay(backend, directory, out, program=program)
-        self.assertTrue(report["ok"], report)
+        out, _, _ = support.replay_run(self, backend, directory, program=program)
         return (out / "result.bgra").read_bytes()
 
     def set_resources(self, directory: Path, document: dict,
@@ -1519,26 +1449,29 @@ vertex vout vertex_main(vin in [[stage_in]],
                 document["stages"][stage]["msl_sha256"] = sha256_bytes(body)
         return mutation
 
-    def mutate(self, program: Path, mutation) -> Path:
-        """Copy a one-program artifact and mutate its derived program record."""
+    def mutate(self, program: Path, mutation, *, index=False, entry=None) -> Path:
+        """Copy an artifact index and mutate one index or program record."""
         directory = support.scratch(self) / "artifact"
         shutil.copytree(program.parent, directory)
-        index = json.loads((directory / "program.json").read_text())
-        artifact = directory / index["programs"][0]["artifact"]
+        path = directory / "program.json"
+        index_document = json.loads(path.read_text())
+        if index:
+            if entry is None:
+                mutation(index_document)
+            else:
+                artifact = directory / index_document["programs"][entry]["artifact"]
+                document = json.loads(artifact.read_text())
+                mutation(document)
+                artifact.write_text(
+                    json.dumps(document, indent=2, sort_keys=True) + "\n")
+            path.write_text(
+                json.dumps(index_document, indent=2, sort_keys=True) + "\n")
+            return path
+        artifact = directory / index_document["programs"][0]["artifact"]
         document = json.loads(artifact.read_text())
         mutation(artifact.parent, document)
         artifact.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
-        return directory / "program.json"
-
-    def mutate_index(self, program: Path, mutation) -> Path:
-        """Copy an ordered program index and apply one index mutation."""
-        directory = support.scratch(self) / "artifact"
-        shutil.copytree(program.parent, directory)
-        document = json.loads((directory / "program.json").read_text())
-        mutation(directory, document)
-        (directory / "program.json").write_text(
-            json.dumps(document, indent=2, sort_keys=True) + "\n")
-        return directory / "program.json"
+        return path
 
 
 class OrderedTextureAndAttributeTests(unittest.TestCase):

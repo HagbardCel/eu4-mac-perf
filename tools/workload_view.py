@@ -25,19 +25,37 @@ def view(document: dict) -> dict:
         bindings = document["texture_bindings"]
     else:
         for index, record in enumerate(document.get("textures", [])):
+            if not isinstance(record, dict):
+                raise ValueError("historical texture record is not an object")
+            for key in ("target", "unit", "levels", "min_filter", "mag_filter",
+                        "wrap_s", "wrap_t"):
+                if key not in record:
+                    raise ValueError(
+                        f"historical texture record has no {key}")
             identity = f"texture-{index}"
-            gl = dict(record.get("gl_sampler", {}))
+            gl = record.get("gl_sampler")
+            if gl is not None:
+                required = ("wrap_r", "min_lod", "max_lod", "lod_bias",
+                            "base_level", "max_level", "compare_mode",
+                            "compare_func", "anisotropy")
+                if (not isinstance(gl, dict) or
+                        any(key not in gl for key in required)):
+                    raise ValueError(
+                        "legacy texture has incomplete mip level limits")
+                base_level, max_level = gl["base_level"], gl["max_level"]
+                captured = {key: value for key, value in gl.items()
+                            if key not in ("base_level", "max_level")}
+            else:
+                base_level = max_level = 0
+                captured = None
             textures.append({
                 "id": identity, "target": record["target"],
-                "base_level": gl.get("base_level", 0),
-                "max_level": gl.get("max_level", 0),
+                "base_level": base_level, "max_level": max_level,
                 "levels": record["levels"]})
             sampler = {key: record[key] for key in
                        ("min_filter", "mag_filter", "wrap_s", "wrap_t")}
-            gl.pop("base_level", None)
-            gl.pop("max_level", None)
-            if gl:
-                sampler["gl_sampler"] = gl
+            if captured is not None:
+                sampler["gl_sampler"] = captured
             bindings.append({"unit": record["unit"], "texture": identity,
                              "sampler": sampler})
     return {

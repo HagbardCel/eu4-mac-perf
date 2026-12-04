@@ -35,6 +35,24 @@ observer and the comparison interface, so the G2 receipt cannot be transferred.
 | Authentic menu frame | Development only | 331-operation OpenGL workload retained under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/`. Four offscreen observations are exact; the terrain-prepass texture and final composite retain known residuals. Not admitted and not qualified. |
 | DSH integration | Implemented and tested | `dsh/` is unchanged by the consolidation; it exposes the existing scientific CLIs as native tools. |
 
+### Metal development-tested subset
+
+These capabilities are exercised by maintained development fixtures and the
+focused trusted self-tests; they are **not** independently qualified for this
+source closure.
+
+| Capability | State |
+| --- | --- |
+| Single-sample 8-bit RGBA8 colour targets | Admitted; depth/stencil variants below are development-tested |
+| 32-bit depth attachment | Admitted and development-tested (`depth_stencil_sequence`) |
+| 8-bit stencil attachment | Admitted and development-tested (`depth_stencil_sequence`) |
+| BC3 sampled texture | Admitted and development-tested (ordered texture fixture) |
+| RGBA16F sampled texture | Admitted and development-tested (ordered texture fixture) |
+| Constant vertex attributes, cube textures, framebuffer sRGB conversion, alpha test, logic operations, polygon offset, nonzero depth range, instanced draws | Explicitly refused |
+
+The authoritative independent scope remains the ten-case G2 receipt. None of the
+rows above extends that qualification.
+
 ## Consolidation verification (development)
 
 Executed on the consolidated source closure; none of these results is

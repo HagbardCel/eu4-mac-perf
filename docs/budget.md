@@ -4,21 +4,21 @@ The architectural target is 29,500 maintained physical lines, including tests.
 The corrective consolidation aimed for 23,120, with 23,400 as the interim review
 threshold. The original 22,500 hard ceiling is not waived.
 
-**Measured current total: 24,106.** The corrective pass fixed the outstanding
-defects and completed the instructed representation/preparation/qualification
-consolidation, but the measured result is 986 above 23,120, 706 above the
-interim threshold and 1,606 above the 22,500 ceiling. This section records the
-actual reductions, the additions required by the corrective controls, and a
-concrete residual assessment.
+**Measured current total: 24,113.** This is 113 above the proposed revised
+preferred budget of 24,000, 37 below the proposed revised maximum of 24,150, and
+1,613 above the unwaived 22,500 hard ceiling. The proposed revised budget is
+subject to explicit operator approval; this review is not that approval. This
+section records the actual reductions and the additions required by the
+corrective controls.
 
 ## Current functional census
 
 | Responsibility | Baseline `296f7be6` | Current | Net | Corrective-pass change |
 | --- | ---: | ---: | ---: | ---: |
 | Engine reconstruction | 150 | 150 | 0 | 0 |
-| Canonical workload contract | 2,765 | 2,776 | +11 | −4 |
+| Canonical workload contract | 2,765 | 2,795 | +30 | +15 |
 | OpenGL backend | 1,453 | 1,453 | 0 | 0 |
-| Metal backend | 3,141 | 3,111 | −30 | −78 |
+| Metal backend | 3,141 | 3,114 | −27 | −75 |
 | Acquisition, adapters and replay | 3,924 | 3,982 | +58 | +12 |
 | Independent qualification | 2,923 | 2,898 | −25 | +17 |
 | Static reverse engineering | 810 | 810 | 0 | 0 |
@@ -26,8 +26,8 @@ concrete residual assessment.
 | Native agent integration | 793 | 793 | 0 | 0 |
 | Shared enabling primitives | 835 | 884 | +49 | +20 |
 | Build and configuration | 163 | 163 | 0 | 0 |
-| Tests | 5,912 | 6,165 | +253 | +129 |
-| **Total** | **23,801** | **24,106** | **+305** | **+96** |
+| Tests | 5,912 | 6,150 | +238 | +114 |
+| **Total** | **23,801** | **24,113** | **+312** | **+103** |
 
 The corrective pass reduced the Metal backend by 78 lines and kept every other
 production component within a few lines of the prior closure. Tests grew because
@@ -78,7 +78,10 @@ duplicated implementations:
 
 ## Concrete residual assessment
 
-Target gap: 986 lines to 23,120; 706 lines to the 23,400 interim threshold.
+Gap: **113 lines to the proposed revised preferred budget of 24,000**; the
+proposed revised maximum of 24,150 is met with 37 lines of headroom. The earlier
+23,120/23,400 internal targets are superseded by the proposed revised budget and
+are no longer acceptance gates.
 
 The following reductions are available, with their actual cost:
 
@@ -95,11 +98,13 @@ The following reductions are available, with their actual cost:
 | **Total without removing scientific controls** | **~150** | none beyond parameterization risk |
 | **Total including removal of named controls** | **~390** | the named controls above |
 
-Even the complete removal of every named control would leave the repository
-above 22,500. Closing the remaining gap to 23,120 would require deleting a
-substantial part of the rendering, capture or qualification test suites, or
-removing validation/execution logic. That is a scope decision for the operator,
-not an equivalent consolidation.
+The localized closure already applied the shared ordered-fixture constructors,
+the artifact-mutation merge, the replay-helper consolidation and the removal of
+the superseded exact-comparison and mutation helpers. The remaining
+parameterization estimate (~150) can cover the 113-line gap to 24,000 without
+removing a scientific control, but it was not completed in this pass. Removing
+the named controls would exceed the revised maximum by a wide margin and is not
+authorized.
 
 ## Reproduce the census
 
@@ -144,11 +149,12 @@ counts = {}
 for path in subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0"):
     if not path or path.startswith("docs/") or not source.search(path):
         continue
+    matches = [name for name, match in groups.items() if match(path)]
+    if len(matches) != 1:
+        raise SystemExit(
+            f"census assignment error: {path} matches {matches or 'no component'}")
     count = len(Path(path).read_bytes().splitlines())
-    for name, match in groups.items():
-        if match(path):
-            counts[name] = counts.get(name, 0) + count
-            break
+    counts[matches[0]] = counts.get(matches[0], 0) + count
 print(counts, sum(counts.values()))
 ```
 

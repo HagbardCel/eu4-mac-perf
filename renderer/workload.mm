@@ -1975,15 +1975,16 @@ static Eu4Status normalize_single_draw(NSDictionary *root,
         }
         id gl = record[@"gl_sampler"];
         if (gl != nil) {
-            uint32_t base_level = 0, max_level = 0;
             if (![gl isKindOfClass:NSDictionary.class] ||
-                !eu4_io_field(gl, @"base_level", &base_level) ||
-                !eu4_io_field(gl, @"max_level", &max_level)) {
+                !eu4_io_number(gl[@"base_level"]) ||
+                !eu4_io_number(gl[@"max_level"])) {
                 return fail(reason, size,
                             @"legacy texture has incomplete mip level limits");
             }
-            resource[@"base_level"] = @(base_level);
-            resource[@"max_level"] = @(max_level);
+            /* Keep the original numeric fields so the canonical decoder
+               applies the signed descriptor domain. */
+            resource[@"base_level"] = gl[@"base_level"];
+            resource[@"max_level"] = gl[@"max_level"];
             NSMutableDictionary *extras = [gl mutableCopy];
             [extras removeObjectForKey:@"base_level"];
             [extras removeObjectForKey:@"max_level"];

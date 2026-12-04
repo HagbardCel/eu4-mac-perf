@@ -226,11 +226,30 @@ class ResourceResolutionTests(unittest.TestCase):
 
         document = json.loads(
             (support.FIXTURES / "tiny-gl/workload.json").read_text())
+        document["textures"] = [{
+            "unit": 0, "target": 3553, "target_name": "2D",
+            "min_filter": 9728, "mag_filter": 9728,
+            "wrap_s": 33071, "wrap_t": 33071,
+            "gl_sampler": {"wrap_r": 10497, "min_lod": -1000.0,
+                           "max_lod": 1000.0, "lod_bias": 0.0,
+                           "base_level": 2, "max_level": 5,
+                           "compare_mode": 0, "compare_func": 515,
+                           "anisotropy": 1.0},
+            "levels": [{"level": 2, "width": 2, "height": 2,
+                        "internal_format": 32856, "layout": "BGRA8",
+                        "compressed": False, "row_stride": 8,
+                        "data": "pre-color"}]}]
         canonical = view(document)
         self.assertEqual(canonical["output"], "target-0")
         self.assertEqual(canonical["resources"], document["resources"])
         self.assertEqual(canonical["targets"][0]["id"], "target-0")
         self.assertEqual(canonical["programs"][0]["id"], "program-0")
+        texture = canonical["textures"][0]
+        self.assertEqual((texture["base_level"], texture["max_level"]),
+                         (2, 5))
+        sampler = canonical["operations"][0]["texture_bindings"][0]["sampler"]
+        self.assertEqual(sampler["min_filter"], 9728)
+        self.assertEqual(sampler["gl_sampler"]["wrap_r"], 10497)
 
 
 class OrderedWorkloadContractTests(unittest.TestCase):

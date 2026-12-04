@@ -221,8 +221,8 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     }
     CGLSetCurrentContext((CGLContextObj)context);
 
-    Eu4Buffer buffers[2];
-    Eu4Attribute attributes[3];
+    Eu4Buffer buffers[2] = {};
+    Eu4Attribute attributes[3] = {};
     Eu4TextureLevel levels[2] = {{
         .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
         .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
@@ -516,11 +516,11 @@ int main(int argc, char **argv) {
             return 2;
         }
 
-        Eu4Buffer buffers[2];
-        Eu4Attribute attributes[2];
-        Eu4Target target;
-        Eu4Program program;
-        Eu4Operation operation;
+        Eu4Buffer buffers[2] = {};
+        Eu4Attribute attributes[2] = {};
+        Eu4Target target = {};
+        Eu4Program program = {};
+        Eu4Operation operation = {};
         Eu4Workload workload;
         fill_shared_workload(&workload, &target, &program, &operation, seed,
                              vertices, buffers, attributes);
@@ -694,6 +694,11 @@ fragment float4 direct_fragment() {
             Eu4Workload metal_ordered = ordered;
             metal_ordered.programs = &direct_source;
             metal_ordered.program_count = 1;
+            if (eu4_workload_validate(&metal_ordered, reason, sizeof(reason)) !=
+                EU4_OK) {
+                fprintf(stderr, "direct Metal workload invalid: %s\n", reason);
+                return 4;
+            }
             const Eu4MetalProgram *table[1] = {&direct_program};
             Eu4MetalResources *metal = NULL;
             Eu4Status status = metal_prepare(metal_device, &metal_ordered, table,
@@ -793,7 +798,7 @@ fragment float4 direct_fragment() {
                 failures++;
             }
         }
-        Trial baseline;
+        Trial baseline = {};
         baseline.workload = workload;
         baseline.target = target;
         baseline.program = program;
@@ -802,12 +807,7 @@ fragment float4 direct_fragment() {
         baseline.attributes[1] = attributes[1];
         baseline.buffers[0] = buffers[0];
         baseline.buffers[1] = buffers[1];
-        baseline.workload.targets = &baseline.target;
-        baseline.workload.programs = &baseline.program;
-        baseline.workload.operations = &baseline.operation;
-        baseline.workload.buffers = baseline.buffers;
-        baseline.operation.value.draw.attributes = baseline.attributes;
-        Trial trial;
+        Trial trial = {};
         auto reset = [&] { reset_fixture(&trial, &baseline); };
         auto expect = [&](const char *label, Eu4Status status,
                           const char *fragment = nullptr) {

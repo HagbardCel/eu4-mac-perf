@@ -166,14 +166,12 @@ struct Eu4MetalDrawRecord {
     __strong id<MTLBuffer> uniform_buffer = nil;
     size_t uniform_size = 0;
     MTLIndexType index_type = MTLIndexTypeUInt16;
-    uint32_t index_width = 0;
 };
 
+enum { EU4_METAL_CLEAR_NONE = 0, EU4_METAL_CLEAR_FAST, EU4_METAL_CLEAR_DRAW };
+
 struct Eu4MetalClearRecord {
-    bool color_clear = false;   /* colour clear requested and any channel writable */
-    bool fast_color = false;    /* full, unmasked clear can use loadActionClear */
-    bool zero_color = false;    /* effective scissor empties the colour clear */
-    bool draw_color = false;
+    uint8_t color = EU4_METAL_CLEAR_NONE;
     uint32_t clear_pipeline = 0;
     bool clear_depth = false;
     bool clear_stencil = false;
@@ -2138,8 +2136,6 @@ static Eu4Status prepare_draws(Eu4MetalResources *resources, char *reason,
         if (draw->draw.indexed) {
             record.index_type = draw->draw.index_type == 0x1403u
                                     ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32;
-            record.index_width =
-                record.index_type == MTLIndexTypeUInt16 ? 2u : 4u;
         }
         status = pack_uniforms(
             resources, draw, description,
@@ -2164,25 +2160,25 @@ static Eu4Status prepare_clears(Eu4MetalResources *resources, char *reason,
     const size_t operations = workload->operation_count;
     resources->clear_records.resize(operations);
     for (size_t i = 0; i < operations; i++) {
-        Eu4Operation operation = workload->operations[i];
-        if (operation.kind != EU4_OP_CLEAR) continue;
-        const Eu4Clear *clear = &operation.value.clear;
+        const Eu4Operation *operation = &workload->operations[i];
+        if (operation->kind != EU4_OP_CLEAR) continue;
+        const Eu4Clear *clear = &operation->value.clear;
         const Eu4Target *target = &workload->targets[clear->target];
         Eu4MetalClearRecord &record = resources->clear_records[i];
         bool any_color = false;
         for (int channel = 0; channel < 4; channel++) {
             if (clear->state.color_mask[channel]) any_color = true;
         }
-        record.color_clear = (clear->mask & EU4_CLEAR_COLOR) != 0 && any_color;
-        record.zero_color = clear->state.scissor &&
+        const bool zero_area = clear->state.scissor &&
             (clear->state.scissor_box[2] <= 0 || clear->state.scissor_box[3] <= 0);
-        if (record.color_clear && !record.zero_color) {
+        if ((clear->mask & EU4_CLEAR_COLOR) != 0 && any_color && !zero_area) {
             const bool full = !clear->state.scissor ||
                               scissor_full(clear->state.scissor_box,
                                            target->width, target->height);
-            record.fast_color = all_color_channels_writable(&clear->state) && full;
-            if (!record.fast_color) {
-                record.draw_color = true;
+            record.color = (all_color_channels_writable(&clear->state) && full)
+                               ? EU4_METAL_CLEAR_FAST
+                               : EU4_METAL_CLEAR_DRAW;
+            if (record.color == EU4_METAL_CLEAR_DRAW) {
                 Eu4Status status = ensure_clear_pipeline(
                     resources, resources->targets[clear->target].color_format,
                     (MTLColorWriteMask)eu4_gfx_color_write_mask(
@@ -2207,9 +2203,9 @@ static Eu4Status prepare_updates(Eu4MetalResources *resources, char *reason,
     const size_t operations = workload->operation_count;
     resources->update_records.resize(operations);
     for (size_t i = 0; i < operations; i++) {
-        Eu4Operation operation = workload->operations[i];
-        if (operation.kind != EU4_OP_BUFFER_UPDATE) continue;
-        const Eu4BufferUpdate *update = &operation.value.buffer_update;
+        const Eu4Operation *operation = &workload->operations[i];
+        if (operation->kind != EU4_OP_BUFFER_UPDATE) continue;
+        const Eu4BufferUpdate *update = &operation->value.buffer_update;
         Eu4MetalUpdateRecord &record = resources->update_records[i];
         if (update->data.size == 0) continue;
         if (resources->buffers[update->buffer] == nil) {
@@ -2506,8 +2502,8 @@ static Eu4Status execute_clear(Eu4MetalResources *resources, size_t index,
         }
         [encoder endEncoding];
     }
-    if (!record.color_clear || record.zero_color) return EU4_OK;
-    if (record.fast_color) {
+    if (record.color == EU4_METAL_CLEAR_NONE) return EU4_OK;
+    if (record.color == EU4_METAL_CLEAR_FAST) {
         MTLRenderPassDescriptor *pass =
             [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = target_entry.color;
@@ -2525,7 +2521,7 @@ static Eu4Status execute_clear(Eu4MetalResources *resources, size_t index,
         [encoder endEncoding];
         return EU4_OK;
     }
-    if (!record.draw_color) {
+    if (record.color != EU4_METAL_CLEAR_DRAW) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "a recorded clear has no executable colour path");
     }
@@ -2870,6 +2866,10 @@ Eu4Status metal_prepare_readback(Eu4MetalResources *resources,
                           "target was supplied");
     }
     *texture = nil;
+    if (resources->execution_failed) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "execution already failed; readback is not admitted");
+    }
     if (target_index >= resources->targets.size()) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the requested readback target is not prepared");
@@ -2879,7 +2879,10 @@ Eu4Status metal_prepare_readback(Eu4MetalResources *resources,
     if (status != EU4_OK) return status;
     status = ensure_target_initialized(resources, target_index, command, reason,
                                        reason_size);
-    if (status != EU4_OK) return status;
+    if (status != EU4_OK) {
+        resources->execution_failed = true;
+        return status;
+    }
     *texture = resources->targets[target_index].color;
     return EU4_OK;
 }

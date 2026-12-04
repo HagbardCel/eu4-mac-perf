@@ -260,6 +260,53 @@ def ordered_fixture(destination: Path) -> tuple[Path, dict]:
     document["textures"] = []
     return directory, document
 
+def ordered_target(identity: str, *, clear=(0, 0, 0, 1), **overrides) -> dict:
+    """One canonical clear-initialized ordered target declaration."""
+    target = {"id": identity, "width": 4, "height": 4,
+              "internal_format": 32856, "samples": 1, "depth_bits": 0,
+              "stencil_bits": 0, "color_bits": [8, 8, 8, 8], "srgb": False,
+              "initialization": "clear", "clear_color": list(clear)}
+    target.update(overrides)
+    return target
+
+
+def fill_program(directory: Path, document: dict, identity: str = "fill") -> None:
+    """Declare the shared fill program over its two fixture sources."""
+    add_resource(directory, document, "shader-fill-vertex", FILL_VERTEX)
+    add_resource(directory, document, "shader-fill-fragment",
+                 FILL_COLOUR_FRAGMENT)
+    document["programs"] = [{
+        "id": identity, "vertex": {"source": "shader-fill-vertex"},
+        "fragment": {"source": "shader-fill-fragment"}}]
+
+
+def colour_uniform(name: str, identity: str) -> dict:
+    return {"name": name, "type": "float", "components": 4, "elements": 1,
+            "buffer": identity}
+
+
+def draw_operation(target: str, program: str, *, attributes=None, uniforms=(),
+                   samplers=(), texture_bindings=(), state=None,
+                   draw=None) -> dict:
+    """One canonical draw operation with the fixture defaults filled in."""
+    return {
+        "kind": "draw", "target": target, "program": program,
+        "state": state if state is not None else render_state(),
+        "draw": draw if draw is not None else {
+            "mode": 4, "first": 0, "count": 6, "indexed": False,
+            "base_vertex": 0, "instance_count": 1},
+        "attributes": attributes if attributes is not None else [attribute()],
+        "uniforms": list(uniforms), "samplers": list(samplers),
+        "texture_bindings": list(texture_bindings)}
+
+
+def clear_operation(target: str, color, *, mask: int = 0x4000, state=None,
+                    depth: float = 1.0, stencil: int = 0) -> dict:
+    return {"kind": "clear", "target": target, "mask": mask,
+            "color": list(color), "depth": depth, "stencil": stencil,
+            "state": state if state is not None else render_state()}
+
+
 def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
     """One analytically specified ordered continuity workload.
 
@@ -317,46 +364,32 @@ def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
         if indexed:
             draw.update(index_type=5123, index_buffer="indices",
                         index_offset=0)
-        return {
-            "kind": "draw", "target": "scene", "program": "fill",
-            "state": state(color_mask=color_mask),
-            "draw": draw,
-            "attributes": [fill_attribute],
-            "uniforms": [
+        return draw_operation(
+            "scene", "fill", attributes=[fill_attribute],
+            state=state(color_mask=color_mask), draw=draw,
+            uniforms=[
                 {"name": "u_Offset", "type": "float", "components": 2,
                  "elements": 1, "buffer": offset_id},
-                {"name": "u_Color", "type": "float", "components": 4,
-                 "elements": 1, "buffer": colour_id}],
-        }
+                colour_uniform("u_Color", colour_id)])
 
     def sample(box) -> dict:
-        return {
-            "kind": "draw", "target": "output", "program": "sample",
-            "state": state(scissor=box),
-            "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
-                     "base_vertex": 0, "instance_count": 1},
-            "attributes": [sample_attribute],
-            "texture_bindings": [{"unit": 0, "texture": "surface",
-                                  "sampler": sampler}],
-            "samplers": [{"name": "MapSampler", "unit": 0}],
-        }
+        return draw_operation(
+            "output", "sample", attributes=[sample_attribute],
+            state=state(scissor=box),
+            texture_bindings=[{"unit": 0, "texture": "surface",
+                               "sampler": sampler}],
+            samplers=[{"name": "MapSampler", "unit": 0}])
 
     def clear(target, color, box=None) -> dict:
-        return {"kind": "clear", "target": target, "mask": 16384,
-                "color": color, "depth": 1.0, "stencil": 0,
-                "state": state(scissor=box)}
+        return clear_operation(target, color, state=state(scissor=box))
 
     document["programs"] = [
         {"id": "fill", "vertex": {"source": "shader-fill-vertex"},
          "fragment": {"source": "shader-fill-fragment"}},
         {"id": "sample", "vertex": {"source": "shader-sample-vertex"},
          "fragment": {"source": "shader-sample-fragment"}}]
-    base_target = {"width": 4, "height": 4, "internal_format": 32856,
-                   "samples": 1, "depth_bits": 0, "stencil_bits": 0,
-                   "color_bits": [8, 8, 8, 8], "srgb": False,
-                   "initialization": "clear", "clear_color": [0, 0, 0, 1]}
-    scene = dict(base_target, id="scene", color_texture="surface")
-    output = dict(base_target, id="output")
+    scene = ordered_target("scene", color_texture="surface")
+    output = ordered_target("output")
     document["targets"] = [scene, output]
     document["textures"] = [{"id": "surface", "target": 3553,
                              "base_level": 0, "max_level": 0, "levels": []}]
