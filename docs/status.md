@@ -344,8 +344,10 @@ qualified.
 | Ordered GL omission control | Exact independent omission image; differs from the ordinary result |
 | Source census | 21,908 maintained lines; F2 +2,994 over E2 18,914; combined +3,494 over the post-D2 base 18,414 |
 
-The synthetic `ordered-resource-continuity` package remains unchanged and is
-recorded in [docs/evidence.md](evidence.md). The ordered import record is
+The development-qualified source closure is `9707c6dc`; subsequent commits on
+the branch change tests and documentation only. The synthetic
+`ordered-resource-continuity` package remains unchanged and is recorded in
+[docs/evidence.md](evidence.md). The ordered import record is
 re-pinned to the corrected revision; the manifest, final and omission images and
 all 23 reference images retain their original identities. The protected
 inventory was re-verified: all 39 source and reference members match their
