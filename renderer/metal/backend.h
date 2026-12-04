@@ -128,6 +128,18 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
 id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,
                                     uint32_t target_index);
 
+/* Make one target's declared initialization available for readback on the
+ * existing command buffer and return its persistent colour texture. The lazy
+ * initialization model is unchanged: this is the same ensure_target_initialized
+ * the first real operation uses. It never allocates a replacement attachment,
+ * creates or submits another command buffer, or reinitializes an already
+ * initialized target. The adapter owns the encoded readback and submission. */
+Eu4Status metal_prepare_readback(Eu4MetalResources *resources,
+                                 uint32_t target_index,
+                                 id<MTLCommandBuffer> command,
+                                 id<MTLTexture> *texture, char *reason,
+                                 size_t reason_size);
+
 void metal_release(Eu4MetalResources *resources);
 
 #ifdef __cplusplus

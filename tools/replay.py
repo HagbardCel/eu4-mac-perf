@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -18,6 +19,25 @@ from tools.evidence import EvidenceError, admit_output
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
          "metal": REPO_ROOT / ".build/arm64/eu4-metal-host"}
+
+_OBSERVATION = re.compile(r"([0-9]+):([0-9]+)")
+_UINT32_MAX = 2**32 - 1
+
+
+def parse_observation(value: str) -> tuple[int, int]:
+    """The native host's exact <operation>:<target> domain.
+
+    The native parser accepts only decimal digits separated by one colon and
+    rejects values above UINT32_MAX. Python agrees instead of normalizing signs,
+    whitespace, underscores or oversized values into a valid request.
+    """
+    match = _OBSERVATION.fullmatch(value)
+    if match is None:
+        raise ValueError(f"invalid --observe {value!r}: expected <operation>:<target>")
+    operation, target = (int(group) for group in match.groups())
+    if operation > _UINT32_MAX or target > _UINT32_MAX:
+        raise ValueError(f"invalid --observe {value!r}: value exceeds the native domain")
+    return operation, target
 
 
 def executable(backend: str) -> Path:
@@ -72,10 +92,9 @@ def main(argv: list[str] | None = None) -> int:
     observations = []
     for value in arguments.observe:
         try:
-            operation, target = value.split(":", 1)
-            observations.append((int(operation), int(target)))
+            observations.append(parse_observation(value))
         except ValueError as invalid:
-            parser.error(f"invalid --observe {value!r}: {invalid}")
+            parser.error(str(invalid))
     try:
         report = replay(arguments.backend, arguments.input, arguments.out,
                         program=arguments.program, timeout=arguments.timeout,

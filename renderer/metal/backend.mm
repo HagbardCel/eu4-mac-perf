@@ -2926,6 +2926,34 @@ id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,
     return resources->targets[target_index].color;
 }
 
+Eu4Status metal_prepare_readback(Eu4MetalResources *resources,
+                                 uint32_t target_index,
+                                 id<MTLCommandBuffer> command,
+                                 id<MTLTexture> *texture, char *reason,
+                                 size_t reason_size) {
+    if (resources == NULL || command == nil || texture == NULL) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "no prepared workload, command buffer or readback "
+                          "target was supplied");
+    }
+    *texture = nil;
+    if (target_index >= resources->targets.size()) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the requested readback target is not prepared");
+    }
+    if (resources->command == nil) {
+        resources->command = command;
+    } else if (resources->command != command) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "a prepared execution is bound to one command buffer");
+    }
+    Eu4Status status = ensure_target_initialized(resources, target_index,
+                                                 command, reason, reason_size);
+    if (status != EU4_OK) return status;
+    *texture = resources->targets[target_index].color;
+    return EU4_OK;
+}
+
 void metal_release(Eu4MetalResources *resources) {
     delete resources;
 }

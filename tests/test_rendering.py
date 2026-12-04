@@ -10,12 +10,13 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 from tests import support
-from tests.support import (FILL_FRAGMENT, FILL_VERTEX, SAMPLE_FRAGMENT,
-                           SAMPLE_VERTEX)
+from tests.support import (FILL_COLOUR_FRAGMENT, FILL_FRAGMENT, FILL_VERTEX,
+                           SAMPLE_FRAGMENT, SAMPLE_VERTEX)
 from tools.compare import (canonical_pixels, compare_observations,
                            compare_pixels)
 from tools.evidence import root, sha256_bytes, sha256_file, workload_record
@@ -55,6 +56,17 @@ class RenderingTests(unittest.TestCase):
              "--unknown", "value"], capture_output=True, text=True)
         self.assertEqual(completed.returncode, 2)
         self.assertIn("unknown argument", completed.stderr)
+        # The public CLI accepts exactly the native argument domain instead of
+        # normalizing signs, whitespace, underscores or oversized values.
+        for value in ("+1:2", "-1:2", "1:4294967296", "1_0:2", " 1:2"):
+            with self.subTest(cli=value):
+                completed = subprocess.run(
+                    [sys.executable, "-m", "tools.replay", "--backend", "gl",
+                     "--input", str(support.FIXTURES / "tiny-gl"),
+                     "--out", str(support.scratch(self)),
+                     "--observe", value],
+                    cwd=support.REPO_ROOT, capture_output=True, text=True)
+                self.assertEqual(completed.returncode, 2, value)
 
     def test_rgb8_target_rejects_srgb_declaration(self):
         directory, document = support.copy("tiny-gl", support.scratch(self))
@@ -1132,8 +1144,17 @@ vertex vout vertex_main(vin in [[stage_in]],
         support.host(self, "metal")
         directory, document, _reference = support.ordered_continuity(
             support.scratch(self))
+        # Declare the not-yet-referenced output attachment to clear red. The
+        # recorded clear at operation 1 still overwrites it with yellow, so the
+        # final result is unchanged while an uninitialized read is detectable.
+        document["targets"][1]["clear_color"] = [1, 0, 0, 1]
+        support.write_workload(directory, document)
         program = support.translate(self, directory)
-        schedule = [(2, 0), (3, 1), (10, 1)]
+        # Operation 0 does not reference the output target, which is declared to
+        # clear yellow. Observing it there must establish that declared state:
+        # OpenGL initializes every attachment during preparation, while Metal
+        # initializes lazily and must do so on the observation's command buffer.
+        schedule = [(0, 1), (2, 0), (3, 1), (10, 1)]
         operation_count = len(document["operations"])
 
         runs = {}
@@ -1164,8 +1185,13 @@ vertex vout vertex_main(vin in [[stage_in]],
             candidate_dir=metal_out, first_operation=0,
             operation_count=operation_count)
         self.assertEqual(report["status"], "exact", report)
-        self.assertEqual(len(report["matched_observations"]), 3)
-        self.assertIsNone(report["verified_prefix"])
+        self.assertEqual(len(report["matched_observations"]), 4)
+        self.assertEqual(report["verified_prefix"],
+                         {"first_operation": 0, "last_operation": 0})
+        initial = next(item for item in gl_manifest["observations"]
+                       if (item["operation"], item["target"]) == (0, 1))
+        self.assertEqual((gl_out / initial["file"]).read_bytes(),
+                         bytes([0, 0, 255, 255]) * 16)
 
         # Mutate an upstream producer and evaluate the same fixture through
         # the same comparator on both backends.
@@ -1196,7 +1222,8 @@ vertex vout vertex_main(vin in [[stage_in]],
             self.assertEqual(causal["status"], "divergent", causal)
             self.assertEqual(
                 causal["first_observed_divergence"]["operation"], 2)
-            self.assertIsNone(causal["verified_prefix"])
+            self.assertEqual(causal["verified_prefix"],
+                             {"first_operation": 0, "last_operation": 0})
             comparisons = {(item["operation"], item["target"]):
                            item["statistics"] for item in causal["comparisons"]}
             for boundary in ((2, 0), (3, 1)):
@@ -1208,6 +1235,23 @@ vertex vout vertex_main(vin in [[stage_in]],
             reference_dir=mutated_gl_out, candidate_dir=mutated_metal_out,
             first_operation=0, operation_count=operation_count)
         self.assertEqual(cross["status"], "exact", cross)
+
+        # The public comparator CLI exposes the same evidence through both
+        # modes and distinguishes exact, divergent and incomplete evidence.
+        def compare_cli(reference_dir, candidate_dir):
+            return subprocess.run(
+                [sys.executable, "-m", "tools.compare",
+                 "--reference-manifest", str(reference_dir / "observations.json"),
+                 "--actual-manifest", str(candidate_dir / "observations.json")],
+                cwd=support.REPO_ROOT, capture_output=True, text=True).returncode
+
+        self.assertEqual(compare_cli(gl_out, metal_out), 0)
+        self.assertEqual(compare_cli(gl_out, mutated_gl_out), 1)
+        incomplete = support.scratch(self) / "candidate"
+        shutil.copytree(metal_out, incomplete)
+        missing = json.loads((incomplete / "observations.json").read_text())
+        (incomplete / missing["observations"][0]["file"]).unlink()
+        self.assertEqual(compare_cli(gl_out, incomplete), 2)
 
         directory, document = support.copy("tiny-gl", support.scratch(self))
         support.add_resource(
@@ -1252,7 +1296,6 @@ vertex vout vertex_main(vin in [[stage_in]],
         red = bytes([0, 0, 255, 255])
         blue = bytes([255, 0, 0, 255])
         self.assertEqual(observed, (red * 5) * 2 + blue * 5)
-
 
     def test_texture_formats_levels_and_sampler_state(self):
         support.host(self, "gl")

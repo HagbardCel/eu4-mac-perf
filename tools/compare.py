@@ -312,25 +312,54 @@ def compare_observations(reference: dict, candidate: dict, *,
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
-    parser = argparse.ArgumentParser(description="Compare two rendered images exactly.")
-    parser.add_argument("--reference", required=True, type=Path)
-    parser.add_argument("--actual", required=True, type=Path)
-    parser.add_argument("--width", required=True, type=int)
-    parser.add_argument("--height", required=True, type=int)
+    parser = argparse.ArgumentParser(
+        description="Compare two images or two ordered observation manifests exactly.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--reference", type=Path)
+    mode.add_argument("--reference-manifest", type=Path,
+                      help="reference observations.json; payloads are relative to it")
+    parser.add_argument("--actual", type=Path)
+    parser.add_argument("--actual-manifest", type=Path,
+                        help="candidate observations.json; payloads are relative to it")
+    parser.add_argument("--width", type=int)
+    parser.add_argument("--height", type=int)
     parser.add_argument("--reference-layout", default="BGRA8")
     parser.add_argument("--reference-origin", default="lower_left")
     parser.add_argument("--actual-layout", default="BGRA8")
     parser.add_argument("--actual-origin", default="top_left")
+    parser.add_argument("--first-operation", type=int, default=0)
+    parser.add_argument("--operation-count", type=int)
     arguments = parser.parse_args(argv)
-    result = compare_files(
-        arguments.reference, arguments.actual,
-        width=arguments.width, height=arguments.height,
-        reference_layout=arguments.reference_layout,
-        reference_origin=arguments.reference_origin,
-        actual_layout=arguments.actual_layout,
-        actual_origin=arguments.actual_origin)
-    print(json.dumps(result, indent=2, sort_keys=True))
-    return 0 if result["exact"] else 1
+    try:
+        if arguments.reference_manifest is not None:
+            if arguments.actual_manifest is None:
+                parser.error("--reference-manifest requires --actual-manifest")
+            reference_dir = arguments.reference_manifest.parent
+            candidate_dir = arguments.actual_manifest.parent
+            result = compare_observations(
+                json.loads(arguments.reference_manifest.read_text()),
+                json.loads(arguments.actual_manifest.read_text()),
+                reference_dir=reference_dir, candidate_dir=candidate_dir,
+                first_operation=arguments.first_operation,
+                operation_count=arguments.operation_count)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return {"exact": 0, "divergent": 1}.get(result["status"], 2)
+        if arguments.actual is None or arguments.actual_manifest is not None:
+            parser.error("--reference requires --actual and no --actual-manifest")
+        if arguments.width is None or arguments.height is None:
+            parser.error("image comparison requires --width and --height")
+        result = compare_files(
+            arguments.reference, arguments.actual,
+            width=arguments.width, height=arguments.height,
+            reference_layout=arguments.reference_layout,
+            reference_origin=arguments.reference_origin,
+            actual_layout=arguments.actual_layout,
+            actual_origin=arguments.actual_origin)
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0 if result["exact"] else 1
+    except (EvidenceError, OSError, ValueError) as refused:
+        print(f"compare: {refused}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
