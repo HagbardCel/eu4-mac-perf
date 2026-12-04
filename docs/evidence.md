@@ -132,15 +132,19 @@ OpenGL observation before the package was admitted.
 | Evidence tier | `synthetic` |
 | Imported source revision | `1b27ebda` |
 | Development self-test report SHA-256 | `d374e2bc359df0cfd3b554421cf6f6eab29706fea9764432b96479c7feea015e` |
+| Independent qualification report SHA-256 | `e404803e257c0d2a622b2934b4f067fb8119209679021ec6be7027359efe7819` |
 
 The two qualification cases `ordered-gl` and `ordered-metal` reference this one
 protected input. The GL runner compares every restore/post image, the effective draw descriptor,
 native buffer and attachment identity, sampled attachment payloads and the
 omission result. The Metal runner executes the derived program index twice and
-requires identical raw results and an exact final image. The report at
+requires identical raw results and an exact final image. The independent
+qualification report at
+`$EU4_EVIDENCE_ROOT/qualification/f2-independent-ac709990/qualification.json`
+reports aggregate `pass` and all ten cases `exact`. The development self-test at
 `$EU4_EVIDENCE_ROOT/qualification/f2-development-ac709990-r1/qualification.json`
-is a development self-test, not an independent qualification. Neither runner receives
-the protected reference during candidate execution.
+is not an independent qualification. Neither runner receives the protected
+reference during candidate execution.
 
 The retained authentic `menu-frame` evidence still has no admitted normalized
 ordered workload. This synthetic package establishes the execution and

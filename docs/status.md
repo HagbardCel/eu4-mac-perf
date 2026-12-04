@@ -4,98 +4,29 @@
 
 | Record | Value |
 | --- | --- |
-| Candidate commit | `a8cce65cf8aaf10d269fb2ab21f2772330faa6a4`, clean candidate checkout |
-| Approved validator commit | `a8cce65cf8aaf10d269fb2ab21f2772330faa6a4`, clean, distinct validator checkout |
-| Operator approval | 2026-12-03, source-review candidate and validator revision, E2 final acceptance |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/e2-final-a8cce65c/qualification.json` |
-| Report SHA-256 | `e1d43be0b47e6bde869dd12616376581cc545cf8fc65c152f6666e20a15e6d56` |
-| Verdict | Independent `pass`, all eight mandatory cases `exact` |
+| Candidate commit | `ac709990ac9cceda182331a75fee72986a436f03`, clean candidate checkout |
+| Approved validator commit | `ac709990ac9cceda182331a75fee72986a436f03`, clean, distinct validator checkout |
+| Operator approval | 2026-12-04, authorized F2 final independent qualification |
+| Report | `$EU4_EVIDENCE_ROOT/qualification/f2-independent-ac709990/qualification.json` |
+| Report SHA-256 | `e404803e257c0d2a622b2934b4f067fb8119209679021ec6be7027359efe7819` |
+| Verdict | Independent `pass`, all ten mandatory cases `exact` |
 | Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
-| Protected evidence integrity | 3,816 regular files under `original/`, `workloads/` and `import/`: 3,750 before the isolated publication, 19 authorized isolated-publication paths and 47 externally admitted ordered-resource paths. The qualifier verified every pinned authentic workload, reference, seed and import-record identity; E2 performed no writes under the evidence root. |
-| Final source census | 18,914 physical LOC, including 14,451 implementation and enabling LOC and 4,463 test LOC; +500 against `ee225444`. [Accounting](budget.md) |
+| Protected evidence integrity | Ordered inventory: 39 source/reference members verified; manifest `1d4893d2…`, import digest `04104769…`; no writes to protected workload, reference or import paths. Qualification observations and report are under `qualification/f2-independent-ac709990/` |
+| Final source census | 21,910 physical LOC, including 16,751 implementation and enabling LOC and 5,159 test LOC; F2 +2,996 over E2 `91d0744d`. [Accounting](budget.md) |
 
 The report retains the per-case build recipes, candidate source digests,
 compiler and SDK identities, executable digests, evidence and import-record
-identities and the native observations that were compared. The eight mandatory
+identities and the native observations that were compared. The ten mandatory
 cases are `synthetic-gl`, `offscreen`, `offscreen-isolated-capture`, `sprite`,
-`translated-geometry`, `translated-bindings`, `constant-buffer` and
-`offscreen-metal-translated`; each returned `exact` and the aggregate verdict
-was `pass`. Candidate and validator revisions are identical and both checkouts
-were clean and distinct.
-
-This qualification covers the automatic authentic shader translation, the
-array-aware Metal executable description, the trusted adapter and host, and the
-current redevelopment source closure. It does not establish ordered
-multi-operation Metal execution (which Metal refuses) or behaviour outside the
-eight retained cases.
-
-### Historical D2 qualification (seven-case scope)
-
-| Record | Value |
-| --- | --- |
-| Candidate commit | `0038b59a580fb7e264febf05bc5a0d57a0862133`, clean candidate checkout |
-| Approved validator commit | `0038b59a580fb7e264febf05bc5a0d57a0862133`, clean, distinct validator checkout |
-| Operator approval | 2026-12-03, exact D2 validator revision, protected publication and final case registration |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/d2-isolated-20261203T220837Z/qualification.json` |
-| Report SHA-256 | `245cf5e6a911b82fd55311e4e9c27bc5400872f8e04b20f922b5840eb564f5e6` |
-| Verdict | Independent `pass`, all seven cases of the then-current scope `exact` |
-| Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
-| Final source census | 18,414 physical LOC, including 14,125 implementation and enabling LOC and 4,289 test LOC. [Accounting](budget.md) |
-
-This receipt is retained as the historical D2 authority; the E2 receipt above
-supersedes it.
-
-### Historical integrated qualification (six-case scope)
-
-| Record | Value |
-| --- | --- |
-| Candidate commit | `c55b20714f4f89599497d10760d215db3d3ae878`, clean candidate checkout |
-| Approved validator commit | `c55b20714f4f89599497d10760d215db3d3ae878`, clean, distinct validator checkout |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/integrated-c55b2071/qualification.json` |
-| Report SHA-256 | `e44db3e06222010d4a7fc037eefd218eb876c89d45d46efb5f1fe410d320a25f` |
-| Verdict | Independent `pass`, all six cases of the then-current scope `exact` |
-| Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
-| Final source census | 18,043 physical LOC, including 13,908 implementation and enabling LOC and 4,135 test LOC. [Accounting](budget.md) |
-
-This was the current integrated authority before D2. It is retained as a
-historical record; the D2 receipt above supersedes it.
-
-### Isolated C2 qualification (not the combined implementation)
-
-| Record | Value |
-| --- | --- |
-| Candidate commit | `c8aa27c4f70d4badf7af128560155739af2d676d`, clean candidate checkout |
-| Approved validator commit | `c8aa27c4f70d4badf7af128560155739af2d676d`, clean, distinct validator checkout |
-| Operator approval | 2026-12-03, exact frozen revision and trusted source closure; +898 net maintained LOC allocation |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/c2-final-c8aa27c4/qualification.json` |
-| Report SHA-256 | `4e0600e9898022ad1ee3aa33422fa69d3f4b218e19eee513e4e737a365cfd247` |
-| Verdict | Independent `pass`, all six mandatory cases `exact` |
-| Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
-| Protected evidence integrity | All 3,835 protected paths accounted for: 3,819 previously recorded paths plus 16 authorized additions. All admitted identities were preserved. |
-| Final source census | 15,758 physical LOC on the isolated base, including 12,342 implementation and enabling LOC and 3,416 test LOC. [Accounting](budget.md) |
-
-This receipt qualified the shader-resource expansion on top of `3fd10fd0`. It
-does not qualify the integrated revision, which includes the ordered-execution
-work merged after it. The six mandatory cases were `synthetic-gl`, `offscreen`,
-`sprite`, `translated-geometry`, `translated-bindings` and `constant-buffer`;
-each returned `exact` and the aggregate verdict was `pass`.
-
-### Historical consolidated qualification (five-case scope)
-
-| Record | Value |
-| --- | --- |
-| Candidate commit | `51fe739b691049fd8032494dc48ed8f7b2f592e8`, clean candidate checkout |
-| Approved validator commit | `51fe739b691049fd8032494dc48ed8f7b2f592e8`, clean, distinct validator checkout |
-| Operator approval | 2026-12-03, exact validator revision and source census |
-| Report | `$EU4_EVIDENCE_ROOT/qualification/consolidation-51fe739-20261203T173926Z/qualification.json` |
-| Report SHA-256 | `0e9db19c8cd8936e66ae734fb5de4aa8800126e86a741123b867e3861a69271f` |
-| Verdict | Independent `pass`, all five cases of the approved scope `exact` |
-| Environment | macOS build `26A434` on arm64, authentic offscreen OpenGL under x86-64 translation |
-| Protected evidence integrity | All five retained references and import records verified. The inventory of 3,819 protected paths was unchanged. |
-| Final source census | 14,860 physical LOC, including 11,760 implementation and enabling LOC and 3,100 test LOC. [Accounting](budget.md) |
-
-This five-case receipt is retained unchanged as the historical consolidated
-baseline. It is not the current authority.
+`translated-geometry`, `translated-bindings`, `constant-buffer`, `ordered-gl`,
+`ordered-metal` and `offscreen-metal-translated`; each returned `exact` and the
+aggregate verdict was `pass`. Candidate and validator revisions are identical
+and both checkouts were clean and distinct. The ordered GL receipt retains all
+seven restore/post pairs and omission observations; the ordered Metal receipt
+retains two identical final executions and the pinned sampled-content and native
+continuity observations. The reviewed integrated base `redevelopment` remains
+`b2fec46c`. Commits after `ac709990` are documentation only; the evidence import
+record was preserved rather than re-pinned in the final correction round.
 
 ## Authentic translated Metal execution — independently qualified
 
@@ -137,7 +68,7 @@ verdict `pass`. The dither differential was also reproduced on the x86-64
 OpenGL host with the recorded legacy context: 16 distinct colours, byte-identical
 output with `GL_DITHER` on and off, and an exact 0/16-pixel comparison.
 
-## Ordered execution — development, not qualified
+## Ordered OpenGL execution — historical development controls
 
 The OpenGL backend now executes the ordered form of the workload contract in
 addition to the frozen single-draw form. The implementation on branch
@@ -148,9 +79,10 @@ buffer updates that preserve identity, attachment contents that survive
 framebuffer switches, sampler-state restoration and render-target sampling
 through the target's own texture are implemented and development-tested.
 
-The integrated six-case qualification covers the two translated shader cases
-and the frozen single-draw scope; ordered multi-operation semantics remain
-development-tested and are not independently qualified. Development evidence:
+The integrated six-case qualification at that historical revision covered the
+two translated shader cases and the frozen single-draw scope. Ordered
+multi-operation semantics are now independently qualified in the current F2
+receipt above. Development evidence:
 
 | Control | Result |
 | --- | --- |
@@ -355,21 +287,40 @@ all 23 reference images retain their original identities. The protected
 inventory was re-verified: all 39 source and reference members match their
 recorded byte counts and SHA-256 identities.
 
-### Qualification blockers and decisions
+### Independent qualification receipt
 
-1. **Approved validator revision.** `renderer/metal/backend.h`,
-   `renderer/adapter_metal.mm`, `validation/qualify.py` and the shared draw
-   semantics are trusted sources. The existing approved validator cannot
-   qualify this ABI. No aggregate pass is claimed.
-2. **Ten declared cases.** E2’s eight cases remain mandatory; F2 adds
-   `ordered-gl` and `ordered-metal`. The approved receipt covers E2’s eight at
-   `a8cce65c`; the two ordered cases await an approved validator revision.
-3. **Allocation.** F2 is within all three limits: implementation +2,300, tests
-   +696 and total +2,996. No increase is requested.
-4. **No authentic full-frame claim.** The retained `menu-frame` evidence still
-   has no admitted normalized ordered workload. This change establishes ordered
-   execution and synthetic continuity qualification, not complete authentic
-   frame replay.
+The approved candidate and validator revision is
+`ac709990ac9cceda182331a75fee72986a436f03`. The independent run used two
+distinct clean checkouts at that revision; both HEADs were verified and both
+worktrees were clean. `redevelopment` was verified at the reviewed integrated
+base `b2fec46cbee1c74f26ab37386cf098d3268bc574`.
+
+The full `validation.qualify` CLI was run from the validator checkout without
+`--self-test` and without selecting an individual case. All ten mandatory cases
+reported `exact` and the aggregate verdict reported `pass`. The report is
+retained at
+`$EU4_EVIDENCE_ROOT/qualification/f2-independent-ac709990/qualification.json`
+with SHA-256
+`e404803e257c0d2a622b2934b4f067fb8119209679021ec6be7027359efe7819`.
+
+The receipt records the candidate source identities, including
+`renderer/draw_semantics.h` (`165cbdc4…`), `renderer/gl/backend.c`
+(`4d083f34…`), `renderer/metal/backend.mm` (`1837a48f…`) and the translator
+(`da34c72a…`); the Xcode clang/clang++/ld and SDK identities; the macOS build
+`26A434`; the per-case architecture, environment and executable identities; and
+the retained observations. The ordered GL case retains all seven restore/post
+pairs and the omission observations; the ordered Metal case retains two identical
+final executions. The pinned sampled-content digests, native resource
+continuity and protected reference identities all passed.
+
+### Remaining decisions
+
+- **Allocation.** F2 is within all three limits: implementation +2,300, tests
+  +696 and total +2,996. No increase is requested.
+- **No authentic full-frame claim.** The retained `menu-frame` evidence still has
+  no admitted normalized ordered workload. This receipt establishes ordered
+  execution and synthetic continuity qualification, not complete authentic frame
+  replay.
 
 ### Remaining review items
 
@@ -445,7 +396,7 @@ Two commands, in this order:
 | Bounded shader translation | `tools/shader_translate.py` | GLSL 1.20 subset (scalar or `vec2`/`vec3`/`vec4` attributes and varyings, ordinary floating-point scalar/vector uniforms and literal one-dimensional float arrays, one `gl_FragColor`, one or more `sampler2D` bindings on captured units, self-contained preprocessing) validated as original GLSL 1.20, preprocessed by the same compiler and then compiled through glslang and SPIRV-Cross. Captured attribute locations and widths, one program-wide varying assignment, captured sampler units, one canonical captured array name, a collision-free fragment-output and uniform-block name, and the OpenGL-to-Metal clip-depth conversion are preserved. External includes, other extensions and surviving unsupported directives are refused; active explicit-LOD, projection, depth-comparison, fetch and gather operations are refused from the generated SPIR-V rather than from unreachable text. Coordinate/orientation built-ins, derivative operations, matrices and non-float uniforms are refused. Sampled units are limited to the Metal sampler domain 0–15. It writes a separate derived artifact (format 2) and never amends the workload. Independently qualified for the mandatory synthetic translated-geometry and translated-bindings workloads and for `offscreen-metal-translated` within the current eight-case scope. |
 | Reconstructed engine function | `renderer/engine/gfx_set_constant_buffer.*` | `_GfxSetConstantBuffer` at RVA `0x15ec36a`, window `[0x15ec36a,0x15ec3b5)`, against the frozen 414-row emulated-original corpus. |
 | Comparison | `tools/compare.py` | Exact, layout- and origin-normalising, alpha preserving. No tolerance. |
-| Independent qualification | `validation/` | Ten declared mandatory cases, including the admitted `offscreen-isolated-capture` OpenGL execution, `offscreen-metal-translated`, and the two ordered continuity cases; confined compilation and execution, retained observations, independent Metal draw-omission control. The approved receipt at `a8cce65c` reports E2’s eight cases `exact` and aggregate `pass`; `ordered-gl` and `ordered-metal` await an approved validator revision. |
+| Independent qualification | `validation/` | Ten declared mandatory cases, including the admitted `offscreen-isolated-capture` OpenGL execution, `offscreen-metal-translated`, and the two ordered continuity cases; confined compilation and execution, retained observations, independent Metal draw-omission control. The independent F2 receipt at `ac709990` reports all ten mandatory cases `exact` and aggregate `pass`. |
 | Native single-draw observation | `tools/capture/gl_observation.c`, `tools/capture/gl_serialize.mm` | Implemented. The trusted observer and synthetic acquisition project the same serialized descriptors. Qualification compares applicable state against the pinned input and checks process-local identities across each submission. Observation can lack attachment initialization. |
 | Original-process interception | `tools/capture/gl_interpose.mm` | One prepared request, bounded selection, one-shot claim, exactly-once forwarding, executable/library identity and one directory-descriptor writer. Demonstrated with an injected x86-64 synthetic fixture and, on 2026-12-03, with the pinned original executable: one complete authentic transaction at caller `0xed7ba9`. The isolated BetterDisplay acquisition is published in protected evidence and independently qualified as `offscreen-isolated-capture`; the earlier direct launch remains development evidence. |
 | Capture preparation, verification and staging | `tools/capture.py` | The witness binds process, active counts, attachment continuity, the canonical replay workload and the post-draw observation. Raw verification checks integrity and the supported acquisition scope; original-EU4 admission additionally requires a matched main executable image and a valid nonzero image base, and validates a selected caller when present. Staging consumes the same verified request and observation bytes, requires the authentic tier and an explicit caller selector, enforces the native acquisition layout, refuses control-artifact aliases, copies the canonical input unchanged, separates the validator-only post-draw reference and writes an import record marked unverified. The isolated BetterDisplay acquisition is published in protected evidence and independently qualified; the earlier direct launch remains development evidence with unverified display isolation. Exact development replay remains the reusable check for retained inputs. |
@@ -736,8 +687,8 @@ Refused with a precise unsupported result, never approximated:
 | Capability | State |
 | --- | --- |
 | Static Ghidra research | implemented for the read-only query scope above; corpus export, custom databases, graph analysis and whole-program decompilation remain unimplemented |
-| General shader translation | bounded subset implemented, including preprocessing, ordinary float scalar/vector uniforms, bounded float uniform arrays and multiple sampled textures; all eight mandatory cases, including automatically translated authentic Metal, independently qualified at `a8cce65c`. Broader GLSL semantics remain unqualified |
-| Multi-operation rendering and resource lifetimes | ordered OpenGL and Metal execution implemented and development-tested; persistent resource lifetimes implemented; ordered Metal not independently qualified |
+| General shader translation | bounded subset implemented, including preprocessing, ordinary float scalar/vector uniforms, bounded float uniform arrays and multiple sampled textures; all ten mandatory cases, including automatically translated authentic Metal, independently qualified at `ac709990`. Broader GLSL semantics remain unqualified |
+| Multi-operation rendering and resource lifetimes | ordered OpenGL and Metal execution implemented; persistent resource lifetimes implemented; both ordered cases independently qualified at `ac709990` |
 | Complete menu-frame replay | not implemented |
 | Native observation and capture | bounded isolated-draw acquisition implemented; authentic selected-draw acquisition demonstrated for the documented domain, exact development replay established, isolated BetterDisplay acquisition admitted and independently qualified; complete-frame acquisition, general live integration and autonomous live acquisition remain unimplemented |
 | Live engine adapters over this workload contract | not implemented |
