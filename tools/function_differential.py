@@ -130,13 +130,17 @@ def evaluate(function: str, experiment: dict, host: Path,
         raise DifferentialError(
             "the declared experiment function does not match the requested function")
     original = _original_scope(experiment)
+    adapter = experiments.REGISTRY[function]
+    if adapter.get("original") != original["name"]:
+        raise DifferentialError(
+            "the declared original function is incomparable with the "
+            "candidate adapter")
     emulated = research.emulate(_emulation_request(experiment), timeout=300)
     if emulated.get("status") != "completed":
         raise DifferentialError(
             f"the original experiment did not complete: {emulated.get('status')}")
     result = emulated["result"]
     try:
-        adapter = experiments.REGISTRY[function]
         roles = adapter["roles"](experiment, result)
         protocol = adapter["protocol"](roles)
         observed, error = fc.run_host(host, protocol, scratch)

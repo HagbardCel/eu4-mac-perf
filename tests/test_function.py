@@ -37,8 +37,9 @@ class FunctionComparisonTests(unittest.TestCase):
             item for item in corpus["scenarios"]
             if fc.path_label(fc.hexint(item["r9d"])) == "explicit_length"
             and item["buffer_first_dword"] is None)
-        observed, error = fc.run_host(host, fc.scenario_protocol(scenario, context),
-                                      support.scratch(self))
+        observed, error = fc.run_host(
+            host, fc._protocol_text(fc.scenario_protocol(scenario, context)),
+            support.scratch(self))
         self.assertIsNone(error)
         expected = recorded[scenario["id"]]
         slot = int(scenario["slot"])
@@ -75,7 +76,8 @@ class FunctionComparisonTests(unittest.TestCase):
             self.assertIsNone(error)
             self.assertEqual(failures, [], value)
             observed, error = fc.run_host(
-                host, fc.force_wireframe_protocol(value, size), workdir)
+                host, fc._protocol_text(fc.force_wireframe_protocol(value, size)),
+                workdir)
             self.assertIsNone(error)
             observations[value] = observed
 

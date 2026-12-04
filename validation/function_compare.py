@@ -82,10 +82,8 @@ def force_wireframe_protocol(value: int, size: int = FORCE_WIREFRAME_SIZE) -> di
 
 def _protocol_text(spec: dict) -> str:
     if spec.get("function") == "gfx_force_wireframe":
-        lines = [spec["function"], f"{spec['value']:02x}", str(spec["size"])]
-        if "pre" in spec:
-            lines.append(spec["pre"])
-        return "\n".join(lines) + "\n"
+        return "\n".join((spec["function"], f"{spec['value']:02x}",
+                          str(spec["size"]))) + "\n"
     return "\n".join((
         spec["function"],
         str(spec["slot"]),
@@ -131,10 +129,12 @@ def identity_failures(scenarios_data: bytes, reference_data: bytes) -> list[str]
     return failures
 
 
-def run_host(host: Path, spec: dict, workdir: Path,
+def run_host(host: Path, stdin_text: str, workdir: Path,
              runner=None) -> tuple[dict | None, str | None]:
-    """Execute one declared input and return the host's observation."""
-    protocol = _protocol_text(spec)
+    """Execute one already serialized experiment input through the shared host."""
+    if not isinstance(stdin_text, str) or not stdin_text:
+        return None, "the host input is not serialized experiment text"
+    protocol = stdin_text
     command = [str(host)]
     try:
         if runner is None:
@@ -196,8 +196,9 @@ def compare_force_wireframe(value: int, size: int, observed: dict | None) -> lis
 def run_force_wireframe(host: Path, value: int, size: int,
                         workdir: Path, runner=None) -> tuple[list[str] | None, str | None]:
     """Execute one declared second-function input and compare its observation."""
-    observed, error = run_host(host, force_wireframe_protocol(value, size),
-                               workdir, runner=runner)
+    observed, error = run_host(
+        host, _protocol_text(force_wireframe_protocol(value, size)),
+        workdir, runner=runner)
     if error is not None:
         return None, error
     return compare_force_wireframe(value, size, observed), None
@@ -359,7 +360,8 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
         workdir = Path(temporary)
         for scenario in corpus["scenarios"]:
             spec = scenario_protocol(scenario, context)
-            observed, error = run_host(Path(host), spec, workdir, runner=runner)
+            observed, error = run_host(Path(host), _protocol_text(spec), workdir,
+                                       runner=runner)
             if error is not None:
                 case_failures = [f"{scenario['id']}: {error}"]
                 kind = "execution_error"

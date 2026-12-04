@@ -117,17 +117,23 @@ def force_wireframe_roles(experiment: dict, result: dict) -> dict:
     }
 
 
-def set_constant_protocol(roles: dict) -> dict:
-    return fc.scenario_protocol({
-        "slot": roles["slot"], "r9d": roles["selector"],
-        "buffer_first_dword": roles["buffer_first_dword"],
-    }, roles["context_pre"])
+def set_constant_protocol(roles: dict) -> str:
+    """Candidate development serialization for the constant-buffer host input."""
+    first = roles["buffer_first_dword"]
+    return "\n".join((
+        "gfx_set_constant_buffer", str(roles["slot"]),
+        f"{roles['selector']:08x}",
+        "absent" if first is None else f"{first:08x}",
+        roles["context_pre"].hex(),
+    )) + "\n"
 
 
-def force_wireframe_protocol(roles: dict) -> dict:
-    protocol = fc.force_wireframe_protocol(roles["value"], roles["size"])
-    protocol["pre"] = roles["pre"].hex()
-    return protocol
+def force_wireframe_protocol(roles: dict) -> str:
+    """Candidate development serialization for the force-wireframe host input."""
+    return "\n".join((
+        "gfx_force_wireframe", f"{roles['value']:02x}", str(roles["size"]),
+        roles["pre"].hex(),
+    )) + "\n"
 
 
 def compare_set_constant(roles: dict, observed: dict | None,
@@ -210,11 +216,13 @@ def compare_force_wireframe(roles: dict, observed: dict | None,
 
 REGISTRY = {
     "gfx_set_constant_buffer": {
+        "original": "_GfxSetConstantBuffer",
         "roles": set_constant_roles,
         "protocol": set_constant_protocol,
         "compare": compare_set_constant,
     },
     "gfx_force_wireframe": {
+        "original": "_GfxForceWireframe",
         "roles": force_wireframe_roles,
         "protocol": force_wireframe_protocol,
         "compare": compare_force_wireframe,

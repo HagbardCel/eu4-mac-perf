@@ -186,7 +186,7 @@ class FunctionDifferentialTests(unittest.TestCase):
             document = fd.evaluate("gfx_force_wireframe", experiment,
                                    Path(SONAME), Path("/tmp"))
         self.assertEqual(document["verdict"], "agree")
-        self.assertEqual(host_run.call_args.args[1]["pre"], pattern.hex())
+        self.assertIn(pattern.hex(), host_run.call_args.args[1])
 
 
     def test_original_scope_binding(self):
@@ -231,6 +231,49 @@ class FunctionDifferentialTests(unittest.TestCase):
                                     Path(SONAME), Path("/tmp"))
                     self.assertIn(message, str(refused.exception))
 
+    def test_registry_adapter_reaches_shared_runner(self):
+        adapter = {
+            "original": "_GfxSetConstantBuffer",
+            "roles": lambda experiment, result: {"value": 1},
+            "protocol": lambda roles: "test_function\n1\n",
+            "compare": lambda roles, observed, error: (
+                [] if error is None else [error]),
+        }
+        experiment = _set_experiment()
+        experiment["function"] = "test_function"
+        with mock.patch.dict(fd.experiments.REGISTRY,
+                             {"test_function": adapter}), \
+                mock.patch.object(fd.research, "query",
+                                  return_value=_address("_GfxSetConstantBuffer",
+                                                        "0x15ec36a", "0x15ec3b5")), \
+                mock.patch.object(fd.research, "emulate",
+                                  return_value=_emulation_set_constant()), \
+                mock.patch.object(fd.fc, "run_host",
+                                  return_value=({"function": "test_function"},
+                                                None)) as host_run:
+            document = fd.evaluate("test_function", experiment,
+                                   Path(SONAME), Path("/tmp"))
+        self.assertEqual(host_run.call_args.args[1], "test_function\n1\n")
+        self.assertEqual(document["verdict"], "agree")
+
+    def test_original_function_must_match_the_candidate_adapter(self):
+        experiment = _set_experiment()
+        experiment["original"] = {"name": "_GfxForceWireframe",
+                                  "scope": "instruction_window"}
+        experiment["entry_rva"] = "0x15ed175"
+        experiment["end_rva"] = "0x15ed182"
+        with mock.patch.object(fd.research, "query",
+                               return_value=_address("_GfxForceWireframe",
+                                                     "0x15ed175", "0x15ed182")), \
+                mock.patch.object(fd.research, "emulate") as emulated, \
+                mock.patch.object(fd.fc, "run_host") as host_run:
+            with self.assertRaises(fd.DifferentialError) as refused:
+                fd.evaluate("gfx_set_constant_buffer", experiment,
+                            Path(SONAME), Path("/tmp"))
+        self.assertIn("incomparable", str(refused.exception))
+        emulated.assert_not_called()
+        host_run.assert_not_called()
+
 class DifferentialIntegrationTests(unittest.TestCase):
     def host(self) -> Path:
         host = support.REPO_ROOT / f".build/arm64/{SONAME}"
@@ -268,6 +311,24 @@ class DifferentialIntegrationTests(unittest.TestCase):
         document = fd.evaluate("gfx_set_constant_buffer", experiment,
                                self.host(), support.scratch(self))
         self.assertEqual(document["verdict"], "agree", document["failures"])
+
+    def test_mismatched_original_function_is_incomparable(self):
+        self.require_ghidra()
+        experiment = {
+            "function": "gfx_set_constant_buffer",
+            "entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+            "scope": "instruction_window",
+            "original": {"name": "_GfxForceWireframe",
+                         "scope": "instruction_window"},
+            "regions": [{"address": "0x101de4000", "bytes": "00" * 16,
+                         "access": "read_write"}],
+            "registers": {"RDI": "0x101de4000", "RSI": "0x7f"}}
+        with mock.patch.object(fd.research, "emulate") as emulated:
+            with self.assertRaises(fd.DifferentialError) as refused:
+                fd.evaluate("gfx_set_constant_buffer", experiment,
+                            self.host(), support.scratch(self))
+        self.assertIn("incomparable", str(refused.exception))
+        emulated.assert_not_called()
 
     def test_force_wireframe_original_versus_candidate(self):
         self.require_ghidra()

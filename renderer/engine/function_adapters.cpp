@@ -66,6 +66,18 @@ bool parse_bytes(std::string_view text, std::size_t count, std::uint8_t *out) {
     return true;
 }
 
+bool read_trimmed(std::istream &in, std::string &line) {
+    if (!std::getline(in, line)) return false;
+    const auto first = line.find_first_not_of(" \t\r");
+    if (first == std::string::npos) {
+        line.clear();
+        return true;
+    }
+    const auto last = line.find_last_not_of(" \t\r");
+    line = line.substr(first, last - first + 1);
+    return true;
+}
+
 std::string hex_bytes(const std::uint8_t *bytes, std::size_t size) {
     static const char kDigits[] = "0123456789abcdef";
     std::string text;
@@ -87,18 +99,13 @@ struct Scenario final {
 
 bool load_scenario(std::istream &in, Scenario &scenario) {
     std::string line;
-    const auto next_line = [&] {
-        if (!std::getline(in, line)) return false;
-        line.erase(0, line.find_first_not_of(" \t\r"));
-        line.erase(line.find_last_not_of(" \t\r") + 1);
-        return true;
-    };
     std::uint64_t value = 0;
-    if (!next_line() || !parse_dec(line, value) || value >= eu4::re::gfx::kSlotCount) return false;
+    if (!read_trimmed(in, line) || !parse_dec(line, value) ||
+        value >= eu4::re::gfx::kSlotCount) return false;
     scenario.slot = static_cast<std::uint32_t>(value);
-    if (!next_line() || !parse_hex(line, 8, value)) return false;
+    if (!read_trimmed(in, line) || !parse_hex(line, 8, value)) return false;
     scenario.selector = static_cast<std::uint32_t>(value);
-    if (!next_line()) return false;
+    if (!read_trimmed(in, line)) return false;
     if (line == "absent") {
         scenario.buffer_absent = true;
     } else if (!parse_hex(line, 8, value)) {
@@ -107,7 +114,7 @@ bool load_scenario(std::istream &in, Scenario &scenario) {
         scenario.first_dword = static_cast<std::uint32_t>(value);
     }
     if (scenario.buffer_absent && scenario.selector == kSelectorReadFromBuffer) return false;
-    return next_line() && parse_bytes(line, kContextSize, scenario.context);
+    return read_trimmed(in, line) && parse_bytes(line, kContextSize, scenario.context);
 }
 
 void write_result(std::ostream &out, const Scenario &scenario, const std::uint8_t *pre, const std::uint8_t *post,
@@ -127,26 +134,18 @@ void write_result(std::ostream &out, const Scenario &scenario, const std::uint8_
 
 int run_force_wireframe(std::istream &in, std::ostream &out) {
     std::string line;
-    const auto next_line = [&] {
-        if (!std::getline(in, line)) return false;
-        line.erase(0, line.find_first_not_of(" \t\r"));
-        line.erase(line.find_last_not_of(" \t\r") + 1);
-        return true;
-    };
     std::uint64_t value = 0;
     std::uint64_t size = 0;
-    if (!next_line() || !parse_hex(line, 2, value) || value > 0xFF) {
+    if (!read_trimmed(in, line) || !parse_hex(line, 2, value) || value > 0xFF) {
         return fail("bad-force-wireframe-value");
     }
-    if (!next_line() || !parse_dec(line, size) || size < 0x195 ||
+    if (!read_trimmed(in, line) || !parse_dec(line, size) || size < 0x195 ||
         size > 0x100000) {
         return fail("bad-force-wireframe-extent");
     }
     std::vector<std::uint8_t> object(static_cast<std::size_t>(size));
     std::string pre_line;
-    if (std::getline(in, pre_line)) {
-        pre_line.erase(0, pre_line.find_first_not_of(" \t\r"));
-        pre_line.erase(pre_line.find_last_not_of(" \t\r") + 1);
+    if (read_trimmed(in, pre_line)) {
         if (pre_line.empty() || pre_line.size() != size * 2 ||
             !parse_bytes(pre_line, size, object.data())) {
             return fail("bad-force-wireframe-pre");
@@ -227,9 +226,7 @@ namespace eu4::experiment {
 
 int run(std::istream &in, std::ostream &out) {
     std::string function;
-    if (!std::getline(in, function)) return fail("missing-function");
-    function.erase(0, function.find_first_not_of(" \t\r"));
-    function.erase(function.find_last_not_of(" \t\r") + 1);
+    if (!read_trimmed(in, function)) return fail("missing-function");
     if (function == "gfx_set_constant_buffer") return run_set_constant_buffer(in, out);
     if (function == "gfx_force_wireframe") return run_force_wireframe(in, out);
     return fail("unknown-function");
