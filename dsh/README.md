@@ -1,7 +1,7 @@
 # Native DSH integration
 
 DSH owns the model, `/goal`, continuation, sessions and the standard tools. This
-directory adds only the bounded session, the four scientific tools and the Git
+directory adds only the bounded session, the scientific tools and the Git
 checkpoint. Scientific implementation stays in `tools/` and `validation/`, and
 the workbench remains fully usable without DSH.
 
@@ -87,6 +87,7 @@ Model rounds are DSH rounds; nothing in this directory drives continuation.
 | `eu4_research` | `tools.research` | trusted integration checkout |
 | `eu4_replay` | `tools.replay` | candidate worktree |
 | `eu4_compare` | `tools.compare` | trusted integration checkout |
+| `eu4_translate` | `tools.shader_translate` | candidate worktree |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout |
 
 Each tool maps model arguments to an argument array and spawns the Python
@@ -100,6 +101,10 @@ accepted: exit 0 or 1 returns the scientific result, a signalled process is an
 interruption, and malformed, truncated, scalar/array or unexpectedly exited
 output is an execution failure.
 
+`eu4_replay` accepts an ordered `<operation>:<target>` observation schedule.
+`eu4_compare` forwards the supplied arguments to the one exact comparator, which
+decides whether they select image or manifest comparison. `eu4_translate`
+translates the used programs of a retained workload into derived Metal artifacts.
 `eu4_replay` executes the candidate checkout and its development hosts. It is
 not independent qualification, which runs from the approved validator checkout
 with its own compilation and observation.

@@ -82,12 +82,16 @@ test('the four tools route to one module at the correct root', async t => {
   for (const [name, args, module, cwd, expected] of [
     ['eu4_research', { operation: 'decompile', target: 'f', offset: 1, limit: 2, timeout: 3, out: 'out/r' },
       'tools.research', INFRA, ['decompile', 'f', '--offset', '1', '--limit', '2', '--timeout', '3', '--out', p('out/r')]],
-    ['eu4_replay', { backend: 'metal', input: 'in', out: '.build/out', program: '.build/prog', timeout: 4 },
+    ['eu4_replay', { backend: 'metal', input: 'in', out: '.build/out', program: '.build/prog',
+      observations: ['5:0', '6:3', '281:5'], timeout: 4 },
       'tools.replay', routing.workspace, ['--backend', 'metal', '--input', p('in'), '--out', p('.build/out'),
-        '--program', p('.build/prog'), '--timeout', '4']],
+        '--program', p('.build/prog'), '--observe', '5:0', '--observe', '6:3', '--observe', '281:5',
+        '--timeout', '4']],
     ['eu4_compare', COMPARE, 'tools.compare', INFRA, ['--reference', p(COMPARE.reference),
       '--actual', p(COMPARE.actual), '--width', '16', '--height', '1', '--reference-layout', 'BGRA8',
       '--reference-origin', 'lower_left', '--actual-layout', 'BGRA8', '--actual-origin', 'top_left']],
+    ['eu4_translate', { input: 'in', out: '.build/translated' }, 'tools.shader_translate',
+      routing.workspace, ['--input', p('in'), '--out', p('.build/translated')]],
   ]) {
     await routing.execute(name, args)
     const spawn = routing.spawned.at(-1)
@@ -97,13 +101,28 @@ test('the four tools route to one module at the correct root', async t => {
     assert.equal(spawn.env.G1_SENTINEL, undefined)
     assert.equal(routing.confined.length, routing.spawned.length)
   }
+  await routing.execute('eu4_compare', {
+    reference_manifest: 'in', actual_manifest: 'in',
+    first_operation: 0, operation_count: 7 })
+  assert.deepEqual(routing.spawned.at(-1).argv.slice(6), [
+    '--reference-manifest', p('in'),
+    '--actual-manifest', p('in'),
+    '--first-operation', '0', '--operation-count', '7'])
+  // Mixed modes are forwarded verbatim: the scientific owner decides, not JS.
+  await routing.execute('eu4_compare', { ...COMPARE, first_operation: 0 })
+  assert.ok(routing.spawned.at(-1).argv.includes('--first-operation'))
+  assert.equal(routing.spawned.length, 6)
   for (const [key, value] of [['input', p('in')], ['input', '../evidence'],
     ['input', 'external'], ['out', 'external/absent/output'], ['input', 'dangling']]) {
     await assert.rejects(routing.execute('eu4_replay', {
       backend: 'gl', input: 'in', out: '.build/new', [key]: value,
     }), /candidate-relative path/)
   }
-  assert.equal(routing.spawned.length, 3)
+  await assert.rejects(routing.execute('eu4_translate', { input: 'in', out: '../evidence' }),
+    /candidate-relative path/)
+  await assert.rejects(routing.execute('eu4_compare', {
+    ...COMPARE, reference_manifest: '../evidence/q.json' }), /candidate-relative path/)
+  assert.equal(routing.spawned.length, 6)
   setEnv(t, 'JAVA_HOME', '/java')
   const harness = toolHarness(t, { stdout: '{"verdict":"pass","report":"/reports/q.json"}' })
   const result = await harness.execute('eu4_qualify', { case: 'synthetic-gl',

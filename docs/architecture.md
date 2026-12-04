@@ -195,7 +195,7 @@ requirement needs it, not because the contract lists it.
 ## Native agent integration
 
 DSH owns model interaction, goal continuation, session persistence and the
-standard tools. `dsh/` owns only the bounded session and the four scientific
+standard tools. `dsh/` owns only the bounded session and the scientific
 tool definitions; those definitions map arguments to the existing Python CLIs
 instead of reimplementing them. Scientific operations remain usable without
 DSH. The integration is not a second agent runtime, scheduler, campaign

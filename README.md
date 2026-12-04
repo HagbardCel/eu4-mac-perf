@@ -193,7 +193,7 @@ python3.14 dsh/run.py --workspace <linked-worktree> \
   --minutes 120 --port 0
 ```
 
-DSH owns the model and `/goal` continuation; the plugin exposes four scientific
+DSH owns the model and `/goal` continuation; the plugin exposes the scientific
 tools and checkpoints changed rounds. Operational details, deadline and limits
 are in [dsh/README.md](dsh/README.md).
 

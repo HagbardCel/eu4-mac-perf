@@ -1,4 +1,4 @@
-/** Four native scientific tools over the repository's existing Python CLIs.
+/** Native scientific tools over the repository's existing Python CLIs.
  *
  * Model-supplied paths are relative to the bound candidate workspace. Python
  * owns scientific validation and result classification; there is no Python
@@ -76,39 +76,72 @@ const DEFINITIONS = [
       backend: { type: 'string', enum: ['gl', 'metal'], required: true },
       input: { type: 'string', required: true }, out: { type: 'string', required: true },
       program: { type: 'string', description: 'Derived Metal program artifact.' },
+      observations: { type: 'array', items: { type: 'string' },
+        description: 'Ordered <operation>:<target> observations.' },
       timeout: { type: 'number' },
     },
     module: 'tools.replay',
     root: config => config.workspace,
-    argv: (args, config) => optional([
-      '--backend', present(args.backend, 'backend'),
-      '--input', candidate(args.input, 'input', config),
-      '--out', candidate(args.out, 'out', config),
-      ...(args.program === undefined ? [] : ['--program', candidate(args.program, 'program', config)]),
-    ], '--timeout', args.timeout),
+    argv: (args, config) => {
+      const argv = [
+        '--backend', present(args.backend, 'backend'),
+        '--input', candidate(args.input, 'input', config),
+        '--out', candidate(args.out, 'out', config),
+        ...(args.program === undefined ? [] : ['--program', candidate(args.program, 'program', config)]),
+      ]
+      if (args.observations !== undefined) {
+        for (const observation of args.observations) {
+          argv.push('--observe', required(observation, 'observations'))
+        }
+      }
+      return optional(argv, '--timeout', args.timeout)
+    },
   },
   {
     name: 'eu4_compare',
-    description: 'Compare two retained images exactly. Differences are a scientific result, '
-      + 'not a tool failure.',
+    description: 'Compare two retained images or two ordered observation manifests exactly. '
+      + 'Differences are a scientific result, not a tool failure; Python decides which mode '
+      + 'the supplied arguments select.',
     parameters: {
-      reference: { type: 'string', required: true }, actual: { type: 'string', required: true },
-      width: { type: 'integer', required: true }, height: { type: 'integer', required: true },
-      reference_layout: { type: 'string', required: true },
-      reference_origin: { type: 'string', required: true },
-      actual_layout: { type: 'string', required: true },
-      actual_origin: { type: 'string', required: true },
+      reference: { type: 'string' }, actual: { type: 'string' },
+      width: { type: 'integer' }, height: { type: 'integer' },
+      reference_layout: { type: 'string' }, reference_origin: { type: 'string' },
+      actual_layout: { type: 'string' }, actual_origin: { type: 'string' },
+      reference_manifest: { type: 'string' }, actual_manifest: { type: 'string' },
+      first_operation: { type: 'integer' }, operation_count: { type: 'integer' },
     },
     module: 'tools.compare',
     root: config => config.infra,
+    argv: (args, config) => {
+      const paths = {
+        reference: 'reference', actual: 'actual',
+        reference_manifest: 'reference_manifest', actual_manifest: 'actual_manifest',
+      }
+      const argv = []
+      for (const [name, path] of Object.entries(paths)) {
+        if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, candidate(args[name], name, config))
+      }
+      for (const name of ['width', 'height', 'first_operation', 'operation_count']) {
+        if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, present(args[name], name))
+      }
+      for (const name of ['reference_layout', 'reference_origin', 'actual_layout', 'actual_origin']) {
+        if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, required(args[name], name))
+      }
+      return argv
+    },
+  },
+  {
+    name: 'eu4_translate',
+    description: 'Translate the used GLSL programs of one retained workload into derived Metal '
+      + 'program artifacts. Refusals name the unsupported construct.',
+    parameters: {
+      input: { type: 'string', required: true }, out: { type: 'string', required: true },
+    },
+    module: 'tools.shader_translate',
+    root: config => config.workspace,
     argv: (args, config) => [
-      '--reference', candidate(args.reference, 'reference', config),
-      '--actual', candidate(args.actual, 'actual', config),
-      '--width', present(args.width, 'width'), '--height', present(args.height, 'height'),
-      '--reference-layout', required(args.reference_layout, 'reference_layout'),
-      '--reference-origin', required(args.reference_origin, 'reference_origin'),
-      '--actual-layout', required(args.actual_layout, 'actual_layout'),
-      '--actual-origin', required(args.actual_origin, 'actual_origin'),
+      '--input', candidate(args.input, 'input', config),
+      '--out', candidate(args.out, 'out', config),
     ],
   },
   {
