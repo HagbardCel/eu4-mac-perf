@@ -549,6 +549,18 @@ class InspectionTests(unittest.TestCase):
             return
         self.fail("the ordered fixture has no target output with a later consumer")
 
+    def test_inspection_pages_selected_lists(self):
+        from tools.workload_view import inspect
+
+        directory, _ = support.copy("tiny-gl", support.scratch(self))
+        first = inspect(directory, operation=0, limit=1, offset=0)["selected"]["attributes"]
+        second = inspect(directory, operation=0, limit=1, offset=1)["selected"]["attributes"]
+        self.assertEqual(len(first["entries"]), 1)
+        self.assertEqual(first["next"], 1)
+        self.assertEqual(len(second["entries"]), 1)
+        self.assertIsNone(second["next"])
+        self.assertNotEqual(first["entries"], second["entries"])
+
     def test_malformed_operation_record_is_refused(self):
         from tools.workload_view import inspect
 

@@ -140,8 +140,13 @@ def _references(document: dict) -> dict[str, list[dict]]:
     return references
 
 
-def _bounded(entries: list, limit: int = MAX_REFERENCES) -> dict:
-    return {"entries": entries[:limit], "count": len(entries)}
+def _bounded(entries: list, limit: int = MAX_REFERENCES,
+             offset: int = 0) -> dict:
+    selected = entries[offset:offset + limit]
+    following = offset + limit
+    return {"entries": selected, "count": len(entries), "offset": offset,
+            "limit": limit,
+            "next": following if following < len(entries) else None}
 
 
 def _target_owners(document: dict) -> dict[str, str]:
@@ -156,7 +161,8 @@ def _target_owners(document: dict) -> dict[str, str]:
     return owners
 
 
-def _operation(document: dict, index: int) -> dict:
+def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
+               offset: int = 0) -> dict:
     operations = _records(document, "operations")
     if not isinstance(index, int) or isinstance(index, bool) or index < 0:
         raise ValueError("operation must be a non-negative integer index")
@@ -236,15 +242,15 @@ def _operation(document: dict, index: int) -> dict:
         "program": program_record,
         "draw": operation.get("draw"),
         "state": operation.get("state"),
-        "attributes": _bounded(attributes),
-        "uniforms": _bounded(uniforms),
+        "attributes": _bounded(attributes, limit, offset),
+        "uniforms": _bounded(uniforms, limit, offset),
         "samplers": _bounded([dict(entry) for entry in operation.get("samplers") or []
-                              if isinstance(entry, dict)]),
-        "sampled_textures": _bounded(textures),
-        "preceding_operations_on_target": _bounded(producers),
-        "preceding_buffer_updates": _bounded(buffer_writes),
-        "following_operations_on_target": _bounded(later),
-        "later_consumers_of_output": _bounded(outputs),
+                              if isinstance(entry, dict)], limit, offset),
+        "sampled_textures": _bounded(textures, limit, offset),
+        "preceding_operations_on_target": _bounded(producers, limit, offset),
+        "preceding_buffer_updates": _bounded(buffer_writes, limit, offset),
+        "following_operations_on_target": _bounded(later, limit, offset),
+        "later_consumers_of_output": _bounded(outputs, limit, offset),
     }
 
 
@@ -282,20 +288,22 @@ def summary(document: dict, payload: bytes) -> dict:
 
 
 def _selected(document: dict, operation: int | None, resource: str | None,
-              program: str | None) -> dict | None:
+              program: str | None, limit: int = MAX_REFERENCES,
+              offset: int = 0) -> dict | None:
     selectors = [value for value in (operation, resource, program)
                  if value is not None]
     if len(selectors) > 1:
         raise ValueError("select only one of operation, resource or program")
     if operation is not None:
-        return {"selection": "operation", **_operation(document, operation)}
+        return {"selection": "operation", **_operation(document, operation, limit, offset)}
     if resource is not None:
         target_owners = _target_owners(document)
         return {
             "selection": "resource",
             "resource": dict(workload_record(document, resource)),
             "target": target_owners.get(resource),
-            "references": _bounded(_references(document).get(resource, [])),
+            "references": _bounded(_references(document).get(resource, []),
+                                   limit, offset),
         }
     if program is not None:
         index, record = _find(_records(document, "programs"), program, "program")
@@ -306,12 +314,13 @@ def _selected(document: dict, operation: int | None, resource: str | None,
             if candidate.get("program") == program
         ]
         return {"selection": "program", "index": index, "program": record,
-                "operations": _bounded(operations)}
+                "operations": _bounded(operations, limit, offset)}
     return None
 
 
 def inspect(directory: Path | str, *, operation: int | None = None,
-            resource: str | None = None, program: str | None = None) -> dict:
+            resource: str | None = None, program: str | None = None,
+            limit: int = MAX_REFERENCES, offset: int = 0) -> dict:
     """Summarize one workload and optionally one operation, resource or program."""
     input_dir = Path(directory)
     source = (input_dir / "workload.json")
@@ -334,10 +343,12 @@ def inspect(directory: Path | str, *, operation: int | None = None,
         "input": str(input_dir),
         **declared,
         "workload_sha256": declared["sha256"],
-        "programs": _bounded([dict(record) for record in programs]),
-        "targets": _bounded([dict(record) for record in targets]),
-        "selected": _selected(canonical, operation, resource, program),
-        "limits": {"payloads_read": False, "listing_limit": MAX_REFERENCES},
+        "programs": _bounded([dict(record) for record in programs], limit, offset),
+        "targets": _bounded([dict(record) for record in targets], limit, offset),
+        "selected": _selected(canonical, operation, resource, program,
+                              limit, offset),
+        "limits": {"payloads_read": False, "listing_limit": limit,
+                   "offset": offset},
     }
 
 
@@ -350,10 +361,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--operation", type=int)
     parser.add_argument("--resource")
     parser.add_argument("--program")
+    parser.add_argument("--limit", type=int, default=MAX_REFERENCES)
+    parser.add_argument("--offset", type=int, default=0)
     arguments = parser.parse_args(argv)
     try:
         result = inspect(arguments.input, operation=arguments.operation,
-                         resource=arguments.resource, program=arguments.program)
+                         resource=arguments.resource, program=arguments.program,
+                         limit=arguments.limit, offset=arguments.offset)
     except (EvidenceError, ValueError) as refused:
         print(f"inspect: {refused}")
         return 2

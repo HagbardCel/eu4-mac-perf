@@ -204,14 +204,11 @@ const DEFINITIONS = [
         }
         return optional(optional([], '--limit', args.limit), '--offset', args.offset)
       }
-      if (args.limit !== undefined || args.offset !== undefined) {
-        throw new Error('listing options require no input')
-      }
       const argv = ['--input', source(args.input, 'input', config, 'directory')]
       if (args.operation !== undefined) argv.push('--operation', present(args.operation, 'operation'))
       if (args.resource !== undefined) argv.push('--resource', required(args.resource, 'resource'))
       if (args.program !== undefined) argv.push('--program', required(args.program, 'program'))
-      return argv
+      return optional(optional(argv, '--limit', args.limit), '--offset', args.offset)
     },
   },
   {
