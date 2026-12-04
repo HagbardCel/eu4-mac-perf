@@ -1214,19 +1214,43 @@ vertex vout vertex_main(vin in [[stage_in]],
 
     def test_authentic_menu_frame_executes_on_both_backends(self):
         base = root() / "research/g2/menu-frame/input"
+        references = root() / "research/g2/menu-frame/reference"
         if not (base / "workload.json").is_file():
             self.skipTest("the retained menu-frame workload is absent")
+        if not (references / "texture-431.rgba").is_file():
+            self.skipTest("the retained menu-frame observations are absent")
         program = support.translate(self, base)
+        schedule = [(5, 0), (6, 3), (7, 2), (280, 4), (281, 5), (283, 1),
+                    (330, 1)]
         for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
             with self.subTest(backend=backend):
-                out, report, _ = support.replay_run(
+                out, report, manifest = support.replay_run(
                     self, backend, base,
-                    program=program if backend == "metal" else None)
+                    program=program if backend == "metal" else None,
+                    observations=schedule)
                 self.assertEqual(report["execution"], "completed")
                 pixels = canonical_pixels(
                     (out / "result.bgra").read_bytes(), width=1728,
                     height=1117, layout="BGRA8", origin=origin)
                 self.assertEqual(pixels.shape, (1117, 1728, 4))
+                observed = {(item["operation"], item["target"]): item
+                            for item in manifest["observations"]}
+                for operation, name, width, height in (
+                        (6, "texture-432", 1728, 1117),
+                        (7, "texture-431", 1728, 1117),
+                        (280, "texture-447", 864, 558),
+                        (281, "texture-443", 864, 558)):
+                    item = observed[(operation, {6: 3, 7: 2, 280: 4,
+                                                 281: 5}[operation])]
+                    actual = canonical_pixels(
+                        (out / item["file"]).read_bytes(), width=width,
+                        height=height, layout="BGRA8", origin=item["origin"])
+                    reference = canonical_pixels(
+                        (references / f"{name}.rgba").read_bytes(),
+                        width=width, height=height, layout="RGBA8",
+                        origin="lower_left")
+                    self.assertEqual(actual.tobytes(), reference.tobytes(),
+                                     f"{backend} {name}")
 
     def assert_backend_exact(self, directory, program, reference):
         for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):

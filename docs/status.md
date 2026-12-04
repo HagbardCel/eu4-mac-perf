@@ -108,7 +108,7 @@ qualification.
 | Authentic shader inventory | 317 of 317 menu-frame draws translate (17 of 17 programs). Captured active array prefixes are admitted; the unobserved tail is zero and the original executable never reads it |
 | Focused translation controls | exact GL/Metal output for a target-backed sampler parameter, explicit LOD, active vertex-stage sampling, cube sampling and fragment derivative sign |
 | RGB8 target semantics | a clear with non-unit alpha, a draw that writes alpha, target-backed sampling and readback are exact between GL and Metal; the absent alpha is observed as one |
-| Authentic complete-frame execution | all 317 operations execute on both backends; Metal final frame 25 pixels/max 1 and reconstructed GL 18,603 pixels/max 231 from the original reference |
+| Authentic complete-frame execution | all 317 operations execute on both backends; textures 431, 432, 447 and 443 are exact on both; terrain texture 433 differs (GL 571,007/max 2, Metal 573,377/max 114); Metal final frame 25 pixels/max 1 and reconstructed GL 18,603 pixels/max 231 |
 | Vertex-attribute conversion | normalized UByte4, constant attributes, 2/3/4-component GL_SHORT and 3-float default-component reconstruction are exact between GL and Metal |
 | Second-function control | `_GfxForceWireframe` executes through the same host and comparison as `_GfxSetConstantBuffer`; a corrupted stored byte, a canary byte, a wrong value and a wrong pre-state are each detected |
 | Emulated-original control | Ghidra P-code execution of `_GfxForceWireframe` reports five executed instructions, boundary termination, the stored byte, unchanged canaries and preserved RAX/RBP; a one-step bound reports an incomplete execution with no store |
