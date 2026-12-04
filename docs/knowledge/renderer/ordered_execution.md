@@ -1,9 +1,10 @@
 # Ordered execution and persistent resources
 
-Established by candidate execution in the reconstructed OpenGL backend with
-synthetic fixtures. This is not original-EU4 evidence and not independent
-qualification; it states how the reconstructed execution model behaves, which is
-the prerequisite for testing it against retained original workloads later.
+Established by candidate execution in the reconstructed OpenGL and Metal
+backends with synthetic fixtures. The synthetic ordered workload is
+independently qualified at `ac709990`; this note remains synthetic evidence, not
+original-EU4 evidence, and states how the reconstructed execution model behaves
+as the prerequisite for testing retained original workloads later.
 
 ## Resource identity and order
 
@@ -40,9 +41,70 @@ the prerequisite for testing it against retained original workloads later.
   texture. Sampling a target's storage is therefore observable as the same
   process-local texture object that is attached to the framebuffer.
 
+## Metal implementation
+
+The Metal backend now implements the same ordered lifecycle. Its scientific
+additions and remaining boundaries are:
+
+- **One prepared object per identity.** Each canonical buffer becomes one
+  `MTLBuffer`; each uploaded texture one `MTLTexture`; each target one colour
+  texture (plus depth/stencil storage when declared), with compact vertex-buffer
+  slots assigned per draw; each used program one
+  compiled vertex/fragment pair. Two identities with equal bytes stay distinct.
+- **Programs and pipelines.** A derived program index associates canonical
+  program-table indices with translated artifacts. Each used program is compiled
+  once. A pipeline is prepared per distinct program, vertex descriptor, colour
+  format, blend state, colour mask and depth/stencil format. Depth/stencil
+  comparison state is a separate native object stored with the draw; viewport,
+  scissor, uniform values, texture payloads, stencil reference and operation
+  index are deliberately not part of the key.
+- **Per-operation values.** Ordinary translated uniforms are packed into one
+  immutable block per draw. Small blocks use encoder-owned copied bytes; larger
+  blocks use a prepared immutable buffer. No CPU write is interleaved with
+  pending GPU reads.
+- **Draws.** Non-indexed and 16/32-bit indexed draws consume the persistent
+  vertex/index buffers. Buffer updates are GPU-ordered blits from prepared
+  immutable source bytes into the existing destination allocation; alignment
+  Metal cannot represent is refused rather than rounded. Instancing,
+  `GL_UNSIGNED_BYTE` indices and nonzero base vertices are refused.
+- **Attachments.** A target is initialized exactly once, before its first use,
+  by upload (`seed`) or native clear load action (`clear`). Ordinary draws use
+  `Load`/`Store`, so contents survive target switches. A recorded full clear uses
+  a clear load action; a scissored or partially masked colour clear uses one
+  minimal full-screen clear shader with the recorded mask and scissor. Recorded
+  depth/stencil clears are admitted only for the full writable attachment; a
+  depth-only or stencil-only clear preserves the other attachment.
+- **Target sampling.** A render-target texture is the target's one native colour
+  texture. The translator records the target-backed orientation for a sampler
+  bound to that texture and emits one `eu4_target_uv` helper so the coordinate is
+  evaluated once; indirect or extra-argument sampling is refused. The backend
+  validates the declaration against the actual binding before
+  allocation. No sampled copy, re-upload or snapshot is used. A program cannot
+  switch one sampler between target-backed and uploaded origins in the currently
+  derived ABI.
+- **Rendering state.** Blend and colour-mask transitions are per-operation
+  pipeline state; culling and front-face winding are dynamic encoder state
+  (SPIRV-Cross leaves X/Y winding unchanged, so GL winding maps directly);
+  depth/stencil comparison and operations map once, with the stencil reference
+  clamped to the 8-bit domain and set dynamically. Comparison and write masks
+  are carried by the native depth/stencil face. Depth writes occur only when
+  depth testing is enabled, and only 32-bit depth declarations are admitted.
+- **Texture formats.** RGBA8/BGRA8, RGBA16F and native BC3 where the device
+  supports it; declared mip chains are shifted so the canonical base level is
+  native level zero, with sampler LOD clamps derived per operation.
+
 ## Not established
 
 No retained ordered original workload has been admitted, so none of these
-invariants is yet shown to suffice for an original frame. Framebuffer-to-texture
-transfers, texture updates, nonzero base vertices and instancing have no
-execution record here; declaring them is refused.
+invariants is yet shown to suffice for an original frame. The synthetic
+`ordered-resource-continuity` workload is independently qualified at `ac709990`
+through both backends. The ordered GL receipt verifies native buffer and
+attachment continuity, all seven intermediate restore/post observations, the
+omission control and pinned sampled-content digests. The ordered Metal receipt
+verifies the exact final image and two independent byte-identical executions;
+Metal intermediate readback is intentionally not implemented, so the fixture
+keeps earlier contributions observable in the final output instead.
+Framebuffer-to-texture transfers, texture updates, nonzero base vertices,
+instancing, multisampled attachments, ordered and clear-initialized Metal
+omission, and general depth/stencil precision equivalence have no execution
+record here; those operations are refused or their scope is bounded explicitly.

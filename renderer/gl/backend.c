@@ -23,7 +23,7 @@
 #include <string.h>
 
 #include "backend.h"
-#include "draw_semantics.h"
+#include "../draw_semantics.h"
 
 #ifndef GL_FRAMEBUFFER_SRGB
 #define GL_FRAMEBUFFER_SRGB 0x8DB9
@@ -124,9 +124,6 @@ static bool same_sampler_state(const Eu4SamplerState *a, const Eu4SamplerState *
            a->gl_sampler_captured == b->gl_sampler_captured;
 }
 
-static bool mipmapped_filter(uint32_t filter) {
-    return filter >= 0x2700u && filter <= 0x2703u;
-}
 
 /* A target-backed texture declares level 0 through its target. */
 static bool texture_storage_only(const Eu4Texture *texture) {
@@ -159,77 +156,48 @@ static Eu4Status check_target(const Eu4Target *target, size_t index, char *reaso
     return EU4_OK;
 }
 
-static const Eu4TextureLevel *declared_level(const Eu4Texture *texture,
-                                             int32_t level) {
-    for (size_t i = 0; i < texture->level_count; i++) {
-        if (texture->levels[i].level == (uint32_t)level) return &texture->levels[i];
-    }
-    return NULL;
-}
 
 /* The captured base/max range and effective filter decide the required chain.
  * Target-backed storage is level zero only. */
 static Eu4Status check_mip_chain(const Eu4Texture *texture, size_t index,
                                  const Eu4SamplerState *sampler, char *reason,
                                  size_t reason_size) {
-    int32_t base = texture->base_level;
-    if (base < 0 || texture->max_level < base) {
-        return unsupported(reason, reason_size,
-                           "texture %zu has an invalid level range", index);
-    }
-    bool storage = texture_storage_only(texture);
-    if (storage) {
-        if (base != 0 || texture->max_level != 0) {
-            return unsupported(reason, reason_size,
-                               "texture %zu target storage requires levels 0..0", index);
-        }
-        if (mipmapped_filter(sampler->min_filter)) {
-            return unsupported(reason, reason_size,
-                               "texture %zu target storage has no mip chain", index);
-        }
-        return EU4_OK;
-    }
-    const Eu4TextureLevel *base_level = declared_level(texture, base);
-    if (base_level == NULL) {
-        return unsupported(reason, reason_size,
-                           "texture %zu has no declared base level", index);
-    }
-    uint32_t format = base_level->internal_format;
-    bool mipmapped = mipmapped_filter(sampler->min_filter);
-    uint32_t maximum = base_level->width > base_level->height
-                           ? base_level->width
-                           : base_level->height;
-    int32_t deepest = 0;
-    while ((maximum >> (deepest + 1)) != 0) deepest++;
+    const Eu4TextureLevel *base_level = NULL;
     int32_t required = 0;
-    if (mipmapped) {
-        int32_t available = texture->max_level - base;
-        required = deepest < available ? deepest : available;
-    }
-    for (int32_t offset = 0; offset <= required; offset++) {
-        int32_t level = base + offset;
-        const Eu4TextureLevel *declared = declared_level(texture, level);
-        if (declared == NULL) {
+    int32_t failed = 0;
+    switch (eu4_gfx_mip_chain(texture, sampler->min_filter, &base_level,
+                              &required, &failed)) {
+        case EU4_MIP_CHAIN_OK:
+            return EU4_OK;
+        case EU4_MIP_CHAIN_INVALID_RANGE:
             return unsupported(reason, reason_size,
-                               "texture %zu is missing required mip level %d", index,
-                               (int)level);
-        }
-        if (declared->internal_format != format) {
+                               "texture %zu has an invalid level range", index);
+        case EU4_MIP_CHAIN_TARGET_RANGE:
+            return unsupported(reason, reason_size,
+                               "texture %zu target storage requires levels 0..0",
+                               index);
+        case EU4_MIP_CHAIN_TARGET_MIP:
+            return unsupported(reason, reason_size,
+                               "texture %zu target storage has no mip chain",
+                               index);
+        case EU4_MIP_CHAIN_BASE_MISSING:
+            return unsupported(reason, reason_size,
+                               "texture %zu has no declared base level", index);
+        case EU4_MIP_CHAIN_LEVEL_MISSING:
+            return unsupported(reason, reason_size,
+                               "texture %zu is missing required mip level %d",
+                               index, (int)failed);
+        case EU4_MIP_CHAIN_FORMAT:
             return unsupported(reason, reason_size,
                                "texture %zu mip level %d disagrees on its format",
-                               index, (int)level);
-        }
-        uint32_t width = base_level->width >> offset;
-        uint32_t height = base_level->height >> offset;
-        if (width == 0) width = 1;
-        if (height == 0) height = 1;
-        if (declared->width != width || declared->height != height) {
+                               index, (int)failed);
+        case EU4_MIP_CHAIN_EXTENT:
             return unsupported(reason, reason_size,
                                "texture %zu mip level %d disagrees with its extent",
-                               index, (int)level);
-        }
+                               index, (int)failed);
     }
-    return EU4_OK;
+    return unsupported(reason, reason_size, "texture %zu has no valid mip chain",
+                       index);
 }
 
 static Eu4Status check_draw_operation(const Eu4Workload *workload,

@@ -9,8 +9,10 @@ equivalence is established by the rendering differential controls.
 
 from __future__ import annotations
 
+import json
 import shutil
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests import support
@@ -295,6 +297,95 @@ class ShaderTranslationTests(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_COMPILERS,
                          "glslangValidator and spirv-cross are not installed")
+    def test_ordered_multi_program_preparation(self):
+        directory, document, _reference = support.ordered_continuity(support.scratch(self))
+        first = support.scratch(self) / "first"
+        calls = []
+        original = shader_translate.translate_program
+
+        def counting(*arguments, **keywords):
+            calls.append(arguments[0])
+            return original(*arguments, **keywords)
+
+        with mock.patch.object(shader_translate, "translate_program",
+                               side_effect=counting):
+            self.assertEqual(shader_translate.main(
+                ["--input", str(directory), "--out", str(first)]), 0)
+        self.assertEqual(len(calls), 2)
+        index = json.loads((first / "program.json").read_text())
+        self.assertEqual([entry["program"] for entry in index["programs"]],
+                         [0, 1])
+        artifacts = {entry["program"]: json.loads(
+            (first / entry["artifact"]).read_text())
+            for entry in index["programs"]}
+        # Target-backed sampling is represented per sampler in the derived
+        # artifact, and the ordinary-uniform interface is shared.
+        self.assertEqual(artifacts[1]["samplers"], [
+            {"name": "MapSampler", "unit": 0, "flip_v": True}])
+        self.assertEqual(artifacts[0]["samplers"], [])
+        self.assertEqual([member["name"] for member in
+                          artifacts[0]["uniforms"]["members"]],
+                         ["u_Color", "u_Offset"])
+        # The target-backed sampler is transformed through one generated
+        # helper, so the coordinate expression is evaluated exactly once.
+        effective = (first / "program-1/fragment.glsl").read_text()
+        self.assertIn("vec2 eu4_target_uv(vec2 uv)", effective)
+        self.assertIn("texture(MapSampler, eu4_target_uv(v_uv))", effective)
+        with self.assertRaises(shader_translate.TranslationError):
+            shader_translate._rewrite_sampling(
+                "texture2D(indirect, uv)", {"MapSampler"},
+                {"MapSampler"}, "eu4_target_uv")
+        with self.assertRaises(shader_translate.TranslationError):
+            shader_translate._rewrite_sampling(
+                "texture2D(MapSampler, uv, 1.0)", {"MapSampler"},
+                {"MapSampler"}, "eu4_target_uv")
+        self.assertEqual(
+            shader_translate._rewrite_sampling(
+                "texture2D(Uploaded, texture2D(Surface, uv).rg)",
+                {"Surface"}, {"Uploaded", "Surface"}, "eu4_target_uv"),
+            "texture(Uploaded, texture(Surface, eu4_target_uv(uv)).rg)")
+        with self.assertRaises(shader_translate.TranslationError):
+            shader_translate._rewrite_sampling(
+                "vec4 f(sampler2D Surface) { return texture2D(MapSampler, uv); }",
+                {"Surface"}, {"MapSampler"}, "eu4_target_uv")
+
+        # Ordinary uniform values and buffer contents are not part of the
+        # executable; changing them must not change the derived program.
+        for record in document["resources"]:
+            if record["id"].startswith("u-"):
+                path = directory / record["blob"]
+                body = bytearray(path.read_bytes())
+                body[0] ^= 0x01
+                path.write_bytes(bytes(body))
+                record["bytes"] = len(body)
+                record["sha256"] = sha256_bytes(bytes(body))
+        support.write_workload(directory, document)
+        third = support.scratch(self) / "third"
+        self.assertEqual(shader_translate.main(
+            ["--input", str(directory), "--out", str(third)]), 0)
+        index = json.loads((third / "program.json").read_text())
+        for entry in index["programs"]:
+            changed = json.loads((third / entry["artifact"]).read_text())
+            for key in ("attributes", "samplers", "uniforms"):
+                self.assertEqual(changed[key], artifacts[entry["program"]][key])
+            for stage in ("vertex", "fragment"):
+                self.assertEqual(changed["stages"][stage]["msl_sha256"],
+                                 artifacts[entry["program"]]["stages"][stage]
+                                 ["msl_sha256"])
+
+        # A draw that changes the captured linkage that one program's derived
+        # ABI cannot express is refused rather than silently using the first
+        # draw's binding.
+        draw = next(operation for operation in document["operations"]
+                    if operation.get("kind") == "draw"
+                    and operation.get("program") == "fill")
+        draw["attributes"] = [dict(draw["attributes"][0], location=2)]
+        support.write_workload(directory, document)
+        refused = support.scratch(self) / "refused"
+        self.assertEqual(shader_translate.main(
+            ["--input", str(directory), "--out", str(refused)]), 2)
+        self.assertFalse((refused / "program.json").exists())
+
     def test_original_glsl_validity_is_established(self):
         # `uint` is valid GLSL 4.50 but not GLSL 1.20. Normalization alone would
         # make this program compile, so original-source validation must refuse

@@ -255,7 +255,9 @@ performing shader reflection.
 A derived executable implementation is deliberately not part of this format.
 The workload records captured original state only; translated MSL is a
 candidate executable artifact with its own directory and identity, passed to
-the native adapter separately.
+the native adapter separately. For ordered workloads the artifact is the
+program index described below; for the single-draw form it is the one program
+artifact described below.
 
 A translated program's binding requirements are carried by its artifact, never
 inferred from declaration order. In the supported subset it consumes the
@@ -330,7 +332,7 @@ constructs:
 | Sampled texture      | `layout(binding = <captured unit>) uniform sampler2D` |
 | Ordinary float uniform or array | `layout(offset = <cumulative slot>)` member of one program-wide `layout(std140, binding = 30)` block |
 | Inactive declared ordinary uniform | external block at binding 29, outside the executable interface |
-| Legacy `texture2D`/`texture2DLod`/`texture2DProj`/`texture2DGrad`/`textureCube` spellings | the GLSL 450 operation with the same arguments |
+| Legacy `texture2D`/`texture2DLod`/`texture2DProj`/`texture2DGrad`/`textureCube` spellings | the GLSL 450 operation with the same arguments; a target-backed `texture2D` read is wrapped in one generated `eu4_target_uv` helper |
 
 Attribute locations are the captured `attributes` locations, never declaration
 order; sparse locations stay sparse. Varying locations are one deterministic
@@ -407,25 +409,54 @@ the workload:
 }
 ```
 
+For an ordered workload the translator writes an index at the same
+`program.json` path instead of one executable description:
+
+```json
+{"format_version": 1,
+ "programs": [{"program": 0, "artifact": "program-0/program.json"},
+              {"program": 1, "artifact": "program-1/program.json"}]}
+```
+
+`program` is the canonical program-table index; the optional human-readable
+identity is not used for association. Each used program is translated once from
+the executable interface shared by every draw that references it. Different
+ordinary-uniform values, texture resource indices and buffer contents do not
+trigger retranslation. A draw that changes the captured name-to-unit or
+attribute linkage in a way the derived interface cannot express is refused.
+The adapter admits each constituent artifact through the existing single-program
+path and verifies its index and original shader identities. A missing entry
+leaves that program to the reconstructed-Sprite selection, which is admitted
+only when the original identities match exactly; a duplicate, out-of-range,
+escaping or otherwise unexpected entry is refused.
+
 `program.json` is both the executable description and the translation report.
-Each stage retains the original source, effective compiler input, GLSL, SPIR-V
-and MSL identities; the validated original sources are also written as
-`original.vert` and `original.frag`. `attributes` is the authoritative named
-attribute record set (location and width); `constants` is `null` for the
-supported translated subset; `samplers` contains zero or more captured
-name/unit bindings, each unit being the Metal texture and sampler index in the
-Metal sampler domain 0–15; `uniforms` is `null`/absent when the program has no
-ordinary uniforms, otherwise it declares the derived buffer binding and one
-member record per uniform (name, component width, stage mask and offset).
-`format_version` must be `1`; the new fields are additive.
+Each stage retains the original and preprocessed source, effective compiler
+input, GLSL, SPIR-V and MSL identities; the validated original sources are also
+written as `original.vert` and `original.frag`. `attributes` is the authoritative
+named attribute record set (location and width); `constants` is `null` for the
+supported translated subset; `samplers` contains zero or more captured name/unit
+bindings, each unit being the Metal texture and sampler index in the Metal
+sampler domain 0–15; `uniforms` is `null`/absent when the program has no ordinary
+uniforms, otherwise it declares the derived buffer binding and one member record
+per uniform (name, component width, stage mask, offset and array length, with
+zero for a non-array). `format_version` must be `2`; the new fields are additive. A sampler record that
+samples a render-target-backed texture carries `"flip_v": true`; the derived
+fragment stage introduces one generated helper (`eu4_target_uv`) and passes the
+coordinate expression to it once. The field is absent (or false) for an uploaded
+texture, whose original row orientation is already the sampling convention. A
+target-backed program that samples indirectly through a helper parameter or
+with additional arguments is refused. The backend validates the declared
+orientation against the actual texture binding before GPU allocation.
 
 Admission verifies the format version, each stage's original identity against
 the validated workload, the generated MSL digest against the bytes read, the
 entry points, the named attribute linkage and widths, the sampler table (unique
 names and units in the Metal domain), that a decoded member table cannot exceed
 the validated workload's uniform count, and the derived uniform layout (one
-16-byte slot per member in deterministic name order, nonempty names, widths
-1–4, a nonzero valid stage mask, and the fixed Metal buffer index 30). A
+16-byte slot per element in deterministic name order, cumulative offsets,
+nonempty names, widths 1–4, a nonzero valid stage mask, an array length bound of
+512, and the fixed Metal buffer index 30). A
 supplied translated program cannot declare the reconstructed constant block.
 Native file admission rejects absolute and traversing paths, refuses a terminal
 symlink or non-regular file, requires the resolved file to remain inside the
@@ -439,7 +470,9 @@ checks every uniform block a stage actually requires (member name, offset,
 width, stage scope and ordered padding), and checks every declared sampler's
 texture type, element type, array length, depth and read access in both
 directions. Every stage in the derived uniform-stage union must provide its
-reflected block; a stage with no required member must not.
+reflected block; a stage with no required member must not. A uniform member's
+reflected element type, array length and 16-byte stride must agree with the
+derived array extent and component width.
 
 The reflected uniform extent must be read-only, nonzero, within the prepared
 buffer and large enough for every member that stage requires. Compiler-generated
@@ -459,6 +492,10 @@ python3.14 -m tools.shader_translate --input <workload-input-dir> --out <fresh-a
 python3.14 -m tools.replay --backend metal --input <workload-input-dir> \
   --program <artifact-dir>/program.json --out <fresh-output-dir>
 ```
+
+The same `--program` argument identifies either the single-program artifact or
+the ordered program index. There is no second replay interface for ordered
+workloads.
 
 The artifact is candidate-produced data. It is not evidence, and it does not
 amend the immutable workload or protected references. Qualification scope and
@@ -493,8 +530,10 @@ restart and base-instance semantics are not represented.
 
 The OpenGL backend submits indexed and non-indexed draws and refuses instanced
 draws, nonzero divisors and a nonzero base vertex (the trusted observer does not
-establish that native submission entry point). Metal refuses indexed draws and
-keeps its other admission limits.
+establish that native submission entry point). Metal submits indexed draws for
+`GL_UNSIGNED_SHORT` and `GL_UNSIGNED_INT` index types using the persistent index
+buffer and the recorded byte offset, subject to Metal alignment. Instancing,
+`GL_UNSIGNED_BYTE` indices and nonzero base vertices remain explicitly refused.
 
 ## ordered workloads
 
@@ -533,13 +572,28 @@ adapter reads back.
 | --- | --- | --- |
 | `draw` | `target`, `program`, `state`, `draw`, `attributes`, `uniforms`, `samplers`, `texture_bindings` | Restores the complete captured state, binds the persistent resources and submits exactly one draw. |
 | `clear` | `target`, `mask`, `color`, `depth`, `stencil`, `state` | Binds the target, restores the captured clear state and issues the recorded `glClear` mask. |
-| `buffer_update` | `buffer`, `offset`, `data` | Replaces bytes inside the declared allocation without allocating a new identity. |
+| `buffer_update` | `buffer`, `offset`, `data` | Replaces bytes inside the declared allocation without allocating a new identity. Metal encodes a GPU-ordered blit from prepared immutable source bytes; an update that Metal's blit alignment cannot represent is refused never rounded. |
 
 `mask` is the GL clear bit set (`16384` colour, `256` depth, `1024` stencil); a
 bit without a corresponding attachment is invalid. The operation names
 `texture_update` and `copy` are refused by the loader: no currently admitted
 canonical workload exercises their semantics, and they are not part of the typed
 contract.
+
+Both backends execute ordered workloads. The Metal backend prepares persistent
+native buffers, textures, targets and compiled programs once, assigns compact
+vertex-buffer slots per draw, prepares one pipeline per distinct configuration,
+then encodes operations in order. It
+initializes a target exactly once before its first use, loads and stores existing
+attachment contents for ordinary draws, samples a target-backed texture through
+the same native texture object, and refuses a sampled attachment that aliases
+the draw target. Metal target formats are BGRA8 render targets and
+RGBA8/BGRA8, RGBA16F or BC3 sampled textures; a later mip level with a different
+payload layout is refused. Metal admits only 32-bit depth declarations and
+requires captured depth/stencil state. Metal omission is restricted to a seeded
+single-draw target; ordered and clear-initialized omission are refused. The
+OpenGL backend remains the reference implementation and retains its broader
+depth/omission domain.
 
 Temporal validation follows operation order. It tracks effective index bytes
 (so a later indexed draw is checked against the buffer contents effective at

@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 
-from tools.replay import executable
+from tools.replay import executable  # re-exported for tests
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -30,16 +30,13 @@ FILL_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"
 FILL_FRAGMENT = (b"#version 120\nuniform vec4 u_Color;\n"
                  b"void main() { gl_FragColor = u_Color; }\n")
 
-
 def build(architecture: str = "arm64") -> Path:
     return REPO_ROOT / f".build/{architecture}"
-
 
 def scratch(test, prefix: str = "eu4-test-") -> Path:
     directory = Path(tempfile.mkdtemp(prefix=prefix))
     test.addCleanup(shutil.rmtree, directory, ignore_errors=True)
     return directory
-
 
 def host(test, backend: str) -> Path:
     path = executable(backend)
@@ -47,20 +44,17 @@ def host(test, backend: str) -> Path:
         test.skipTest(f"{backend} host is not built: {path}")
     return path
 
-
 def direct(test, architecture: str = "arm64") -> Path:
     path = build(architecture) / "eu4-direct-workload"
     if not path.is_file():
         test.skipTest(f"direct-workload control is not built: {path}")
     return path
 
-
 def capture_library(test, architecture: str = "x86_64") -> Path:
     path = build(architecture) / "libeu4-gl-capture.dylib"
     if not path.is_file():
         test.skipTest(f"capture library is not built: {path}")
     return path
-
 
 def copy(name: str, destination: Path) -> tuple[Path, dict]:
     """Copy a fixture or evidence workload into a fresh owned directory."""
@@ -71,7 +65,6 @@ def copy(name: str, destination: Path) -> tuple[Path, dict]:
     target = destination / "input"
     shutil.copytree(source, target)
     return target, json.loads((target / "workload.json").read_text())
-
 
 def add_resource(directory: Path, document: dict, identity: str,
                  body: bytes) -> str:
@@ -84,7 +77,6 @@ def add_resource(directory: Path, document: dict, identity: str,
                                   "bytes": len(body),
                                   "sha256": sha256_bytes(body)})
     return blob
-
 
 def replay_observed(test, directory, draw_count):
     """Replay and return the output plus post observations by transition."""
@@ -102,7 +94,6 @@ def replay_observed(test, directory, draw_count):
                      list(range(draw_count)))
     return out, {row["transition"]: row for row in posts}
 
-
 def attribute(name: str = "in_POSITION", location: int = 0,
               buffer: str = "vertex-buffer", components: int = 2,
               stride: int = 8, offset: int = 0) -> dict:
@@ -111,14 +102,12 @@ def attribute(name: str = "in_POSITION", location: int = 0,
             "integer": False, "stride": stride, "offset": offset, "divisor": 0,
             "buffer": buffer}
 
-
 def quad_geometry(x0: float = -1.0, y0: float = -1.0,
                   x1: float = 1.0, y1: float = 1.0) -> bytes:
     import struct
 
     return struct.pack("<12f", x0, y0, x1, y0, x0, y1,
                        x0, y1, x1, y0, x1, y1)
-
 
 def nearest_sampler() -> dict:
     return {"min_filter": 9728, "mag_filter": 9728,
@@ -128,6 +117,40 @@ def nearest_sampler() -> dict:
                            "compare_mode": 0, "compare_func": 515,
                            "anisotropy": 1.0}}
 
+def render_state(*, blend: bool = False, src_rgb: int = 1, dst_rgb: int = 0,
+                 src_alpha: int = 1, dst_alpha: int = 0, eq_rgb: int = 32774,
+                 eq_alpha: int = 32774, color_mask: list[int] | None = None,
+                 cull: bool = False, cull_mode: int = 1029, front: int = 2305,
+                 depth_test: bool = False, depth_func: int = 515,
+                 depth_write: bool = False, stencil_test: bool = False,
+                 stencil_func: int = 519, stencil_ref: int = 0,
+                 stencil_value_mask: int = 0xFFFFFFFF,
+                 stencil_write_mask: int = 0xFFFFFFFF, stencil_fail: int = 7680,
+                 stencil_zfail: int = 7680, stencil_zpass: int = 7680,
+                 scissor: list[int] | None = None) -> dict:
+    """The one render-state fixture shape shared by the behavioural controls."""
+    return {
+        "blend": {"enabled": blend, "src_rgb": src_rgb, "dst_rgb": dst_rgb,
+                  "src_alpha": src_alpha, "dst_alpha": dst_alpha,
+                  "eq_rgb": eq_rgb, "eq_alpha": eq_alpha},
+        "color_mask": color_mask or [1, 1, 1, 1],
+        "cull": {"enabled": cull},
+        "depth": {"test": depth_test, "func": depth_func, "write": depth_write},
+        "gl_state": {
+            "alpha_test": {"enabled": False, "func": 518, "ref": 1.0},
+            "cull": {"front": front, "mode": cull_mode},
+            "depth": {"near": 0.0, "far": 1.0}, "dither": False,
+            "multisample": True, "framebuffer_srgb": False,
+            "logic_op": {"enabled": False, "mode": 0},
+            "polygon": {"mode": [6914, 6914], "offset_factor": 0.0,
+                        "offset_fill": False, "offset_units": 0.0},
+            "stencil": {"fail": stencil_fail, "func": stencil_func,
+                        "ref": stencil_ref, "value_mask": stencil_value_mask,
+                        "write_mask": stencil_write_mask, "zfail": stencil_zfail,
+                        "zpass": stencil_zpass}},
+        "scissor": {"enabled": scissor is not None,
+                    "box": scissor or [0, 0, 4, 4]},
+        "stencil": {"test": stencil_test}, "viewport": [0, 0, 4, 4]}
 
 def as_ordered(document: dict, target: str = "t", program: str = "p") -> dict:
     """Convert one single-draw document into the one-operation ordered form."""
@@ -143,11 +166,9 @@ def as_ordered(document: dict, target: str = "t", program: str = "p") -> dict:
     document["output"] = target
     return document
 
-
 def write_workload(directory: Path, document: dict) -> None:
     (directory / "workload.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n")
-
 
 def assert_refusal(test, backend: str, directory: Path, program, status: str,
                    reason: str) -> dict:
@@ -164,7 +185,6 @@ def assert_refusal(test, backend: str, directory: Path, program, status: str,
     test.assertFalse((out / "result.bgra").exists(), report)
     return report
 
-
 def refused(test, fixture: str, backend: str, mutate, status: str, reason: str,
             prepare=None, *, program=None) -> dict:
     """Mutate one fixture copy, then require the canonical refusal."""
@@ -174,7 +194,6 @@ def refused(test, fixture: str, backend: str, mutate, status: str, reason: str,
     mutate(document)
     write_workload(directory, document)
     return assert_refusal(test, backend, directory, program, status, reason)
-
 
 def translate(test, directory: Path) -> Path:
     """Translate one workload and return its derived program artifact."""
@@ -188,3 +207,335 @@ def translate(test, directory: Path) -> Path:
     test.assertEqual(completed.returncode, 0,
                      completed.stdout + completed.stderr)
     return destination / "program.json"
+
+FILL_OFFSET_VERTEX = (
+    b"#version 120\n"
+    b"attribute vec2 in_POSITION;\n"
+    b"uniform vec2 u_Offset;\n"
+    b"void main() { gl_Position = vec4(in_POSITION + u_Offset, 0.0, 1.0); }\n")
+FILL_COLOUR_FRAGMENT = (
+    b"#version 120\n"
+    b"uniform vec4 u_Color;\n"
+    b"void main() { gl_FragColor = u_Color; }\n")
+
+def ordered_fixture(destination: Path) -> tuple[Path, dict]:
+    """A fresh ordered document over the canonical tiny-gl defaults."""
+    directory, document = copy("tiny-gl", destination)
+    for key in ("target", "program", "draw", "attributes", "uniforms",
+                "samplers", "texture_bindings", "state"):
+        document.pop(key, None)
+    document["resources"] = []
+    document["textures"] = []
+    return directory, document
+
+def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
+    """One analytically specified ordered continuity workload.
+
+    Four quadrant draws leave four distinct colours in the final output:
+    bottom-left red (non-indexed), top-right green (indexed after an index-buffer
+    update), bottom-right magenta (a restricted colour-write mask), and top-left
+    blue (a scissored recorded clear). Each producing scene state is sampled
+    through the render-target texture before a later operation can overwrite it.
+
+    Returns the input directory, its document and the canonical top-left RGBA
+    reference image.
+    """
+    import struct
+
+    directory, document = ordered_fixture(destination)
+    quad = quad_geometry()
+    fill_quad = quad_geometry(-1.0, -1.0, 0.0, 0.0)
+    add_resource(directory, document, "fill-vertices", fill_quad)
+    add_resource(directory, document, "quad", quad)
+    add_resource(directory, document, "indices",
+                 struct.pack("<6H", 0, 1, 2, 0, 1, 2))
+    add_resource(directory, document, "indices-full",
+                 struct.pack("<6H", 0, 1, 2, 3, 4, 5))
+    add_resource(directory, document, "shader-fill-vertex", FILL_OFFSET_VERTEX)
+    add_resource(directory, document, "shader-fill-fragment",
+                 FILL_COLOUR_FRAGMENT)
+    add_resource(directory, document, "shader-sample-vertex", SAMPLE_VERTEX)
+    add_resource(directory, document, "shader-sample-fragment", SAMPLE_FRAGMENT)
+
+    def colour(identity: str, red: float, green: float, blue: float) -> str:
+        add_resource(directory, document, identity,
+                     struct.pack("<4f", red, green, blue, 1.0))
+        return identity
+
+    red = colour("u-red", 1.0, 0.0, 0.0)
+    green = colour("u-green", 0.0, 1.0, 0.0)
+    white = colour("u-white", 1.0, 1.0, 1.0)
+    for identity, x, y in (("offset-zero", 0.0, 0.0),
+                           ("offset-right", 1.0, 0.0),
+                           ("offset-top", 0.0, 1.0),
+                           ("offset-corner", 1.0, 1.0)):
+        add_resource(directory, document, identity, struct.pack("<2f", x, y))
+
+    def state(scissor=None, color_mask=None):
+        return render_state(scissor=scissor, color_mask=color_mask)
+
+    fill_attribute = attribute(buffer="fill-vertices")
+    sample_attribute = attribute(buffer="quad")
+    sampler = nearest_sampler()
+
+    def fill(colour_id: str, offset_id: str, *, indexed: bool = False,
+             color_mask=None) -> dict:
+        draw = {"mode": 4, "first": 0, "count": 6, "indexed": indexed,
+                "base_vertex": 0, "instance_count": 1}
+        if indexed:
+            draw.update(index_type=5123, index_buffer="indices",
+                        index_offset=0)
+        return {
+            "kind": "draw", "target": "scene", "program": "fill",
+            "state": state(color_mask=color_mask),
+            "draw": draw,
+            "attributes": [fill_attribute],
+            "uniforms": [
+                {"name": "u_Offset", "type": "float", "components": 2,
+                 "elements": 1, "buffer": offset_id},
+                {"name": "u_Color", "type": "float", "components": 4,
+                 "elements": 1, "buffer": colour_id}],
+        }
+
+    def sample(box) -> dict:
+        return {
+            "kind": "draw", "target": "output", "program": "sample",
+            "state": state(scissor=box),
+            "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
+                     "base_vertex": 0, "instance_count": 1},
+            "attributes": [sample_attribute],
+            "texture_bindings": [{"unit": 0, "texture": "surface",
+                                  "sampler": sampler}],
+            "samplers": [{"name": "MapSampler", "unit": 0}],
+        }
+
+    def clear(target, color, box=None) -> dict:
+        return {"kind": "clear", "target": target, "mask": 16384,
+                "color": color, "depth": 1.0, "stencil": 0,
+                "state": state(scissor=box)}
+
+    document["programs"] = [
+        {"id": "fill", "vertex": {"source": "shader-fill-vertex"},
+         "fragment": {"source": "shader-fill-fragment"}},
+        {"id": "sample", "vertex": {"source": "shader-sample-vertex"},
+         "fragment": {"source": "shader-sample-fragment"}}]
+    base_target = {"width": 4, "height": 4, "internal_format": 32856,
+                   "samples": 1, "depth_bits": 0, "stencil_bits": 0,
+                   "color_bits": [8, 8, 8, 8], "srgb": False,
+                   "initialization": "clear", "clear_color": [0, 0, 0, 1]}
+    scene = dict(base_target, id="scene", color_texture="surface")
+    output = dict(base_target, id="output")
+    document["targets"] = [scene, output]
+    document["textures"] = [{"id": "surface", "target": 3553,
+                             "base_level": 0, "max_level": 0, "levels": []}]
+    document["operations"] = [
+        clear("scene", [0, 0, 0, 1]),
+        # A recorded clear on the output proves that recorded clears and buffer
+        # updates still execute when the omission control suppresses every draw.
+        clear("output", [1, 1, 0, 1]),
+        fill(red, "offset-zero"),
+        sample([0, 0, 2, 2]),
+        {"kind": "buffer_update", "buffer": "indices", "offset": 0,
+         "data": "indices-full"},
+        fill(green, "offset-corner", indexed=True),
+        sample([2, 2, 2, 2]),
+        fill(white, "offset-right", indexed=True, color_mask=[1, 0, 1, 1]),
+        sample([2, 0, 2, 2]),
+        clear("scene", [0, 0, 1, 1], box=[0, 2, 2, 2]),
+        sample([0, 2, 2, 2])]
+    document["output"] = "output"
+    write_workload(directory, document)
+    # The canonical top-left image: TL blue, TR green, BL red, BR magenta.
+    reference = b"".join([
+        bytes([0, 0, 255, 255]) * 2 + bytes([0, 255, 0, 255]) * 2,
+        bytes([0, 0, 255, 255]) * 2 + bytes([0, 255, 0, 255]) * 2,
+        bytes([255, 0, 0, 255]) * 2 + bytes([255, 0, 255, 255]) * 2,
+        bytes([255, 0, 0, 255]) * 2 + bytes([255, 0, 255, 255]) * 2])
+    return directory, document, reference
+
+DEPTH_VERTEX = (
+    b"#version 120\n"
+    b"attribute vec2 in_POSITION;\n"
+    b"uniform vec2 u_Offset;\n"
+    b"uniform float u_Z;\n"
+    b"void main() { gl_Position = vec4(in_POSITION + u_Offset, u_Z, 1.0); }\n")
+
+def depth_stencil_sequence(destination: Path) -> tuple[Path, dict, bytes]:
+    """Depth/stencil continuity with independent visible controls.
+
+    Top-left: stencil equality uses comparison mask 0x0F. Top-right: a write
+    mask replaces the low nibble before a full comparison. Bottom-left: a
+    depth-only clear must preserve stencil 1. Bottom-right: a stencil-only clear
+    must preserve near depth, so a farther draw fails. A switch to a second
+    target and back occurs after the state is established. Clip-space z values
+    -0.5/0/0.5 map to window depth 0.25/0.5/0.75; equivalence is established at
+    separated values, not bit-identically between fixed-point and float depth.
+    """
+    import struct
+
+    directory, document = ordered_fixture(destination)
+    add_resource(directory, document, "fill-vertices",
+                 quad_geometry(-1.0, -1.0, 0.0, 0.0))
+    add_resource(directory, document, "quad", quad_geometry())
+    add_resource(directory, document, "shader-depth-vertex", DEPTH_VERTEX)
+    add_resource(directory, document, "shader-fill-fragment",
+                 FILL_COLOUR_FRAGMENT)
+    for identity, body in (("u-red", (1.0, 0.0, 0.0, 1.0)),
+                           ("u-green", (0.0, 1.0, 0.0, 1.0)),
+                           ("u-blue", (0.0, 0.0, 1.0, 1.0)),
+                           ("u-yellow", (1.0, 1.0, 0.0, 1.0)),
+                           ("u-magenta", (1.0, 0.0, 1.0, 1.0))):
+        add_resource(directory, document, identity, struct.pack("<4f", *body))
+    for identity, x, y in (("offset-zero", 0.0, 0.0),
+                           ("offset-right", 1.0, 0.0),
+                           ("offset-top", 0.0, 1.0),
+                           ("offset-corner", 1.0, 1.0)):
+        add_resource(directory, document, identity, struct.pack("<2f", x, y))
+    for identity, value in (("z-quarter", -0.5), ("z-half", 0.0),
+                            ("z-three-quarter", 0.5)):
+        add_resource(directory, document, identity, struct.pack("<f", value))
+
+    def state(**options):
+        options.setdefault("depth_test", True)
+        options.setdefault("depth_func", 513)
+        options.setdefault("stencil_value_mask", 255)
+        options.setdefault("stencil_write_mask", 255)
+        return render_state(**options)
+
+    fill_attribute = attribute(buffer="fill-vertices")
+    full_attribute = attribute(buffer="quad")
+    program = {"id": "depth", "vertex": {"source": "shader-depth-vertex"},
+               "fragment": {"source": "shader-fill-fragment"}}
+
+    def draw(colour, offset, z, *, target="target", attribute=fill_attribute,
+             **state_options):
+        return {"kind": "draw", "target": target, "program": "depth",
+                "state": state(**state_options),
+                "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
+                         "base_vertex": 0, "instance_count": 1},
+                "attributes": [attribute],
+                "uniforms": [
+                    {"name": "u_Color", "type": "float", "components": 4,
+                     "elements": 1, "buffer": colour},
+                    {"name": "u_Offset", "type": "float", "components": 2,
+                     "elements": 1, "buffer": offset},
+                    {"name": "u_Z", "type": "float", "components": 1,
+                     "elements": 1, "buffer": z}]}
+
+    target = {"id": "target", "width": 4, "height": 4, "internal_format": 32856,
+              "samples": 1, "depth_bits": 32, "stencil_bits": 8,
+              "color_bits": [8, 8, 8, 8], "srgb": False,
+              "initialization": "clear", "clear_color": [0, 0, 0, 1],
+              "initial_depth": 1.0, "initial_stencil": 0}
+    other = {"id": "other", "width": 4, "height": 4, "internal_format": 32856,
+             "samples": 1, "depth_bits": 0, "stencil_bits": 0,
+             "color_bits": [8, 8, 8, 8], "srgb": False,
+             "initialization": "clear", "clear_color": [0, 0, 0, 1]}
+    document["programs"] = [program]
+    document["targets"] = [target, other]
+    document["output"] = "target"
+    document["operations"] = [
+        {"kind": "clear", "target": "target", "mask": 16384 | 256 | 1024,
+         "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
+         "state": state(depth_write=True)},
+        {"kind": "clear", "target": "other", "mask": 16384,
+         "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0, "state": state()},
+        draw("u-red", "offset-top", "z-half", color_mask=[0, 0, 0, 0],
+             stencil_test=True, stencil_func=519, stencil_zpass=7681,
+             stencil_ref=1),
+        draw("u-red", "offset-corner", "z-half", color_mask=[0, 0, 0, 0],
+             stencil_test=True, stencil_func=519, stencil_zpass=7681,
+             stencil_ref=0xA0),
+        draw("u-red", "offset-zero", "z-quarter", color_mask=[0, 0, 0, 0],
+             depth_write=True, stencil_test=True, stencil_func=519,
+             stencil_zpass=7681, stencil_ref=1),
+        draw("u-blue", "offset-top", "z-half", stencil_test=True,
+             stencil_func=514, stencil_ref=0x11, stencil_value_mask=0x0F),
+        draw("u-red", "offset-corner", "z-half", color_mask=[0, 0, 0, 0],
+             stencil_test=True, stencil_func=519, stencil_zpass=7681,
+             stencil_ref=5, stencil_write_mask=0x0F),
+        draw("u-yellow", "offset-corner", "z-half", stencil_test=True,
+             stencil_func=514, stencil_ref=0xA5),
+        {"kind": "clear", "target": "target", "mask": 256,
+         "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
+         "state": state(depth_write=True)},
+        draw("u-magenta", "offset-zero", "z-half", stencil_test=True,
+             stencil_func=514, stencil_ref=1),
+        draw("u-red", "offset-right", "z-quarter", depth_write=True,
+             stencil_test=True, stencil_func=519, stencil_zpass=7681,
+             stencil_ref=1),
+        draw("u-green", "offset-zero", "z-half", target="other",
+             attribute=full_attribute, depth_test=False, stencil_test=False),
+        draw("u-green", "offset-right", "z-half", depth_test=False,
+             stencil_test=True, stencil_func=514, stencil_ref=1),
+        {"kind": "clear", "target": "target", "mask": 1024,
+         "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0, "state": state()},
+        draw("u-red", "offset-right", "z-half", stencil_test=False),
+        draw("u-blue", "offset-right", "z-half", color_mask=[0, 0, 1, 0],
+             depth_test=False, stencil_test=True, stencil_func=514,
+             stencil_ref=0)]
+    write_workload(directory, document)
+    reference = b"".join([
+        bytes([0, 0, 255, 255]) * 2 + bytes([255, 255, 0, 255]) * 2,
+        bytes([0, 0, 255, 255]) * 2 + bytes([255, 255, 0, 255]) * 2,
+        bytes([255, 0, 255, 255]) * 2 + bytes([0, 255, 255, 255]) * 2,
+        bytes([255, 0, 255, 255]) * 2 + bytes([0, 255, 255, 255]) * 2])
+    return directory, document, reference
+
+
+def blend_transition(destination: Path) -> tuple[Path, dict, bytes]:
+    """A blend-enabled draw that must not leak its configuration to the next.
+
+    The middle full-screen draw uses source alpha zero, so with blending enabled
+    it leaves the red attachment untouched. The next draw is blend-disabled and
+    writes alpha zero over the right half: if the previous pipeline's blending
+    leaked, the right half would keep the red destination instead.
+    """
+    import struct
+    directory, document = ordered_fixture(destination)
+    add_resource(directory, document, "quad", quad_geometry())
+    add_resource(directory, document, "shader-fill-vertex", FILL_VERTEX)
+    add_resource(directory, document, "shader-fill-fragment",
+                 FILL_COLOUR_FRAGMENT)
+    for identity, body in (("u-red", (1.0, 0.0, 0.0, 1.0)),
+                           ("u-green", (0.0, 1.0, 0.0, 0.0)),
+                           ("u-blue", (0.0, 0.0, 1.0, 0.0))):
+        add_resource(directory, document, identity, struct.pack("<4f", *body))
+
+    def state(*, blend, scissor=None):
+        return render_state(blend=blend, src_rgb=770, dst_rgb=771,
+                            src_alpha=770, dst_alpha=771, scissor=scissor)
+
+    fill_attribute = attribute(buffer="quad")
+
+    def fill(colour, *, blend, scissor=None):
+        return {"kind": "draw", "target": "t", "program": "fill",
+                "state": state(blend=blend, scissor=scissor),
+                "draw": {"mode": 4, "first": 0, "count": 6, "indexed": False,
+                         "base_vertex": 0, "instance_count": 1},
+                "attributes": [fill_attribute],
+                "uniforms": [{"name": "u_Color", "type": "float",
+                              "components": 4, "elements": 1,
+                              "buffer": colour}]}
+
+    document["programs"] = [{"id": "fill",
+                             "vertex": {"source": "shader-fill-vertex"},
+                             "fragment": {"source": "shader-fill-fragment"}}]
+    target = {"id": "t", "width": 4, "height": 4, "internal_format": 32856,
+              "samples": 1, "depth_bits": 0, "stencil_bits": 0,
+              "color_bits": [8, 8, 8, 8], "srgb": False,
+              "initialization": "clear", "clear_color": [0, 0, 0, 1]}
+    document["targets"] = [target]
+    document["operations"] = [
+        {"kind": "clear", "target": "t", "mask": 16384,
+         "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
+         "state": state(blend=False)},
+        fill("u-red", blend=False),
+        fill("u-green", blend=True),
+        fill("u-blue", blend=False, scissor=[2, 0, 2, 4])]
+    document["output"] = "t"
+    reference = b"".join([
+        bytes([255, 0, 0, 255]) * 2 + bytes([0, 0, 255, 0]) * 2
+        for _ in range(4)])
+    write_workload(directory, document)
+    return directory, document, reference

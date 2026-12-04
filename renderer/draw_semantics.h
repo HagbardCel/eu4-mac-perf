@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "workload.h"
+
 /* Small, header-only contracts shared by the native backends and the workload
    validator. They encode original OpenGL behaviour established from the Ghidra
    decompilation and the differential reference; they never select behaviour by
@@ -151,6 +153,93 @@ static inline bool eu4_gfx_texture_extent(uint32_t internal_format, uint32_t wid
     *row_bytes = (uint32_t)row;
     *payload = row * rows;
     return true;
+}
+
+/* Shared texture-completeness semantics. The result distinguishes the
+ * backend-independent reasons a declared chain cannot serve a sampler; each
+ * backend maps the result to its own precise diagnostic. */
+typedef enum {
+    EU4_MIP_CHAIN_OK = 0,
+    EU4_MIP_CHAIN_INVALID_RANGE,
+    EU4_MIP_CHAIN_TARGET_RANGE,
+    EU4_MIP_CHAIN_TARGET_MIP,
+    EU4_MIP_CHAIN_BASE_MISSING,
+    EU4_MIP_CHAIN_LEVEL_MISSING,
+    EU4_MIP_CHAIN_FORMAT,
+    EU4_MIP_CHAIN_EXTENT
+} Eu4MipChainStatus;
+
+static inline bool eu4_gfx_mipmapped_filter(uint32_t filter) {
+    return filter >= 0x2700u && filter <= 0x2703u;
+}
+
+static inline const Eu4TextureLevel *eu4_gfx_texture_level(
+    const Eu4Texture *texture, int32_t level) {
+    for (size_t i = 0; i < texture->level_count; i++) {
+        if (texture->levels[i].level == (uint32_t)level) {
+            return &texture->levels[i];
+        }
+    }
+    return NULL;
+}
+
+static inline Eu4MipChainStatus eu4_gfx_mip_chain(
+    const Eu4Texture *texture, uint32_t min_filter,
+    const Eu4TextureLevel **base_out, int32_t *required_out,
+    int32_t *failed_level) {
+    const int32_t base = texture->base_level;
+    if (base < 0 || texture->max_level < base) {
+        return EU4_MIP_CHAIN_INVALID_RANGE;
+    }
+    if (texture->level_count == 0) {
+        if (base != 0 || texture->max_level != 0) {
+            return EU4_MIP_CHAIN_TARGET_RANGE;
+        }
+        if (eu4_gfx_mipmapped_filter(min_filter)) {
+            return EU4_MIP_CHAIN_TARGET_MIP;
+        }
+        if (base_out != NULL) *base_out = NULL;
+        if (required_out != NULL) *required_out = 0;
+        return EU4_MIP_CHAIN_OK;
+    }
+    const Eu4TextureLevel *base_level = eu4_gfx_texture_level(texture, base);
+    if (base_level == NULL) {
+        if (failed_level != NULL) *failed_level = base;
+        return EU4_MIP_CHAIN_BASE_MISSING;
+    }
+    uint32_t maximum = base_level->width > base_level->height
+                           ? base_level->width : base_level->height;
+    int32_t deepest = 0;
+    while ((maximum >> (deepest + 1)) != 0) deepest++;
+    int32_t required = 0;
+    if (eu4_gfx_mipmapped_filter(min_filter)) {
+        const int32_t available = texture->max_level - base;
+        required = deepest < available ? deepest : available;
+    }
+    for (int32_t offset = 0; offset <= required; offset++) {
+        const int32_t level = base + offset;
+        const Eu4TextureLevel *declared =
+            eu4_gfx_texture_level(texture, level);
+        if (declared == NULL) {
+            if (failed_level != NULL) *failed_level = level;
+            return EU4_MIP_CHAIN_LEVEL_MISSING;
+        }
+        if (declared->internal_format != base_level->internal_format) {
+            if (failed_level != NULL) *failed_level = level;
+            return EU4_MIP_CHAIN_FORMAT;
+        }
+        uint32_t width = base_level->width >> offset;
+        uint32_t height = base_level->height >> offset;
+        if (width == 0) width = 1;
+        if (height == 0) height = 1;
+        if (declared->width != width || declared->height != height) {
+            if (failed_level != NULL) *failed_level = level;
+            return EU4_MIP_CHAIN_EXTENT;
+        }
+    }
+    if (base_out != NULL) *base_out = base_level;
+    if (required_out != NULL) *required_out = required;
+    return EU4_MIP_CHAIN_OK;
 }
 
 /* Exclusive end of the bytes an attribute accesses:

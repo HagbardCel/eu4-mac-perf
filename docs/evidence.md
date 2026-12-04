@@ -7,9 +7,11 @@ $EU4_EVIDENCE_ROOT/
 ├── workloads/
 │   ├── synthetic-gl/{input,reference}/
 │   ├── offscreen/{input,reference}/
+│   ├── offscreen-isolated-capture/{input,reference}/
 │   ├── sprite/{input,reference}/
 │   ├── translated-bindings/{input,reference}/
 │   ├── translated-geometry/{input,reference}/
+│   ├── ordered-resource-continuity/{input,reference}/
 │   └── constant-buffer/{input,reference}/
 ├── import/                   one import record per workload: source revision, hashes, transformations
 ├── original/                 retained original evidence, read-only
@@ -76,9 +78,10 @@ Earlier "3,819" and "3,835" figures are historical operator path counts whose
 scope cannot be reproduced and are not used as integrity evidence.
 
 The authentic-translation work performed no writes under the evidence root; it
-only read the admitted bytes. A subsequent external
-`ordered-resource-continuity` admission raised the current tree to 3,816
-regular files; it is outside this work and this work does not depend on it.
+only read the admitted bytes. A subsequent external `ordered-resource-continuity`
+admission (F2) raised the current tree to 3,816 regular files; its construction
+and identities are recorded below. It did not modify any pre-existing protected
+path.
 
 ## Ordered authentic workloads
 
@@ -99,6 +102,53 @@ behaviour. Historical findings about `_GfxResolve` and framebuffer-to-texture
 transfers remain research references, not admitted evidence; they do not
 establish that a source region came from `glCopyTexSubImage2D` rather than a
 framebuffer blit, and those are not interchangeable.
+
+## Synthetic ordered continuity package
+
+`workloads/ordered-resource-continuity/` is a synthetic, analytically
+constructed ordered workload used by the two mandatory ordered qualification
+cases. Its `input/` contains the canonical manifest and declared blobs only; no
+expected image or intermediate reference is present. Its `reference/` contains
+23 validator-only canonical top-left RGBA8 images: the final output, the
+omission output, and the restore/post image for each of the seven draws. The
+omission per-draw image is used for both phases because the draw is suppressed.
+
+Construction: four quadrant draws leave red (non-indexed bottom-left), green
+(indexed top-right after a 16-bit index-buffer update), magenta (bottom-right
+under a restricted colour-write mask) and blue (top-left under a scissored
+recorded clear). Each producing scene state is sampled into a different output
+quadrant before a later operation can overwrite it. A recorded output clear is
+the only change visible when every draw is omitted. Every image was calculated
+from the fixture geometry, operations and exact colours; none was taken from
+candidate execution. Each analytic image was then checked against the trusted
+OpenGL observation before the package was admitted.
+
+| Record | Value |
+| --- | --- |
+| Manifest SHA-256 | `1d4893d2607e1b9c79c2a5d62e04da5cde9bd87a21e3e5281cbb539e51030327` |
+| Import record SHA-256 | `04104769bbabf4f60b640f9f8d610ac6e19877d3b288591869e0008f2cce92b0` |
+| Final reference SHA-256 | `4be79574ea81347fc89d5e842974ce72dd659b760e7e6f10e39fde8de0aedb8e` |
+| Omission reference SHA-256 | `577c18e7087501cba4e970698977f9f1ec6bca15aa3b0b31e64f35bd725e3e5f` |
+| Evidence tier | `synthetic` |
+| Imported source revision | `1b27ebda` |
+| Development self-test report SHA-256 | `d374e2bc359df0cfd3b554421cf6f6eab29706fea9764432b96479c7feea015e` |
+| Independent qualification report SHA-256 | `e404803e257c0d2a622b2934b4f067fb8119209679021ec6be7027359efe7819` |
+
+The two qualification cases `ordered-gl` and `ordered-metal` reference this one
+protected input. The GL runner compares every restore/post image, the effective draw descriptor,
+native buffer and attachment identity, sampled attachment payloads and the
+omission result. The Metal runner executes the derived program index twice and
+requires identical raw results and an exact final image. The independent
+qualification report at
+`$EU4_EVIDENCE_ROOT/qualification/f2-independent-ac709990/qualification.json`
+reports aggregate `pass` and all ten cases `exact`. The development self-test at
+`$EU4_EVIDENCE_ROOT/qualification/f2-development-ac709990-r1/qualification.json`
+is not an independent qualification. Neither runner receives the protected
+reference during candidate execution.
+
+The retained authentic `menu-frame` evidence still has no admitted normalized
+ordered workload. This synthetic package establishes the execution and
+qualification pathway; it is not authentic frame evidence.
 
 ## Static-research provenance
 

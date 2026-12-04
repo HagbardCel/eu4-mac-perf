@@ -9,7 +9,7 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | Reconstructed EU4 function semantics | `renderer/engine/`   |
 | Rendering input representation       | `renderer/workload.*`|
 | Derived Metal program description    | `renderer/metal/backend.h` |
-| Metal pipeline construction and draw encoding | `renderer/metal/backend.mm` |
+| Metal persistent resources, ordered execution and pipeline construction | `renderer/metal/backend.mm` |
 | Context, submission and readback     | `renderer/adapter_*.mm` |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
@@ -73,10 +73,14 @@ unit. OpenGL allocates one texture object per canonical texture resource and
 binds it per unit, mirroring the buffer identity rule; a resource bound to
 several units must use compatible sampler state. Metal likewise uploads each
 canonical texture identity once and prepares one sampler state per unit; two
-identities with identical bytes remain distinct resources. Metal validates the
-reconstructed Sprite's fixed input interface during admission and builds its
-vertex descriptor once; it does not maintain a generic vertex-format layer for
-a single shader. Only completely seeded or completely cleared attachments are
+identities with identical bytes remain distinct resources. Metal owns one
+persistent buffer, texture, target and compiled program per canonical identity,
+and one pipeline per distinct required configuration. Each operation receives
+its own immutable ordinary-uniform values, so advancing to the next draw never
+re-uploads a buffer, reallocates an attachment or recompiles a program. The
+derived program table is indexed by canonical program-table index; a translated
+program is compiled once and reused across its draws. Only completely seeded or
+completely cleared attachments are
 admitted. A partially written attachment is not treated as initialized, and
 `EU4_ATTACHMENT_EXISTING` — which would require tracking which regions a
 preceding operation covered — is refused in both forms rather than guessed.
@@ -140,6 +144,10 @@ review and publication remain outside candidate execution.
 - Prepared resources belong to the validated workload object that produced them and are the execution handle: execution and readback take the resource object, not a second workload pointer. Callers keep the workload and referenced descriptors immutable until release. The same persistence covers attachments, so a target keeps its contents across framebuffer switches and recorded clears execute at their declared position in the order.
 - Attachment allocation and attachment initialization are distinct. `seed` uploads the authorized image once, `clear` establishes known contents without inheriting a preceding operation's write masks or scissor, and a recorded clear reproduces an actual captured clear with its own captured state.
 - One OpenGL backend, one Metal backend. No generic backend class, factory or virtual dispatch layer.
+- Both backends execute the same lifecycle: validate the immutable workload, prepare persistent resources and programs once, execute operations in order, read the declared output attachment, release. The single-draw form is the one-operation case, not a second execution path.
+- A backend must preserve resource identity and effective resource contents across ordered operations. Reinitializing a resource from captured intermediate data is not faithful execution.
+- GPU-visible updates preserve execution order, including values consumed by previously encoded but not yet completed commands. A buffer update is a GPU-ordered copy into the persistent allocation, never a CPU write interleaved with pending reads.
+- Resource-coordinate conversions are derived from the native resource representation and the executable interface, never from a case identity or an expected image. A render-target texture sampled as a shader input carries its required orientation in the derived program interface and is validated against the actual binding.
 - Shared mathematical draw semantics live in `renderer/draw_semantics.h`: index decoding, signed base-vertex addition, accessed-vertex and attribute ranges, topology mapping and colour-write masks. There are no separate capture, GL, Metal and replay variants.
 - Shared helpers live with their natural functional owner. There is no `common/`, `core/`, `utils/` or `framework/` layer.
 - Ghidra is an external research dependency, not part of the rendering or
@@ -198,7 +206,9 @@ its own copy of the workload contract and loader (`renderer/workload.h`,
 candidate's build files, replay adapter, tests and comparison are never part of a
 qualification build. A change to the trusted workload contract requires a
 reviewed validator revision and requalification exactly like a candidate
-rendering change.
+rendering change. The ordered Metal ABI change in `renderer/metal/backend.h`
+and the ordered qualification runner therefore require a new approved
+validator revision before an aggregate pass can be claimed.
 
 ## Evidence tiers
 

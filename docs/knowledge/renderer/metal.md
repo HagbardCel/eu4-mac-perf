@@ -2,13 +2,19 @@
 
 ## Maintained redevelopment backend
 
-The maintained backend executes one typed draw from `Eu4Workload` with a typed
-executable description from `renderer/metal/backend.h`. Two producers resolve
-into that one description: the manually reconstructed Sprite program, admitted
-by the verified original GLSL identities, and a translated implementation
-supplied by the native adapter from a derived artifact. One shared Metal
-compilation path, one pipeline constructor, one prepared-resource owner and one
-draw encoder serve both; there is no second renderer path.
+The maintained backend executes the typed ordered workload from
+`Eu4Workload` with a table of typed executable descriptions from
+`renderer/metal/backend.h`. One prepared-resource owner, one program-compilation
+path, one pipeline constructor and one operation encoder serve the single-draw
+form and ordered workloads; there is no second renderer path. The single-draw
+form is the one-operation case.
+
+Two producers resolve into each program entry: the manually reconstructed
+Sprite program, admitted by the verified original GLSL identities, and a
+translated implementation supplied by the native adapter from a derived program
+artifact. Persistent resources are allocated once per canonical identity. The
+native buffer table, texture table, target table and derived program table are
+all indexed by canonical workload identity.
 
 Established semantics:
 
@@ -17,14 +23,17 @@ Established semantics:
   derived artifact records the same original identities, and the adapter
   refuses it unless they equal the validated workload's identities; it also
   verifies the generated MSL digest before execution.
-- **Bindings.** The typed description carries one record per required
+- **Bindings.** Each typed description carries one record per required
+  attribute (name, captured location and width), a Sprite-only constant binding
+- **Bindings.** Each typed description carries one record per required
   attribute (name, captured location and width), a Sprite-only constant binding
   and consumed prefix, one sampled texture per captured unit in the Metal
   sampler domain 0–15 (multiple units supported), and an ordinary-uniform
-  member table. Captured
-  textures resolve by sampler name and captured texture unit; units are never
-  inferred from declaration order. Workload and program linkage are compared by
-  name, location and width.
+  member table. Captured textures resolve by sampler name and captured texture
+  unit; units are never inferred from declaration order. Workload and program
+  linkage are compared by name, location and width for every draw that references
+  a program. A derived sampler record may declare `flip_v`; the backend requires
+  it exactly when the bound texture is render-target storage.
 - **Executable interface.** The compiled vertex function's active attributes
   must be declared float inputs of the admitted width. After pipeline
   construction, Metal reflection distinguishes implicit vertex-fetch bindings
@@ -37,31 +46,34 @@ Established semantics:
 - **Uniforms.** Each member has a canonical GLSL name, an element component
   width, a stage mask, a byte offset and an array extent (`0` for a non-array).
   Every element occupies one 16-byte slot, and offsets are the cumulative
-  extents of the preceding members. Captured elements are copied element by
-  element into the leading `components × 4` bytes of their slots; the buffer is
-  allocated once, zeroed and reused by the single prepared draw. Persistent
-  reuse across ordered draws remains F2 work. A captured name is either the
-  canonical identifier or, for an array, its terminal `[0]` alias; both resolve
-  to one binding and ambiguity is refused. A non-array member never admits the
-  alias. The captured element count must equal the derived array extent and the
-  captured payload must carry every element. The reflected element type, length
-  and 16-byte stride must all agree; the `float4` array representation is the
-  one established by the current controls, and another element width is
-  refused until its compiled reflection is verified. The native layout calculation is
-  independent admission of the translator's generated layout, sharing the
-  capture-domain 512-element bound.
-- **Vertex data.** Enabled attributes are grouped by captured buffer identity and
-  effective stride; each distinct captured buffer is uploaded once and assigned
-  a Metal vertex-buffer index that avoids the program's constant binding. A
+  extents of the preceding members. Each draw packs its own immutable values
+  element by element into the leading `components × 4` bytes of the slots;
+  small blocks use encoder-owned copied bytes and larger blocks use a prepared
+  immutable buffer, so advancing to the next draw never observes stale values.
+  A captured name is either the canonical identifier or, for an array, its
+  terminal `[0]` alias; both resolve to one binding and ambiguity is refused. A
+  non-array member never admits the alias. The captured element count must equal
+  the derived array extent and the captured payload must carry every element.
+  The reflected element type, length and 16-byte stride must all agree. The
+  native layout calculation is independent admission of the translator's
+  generated layout, sharing the capture-domain 512-element bound.
+- **Vertex data.** Workload-wide vertex layouts map one canonical buffer identity
+  and effective stride to a stable Metal vertex-buffer index. The same buffer is
+  bound at that index for every draw that uses the layout; it is never uploaded
+  per draw. Layout indices avoid the Sprite constant binding and the derived
+  uniform binding. An enabled but inactive attribute remains captured state and
+  may appear in the pipeline descriptor without being consumed by the shader. A
   captured four-component `GL_SHORT` pointer is read through
   `MTLVertexFormatShort4`; the shader may consume fewer components than the
   captured pointer (`Short4` feeding `float2` reproduces GL's conversion). A
   wider shader input, another short width, a normalized integer pointer and any
   other pointer type are refused.
-- **Seed images.** Captured RGBA8/BGRA8 seeds with either row origin are
-  accepted. A single traversal reverses rows where needed and exchanges red and
-  blue for RGBA8 input, preserving alpha; the target remains
-  `MTLPixelFormatBGRA8Unorm`.
+- **Attachment initialization.** Captured RGBA8/BGRA8 seeds with either row
+  origin are accepted. A single traversal reverses rows where needed and
+  exchanges red and blue for RGBA8 input, preserving alpha; the target remains
+  `MTLPixelFormatBGRA8Unorm`. A clear-initialized target is initialized once by
+  a native clear load action before its first use, including depth/stencil
+  values. `EU4_ATTACHMENT_EXISTING` is refused.
 - **Clip space.** OpenGL depth clip space is `[-w, w]`; Metal's is `[0, w]`.
   SPIRV-Cross applies the conversion once in the translated vertex executable.
   The manually reconstructed Sprite shader is left unchanged because its
@@ -106,6 +118,39 @@ single-level uncompressed 2D textures; sampled-texture origin is established
 only for the nearest-sampled 2 × 2 control; no multiple render targets,
 vertex-stage sampling, individual uniforms, matrices, cube/array textures,
 geometry or compute stages.
+
+### Ordered execution additions
+
+The ordered backend adds:
+
+- Persistent one-per-identity buffers, textures, targets and compiled programs;
+  one pipeline per program, vertex layout, attachment format and blend/mask
+  configuration. Depth/stencil comparison state is currently still included in
+  that key; separating it into a depth/stencil cache remains a review item.
+- Draw-local vertex-buffer binding slots. Resource identity never enters the
+  pipeline key, and the 0–30 Metal slot domain is consumed per draw rather than
+  across the workload.
+- Indexed 16/32-bit submission against persistent buffers; GPU-ordered blit
+  updates; per-operation immutable ordinary uniforms; blend, colour mask,
+  viewport, scissor, cull and winding state per operation.
+- One target initialization, `Load`/`Store` continuity, full/partial/scissored
+  colour clears and recorded depth/stencil clears. Recorded-clear scissor
+  rectangles use the shared draw admission helper.
+- Target-backed sampling through the owner's native texture. The translator
+  emits one `eu4_target_uv` helper, recursively rewrites nested sampling
+  arguments and evaluates each transformed coordinate once; target-backed
+  programs refuse indirect, extra-argument and sampler-parameter forms.
+- Stencil comparison and write masks, clamped 8-bit reference and 32-bit-only
+  depth admission. The visible development fixture separates comparison-mask,
+  write-mask, depth-only-clear, stencil-only-clear and target-switch outcomes.
+  General depth precision equivalence is not claimed.
+- Mixed-layout mip levels are refused; mip-chain completeness is the shared
+  `draw_semantics.h` calculation. The clear shader compiles lazily and each
+  constituent artifact is read once.
+- Metal omission is restricted to seeded single draws; the first admitted
+  operation binds one prepared execution to one command buffer, and a rejected
+  index does not bind or advance.
+
 
 ## Authentic EU4 program: automatic translation
 
@@ -200,6 +245,12 @@ polygon-offset, alpha-test and logic-operation state. The
 (SHA-256 `e1d43be0…`). The dither differential was also reproduced on the
 x86-64 host: 16 distinct colours and byte-identical output with the flag on and
 off.
+F2’s bounded depth/stencil execution is a separate development scope:
+ordered `ordered-gl`/`ordered-metal` cases are declared but not yet
+independently qualified, and general fixed-point-versus-float depth equivalence
+is not claimed.
+
+
 
 ## Historical reconstruction context
 

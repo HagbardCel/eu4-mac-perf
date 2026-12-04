@@ -46,3 +46,29 @@ fragment float4 sprite_fs(VSOut in [[stage_in]],
     return MapTexture.sample(MapSampler, in.texcoord) * u.UNIFORM0[4];
 }
 )MSL";
+
+/* Minimal recorded-clear program. Metal's clear load action cannot express an
+ * arbitrary scissor or colour write mask, so a recorded clear that is not a
+ * full-attachment write is drawn as one full-screen triangle. The shader
+ * receives only the recorded clear colour; it never reads an image. */
+static const char kClearShaderSource[] = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct ClearOut {
+    float4 position [[position]];
+};
+
+vertex ClearOut eu4_clear_vertex(uint vertex_id [[vertex_id]]) {
+    /* One oversized triangle covers the whole attachment. */
+    const float2 corners[3] = {float2(-1.0, -1.0), float2(3.0, -1.0),
+                               float2(-1.0, 3.0)};
+    ClearOut out;
+    out.position = float4(corners[vertex_id], 0.0, 1.0);
+    return out;
+}
+
+fragment float4 eu4_clear_fragment(constant float4 &color [[buffer(0)]]) {
+    return color;
+}
+)MSL";
