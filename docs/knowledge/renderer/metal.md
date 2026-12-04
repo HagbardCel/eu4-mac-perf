@@ -290,8 +290,9 @@ layout. The current renderer uses `renderer/metal/` for both units.
 [Live draw routing](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/integration/eu4_gfx_draw_route.mm) and
 [initialization](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/integration/eu4_gfx_init.mm) also manage live
 Metal state and call capture/profiling code in `benchmark/`. The live Metal
-resource and draw files use that context. The standalone replay closure uses
-engine clear flags and the shared UV2 diagnostic format.
+resource and draw files use that context. The historical standalone replay
+closure used engine clear flags and the shared UV2 diagnostic format; the
+maintained adapter always consumes an indexed program artifact.
 
 ## Contracts
 

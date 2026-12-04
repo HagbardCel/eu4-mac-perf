@@ -102,9 +102,13 @@ Maintain one canonical owner per responsibility.
 - Scientific knowledge records established findings and uncertainty.
 
 The canonical typed and serialized workload contracts own rendering inputs.
-Acquisition witnesses retain provenance and observation continuity. Consumers
-reuse canonical workload admission. Keep resource identity separate from
-payload identity across native state, serialization and comparison. Ordered
+There is one native workload representation: resource tables and an ordered
+operation array. A single draw is a one-operation workload. Historical
+serialized shapes end at the loader boundary and never become a second native
+representation. Acquisition witnesses retain provenance and observation
+continuity. Consumers reuse canonical workload admission. Keep resource
+identity separate from payload identity across native state, serialization and
+comparison. Ordered
 execution preserves resource contents and the causal order of operations:
 prepared resources and attachments persist across operations, and an update
 changes contents without changing identity. Captured intermediate contents must
@@ -177,11 +181,7 @@ The wrapper must remain thin.
 
 ## 7. Source budget
 
-The current-capability architectural target is 29,500 maintained source LOC, including tests.
-
-The initial redevelopment implementation targets approximately 6,500 LOC. Exceeding 7,000 LOC requires explicit operator review before scope expansion.
-
-These are complexity budgets, not immutable lifetime ceilings. Genuine scientific expansion may justify an approved increase.
+The current-capability architectural target is 29,500 maintained source LOC, including tests. This is a complexity budget, not an immutable lifetime ceiling. Genuine scientific expansion may justify an approved increase after operator review.
 
 Account separately for:
 

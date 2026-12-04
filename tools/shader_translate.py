@@ -32,6 +32,7 @@ from typing import NamedTuple
 
 from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
                             sha256_file, workload_resource)
+from tools.workload_view import view as workload_view
 
 # Metal's vertex attribute, buffer and varying index domain is 0..30; its
 # direct sampler argument table is 0..15.
@@ -839,45 +840,6 @@ def _program_interface(document: dict, operations: list[dict]) -> tuple:
     return (attributes, samplers, uniforms,
             {name for name, backed in orientation.items() if backed})
 
-def _workload_view(document: dict) -> dict:
-    """Normalize a serialized workload to the canonical program/operation view.
-
-    The historical single-draw record is read only here; every later stage sees
-    one program and operation table. Resource identities stay those the
-    original document declares, so payload lookup is unchanged.
-    """
-    if "operations" in document:
-        return document
-    program = dict(document["program"], id="program-0")
-    target = dict(document["target"], id="target-0")
-    textures, bindings = [], []
-    if "texture_bindings" in document:
-        textures = list(document.get("textures", []))
-        bindings = document["texture_bindings"]
-    else:
-        for index, record in enumerate(document.get("textures", [])):
-            identity = f"texture-{index}"
-            textures.append({"id": identity})
-            sampler = {key: record[key] for key in
-                       ("min_filter", "mag_filter", "wrap_s", "wrap_t")}
-            extras = dict(record.get("gl_sampler", {}))
-            extras.pop("base_level", None)
-            extras.pop("max_level", None)
-            if extras:
-                sampler["gl_sampler"] = extras
-            bindings.append({"unit": record["unit"], "texture": identity,
-                             "sampler": sampler})
-    return {
-        "programs": [program], "targets": [target], "textures": textures,
-        "operations": [{
-            "kind": "draw", "target": "target-0", "program": "program-0",
-            "state": document["state"], "draw": document["draw"],
-            "attributes": document["attributes"],
-            "uniforms": document.get("uniforms", []),
-            "samplers": document.get("samplers", []),
-            "texture_bindings": bindings}]}
-
-
 def _prepare(arguments: argparse.Namespace) -> dict:
     """Translate every used program once, including a one-draw workload."""
     destination = Path(arguments.out).expanduser().resolve()
@@ -885,7 +847,7 @@ def _prepare(arguments: argparse.Namespace) -> dict:
     if source == destination:
         raise TranslationError("the output directory must differ from the input")
     document = json.loads((source / "workload.json").read_text())
-    view = _workload_view(document)
+    view = workload_view(document)
     programs = view.get("programs")
     operations = view.get("operations")
     if not isinstance(programs, list) or not isinstance(operations, list):

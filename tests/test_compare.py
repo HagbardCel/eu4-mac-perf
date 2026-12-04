@@ -1,0 +1,247 @@
+"""Exact image and ordered observation comparison."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from tests import support
+from tools.compare import compare_pixels
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class ObservationComparisonTests(unittest.TestCase):
+    """The ordered observation comparator's fail-closed contract."""
+
+    @staticmethod
+    def pixel(rgba, width: int, height: int, layout: str) -> bytes:
+        pixel = bytes(rgba) if layout == "RGBA8" else bytes(
+            [rgba[2], rgba[1], rgba[0], rgba[3]])
+        return pixel * (width * height)
+
+    def manifest(self, directory: Path, entries, execution: str) -> dict:
+        observations = []
+        for operation, target, rgba, width, height, layout in entries:
+            body = self.pixel(rgba, width, height, layout)
+            name = f"observation-{operation}-{target}.bgra"
+            (directory / name).write_bytes(body)
+            observations.append({
+                "operation": operation, "target": target,
+                "width": width, "height": height, "layout": layout,
+                "origin": "lower_left",
+                "sha256": hashlib.sha256(body).hexdigest(),
+                "file": name})
+        return {"format_version": 1, "execution": execution,
+                "observations": observations}
+
+    def compare(self, reference_entries, candidate_entries, *,
+                candidate_execution="completed", first_operation=0,
+                operation_count=None):
+        from tools.compare import compare_observations
+        reference_dir = support.scratch(self, prefix="reference-")
+        candidate_dir = support.scratch(self, prefix="candidate-")
+        reference = self.manifest(reference_dir, reference_entries, "reference")
+        candidate = self.manifest(candidate_dir, candidate_entries,
+                                  candidate_execution)
+        return compare_observations(
+            reference, candidate, reference_dir=reference_dir,
+            candidate_dir=candidate_dir, first_operation=first_operation,
+            operation_count=operation_count)
+
+    def test_ordered_observation_failure_modes(self):
+        a = (10, 20, 30, 255)
+        b = (40, 50, 60, 255)
+        c = (70, 80, 90, 255)
+        exact = [(0, 0, a, 2, 2, "RGBA8"), (1, 0, b, 2, 2, "RGBA8")]
+        cases = [
+            ("exact", exact,
+             [(0, 0, a, 2, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8")],
+             "exact", None, 1),
+            ("earliest-divergence",
+             [(0, 0, a, 2, 2, "RGBA8"), (2, 0, b, 2, 2, "RGBA8")],
+             [(0, 0, c, 2, 2, "BGRA8"), (2, 0, b, 2, 2, "BGRA8")],
+             "divergent", 0, None),
+            ("missing", exact, [(0, 0, a, 2, 2, "BGRA8")],
+             "incomplete", None, None),
+            ("incompatible", exact,
+             [(0, 0, a, 3, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8")],
+             "incomplete", None, None),
+            ("unexpected", exact,
+             [(0, 0, a, 2, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8"),
+              (2, 0, c, 2, 2, "BGRA8")],
+             "incomplete", None, None),
+            ("verified-prefix",
+             [(0, 0, a, 2, 2, "RGBA8"), (1, 0, b, 2, 2, "RGBA8"),
+              (2, 0, c, 2, 2, "RGBA8")],
+             [(0, 0, a, 2, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8"),
+              (2, 0, a, 2, 2, "BGRA8")],
+             "divergent", 2, 1),
+        ]
+        for name, reference, candidate, status, operation, verified in cases:
+            with self.subTest(name=name):
+                report = self.compare(reference, candidate)
+                self.assertEqual(report["status"], status)
+                self.assertEqual(report["exact"], status == "exact")
+                if operation is not None:
+                    self.assertEqual(
+                        report["first_observed_divergence"]["operation"],
+                        operation)
+                if verified is not None:
+                    self.assertEqual(report["verified_prefix"]["last_operation"],
+                                     verified)
+
+        outside = self.compare(
+            [(0, 0, a, 2, 2, "RGBA8"), (2, 0, a, 2, 2, "RGBA8")],
+            [(0, 0, a, 2, 2, "BGRA8"), (2, 0, a, 2, 2, "BGRA8")],
+            operation_count=2)
+        self.assertEqual(outside["status"], "incomplete")
+        self.assertIsNone(outside["verified_prefix"])
+        self.assertIn("outside the declared reconstruction domain",
+                      str(outside["duplicate_or_malformed"]))
+
+        failed_match = self.compare([(0, 0, a, 2, 2, "RGBA8")],
+                                    [(0, 0, a, 2, 2, "BGRA8")],
+                                    candidate_execution="failed")
+        self.assertEqual(failed_match["status"], "incomplete")
+        self.assertEqual(failed_match["matched_observations"],
+                         [{"operation": 0, "target": 0}])
+        self.assertIsNone(failed_match["verified_prefix"])
+        self.assertIn("did not complete",
+                      str(failed_match["duplicate_or_malformed"]))
+
+        sparse = self.compare(
+            [(1, 0, a, 2, 2, "RGBA8"), (5, 0, a, 2, 2, "RGBA8")],
+            [(1, 0, a, 2, 2, "BGRA8"), (5, 0, a, 2, 2, "BGRA8")],
+            operation_count=8)
+        self.assertEqual(sparse["status"], "exact")
+        self.assertIsNone(sparse["verified_prefix"])
+        self.assertEqual(sparse["unobserved_intervals"],
+                         [{"first_operation": 0, "last_operation": 0},
+                          {"first_operation": 2, "last_operation": 4},
+                          {"first_operation": 6, "last_operation": 7}])
+
+        empty = self.compare([], [], first_operation=0)
+        self.assertEqual(empty["status"], "incomplete")
+        self.assertFalse(empty["exact"])
+        self.assertIn("empty", str(empty["duplicate_or_malformed"]))
+
+    def test_observation_manifest_identity_and_order_are_enforced(self):
+        reference_dir = support.scratch(self, prefix="reference-")
+        candidate_dir = support.scratch(self, prefix="candidate-")
+        from tools.compare import compare_observations
+        reference = self.manifest(
+            reference_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
+            "reference")
+        candidate = self.manifest(
+            candidate_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
+            "completed")
+        path = candidate_dir / candidate["observations"][0]["file"]
+        body = bytearray(path.read_bytes())
+        body[0] ^= 0xFF
+        path.write_bytes(bytes(body))
+        report = compare_observations(reference, candidate,
+                                      reference_dir=reference_dir,
+                                      candidate_dir=candidate_dir)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")
+
+        # Two distinct targets at one operation are valid; a repeated
+        # identity or a decreasing one is not.
+        candidate = self.manifest(
+            candidate_dir,
+            [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8"),
+             (0, 1, (1, 2, 3, 255), 2, 2, "RGBA8")], "completed")
+        reference = self.manifest(
+            reference_dir,
+            [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8"),
+             (0, 1, (1, 2, 3, 255), 2, 2, "RGBA8")], "reference")
+        self.assertEqual(compare_observations(
+            reference, candidate, reference_dir=reference_dir,
+            candidate_dir=candidate_dir)["status"], "exact")
+        candidate = self.manifest(
+            candidate_dir,
+            [(1, 0, (1, 2, 3, 255), 2, 2, "RGBA8"),
+             (0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")], "completed")
+        report = compare_observations(reference, candidate,
+                                      reference_dir=reference_dir,
+                                      candidate_dir=candidate_dir)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertTrue(any("out of order" in item
+                            for item in report["duplicate_or_malformed"]))
+
+        # A payload path outside the evidence directory is refused; a missing
+        # admitted payload is an evidence gap, not an exact comparison.
+        candidate = self.manifest(
+            candidate_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
+            "completed")
+        candidate["observations"][0]["file"] = "../outside.bgra"
+        report = compare_observations(reference, candidate,
+                                      reference_dir=reference_dir,
+                                      candidate_dir=candidate_dir)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")
+        candidate = self.manifest(
+            candidate_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
+            "completed")
+        (candidate_dir / candidate["observations"][0]["file"]).unlink()
+        report = compare_observations(reference, candidate,
+                                      reference_dir=reference_dir,
+                                      candidate_dir=candidate_dir)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")
+
+    def test_image_comparison_detects_channel_and_alpha_changes(self):
+        rgba = bytes([10, 20, 30, 40, 50, 60, 70, 80,
+                      90, 100, 110, 120, 130, 140, 150, 160])
+        bgra = bytes([110, 100, 90, 120, 150, 140, 130, 160,
+                      30, 20, 10, 40, 70, 60, 50, 80])
+
+        def compare(actual: bytes) -> dict:
+            return compare_pixels(
+                rgba, actual, width=2, height=2, reference_layout="RGBA8",
+                reference_origin="top_left", actual_layout="BGRA8",
+                actual_origin="lower_left")
+
+        self.assertTrue(compare(bgra)["exact"])
+        perturbed = bytearray(bgra)
+        perturbed[3] ^= 0x01
+        statistics = compare(bytes(perturbed))
+        self.assertFalse(statistics["exact"])
+        self.assertEqual(statistics["mismatched_pixels"], 1)
+        self.assertEqual(statistics["mismatched_channels"], 1)
+        self.assertEqual(statistics["alpha_mismatches"], 1)
+        self.assertEqual(statistics["max_channel_error"], 1)
+
+    def test_cli_exit_codes(self):
+        root = support.scratch(self)
+        a = (10, 20, 30, 255)
+        b = (40, 50, 60, 255)
+
+        def write(name, entries, execution):
+            directory = root / name
+            directory.mkdir()
+            document = self.manifest(directory, entries, execution)
+            (directory / "observations.json").write_text(json.dumps(document))
+            return directory
+
+        reference = write("reference", [(0, 0, a, 2, 2, "RGBA8")], "reference")
+        def run(candidate):
+            return subprocess.run(
+                [sys.executable, "-m", "tools.compare",
+                 "--reference-manifest", str(reference / "observations.json"),
+                 "--actual-manifest", str(candidate / "observations.json")],
+                cwd=REPO_ROOT, capture_output=True, text=True).returncode
+
+        self.assertEqual(run(write("exact", [(0, 0, a, 2, 2, "BGRA8")],
+                                   "completed")), 0)
+        self.assertEqual(run(write("divergent", [(0, 0, b, 2, 2, "BGRA8")],
+                                   "completed")), 1)
+        missing = write("missing", [(0, 0, a, 2, 2, "BGRA8")], "completed")
+        document = json.loads((missing / "observations.json").read_text())
+        (missing / document["observations"][0]["file"]).unlink()
+        self.assertEqual(run(missing), 2)

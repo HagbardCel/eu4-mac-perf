@@ -240,28 +240,6 @@ class RenderingTests(unittest.TestCase):
                 support.refused(self, "sprite", "metal", mutate, "unsupported",
                                 fragment)
 
-    def test_comparator_is_exact_and_preserves_alpha(self):
-        rgba = bytes([10, 20, 30, 40, 50, 60, 70, 80,
-                      90, 100, 110, 120, 130, 140, 150, 160])
-        bgra = bytes([110, 100, 90, 120, 150, 140, 130, 160,
-                      30, 20, 10, 40, 70, 60, 50, 80])
-
-        def compare(actual: bytes) -> dict:
-            return compare_pixels(
-                rgba, actual, width=2, height=2, reference_layout="RGBA8",
-                reference_origin="top_left", actual_layout="BGRA8",
-                actual_origin="lower_left")
-
-        self.assertTrue(compare(bgra)["exact"])
-        perturbed = bytearray(bgra)
-        perturbed[3] ^= 0x01
-        statistics = compare(bytes(perturbed))
-        self.assertFalse(statistics["exact"])
-        self.assertEqual(statistics["mismatched_pixels"], 1)
-        self.assertEqual(statistics["mismatched_channels"], 1)
-        self.assertEqual(statistics["alpha_mismatches"], 1)
-        self.assertEqual(statistics["max_channel_error"], 1)
-
     def test_program_identity_and_shader_semantics(self):
         support.host(self, "gl")
         support.host(self, "metal")
@@ -1236,22 +1214,6 @@ vertex vout vertex_main(vin in [[stage_in]],
             first_operation=0, operation_count=operation_count)
         self.assertEqual(cross["status"], "exact", cross)
 
-        # The public comparator CLI exposes the same evidence through both
-        # modes and distinguishes exact, divergent and incomplete evidence.
-        def compare_cli(reference_dir, candidate_dir):
-            return subprocess.run(
-                [sys.executable, "-m", "tools.compare",
-                 "--reference-manifest", str(reference_dir / "observations.json"),
-                 "--actual-manifest", str(candidate_dir / "observations.json")],
-                cwd=support.REPO_ROOT, capture_output=True, text=True).returncode
-
-        self.assertEqual(compare_cli(gl_out, metal_out), 0)
-        self.assertEqual(compare_cli(gl_out, mutated_gl_out), 1)
-        incomplete = support.scratch(self) / "candidate"
-        shutil.copytree(metal_out, incomplete)
-        missing = json.loads((incomplete / "observations.json").read_text())
-        (incomplete / missing["observations"][0]["file"]).unlink()
-        self.assertEqual(compare_cli(gl_out, incomplete), 2)
 
         directory, document = support.copy("tiny-gl", support.scratch(self))
         support.add_resource(

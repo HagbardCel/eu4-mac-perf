@@ -26,17 +26,16 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 
 The serialized layer never becomes the renderer's execution interface. A future live adapter constructs typed state and supplies backend-owned resources directly; it does not serialize engine state to disk and does not reconstruct a fake process.
 
-The typed workload has two admitted forms. The single-draw form names one
-target, one program and one draw; the ordered form declares resource tables
-(buffers, textures, programs, targets) and an ordered array of draw, clear and
-buffer-update operations that reference them by workload-local index. The
-single-draw form is the one-operation case of the same execution model, not a
-separate renderer: both forms are prepared and executed by the same backend
-functions, and the frozen serialized single-draw inputs remain byte-identical.
-The typed contract contains exactly the executed kinds. Serialized operation
-names without an admitted execution record — a texture update or a framebuffer
-transfer — are refused explicitly by the loader rather than carried as
-placeholder descriptors.
+The typed workload has exactly one form: resource tables (buffers, textures,
+programs, targets) and an ordered array of draw, clear and buffer-update
+operations that reference them by workload-local index. A workload that draws
+once is a one-operation workload; there is no embedded single-draw descriptor
+set, compatibility accessor or backend branch. The frozen serialized single-draw
+records remain byte-identical input and are normalized by the loader before any
+typed descriptor exists. The typed contract contains exactly the executed kinds.
+Serialized operation names without an admitted execution record — a texture
+update or a framebuffer transfer — are refused explicitly by the loader rather
+than carried as placeholder descriptors.
 
 ## Representation, validity and capability
 
@@ -102,8 +101,8 @@ effective interface; it does not become a way to admit a different program.
 ## Observation and acquisition boundary
 
 One implementation observes OpenGL state and resources:
-`tools/capture/gl_observation.c`. It constructs the canonical typed workload
-from effective GL state immediately before submission, so the workload contract
+`tools/capture/gl_observation.c`. It constructs the canonical one-operation
+typed workload from effective GL state immediately before submission, so the workload contract
 remains the single authority for rendering semantics; it adds only native
 witnesses and transaction-owned retained storage. `tools/capture/gl_serialize.mm`
 projects the canonical serialized descriptors and one resource declaration per
@@ -165,7 +164,7 @@ review and publication remain outside candidate execution.
 - Prepared resources belong to the validated workload object that produced them and are the execution handle: execution and readback take the resource object, not a second workload pointer. Callers keep the workload and referenced descriptors immutable until release. The same persistence covers attachments, so a target keeps its contents across framebuffer switches and recorded clears execute at their declared position in the order.
 - Attachment allocation and attachment initialization are distinct. `seed` uploads the authorized image once, `clear` establishes known contents without inheriting a preceding operation's write masks or scissor, and a recorded clear reproduces an actual captured clear with its own captured state.
 - One OpenGL backend, one Metal backend. No generic backend class, factory or virtual dispatch layer.
-- Both backends execute the same lifecycle: validate the immutable workload, prepare persistent resources and programs once, execute operations in order, read the declared output attachment, release. The single-draw form is the one-operation case, not a second execution path.
+- Both backends execute the same lifecycle: validate the immutable workload, prepare persistent resources and programs once, execute operations in order, read the declared output attachment, release.
 - A backend must preserve resource identity and effective resource contents across ordered operations. Reinitializing a resource from captured intermediate data is not faithful execution.
 - GPU-visible updates preserve execution order, including values consumed by previously encoded but not yet completed commands. A buffer update is a GPU-ordered copy into the persistent allocation, never a CPU write interleaved with pending reads.
 - Resource-coordinate conversions are derived from the native resource representation and the executable interface, never from a case identity or an expected image. A render-target texture sampled as a shader input carries its required orientation in the derived program interface and is validated against the actual binding.

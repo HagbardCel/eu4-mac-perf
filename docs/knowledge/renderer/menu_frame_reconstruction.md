@@ -44,6 +44,19 @@ continuity for those boundaries on authentic input. Constant vertex-attribute
 values and cube sampling have separate synthetic controls; the four images do
 not by themselves establish every underlying operation.
 
+### Consolidated reproduction
+
+The consolidated workbench reproduced these development results from the retained
+canonical workload with the x86-64 legacy-CGL host and the existing observation
+schedule (`5:0`, `6:3`, `7:2`, `280:4`, `281:5`, `283:1`, `330:1`). The four
+offscreen observations 431, 432, 447 and 443 were exact; texture 433 retained
+571,007 mismatched pixels with maximum channel error 2; the final framebuffer
+retained 18,603 mismatched pixels with maximum channel error 231. The candidate
+payload digests also matched the retained diagnostics for operation 5 target 0,
+operation 281 target 5, operation 283 target 1 and operation 330 target 1. This
+is regression detection against the previous candidate output, not original-EU4
+equivalence and not qualification.
+
 The first observed divergence is the terrain prepass texture 433 after operation
 5 (the sixth prepass draw): 571,007 pixels differ by at most two channel steps,
 with a systematic `-1` bias. Its inputs are the captured 386 (DXT5 decoded

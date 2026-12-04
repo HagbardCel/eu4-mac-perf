@@ -2,10 +2,11 @@
 
 A workload is the typed rendering input for one colour attachment. It exists
 only to transport state between an acquisition step and the typed interface in
-`renderer/workload.h`; backends never read this format. The single-draw form
-below names one draw; the ordered form (later in this document) composes the
-same descriptors into persistent resource tables and an ordered operation
-array.
+`renderer/workload.h`; backends never read this format. The canonical form
+declares persistent resource tables and an ordered operation array; a workload
+that draws once is a one-operation workload. The earlier single-draw shape is
+retained only as frozen historical input and is normalized by the loader before
+native validation or execution.
 
 ```
 <input-dir>/
@@ -272,9 +273,9 @@ performing shader reflection.
 A derived executable implementation is deliberately not part of this format.
 The workload records captured original state only; translated MSL is a
 candidate executable artifact with its own directory and identity, passed to
-the native adapter separately. For ordered workloads the artifact is the
-program index described below; for the single-draw form it is the one program
-artifact described below.
+the native adapter separately. The artifact is always the program index
+described below, including a one-program index for a one-draw workload. There
+is no standalone replay form.
 
 A translated program's binding requirements are carried by its artifact, never
 inferred from declaration order. In the supported subset it consumes the
@@ -426,8 +427,8 @@ the workload:
 }
 ```
 
-For an ordered workload the translator writes an index at the same
-`program.json` path instead of one executable description:
+The translator writes an index at `program.json`; each entry names one
+per-program executable description:
 
 ```json
 {"format_version": 1,
@@ -447,7 +448,8 @@ leaves that program to the reconstructed-Sprite selection, which is admitted
 only when the original identities match exactly; a duplicate, out-of-range,
 escaping or otherwise unexpected entry is refused.
 
-`program.json` is both the executable description and the translation report.
+Each `program-N/program.json` is both the executable description and the
+translation report for that program.
 Each stage retains the original and preprocessed source, effective compiler
 input, GLSL, SPIR-V and MSL identities; the validated original sources are also
 written as `original.vert` and `original.frag`. `attributes` is the authoritative
@@ -609,10 +611,12 @@ The same decoders parse each descriptor; the operations only reference them.
 }
 ```
 
-`operations` selects the ordered form; a document without it keeps the frozen
-single-draw form byte-identically. Every target-backed texture is owned by
-exactly one target and declares no levels. `output` names the attachment the
-adapter reads back.
+`operations` is the canonical execution table. A frozen document without it is
+historical input: the loader constructs one deterministic target, program and
+draw operation, moves the draw-local descriptors to that operation, normalizes
+combined texture/binding records, and validates the result through the same
+canonical path. Every target-backed texture is owned by exactly one target and
+declares no levels. `output` names the attachment the adapter reads back.
 
 | `kind` | Fields | Execution |
 | --- | --- | --- |
@@ -636,8 +640,9 @@ the same native texture object, and refuses a sampled attachment that aliases
 the draw target. Metal target formats are BGRA8 render targets and
 RGBA8/BGRA8, RGBA16F or BC3 sampled textures; a later mip level with a different
 payload layout is refused. Metal admits only 32-bit depth declarations and
-requires captured depth/stencil state. Metal omission is restricted to a seeded
-single-draw target; ordered and clear-initialized omission are refused. The
+requires captured depth/stencil state. Metal omission is restricted to one action whose only operation is a seeded
+draw to the output target; multi-operation and clear-initialized omission are
+refused. The
 OpenGL backend remains the reference implementation and retains its broader
 depth/omission domain.
 
