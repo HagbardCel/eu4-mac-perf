@@ -15,3 +15,5 @@ transferred point at that immutable revision.
 Ownership of the live implementation lives in the code and in
 [docs/status.md](../status.md); this tree holds what is established about the
 original engine and what remains uncertain.
+
+Historical mandatory-policy and scientific-finding dispositions: [historical coverage](historical_coverage.md).
