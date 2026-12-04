@@ -16,24 +16,26 @@ concrete residual assessment.
 | Responsibility | Baseline `296f7be6` | Current | Net | Corrective-pass change |
 | --- | ---: | ---: | ---: | ---: |
 | Engine reconstruction | 150 | 150 | 0 | 0 |
-| Canonical workload contract | 2,765 | 2,776 | +11 | +1 |
+| Canonical workload contract | 2,765 | 2,776 | +11 | −4 |
 | OpenGL backend | 1,453 | 1,453 | 0 | 0 |
 | Metal backend | 3,141 | 3,111 | −30 | −78 |
 | Acquisition, adapters and replay | 3,924 | 3,982 | +58 | +12 |
-| Independent qualification | 2,923 | 2,898 | −25 | +13 |
+| Independent qualification | 2,923 | 2,898 | −25 | +17 |
 | Static reverse engineering | 810 | 810 | 0 | 0 |
 | Shader translation | 932 | 921 | −11 | 0 |
 | Native agent integration | 793 | 793 | 0 | 0 |
 | Shared enabling primitives | 835 | 884 | +49 | +20 |
 | Build and configuration | 163 | 163 | 0 | 0 |
 | Tests | 5,912 | 6,165 | +253 | +129 |
-| **Total** | **23,801** | **24,106** | **+305** | **+93** |
+| **Total** | **23,801** | **24,106** | **+305** | **+96** |
 
 The corrective pass reduced the Metal backend by 78 lines and kept every other
 production component within a few lines of the prior closure. Tests grew because
 the requested defect controls added coverage: the partial-content initialization
 regression, untouched-output readback, mixed comparison modes, missing historical
-collections, negative mip levels and the canonical view contract. The shared test
+collections, negative mip levels and the canonical view contract. The corrective
+pass changed 24,010 to 24,106 (+96): Metal −78, acquisition +12, qualification
++17, shared primitives +20, canonical workload −4 and tests +129. The shared test
 helpers added lines while replacing call-site duplication; the net test effect is
 positive because the new controls are larger than the duplication removed.
 
