@@ -291,30 +291,30 @@ all three allocations.
 
 Measured against the updated `redevelopment` at `11909891`, which already
 includes D2, E2 and F2: 21,910 maintained physical lines (16,751 implementation
-and enabling, 5,159 tests). G2 measures 23,347 (17,661 implementation and
-enabling, 5,686 tests), a net +1,437.
+and enabling, 5,159 tests). G2 measures 23,382 (17,654 implementation and
+enabling, 5,728 tests), a net +1,472.
 
 | Responsibility | Base `11909891` | G2 | Net |
 | --- | ---: | ---: | ---: |
-| Observation schedule, adapter and host | — | — | +400 |
+| Observation schedule, adapter and host | — | — | +399 |
 | Trusted observer selection and cube capture | — | — | +47 |
-| Ordered comparison | — | — | +224 |
-| Qualification state comparison | — | — | +15 |
+| Ordered comparison | — | — | +218 |
+| Qualification state comparison | — | — | +14 |
 | Replay CLI | — | — | 0 |
-| **Enabling infrastructure** | — | — | **+686** |
+| **Enabling infrastructure** | — | — | **+678** |
 | RGB8 attachment and depth renderbuffer | — | — | +36 |
 | Constant vertex attributes and value-source enforcement | — | — | +120 |
 | Cube textures and sampler-target validation | — | — | +54 |
 | Metal per-operation admission | — | — | +15 |
 | **Scientific corrections** | — | — | **+225** |
-| Tests | — | — | +526 |
-| **Total** | **21,910** | **23,347** | **+1,437** |
+| Tests | — | — | +569 |
+| **Total** | **21,910** | **23,382** | **+1,472** |
 
-The review-driven corrective iteration added +571 over the original +866:
+The review-driven corrective iteration added +606 over the original +866:
 the fail-closed ordered comparator, authentic Metal observation through ordered
 GPU-side blits, cube observation and the capture/qualification constant fixes.
 The measured total remains within the approved +1,600 ceiling, but it is above
-the preferred +950 and both enabling (+686) and tests (+526) exceed their
+the preferred +950 and both enabling (+678) and tests (+569) exceed their
 sub-allocations. Those corrections were required by the G2 correctness review;
 the distribution shift is reported rather than hidden. The one-time converter,
 per-event disposition generator and retained workload/receipt are outside the
