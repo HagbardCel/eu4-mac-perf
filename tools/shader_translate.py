@@ -839,26 +839,68 @@ def _program_interface(document: dict, operations: list[dict]) -> tuple:
     return (attributes, samplers, uniforms,
             {name for name, backed in orientation.items() if backed})
 
-def _prepare_ordered(document: dict, source: Path, destination: Path,
-                     arguments: argparse.Namespace) -> dict:
-    """Translate every used program once and write the ordered program index."""
-    destination = admit_output(destination)
-    destination.mkdir(parents=True, exist_ok=True)
-    programs = document.get("programs")
-    operations = document.get("operations")
+def _workload_view(document: dict) -> dict:
+    """Normalize a serialized workload to the canonical program/operation view.
+
+    The historical single-draw record is read only here; every later stage sees
+    one program and operation table. Resource identities stay those the
+    original document declares, so payload lookup is unchanged.
+    """
+    if "operations" in document:
+        return document
+    program = dict(document["program"], id="program-0")
+    target = dict(document["target"], id="target-0")
+    textures, bindings = [], []
+    if "texture_bindings" in document:
+        textures = list(document.get("textures", []))
+        bindings = document["texture_bindings"]
+    else:
+        for index, record in enumerate(document.get("textures", [])):
+            identity = f"texture-{index}"
+            textures.append({"id": identity})
+            sampler = {key: record[key] for key in
+                       ("min_filter", "mag_filter", "wrap_s", "wrap_t")}
+            extras = dict(record.get("gl_sampler", {}))
+            extras.pop("base_level", None)
+            extras.pop("max_level", None)
+            if extras:
+                sampler["gl_sampler"] = extras
+            bindings.append({"unit": record["unit"], "texture": identity,
+                             "sampler": sampler})
+    return {
+        "programs": [program], "targets": [target], "textures": textures,
+        "operations": [{
+            "kind": "draw", "target": "target-0", "program": "program-0",
+            "state": document["state"], "draw": document["draw"],
+            "attributes": document["attributes"],
+            "uniforms": document.get("uniforms", []),
+            "samplers": document.get("samplers", []),
+            "texture_bindings": bindings}]}
+
+
+def _prepare(arguments: argparse.Namespace) -> dict:
+    """Translate every used program once, including a one-draw workload."""
+    destination = Path(arguments.out).expanduser().resolve()
+    source = arguments.input.expanduser().resolve()
+    if source == destination:
+        raise TranslationError("the output directory must differ from the input")
+    document = json.loads((source / "workload.json").read_text())
+    view = _workload_view(document)
+    programs = view.get("programs")
+    operations = view.get("operations")
     if not isinstance(programs, list) or not isinstance(operations, list):
-        raise TranslationError("an ordered workload has no program or operation table")
+        raise TranslationError("a workload has no program or operation table")
     indices = {}
     for index, program in enumerate(programs):
         identifier = program.get("id") if isinstance(program, dict) else None
         if (not isinstance(identifier, str) or not identifier or
                 identifier in indices):
-            raise TranslationError("an ordered program identity is missing or duplicated")
+            raise TranslationError("a program identity is missing or duplicated")
         indices[identifier] = index
     by_program: dict[int, list[dict]] = {index: [] for index in range(len(programs))}
     for operation in operations:
         if not isinstance(operation, dict):
-            raise TranslationError("an ordered operation is not an object")
+            raise TranslationError("an operation is not an object")
         if operation.get("kind") != "draw":
             continue
         identifier = operation.get("program")
@@ -867,9 +909,11 @@ def _prepare_ordered(document: dict, source: Path, destination: Path,
         by_program[indices[identifier]].append(operation)
     compilers = {"glslangValidator": arguments.glslang,
                  "spirv-cross": arguments.spirv_cross}
+    destination = admit_output(destination)
+    destination.mkdir(parents=True, exist_ok=True)
     entries = []
     for index, program in enumerate(programs):
-        interface = _program_interface(document, by_program[index])
+        interface = _program_interface(view, by_program[index])
         if interface is None:
             continue
         attributes, samplers, uniforms, flipped = interface
@@ -887,23 +931,6 @@ def _prepare_ordered(document: dict, source: Path, destination: Path,
         json.dumps(index_document, indent=2, sort_keys=True) + "\n")
     return index_document
 
-def _prepare(arguments: argparse.Namespace) -> dict:
-    destination = Path(arguments.out).expanduser().resolve()
-    source = arguments.input.expanduser().resolve()
-    if source == destination:
-        raise TranslationError("the output directory must differ from the input")
-    document = json.loads((source / "workload.json").read_text())
-    if "operations" in document:
-        return _prepare_ordered(document, source, destination, arguments)
-    program = document["program"]
-    vertex = workload_resource(document, source, program["vertex"]["source"])
-    fragment = workload_resource(document, source, program["fragment"]["source"])
-    return translate_program(
-        vertex, fragment, _observed(document["attributes"], "location"),
-        _observed(document["samplers"], "unit"), destination,
-        {"glslangValidator": arguments.glslang,
-         "spirv-cross": arguments.spirv_cross},
-        _observed_uniforms(document["uniforms"]))
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(

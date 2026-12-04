@@ -39,12 +39,13 @@ static NSData *read_blob(NSString *directory, const char *name) {
     return data.length > 0 ? data : nil;
 }
 
-/* The shared typed fixture: target, seed, one vertex buffer, its interleaved
- * attributes, default render state and the draw descriptor. Capture extends it
+/* The shared typed fixture: one canonical one-operation workload over target,
+ * seed, vertex buffer and interleaved attributes. Capture extends the operation
  * with program, texture, sampler and uniform descriptors. */
-static void fill_shared_workload(Eu4Workload *workload, NSData *seed,
-                                 NSData *vertices, Eu4Buffer *buffers,
-                                 Eu4Attribute *attributes) {
+static void fill_shared_workload(Eu4Workload *workload, Eu4Target *target,
+                                 Eu4Program *program, Eu4Operation *operation,
+                                 NSData *seed, NSData *vertices,
+                                 Eu4Buffer *buffers, Eu4Attribute *attributes) {
     buffers[0] = (Eu4Buffer){.bytes = borrowed(vertices)};
     attributes[0] = (Eu4Attribute){
         .location = 0, .name = "in_POSITION", .enabled = true, .components = 2,
@@ -52,39 +53,52 @@ static void fill_shared_workload(Eu4Workload *workload, NSData *seed,
     attributes[1] = (Eu4Attribute){
         .location = 1, .name = "in_TINT", .enabled = true, .components = 3,
         .gl_type = 0x1406u, .stride = 20, .offset = 8, .buffer_index = 0};
+    *target = (Eu4Target){
+        .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
+        .color_bits = {8, 8, 8, 8}, .color_texture = -1,
+        .initialization = EU4_ATTACHMENT_SEED,
+        .initial_layout = EU4_LAYOUT_BGRA8,
+        .initial_origin = EU4_ORIGIN_LOWER_LEFT,
+        .initial_color = borrowed(seed),
+    };
+    memset(program, 0, sizeof(*program));
+    memset(operation, 0, sizeof(*operation));
+    operation->kind = EU4_OP_DRAW;
+    Eu4DrawOperation *draw = &operation->value.draw;
+    draw->draw = (Eu4Draw){.mode = 4, .count = 6,
+                           .index_buffer = EU4_NO_BUFFER,
+                           .instance_count = 1};
+    draw->state = (Eu4State){
+        .blend_src_rgb = 1, .blend_dst_rgb = 0,
+        .blend_src_alpha = 1, .blend_dst_alpha = 0,
+        .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
+        .color_mask = {1, 1, 1, 1},
+        .depth_func = 0x0203u, .depth_range = {0.0f, 1.0f},
+        .stencil_func = 0x0207u, .stencil_value_mask = 0xFFFFFFFFu,
+        .stencil_fail = 0x1E00u, .stencil_zfail = 0x1E00u,
+        .stencil_zpass = 0x1E00u, .stencil_write_mask = 0xFFFFFFFFu,
+        .cull_mode = 0x0405u, .front_face = 0x0901u,
+        .polygon_mode_front = 0x1B02u, .polygon_mode_back = 0x1B02u,
+        .alpha_func = 0x0206u, .alpha_ref = 1.0f,
+        .scissor_box = {0, 0, 4, 4}, .viewport = {0, 0, 4, 4},
+        .multisample = true, .gl_captured = true,
+    };
+    draw->attributes = attributes;
+    draw->attribute_count = 2;
     *workload = (Eu4Workload){
-        .target = {
-            .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
-            .color_bits = {8, 8, 8, 8}, .color_texture = -1,
-            .initialization = EU4_ATTACHMENT_SEED,
-            .initial_layout = EU4_LAYOUT_BGRA8,
-            .initial_origin = EU4_ORIGIN_LOWER_LEFT,
-            .initial_color = borrowed(seed),
-        },
         .buffers = buffers, .buffer_count = 1,
-        .attributes = attributes, .attribute_count = 2,
-        .state = {
-            .blend_src_rgb = 1, .blend_dst_rgb = 0,
-            .blend_src_alpha = 1, .blend_dst_alpha = 0,
-            .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
-            .color_mask = {1, 1, 1, 1},
-            .depth_func = 0x0203u, .depth_range = {0.0f, 1.0f},
-            .stencil_func = 0x0207u, .stencil_value_mask = 0xFFFFFFFFu,
-            .stencil_fail = 0x1E00u, .stencil_zfail = 0x1E00u,
-            .stencil_zpass = 0x1E00u, .stencil_write_mask = 0xFFFFFFFFu,
-            .cull_mode = 0x0405u, .front_face = 0x0901u,
-            .polygon_mode_front = 0x1B02u, .polygon_mode_back = 0x1B02u,
-            .alpha_func = 0x0206u, .alpha_ref = 1.0f,
-            .scissor_box = {0, 0, 4, 4}, .viewport = {0, 0, 4, 4},
-            .multisample = true, .gl_captured = true,
-        },
-        .draw = {.mode = 4, .count = 6, .index_buffer = EU4_NO_BUFFER,
-                 .instance_count = 1},
+        .targets = target, .target_count = 1,
+        .programs = program, .program_count = 1,
+        .operations = operation, .operation_count = 1,
+        .output_target = 0,
     };
 }
 
 typedef struct {
     Eu4Workload workload;
+    Eu4Target target;
+    Eu4Program program;
+    Eu4Operation operation;
     Eu4Attribute attributes[2];
     Eu4Buffer buffers[2];
 } Trial;
@@ -220,35 +234,40 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
          .data = {(const uint8_t *)&scale, sizeof(scale)}},
     };
     Eu4Workload workload;
-    fill_shared_workload(&workload, seed, vertices, buffers, attributes);
+    Eu4Target target;
+    Eu4Program program;
+    Eu4Operation operation;
+    fill_shared_workload(&workload, &target, &program, &operation, seed,
+                         vertices, buffers, attributes);
+    Eu4DrawOperation *draw = &operation.value.draw;
     /* The capture fixture carries one active generic attribute so the raw
        acquisition-to-verification path exercises the constant representation. */
     attributes[2] = (Eu4Attribute){
         .location = 2, .name = "in_CONST", .enabled = false, .components = 4,
         .buffer_index = EU4_NO_BUFFER, .constant = true,
         .constant_value = {1.0f, 1.0f, 1.0f, 1.0f}};
-    workload.attribute_count = 3;
-    workload.program = (Eu4Program){.vertex = borrowed(vertex_source),
-                                    .fragment = borrowed(fragment_source)};
-    workload.uniforms = uniforms;
-    workload.uniform_count = 1;
+    draw->attribute_count = 3;
+    program = (Eu4Program){.vertex = borrowed(vertex_source),
+                           .fragment = borrowed(fragment_source)};
+    draw->uniforms = uniforms;
+    draw->uniform_count = 1;
     workload.textures = textures;
     workload.texture_count = 1;
-    workload.texture_bindings = bindings;
-    workload.texture_binding_count = 2;
-    workload.samplers = samplers;
-    workload.sampler_count = 2;
-    workload.state.blend = true;
-    workload.state.blend_src_rgb = 1;
-    workload.state.blend_dst_rgb = 1;
-    workload.state.blend_src_alpha = 1;
-    workload.state.blend_dst_alpha = 1;
+    draw->texture_bindings = bindings;
+    draw->texture_binding_count = 2;
+    draw->samplers = samplers;
+    draw->sampler_count = 2;
+    draw->state.blend = true;
+    draw->state.blend_src_rgb = 1;
+    draw->state.blend_dst_rgb = 1;
+    draw->state.blend_src_alpha = 1;
+    draw->state.blend_dst_alpha = 1;
     if (depth) {
-        workload.target.depth_bits = 32;
-        workload.target.initial_depth_present = true;
-        workload.target.initial_depth = 1.0f;
+        target.depth_bits = 32;
+        target.initial_depth_present = true;
+        target.initial_depth = 1.0f;
     }
-    eu4_workload_set_shader_identities(&workload.program);
+    eu4_workload_set_shader_identities(&program);
     if (eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK) {
         fprintf(stderr, "capture control workload invalid: %s\n", reason);
         eu4_gl_context_close(context, pixel_format);
@@ -477,11 +496,15 @@ int main(int argc, char **argv) {
 
         Eu4Buffer buffers[2];
         Eu4Attribute attributes[2];
+        Eu4Target target;
+        Eu4Program program;
+        Eu4Operation operation;
         Eu4Workload workload;
-        fill_shared_workload(&workload, seed, vertices, buffers, attributes);
-        workload.program = (Eu4Program){.vertex = borrowed(vertex_shader),
-                                        .fragment = borrowed(fragment_shader)};
-        eu4_workload_set_shader_identities(&workload.program);
+        fill_shared_workload(&workload, &target, &program, &operation, seed,
+                             vertices, buffers, attributes);
+        program = (Eu4Program){.vertex = borrowed(vertex_shader),
+                               .fragment = borrowed(fragment_shader)};
+        eu4_workload_set_shader_identities(&program);
         char reason[512] = {0};
         if (eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK) {
             fprintf(stderr, "valid workload refused: %s\n", reason);
@@ -527,7 +550,7 @@ int main(int argc, char **argv) {
         Eu4Buffer ordered_buffers[2] = {
             workload.buffers[0],
             {{(const uint8_t *)bad_indices, sizeof(bad_indices)}}};
-        Eu4DrawOperation draw = eu4_workload_single_draw_view(&workload);
+        Eu4DrawOperation draw = operation.value.draw;
         draw.draw.indexed = true;
         draw.draw.index_type = 0x1405u;
         draw.draw.index_buffer = 1;
@@ -544,8 +567,8 @@ int main(int argc, char **argv) {
         ordered_operations[1].value.draw = draw;
         Eu4Workload ordered = {
             .buffers = ordered_buffers, .buffer_count = 2,
-            .targets = &workload.target, .target_count = 1,
-            .programs = &workload.program, .program_count = 1,
+            .targets = &target, .target_count = 1,
+            .programs = &program, .program_count = 1,
             .operations = ordered_operations, .operation_count = 2,
             .output_target = 0};
         bool ordered_valid =
@@ -758,13 +781,19 @@ fragment float4 direct_fragment() {
         }
         Trial trial;
         auto reset = [&] {
-            trial.workload = workload;
+            trial.target = target;
+            trial.program = program;
+            trial.operation = operation;
             trial.attributes[0] = attributes[0];
             trial.attributes[1] = attributes[1];
             trial.buffers[0] = buffers[0];
             trial.buffers[1] = buffers[1];
-            trial.workload.attributes = trial.attributes;
+            trial.workload = workload;
+            trial.workload.targets = &trial.target;
+            trial.workload.programs = &trial.program;
+            trial.workload.operations = &trial.operation;
             trial.workload.buffers = trial.buffers;
+            trial.operation.value.draw.attributes = trial.attributes;
         };
         auto expect = [&](const char *label, Eu4Status status,
                           const char *fragment = nullptr) {
@@ -794,44 +823,51 @@ fragment float4 direct_fragment() {
         };
 
         reset();
-        trial.workload.target.width = 1u << 31;
-        trial.workload.target.height = 1u << 31;
-        trial.workload.target.initial_color.size = 0;
+        trial.target.width = 1u << 31;
+        trial.target.height = 1u << 31;
+        trial.target.initial_color.size = 0;
         expect("target outside the signed GL domain", EU4_INVALID_INPUT,
                "dimension domain");
         reject("seed with null data pointer", "initial colour",
-               [](Trial &t) { t.workload.target.initial_color.data = nullptr; });
+               [](Trial &t) { t.target.initial_color.data = nullptr; });
         reject("shader with null data pointer", "shader source",
-               [](Trial &t) { t.workload.program.vertex.data = nullptr; });
+               [](Trial &t) { t.program.vertex.data = nullptr; });
         reject("mismatching shader identity", "shader identity",
                [](Trial &t) {
-                   memset(t.workload.program.vertex_identity, '0',
-                          sizeof(t.workload.program.vertex_identity) - 1);
+                   memset(t.program.vertex_identity, '0',
+                          sizeof(t.program.vertex_identity) - 1);
                });
         reject("attribute count with null array", "attribute descriptors",
-               [](Trial &t) { t.workload.attributes = nullptr; });
+               [](Trial &t) { t.operation.value.draw.attributes = nullptr; });
         reject("buffer with null data pointer", "backing storage",
                [](Trial &t) { t.buffers[0].bytes.data = nullptr; });
         reject("non-indexed draw with a base vertex", "base vertex",
-               [](Trial &t) { t.workload.draw.base_vertex = 1; });
+               [](Trial &t) { t.operation.value.draw.draw.base_vertex = 1; });
         reject("missing buffer reference", "missing buffer",
                [](Trial &t) { t.attributes[0].buffer_index = 1; });
-        reject("single-draw texture alias", "alias a texture",
-               [](Trial &t) { t.workload.target.color_texture = 0; });
+        reset();
+        trial.workload.textures = &texture;
+        trial.workload.texture_count = 1;
+        trial.target.color_texture = 0;
+        expect("target colour texture is not target-owned storage",
+               EU4_INVALID_INPUT, "target-owned");
+        trial.target.color_texture = -1;
+        trial.workload.textures = nullptr;
+        trial.workload.texture_count = 0;
 
         reset();
-        trial.workload.program.constants = constants;
-        trial.workload.program.constant_count = 2;
+        trial.program.constants = constants;
+        trial.program.constant_count = 2;
         expect("disjoint constant stages", EU4_OK);
-        trial.workload.program.constants[1].stages = EU4_STAGE_VERTEX;
+        trial.program.constants[1].stages = EU4_STAGE_VERTEX;
         expect("overlapping constant stages", EU4_INVALID_INPUT,
                "ambiguous stage scope");
 
         reset();
         trial.workload.textures = &texture;
         trial.workload.texture_count = 1;
-        trial.workload.texture_bindings = &binding;
-        trial.workload.texture_binding_count = 1;
+        trial.operation.value.draw.texture_bindings = &binding;
+        trial.operation.value.draw.texture_binding_count = 1;
         expect("BC3 non-block-multiple image", EU4_OK);
         levels[0].data.size = 63;
         expect("truncated BC3 payload", EU4_INVALID_INPUT, "payload is too small");
@@ -878,8 +914,8 @@ fragment float4 direct_fragment() {
         texture.level_count = 1;
 
         reset();
-        trial.workload.uniforms = uniforms;
-        trial.workload.uniform_count = 1;
+        trial.operation.value.draw.uniforms = uniforms;
+        trial.operation.value.draw.uniform_count = 1;
         expect("float matrix uniform", EU4_OK);
         uniforms[0].scalar = EU4_UNIFORM_INT;
         expect("integer matrix uniform", EU4_INVALID_INPUT, "representable matrix");
@@ -888,23 +924,23 @@ fragment float4 direct_fragment() {
         reset();
         trial.workload.textures = &texture;
         trial.workload.texture_count = 1;
-        trial.workload.texture_bindings = &binding;
-        trial.workload.texture_binding_count = 1;
-        trial.workload.uniforms = uniforms;
-        trial.workload.uniform_count = 2;
+        trial.operation.value.draw.texture_bindings = &binding;
+        trial.operation.value.draw.texture_binding_count = 1;
+        trial.operation.value.draw.uniforms = uniforms;
+        trial.operation.value.draw.uniform_count = 2;
         expect("duplicate uniform name", EU4_INVALID_INPUT, "duplicate uniform name");
-        trial.workload.uniforms = nullptr;
-        trial.workload.uniform_count = 0;
-        trial.workload.samplers = samplers;
-        trial.workload.sampler_count = 2;
+        trial.operation.value.draw.uniforms = nullptr;
+        trial.operation.value.draw.uniform_count = 0;
+        trial.operation.value.draw.samplers = samplers;
+        trial.operation.value.draw.sampler_count = 2;
         expect("duplicate sampler name", EU4_INVALID_INPUT, "duplicate sampler name");
-        trial.workload.uniforms = uniforms;
-        trial.workload.uniform_count = 1;
-        trial.workload.uniforms[0].name[0] = 0;
-        snprintf(trial.workload.uniforms[0].name,
-                 sizeof(trial.workload.uniforms[0].name), "MapSampler");
-        trial.workload.samplers = samplers;
-        trial.workload.sampler_count = 1;
+        trial.operation.value.draw.uniforms = uniforms;
+        trial.operation.value.draw.uniform_count = 1;
+        trial.operation.value.draw.uniforms[0].name[0] = 0;
+        snprintf(trial.operation.value.draw.uniforms[0].name,
+                 sizeof(trial.operation.value.draw.uniforms[0].name), "MapSampler");
+        trial.operation.value.draw.samplers = samplers;
+        trial.operation.value.draw.sampler_count = 1;
         expect("uniform and sampler name collision", EU4_INVALID_INPUT,
                "ambiguous shader binding name");
 
@@ -913,12 +949,12 @@ fragment float4 direct_fragment() {
                    memset(t.attributes[0].name, 'A', sizeof(t.attributes[0].name));
                });
         reset();
-        trial.workload.state.scissor = true;
-        trial.workload.state.scissor_box[0] = -1;
-        trial.workload.state.scissor_box[2] = 4;
-        trial.workload.state.scissor_box[3] = 4;
+        trial.operation.value.draw.state.scissor = true;
+        trial.operation.value.draw.state.scissor_box[0] = -1;
+        trial.operation.value.draw.state.scissor_box[2] = 4;
+        trial.operation.value.draw.state.scissor_box[3] = 4;
         expect("negative scissor origin", EU4_OK);
-        trial.workload.state.scissor_box[2] = -4;
+        trial.operation.value.draw.state.scissor_box[2] = -4;
         expect("negative scissor extent", EU4_INVALID_INPUT, "negative extent");
 
         /* Discrete index widths decode their high value, not a truncated one. */
@@ -946,26 +982,26 @@ fragment float4 direct_fragment() {
         trial.workload.buffer_count = 2;
         trial.buffers[1].bytes.data = (const uint8_t *)indices16;
         trial.buffers[1].bytes.size = sizeof(indices16);
-        trial.workload.draw.indexed = true;
-        trial.workload.draw.index_type = 0x1403u;
-        trial.workload.draw.index_buffer = 1;
-        trial.workload.draw.index_offset = 0;
-        trial.workload.draw.base_vertex = 2;
+        trial.operation.value.draw.draw.indexed = true;
+        trial.operation.value.draw.draw.index_type = 0x1403u;
+        trial.operation.value.draw.draw.index_buffer = 1;
+        trial.operation.value.draw.draw.index_offset = 0;
+        trial.operation.value.draw.draw.base_vertex = 2;
         extent_pair("indexed extent", 232);
-        trial.workload.draw.base_vertex = -5;
+        trial.operation.value.draw.draw.base_vertex = -5;
         expect("negative effective vertex", EU4_INVALID_INPUT, "out-of-domain");
-        trial.workload.draw.base_vertex = 0;
+        trial.operation.value.draw.draw.base_vertex = 0;
         trial.workload.buffers[1].bytes.size = 10;
         expect("truncated index range", EU4_INVALID_INPUT, "index range");
         trial.workload.buffers[1].bytes.data = offset_indices;
         trial.workload.buffers[1].bytes.size = sizeof(offset_indices);
-        trial.workload.draw.index_offset = 2;
+        trial.operation.value.draw.draw.index_offset = 2;
         expect("nonzero index byte offset", EU4_OK);
 
         /* Instance-rate and ordinary extents share one single-attribute trial. */
         extent_trial();
         trial.attributes[0].divisor = 2;
-        trial.workload.draw.instance_count = 4;
+        trial.operation.value.draw.draw.instance_count = 4;
         extent_pair("instance-rate extent", 32);
 
         extent_trial();
@@ -974,7 +1010,9 @@ fragment float4 direct_fragment() {
 
         /* A producer-owned workload has no loader owner: release is a no-op. */
         eu4_workload_release(&workload);
-        if (workload.attributes != attributes || workload.attribute_count != 2 ||
+        if (workload.targets != &target || workload.target_count != 1 ||
+            workload.programs != &program || workload.program_count != 1 ||
+            workload.operations != &operation || workload.operation_count != 1 ||
             workload.buffers != buffers || workload.buffer_count != 1 ||
             eu4_workload_validate(&workload, reason, sizeof(reason)) != EU4_OK) {
             fprintf(stderr, "release damaged a producer-owned workload\n");

@@ -121,6 +121,9 @@ static NSDictionary *raster_state(const Eu4State *s) {
 NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int phase,
                                        NSMutableDictionary *payloads) {
     const Eu4Workload *w = &observation->state[phase];
+    const Eu4DrawOperation *draw_operation = &w->operations[0].value.draw;
+    const Eu4Program *program = &w->programs[0];
+    const Eu4Target *target_record = &w->targets[0];
     NSMutableArray *table = [NSMutableArray array];
     NSMutableArray *attributes = [NSMutableArray array];
     NSMutableArray *uniforms = [NSMutableArray array];
@@ -129,9 +132,9 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
     NSMutableArray *samplers = [NSMutableArray array];
 
     if (!retain_resource(table, payloads, @"shader-vertex", resource_path(@"shader-vertex"),
-                         w->program.vertex, text(w->program.vertex_identity)) ||
+                         program->vertex, text(program->vertex_identity)) ||
         !retain_resource(table, payloads, @"shader-fragment", resource_path(@"shader-fragment"),
-                         w->program.fragment, text(w->program.fragment_identity))) return nil;
+                         program->fragment, text(program->fragment_identity))) return nil;
     for (size_t i = 0; i < w->buffer_count; i++) {
         NSString *identity = [NSString stringWithFormat:@"buffer-%zu", i];
         if (!retain_resource(table, payloads, identity, resource_path(identity),
@@ -173,8 +176,8 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
                               @"base_level": @(texture->base_level),
                               @"max_level": @(texture->max_level), @"levels": levels}];
     }
-    for (size_t i = 0; i < w->uniform_count; i++) {
-        const Eu4Uniform *u = &w->uniforms[i];
+    for (size_t i = 0; i < draw_operation->uniform_count; i++) {
+        const Eu4Uniform *u = &draw_operation->uniforms[i];
         NSString *identity = [NSString stringWithFormat:@"uniform-%zu", i];
         if (u->scalar != EU4_UNIFORM_FLOAT ||
             !retain_resource(table, payloads, identity, resource_path(identity), u->data, nil))
@@ -183,8 +186,8 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
                               @"rows": @(u->rows), @"columns": @(u->columns),
                               @"elements": @(u->elements), @"buffer": identity}];
     }
-    for (size_t i = 0; i < w->attribute_count; i++) {
-        const Eu4Attribute *a = &w->attributes[i];
+    for (size_t i = 0; i < draw_operation->attribute_count; i++) {
+        const Eu4Attribute *a = &draw_operation->attributes[i];
         NSMutableDictionary *entry = [@{@"name": text(a->name),
             @"location": @(a->location), @"enabled": @(a->enabled),
             @"components": @(a->components), @"gl_type": @(a->gl_type),
@@ -201,8 +204,8 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
         }
         [attributes addObject:entry];
     }
-    for (size_t i = 0; i < w->texture_binding_count; i++) {
-        const Eu4TextureBinding *b = &w->texture_bindings[i];
+    for (size_t i = 0; i < draw_operation->texture_binding_count; i++) {
+        const Eu4TextureBinding *b = &draw_operation->texture_bindings[i];
         const Eu4SamplerState *s = &b->sampler;
         NSMutableDictionary *sampler = [@{@"min_filter": @(s->min_filter),
             @"mag_filter": @(s->mag_filter), @"wrap_s": @(s->wrap_s), @"wrap_t": @(s->wrap_t)}
@@ -216,10 +219,10 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
                               @"texture": [NSString stringWithFormat:@"texture-%u",
                                            b->texture_index]}];
     }
-    for (size_t i = 0; i < w->sampler_count; i++)
-        [samplers addObject:@{@"name": text(w->samplers[i].name), @"unit": @(w->samplers[i].unit)}];
+    for (size_t i = 0; i < draw_operation->sampler_count; i++)
+        [samplers addObject:@{@"name": text(draw_operation->samplers[i].name), @"unit": @(draw_operation->samplers[i].unit)}];
 
-    const Eu4Target *t = &w->target;
+    const Eu4Target *t = target_record;
     NSMutableDictionary *target = [@{@"width": @(t->width), @"height": @(t->height),
         @"internal_format": @(t->internal_format), @"samples": @(t->samples),
         @"srgb": @(t->srgb), @"depth_bits": @(t->depth_bits), @"stencil_bits": @(t->stencil_bits),
@@ -231,7 +234,7 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
         target[@"initial_color"] = @{@"blob": @"pre-color", @"layout": @"BGRA8",
                                      @"origin": @"lower_left"};
     }
-    const Eu4Draw *d = &w->draw;
+    const Eu4Draw *d = &draw_operation->draw;
     NSMutableDictionary *draw = [@{@"mode": @(d->mode), @"first": @(d->first),
         @"count": @(d->count), @"indexed": @(d->indexed),
         @"base_vertex": @(d->base_vertex), @"instance_count": @(d->instance_count)}
@@ -245,6 +248,6 @@ NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int p
         @"program": @{@"vertex": @{@"source": @"shader-vertex"},
                       @"fragment": @{@"source": @"shader-fragment"}},
         @"draw": draw,
-        @"state": raster_state(&w->state), @"attributes": attributes, @"uniforms": uniforms,
+        @"state": raster_state(&draw_operation->state), @"attributes": attributes, @"uniforms": uniforms,
         @"textures": textures, @"texture_bindings": bindings, @"samplers": samplers};
 }

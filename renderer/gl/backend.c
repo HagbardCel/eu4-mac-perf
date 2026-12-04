@@ -338,7 +338,7 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload,
                                           GLint max_attributes,
                                           GLint max_texture_units, bool anisotropy,
                                           char *reason, size_t reason_size) {
-    size_t targets = workload->operations != NULL ? workload->target_count : 1;
+    size_t targets = workload->target_count;
     for (size_t i = 0; i < targets; i++) {
         Eu4Status status = check_target(eu4_workload_target(workload, (uint32_t)i),
                                         i, reason, reason_size);
@@ -812,8 +812,8 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     Eu4GlResources *resources = calloc(1, sizeof(Eu4GlResources));
     if (resources == NULL) return fail(reason, reason_size, "out of memory");
     resources->workload = workload;
-    resources->target_count = workload->operations != NULL ? workload->target_count : 1;
-    resources->program_count = workload->operations != NULL ? workload->program_count : 1;
+    resources->target_count = workload->target_count;
+    resources->program_count = workload->program_count;
     resources->max_attributes = max_attributes;
     resources->anisotropy_supported = anisotropy;
     resources->targets = calloc(resources->target_count, sizeof(Eu4GlTarget));
@@ -1317,11 +1317,11 @@ Eu4Status gl_bind(Eu4GlResources *resources, char *reason, size_t reason_size) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no prepared workload was supplied");
     }
-    if (resources->workload->operations != NULL) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "gl_bind applies to the single-draw form");
-    }
     Eu4Operation operation = eu4_workload_operation(resources->workload, 0);
+    if (operation.kind != EU4_OP_DRAW) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "gl_bind requires the first operation to be a draw");
+    }
     return bind_draw(resources, &operation.value.draw, reason, reason_size);
 }
 
