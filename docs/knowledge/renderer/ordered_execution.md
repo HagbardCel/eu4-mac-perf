@@ -2,9 +2,11 @@
 
 Established by candidate execution in the reconstructed OpenGL and Metal
 backends with synthetic fixtures. The synthetic ordered workload is
-independently qualified at `ac709990`; this note remains synthetic evidence, not
-original-EU4 evidence, and states how the reconstructed execution model behaves
-as the prerequisite for testing retained original workloads later.
+independently qualified at `e29f56b2f3237930818a019afd4c172f9d121ada`
+([authoritative receipt](../../status.md#current-integrated-qualification)); this
+note remains synthetic evidence, not original-EU4 evidence, and states how the
+reconstructed execution model behaves as the prerequisite for testing retained
+original workloads later.
 
 ## Resource identity and order
 
@@ -132,8 +134,10 @@ observer validates every native cube face's extent, format and compressed size
 before allocating or reading any payload. The selected Metal observation path is
 tested against OpenGL on the ordered continuity fixture and is integrated into
 the existing `ordered-gl`/`ordered-metal` qualification runners through a
-scheduled intermediate comparison against the pinned draw-post images; the
-focused self-tests are exact, but the path is not yet independently requalified.
+scheduled intermediate comparison against the pinned draw-post images. The
+selected Metal observation path is independently qualified in the current G2
+receipt: seven intermediate observations are exact in each of the two ordered
+Metal executions, and seven in ordered GL (21/21).
 
 ## Constant vertex attributes
 
@@ -176,13 +180,14 @@ records the boundary, dispositions and remaining gaps.
 
 No retained ordered original workload has been admitted, so none of these
 invariants is yet shown to suffice for an original frame. The synthetic
-`ordered-resource-continuity` workload is independently qualified at `ac709990`
-through both backends. The ordered GL receipt verifies native buffer and
-attachment continuity, all seven intermediate restore/post observations, the
-omission control and pinned sampled-content digests. The ordered Metal receipt
-verifies the exact final image and two independent byte-identical executions;
-Metal intermediate readback is intentionally not implemented, so the fixture
-keeps earlier contributions observable in the final output instead.
+`ordered-resource-continuity` workload is independently qualified at
+`e29f56b2f3237930818a019afd4c172f9d121ada` through both backends. The ordered GL
+receipt verifies native buffer and attachment continuity, all seven intermediate
+restore/post observations, the omission control and pinned sampled-content
+digests. The ordered Metal receipt verifies the exact final image, two
+independent byte-identical executions and seven selected intermediate
+observations in each execution. The intermediate observation mechanism is
+therefore qualified; the authentic frame remains unqualified.
 Framebuffer-to-texture transfers, texture updates, nonzero base vertices,
 instancing, multisampled attachments, ordered and clear-initialized Metal
 omission, and general depth/stencil precision equivalence have no execution
@@ -191,5 +196,6 @@ record here; those operations are refused or their scope is bounded explicitly.
 The full authentic frame is not exact, and the final-frame divergence's owner is
 unresolved. The trusted observer captures cube faces and cube sampler bindings;
 the frame's cube draws were not selected for state observation. The selected
-Metal observation path is development-only, not independently qualified.
+Metal observation path is qualified on the synthetic ordered fixture, not on the
+authentic frame.
 

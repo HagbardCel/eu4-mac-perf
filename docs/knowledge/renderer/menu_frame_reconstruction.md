@@ -72,8 +72,10 @@ below. No full-frame exactness is claimed.
   captured RGBA8 rows. The original internal format is not established.
 - The trusted observer now captures cube faces and cube sampler bindings.
   The frame's cube draws were not selected for state observation in the
-  development run; the selected Metal observation path is separate and is not
-  part of the qualified Metal receipt.
+  development run. The selected Metal observation path is independently
+  qualified on the synthetic ordered fixture (see the
+  [authoritative G2 receipt](../../status.md#current-integrated-qualification)),
+  not on the authentic frame.
 
 ## Composite state check and dependency diagnostics
 
@@ -146,7 +148,9 @@ The retained inventory is `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/translation
 ## Consequence
 
 The canonical workload, converter and receipt are retained as **research
-diagnostics** under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/`. No
-`workloads/menu-frame` input, reference set or mandatory frame case is admitted
-until the full-frame acceptance criteria are met and the predecessors' gates are
-satisfied.
+diagnostics** under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/`. The current
+[authoritative G2 receipt](../../status.md#current-integrated-qualification)
+qualifies the redevelopment infrastructure and observation mechanism, not this
+authentic frame. No `workloads/menu-frame` input, reference set or mandatory
+frame case is admitted; the authentic menu frame remains **unqualified** until
+its full-frame acceptance criteria are met.

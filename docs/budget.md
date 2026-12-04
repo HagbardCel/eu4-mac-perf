@@ -319,11 +319,14 @@ the approved ceiling and 291 above the original proposed +1,600 ceiling. The
 approved scope excludes complete authentic-frame equivalence, full authentic
 Metal execution and additional shader/backend capabilities. The final pass adds
 the strict host argument boundary and its malformed-argument controls; the
-observer safety, non-aligned extent and refusal controls are consolidated. No
-approval is claimed. The one-time converter, disposition/diagnostic generators,
-translation inventory and retained workload/receipt are outside the census under
+observer safety, non-aligned extent and refusal controls are consolidated. The
+one-time converter, disposition/diagnostic generators, translation inventory and
+retained workload/receipt are outside the census under
 `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/` and are not a runtime dependency.
 
-The full-frame development differential is not exact, so this is development
-growth, not qualified capability. The frame is not admitted and no `menu-frame`
-mandatory qualification case exists. [Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
+The +1,891 growth is independently qualified redevelopment infrastructure: the
+current [G2 receipt](status.md#current-integrated-qualification) records all ten
+mandatory cases exact. The authentic menu-frame differential is separate
+development evidence: it is not exact, the frame is not admitted and no
+`menu-frame` mandatory qualification case exists.
+[Development reconstruction](knowledge/renderer/menu_frame_reconstruction.md).
