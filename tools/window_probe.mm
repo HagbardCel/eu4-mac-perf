@@ -120,7 +120,8 @@ int main(int argc, char **argv) {
                        x <= wx + 2.0 && y <= wy + 2.0 &&
                        x + width >= wx + ww - 2.0 && y + height >= wy + wh - 2.0;
         }
-        BOOL foreground = frontmost == nil ||
+        /* Unavailable foreground information is not verified isolation. */
+        BOOL foreground = frontmost != nil &&
                           frontmost.processIdentifier != pid;
         BOOL one_window = game_windows.count == 1;
         BOOL ok = display_valid && display_matches && one_window &&

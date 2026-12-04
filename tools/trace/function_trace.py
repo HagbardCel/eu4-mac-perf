@@ -100,8 +100,8 @@ def main(debugger):
     try:
         with open(pid_path, "w", encoding="utf-8") as handle:
             handle.write(str(observation["pid"]))
-    except OSError:
-        pass
+    except OSError as error:
+        observation["pid_capture_error"] = str(error)
     try:
         module = target.FindModule(lldb.SBFileSpec(spec["exe"]))
         if module.IsValid():
@@ -122,9 +122,14 @@ def main(debugger):
             if state == lldb.eStateStopped:
                 for index in range(process.GetNumThreads()):
                     candidate = process.GetThreadAtIndex(index)
-                    if candidate.GetStopReason() == lldb.eStopReasonBreakpoint:
-                        thread = candidate
-                        break
+                    if candidate.GetStopReason() != lldb.eStopReasonBreakpoint:
+                        continue
+                    if candidate.GetStopReasonDataCount() < 1:
+                        continue
+                    if candidate.GetStopReasonDataAtIndex(0) != breakpoint.GetID():
+                        continue
+                    thread = candidate
+                    break
                 if thread is not None:
                     break
                 process.Continue()

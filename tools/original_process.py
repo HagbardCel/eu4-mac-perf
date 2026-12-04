@@ -80,14 +80,26 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
     }
 
 
-def _process_state(pid: int) -> str | None:
+def _process_identity(pid: int, budget: float) -> tuple[str | None, str | None]:
+    """The process state and command line, or (None, None) when unavailable."""
     try:
-        completed = process.run(["ps", "-o", "stat=", "-p", str(pid)], timeout=5)
+        completed = process.run(
+            ["ps", "-o", "stat=,command=", "-p", str(pid)],
+            timeout=max(0.1, budget))
     except (OSError, TimeoutError):
-        return None
+        return None, None
     if completed.returncode != 0:
-        return ""
-    return (completed.stdout or "").strip()
+        return "", ""
+    text = (completed.stdout or "").strip()
+    if not text:
+        return "", ""
+    state, _, command = text.partition(" ")
+    return state, command.strip()
+
+
+def _process_state(pid: int) -> str | None:
+    state, _command = _process_identity(pid, 5.0)
+    return state
 
 
 def _alive(pid: int) -> bool:
@@ -106,20 +118,44 @@ def _alive(pid: int) -> bool:
     return not state.startswith("Z")
 
 
-def _stop_game(pid: int | None) -> dict:
-    """Terminate and reap the debuggee; an unverified cleanup is a failure."""
+def _remaining(deadline: float) -> float:
+    return max(0.0, deadline - time.monotonic())
+
+
+def _stop_game(pid: int | None, expected_exe: Path, deadline: float) -> dict:
+    """Terminate the debuggee and bind the cleanup to its acquired identity."""
     record = {"started": pid is not None, "alive_before": False,
               "sigterm": False, "sigkill": False, "state": None,
-              "terminated": pid is None, "reaped": pid is None, "zombie": False}
+              "identity_known": pid is None, "identity_mismatch": False,
+              "terminated": pid is None, "reaped": pid is None,
+              "zombie": False, "reason": None}
     if pid is None:
         return record
-    state = _process_state(pid)
-    if state is not None:
-        record["state"] = state
-        record["zombie"] = state.startswith("Z")
-    if not _alive(pid):
+    state, command = _process_identity(pid, min(5.0, _remaining(deadline)))
+    record["state"] = state
+    if state is None:
+        record["reason"] = "the process state is unavailable"
+        return record
+    if state == "":
+        # The acquired process has exited and been reaped.
+        record["identity_known"] = True
         record["terminated"] = True
-        record["reaped"] = not record["zombie"]
+        record["reaped"] = True
+        return record
+    if state.startswith("Z"):
+        # A zombie cannot be repurposed; it has terminated, not been reaped.
+        record["identity_known"] = True
+        record["zombie"] = True
+        record["terminated"] = True
+        record["reaped"] = False
+        return record
+    expected = str(expected_exe)
+    record["identity_known"] = bool(command) and (
+        expected in command or Path(expected).name in command)
+    if not record["identity_known"]:
+        record["identity_mismatch"] = True
+        record["reason"] = (
+            "the numeric pid does not identify the acquired executable")
         return record
     record["alive_before"] = True
     try:
@@ -129,13 +165,28 @@ def _stop_game(pid: int | None) -> dict:
         record["terminated"] = True
         record["reaped"] = True
         return record
-    deadline = time.monotonic() + TERMINATION_GRACE
-    while time.monotonic() < deadline:
-        if not _alive(pid):
-            record["terminated"] = True
-            record["reaped"] = True
-            return record
-        time.sleep(0.1)
+
+    def wait() -> bool:
+        stop = min(time.monotonic() + TERMINATION_GRACE, deadline)
+        while time.monotonic() < stop:
+            current, _ = _process_identity(
+                pid, min(1.0, _remaining(deadline)))
+            if current == "":
+                record["state"] = ""
+                record["terminated"] = True
+                record["reaped"] = True
+                return True
+            if current and current.startswith("Z"):
+                record["state"] = current
+                record["zombie"] = True
+                record["terminated"] = True
+                record["reaped"] = False
+                return True
+            time.sleep(0.1)
+        return False
+
+    if wait():
+        return record
     try:
         os.kill(pid, signal.SIGKILL)
         record["sigkill"] = True
@@ -143,19 +194,11 @@ def _stop_game(pid: int | None) -> dict:
         record["terminated"] = True
         record["reaped"] = True
         return record
-    deadline = time.monotonic() + TERMINATION_GRACE
-    while time.monotonic() < deadline:
-        if not _alive(pid):
-            state = _process_state(pid)
-            record["state"] = state
-            record["zombie"] = bool(state and state.startswith("Z"))
-            record["terminated"] = True
-            record["reaped"] = not record["zombie"]
-            return record
-        time.sleep(0.1)
-    state = _process_state(pid)
+    if wait():
+        return record
+    state, _command = _process_identity(pid, min(1.0, _remaining(deadline)))
     record["state"] = state
-    record["terminated"] = not state if state is not None else False
+    record["terminated"] = state == ""
     return record
 
 
@@ -182,9 +225,35 @@ def _restore_settings(path: Path, before: bytes | None) -> dict:
         return record
 
 
+def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:
+    pid = None
+    source = None
+    try:
+        if pid_path.is_file():
+            pid = int(pid_path.read_text().strip())
+            source = "pid-file"
+    except (OSError, ValueError):
+        pid = None
+    observation = None
+    if observation_path.is_file():
+        try:
+            observation = json.loads(observation_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            observation = None
+    status = observation.get("status") if isinstance(observation, dict) else None
+    if pid is None and isinstance(observation, dict):
+        candidate = observation.get("pid")
+        if (isinstance(candidate, int) and not isinstance(candidate, bool)
+                and candidate > 0):
+            pid = candidate
+            source = "observation"
+    launch_failed = status == "launch-failed"
+    return pid, not launch_failed, launch_failed, source, observation
+
+
 def run(script: Path, request: dict, *, exe: Path, timeout: float,
         out: Path) -> tuple[dict, dict, Path]:
-    """Run one LLDB script under the single deadline/lifecycle owner."""
+    """Run one LLDB script under the single deadline and unconditional owner."""
     destination = admit_output(out)
     destination.mkdir(parents=True, exist_ok=True)
     request = dict(request)
@@ -194,50 +263,72 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
     pid_path = destination / "game.pid"
     settings_path = Path(request.get("settings_path") or DEFAULT_SETTINGS).expanduser()
     settings_before = settings_path.read_bytes() if settings_path.is_file() else None
+    deadline = time.monotonic() + timeout + 60
+    cleanup_reserve = min(2.0 * TERMINATION_GRACE, 15.0)
+    completed = None
     failure = None
     timed_out = False
-    completed = None
-    with tempfile.TemporaryDirectory(prefix="eu4-original-") as temporary:
-        spec_path = Path(temporary) / "spec.json"
-        spec = dict(request, exe=str(Path(exe).resolve()), out=str(observation_path))
-        spec_path.write_text(json.dumps(spec), encoding="utf-8")
-        environment = dict(os.environ, EU4_TRACE_SPEC=str(spec_path),
-                           EU4_REPO_ROOT=str(REPO_ROOT))
-        command = [str(LLDB), "-b", "-o",
-                   f"script exec(compile(open({str(script)!r}).read(), "
-                   f"{str(script)!r}, 'exec'))"]
-        try:
-            completed = process.run(command, timeout=timeout + 60,
-                                    cwd=str(Path(exe).resolve().parent),
-                                    env=environment)
-        except TimeoutError:
-            timed_out = True
-            failure = "LLDB exceeded the bounded trace budget"
-        except OSError as error:
-            failure = f"LLDB invocation failed: {error}"
+    interrupted = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="eu4-original-") as temporary:
+            spec_path = Path(temporary) / "spec.json"
+            spec = dict(request, exe=str(Path(exe).resolve()),
+                        out=str(observation_path))
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+            environment = dict(os.environ, EU4_TRACE_SPEC=str(spec_path),
+                               EU4_REPO_ROOT=str(REPO_ROOT))
+            command = [str(LLDB), "-b", "-o",
+                       f"script exec(compile(open({str(script)!r}).read(), "
+                       f"{str(script)!r}, 'exec'))"]
+            try:
+                budget = max(1.0, deadline - time.monotonic() - cleanup_reserve)
+                completed = process.run(
+                    command, timeout=budget,
+                    cwd=str(Path(exe).resolve().parent), env=environment)
+            except TimeoutError:
+                timed_out = True
+                failure = "LLDB exceeded the bounded trace budget"
+            except OSError as error:
+                failure = f"LLDB invocation failed: {error}"
+    except BaseException as error:  # cancellation and unexpected interruption
+        interrupted = error
+    finally:
         stdout, stderr = ((completed.stdout or "", completed.stderr or "")
                           if completed else ("", ""))
-    pid = None
-    try:
-        pid = int(pid_path.read_text().strip()) if pid_path.is_file() else None
-    except (OSError, ValueError):
-        pid = None
-    cleanup = _stop_game(pid)
-    settings = _restore_settings(settings_path, settings_before)
-    lifecycle = {"timed_out": timed_out, "deadline_s": timeout + 60,
-                 "pid": pid, "cleanup": cleanup, "settings": settings}
-    try:
-        (destination / "lifecycle.json").write_text(
-            json.dumps(lifecycle, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8")
-        (destination / "lldb.log").write_text(
-            stdout + "\n" + stderr, encoding="utf-8")
-    except OSError:
-        pass
+        pid, possible, launch_failed, source, observation = _launch_evidence(
+            pid_path, observation_path)
+        cleanup = _stop_game(pid, Path(exe).resolve(), deadline)
+        if possible and not launch_failed and pid is None:
+            cleanup["identity_known"] = False
+            cleanup["terminated"] = False
+            cleanup["reason"] = (
+                "a launch was possible but no process identity was captured")
+        settings = _restore_settings(settings_path, settings_before)
+        lifecycle = {"deadline_s": timeout + 60,
+                     "cleanup_reserve_s": cleanup_reserve,
+                     "timed_out": timed_out, "interrupted": interrupted is not None,
+                     "launch_possible": possible, "launch_failed": launch_failed,
+                     "pid": pid, "pid_source": source,
+                     "observation_status": (observation.get("status")
+                                            if isinstance(observation, dict) else None),
+                     "cleanup": cleanup, "settings": settings}
+        try:
+            (destination / "lifecycle.json").write_text(
+                json.dumps(lifecycle, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8")
+            (destination / "lldb.log").write_text(
+                stdout + "\n" + stderr, encoding="utf-8")
+        except OSError:
+            pass
+    if interrupted is not None:
+        raise interrupted
     if failure is not None:
         raise LaunchError(
             f"{failure}; lifecycle cleanup "
             + ("verified" if cleanup["terminated"] else "UNVERIFIED"))
+    if not cleanup["identity_known"]:
+        raise LaunchError(cleanup["reason"] or
+                          "the original game process identity is unverified")
     if not cleanup["terminated"]:
         raise LaunchError(
             "the original game process could not be verified as terminated")

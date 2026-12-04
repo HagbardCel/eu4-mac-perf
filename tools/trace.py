@@ -68,6 +68,9 @@ def observe(exe: Path, function: str, rva: str, *, registers: list[str],
             display_id=display_id, window_size=window_size, margin=margin,
             display_origin=display_origin, display_size=display_size,
             window_probe=window_probe)
+        if window_probe is None:
+            raise TraceError(
+                "the trace requires the placement probe for verified isolation")
         request.update({"function": function, "rva": rva,
                         "registers": registers, "memory": memory,
                         "timeout": timeout})
@@ -83,6 +86,9 @@ def observe(exe: Path, function: str, rva: str, *, registers: list[str],
 
 
 def _admit(observation: dict, request: dict, destination: Path) -> dict:
+    names = [selector["name"] for selector in request["memory"]]
+    if len(names) != len(set(names)):
+        raise TraceError("the trace declares duplicate memory selector identities")
     status = observation.get("status")
     if status not in ("captured", "observed", "incomplete", "no-invocation",
                       "unknown-function", "launch-failed"):
@@ -141,7 +147,12 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
                     not isinstance(record.get("address"), int) or
                     not isinstance(record.get("bytes"), str)):
                 raise TraceError(f"the trace has no {selector['name']} {phase} memory")
-            if len(record["bytes"]) != 2 * selector["size"]:
+            try:
+                payload = bytes.fromhex(record["bytes"])
+            except ValueError:
+                raise TraceError(
+                    f"the {selector['name']} {phase} payload is not valid hex") from None
+            if len(payload) != selector["size"]:
                 raise TraceError(f"the {selector['name']} {phase} payload has the wrong extent")
     for selector in request["memory"]:
         if (memory["entry"][selector["name"]]["address"] !=
