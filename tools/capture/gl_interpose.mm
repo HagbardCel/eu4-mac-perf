@@ -1053,6 +1053,18 @@ static void capture_delete_textures(GLsizei count, const GLuint *names) {
             if (!glIsTexture(names[i])) lifecycle(@"texture", names[i], @"delete", true);
 }
 
+using CompressedImage = void (*)(GLenum, GLint, GLenum, GLsizei, GLsizei,
+                                GLint, GLsizei, const void *);
+static std::atomic<CompressedImage> g_compressed_image;
+
+static void capture_compressed_image(GLenum target, GLint level, GLenum format,
+                                     GLsizei width, GLsizei height, GLint border,
+                                     GLsizei size, const void *data) {
+    GLuint name = texture_binding(target);
+    g_compressed_image.load()(target, level, format, width, height, border, size, data);
+    if (level == 0) lifecycle(@"texture", name, @"storage", true, true);
+}
+
 using BaseVertex = void (*)(GLenum, GLsizei, GLenum, const void *, GLint);
 using Instanced = void (*)(GLenum, GLsizei, GLenum, const void *, GLsizei);
 using Blit = void (*)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
@@ -1119,6 +1131,8 @@ static void *capture_lookup(void *handle, const char *name) {
             return resolve_route(handle, name, capture_buffer_sub_data<true>, g_buffer_sub_data_arb);
         if (strcmp(name, "glDeleteBuffersARB") == 0)
             return resolve_route(handle, name, capture_delete_buffers<true>, g_delete_buffers_arb);
+        if (strcmp(name, "glCompressedTexImage2D") == 0)
+            return resolve_route(handle, name, capture_compressed_image, g_compressed_image);
         if (strcmp(name, "glBlitFramebufferEXT") == 0)
             return resolve_route(handle, name, capture_blit, g_blit);
     }
