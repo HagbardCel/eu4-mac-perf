@@ -40,6 +40,11 @@ typedef struct {
     Eu4Bytes bytes;
 } Eu4Buffer;
 
+/* The incremental and ordered paths view a buffer table as its current byte
+ * extents; a one-member descriptor has the same layout as its payload view. */
+_Static_assert(sizeof(Eu4Buffer) == sizeof(Eu4Bytes),
+               "buffer descriptor and payload view must share a layout");
+
 #define EU4_NO_BUFFER UINT32_MAX
 
 typedef enum {
@@ -449,10 +454,30 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
  * tables. The offline validator uses the complete workload; an incremental
  * execution supplies its current runtime descriptors, so the same checks apply
  * without revalidating accumulated history. */
-Eu4Status eu4_workload_admit_draw(const Eu4Workload *workload,
-                                  const Eu4DrawOperation *draw,
-                                  const Eu4Bytes *current, char *reason,
-                                  size_t reason_size);
+/* The current admission state for one operation sequence. The ordered path
+ * supplies its temporal views; an incremental path supplies its live runtime
+ * descriptors. Both use the same per-operation admission. */
+typedef struct {
+    const Eu4Bytes *buffers;      /* current buffer extents and payloads */
+    const bool *buffer_alive;
+    const Eu4Texture *textures;   /* current texture descriptors */
+    const bool *texture_alive;
+    size_t buffer_count;
+    size_t texture_count;
+    bool allow_recreation;        /* ordered temporal slots only */
+} Eu4AdmissionState;
+
+/* Admit one operation against the applicable current resources. The draw is
+ * fully admitted (descriptor, references, liveness, feedback); the remaining
+ * kinds are checked for references, liveness, extents, payloads, texture
+ * storage and supported destruction. */
+Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
+                                       const Eu4AdmissionState *state,
+                                       const Eu4Operation *operation,
+                                       size_t ordinal,
+                                       const uint8_t *index_bytes,
+                                       size_t index_size, char *reason,
+                                       size_t reason_size);
 
 /* Release loader-owned storage. A workload built directly by a producer has no
  * loader owner, so this returns immediately and the producer remains

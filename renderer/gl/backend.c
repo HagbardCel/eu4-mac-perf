@@ -1568,39 +1568,21 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
     synthetic.textures = resources->texture_descriptors;
     synthetic.texture_count = resources->texture_capacity;
     Eu4Status status = EU4_OK;
+    Eu4AdmissionState state = {
+        (const Eu4Bytes *)resources->buffer_descriptors,
+        resources->buffer_alive,
+        resources->texture_descriptors,
+        resources->texture_alive,
+        resources->buffer_capacity,
+        resources->texture_capacity,
+        false};
+    status = eu4_workload_admit_operation(&synthetic, &state, operation, 0,
+                                          NULL, 0, reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = check_operation(&synthetic, operation, 0, reason, reason_size);
+    if (status != EU4_OK) return status;
     if (operation->kind == EU4_OP_DRAW) {
         const Eu4DrawOperation *draw = &operation->value.draw;
-        if (draw->target >= resources->target_count ||
-            draw->program >= resources->program_count) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the draw names a missing target or program");
-        }
-        if (draw->draw.indexed) {
-            return unsupported(reason, reason_size,
-                               "incremental indexed draws are not supported");
-        }
-        status = eu4_workload_admit_draw(&synthetic, draw, NULL, reason,
-                                         reason_size);
-        if (status != EU4_OK) return status;
-        for (size_t j = 0; j < draw->attribute_count; j++) {
-            uint32_t bound = draw->attributes[j].buffer_index;
-            if (bound != EU4_NO_BUFFER &&
-                (bound >= resources->buffer_capacity ||
-                 !resources->buffer_alive[bound])) {
-                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                                  "the draw reads a retired or missing buffer");
-            }
-        }
-        for (size_t j = 0; j < draw->texture_binding_count; j++) {
-            uint32_t bound = draw->texture_bindings[j].texture_index;
-            if (bound >= resources->texture_capacity ||
-                !resources->texture_alive[bound]) {
-                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                                  "the draw samples a retired or missing texture");
-            }
-        }
-        status = check_operation(&synthetic, operation, 0, reason, reason_size);
-        if (status != EU4_OK) return status;
         for (size_t j = 0; j < draw->attribute_count; j++) {
             const Eu4Attribute *attribute = &draw->attributes[j];
             if (attribute->enabled &&
@@ -1622,73 +1604,6 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
                                          entry->uniform_count, draw, false,
                                          reason, reason_size);
         if (status != EU4_OK) return status;
-    } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
-        const Eu4BufferUpdate *update = &operation->value.buffer_update;
-        if (update->buffer >= resources->buffer_capacity ||
-            !resources->buffer_alive[update->buffer]) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the update targets a retired or missing buffer");
-        }
-        size_t size = resources->buffer_descriptors[update->buffer].bytes.size;
-        if (update->offset > size || update->data.size > size - update->offset) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the update exceeds its buffer extent");
-        }
-    } else if (operation->kind == EU4_OP_BUFFER_DESTROY) {
-        uint32_t buffer = operation->value.buffer_destroy.buffer;
-        if (buffer >= resources->buffer_capacity ||
-            !resources->buffer_alive[buffer]) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the destroy targets a retired or missing buffer");
-        }
-    } else if (operation->kind == EU4_OP_BUFFER_RECREATE) {
-        return unsupported(reason, reason_size,
-                           "same-slot buffer recreation is not admitted incrementally");
-    } else if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
-        const Eu4TextureUpdate *update = &operation->value.texture_update;
-        if (update->texture >= resources->texture_capacity ||
-            !resources->texture_alive[update->texture]) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the update targets a retired or missing texture");
-        }
-        const Eu4Texture *texture =
-            &resources->texture_descriptors[update->texture];
-        if (texture->target != GL_TEXTURE_2D) {
-            return unsupported(reason, reason_size,
-                               "incremental texture updates require 2-D storage");
-        }
-        const Eu4TextureLevel *level =
-            eu4_gfx_texture_level(texture, update->level);
-        if (level == NULL || level->compressed) {
-            return unsupported(reason, reason_size,
-                               "the update targets unsupported texture storage");
-        }
-        if (update->data.size != level->data.size) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the texture update payload has the wrong extent");
-        }
-    } else if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
-        uint32_t texture = operation->value.texture_destroy.texture;
-        if (texture >= resources->texture_capacity ||
-            !resources->texture_alive[texture]) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the destroy targets a retired or missing texture");
-        }
-        if (resources->texture_descriptors[texture].level_count == 0) {
-            return unsupported(reason, reason_size,
-                               "target-backed storage cannot be destroyed");
-        }
-    } else if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
-        return unsupported(reason, reason_size,
-                           "same-slot texture recreation is not admitted incrementally");
-    } else if (operation->kind == EU4_OP_CLEAR) {
-        if (operation->value.clear.target >= resources->target_count) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the clear names a missing target");
-        }
-    } else if (operation->kind != EU4_OP_FRAME) {
-        return unsupported(reason, reason_size,
-                           "the operation kind is not incrementally executable");
     }
     char detail[512] = {0};
     const Eu4Workload *saved = resources->workload;

@@ -1749,6 +1749,254 @@ static Eu4Status validate_draw_operation(const Eu4Workload *workload,
 
 /* Temporal validity of the ordered form. This tracks referenced resources,
  * effective index bytes and feedback aliases; it is not a GPU model. */
+Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
+                                       const Eu4AdmissionState *state,
+                                       const Eu4Operation *operation,
+                                       size_t ordinal,
+                                       const uint8_t *index_bytes,
+                                       size_t index_size, char *reason,
+                                       size_t reason_size) {
+    if (workload == NULL || state == NULL || operation == NULL) {
+        return fail(reason, reason_size, @"no operation admission input was supplied");
+    }
+    if (operation->kind == EU4_OP_DRAW) {
+        const Eu4DrawOperation *draw = &operation->value.draw;
+        if (draw->target >= workload->target_count) {
+            return fail(reason, reason_size,
+                        @"operation %zu draws to a missing target", ordinal);
+        }
+        if (draw->program >= workload->program_count) {
+            return fail(reason, reason_size,
+                        @"operation %zu draws with a missing program", ordinal);
+        }
+        if (draw->attribute_count > 0 && draw->attributes == NULL) {
+            return fail(reason, reason_size, @"attribute descriptors are missing");
+        }
+        for (size_t j = 0; j < draw->attribute_count; j++) {
+            uint32_t bound = draw->attributes[j].buffer_index;
+            if (bound == EU4_NO_BUFFER) continue;
+            if (bound >= state->buffer_count) {
+                return fail(reason, reason_size,
+                            @"operation %zu reads a missing buffer", ordinal);
+            }
+            if (!state->buffer_alive[bound]) {
+                return fail(reason, reason_size,
+                            @"operation %zu reads a destroyed buffer", ordinal);
+            }
+        }
+        if (draw->draw.indexed) {
+            if (draw->draw.index_buffer >= state->buffer_count) {
+                return fail(reason, reason_size,
+                            @"operation %zu indexes a missing buffer", ordinal);
+            }
+            if (!state->buffer_alive[draw->draw.index_buffer]) {
+                return fail(reason, reason_size,
+                            @"operation %zu indexes a destroyed buffer", ordinal);
+            }
+        }
+        if (draw->texture_binding_count > 0 && draw->texture_bindings == NULL) {
+            return fail(reason, reason_size,
+                        @"texture binding descriptors are missing");
+        }
+        for (size_t j = 0; j < draw->texture_binding_count; j++) {
+            uint32_t bound = draw->texture_bindings[j].texture_index;
+            if (bound >= state->texture_count || !state->texture_alive[bound]) {
+                return fail(reason, reason_size,
+                            @"operation %zu samples a destroyed texture", ordinal);
+            }
+        }
+        Eu4Status status = validate_draw_operation(
+            workload, draw, index_bytes, index_size, state->buffers, reason,
+            reason_size);
+        if (status != EU4_OK) return status;
+        const Eu4Target *target = &workload->targets[draw->target];
+        if (target->color_texture >= 0) {
+            for (size_t j = 0; j < draw->texture_binding_count; j++) {
+                if (draw->texture_bindings[j].texture_index ==
+                    (uint32_t)target->color_texture) {
+                    return fail(reason, reason_size,
+                                @"operation %zu samples the attachment it writes",
+                                ordinal);
+                }
+            }
+        }
+        return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_CLEAR) {
+        const Eu4Clear *clear = &operation->value.clear;
+        if (clear->target >= workload->target_count) {
+            return fail(reason, reason_size,
+                        @"operation %zu clears a missing target", ordinal);
+        }
+        const Eu4Target *target = &workload->targets[clear->target];
+        if ((clear->mask & ~(EU4_CLEAR_COLOR | EU4_CLEAR_DEPTH |
+                             EU4_CLEAR_STENCIL)) != 0 ||
+            clear->mask == 0) {
+            return fail(reason, reason_size,
+                        @"operation %zu clears an unknown buffer mask", ordinal);
+        }
+        if ((clear->mask & EU4_CLEAR_DEPTH) && target->depth_bits == 0) {
+            return fail(reason, reason_size,
+                        @"operation %zu clears a missing depth attachment", ordinal);
+        }
+        if ((clear->mask & EU4_CLEAR_STENCIL) && target->stencil_bits == 0) {
+            return fail(reason, reason_size,
+                        @"operation %zu clears a missing stencil attachment", ordinal);
+        }
+        for (size_t j = 0; j < 4; j++) {
+            if (!isfinite(clear->color[j])) {
+                return fail(reason, reason_size,
+                            @"operation %zu has a non-finite clear colour", ordinal);
+            }
+            if (clear->state.color_mask[j] > 1) {
+                return fail(reason, reason_size,
+                            @"operation %zu has an invalid colour mask", ordinal);
+            }
+        }
+        if (!(clear->depth >= 0.0 && clear->depth <= 1.0)) {
+            return fail(reason, reason_size,
+                        @"operation %zu has a depth outside [0,1]", ordinal);
+        }
+        if (clear->stencil < 0 || clear->stencil > 255) {
+            return fail(reason, reason_size,
+                        @"operation %zu has an invalid stencil value", ordinal);
+        }
+        return validate_state_descriptor(&clear->state, reason, reason_size);
+    }
+    if (operation->kind == EU4_OP_BUFFER_UPDATE) {
+        const Eu4BufferUpdate *update = &operation->value.buffer_update;
+        if (update->buffer >= state->buffer_count ||
+            !state->buffer_alive[update->buffer]) {
+            return fail(reason, reason_size,
+                        @"operation %zu updates a destroyed buffer", ordinal);
+        }
+        size_t size = state->buffers[update->buffer].size;
+        if (!valid_bytes(update->data) || update->offset > size ||
+            update->data.size > size - update->offset) {
+            return fail(reason, reason_size,
+                        @"operation %zu updates beyond its buffer extent", ordinal);
+        }
+        return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_BUFFER_DESTROY) {
+        uint32_t buffer = operation->value.buffer_destroy.buffer;
+        if (buffer >= state->buffer_count || !state->buffer_alive[buffer]) {
+            return fail(reason, reason_size,
+                        @"operation %zu destroys a missing or dead buffer", ordinal);
+        }
+        return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_BUFFER_RECREATE) {
+        if (!state->allow_recreation) {
+            return unsupported(reason, reason_size,
+                               @"operation %zu recreates a retired allocation",
+                               ordinal);
+        }
+        const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
+        if (recreate->buffer >= state->buffer_count ||
+            state->buffer_alive[recreate->buffer]) {
+            return fail(reason, reason_size,
+                        @"operation %zu recreates a live or missing buffer", ordinal);
+        }
+        if (!valid_bytes(recreate->data)) {
+            return fail(reason, reason_size,
+                        @"operation %zu recreates with no payload", ordinal);
+        }
+        return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
+        const Eu4TextureUpdate *update = &operation->value.texture_update;
+        if (update->texture >= state->texture_count ||
+            !state->texture_alive[update->texture]) {
+            return fail(reason, reason_size,
+                        @"operation %zu updates a missing texture", ordinal);
+        }
+        const Eu4Texture *texture = &state->textures[update->texture];
+        if (texture->target != GL_TEXTURE_2D) {
+            return unsupported(reason, reason_size,
+                               @"operation %zu updates a non-2D texture", ordinal);
+        }
+        const Eu4TextureLevel *declared =
+            eu4_gfx_texture_level(texture, update->level);
+        if (declared == NULL) {
+            return fail(reason, reason_size,
+                        @"operation %zu names an undeclared texture level", ordinal);
+        }
+        if (declared->compressed) {
+            return unsupported(reason, reason_size,
+                               @"operation %zu updates a compressed texture level",
+                               ordinal);
+        }
+        uint64_t payload = 0;
+        Eu4Status status = level_payload(declared, false, &payload, reason,
+                                         reason_size);
+        if (status != EU4_OK) return status;
+        if (!valid_bytes(update->data) || update->data.size != payload) {
+            return fail(reason, reason_size,
+                        @"operation %zu texture payload has the wrong extent",
+                        ordinal);
+        }
+        return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
+        uint32_t texture = operation->value.texture_destroy.texture;
+        if (texture >= state->texture_count || !state->texture_alive[texture]) {
+            return fail(reason, reason_size,
+                        @"operation %zu destroys a missing or dead texture", ordinal);
+        }
+        if (state->textures[texture].level_count == 0) {
+            return unsupported(reason, reason_size,
+                               @"operation %zu destroys target-backed storage",
+                               ordinal);
+        }
+        return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
+        if (!state->allow_recreation) {
+            return unsupported(reason, reason_size,
+                               @"operation %zu recreates a retired allocation",
+                               ordinal);
+        }
+        const Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
+        if (recreate->texture >= state->texture_count ||
+            state->texture_alive[recreate->texture]) {
+            return fail(reason, reason_size,
+                        @"operation %zu recreates a live or missing texture", ordinal);
+        }
+        const Eu4Texture *texture = &state->textures[recreate->texture];
+        if (texture->target != GL_TEXTURE_2D) {
+            return unsupported(reason, reason_size,
+                               @"operation %zu recreates a non-2D texture", ordinal);
+        }
+        if (texture->level_count != 1 ||
+            texture->base_level != texture->max_level ||
+            texture->levels[0].level != texture->base_level) {
+            return unsupported(reason, reason_size,
+                               @"operation %zu recreates multi-level storage",
+                               ordinal);
+        }
+        const Eu4TextureLevel *declared =
+            eu4_gfx_texture_level(texture, texture->base_level);
+        if (declared == NULL || declared->compressed) {
+            return unsupported(reason, reason_size,
+                               @"operation %zu recreates compressed storage",
+                               ordinal);
+        }
+        uint64_t payload = 0;
+        Eu4Status status = level_payload(declared, false, &payload, reason,
+                                         reason_size);
+        if (status != EU4_OK) return status;
+        if (!valid_bytes(recreate->data) || recreate->data.size != payload) {
+            return fail(reason, reason_size,
+                        @"operation %zu texture payload has the wrong extent",
+                        ordinal);
+        }
+        return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_FRAME) return EU4_OK;
+    return fail(reason, reason_size, @"operation %zu has an unknown kind", ordinal);
+}
+
 static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                                   size_t reason_size) {
     if (workload->target_count == 0 || workload->targets == NULL) {
@@ -1827,239 +2075,61 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     for (size_t i = 0; i < workload->texture_count; i++) texture_alive[i] = true;
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
-        if (operation->kind == EU4_OP_DRAW && operation->value.draw.draw.indexed &&
+        if (operation->kind == EU4_OP_DRAW &&
+            operation->value.draw.draw.indexed &&
             operation->value.draw.draw.index_buffer < workload->buffer_count) {
             indexed[operation->value.draw.draw.index_buffer] = true;
         }
     }
     Eu4Status result = EU4_OK;
-    for (size_t i = 0; i < workload->operation_count && result == EU4_OK; i++) {
+    Eu4AdmissionState state = {
+        current, alive, workload->textures, texture_alive,
+        workload->buffer_count, workload->texture_count, true};
+    for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
-        if (operation->kind == EU4_OP_DRAW) {
-            const Eu4DrawOperation *draw = &operation->value.draw;
-            if (draw->target >= workload->target_count) {
-                result = fail(reason, reason_size,
-                              @"operation %zu draws to a missing target", i);
-                break;
-            }
-            if (draw->program >= workload->program_count) {
-                result = fail(reason, reason_size,
-                              @"operation %zu draws with a missing program", i);
-                break;
-            }
-            const Eu4Target *target = &workload->targets[draw->target];
-            if (draw->attribute_count > 0 && draw->attributes == NULL) {
-                result = fail(reason, reason_size,
-                              @"attribute descriptors are missing");
-                break;
-            }
-            const uint8_t *index_bytes = NULL;
-            size_t index_size = 0;
-            for (size_t j = 0; j < draw->attribute_count; j++) {
-                uint32_t bound = draw->attributes[j].buffer_index;
-                if (bound == EU4_NO_BUFFER) continue;
-                if (bound >= workload->buffer_count) {
-                    result = fail(reason, reason_size,
-                                  @"operation %zu reads a missing buffer", i);
-                    break;
-                }
-                if (!alive[bound]) {
-                    result = fail(reason, reason_size,
-                                  @"operation %zu reads a destroyed buffer", i);
-                    break;
-                }
-            }
-            if (result != EU4_OK) break;
-            if (draw->draw.indexed) {
-                if (draw->draw.index_buffer >= workload->buffer_count) {
-                    result = fail(reason, reason_size,
-                                  @"operation %zu indexes a missing buffer", i);
-                    break;
-                }
-                if (!alive[draw->draw.index_buffer]) {
-                    result = fail(reason, reason_size,
-                                  @"operation %zu indexes a destroyed buffer", i);
-                    break;
-                }
-                if (effective[draw->draw.index_buffer] != NULL) {
-                    index_bytes = effective[draw->draw.index_buffer];
-                    index_size = current[draw->draw.index_buffer].size;
-                }
-            }
-            if (draw->texture_binding_count > 0 &&
-                draw->texture_bindings == NULL) {
-                result = fail(reason, reason_size,
-                              @"texture binding descriptors are missing");
-                break;
-            }
-            for (size_t j = 0; j < draw->texture_binding_count; j++) {
-                uint32_t bound = draw->texture_bindings[j].texture_index;
-                if (bound >= workload->texture_count || !texture_alive[bound]) {
-                    result = fail(reason, reason_size,
-                                  @"operation %zu samples a destroyed texture", i);
-                    break;
-                }
-            }
-            if (result != EU4_OK) break;
-            result = validate_draw_operation(workload, draw, index_bytes, index_size,
-                                              current, reason, reason_size);
-            if (result != EU4_OK) break;
-            if (target->color_texture >= 0) {
-                for (size_t j = 0; j < draw->texture_binding_count; j++) {
-                    if (draw->texture_bindings[j].texture_index ==
-                        (uint32_t)target->color_texture) {
-                        result = fail(reason, reason_size,
-                                      @"operation %zu samples the attachment it writes", i);
-                        break;
-                    }
-                }
-                if (result != EU4_OK) break;
-            }
-
-            continue;
+        const uint8_t *index_bytes = NULL;
+        size_t index_size = 0;
+        if (operation->kind == EU4_OP_DRAW &&
+            operation->value.draw.draw.indexed &&
+            operation->value.draw.draw.index_buffer < workload->buffer_count &&
+            effective[operation->value.draw.draw.index_buffer] != NULL) {
+            index_bytes = effective[operation->value.draw.draw.index_buffer];
+            index_size = current[operation->value.draw.draw.index_buffer].size;
         }
-        if (operation->kind == EU4_OP_CLEAR) {
-            const Eu4Clear *clear = &operation->value.clear;
-            if (clear->target >= workload->target_count) {
-                result = fail(reason, reason_size,
-                              @"operation %zu clears a missing target", i);
-                break;
-            }
-            const Eu4Target *target = &workload->targets[clear->target];
-            if ((clear->mask & ~(EU4_CLEAR_COLOR | EU4_CLEAR_DEPTH |
-                                 EU4_CLEAR_STENCIL)) != 0 ||
-                clear->mask == 0) {
-                result = fail(reason, reason_size,
-                              @"operation %zu clears an unknown buffer mask", i);
-                break;
-            }
-            if ((clear->mask & EU4_CLEAR_DEPTH) && target->depth_bits == 0) {
-                result = fail(reason, reason_size,
-                              @"operation %zu clears a missing depth attachment", i);
-                break;
-            }
-            if ((clear->mask & EU4_CLEAR_STENCIL) && target->stencil_bits == 0) {
-                result = fail(reason, reason_size,
-                              @"operation %zu clears a missing stencil attachment", i);
-                break;
-            }
-            for (size_t j = 0; j < 4; j++) {
-                if (!isfinite(clear->color[j])) {
-                    result = fail(reason, reason_size,
-                                  @"operation %zu has a non-finite clear colour", i);
-                    break;
-                }
-                if (clear->state.color_mask[j] > 1) {
-                    result = fail(reason, reason_size,
-                                  @"operation %zu has an invalid colour mask", i);
-                    break;
-                }
-            }
-            if (result != EU4_OK) break;
-            if (!(clear->depth >= 0.0 && clear->depth <= 1.0)) {
-                result = fail(reason, reason_size,
-                              @"operation %zu has a depth outside [0,1]", i);
-                break;
-            }
-            if (clear->stencil < 0 || clear->stencil > 255) {
-                result = fail(reason, reason_size,
-                              @"operation %zu has an invalid stencil value", i);
-                break;
-            }
-            result = validate_state_descriptor(&clear->state, reason, reason_size);
-            if (result != EU4_OK) break;
-            continue;
+        result = eu4_workload_admit_operation(workload, &state, operation, i,
+                                              index_bytes, index_size, reason,
+                                              reason_size);
+        if (result != EU4_OK) break;
+        if (operation->kind == EU4_OP_FRAME && i == 0) {
+            result = fail(reason, reason_size,
+                          @"a frame boundary must follow an operation");
+            break;
         }
         if (operation->kind == EU4_OP_BUFFER_UPDATE) {
             const Eu4BufferUpdate *update = &operation->value.buffer_update;
-            if (update->buffer >= workload->buffer_count || !alive[update->buffer]) {
-                result = fail(reason, reason_size,
-                              @"operation %zu updates a destroyed buffer", i);
-                break;
-            }
-            size_t size = current[update->buffer].size;
-            if (!valid_bytes(update->data) || update->offset > size ||
-                update->data.size > size - update->offset) {
-                result = fail(reason, reason_size,
-                              @"operation %zu updates beyond its buffer extent", i);
-                break;
-            }
             if (update->data.size == 0 || !indexed[update->buffer]) continue;
+            size_t size = current[update->buffer].size;
             if (effective[update->buffer] == NULL) {
-                effective[update->buffer] = (uint8_t *)malloc(size == 0 ? 1 : size);
+                effective[update->buffer] =
+                    (uint8_t *)malloc(size == 0 ? 1 : size);
                 if (effective[update->buffer] == NULL) {
                     result = fail(reason, reason_size, @"out of memory");
                     break;
                 }
-                memcpy(effective[update->buffer],
-                       current[update->buffer].data, size);
+                memcpy(effective[update->buffer], current[update->buffer].data,
+                       size);
             }
-            memcpy(effective[update->buffer] + update->offset, update->data.data,
-                   update->data.size);
-            continue;
-        }
-        if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
-            const Eu4TextureUpdate *update = &operation->value.texture_update;
-            if (update->texture >= workload->texture_count ||
-                !texture_alive[update->texture]) {
-                result = fail(reason, reason_size,
-                              @"operation %zu updates a missing texture", i);
-                break;
-            }
-            const Eu4Texture *texture = &workload->textures[update->texture];
-            if (texture->target != GL_TEXTURE_2D) {
-                result = unsupported(
-                    reason, reason_size,
-                    @"operation %zu updates a non-2D texture", i);
-                break;
-            }
-            const Eu4TextureLevel *declared =
-                eu4_gfx_texture_level(texture, update->level);
-            if (declared == NULL) {
-                result = fail(reason, reason_size,
-                              @"operation %zu names an undeclared texture level", i);
-                break;
-            }
-            if (declared->compressed) {
-                result = unsupported(
-                    reason, reason_size,
-                    @"operation %zu updates a compressed texture level", i);
-                break;
-            }
-            uint64_t payload = 0;
-            result = level_payload(declared, false, &payload, reason,
-                                   reason_size);
-            if (result != EU4_OK) break;
-            if (!valid_bytes(update->data) || update->data.size != payload) {
-                result = fail(reason, reason_size,
-                              @"operation %zu texture payload has the wrong extent", i);
-                break;
-            }
+            memcpy(effective[update->buffer] + update->offset,
+                   update->data.data, update->data.size);
             continue;
         }
         if (operation->kind == EU4_OP_BUFFER_DESTROY) {
-            uint32_t buffer = operation->value.buffer_destroy.buffer;
-            if (buffer >= workload->buffer_count || !alive[buffer]) {
-                result = fail(reason, reason_size,
-                              @"operation %zu destroys a missing or dead buffer", i);
-                break;
-            }
-            alive[buffer] = false;
+            alive[operation->value.buffer_destroy.buffer] = false;
             continue;
         }
         if (operation->kind == EU4_OP_BUFFER_RECREATE) {
-            const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
-            if (recreate->buffer >= workload->buffer_count ||
-                alive[recreate->buffer]) {
-                result = fail(reason, reason_size,
-                              @"operation %zu recreates a live or missing buffer", i);
-                break;
-            }
-            if (!valid_bytes(recreate->data)) {
-                result = fail(reason, reason_size,
-                              @"operation %zu recreates with no payload", i);
-                break;
-            }
+            const Eu4BufferRecreate *recreate =
+                &operation->value.buffer_recreate;
             current[recreate->buffer] = recreate->data;
             free(effective[recreate->buffer]);
             effective[recreate->buffer] = NULL;
@@ -2067,72 +2137,13 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             continue;
         }
         if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
-            uint32_t texture = operation->value.texture_destroy.texture;
-            if (texture >= workload->texture_count || !texture_alive[texture]) {
-                result = fail(reason, reason_size,
-                              @"operation %zu destroys a missing or dead texture", i);
-                break;
-            }
-            if (workload->textures[texture].level_count == 0) {
-                result = unsupported(
-                    reason, reason_size,
-                    @"operation %zu destroys target-backed storage", i);
-                break;
-            }
-            texture_alive[texture] = false;
+            texture_alive[operation->value.texture_destroy.texture] = false;
             continue;
         }
         if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
-            const Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
-            if (recreate->texture >= workload->texture_count ||
-                texture_alive[recreate->texture]) {
-                result = fail(reason, reason_size,
-                              @"operation %zu recreates a live or missing texture", i);
-                break;
-            }
-            const Eu4Texture *texture = &workload->textures[recreate->texture];
-            if (texture->target != GL_TEXTURE_2D) {
-                result = unsupported(
-                    reason, reason_size,
-                    @"operation %zu recreates a non-2D texture", i);
-                break;
-            }
-            if (texture->level_count != 1 || texture->base_level != texture->max_level ||
-                texture->levels[0].level != texture->base_level) {
-                result = unsupported(
-                    reason, reason_size,
-                    @"operation %zu recreates multi-level storage", i);
-                break;
-            }
-            const Eu4TextureLevel *declared =
-                eu4_gfx_texture_level(texture, texture->base_level);
-            if (declared == NULL || declared->compressed) {
-                result = unsupported(
-                    reason, reason_size,
-                    @"operation %zu recreates compressed storage", i);
-                break;
-            }
-            uint64_t payload = 0;
-            result = level_payload(declared, false, &payload, reason,
-                                   reason_size);
-            if (result != EU4_OK) break;
-            if (!valid_bytes(recreate->data) || recreate->data.size != payload) {
-                result = fail(reason, reason_size,
-                              @"operation %zu texture payload has the wrong extent", i);
-                break;
-            }
-            texture_alive[recreate->texture] = true;
+            texture_alive[operation->value.texture_recreate.texture] = true;
             continue;
         }
-        if (operation->kind == EU4_OP_FRAME) {
-            if (i == 0) {
-                result = fail(reason, reason_size,
-                              @"a frame boundary must follow an operation");
-                break;
-            }
-            continue;
-        }
-        result = fail(reason, reason_size, @"operation %zu has an unknown kind", i);
     }
     for (size_t i = 0; i < workload->buffer_count; i++) free(effective[i]);
     free(effective);
@@ -2141,17 +2152,6 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     free(texture_alive);
     free(current);
     return result;
-}
-
-Eu4Status eu4_workload_admit_draw(const Eu4Workload *workload,
-                                  const Eu4DrawOperation *draw,
-                                  const Eu4Bytes *current, char *reason,
-                                  size_t reason_size) {
-    if (workload == NULL || draw == NULL) {
-        return fail(reason, reason_size, @"no draw was supplied");
-    }
-    return validate_draw_operation(workload, draw, NULL, 0, current, reason,
-                                   reason_size);
 }
 
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
