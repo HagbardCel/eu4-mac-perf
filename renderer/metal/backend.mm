@@ -3453,18 +3453,23 @@ Eu4Status metal_incremental_create_buffer(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the buffer table is full");
     }
+    uint8_t *effective = NULL;
+    if (index_buffer && payload.size > 0) {
+        effective = (uint8_t *)malloc(payload.size);
+        if (effective == NULL) {
+            return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                              "out of memory");
+        }
+        memcpy(effective, payload.data, payload.size);
+    }
     id<MTLBuffer> buffer = make_buffer(resources, payload, reason,
                                        reason_size);
-    if (buffer == nil && payload.size != 0) return EU4_EXECUTION_ERROR;
-    Eu4Buffer descriptor = {};
-    if (index_buffer && payload.size > 0) {
-        uint8_t *effective = (uint8_t *)malloc(payload.size);
-        if (effective == NULL) return set_reason(reason, reason_size,
-                                                 EU4_EXECUTION_ERROR,
-                                                 "out of memory");
-        memcpy(effective, payload.data, payload.size);
-        descriptor.bytes.data = effective;
+    if (buffer == nil && payload.size != 0) {
+        free(effective);
+        return EU4_EXECUTION_ERROR;
     }
+    Eu4Buffer descriptor = {};
+    descriptor.bytes.data = effective;
     descriptor.bytes.size = payload.size;
     const size_t next = resources->buffers.size();
     resources->buffers.push_back(buffer);
@@ -3487,16 +3492,9 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
                           "an ordered execution cannot use the incremental entry");
     }
     resources->incremental = true;
-    if (texture->target != 0x0DE1u || texture->level_count != 1 ||
-        texture->base_level != 0) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "incremental textures require single-level 2-D storage");
-    }
+    Eu4Status admitted = eu4_workload_admit_texture(texture, reason, reason_size);
+    if (admitted != EU4_OK) return admitted;
     const Eu4TextureLevel *base = eu4_gfx_texture_level(texture, 0);
-    if (base == nullptr || base->compressed) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the created texture level is not supported");
-    }
     MTLPixelFormat format = MTLPixelFormatInvalid;
     Eu4Status status = texture_pixel_format(base, &format, reason, reason_size);
     if (status != EU4_OK) return status;

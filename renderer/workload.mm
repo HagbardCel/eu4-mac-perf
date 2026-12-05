@@ -1755,6 +1755,28 @@ static Eu4Status validate_draw_operation(const Eu4Workload *workload,
 
 /* Temporal validity of the ordered form. This tracks referenced resources,
  * effective index bytes and feedback aliases; it is not a GPU model. */
+Eu4Status eu4_workload_admit_texture(const Eu4Texture *texture, char *reason,
+                                     size_t reason_size) {
+    if (texture == NULL) {
+        return fail(reason, reason_size, @"no texture descriptor was supplied");
+    }
+    if (texture->target != GL_TEXTURE_2D || texture->level_count != 1 ||
+        texture->base_level != 0) {
+        return unsupported(reason, reason_size,
+                           @"incremental textures require single-level 2-D storage");
+    }
+    const Eu4TextureLevel *level = eu4_gfx_texture_level(texture, 0);
+    if (level == NULL) {
+        return fail(reason, reason_size, @"the texture declares no level zero");
+    }
+    if (level->compressed) {
+        return unsupported(reason, reason_size,
+                           @"incremental textures must be uncompressed");
+    }
+    uint64_t payload = 0;
+    return level_payload(level, false, true, &payload, reason, reason_size);
+}
+
 Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
                                        const Eu4AdmissionState *state,
                                        const Eu4Operation *operation,

@@ -472,6 +472,12 @@ typedef struct {
  * fully admitted (descriptor, references, liveness, feedback); the remaining
  * kinds are checked for references, liveness, extents, payloads, texture
  * storage and supported destruction. */
+/* Admit a created sampled texture for the supported incremental domain:
+ * single-level uncompressed 2-D storage with a valid, fully backed level
+ * descriptor. Native allocation must not begin otherwise. */
+Eu4Status eu4_workload_admit_texture(const Eu4Texture *texture, char *reason,
+                                     size_t reason_size);
+
 Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
                                        const Eu4AdmissionState *state,
                                        const Eu4Operation *operation,

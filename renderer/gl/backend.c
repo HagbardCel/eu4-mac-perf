@@ -1492,21 +1492,20 @@ Eu4Status gl_incremental_create_buffer(Eu4GlResources *resources, Eu4Bytes paylo
     if (!grow_buffer_tables(resources, next)) {
         return fail(reason, reason_size, "out of memory");
     }
-    Eu4Status created = allocate_buffer(&resources->buffers[next], payload,
-                                        reason, reason_size);
-    if (created != EU4_OK) return created;
-    /* Only an index buffer needs its effective bytes retained for the shared
-       indexed-range validation; the native allocation owns the contents. */
+    uint8_t *effective = NULL;
     if (index_buffer && payload.size > 0) {
-        uint8_t *effective = (uint8_t *)malloc(payload.size);
+        effective = (uint8_t *)malloc(payload.size);
         if (effective == NULL) return fail(reason, reason_size, "out of memory");
         memcpy(effective, payload.data, payload.size);
-        resources->buffer_descriptors[next].bytes.data = effective;
-        resources->buffer_descriptors[next].bytes.size = payload.size;
-    } else {
-        resources->buffer_descriptors[next].bytes.data = NULL;
-        resources->buffer_descriptors[next].bytes.size = payload.size;
     }
+    Eu4Status created = allocate_buffer(&resources->buffers[next], payload,
+                                        reason, reason_size);
+    if (created != EU4_OK) {
+        free(effective);
+        return created;
+    }
+    resources->buffer_descriptors[next].bytes.data = effective;
+    resources->buffer_descriptors[next].bytes.size = payload.size;
     resources->buffer_alive[next] = true;
     resources->buffer_capacity = next + 1;
     *index = (uint32_t)next;
@@ -1526,10 +1525,8 @@ Eu4Status gl_incremental_create_texture(Eu4GlResources *resources,
                           "an ordered execution cannot use the incremental entry");
     }
     resources->incremental = true;
-    if (texture->level_count == 0 || texture->levels == NULL) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the created texture declares no levels");
-    }
+    Eu4Status admitted = eu4_workload_admit_texture(texture, reason, reason_size);
+    if (admitted != EU4_OK) return admitted;
     if (resources->texture_capacity >= UINT32_MAX) {
         return unsupported(reason, reason_size, "the texture table is full");
     }
@@ -1547,6 +1544,10 @@ Eu4Status gl_incremental_create_texture(Eu4GlResources *resources,
     Eu4Status status = prepare_texture(&copy, next, resources, reason,
                                        reason_size);
     if (status != EU4_OK) {
+        if (resources->textures[next] != 0) {
+            glDeleteTextures(1, &resources->textures[next]);
+            resources->textures[next] = 0;
+        }
         free((void *)copy.levels);
         return status;
     }
