@@ -2027,16 +2027,17 @@ Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
     return fail(reason, reason_size, @"operation %zu has an unknown kind", ordinal);
 }
 
-static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
+/* Initial descriptor validity shared by the complete ordered workload and the
+ * admitted incremental seed: targets, programs, output target, resource tables,
+ * program descriptors and target-owned storage. Operations are admitted
+ * separately by the caller. */
+static Eu4Status validate_initial(const Eu4Workload *workload, char *reason,
                                   size_t reason_size) {
     if (workload->target_count == 0 || workload->targets == NULL) {
         return fail(reason, reason_size, @"ordered workload declares no targets");
     }
     if (workload->program_count == 0 || workload->programs == NULL) {
         return fail(reason, reason_size, @"ordered workload declares no programs");
-    }
-    if (workload->operation_count == 0 || workload->operations == NULL) {
-        return fail(reason, reason_size, @"ordered workload declares no operations");
     }
     if (workload->output_target >= workload->target_count) {
         return fail(reason, reason_size, @"ordered workload output is not a target");
@@ -2076,6 +2077,16 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
         }
     }
 
+    return EU4_OK;
+}
+
+static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
+                                  size_t reason_size) {
+    Eu4Status status = validate_initial(workload, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (workload->operation_count == 0 || workload->operations == NULL) {
+        return fail(reason, reason_size, @"ordered workload declares no operations");
+    }
     /* Byte-level temporal inspection is required only for buffers whose
        effective indices a later draw decodes. */
     bool *indexed = (bool *)calloc(workload->buffer_count == 0 ? 1 :
@@ -2182,6 +2193,33 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     free(texture_alive);
     free(current);
     return result;
+}
+
+Eu4Status eu4_workload_admit_seed(const Eu4Workload *workload, char *reason,
+                                  size_t reason_size) {
+    if (workload == NULL) {
+        return fail(reason, reason_size, @"no seed workload was supplied");
+    }
+    Eu4Status status = validate_initial(workload, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (workload->operation_count != 0 || workload->operations != NULL) {
+        return fail(reason, reason_size,
+                    @"an incremental seed declares no future operations");
+    }
+    /* Incremental allocations own their payloads; a seed may not smuggle
+       borrowed buffer or sampled-texture payload into the mutable tables. Only
+       target-owned (level-less) storage is admissible from the seed. */
+    if (workload->buffer_count != 0 || workload->buffers != NULL) {
+        return fail(reason, reason_size,
+                    @"an incremental seed declares no initial buffers");
+    }
+    for (size_t i = 0; i < workload->texture_count; i++) {
+        if (workload->textures[i].level_count != 0) {
+            return fail(reason, reason_size,
+                        @"an incremental seed declares no initial sampled textures");
+        }
+    }
+    return EU4_OK;
 }
 
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,

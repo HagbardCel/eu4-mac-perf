@@ -659,6 +659,18 @@ static int run_incremental_metal(NSString *input, NSString *output) {
     seed_workload.program_count = 2;
     seed_workload.targets = targets;
     seed_workload.target_count = 2;
+    Eu4Workload borrowed_seed = seed_workload;
+    borrowed_seed.buffers = buffers;
+    borrowed_seed.buffer_count = 1;
+    if (eu4_workload_admit_seed(&borrowed_seed, reason, sizeof(reason)) !=
+        EU4_INVALID_INPUT) {
+        fail("a seed with a borrowed buffer was admitted");
+    }
+    if (eu4_workload_admit_seed(&seed_workload, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fprintf(stderr, "incremental metal seed invalid: %s\n", reason);
+        return 4;
+    }
     Eu4MetalResources *incremental = NULL;
     if (metal_prepare(device, &seed_workload, table, 2, &incremental, reason,
                       sizeof(reason)) != EU4_OK) {
@@ -1217,6 +1229,19 @@ static int run_incremental_control(NSString *input, NSString *output) {
     /* The seed declares only admitted programs and targets; the common ordered
        validation requires an operation, and the incremental caller supplies
        operations after preparation. */
+    Eu4Workload operating_seed = seed_workload;
+    Eu4Operation future_operation = {.kind = EU4_OP_FRAME};
+    operating_seed.operations = &future_operation;
+    operating_seed.operation_count = 1;
+    if (eu4_workload_admit_seed(&operating_seed, reason, sizeof(reason)) !=
+        EU4_INVALID_INPUT) {
+        fail("a seed with a future operation was admitted");
+    }
+    if (eu4_workload_admit_seed(&seed_workload, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fprintf(stderr, "incremental GL seed invalid: %s\n", reason);
+        return 4;
+    }
     Eu4GlResources *incremental = NULL;
     Eu4GlResources *ordered = NULL;
     if (gl_prepare(&seed_workload, &incremental, reason, sizeof(reason)) !=

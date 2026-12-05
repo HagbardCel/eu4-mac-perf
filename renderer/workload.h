@@ -450,6 +450,12 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                 size_t reason_size);
 
+/* Admit an incremental seed: valid admitted programs, targets and target-owned
+ * storage only, with no future operations and no borrowed initial buffer or
+ * sampled-texture payloads. Incremental allocations create those later. */
+Eu4Status eu4_workload_admit_seed(const Eu4Workload *workload, char *reason,
+                                  size_t reason_size);
+
 /* Admit one draw against the supplied effective buffer views and resource
  * tables. The offline validator uses the complete workload; an incremental
  * execution supplies its current runtime descriptors, so the same checks apply
