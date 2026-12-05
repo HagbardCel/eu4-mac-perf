@@ -223,6 +223,7 @@ struct Eu4MetalResources {
     std::vector<uint8_t> buffer_alive;
     std::vector<Eu4Texture> texture_descriptors;
     std::vector<uint8_t> texture_alive;
+    std::vector<const Eu4MetalProgram *> supplied_programs;
 };
 
 static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
@@ -3240,6 +3241,10 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
         metal_release(resources);
         return status;
     }
+    resources->supplied_programs.assign(workload->program_count, nullptr);
+    for (size_t i = 0; i < workload->program_count; i++) {
+        resources->supplied_programs[i] = programs != NULL ? programs[i] : nullptr;
+    }
     resources->buffer_descriptors.assign(workload->buffers,
                                          workload->buffers + workload->buffer_count);
     resources->buffer_alive.assign(workload->buffer_count, 1);
@@ -3505,8 +3510,11 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
         if (state.description == nullptr) {
             const Eu4MetalProgram *resolved = nullptr;
             bool reconstructed = false;
+            const Eu4MetalProgram *supplied =
+                draw->program < resources->supplied_programs.size()
+                    ? resources->supplied_programs[draw->program] : nullptr;
             status = resolve_program(&resources->workload->programs[draw->program],
-                                     NULL, &resolved, &reconstructed, reason,
+                                     supplied, &resolved, &reconstructed, reason,
                                      reason_size);
             if (status != EU4_OK) return status;
             state.description = resolved;
