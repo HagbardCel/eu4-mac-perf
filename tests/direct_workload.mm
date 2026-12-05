@@ -465,11 +465,212 @@ static int run_cube_observation_control(NSString *output, bool inject_error) {
     return 5;
 }
 
+
+/* Lifecycle control: the backend execution boundary refuses transitions the
+ * serialized loader already rejects. Each case uses fresh resources because a
+ * failed operation is sticky. */
+static int lifecycle_expect(const char *label, size_t step,
+                            Eu4Status actual, Eu4Status expected) {
+    if (actual != expected) {
+        fprintf(stderr, "lifecycle '%s' step %zu: expected %d, got %d\n",
+                label, step, (int)expected, (int)actual);
+        return 1;
+    }
+    return 0;
+}
+
+static int lifecycle_gl(const Eu4Workload *workload, const char *label,
+                        const Eu4Status *expected, size_t steps) {
+    Eu4GlResources *resources = NULL;
+    char reason[512] = {0};
+    if (gl_prepare(workload, &resources, reason, sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "lifecycle '%s' preparation failed: %s\n", label, reason);
+        return 1;
+    }
+    int failures = 0;
+    for (size_t step = 0; step < steps && failures == 0; step++) {
+        failures += lifecycle_expect(
+            label, step, gl_execute_operation(resources, step, reason,
+                                              sizeof(reason)), expected[step]);
+    }
+    gl_release(resources);
+    return failures;
+}
+
+static int lifecycle_metal(id<MTLDevice> device, id<MTLCommandQueue> queue,
+                           const Eu4Workload *workload, const char *label,
+                           const Eu4Status *expected, size_t steps) {
+    Eu4MetalResources *resources = NULL;
+    char reason[512] = {0};
+    Eu4Status status = metal_prepare(device, workload, NULL, 0, &resources,
+                                     reason, sizeof(reason));
+    if (status != EU4_OK) {
+        fprintf(stderr, "lifecycle '%s' Metal preparation failed: %s\n", label,
+                reason);
+        return 1;
+    }
+    int failures = 0;
+    for (size_t step = 0; step < steps && failures == 0; step++) {
+        id<MTLCommandBuffer> command = [queue commandBuffer];
+        failures += lifecycle_expect(
+            label, step, metal_execute_operation(resources, step, command,
+                                                 reason, sizeof(reason)),
+            expected[step]);
+    }
+    metal_release(resources);
+    return failures;
+}
+
+static int run_lifecycle_control(void) {
+    static uint8_t level_bytes[16] = {1, 2, 3, 4, 5, 6, 7, 8,
+                                      9, 10, 11, 12, 13, 14, 15, 16};
+    static uint8_t buffer_bytes[16] = {0};
+    static uint8_t seed_bytes[4] = {0, 0, 0, 255};
+    static uint8_t recreate_bytes[16] = {9, 8, 7, 6, 5, 4, 3, 2,
+                                         1, 0, 1, 0, 1, 0, 1, 0};
+    Eu4TextureLevel level = {
+        .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
+        .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
+        .data = {level_bytes, sizeof(level_bytes)}};
+    Eu4Texture texture = {.target = 0x0DE1u, .base_level = 0, .max_level = 0,
+                          .levels = &level, .level_count = 1};
+    Eu4Buffer buffer = {.bytes = {buffer_bytes, sizeof(buffer_bytes)}};
+    Eu4Target target = {
+        .width = 1, .height = 1, .internal_format = 0x8058u, .samples = 1,
+        .color_bits = {8, 8, 8, 8}, .color_texture = -1,
+        .initialization = EU4_ATTACHMENT_SEED,
+        .initial_layout = EU4_LAYOUT_BGRA8,
+        .initial_origin = EU4_ORIGIN_LOWER_LEFT,
+        .initial_color = {seed_bytes, sizeof(seed_bytes)}};
+    Eu4Texture textures[1] = {texture};
+    Eu4Operation double_destroy[2] = {};
+    double_destroy[0].kind = double_destroy[1].kind = EU4_OP_BUFFER_DESTROY;
+    double_destroy[0].value.buffer_destroy.buffer = 0;
+    double_destroy[1].value.buffer_destroy.buffer = 0;
+    Eu4Operation update_after_destroy[2] = {};
+    update_after_destroy[0].kind = EU4_OP_BUFFER_DESTROY;
+    update_after_destroy[1].kind = EU4_OP_BUFFER_UPDATE;
+    update_after_destroy[1].value.buffer_update.buffer = 0;
+    update_after_destroy[1].value.buffer_update.offset = 0;
+    update_after_destroy[1].value.buffer_update.data =
+        (Eu4Bytes){buffer_bytes, sizeof(buffer_bytes)};
+    Eu4Operation recreate_live[1] = {};
+    recreate_live[0].kind = EU4_OP_BUFFER_RECREATE;
+    recreate_live[0].value.buffer_recreate.buffer = 0;
+    recreate_live[0].value.buffer_recreate.data =
+        (Eu4Bytes){recreate_bytes, sizeof(recreate_bytes)};
+    Eu4Operation texture_double_destroy[2] = {};
+    texture_double_destroy[0].kind = texture_double_destroy[1].kind =
+        EU4_OP_TEXTURE_DESTROY;
+    texture_double_destroy[0].value.texture_destroy.texture = 0;
+    texture_double_destroy[1].value.texture_destroy.texture = 0;
+    Eu4Operation texture_recreate_live[1] = {};
+    texture_recreate_live[0].kind = EU4_OP_TEXTURE_RECREATE;
+    texture_recreate_live[0].value.texture_recreate.texture = 0;
+    texture_recreate_live[0].value.texture_recreate.data =
+        (Eu4Bytes){recreate_bytes, sizeof(recreate_bytes)};
+    Eu4Operation owned_destroy[1] = {};
+    owned_destroy[0].kind = EU4_OP_TEXTURE_DESTROY;
+    owned_destroy[0].value.texture_destroy.texture = 0;
+    Eu4Workload base = {
+        .buffers = &buffer, .buffer_count = 1,
+        .targets = &target, .target_count = 1,
+        .programs = NULL, .program_count = 0,
+        .output_target = 0};
+    int failures = 0;
+    char context_reason[512] = {0};
+    void *gl_context = NULL, *gl_format = NULL;
+    if (eu4_gl_context_open(&gl_context, &gl_format, context_reason,
+                            sizeof(context_reason)) != EU4_OK) {
+        fprintf(stderr, "lifecycle control has no GL context: %s\n",
+                context_reason);
+        return 1;
+    }
+    CGLSetCurrentContext((CGLContextObj)gl_context);
+
+    Eu4Workload workload = base;
+    workload.operations = double_destroy;
+    workload.operation_count = 2;
+    static const Eu4Status double_status[2] = {EU4_OK, EU4_INVALID_INPUT};
+    failures += lifecycle_gl(&workload, "buffer double destroy",
+                             double_status, 2);
+    workload.operations = update_after_destroy;
+    failures += lifecycle_gl(&workload, "buffer update after destroy",
+                             double_status, 2);
+    workload.operations = recreate_live;
+    workload.operation_count = 1;
+    static const Eu4Status one_invalid[1] = {EU4_INVALID_INPUT};
+    failures += lifecycle_gl(&workload, "buffer recreate while live",
+                             one_invalid, 1);
+    workload = base;
+    workload.textures = textures;
+    workload.texture_count = 1;
+    workload.operations = texture_double_destroy;
+    workload.operation_count = 2;
+    failures += lifecycle_gl(&workload, "texture double destroy",
+                             double_status, 2);
+    workload.operations = texture_recreate_live;
+    workload.operation_count = 1;
+    failures += lifecycle_gl(&workload, "texture recreate while live",
+                             one_invalid, 1);
+    textures[0].levels = NULL;
+    textures[0].level_count = 0;
+    workload.operations = owned_destroy;
+    workload.operation_count = 1;
+    workload.targets = &target;
+    target.color_texture = 0;
+    static const Eu4Status one_unsupported[1] = {EU4_UNSUPPORTED};
+    failures += lifecycle_gl(&workload, "target-owned destroy",
+                             one_unsupported, 1);
+    eu4_gl_context_close(gl_context, gl_format);
+
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (device == nil) {
+        fprintf(stderr, "lifecycle control has no Metal device\n");
+        return failures + 1;
+    }
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    if (queue == nil) {
+        fprintf(stderr, "lifecycle control has no Metal queue\n");
+        return failures + 1;
+    }
+    textures[0] = texture;
+    target.color_texture = -1;
+    workload = base;
+    workload.operations = double_destroy;
+    workload.operation_count = 2;
+    failures += lifecycle_metal(device, queue, &workload, "Metal buffer double destroy",
+                                double_status, 2);
+    workload.operations = update_after_destroy;
+    failures += lifecycle_metal(device, queue, &workload,
+                                "Metal buffer update after destroy",
+                                double_status, 2);
+    workload.operations = recreate_live;
+    workload.operation_count = 1;
+    failures += lifecycle_metal(device, queue, &workload,
+                                "Metal buffer recreate while live",
+                                one_invalid, 1);
+    workload = base;
+    workload.textures = textures;
+    workload.texture_count = 1;
+    workload.operations = texture_double_destroy;
+    workload.operation_count = 2;
+    failures += lifecycle_metal(device, queue, &workload,
+                                "Metal texture double destroy", double_status, 2);
+    workload.operations = texture_recreate_live;
+    workload.operation_count = 1;
+    failures += lifecycle_metal(device, queue, &workload,
+                                "Metal texture recreate while live",
+                                one_invalid, 1);
+    return failures;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
         bool capture = false, depth = false, rgb_texture = false;
+        bool lifecycle = false;
         bool cube_observation = false, preexisting_error = false;
         for (int i = 1; i < argc; i++) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
@@ -480,6 +681,7 @@ int main(int argc, char **argv) {
                 cube_observation = true;
             else if ([flag isEqualToString:@"--observe-preexisting-error"])
                 preexisting_error = true;
+            else if ([flag isEqualToString:@"--lifecycle"]) lifecycle = true;
             else if ([flag isEqualToString:@"--input"] && i + 1 < argc) input = @(argv[++i]);
             else if ([flag isEqualToString:@"--out"] && i + 1 < argc) output = @(argv[++i]);
             else {
@@ -499,6 +701,7 @@ int main(int argc, char **argv) {
                                   withIntermediateDirectories:YES
                                                    attributes:nil
                                                         error:NULL];
+        if (lifecycle) return run_lifecycle_control();
         if (capture) {
             return run_capture_control(input, output, depth ? 1 : 0,
                                        rgb_texture ? 1 : 0);

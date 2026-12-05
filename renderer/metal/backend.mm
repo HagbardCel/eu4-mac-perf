@@ -50,6 +50,7 @@ struct Eu4MetalTextureEntry {
     __strong id<MTLTexture> texture = nil;
     MTLPixelFormat format = MTLPixelFormatInvalid;
     int32_t owner_target = -1;
+    bool alive = false;
 };
 
 struct Eu4MetalTargetEntry {
@@ -206,6 +207,7 @@ struct Eu4MetalResources {
     std::vector<Eu4MetalTextureEntry> textures;
     std::vector<int32_t> texture_depths;
     std::vector<__strong id<MTLBuffer>> buffers;
+    std::vector<bool> buffer_alive;
     std::vector<Eu4MetalProgramState> programs;
     std::vector<Eu4MetalPipelineEntry> pipelines;
     std::vector<Eu4MetalClearPipelineEntry> clear_pipelines;
@@ -1419,6 +1421,7 @@ static Eu4Status prepare_buffers(Eu4MetalResources *resources, char *reason,
                                  size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
     resources->buffers.resize(workload->buffer_count);
+    resources->buffer_alive.assign(workload->buffer_count, true);
     for (size_t i = 0; i < workload->buffer_count; i++) {
         const Eu4Bytes bytes = workload->buffers[i].bytes;
         if (bytes.size == 0) continue;
@@ -1771,6 +1774,7 @@ static Eu4Status prepare_texture_resource(Eu4MetalResources *resources,
         }
     }
     resources->textures[index].texture = prepared;
+    resources->textures[index].alive = true;
     return EU4_OK;
 }
 
@@ -1785,6 +1789,7 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
                 return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                                   "texture %zu has no levels and no owning target", i);
             }
+            resources->textures[i].alive = true;
             continue;
         }
         Eu4Status status = prepare_texture_resource(resources, i, texture, reason,
@@ -2692,6 +2697,17 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
          (state->scissor_box[2] <= 0 || state->scissor_box[3] <= 0))) {
         return EU4_OK;
     }
+    for (const Eu4MetalVertexBinding &binding : record.vertex_bindings) {
+        if (!binding.constant && !resources->buffer_alive[binding.buffer_index]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a draw reads a destroyed vertex buffer");
+        }
+    }
+    if (draw->draw.indexed &&
+        !resources->buffer_alive[draw->draw.index_buffer]) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "a draw indexes a destroyed index buffer");
+    }
     const Eu4Target *target = &resources->workload->targets[draw->target];
     const Eu4MetalTargetEntry &target_entry = resources->targets[draw->target];
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -2788,10 +2804,10 @@ static Eu4Status execute_draw(Eu4MetalResources *resources, size_t index,
         }
         id<MTLTexture> texture =
             resources->textures[slot.texture_index].texture;
-        if (texture == nil) {
+        if (!resources->textures[slot.texture_index].alive || texture == nil) {
             [encoder endEncoding];
-            return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                              "a sampled texture is no longer live");
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a draw samples a destroyed texture");
         }
         if ((program.description->samplers[unit].stages & EU4_STAGE_VERTEX) != 0) {
             [encoder setVertexTexture:texture atIndex:unit];
@@ -2931,6 +2947,12 @@ static Eu4Status execute_update(Eu4MetalResources *resources, size_t index,
                                 size_t reason_size) {
     const Eu4MetalUpdateRecord &record = resources->update_records[index];
     if (record.texture_source != nil) {
+        if (record.texture >= resources->textures.size() ||
+            !resources->textures[record.texture].alive ||
+            resources->textures[record.texture].texture == nil) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a texture update names a destroyed texture");
+        }
         id<MTLBlitCommandEncoder> texture_encoder = [command blitCommandEncoder];
         if (texture_encoder == nil) {
             return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
@@ -2951,6 +2973,10 @@ static Eu4Status execute_update(Eu4MetalResources *resources, size_t index,
     }
     const Eu4BufferUpdate *update =
         &resources->workload->operations[index].value.buffer_update;
+    if (!resources->buffer_alive[update->buffer]) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "a buffer update names a destroyed buffer");
+    }
     if (update->data.size == 0) return EU4_OK;
     id<MTLBlitCommandEncoder> encoder = [command blitCommandEncoder];
     if (encoder == nil) {
@@ -3273,11 +3299,19 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
         status = execute_update(resources, index, command, detail, sizeof(detail));
     } else if (operation->kind == EU4_OP_BUFFER_DESTROY) {
         uint32_t buffer = operation->value.buffer_destroy.buffer;
-        if (buffer < resources->buffers.size()) resources->buffers[buffer] = nil;
-        status = EU4_OK;
+        if (buffer >= resources->buffers.size() ||
+            !resources->buffer_alive[buffer]) {
+            status = set_reason(detail, sizeof(detail), EU4_INVALID_INPUT,
+                                "the destroyed buffer is missing or already dead");
+        } else {
+            resources->buffers[buffer] = nil;
+            resources->buffer_alive[buffer] = false;
+            status = EU4_OK;
+        }
     } else if (operation->kind == EU4_OP_BUFFER_RECREATE) {
         const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
-        if (recreate->buffer < resources->buffers.size()) {
+        if (recreate->buffer < resources->buffers.size() &&
+            !resources->buffer_alive[recreate->buffer]) {
             resources->buffers[recreate->buffer] =
                 [resources->device newBufferWithBytes:recreate->data.data
                                                length:recreate->data.size
@@ -3286,21 +3320,38 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
                 ? set_reason(detail, sizeof(detail), EU4_EXECUTION_ERROR,
                              "the recreated buffer could not be created")
                 : EU4_OK;
+            resources->buffer_alive[recreate->buffer] = status == EU4_OK;
         } else {
             status = set_reason(detail, sizeof(detail), EU4_INVALID_INPUT,
-                                "the recreated buffer is outside the table");
+                                "the recreated buffer is outside the table or live");
         }
     } else if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
         uint32_t texture = operation->value.texture_destroy.texture;
-        if (texture < resources->textures.size()) {
+        if (texture >= resources->textures.size()) {
+            status = set_reason(detail, sizeof(detail), EU4_INVALID_INPUT,
+                                "the destroyed texture is outside the table");
+        } else if (resources->textures[texture].owner_target >= 0) {
+            status = set_reason(detail, sizeof(detail), EU4_UNSUPPORTED,
+                                "target-owned texture storage cannot be destroyed");
+        } else if (!resources->textures[texture].alive) {
+            status = set_reason(detail, sizeof(detail), EU4_INVALID_INPUT,
+                                "the destroyed texture is already dead");
+        } else {
             resources->textures[texture].texture = nil;
+            resources->textures[texture].alive = false;
+            status = EU4_OK;
         }
-        status = EU4_OK;
     } else if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
         const Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
         if (recreate->texture < resources->textures.size()) {
             Eu4Texture local = resources->workload->textures[recreate->texture];
-            if (local.level_count != 1) {
+            if (resources->textures[recreate->texture].owner_target >= 0) {
+                status = set_reason(detail, sizeof(detail), EU4_UNSUPPORTED,
+                                    "target-owned texture storage cannot be recreated");
+            } else if (resources->textures[recreate->texture].alive) {
+                status = set_reason(detail, sizeof(detail), EU4_INVALID_INPUT,
+                                    "the recreated texture is live");
+            } else if (local.level_count != 1) {
                 status = set_reason(detail, sizeof(detail), EU4_UNSUPPORTED,
                                     "a texture recreate requires single-level storage");
             } else {
