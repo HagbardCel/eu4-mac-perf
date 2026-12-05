@@ -18,6 +18,7 @@ from tools.replay import executable  # re-exported for tests
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+TINY_GL_EXPECTED_BGRA = bytes([255, 255, 0, 255]) * 16
 
 SAMPLE_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"
                  b"varying vec2 v_uv;\nvoid main() { v_uv = in_POSITION * 0.5 + 0.5;\n"

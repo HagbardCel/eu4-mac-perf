@@ -247,6 +247,24 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(report["cases"][0]["id"], "synthetic-gl")
         self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
 
+        def prepare_with_wrong_source(*args):
+            return prepare(*args)._replace(source_sha256="0" * 64)
+
+        prepare = qualify.prepare_workload
+        output = support.scratch(self)
+        with mock.patch.object(qualify, "MANDATORY", ("synthetic-gl", "constant-buffer")), \
+                mock.patch.object(qualify, "prepare_workload", prepare_with_wrong_source):
+            qualify.qualify(candidate, qualify.git(candidate, "rev-parse", "HEAD").strip(),
+                            output, None, self_test=True)
+        report = json.loads((output / "qualification.json").read_text())
+        self.assertEqual(report["verdict"], "fail")
+        failed, subsequent = report["cases"]
+        self.assertEqual((failed["id"], failed["status"], failed["execution"]),
+                         ("synthetic-gl", "invalid_provenance", "failed"))
+        self.assertIn("prepared workload source identity", failed["problems"][0])
+        self.assertEqual((subsequent["id"], subsequent["status"]),
+                         ("constant-buffer", "exact"))
+
     def test_confinement_denies_protected_inputs(self):
         protected = support.scratch(self, prefix="protected-") / "secret.txt"
         protected.write_text("protected\n")

@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 from tools.compare import compare_observations, compare_pixels
-from tools.workload_view import (attribute_manifest,
+from tools.workload_view import (Prepared, attribute_manifest,
                                  prepare as prepare_workload)
 from tools.workload_view import view as workload_view
 from tools.evidence import (EvidenceError, admit_output,
@@ -615,12 +615,15 @@ def ordered_observation_reference(case: dict, workload: dict) -> dict:
             "sha256": case["post_sha256"][ordinal],
             "file": f"draw-{ordinal}-post.rgba"})
     return {"format_version": 1, "execution": "reference",
+            "input_sha256": case["input_sha256"],
             "observations": observations}
 
 def observation_summary(report: dict) -> dict:
     return {"expected": report["observations"],
             "matched": len(report["matched_observations"]),
             "status": report["status"],
+            "correspondence": report["correspondence"],
+            "unobserved_intervals": report["unobserved_intervals"],
             "first_observed_divergence": report["first_observed_divergence"],
             "first_evidence_gap": report["first_evidence_gap"]}
 
@@ -945,22 +948,34 @@ def check_environment(environment: dict, expected: dict | None) -> None:
                 "inapplicable_environment",
                 f"observed GL {key} {environment.get(key)!r} is not the qualified {value!r}")
 
-def canonical_input(directory: Path, workdir: Path):
-    """The prepared canonical workload and the identities preparation established."""
+def canonical_input(directory: Path, workdir: Path,
+                    expected_sha256: str) -> Prepared:
+    """Prepare the workload and reconcile its source identity with the pinned case."""
     try:
-        return prepare_workload(directory, workdir / "prepared-input")
+        prepared = prepare_workload(directory, workdir / "prepared-input")
     except EvidenceError as error:
         raise QualificationProblem(
             "invalid_provenance", f"workload preparation failed: {error}") from error
+    if prepared.source_sha256 != expected_sha256:
+        raise QualificationProblem(
+            "invalid_provenance",
+            "the prepared workload source identity is not the pinned one")
+    return prepared
+
+def attributed_manifest(output_dir: Path, source: Path, prepared: Prepared) -> dict:
+    """Admit one native manifest, then bind it to the prepared workload."""
+    raw = read_observation_json(output_dir, "observations.json")
+    try:
+        return attribute_manifest(raw, source, prepared)
+    except EvidenceError as error:
+        raise QualificationProblem("execution_error", str(error)) from error
 
 def execute_gl(case: dict, executable: Path, workdir: Path,
-               directory: Path, mode: str,
-               observations: list[tuple[int, int]] | None = None,
-               prepared=None) -> tuple:
+               directory: Path, mode: str, prepared: Prepared,
+               observations: list[tuple[int, int]] | None = None) -> tuple:
     """The one GL execution and observation path for both policies."""
     mode_dir = workdir / mode
     mode_dir.mkdir()
-    prepared = prepared or canonical_input(directory, workdir)
     input_dir = prepared.path
     command = [str(executable), "--input", str(input_dir), "--out", str(mode_dir),
                "--mode", mode]
@@ -983,11 +998,7 @@ def execute_gl(case: dict, executable: Path, workdir: Path,
     environment = legacy_gl_context(rows[0].pop("context", None))
     manifest = None
     if observations:
-        raw = read_observation_json(mode_dir, "observations.json")
-        try:
-            manifest = attribute_manifest(raw, directory, prepared)
-        except EvidenceError as error:
-            raise QualificationProblem("execution_error", str(error)) from error
+        manifest = attributed_manifest(mode_dir, directory, prepared)
     return mode_dir, rows, result, environment, manifest
 
 def python_executables() -> tuple[Path, ...]:
@@ -1091,16 +1102,14 @@ def translate_case(workload_dir: Path, workdir: Path, translator: dict
 
 def execute_metal(case: dict, executable: Path, workdir: Path,
                   constants: dict, directory: Path,
-                  modes: list[str],
-                  observations: list[tuple[int, int]] | None = None,
-                  prepared=None) -> tuple:
+                  modes: list[str], prepared: Prepared,
+                  observations: list[tuple[int, int]] | None = None) -> tuple:
     """The one Metal execution path for single and ordered policies."""
     program = None
     translation = None
     if case.get("translated", False):
         program, translation = translate_case(
             directory, workdir, constants["translator"])
-    prepared = prepared or canonical_input(directory, workdir)
     input_dir = prepared.path
     readable = ((directory, input_dir, program.parent)
                 if program is not None else (directory, input_dir))
@@ -1136,11 +1145,7 @@ def execute_metal(case: dict, executable: Path, workdir: Path,
             environment = gpu
         manifest = None
         if mode == "draw" and observations:
-            raw = read_observation_json(run_dir, "observations.json")
-            try:
-                manifest = attribute_manifest(raw, directory, prepared)
-            except EvidenceError as error:
-                raise QualificationProblem("execution_error", str(error)) from error
+            manifest = attributed_manifest(run_dir, directory, prepared)
         results.append(
             (read_observation(run_dir, "result.bgra"), gpu, manifest, run_dir))
     return translation, results, environment
@@ -1349,11 +1354,15 @@ def ordered_observation_problems(case: dict, workload: dict, manifest,
         reference_dir=root() / "workloads" / case["workload"] / "reference",
         candidate_dir=directory, first_operation=0,
         operation_count=len(workload["operations"]), established=True)
-    if report["status"] == "exact":
-        return report, []
-    return report, [
-        f"selected {label} observations are {report['status']}: "
-        f"{report['first_evidence_gap'] or report['first_observed_divergence']}"]
+    correspondence = report["correspondence"]
+    if report["status"] != "exact":
+        return report, [
+            f"selected {label} observations are {report['status']}: "
+            f"{report['first_evidence_gap'] or report['first_observed_divergence']}"]
+    if (correspondence["workload"], correspondence["provenance"]) != (
+            "matched", "established"):
+        return report, [f"selected {label} observation provenance: {correspondence}"]
+    return report, []
 
 def final_output_applies(prepared: dict, case: dict) -> bool:
     """Whether the final readback must equal the last draw's post observation.
@@ -1381,12 +1390,12 @@ def run_gl_draws(case: dict, executable: Path, workdir: Path, constants: dict,
                      for ordinal, draw in enumerate(draws)
                      for phase in ("restore", "post")]
     executions = {}
-    prepared_input = canonical_input(directory, workdir)
+    prepared_input = canonical_input(directory, workdir,
+                                     case["input_sha256"])
     for mode in ("draw", "omit"):
         mode_dir, rows, result, environment, manifest = execute_gl(
-            case, executable, workdir, directory, mode,
-            observations=schedule if mode == "draw" else None,
-            prepared=prepared_input)
+            case, executable, workdir, directory, mode, prepared_input,
+            observations=schedule if mode == "draw" else None)
         if [(row.get("transition"), row.get("operation"), row.get("phase"))
                 for row in rows] != expected_rows:
             raise QualificationProblem(
@@ -1501,8 +1510,8 @@ def run_metal_draws(case: dict, executable: Path, workdir: Path,
     modes = ["draw", "draw"] + ([] if pinned else ["omit"])
     translation, executed, environment = execute_metal(
         case, executable, workdir, constants, directory, modes,
-        observations=ordered_observation_schedule(workload) if pinned else None,
-        prepared=canonical_input(directory, workdir))
+        canonical_input(directory, workdir, case["input_sha256"]),
+        observations=ordered_observation_schedule(workload) if pinned else None)
     results = [item[0] for item in executed]
     problems = []
     if results[0] != results[1]:

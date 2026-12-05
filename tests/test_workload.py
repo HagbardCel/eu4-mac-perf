@@ -8,6 +8,7 @@ the current backend cannot execute (unsupported).
 from __future__ import annotations
 
 import json
+import shutil
 import unittest
 import struct
 
@@ -638,6 +639,14 @@ class InspectionTests(unittest.TestCase):
         with self.assertRaises(EvidenceError):
             prepare(source, source / "nested")
 
+        resource = next(record for record in document["resources"]
+                        if record["id"] == "vertex-buffer")
+        resource["blob"] = "./preparation.json"
+        shutil.copyfile(source / blob, source / "preparation.json")
+        support.write_workload(source, document)
+        with self.assertRaisesRegex(EvidenceError, "generated workload metadata"):
+            prepare(source, support.scratch(self) / "collision")
+
     def test_inspection_stores_direct_relationships_only(self):
         from tools.workload_view import _relations, inspect, view
 
@@ -674,8 +683,9 @@ class InspectionTests(unittest.TestCase):
         document["targets"] = [support.ordered_target("output")]
         draw = support.draw_operation(
             "output", "fill", attributes=[support.attribute(buffer="vertices")])
-        first = support.add_resource(directory, document, "patch",
-                                     support.quad_geometry())
+        support.add_resource(directory, document, "patch", support.quad_geometry())
+        support.add_resource(directory, document, "tints", support.quad_geometry())
+        draw["attributes"].append(support.attribute("in_TINT", 1, buffer="tints"))
         document["operations"] = [
             draw,
             {"kind": "buffer_destroy", "buffer": "vertices"},
@@ -683,10 +693,16 @@ class InspectionTests(unittest.TestCase):
              "data": "left-quad"},
             {"kind": "buffer_update", "buffer": "vertices", "offset": 0,
              "data": "patch"},
+            {"kind": "buffer_update", "buffer": "tints", "offset": 0,
+             "data": "patch"},
             draw]
         document["output"] = "output"
         support.write_workload(directory, document)
-        selected = inspect(directory, operation=4)["selected"]
+        selected = inspect(directory, operation=5)["selected"]
+        writes = selected["preceding_resource_writes"]["entries"]
+        self.assertEqual([(write["operation"], write["resource"]) for write in writes],
+                         [(1, "vertices"), (2, "vertices"),
+                          (3, "vertices"), (4, "tints")])
         vertex = next(entry for entry in
                       selected["effective_resource_inputs"]["entries"]
                       if entry["resource"] == "vertices")
@@ -698,7 +714,6 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(vertex["latest_mutation"]["kind"], "buffer_update")
         self.assertEqual(vertex["mutation_count"], 1)
         self.assertNotIn("mutations", vertex)
-        self.assertIsNotNone(first)
 
         # A long mutation history is summarized, not nested into every state.
         patch = {"kind": "buffer_update", "buffer": "vertices", "offset": 0,

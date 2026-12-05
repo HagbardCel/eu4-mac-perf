@@ -43,15 +43,15 @@ qualified Phase C receipt above remains authoritative for `59db65bd`.
 | Record | Value |
 | --- | --- |
 | Candidate revision | the `plan/consolidation-completion` head, from base `bfd6ff49`; unqualified |
-| Current source census | 34,082 maintained lines (23,997 implementation/enabling and 10,085 tests), a net of -367 from 34,449. This is within the operator-accepted 34,449 exception; no new ceiling is claimed |
+| Current source census | 34,128 maintained lines (24,010 implementation/enabling and 10,118 tests), 321 below the operator-accepted 34,449 ceiling |
 | Work delivered | S1 emulation consolidation (-259), S4/S5 Python historical boundary and inspection (-23), S2 one function serializer/parser/comparator (-131), S3 shared qualification runners (-48), review corrections R01-R09 (+288 production/test split) and S6 test consolidation (-301 tests) |
-| Review corrections | independent resource copies and derivation identity (R01/R02), explicit historical admission (R03), linear inspection with generation diagnostics (R04/R05), applicable final-output check (R06), strict observation types (R07), four-byte candidate effect accounting (R08) and actual Ghidra execution (R09); second pass verifies the native execution identity before attribution, admits observations before attribution without rewriting them, maps preparation/attribution failures into retained cases, simplifies resource-state output and tightens integer fields (R10-R17) |
+| Review corrections | independent resource copies and derivation identity (R01/R02), explicit historical admission (R03), linear inspection with generation diagnostics (R04/R05), applicable final-output check (R06), strict observation types (R07), four-byte candidate effect accounting (R08) and actual Ghidra execution (R09); second pass verifies the native execution identity before attribution, admits observations before attribution without rewriting them, maps preparation/attribution failures into retained cases, simplifies resource-state output and tightens integer fields (R10-R17); the third pass pins the ordered reference and reconciles prepared identity, preserves each mutation’s resource, checks historical replay against specified synthetic pixels and creates preparation metadata exclusively (R18–R22) |
 | Maintained Python suite | 137 tests, all pass; 0 skips with the provisioned Ghidra/JDK dependencies |
 | Native DSH integration | 9 tests, all pass |
-| Ghidra integration | instruction-window, whole-function, access, step-limit and original-versus-candidate controls executed against Ghidra 12.2 and Temurin JDK 21, not skipped |
+| Ghidra integration | instruction-window, whole-function, access, step-limit and original-versus-candidate controls executed against Ghidra 12.2 with a provisioned JDK |
 | Authentic observations | both retained `_GfxSetConstantBuffer` observations return `agree`/`complete`; a deliberate word-count defect is detected at context offset `0xc8` and restored agreement is re-established |
-| Historical conversion | source/canonical correspondence is matched against an original-side reference across GL and Metal replays; unrelated workloads and missing, incorrect or receipt-inconsistent native identities are refused |
-| Protected evidence | inventory unchanged before and after the final gate: 3,816 regular files, digest `ab1735881dd2ff4292f131e63bd57390bade1ead1913e80e47014d5bcc043b12` |
+| Historical conversion | both GL replays and the Metal replay match the historical workload identity and independently specified synthetic fixture pixels; unrelated workloads and missing, incorrect or receipt-inconsistent native identities are refused |
+| Protected evidence at second review | inventory unchanged before and after the gate: 3,816 regular files, digest `ab1735881dd2ff4292f131e63bd57390bade1ead1913e80e47014d5bcc043b12` |
 | Superseded work | the branch's earlier execution-boundary liveness and incremental controls were dropped because redevelopment's D/E series owns that architecture |
 | Remaining | S6 saved 301 test lines (below the 500-900 target); S7 had no compliant change; Phases D-F remain unimplemented as recorded above |
 

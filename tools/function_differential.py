@@ -281,11 +281,9 @@ def evaluate(function: str, experiment: dict, host: Path,
                     "status": observation.get("status"),
                     "returned": observation.get("returned")}
 
+    identity = _build_identity(host)
     if emulated is not None:
-        identity = _build_identity(host)
         identity["emulated"] = emulated.get("identity")
-    else:
-        identity = _build_identity(host)
     identity.update({
         "candidate_function": function,
         "original_executable_sha256": executable_sha256,

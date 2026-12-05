@@ -99,7 +99,7 @@ class RenderingTests(unittest.TestCase):
         support.host(self, "gl")
         direct = support.direct(self)
         fixture = support.FIXTURES / "tiny-gl"
-        expected = bytes([255, 255, 0, 255]) * 16
+        expected = support.TINY_GL_EXPECTED_BGRA
         digest = sha256_file(fixture / "blobs/vertex.bin")
 
         def execute(input_dir, out):

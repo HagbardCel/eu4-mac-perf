@@ -173,13 +173,19 @@ def prepare(directory: Path | str, destination: Path | str) -> Prepared:
         target.write_bytes(data)
         written[target] = (size, digest)
     canonical_bytes = json.dumps(canonical, indent=2, sort_keys=True).encode()
-    (destination / "workload.json").write_bytes(canonical_bytes)
     effective_digest = sha256_bytes(canonical_bytes)
-    (destination / "preparation.json").write_text(json.dumps({
-        "converter": CONVERTER,
-        "source_workload_sha256": source_digest,
-        "canonical_workload_sha256": effective_digest,
-    }, indent=2, sort_keys=True), encoding="utf-8")
+    try:
+        with open(destination / "workload.json", "xb") as handle:
+            handle.write(canonical_bytes)
+        with open(destination / "preparation.json", "x", encoding="utf-8") as handle:
+            handle.write(json.dumps({
+                "converter": CONVERTER,
+                "source_workload_sha256": source_digest,
+                "canonical_workload_sha256": effective_digest,
+            }, indent=2, sort_keys=True))
+    except FileExistsError as error:
+        raise EvidenceError(
+            f"resource collides with generated workload metadata: {error.filename}") from error
     return Prepared(destination, source_digest, effective_digest, True)
 
 
@@ -471,7 +477,7 @@ def _operation(document: dict, relations: dict, index: int,
             if write["operation"] >= index:
                 break
             if write["kind"].startswith(kind + "_"):
-                resource_writes.append(dict(write))
+                resource_writes.append(dict(write, resource=name))
     resource_writes.sort(key=lambda entry: entry["operation"])
     states = {(kind, name): _resource_state(
         relations["writes"].get(name, []), kind, name, index)

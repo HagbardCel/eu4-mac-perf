@@ -269,30 +269,29 @@ class ObservationComparisonTests(unittest.TestCase):
                 "canonical_workload_sha256": manifest["effective_input_sha256"]})
         self.assertEqual(first["effective_input_sha256"],
                          second["effective_input_sha256"])
-        # The original-side reference carries only the source identity; both
-        # canonical GL replays correspond to it.
+        # Synthetic source-identity reference with the fixture's specified pixels.
+        expected = support.TINY_GL_EXPECTED_BGRA
+        reference_dir = support.scratch(self)
+        (reference_dir / "expected.bgra").write_bytes(expected)
         reference = {"format_version": 1, "execution": "reference",
-                     "input_sha256": source_digest,
-                     "observations": first["observations"]}
-        for manifest, out_dir in ((first, first_out), (second, second_out)):
-            report = compare_observations(
-                reference, manifest, reference_dir=first_out,
-                candidate_dir=out_dir, operation_count=1)
-            self.assertEqual(report["correspondence"]["workload"], "matched")
-            self.assertTrue(report["exact"])
-
-        # Metal consumes the same historical source through the same boundary.
-        program = support.translate(self, directory)
+                     "input_sha256": source_digest, "observations": [{
+                         "operation": 0, "target": 0, "width": 4, "height": 4,
+                         "layout": "BGRA8", "origin": "top_left",
+                         "file": "expected.bgra",
+                         "sha256": hashlib.sha256(expected).hexdigest()}]}
         metal_out, _report, metal = support.replay_run(
-            self, "metal", directory, program=program,
+            self, "metal", directory, program=support.translate(self, directory),
             observations=[(0, 0)])
         self.assertEqual(metal["input_sha256"], source_digest)
         self.assertEqual(metal["effective_input_sha256"],
                          first["effective_input_sha256"])
-        self.assertEqual(compare_observations(
-            reference, metal, reference_dir=first_out,
-            candidate_dir=metal_out, operation_count=1
-        )["correspondence"]["workload"], "matched")
+        for manifest, out_dir in ((first, first_out), (second, second_out),
+                                  (metal, metal_out)):
+            report = compare_observations(
+                reference, manifest, reference_dir=reference_dir,
+                candidate_dir=out_dir, operation_count=1)
+            self.assertEqual(report["correspondence"]["workload"], "matched")
+            self.assertTrue(report["exact"], report)
 
         # A native identity that does not name the prepared artifact is refused.
         prepared = prepare(directory, support.scratch(self) / "prepared")
