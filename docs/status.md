@@ -36,7 +36,7 @@ The development reports are under
 
 | Report | SHA-256 |
 | --- | --- |
-| `final-self-test/qualification.json` | `df26d2c29b8d49e67e1985a966b118f3973e2aa9fbf4bfe3d000e4db098e5cbd` |
+| `closure-self-test/qualification.json` | `e933e7187a993833de8678ff1b6f1c164bbb4e12effc56eca261c20660631cbb` |
 | `producer-consumer/comparison.json` | `bc848269fee24d71c0db3fdea56a410cb3236f394debcce55764bbda176ff053` |
 | `texture-update/control.json` | `12ae72637bf73c778598a7c5639d9c5567c81b6588d7d5ec219bf03ccf74c28d` |
 | `texture-generation/control.json` | `3ad79c452559cd5d5d2ecbba3e274fe174205c4ecf5b31b12f57944b366efc6c` |
