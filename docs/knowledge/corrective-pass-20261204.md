@@ -1,9 +1,9 @@
 # Corrective pass N01–N17 (2026-12-04)
 
 Reviewed revision `e8b48c44`; corrected boundary `1d7d485f` (plus this delivery
-commit); baseline `dac6b496`. The pass keeps PR #337 open and unmerged, performs
-no autonomous migration or independent qualification, and does not implement
-WP4–WP9.
+commit); baseline `dac6b496`. At that boundary PR #337 was open and unmerged
+(it merged on 2026-12-05); the pass performed no autonomous migration or
+independent qualification and did not implement WP4–WP9.
 
 ## Findings and dispositions
 
