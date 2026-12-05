@@ -39,6 +39,14 @@ neither `RAX` nor `RBP`; those candidate registers are recorded as unobservable
 instead of being counted as compared. The original-side observations remain
 checked.
 
+Effect accounting is scoped to what the candidate host actually represents. For
+`_GfxSetConstantBuffer` the host represents the four-byte buffer input;
+preservation is compared on that four-byte range, and any additional original
+buffer bytes are reported as original-only effects rather than silently counted
+as compared. In the authentic handle/context aliasing case the adapter compares
+the declared semantic roles; the C++ host constructs a separate context object,
+so agreement is not presented as equivalence of arbitrary pointer topology.
+
 ## Classifications
 
 Results distinguish agreement, divergence, incomplete observation (uncompared

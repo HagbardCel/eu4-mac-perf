@@ -78,12 +78,16 @@ attachments, render state, attributes, uniforms and samplers, sampled textures,
 preceding producers and later consumers.
 
 A historical single-draw workload is converted by
-`tools.workload_view.prepare()` into a derived canonical directory before native
-execution. The derived `preparation.json` records the source `workload.json`
-digest and the converter revision; replay adds `source_input` and
-`source_input_sha256` to the observation manifest while `input` and
-`input_sha256` identify the canonical artifact that actually executed. Payload
-bytes are shared, not copied, and the source evidence is never rewritten.
+`tools.workload_view.prepare()` into a fresh derived directory before native
+execution. Every declared resource is admitted through the evidence checks and
+copied independently; undeclared entries and symlinks are not propagated, and a
+nested or nonempty destination is refused. `preparation.json` records the source
+manifest digest, the canonical artifact digest and the converter revision. The
+observation manifest keeps the source identity in `input_sha256` and records the
+executed canonical identity separately in `effective_input_sha256` and
+`workload_derivation`, so a canonical replay and an original observation are
+recognised as the same workload while an unrelated workload remains
+incompatible. Receipt inconsistencies are refused, not silently ignored.
 
 The model-facing `eu4_inspect` tool exposes both operations. A model-supplied
 reference input may also use `evidence:<relative path>`, which resolves only

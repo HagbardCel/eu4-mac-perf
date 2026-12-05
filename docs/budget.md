@@ -311,25 +311,25 @@ scientific controls or reopening unrelated code.
 ## Post-integration consolidation branch (2026-12-05)
 
 `plan/consolidation-completion` is rebased on the integrated `redevelopment`
-head `bfd6ff49` (34,449) and measures **33,988** maintained lines: 23,857
-implementation/enabling and 10,131 tests, a net of **-461**. It remains within
+head `bfd6ff49` (34,449) and measures **33,975** maintained lines: 23,968
+implementation/enabling and 10,007 tests, a net of **-474**. It remains within
 the operator-accepted 34,449 exception and does not request a new ceiling.
 
 | Responsibility | `bfd6ff49` | Current | Net | Work package |
 | --- | ---: | ---: | ---: | --- |
-| Tests | 10,157 | 10,131 | -26 | S1/S2 test changes |
+| Tests | 10,157 | 10,007 | -150 | S1/S2 -26, review controls +177, S6 -301 |
 | Reverse engineering | 1,841 | 1,603 | -238 | S1 |
-| Acquisition and replay (incl. `workload_view.py`) | 6,275 | 6,354 | +79 | S4 Python boundary |
-| Engine reconstruction | 774 | 605 | -169 | S2 |
-| Qualification | 2,828 | 2,849 | +21 | S2 +56, S4 +11, S3 -48 |
+| Acquisition and replay (incl. `workload_view.py`) | 6,275 | 6,422 | +147 | S4 boundary, R01/R02 preparation, R04/R05 inspection |
+| Engine reconstruction | 774 | 615 | -159 | S2 |
+| Qualification | 2,828 | 2,878 | +50 | S2 +56, S4 +11, S3 -48, R02/R06 +31 |
 | Workload contract | 3,247 | 3,119 | -128 | S4 native conversion removal |
 | Metal | 4,070 | 4,070 | 0 | shared incremental architecture retained |
 | OpenGL | 1,914 | 1,914 | 0 | shared incremental architecture retained |
-| Shared primitives | 866 | 866 | 0 | — |
+| Shared primitives | 866 | 870 | +4 | evidence admission messages |
 | Shader translation | 1,303 | 1,303 | 0 | — |
 | Agent integration | 1,095 | 1,095 | 0 | — |
 | Build | 79 | 79 | 0 | — |
-| **Total** | **34,449** | **33,988** | **-461** | |
+| **Total** | **34,449** | **33,975** | **-474** | |
 
 | Work package | Commit | Production net | Test net | Total net | Target |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -337,11 +337,15 @@ the operator-accepted 34,449 exception and does not request a new ceiling.
 | S4/S5 boundary and inspection | `1d658778` | -33 | +10 | -23 | 150-250 / 100-200 |
 | S2 function observation | `46a86e6e` | -115 | -16 | -131 | 250-450 |
 | S3 qualification | `6cf044dd` | -49 | +1 | -48 | 400-700 |
-| **Consolidation total** | | **-435** | **-26** | **-461** | 1,900-3,300 |
+| Review corrections R01-R09 | `a31e6e4a` | +111 | +177 | +288 | correctness |
+| S6 test consolidation | `42ca92cf` | 0 | -301 | -301 | 500-900 |
+| **Additional pass total** | | **+111** | **-124** | **-13** | 1,100-2,300 |
+| **Branch total** | | **-324** | **-150** | **-474** | 1,900-3,300 |
 
-The consolidation objective was **not met**: the actual net is -461. The
-estimate assumed more removable duplication than the code contained; the
-remaining bulk is pinned evidence/case data, required observation reporting and
-retained scientific controls. No formatting was compressed and no check was
-deleted to reach a target. No new budget approval is requested because the
-branch remains below the already accepted 34,449 exception.
+The additional consolidation objective of 1,100-2,300 lines was **not met**:
+the review corrections necessarily added production and control lines (+288)
+and S6 removed 301 test lines, for a net of -13 on this pass (-474 from the
+base). The remaining bulk is pinned evidence/case data, required observation
+reporting and retained scientific controls. No formatting was compressed and no
+check was deleted to reach a target. No new budget approval is requested
+because the branch remains below the already accepted 34,449 exception.
