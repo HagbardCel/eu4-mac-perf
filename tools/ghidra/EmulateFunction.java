@@ -1,6 +1,8 @@
 // Bounded P-code execution of one original function or instruction window.
 // Headless must pass -noanalysis -readOnly. The result is an
 // emulated-original observation: it is not a native execution or live evidence.
+// Request shape, the supported register domain and the bounds are admitted by
+// tools.research; this script validates only what it maps, executes and observes.
 //@category EU4.RE
 import com.google.gson.*;
 import ghidra.app.emulator.EmulatorHelper;
@@ -21,9 +23,9 @@ public class EmulateFunction extends GhidraScript {
             "RAX", "RBX", "RCX", "RDX", "RSI", "RDI", "RBP",
             "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15");
     private static final int MAX_REGION = 0x10000;
-    private static final int MAX_REGIONS = 16;
-    private static final int MAX_STEPS_LIMIT = 4096;
     private static final long STACK_RESERVE = 0x2000;
+    private static final int MAX_VIOLATIONS = 16;
+    private static final HexFormat HEX = HexFormat.of();
     private long imageBase;
 
     private static final class Region {
@@ -48,10 +50,9 @@ public class EmulateFunction extends GhidraScript {
         final List<long[]> stack;
         final List<Region> regions;
         boolean armed;
-        long reads, writes, codeReads, codeWrites, stackReads, stackWrites,
-                declaredReads, declaredWrites, undeclaredReads, undeclaredWrites,
-                executableWrites;
-        final List<String[]> violations = new ArrayList<>();
+        long undeclared;
+        long executableWrites;
+        final JsonArray violations = new JsonArray();
 
         AccessLog(String spaceName, List<long[]> code, List<long[]> stack,
                   List<Region> regions) {
@@ -63,59 +64,45 @@ public class EmulateFunction extends GhidraScript {
 
         @Override
         protected void processRead(AddressSpace space, long offset, int size, byte[] bytes) {
-            record("read", space, offset, size);
+            record(false, space, offset, size);
         }
 
         @Override
         protected void processWrite(AddressSpace space, long offset, int size, byte[] bytes) {
-            record("write", space, offset, size);
+            record(true, space, offset, size);
         }
 
-        private void record(String kind, AddressSpace space, long offset, int size) {
+        private void record(boolean write, AddressSpace space, long offset, int size) {
             if (!armed || space == null || !spaceName.equals(space.getName())) return;
-            boolean write = "write".equals(kind);
-            if (write) writes++; else reads++;
             if (coveredBy(code, offset, size)) {
-                if (write) {
-                    executableWrites++;
-                    addViolation(kind, "executable_write", offset, size);
-                } else {
-                    codeReads++;
-                }
+                if (write) violation(write, "executable_write", offset, size);
                 return;
             }
-            if (coveredBy(stack, offset, size)) {
-                if (write) stackWrites++; else stackReads++;
-                return;
-            }
-            Region matched = null;
+            if (coveredBy(stack, offset, size)) return;
             for (Region region : regions) {
-                if (offset >= region.address.getOffset()
-                        && offset + size <= region.address.getOffset() + region.size) {
-                    matched = region;
+                long start = region.address.getOffset();
+                if (offset < start || offset + size > start + region.size) continue;
+                if (write ? "read".equals(region.access) : "write".equals(region.access)) {
                     break;
                 }
-            }
-            boolean allowed = matched != null && (write
-                    ? "read_write".equals(matched.access) || "write".equals(matched.access)
-                    : "read_write".equals(matched.access) || "read".equals(matched.access));
-            if (allowed) {
-                if (write) declaredWrites++; else declaredReads++;
                 return;
             }
-            if (write) undeclaredWrites++; else undeclaredReads++;
-            addViolation(kind, "undeclared", offset, size);
+            violation(write, "undeclared", offset, size);
         }
 
-        private void addViolation(String kind, String classification, long offset, int size) {
-            if (violations.size() < 16) {
-                violations.add(new String[] {kind, classification,
-                        Long.toString(offset), Integer.toString(size)});
+        private void violation(boolean write, String classification, long offset, int size) {
+            if ("undeclared".equals(classification)) {
+                undeclared++;
+            } else {
+                executableWrites++;
             }
-        }
-
-        long undeclared() {
-            return undeclaredReads + undeclaredWrites;
+            if (violations.size() >= MAX_VIOLATIONS) return;
+            JsonObject item = new JsonObject();
+            item.addProperty("kind", write ? "write" : "read");
+            item.addProperty("classification", classification);
+            item.addProperty("address", hex(offset));
+            item.addProperty("size", size);
+            violations.add(item);
         }
     }
 
@@ -154,25 +141,16 @@ public class EmulateFunction extends GhidraScript {
     private JsonObject emulate(JsonObject request) throws Exception {
         long entryRva = rva(request, "entry_rva");
         long endRva = rva(request, "end_rva");
-        if (endRva <= entryRva || endRva - entryRva > 0x10000) {
-            throw new IllegalArgumentException("end_rva must follow entry_rva in one bounded window");
-        }
-        int maxSteps = integer(request, "max_steps", 1, MAX_STEPS_LIMIT);
         Address entry = toAddr(imageBase + entryRva);
         Address end = toAddr(imageBase + endRva);
         if (!executable(entry) || !executable(end)) {
             throw new IllegalArgumentException("the declared window is not executable");
         }
-        String scope = request.has("scope")
-                ? request.get("scope").getAsString() : "instruction_window";
-        if (!Set.of("instruction_window", "function_invocation").contains(scope)) {
-            throw new IllegalArgumentException(
-                    "scope must be instruction_window or function_invocation");
-        }
+        boolean invocation = "function_invocation".equals(
+                request.get("scope").getAsString());
         long sentinel = 0;
-        if ("function_invocation".equals(scope)) {
-            long returnRva = rva(request, "return_rva");
-            Address returned = toAddr(imageBase + returnRva);
+        if (invocation) {
+            Address returned = toAddr(imageBase + rva(request, "return_rva"));
             if (!executable(returned)
                     || (returned.getOffset() >= entry.getOffset()
                         && returned.getOffset() < end.getOffset())) {
@@ -181,8 +159,9 @@ public class EmulateFunction extends GhidraScript {
             }
             sentinel = returned.getOffset();
         }
+        int maxSteps = request.get("max_steps").getAsInt();
         List<Region> regions = regions(request);
-        MemoryBlock block = selectBlock(regions, entry, end);
+        MemoryBlock block = selectBlock(regions);
         AddressSpace dataSpace = block.getStart().getAddressSpace();
         long highest = Math.max(block.getStart().getOffset() + 0x1000, entry.getOffset());
         for (Region region : regions) {
@@ -214,17 +193,15 @@ public class EmulateFunction extends GhidraScript {
                                      executableBlock.getEnd().getOffset() + 1});
             }
         }
-        List<long[]> stackRange = List.of(new long[] {stackBase, stackTop});
-        AccessLog log = new AccessLog(dataSpace.getName(), code, stackRange, regions);
+        AccessLog log = new AccessLog(dataSpace.getName(), code,
+                List.of(new long[] {stackBase, stackTop}), regions);
         EmulatorHelper emulator = new EmulatorHelper(currentProgram);
         String termination;
         int executed = 0;
         String detail = null;
         JsonObject initialRegisters;
         JsonObject finalRegisters;
-        byte[] stackPre;
-        byte[] stackPost;
-        long exitRsp;
+        long exitRsp = -1;
         try {
             for (Region region : regions) {
                 emulator.writeMemory(region.address, region.bytes);
@@ -247,7 +224,6 @@ public class EmulateFunction extends GhidraScript {
             for (Region region : regions) {
                 region.pre = emulator.readMemory(region.address, region.size);
             }
-            stackPre = emulator.readMemory(stack, stackSize);
             emulator.getEmulator().addMemoryAccessFilter(log);
             initialRegisters = registerSnapshot(emulator);
             log.armed = true;
@@ -284,10 +260,9 @@ public class EmulateFunction extends GhidraScript {
             for (Region region : regions) {
                 region.post = emulator.readMemory(region.address, region.size);
             }
-            stackPost = emulator.readMemory(stack, stackSize);
             try {
                 BigInteger value = emulator.readRegister("RSP");
-                exitRsp = value == null ? -1 : value.longValue();
+                if (value != null) exitRsp = value.longValue();
             } catch (Exception exception) {
                 exitRsp = -1;
             }
@@ -295,96 +270,61 @@ public class EmulateFunction extends GhidraScript {
             emulator.dispose();
         }
         String status;
-        if ("function_invocation".equals(scope)) {
-            if ("return".equals(termination) && exitRsp == entryRsp + 8) {
-                status = "completed";
-            } else {
+        if (invocation) {
+            if (!"return".equals(termination) || exitRsp != entryRsp + 8) {
                 status = "unsupported";
                 detail = "the function did not complete a normal return with the declared stack";
+            } else {
+                status = "completed";
             }
         } else {
-            status = ("boundary".equals(termination) || "return".equals(termination))
-                    ? "completed" : status(termination);
+            status = switch (termination) {
+                case "boundary", "return" -> "completed";
+                case "step_limit" -> "step_limit";
+                case "unsupported_control_flow" -> "unsupported";
+                default -> "execution_error";
+            };
         }
         if (log.executableWrites > 0) {
             status = "unsupported";
             detail = "the function wrote executable memory";
-        } else if (log.undeclared() > 0 && "completed".equals(status)) {
+        } else if (log.undeclared > 0 && "completed".equals(status)) {
             status = "unsupported";
             detail = "the function accessed memory outside the declared experimental regions";
         }
-        JsonObject result = obj("scope", scope, "entry_rva", hex(entryRva),
-                "end_rva", hex(endRva), "max_steps", maxSteps,
-                "executed_instructions", executed, "termination", termination,
-                "completion", "function_invocation".equals(scope)
+        JsonObject result = obj(
+                "scope", invocation ? "function_invocation" : "instruction_window",
+                "entry_rva", hex(entryRva), "end_rva", hex(endRva),
+                "max_steps", maxSteps, "executed_instructions", executed,
+                "termination", termination,
+                "completion", invocation
                         ? ("completed".equals(status) ? "function_invocation" : "incomplete")
                         : "instruction_window",
                 "normal_return", "return".equals(termination),
                 "return_pc", "return".equals(termination) ? hex(sentinel) : null,
-                "entry_rsp", hex(entryRsp),
-                "exit_rsp", exitRsp >= 0 ? hex(exitRsp) : null,
-                "status", status, "tool",
-                obj("name", "ghidra-pcode-emulator",
-                    "version", Application.getApplicationVersion()));
-        JsonObject writableBlock = new JsonObject();
-        writableBlock.addProperty("name", block.getName());
-        writableBlock.addProperty("address", hex(block.getStart().getOffset()));
-        writableBlock.addProperty("size", block.getSize());
-        result.add("writable_block", writableBlock);
+                "entry_rsp", hex(entryRsp), "exit_rsp", exitRsp >= 0 ? hex(exitRsp) : null,
+                "status", status,
+                "tool", obj("name", "ghidra-pcode-emulator"),
+                "access", obj("undeclared", log.undeclared,
+                              "executable_writes", log.executableWrites),
+                "violations", log.violations);
         JsonArray regionResults = new JsonArray();
         for (Region region : regions) {
-            JsonObject item = new JsonObject();
-            item.addProperty("address", hex(region.address.getOffset()));
-            item.addProperty("size", region.size);
-            item.addProperty("access", region.access);
-            item.addProperty("pre", hex(region.pre));
-            item.addProperty("post", hex(region.post));
-            regionResults.add(item);
+            regionResults.add(obj("address", hex(region.address.getOffset()),
+                    "size", region.size, "access", region.access,
+                    "pre", HEX.formatHex(region.pre), "post", HEX.formatHex(region.post)));
         }
         result.add("regions", regionResults);
-        JsonObject stackResult = new JsonObject();
-        stackResult.addProperty("address", hex(stackBase));
-        stackResult.addProperty("size", stackSize);
-        stackResult.addProperty("access", "read_write");
-        stackResult.addProperty("pre", hex(stackPre));
-        stackResult.addProperty("post", hex(stackPost));
-        result.add("stack", stackResult);
-        JsonObject accessSummary = new JsonObject();
-        accessSummary.addProperty("reads", log.reads);
-        accessSummary.addProperty("writes", log.writes);
-        accessSummary.addProperty("code_reads", log.codeReads);
-        accessSummary.addProperty("code_writes", log.codeWrites);
-        accessSummary.addProperty("stack_reads", log.stackReads);
-        accessSummary.addProperty("stack_writes", log.stackWrites);
-        accessSummary.addProperty("declared_reads", log.declaredReads);
-        accessSummary.addProperty("declared_writes", log.declaredWrites);
-        accessSummary.addProperty("undeclared_reads", log.undeclaredReads);
-        accessSummary.addProperty("undeclared_writes", log.undeclaredWrites);
-        accessSummary.addProperty("executable_writes", log.executableWrites);
-        result.add("access", accessSummary);
-        JsonArray violations = new JsonArray();
-        for (String[] record : log.violations) {
-            JsonObject item = new JsonObject();
-            item.addProperty("kind", record[0]);
-            item.addProperty("classification", record[1]);
-            item.addProperty("address", hex(Long.parseLong(record[2])));
-            item.addProperty("size", Integer.parseInt(record[3]));
-            violations.add(item);
-        }
-        result.add("violations", violations);
-        result.addProperty("violations_truncated",
-                log.undeclared() + log.executableWrites > violations.size());
-        if (detail != null) result.addProperty("detail", detail);
         result.add("initial_registers", initialRegisters);
         result.add("registers", finalRegisters);
-        result.add("supported", obj("registers",
-                new TreeSet<>(REGISTERS), "engine_registers", List.of("RSP", "RIP"),
+        result.add("supported", obj("registers", new TreeSet<>(REGISTERS),
+                "engine_registers", List.of("RSP", "RIP"),
                 "excluded_state", List.of("RFLAGS", "XMM"),
                 "processor_state", "emulator-established zero; original initial state not established",
                 "equivalence", "conditional on the declared experiment state"));
         JsonArray unsupported = new JsonArray();
         if (!"completed".equals(status)) unsupported.add(detail == null ? termination : detail);
-        if (log.undeclared() > 0) unsupported.add("undeclared memory access");
+        if (log.undeclared > 0) unsupported.add("undeclared memory access");
         if (log.executableWrites > 0) unsupported.add("write to executable memory");
         result.add("unsupported", unsupported);
         return result;
@@ -398,69 +338,41 @@ public class EmulateFunction extends GhidraScript {
     }
 
     private List<Region> regions(JsonObject request) {
-        JsonArray records = request.has("regions")
-                ? request.getAsJsonArray("regions") : new JsonArray();
-        if (records.size() > MAX_REGIONS) {
-            throw new IllegalArgumentException("too many declared regions");
-        }
         List<Region> regions = new ArrayList<>();
-        for (JsonElement element : records) {
-            JsonObject record = element.getAsJsonObject();
-            String text = record.has("address") ? record.get("address").getAsString().trim() : "";
-            if (!text.matches("0[xX][0-9a-fA-F]{1,16}")) {
-                throw new IllegalArgumentException("a declared region has an invalid address");
-            }
-            long value = Long.parseUnsignedLong(text.substring(2), 16);
-            if (value < 0 || value > 0x7FFF_FFFF_FFFF_FFFFL) {
-                throw new IllegalArgumentException("a declared region address is out of range");
-            }
-            Address address = toAddr(value);
-            boolean hasBytes = record.has("bytes");
-            boolean hasSize = record.has("size");
-            if (hasBytes == hasSize) {
-                throw new IllegalArgumentException(
-                        "a declared region must provide exactly one of bytes or size");
-            }
-            byte[] bytes;
-            if (hasBytes) {
-                String hex = record.get("bytes").getAsString().trim();
-                if (!hex.matches("([0-9a-fA-F]{2})+") || hex.length() / 2 > MAX_REGION) {
-                    throw new IllegalArgumentException("a declared region payload is invalid");
+        if (request.has("regions")) {
+            for (JsonElement element : request.getAsJsonArray("regions")) {
+                JsonObject record = element.getAsJsonObject();
+                Address address = toAddr(Long.parseLong(
+                        record.get("address").getAsString().trim().substring(2), 16));
+                byte[] bytes;
+                if (record.has("bytes")) {
+                    bytes = HEX.parseHex(record.get("bytes").getAsString().trim());
+                } else {
+                    bytes = new byte[record.get("size").getAsInt()];
+                    Arrays.fill(bytes, (byte) record.get("fill").getAsInt());
                 }
-                bytes = new byte[hex.length() / 2];
-                for (int index = 0; index < bytes.length; index++) {
-                    bytes[index] = (byte) Integer.parseInt(
-                            hex.substring(index * 2, index * 2 + 2), 16);
+                MemoryBlock block = currentProgram.getMemory().getBlock(address);
+                if (block == null || !block.isWrite() || bytes.length > MAX_REGION
+                        || address.getOffset() + bytes.length > block.getEnd().getOffset() + 1) {
+                    throw new IllegalArgumentException(
+                            "a declared region is not inside one writable memory block");
                 }
-            } else {
-                int size = integer(record, "size", 1, MAX_REGION);
-                int fill = record.has("fill") ? integer(record, "fill", 0, 255) : 0;
-                bytes = new byte[size];
-                Arrays.fill(bytes, (byte) fill);
+                regions.add(new Region(address, bytes,
+                        record.get("access").getAsString()));
             }
-            String access = record.has("access") ? record.get("access").getAsString() : "";
-            if (!Set.of("read", "read_write", "write").contains(access)) {
-                throw new IllegalArgumentException("a declared region has an invalid access mode");
-            }
-            MemoryBlock block = currentProgram.getMemory().getBlock(address);
-            if (block == null || !block.isWrite()
-                    || address.getOffset() + bytes.length > block.getEnd().getOffset() + 1) {
-                throw new IllegalArgumentException(
-                        "a declared region is not inside one writable memory block");
-            }
-            regions.add(new Region(address, bytes, access));
         }
         regions.sort(Comparator.comparingLong(item -> item.address.getOffset()));
         for (int index = 1; index < regions.size(); index++) {
             Region previous = regions.get(index - 1);
-            if (previous.address.getOffset() + previous.size > regions.get(index).address.getOffset()) {
+            if (previous.address.getOffset() + previous.size
+                    > regions.get(index).address.getOffset()) {
                 throw new IllegalArgumentException("declared regions overlap");
             }
         }
         return regions;
     }
 
-    private MemoryBlock selectBlock(List<Region> regions, Address entry, Address end) {
+    private MemoryBlock selectBlock(List<Region> regions) {
         if (!regions.isEmpty()) {
             MemoryBlock block = currentProgram.getMemory().getBlock(regions.get(0).address);
             for (Region region : regions) {
@@ -487,19 +399,9 @@ public class EmulateFunction extends GhidraScript {
         for (String name : REGISTERS) {
             registers.addProperty(name, hexValue(emulator, name));
         }
-        registers.addProperty("RDI", hexValue(emulator, "RDI"));
         registers.addProperty("RSP", hexValue(emulator, "RSP"));
         registers.addProperty("RIP", hexValue(emulator, "RIP"));
         return registers;
-    }
-
-    private static String status(String termination) {
-        return switch (termination) {
-            case "boundary" -> "completed";
-            case "step_limit" -> "step_limit";
-            case "unsupported_control_flow" -> "unsupported";
-            default -> "execution_error";
-        };
     }
 
     private String hexValue(EmulatorHelper emulator, String name) {
@@ -511,33 +413,14 @@ public class EmulateFunction extends GhidraScript {
         }
     }
 
-    private Map<String, BigInteger> registers(JsonObject request) {
+    private static Map<String, BigInteger> registers(JsonObject request) {
         Map<String, BigInteger> values = new LinkedHashMap<>();
         if (!request.has("registers")) return values;
-        JsonObject records = request.getAsJsonObject("registers");
-        for (Map.Entry<String, JsonElement> item : records.entrySet()) {
-            String name = item.getKey();
-            if (!REGISTERS.contains(name)) {
-                throw new IllegalArgumentException("unsupported initial register " + name);
-            }
-            values.put(name, number(item.getValue()));
+        for (Map.Entry<String, JsonElement> item
+                : request.getAsJsonObject("registers").entrySet()) {
+            values.put(item.getKey(), item.getValue().getAsBigInteger());
         }
         return values;
-    }
-
-    private BigInteger number(JsonElement value) {
-        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
-            String text = value.getAsString();
-            if (!text.matches("0[xX][0-9a-fA-F]{1,16}|[0-9]{1,20}")) {
-                throw new IllegalArgumentException("invalid register value " + text);
-            }
-            return new BigInteger(text.startsWith("0x") || text.startsWith("0X")
-                    ? text.substring(2) : text, text.startsWith("0x") || text.startsWith("0X") ? 16 : 10);
-        }
-        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()) {
-            return BigInteger.valueOf(value.getAsLong());
-        }
-        throw new IllegalArgumentException("invalid register value");
     }
 
     private boolean executable(Address address) {
@@ -546,21 +429,8 @@ public class EmulateFunction extends GhidraScript {
     }
 
     private static long rva(JsonObject request, String key) {
-        if (!request.has(key)) throw new IllegalArgumentException("missing " + key);
         String text = request.get(key).getAsString().trim();
-        if (!text.matches("0[xX][0-9a-fA-F]{1,12}")) {
-            throw new IllegalArgumentException("invalid " + key);
-        }
         return Long.parseLong(text.substring(2), 16);
-    }
-
-    private static int integer(JsonObject request, String key, int low, int high) {
-        if (!request.has(key)) throw new IllegalArgumentException("missing " + key);
-        int value = request.get(key).getAsInt();
-        if (value < low || value > high) {
-            throw new IllegalArgumentException(key + " is outside " + low + ".." + high);
-        }
-        return value;
     }
 
     private static long align(long value, long alignment) {
@@ -569,14 +439,6 @@ public class EmulateFunction extends GhidraScript {
 
     private static String hex(long value) {
         return "0x" + Long.toHexString(value);
-    }
-
-    private static String hex(byte[] bytes) {
-        StringBuilder text = new StringBuilder(bytes.length * 2);
-        for (byte value : bytes) {
-            text.append(String.format("%02x", value & 0xFF));
-        }
-        return text.toString();
     }
 
     private static JsonObject obj(Object... pairs) {
