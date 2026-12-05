@@ -379,6 +379,19 @@ class RenderingTests(unittest.TestCase):
         support.write_workload(directory, document)
         self.assert_backend_exact(directory, None, green * 4)
 
+    def test_backend_lifecycle_transitions_are_refused(self):
+        # The direct host calls the backend execution primitives without the
+        # serialized loader, so this is the live-boundary control: duplicate
+        # destruction, use after destruction, recreation while live and
+        # target-owned destruction are refused by GL and Metal.
+        direct = support.direct(self)
+        completed = subprocess.run(
+            [str(direct), "--lifecycle", "--input",
+             str(support.FIXTURES / "tiny-gl"), "--out",
+             str(support.scratch(self))],
+            capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
     def test_ordered_texture_destroy_recreate(self):
         # Sample the original texture, cross a submission boundary, destroy and
         # recreate with different contents, then sample again. The first

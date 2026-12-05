@@ -82,6 +82,8 @@ struct Eu4GlResources {
     Eu4GlTarget *targets;
     GLuint *textures;            /* one GL texture per canonical texture resource */
     GLuint *buffers;             /* one GL buffer per workload buffer resource */
+    bool *texture_alive;         /* canonical texture identity is live */
+    bool *buffer_alive;          /* canonical buffer identity is live */
     Eu4GlProgram *programs;      /* one linked program per used program entry */
     size_t next_operation;       /* the only operation admissible next */
     bool execution_failed;       /* a failed operation prevents any successor */
@@ -825,19 +827,28 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     resources->targets = calloc(resources->target_count, sizeof(Eu4GlTarget));
     resources->textures = calloc(workload->texture_count == 0 ? 1 :
                                  workload->texture_count, sizeof(GLuint));
+    resources->texture_alive = calloc(workload->texture_count == 0 ? 1 :
+                                      workload->texture_count, sizeof(bool));
+    resources->buffer_alive = calloc(workload->buffer_count == 0 ? 1 :
+                                     workload->buffer_count, sizeof(bool));
     resources->programs =
         calloc(resources->program_count, sizeof(Eu4GlProgram));
     resources->attribute_enabled = calloc((size_t)max_attributes, sizeof(bool));
     if (resources->targets == NULL || resources->textures == NULL ||
+        resources->texture_alive == NULL || resources->buffer_alive == NULL ||
         resources->programs == NULL || resources->attribute_enabled == NULL) {
         gl_release(resources);
         return fail(reason, reason_size, "out of memory");
     }
     while (glGetError() != GL_NO_ERROR) {}
     status = prepare_buffers(resources, reason, reason_size);
+    for (size_t i = 0; i < workload->buffer_count; i++) {
+        resources->buffer_alive[i] = true;
+    }
     for (size_t i = 0; status == EU4_OK && i < workload->texture_count; i++) {
         status = prepare_texture(&workload->textures[i], i, resources, reason,
                                  reason_size);
+        resources->texture_alive[i] = true;
     }
     for (size_t i = 0; status == EU4_OK && i < resources->target_count; i++) {
         status = prepare_target(&workload->targets[(uint32_t)i], i,
@@ -1206,10 +1217,26 @@ static Eu4Status bind_draw(Eu4GlResources *resources,
         resources->programs[draw->program].uniform_count, draw, true, reason,
         reason_size);
     if (status != EU4_OK) return status;
+    for (size_t i = 0; i < draw->attribute_count; i++) {
+        const Eu4Attribute *item = &draw->attributes[i];
+        if (item->buffer_index != EU4_NO_BUFFER &&
+            !resources->buffer_alive[item->buffer_index]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a draw reads a destroyed vertex buffer");
+        }
+    }
+    if (draw->draw.indexed && !resources->buffer_alive[draw->draw.index_buffer]) {
+        return fail(reason, reason_size,
+                    "a draw indexes a destroyed index buffer");
+    }
     for (size_t i = 0; i < draw->texture_binding_count; i++) {
         const Eu4TextureBinding *binding = &draw->texture_bindings[i];
         const Eu4Texture *texture =
             &resources->workload->textures[binding->texture_index];
+        if (!resources->texture_alive[binding->texture_index]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a draw samples a destroyed texture");
+        }
         glActiveTexture(GL_TEXTURE0 + binding->unit);
         apply_sampler_state(resources, texture->target,
                             resources->textures[binding->texture_index],
@@ -1278,6 +1305,11 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
     }
     if (operation->kind == EU4_OP_BUFFER_UPDATE) {
         const Eu4BufferUpdate *update = &operation->value.buffer_update;
+        if (update->buffer >= resources->workload->buffer_count ||
+            !resources->buffer_alive[update->buffer]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a buffer update names a destroyed buffer");
+        }
         glBindBuffer(GL_ARRAY_BUFFER, resources->buffers[update->buffer]);
         glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)update->offset,
                         (GLsizeiptr)update->data.size, update->data.data);
@@ -1290,9 +1322,9 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
         const Eu4TextureUpdate *update = &operation->value.texture_update;
         const Eu4Texture *texture = &resources->workload->textures[update->texture];
         GLuint handle = resources->textures[update->texture];
-        if (handle == 0) {
-            return fail(reason, reason_size,
-                        "a texture update references a target-created texture");
+        if (!resources->texture_alive[update->texture] || handle == 0) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a texture update names a destroyed texture");
         }
         const Eu4TextureLevel *level = NULL;
         for (size_t j = 0; j < texture->level_count; j++) {
@@ -1328,16 +1360,23 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
         if (destroy->buffer >= resources->workload->buffer_count) {
             return fail(reason, reason_size, "a destroy names a missing buffer");
         }
-        if (resources->buffers[destroy->buffer] != 0) {
-            glDeleteBuffers(1, &resources->buffers[destroy->buffer]);
-            resources->buffers[destroy->buffer] = 0;
+        if (!resources->buffer_alive[destroy->buffer]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a destroy names a dead buffer");
         }
+        glDeleteBuffers(1, &resources->buffers[destroy->buffer]);
+        resources->buffers[destroy->buffer] = 0;
+        resources->buffer_alive[destroy->buffer] = false;
         return EU4_OK;
     }
     if (operation->kind == EU4_OP_BUFFER_RECREATE) {
         const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
         if (recreate->buffer >= resources->workload->buffer_count) {
             return fail(reason, reason_size, "a recreate names a missing buffer");
+        }
+        if (resources->buffer_alive[recreate->buffer]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a recreate names a live buffer");
         }
         GLuint name = 0;
         glGenBuffers(1, &name);
@@ -1350,6 +1389,7 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
                         "the buffer recreation produced a GL error");
         }
         resources->buffers[recreate->buffer] = name;
+        resources->buffer_alive[recreate->buffer] = true;
         return EU4_OK;
     }
     if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
@@ -1357,10 +1397,17 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
         if (destroy->texture >= resources->workload->texture_count) {
             return fail(reason, reason_size, "a destroy names a missing texture");
         }
-        if (resources->textures[destroy->texture] != 0) {
-            glDeleteTextures(1, &resources->textures[destroy->texture]);
-            resources->textures[destroy->texture] = 0;
+        if (texture_storage_only(&resources->workload->textures[destroy->texture])) {
+            return unsupported(reason, reason_size,
+                               "a destroy names target-owned texture storage");
         }
+        if (!resources->texture_alive[destroy->texture]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a destroy names a dead texture");
+        }
+        glDeleteTextures(1, &resources->textures[destroy->texture]);
+        resources->textures[destroy->texture] = 0;
+        resources->texture_alive[destroy->texture] = false;
         return EU4_OK;
     }
     if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
@@ -1370,8 +1417,12 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
         }
         const Eu4Texture *texture = &resources->workload->textures[recreate->texture];
         if (texture_storage_only(texture)) {
-            return fail(reason, reason_size,
-                        "a target-backed texture cannot be recreated");
+            return unsupported(reason, reason_size,
+                               "a recreate names target-owned texture storage");
+        }
+        if (resources->texture_alive[recreate->texture]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "a recreate names a live texture");
         }
         if (texture->level_count != 1) {
             return fail(reason, reason_size,
@@ -1385,8 +1436,10 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
             glDeleteTextures(1, &resources->textures[recreate->texture]);
             resources->textures[recreate->texture] = 0;
         }
-        return prepare_texture(&local, recreate->texture, resources, reason,
-                               reason_size);
+        Eu4Status status = prepare_texture(&local, recreate->texture, resources,
+                                           reason, reason_size);
+        if (status == EU4_OK) resources->texture_alive[recreate->texture] = true;
+        return status;
     }
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
     return set_reason(reason, reason_size, EU4_INVALID_INPUT,
@@ -1497,5 +1550,7 @@ void gl_release(Eu4GlResources *resources) {
         free(resources->targets);
     }
     free(resources->attribute_enabled);
+    free(resources->texture_alive);
+    free(resources->buffer_alive);
     free(resources);
 }
