@@ -251,7 +251,10 @@ class ObservationComparisonTests(unittest.TestCase):
         directory, _ = support.copy("tiny-gl", support.scratch(self))
         _out, _report, manifest = support.replay_run(
             self, "gl", directory, observations=[(0, 0)])
-        self.assertEqual(Path(manifest["input"]).resolve(), directory.resolve())
+        self.assertEqual(Path(manifest["source_input"]).resolve(),
+                         directory.resolve())
+        self.assertEqual(manifest["source_input_sha256"], hashlib.sha256(
+            (directory / "workload.json").read_bytes()).hexdigest())
         self.assertEqual(len(manifest["input_sha256"]), 64)
 
     def test_image_comparison_detects_channel_and_alpha_changes(self):

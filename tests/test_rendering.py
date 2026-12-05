@@ -30,13 +30,13 @@ def image_rows(*rows: list[tuple[int, ...]], repeat: int = 1) -> bytes:
 class RenderingTests(unittest.TestCase):
     def test_native_observation_argument_rejects_malformed(self):
         executable = support.host(self, "gl")
+        fixture = support.prepared(self, support.FIXTURES / "tiny-gl")
         for value in ("0:0junk", "-1:2", "1:", "1:4294967296",
                       "18446744073709551616:1", "+1:2"):
             with self.subTest(value=value):
                 out = support.scratch(self)
                 completed = subprocess.run(
-                    [str(executable), "--input",
-                     str(support.FIXTURES / "tiny-gl"), "--out", str(out),
+                    [str(executable), "--input", str(fixture), "--out", str(out),
                      "--mode", "draw", "--observe", value],
                     capture_output=True, text=True)
                 self.assertEqual(completed.returncode, 2, value)
@@ -45,13 +45,13 @@ class RenderingTests(unittest.TestCase):
                               value)
         out = support.scratch(self)
         completed = subprocess.run(
-            [str(executable), "--input", str(support.FIXTURES / "tiny-gl"),
+            [str(executable), "--input", str(fixture),
              "--out", str(out), "--mode", "draw", "--observe"],
             capture_output=True, text=True)
         self.assertEqual(completed.returncode, 2)
         self.assertIn("missing value", completed.stderr)
         completed = subprocess.run(
-            [str(executable), "--input", str(support.FIXTURES / "tiny-gl"),
+            [str(executable), "--input", str(fixture),
              "--out", str(support.scratch(self)), "--mode", "draw",
              "--unknown", "value"], capture_output=True, text=True)
         self.assertEqual(completed.returncode, 2)
