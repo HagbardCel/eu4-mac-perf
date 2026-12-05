@@ -324,9 +324,11 @@ class FunctionDifferentialTests(unittest.TestCase):
     def test_registry_adapter_declares_only_roles(self):
         for name, adapter in fd.experiments.REGISTRY.items():
             with self.subTest(function=name):
-                self.assertEqual(set(adapter), {"original", "scope", "observe"},
-                                 "a function adapter must not own serialization "
-                                 "or comparison")
+                self.assertEqual(
+                    set(adapter),
+                    {"original", "scope", "required_registers", "observe"},
+                    "a function adapter declares observation roles only; it "
+                    "must not own serialization or comparison")
 
     def test_original_function_must_match_the_candidate_adapter(self):
         experiment = _set_experiment()
