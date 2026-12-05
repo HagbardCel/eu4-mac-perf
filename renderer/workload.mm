@@ -1586,7 +1586,9 @@ static Eu4Status validate_draw_descriptor(const Eu4Workload *workload,
             return fail(reason, reason_size,
                         @"indexed draw references a missing index buffer");
         }
-        const Eu4Bytes indexes = workload->buffers[draw->index_buffer].bytes;
+        const Eu4Bytes indexes = current != NULL
+            ? current[draw->index_buffer]
+            : workload->buffers[draw->index_buffer].bytes;
         const uint8_t *bytes = index_bytes != NULL ? index_bytes : indexes.data;
         size_t size = index_bytes != NULL ? index_size : indexes.size;
         Eu4IndexRangeStatus range = eu4_gfx_indexed_range(
@@ -1701,11 +1703,13 @@ static Eu4Status validate_draw_descriptor(const Eu4Workload *workload,
                 return fail(reason, reason_size,
                             @"attribute %zu span overflows", i);
             }
-            if (end > workload->buffers[item->buffer_index].bytes.size) {
+            const Eu4Bytes bound = current != NULL
+                ? current[item->buffer_index]
+                : workload->buffers[item->buffer_index].bytes;
+            if (end > bound.size) {
                 return fail(reason, reason_size,
                             @"attribute %zu span runs past its buffer (%llu > %zu)", i,
-                            (unsigned long long)end,
-                            workload->buffers[item->buffer_index].bytes.size);
+                            (unsigned long long)end, bound.size);
             }
         } else if (item->buffer_index != EU4_NO_BUFFER &&
                    item->buffer_index >= workload->buffer_count) {
@@ -1881,6 +1885,12 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                     index_bytes = effective[draw->draw.index_buffer];
                     index_size = current[draw->draw.index_buffer].size;
                 }
+            }
+            if (draw->texture_binding_count > 0 &&
+                draw->texture_bindings == NULL) {
+                result = fail(reason, reason_size,
+                              @"texture binding descriptors are missing");
+                break;
             }
             for (size_t j = 0; j < draw->texture_binding_count; j++) {
                 uint32_t bound = draw->texture_bindings[j].texture_index;
@@ -2061,6 +2071,12 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             if (texture >= workload->texture_count || !texture_alive[texture]) {
                 result = fail(reason, reason_size,
                               @"operation %zu destroys a missing or dead texture", i);
+                break;
+            }
+            if (workload->textures[texture].level_count == 0) {
+                result = unsupported(
+                    reason, reason_size,
+                    @"operation %zu destroys target-backed storage", i);
                 break;
             }
             texture_alive[texture] = false;

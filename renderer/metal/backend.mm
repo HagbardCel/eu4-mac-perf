@@ -199,17 +199,6 @@ struct Eu4MetalUpdateRecord {
     size_t height = 0;
 };
 
-static size_t pixel_block_bytes(MTLPixelFormat format) {
-    switch (format) {
-        case MTLPixelFormatRGBA8Unorm:
-        case MTLPixelFormatRGBA8Unorm_sRGB:
-        case MTLPixelFormatBGRA8Unorm:
-        case MTLPixelFormatBGRA8Unorm_sRGB: return 4;
-        case MTLPixelFormatRGBA16Float: return 8;
-        default: return 0;
-    }
-}
-
 struct Eu4MetalResources {
     const Eu4Workload *workload = nullptr;
     __strong id<MTLDevice> device = nil;
@@ -2448,10 +2437,9 @@ static Eu4Status prepare_updates(Eu4MetalResources *resources, char *reason,
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "a texture update targets a level without native storage");
             }
-            const size_t block = pixel_block_bytes(entry.format);
-            if (block == 0) {
+            if (level->row_stride == 0) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                  "a texture update format has no shared staging");
+                                  "a texture update level has no staging row stride");
             }
             MTLTextureDescriptor *descriptor = [MTLTextureDescriptor
                 texture2DDescriptorWithPixelFormat:entry.format
@@ -2459,6 +2447,7 @@ static Eu4Status prepare_updates(Eu4MetalResources *resources, char *reason,
                                             height:level->height
                                          mipmapped:NO];
             descriptor.usage = MTLTextureUsageShaderRead;
+            descriptor.storageMode = MTLStorageModeShared;
             record.texture_source =
                 [resources->device newTextureWithDescriptor:descriptor];
             if (record.texture_source == nil) {
@@ -2469,7 +2458,7 @@ static Eu4Status prepare_updates(Eu4MetalResources *resources, char *reason,
                 replaceRegion:MTLRegionMake2D(0, 0, level->width, level->height)
                   mipmapLevel:0
                     withBytes:texture_update->data.data
-                  bytesPerRow:level->width * block];
+                  bytesPerRow:level->row_stride];
             record.texture = texture_update->texture;
             record.level = native_level;
             record.width = level->width;

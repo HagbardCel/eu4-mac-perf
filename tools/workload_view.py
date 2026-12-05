@@ -268,14 +268,6 @@ def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
         buffers.add(operation["draw"].get("index_buffer"))
     buffers.update(entry.get("buffer") for entry in operation.get("uniforms") or []
                    if isinstance(entry, dict))
-    buffer_writes = [
-        {"operation": other,
-         **{key: candidate.get(key) for key in
-            ("buffer", "offset", "data") if key in candidate}}
-        for other, candidate in enumerate(operations[:index])
-        if candidate.get("kind") == "buffer_update"
-        and candidate.get("buffer") in buffers
-    ]
     # The effective input of a resource is established by the latest preceding
     # write, not by its initial declaration. Destroy/recreate participate.
     resources = {("buffer", name) for name in buffers if isinstance(name, str)}
@@ -290,6 +282,7 @@ def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
             resource_writes.append(
                 {"operation": other, "kind": kind,
                  "resource": candidate.get("buffer"),
+                 "replaces": kind == "buffer_recreate",
                  **{key: candidate.get(key) for key in
                     ("offset", "data") if key in candidate}})
         elif kind in ("texture_update", "texture_recreate", "texture_destroy") and \
@@ -297,21 +290,45 @@ def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
             resource_writes.append(
                 {"operation": other, "kind": kind,
                  "resource": candidate.get("texture"),
+                 "replaces": kind in ("texture_update", "texture_recreate"),
                  **{key: candidate.get(key) for key in
                     ("level", "data") if key in candidate}})
+    for sample in textures:
+        writes = [write for write in resource_writes
+                  if write["resource"] == sample["texture"].get("id")]
+        if writes:
+            sample["effective"] = {"established_by": writes[-1]["operation"],
+                                   "kind": writes[-1]["kind"],
+                                   "replaces_declared": writes[-1]["replaces"]}
+    effective_inputs = []
+    for identity in sorted(resources):
+        kind, name = identity
+        writes = [write for write in resource_writes if write["resource"] == name]
+        latest = writes[-1] if writes else None
+        effective_inputs.append({
+            "resource": name, "kind": kind,
+            "initial_declaration": latest is None,
+            "established_by": latest["operation"] if latest else None,
+            "established_kind": latest["kind"] if latest else None,
+            # A whole-level texture write or a buffer recreation replaces the
+            # declared contents; a partial buffer update composes with them.
+            "complete": (latest is None or
+                         (latest["kind"] in ("texture_update", "texture_recreate",
+                                             "buffer_recreate"))),
+        })
     return {
         "index": index,
         "operation": operation,
         "program": program_record,
         "target": (dict(_find(_records(document, "targets"), target, "target")[1])
                    if isinstance(target, str) else None),
+        "effective_resource_inputs": _bounded(effective_inputs, limit, offset),
         "referenced_resources": _bounded(
             [dict(workload_record(document, identity))
              for identity in _resource_identities(document, operation)],
             limit, offset),
         "sampled_textures": _bounded(textures, limit, offset),
         "preceding_operations_on_target": _bounded(producers, limit, offset),
-        "preceding_buffer_updates": _bounded(buffer_writes, limit, offset),
         "preceding_resource_writes": _bounded(resource_writes, limit, offset),
         "following_operations_on_target": _bounded(later, limit, offset),
         "later_consumers_of_output": _bounded(outputs, limit, offset),

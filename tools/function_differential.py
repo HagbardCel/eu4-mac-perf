@@ -104,14 +104,14 @@ def _authentic_scope(experiment: dict) -> dict:
             or original.get("scope") != "function"):
         raise DifferentialError(
             "an authentic observation compares a whole-function invocation")
-    entry_text, end_text = experiment.get("entry_rva"), experiment.get("end_rva")
-    if not isinstance(entry_text, str) or not isinstance(end_text, str):
-        raise DifferentialError("the experiment must declare entry_rva and end_rva")
-    entry, end = int(entry_text, 16), int(end_text, 16)
-    if end <= entry:
-        raise DifferentialError("the declared function window is empty")
+    entry_text = experiment.get("entry_rva")
+    if not isinstance(entry_text, str):
+        raise DifferentialError("the experiment must declare entry_rva")
+    entry = int(entry_text, 16)
+    # The authentic reference is the observed invocation: its symbol, RVA and
+    # verified return boundary, not an emulation-oriented instruction window.
     return {"name": original["name"], "scope": "function",
-            "entry_rva": f"0x{entry:x}", "end_rva": f"0x{end:x}",
+            "entry_rva": f"0x{entry:x}", "end_rva": None,
             "emulation_scope": None, "body": [], "authentic": True}
 
 
@@ -153,16 +153,18 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
     if not entry_regs or not exit_regs or not entry_mem:
         return None, None, {
             "reason": "the observation has no complete register or memory effect"}
-    wanted = experiments.REGISTRY[experiment["function"]].get(
-        "required_registers", ())
+    adapter = experiments.REGISTRY[experiment["function"]]
     observed = {name.upper() for name in entry_regs}
     observed_exit = {name.upper() for name in exit_regs}
-    missing = [name for name in wanted
-               if name not in observed and name not in observed_exit]
-    if missing:
+    missing_entry = [name for name in adapter.get("entry_registers", ())
+                     if name not in observed]
+    missing_exit = [name for name in adapter.get("exit_registers", ())
+                    if name not in observed_exit]
+    if missing_entry or missing_exit:
         return None, None, {
             "reason": "the observation is missing required registers",
-            "missing_registers": missing}
+            "missing_entry_registers": missing_entry,
+            "missing_exit_registers": missing_exit}
     for name, record in entry_mem.items():
         if (not isinstance(record, dict)
                 or not isinstance(record.get("address"), int)
@@ -170,7 +172,9 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
             raise DifferentialError(f"the {name} entry memory is malformed")
         exit_record = exit_mem.get(name)
         if not isinstance(exit_record, dict) or not isinstance(exit_record.get("bytes"), str):
-            raise DifferentialError(f"the observation has no {name} exit effect")
+            return None, None, {
+                "reason": "the observation is missing a required memory effect",
+                "missing_memory_roles": [name]}
         if len(bytes.fromhex(exit_record["bytes"])) != len(bytes.fromhex(record["bytes"])):
             raise DifferentialError(f"the {name} memory effect changed extent")
     adapter_experiment = dict(
@@ -359,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--observation", type=Path, default=None,
                         help="retained authentic acquisition directory")
+    parser.add_argument("--invocation", type=int, default=None,
+                        help="select one retained authentic invocation")
     arguments = parser.parse_args(argv)
     try:
         experiment = json.loads(arguments.experiment.read_text(encoding="utf-8"))
@@ -368,7 +374,8 @@ def main(argv: list[str] | None = None) -> int:
         source = None
         if arguments.observation is not None:
             source = arguments.observation.expanduser().resolve()
-            observation, request = trace.admit_observation(source)
+            observation, request = trace.admit_observation(
+                source, invocation=arguments.invocation)
         document = evaluate(arguments.function, experiment,
                             arguments.host.expanduser().resolve(), destination,
                             observation=observation, observation_source=source,

@@ -380,9 +380,9 @@ class RenderingTests(unittest.TestCase):
         self.assert_backend_exact(directory, None, green * 4)
 
     def test_ordered_texture_destroy_recreate(self):
-        # Sample the original texture, cross a submission boundary, destroy and
-        # recreate with different contents, then sample again. The first
-        # observation is the original contents; the second is the recreated ones.
+        # Sample the original texture, destroy and recreate with different
+        # contents, then sample again. The same setup exercises recreation
+        # across a completed submission boundary and within one submission.
         support.host(self, "gl")
         support.host(self, "metal")
         red = bytes([255, 0, 0, 255]) * 4
@@ -407,35 +407,120 @@ class RenderingTests(unittest.TestCase):
             "output", "sample", attributes=[support.attribute(buffer="quad")],
             texture_bindings=[{"unit": 0, "texture": "image", "sampler": sampler}],
             samplers=[{"name": "MapSampler", "unit": 0}])
-        document["operations"] = [
-            draw,
-            {"kind": "frame"},
-            {"kind": "texture_destroy", "texture": "image"},
-            {"kind": "texture_recreate", "texture": "image", "data": "green"},
-            draw]
-        document["output"] = "output"
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
-        for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
-            out, _, manifest = support.replay_run(
-                self, backend, directory,
-                program=program if backend == "metal" else None,
-                observations=[(0, 0), (4, 0)])
-            records = {(item["operation"], item["target"]): item
-                       for item in manifest["observations"]}
-            first = canonical_pixels(
-                (out / records[(0, 0)]["file"]).read_bytes(),
-                width=records[(0, 0)]["width"],
-                height=records[(0, 0)]["height"],
-                layout=records[(0, 0)]["layout"], origin=origin)
-            second = canonical_pixels(
-                (out / records[(4, 0)]["file"]).read_bytes(),
-                width=records[(4, 0)]["width"],
-                height=records[(4, 0)]["height"],
-                layout=records[(4, 0)]["layout"], origin=origin)
-            self.assertEqual(first.tobytes(), red * 4, backend)
-            self.assertEqual(second.tobytes(), green * 4, backend)
+        for boundary in (True, False):
+            with self.subTest(boundary=boundary):
+                operations = [draw]
+                if boundary:
+                    operations.append({"kind": "frame"})
+                operations += [
+                    {"kind": "texture_destroy", "texture": "image"},
+                    {"kind": "texture_recreate", "texture": "image",
+                     "data": "green"},
+                    draw]
+                document["operations"] = operations
+                document["output"] = "output"
+                support.write_workload(directory, document)
+                program = support.translate(self, directory)
+                for backend, origin in (("gl", "lower_left"),
+                                        ("metal", "top_left")):
+                    out, _, manifest = support.replay_run(
+                        self, backend, directory,
+                        program=program if backend == "metal" else None,
+                        observations=[(0, 0), (len(operations) - 1, 0)])
+                    records = {(item["operation"], item["target"]): item
+                               for item in manifest["observations"]}
+                    first = canonical_pixels(
+                        (out / records[(0, 0)]["file"]).read_bytes(),
+                        width=records[(0, 0)]["width"],
+                        height=records[(0, 0)]["height"],
+                        layout=records[(0, 0)]["layout"], origin=origin)
+                    second = canonical_pixels(
+                        (out / records[(len(operations) - 1, 0)]["file"]).read_bytes(),
+                        width=records[(len(operations) - 1, 0)]["width"],
+                        height=records[(len(operations) - 1, 0)]["height"],
+                        layout=records[(len(operations) - 1, 0)]["layout"],
+                        origin=origin)
+                    self.assertEqual(first.tobytes(), red * 4,
+                                     (boundary, backend))
+                    self.assertEqual(second.tobytes(), green * 4,
+                                     (boundary, backend))
 
+
+    def test_buffer_recreation_changes_the_effective_extent(self):
+        # A larger declared buffer recreated with a smaller payload is refused
+        # for a draw whose span no longer fits; a smaller declared buffer
+        # recreated larger is valid for the same draw.
+        base_directory, base_document = support.copy(
+            "tiny-gl", support.scratch(self))
+        support.as_ordered(base_document)
+        support.write_workload(base_directory, base_document)
+        base_out, _, _ = support.replay_run(self, "gl", base_directory)
+        reference = canonical_pixels(
+            (base_out / "result.bgra").read_bytes(), width=4, height=4,
+            layout="BGRA8", origin="lower_left").tobytes()
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        support.as_ordered(document)
+        support.add_resource(directory, document, "tiny", b"\x00" * 8)
+        document["operations"] = [
+            {"kind": "buffer_destroy", "buffer": "vertex-buffer"},
+            {"kind": "buffer_recreate", "buffer": "vertex-buffer",
+             "data": "tiny"},
+            dict(document["operations"][0])]
+        support.write_workload(directory, document)
+        support.assert_refusal(self, "gl", directory, None, "invalid_input",
+                               "span runs past")
+
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        support.as_ordered(document)
+        support.add_resource(
+            directory, document, "full",
+            (support.FIXTURES / "tiny-gl/blobs/vertex.bin").read_bytes())
+        support.add_resource(directory, document, "tiny", b"\x00" * 8)
+        tiny = next(r for r in document["resources"] if r["id"] == "tiny")
+        vertex = next(r for r in document["resources"]
+                      if r["id"] == "vertex-buffer")
+        vertex.update(blob=tiny["blob"], bytes=tiny["bytes"],
+                      sha256=tiny["sha256"])
+        document["operations"] = [
+            {"kind": "buffer_destroy", "buffer": "vertex-buffer"},
+            {"kind": "buffer_recreate", "buffer": "vertex-buffer",
+             "data": "full"},
+            dict(document["operations"][0])]
+        support.write_workload(directory, document)
+        self.assert_backend_exact(directory, None, reference)
+
+    def test_indexed_recreation_consumes_the_recreated_indices(self):
+        # The indexed draw decodes recreated indices without an intervening
+        # update; an indexed update after recreation applies to the new
+        # allocation. Both produce the fixture's reference image.
+        directory, document, reference = support.ordered_continuity(
+            support.scratch(self))
+        operations = document["operations"]
+        update = next(index for index, operation in enumerate(operations)
+                      if operation.get("kind") == "buffer_update"
+                      and operation.get("buffer") == "indices")
+        write = operations[update]
+        operations[update:update + 1] = [
+            {"kind": "buffer_destroy", "buffer": write["buffer"]},
+            {"kind": "buffer_recreate", "buffer": write["buffer"],
+             "data": write["data"]}]
+        support.write_workload(directory, document)
+        self.assert_backend_exact(directory, None, reference)
+
+        directory, document, reference = support.ordered_continuity(
+            support.scratch(self))
+        operations = document["operations"]
+        update = next(index for index, operation in enumerate(operations)
+                      if operation.get("kind") == "buffer_update"
+                      and operation.get("buffer") == "indices")
+        write = operations[update]
+        operations[update:update + 1] = [
+            {"kind": "buffer_destroy", "buffer": write["buffer"]},
+            {"kind": "buffer_recreate", "buffer": write["buffer"],
+             "data": "indices"},
+            dict(write)]
+        support.write_workload(directory, document)
+        self.assert_backend_exact(directory, None, reference)
 
     def test_ordered_buffer_recreate_uses_new_contents(self):
         # Analytically valid sequence: the original geometry fills the whole

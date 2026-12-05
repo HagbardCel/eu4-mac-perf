@@ -38,10 +38,21 @@ def _region_records(experiment: dict, result: dict) -> dict[str, dict]:
         if not isinstance(record, dict) or not isinstance(record.get("address"), str):
             raise ExperimentError("the emulation result has an invalid region")
         previous = returned.get(record["address"])
-        # Aliased authentic regions (a handle overlapping its context base) keep
-        # the larger extent; role-specific slices still read their own bytes.
-        if previous is None or len(str(record.get("pre", ""))) > len(
-                str(previous.get("pre", ""))):
+        if previous is None:
+            returned[record["address"]] = record
+            continue
+        # Aliased authentic regions (a handle overlapping its context base) must
+        # agree on the bytes both observed before the combined record is used.
+        for phase in ("pre", "post"):
+            first = bytes.fromhex(str(previous.get(phase, "")))
+            second = bytes.fromhex(str(record.get(phase, "")))
+            shared = min(len(first), len(second))
+            if first[:shared] != second[:shared]:
+                raise ExperimentError(
+                    f"overlapping observed {phase} bytes disagree at "
+                    f"{record['address']}")
+        # Keep the larger extent; role-specific slices still read their own bytes.
+        if len(str(record.get("pre", ""))) > len(str(previous.get("pre", ""))):
             returned[record["address"]] = record
     return returned
 
@@ -109,7 +120,7 @@ def set_constant_roles(experiment: dict, result: dict) -> dict:
     ]
     accounting = {
         "compared": [
-            {"region": handle_region["address"], "offset": 0,
+            {"region": handle_region["address"], "offset": offset,
              "length": len(handle_pre), "kind": "preservation"},
             {"region": buffer_region["address"], "offset": 0,
              "length": len(buffer_pre), "kind": "preservation"},
@@ -297,7 +308,8 @@ REGISTRY = {
     "gfx_set_constant_buffer": {
         "original": "_GfxSetConstantBuffer",
         "scope": "function",
-        "required_registers": ["RDI", "RSI", "RCX", "R9", "RAX", "RBP"],
+        "entry_registers": ["RDI", "RSI", "RCX", "R9", "RBP"],
+        "exit_registers": ["RAX", "RBP"],
         "roles": set_constant_roles,
         "protocol": set_constant_protocol,
         "compare": compare_set_constant,
@@ -305,7 +317,8 @@ REGISTRY = {
     "gfx_force_wireframe": {
         "original": "_GfxForceWireframe",
         "scope": "function",
-        "required_registers": ["RDI", "RSI", "RAX", "RBP"],
+        "entry_registers": ["RDI", "RSI", "RBP"],
+        "exit_registers": ["RAX", "RBP"],
         "roles": force_wireframe_roles,
         "protocol": force_wireframe_protocol,
         "compare": compare_force_wireframe,

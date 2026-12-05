@@ -86,12 +86,83 @@ def observe(exe: Path, function: str, rva: str, *, registers: list[str],
             f"{error}; LLDB diagnostics in {destination / 'lldb.log'}") from None
 
 
-def admit_observation(directory: Path) -> tuple[dict, dict]:
-    """Load and admit one retained authentic acquisition artifact."""
+def admit_observation(directory: Path, *, invocation: int | None = None
+                      ) -> tuple[dict, dict]:
+    """Load and admit one retained authentic acquisition artifact.
+
+    An explicit ``invocation`` selects one of the retained invocations; the
+    request's own selection is used otherwise.
+    """
     destination = Path(directory)
     request = json.loads((destination / "request.json").read_text(encoding="utf-8"))
+    if invocation is not None:
+        request = dict(request, invocation=invocation)
     observation = json.loads((destination / "observation.json").read_text(encoding="utf-8"))
     return _admit(observation, request, destination), request
+
+
+def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
+    """Admission checks for one retained invocation of one acquisition."""
+    function = record.get("function") or {}
+    if function.get("frame") != request["function"]:
+        raise TraceError("the observed frame is not the declared function")
+    if function.get("entry_rva") != request["rva"]:
+        raise TraceError("the observation does not describe the declared RVA")
+    if function.get("frame_pc", -1) - image_base != int(request["rva"], 16):
+        raise TraceError("the observed entry does not match the declared RVA")
+    registers = record.get("registers") or {}
+    if (not isinstance(registers.get("entry"), dict)
+            or not isinstance(registers.get("exit"), dict)):
+        raise TraceError("the trace has no register observations")
+    for selector in request.get("registers", ()):
+        for phase in ("entry", "exit"):
+            value = registers[phase].get(selector)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise TraceError(
+                    f"the {selector} {phase} register was not observed")
+    if record.get("returned") is not True:
+        raise TraceError("the function did not return to the caller")
+    return_address = record.get("return_address")
+    return_pc = record.get("return_pc")
+    if (not isinstance(return_address, int) or not isinstance(return_pc, int)
+            or return_address != return_pc):
+        raise TraceError("the traced invocation did not return to the expected boundary")
+    thread_id = record.get("thread_id")
+    return_thread_id = record.get("return_thread_id")
+    if (not isinstance(thread_id, int) or not isinstance(return_thread_id, int)
+            or thread_id != return_thread_id):
+        raise TraceError("the return was observed on a different thread")
+    entry_rsp = record.get("entry_rsp")
+    exit_rsp = record.get("exit_rsp")
+    if (not isinstance(entry_rsp, int) or not isinstance(exit_rsp, int)
+            or exit_rsp != entry_rsp + 8):
+        raise TraceError("the traced invocation has no normal stack relationship")
+    memory = record.get("memory") or {}
+    for phase in ("entry", "exit"):
+        values = memory.get(phase)
+        if not isinstance(values, dict):
+            raise TraceError(f"the trace has no {phase} memory observations")
+        for selector in request["memory"]:
+            observed = values.get(selector["name"])
+            if (not isinstance(observed, dict) or
+                    not isinstance(observed.get("address"), int) or
+                    not isinstance(observed.get("bytes"), str)):
+                raise TraceError(
+                    f"the trace has no {selector['name']} {phase} memory")
+            try:
+                payload = bytes.fromhex(observed["bytes"])
+            except ValueError:
+                raise TraceError(
+                    f"the {selector['name']} {phase} payload is not valid hex") from None
+            if len(payload) != selector["size"]:
+                raise TraceError(
+                    f"the {selector['name']} {phase} payload has the wrong extent")
+    for selector in request["memory"]:
+        if (memory["entry"][selector["name"]]["address"] !=
+                memory["exit"][selector["name"]]["address"]):
+            raise TraceError(
+                f"the {selector['name']} memory identity changed between entry and exit")
+    return record
 
 
 def _admit(observation: dict, request: dict, destination: Path) -> dict:
@@ -109,75 +180,37 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
     if status in ("incomplete", "no-invocation", "unknown-function",
                   "launch-failed"):
         return observation
-    function = observation.get("function") or {}
-    if function.get("frame") != request["function"]:
-        raise TraceError("the observed frame is not the declared function")
-    if function.get("entry_rva") != request["rva"]:
-        raise TraceError("the observation does not describe the declared RVA")
+    retained = observation.get("invocations")
+    if (not isinstance(retained, list) or not retained
+            or not isinstance(retained[0], dict)
+            or "function" not in retained[0]):
+        # Older retained observations project their one invocation at the top;
+        # an index-only retained list is not an authoritative invocation.
+        retained = [observation]
     image_base = observation.get("image_base")
     if not isinstance(image_base, int):
         raise TraceError("the trace has no loaded image base")
-    if function.get("frame_pc", -1) - image_base != int(request["rva"], 16):
-        raise TraceError("the observed entry does not match the declared RVA")
-    registers = observation.get("registers") or {}
-    if not isinstance(registers.get("entry"), dict) or not isinstance(registers.get("exit"), dict):
-        raise TraceError("the trace has no register observations")
-    for selector in request.get("registers", ()):
-        for phase in ("entry", "exit"):
-            value = registers[phase].get(selector)
-            if not isinstance(value, int) or isinstance(value, bool):
-                raise TraceError(
-                    f"the {selector} {phase} register was not observed")
-    if observation.get("returned") is not True:
-        raise TraceError("the function did not return to the caller")
-    invocation = request.get("invocation", 1)
+    admitted = [_admit_invocation(record, request, image_base)
+                for record in retained]
+    for index, record in enumerate(admitted, 1):
+        record.setdefault("invocation", index)
+    requested = request.get("invocation", 1)
     count = request.get("count", 1)
-    if observation.get("invocation") != invocation:
-        raise TraceError(
-            "the observation does not describe the requested invocation")
-    invocations = observation.get("invocations")
-    if (not isinstance(invocations, list) or not invocations
-            or len(invocations) > count):
-        raise TraceError(
-            "the observation does not retain the requested invocation count")
-    return_address = observation.get("return_address")
-    return_pc = observation.get("return_pc")
-    if (not isinstance(return_address, int) or not isinstance(return_pc, int)
-            or return_address != return_pc):
-        raise TraceError("the traced invocation did not return to the expected boundary")
-    thread_id = observation.get("thread_id")
-    return_thread_id = observation.get("return_thread_id")
-    if (not isinstance(thread_id, int) or not isinstance(return_thread_id, int)
-            or thread_id != return_thread_id):
-        raise TraceError("the return was observed on a different thread")
-    entry_rsp = observation.get("entry_rsp")
-    exit_rsp = observation.get("exit_rsp")
-    if (not isinstance(entry_rsp, int) or not isinstance(exit_rsp, int)
-            or exit_rsp != entry_rsp + 8):
-        raise TraceError("the traced invocation has no normal stack relationship")
-    memory = observation.get("memory") or {}
-    for phase in ("entry", "exit"):
-        values = memory.get(phase)
-        if not isinstance(values, dict):
-            raise TraceError(f"the trace has no {phase} memory observations")
-        for selector in request["memory"]:
-            record = values.get(selector["name"])
-            if (not isinstance(record, dict) or
-                    not isinstance(record.get("address"), int) or
-                    not isinstance(record.get("bytes"), str)):
-                raise TraceError(f"the trace has no {selector['name']} {phase} memory")
-            try:
-                payload = bytes.fromhex(record["bytes"])
-            except ValueError:
-                raise TraceError(
-                    f"the {selector['name']} {phase} payload is not valid hex") from None
-            if len(payload) != selector["size"]:
-                raise TraceError(f"the {selector['name']} {phase} payload has the wrong extent")
-    for selector in request["memory"]:
-        if (memory["entry"][selector["name"]]["address"] !=
-                memory["exit"][selector["name"]]["address"]):
-            raise TraceError(
-                f"the {selector['name']} memory identity changed between entry and exit")
+    chosen = next((record for record in admitted
+                   if record.get("invocation") == requested), None)
+    requested_admitted = chosen is not None
+    if chosen is None:
+        chosen = admitted[-1]
+    observation.update(chosen)
+    observation["invocations"] = [dict(record) for record in admitted]
+    observation["admission"] = {
+        "requested_invocation": requested,
+        "requested_count": count,
+        "captured": len(retained),
+        "admitted": len(admitted),
+        "selected": chosen.get("invocation"),
+        "complete": requested_admitted and len(admitted) >= count,
+    }
     display = request.get("display") or {}
     loaded = observation.get("loaded_libraries")
     if not isinstance(loaded, dict):
@@ -216,7 +249,7 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
             raise TraceError("the game window is not on the qualified display")
         if window.get("frontmost_is_target") is not False:
             raise TraceError("the game window is frontmost during acquisition")
-    observation["status"] = "observed"
+    observation["status"] = "observed" if requested_admitted else "incomplete"
     observation["image_base"] = image_base
     observation["return_address"] = observation.get("return_address")
     return observation

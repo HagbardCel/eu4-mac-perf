@@ -1123,6 +1123,11 @@ fragment float4 direct_fragment() {
                [](Trial &t) {
                    memset(t.attributes[0].name, 'A', sizeof(t.attributes[0].name));
                });
+        reject("missing texture bindings", "texture binding descriptors are missing",
+               [](Trial &t) {
+                   t.operation.value.draw.texture_binding_count = 1;
+                   t.operation.value.draw.texture_bindings = nullptr;
+               });
         reset();
         trial.operation.value.draw.state.scissor = true;
         trial.operation.value.draw.state.scissor_box[0] = -1;
