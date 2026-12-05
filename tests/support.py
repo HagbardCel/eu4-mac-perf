@@ -50,6 +50,13 @@ def direct(test, architecture: str = "arm64") -> Path:
         test.skipTest(f"direct-workload control is not built: {path}")
     return path
 
+def prepared(test, directory: Path) -> Path:
+    """The canonical serialized workload the native loader admits."""
+    from tools.workload_view import prepare
+
+    destination = scratch(test, prefix="eu4-prepared-")
+    return prepare(directory, destination / "input")
+
 def capture_library(test, architecture: str = "x86_64") -> Path:
     path = build(architecture) / "libeu4-gl-capture.dylib"
     if not path.is_file():

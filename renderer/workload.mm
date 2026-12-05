@@ -2151,128 +2151,6 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
     return validate_ordered(workload, reason, reason_size);
 }
 
-/* The sole historical compatibility boundary: normalize the frozen single-draw
- * serialized record into the canonical one-operation document before any typed
- * descriptor exists. Resource identities, mip limits, sampler state and every
- * required-field refusal are preserved; nothing the historical reader refused
- * becomes defaulted. */
-static Eu4Status normalize_single_draw(NSDictionary *root,
-                                       NSMutableDictionary **out,
-                                       char *reason, size_t size) {
-    NSDictionary *target = root[@"target"];
-    NSDictionary *program = root[@"program"];
-    if (![target isKindOfClass:NSDictionary.class]) {
-        return fail(reason, size, @"workload has no target");
-    }
-    if (![program isKindOfClass:NSDictionary.class]) {
-        return fail(reason, size, @"workload has no program");
-    }
-    if (target[@"color_texture"] != nil) {
-        return fail(reason, size,
-                    @"a single-draw target cannot alias a texture resource");
-    }
-    if (![root[@"state"] isKindOfClass:NSDictionary.class]) {
-        return fail(reason, size, @"workload has no state");
-    }
-    if (![root[@"draw"] isKindOfClass:NSDictionary.class]) {
-        return fail(reason, size, @"workload has no draw description");
-    }
-    if (![root[@"attributes"] isKindOfClass:NSArray.class]) {
-        return fail(reason, size, @"attribute must be an array");
-    }
-    if (![root[@"uniforms"] isKindOfClass:NSArray.class]) {
-        return fail(reason, size, @"uniform must be an array");
-    }
-    if (![root[@"samplers"] isKindOfClass:NSArray.class]) {
-        return fail(reason, size, @"sampler must be an array");
-    }
-    if (![root[@"textures"] isKindOfClass:NSArray.class]) {
-        return fail(reason, size, @"textures must be an array");
-    }
-    NSMutableDictionary *document = [root mutableCopy];
-    for (NSString *key in @[@"target", @"program", @"draw", @"state",
-                            @"attributes", @"uniforms", @"samplers",
-                            @"texture_bindings"]) {
-        [document removeObjectForKey:key];
-    }
-    NSMutableDictionary *target_record = [target mutableCopy];
-    target_record[@"id"] = @"target-0";
-    NSMutableDictionary *program_record = [program mutableCopy];
-    program_record[@"id"] = @"program-0";
-    document[@"targets"] = @[target_record];
-    document[@"programs"] = @[program_record];
-    document[@"output"] = @"target-0";
-    NSMutableDictionary *operation = [@{@"kind": @"draw", @"target": @"target-0",
-                                        @"program": @"program-0"} mutableCopy];
-    for (NSString *key in @[@"state", @"draw", @"attributes", @"uniforms",
-                            @"samplers", @"texture_bindings"]) {
-        if (root[key] != nil) operation[key] = root[key];
-    }
-    document[@"operations"] = @[operation];
-    *out = document;
-
-    if (root[@"textures"] == nil) {
-        return fail(reason, size, @"textures must be an array");
-    }
-    if (root[@"texture_bindings"] != nil) {
-        return [root[@"texture_bindings"] isKindOfClass:NSArray.class]
-                   ? EU4_OK
-                   : fail(reason, size, @"texture binding must be an array");
-    }
-    NSArray *records = eu4_io_array(root, @"textures");
-    if (records == nil) return fail(reason, size, @"textures must be an array");
-    NSMutableArray *resources = [NSMutableArray arrayWithCapacity:records.count];
-    NSMutableArray *bindings = [NSMutableArray arrayWithCapacity:records.count];
-    for (NSUInteger i = 0; i < records.count; i++) {
-        NSDictionary *record = records[i];
-        if (![record isKindOfClass:NSDictionary.class]) {
-            return fail(reason, size, @"texture %lu is not an object",
-                        (unsigned long)i);
-        }
-        NSString *identity = [NSString stringWithFormat:@"texture-%lu",
-                              (unsigned long)i];
-        NSMutableDictionary *resource = [NSMutableDictionary dictionary];
-        resource[@"id"] = identity;
-        for (NSString *key in @[@"target", @"target_name", @"levels"]) {
-            if (record[key] != nil) resource[key] = record[key];
-        }
-        NSMutableDictionary *sampler = [NSMutableDictionary dictionary];
-        for (NSString *key in @[@"min_filter", @"mag_filter", @"wrap_s",
-                                @"wrap_t"]) {
-            if (record[key] != nil) sampler[key] = record[key];
-        }
-        id gl = record[@"gl_sampler"];
-        if (gl != nil) {
-            if (![gl isKindOfClass:NSDictionary.class] ||
-                !eu4_io_number(gl[@"base_level"]) ||
-                !eu4_io_number(gl[@"max_level"])) {
-                return fail(reason, size,
-                            @"legacy texture has incomplete mip level limits");
-            }
-            /* Keep the original numeric fields so the canonical decoder
-               applies the signed descriptor domain. */
-            resource[@"base_level"] = gl[@"base_level"];
-            resource[@"max_level"] = gl[@"max_level"];
-            NSMutableDictionary *extras = [gl mutableCopy];
-            [extras removeObjectForKey:@"base_level"];
-            [extras removeObjectForKey:@"max_level"];
-            sampler[@"gl_sampler"] = extras;
-        } else {
-            resource[@"base_level"] = @0;
-            resource[@"max_level"] = @0;
-        }
-        NSMutableDictionary *binding = [NSMutableDictionary dictionary];
-        if (record[@"unit"] != nil) binding[@"unit"] = record[@"unit"];
-        binding[@"texture"] = identity;
-        binding[@"sampler"] = sampler;
-        [resources addObject:resource];
-        [bindings addObject:binding];
-    }
-    document[@"textures"] = resources;
-    operation[@"texture_bindings"] = bindings;
-    return EU4_OK;
-}
-
 static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
                                char *reason, size_t reason_size) {
     NSData *body = [NSData dataWithContentsOfFile:
@@ -2312,7 +2190,12 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
     loader.buffer_capacity = resources.count;
 
     NSDictionary *document = root;
-    if (root[@"operations"] != nil) {
+    if (root[@"operations"] == nil) {
+        return fail(reason, reason_size,
+                    @"a historical single-draw workload must be prepared by the "
+                    @"Python workload boundary before native loading");
+    }
+    {
         static NSString *const single_keys[] = {
             @"target", @"program", @"draw", @"state", @"attributes", @"uniforms",
             @"samplers", @"texture_bindings"};
@@ -2323,17 +2206,6 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
                             @"descriptors");
             }
         }
-    } else {
-        if (root[@"targets"] != nil || root[@"programs"] != nil ||
-            root[@"output"] != nil) {
-            return fail(reason, reason_size,
-                        @"a single-draw workload cannot also carry ordered descriptors");
-        }
-        NSMutableDictionary *normalized = nil;
-        Eu4Status status = normalize_single_draw(root, &normalized, reason,
-                                                 reason_size);
-        if (status != EU4_OK) return status;
-        document = normalized;
     }
     Eu4Status status = load_ordered(&loader, workload, document, reason,
                                     reason_size);
