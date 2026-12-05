@@ -226,8 +226,7 @@ struct Eu4MetalResources {
     std::vector<const Eu4MetalProgram *> supplied_programs;
     size_t seed_buffer_count = 0;
     size_t seed_texture_count = 0;
-    bool ordered = false;
-    bool incremental = false;
+    bool incremental = false;   /* immutable execution mode fixed at preparation */
 };
 
 static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
@@ -2578,6 +2577,10 @@ Eu4Status metal_complete_submission(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no prepared execution or command buffer was supplied");
     }
+    if (resources->incremental) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the incremental context completes through the incremental entry");
+    }
     if (resources->command == nil || resources->command != command) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the command buffer is not the one associated with this "
@@ -3364,6 +3367,18 @@ static Eu4Status execute_lifecycle(Eu4MetalResources *resources,
                                     reason_size);
 }
 
+Eu4Status metal_prepare_incremental(id<MTLDevice> device,
+                                   const Eu4Workload *workload,
+                                   const Eu4MetalProgram *const *programs,
+                                   size_t program_count,
+                                   Eu4MetalResources **out, char *reason,
+                                   size_t reason_size) {
+    Eu4Status status = metal_prepare(device, workload, programs, program_count,
+                                     out, reason, reason_size);
+    if (status == EU4_OK) (*out)->incremental = true;
+    return status;
+}
+
 Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
                                   id<MTLCommandBuffer> command, char *reason,
                                   size_t reason_size) {
@@ -3375,7 +3390,6 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "an incremental execution cannot use the ordered entry");
     }
-    resources->ordered = true;
     if (resources->execution_failed) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; no later operation is admitted");
@@ -3436,11 +3450,10 @@ Eu4Status metal_incremental_create_buffer(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context or index was supplied");
     }
-    if (resources->ordered) {
+    if (!resources->incremental) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "an ordered execution cannot use the incremental entry");
+                          "the context was prepared for ordered execution");
     }
-    resources->incremental = true;
     if (payload.size != 0 && payload.data == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the buffer payload is malformed");
@@ -3487,11 +3500,10 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context, texture or index was supplied");
     }
-    if (resources->ordered) {
+    if (!resources->incremental) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "an ordered execution cannot use the incremental entry");
+                          "the context was prepared for ordered execution");
     }
-    resources->incremental = true;
     Eu4Status admitted = eu4_workload_admit_texture(texture, reason, reason_size);
     if (admitted != EU4_OK) return admitted;
     const Eu4TextureLevel *base = eu4_gfx_texture_level(texture, 0);
@@ -3543,11 +3555,10 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context, operation or command buffer");
     }
-    if (resources->ordered) {
+    if (!resources->incremental) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "an ordered execution cannot use the incremental entry");
+                          "the context was prepared for ordered execution");
     }
-    resources->incremental = true;
     if (resources->execution_failed) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; no later operation is admitted");
@@ -3679,6 +3690,10 @@ Eu4Status metal_incremental_complete(Eu4MetalResources *resources,
     if (resources == NULL || command == nil) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context or command buffer was supplied");
+    }
+    if (!resources->incremental) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the ordered context completes through the ordered entry");
     }
     if (resources->command == nil || resources->command != command) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,

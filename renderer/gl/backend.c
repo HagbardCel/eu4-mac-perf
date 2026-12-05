@@ -105,8 +105,7 @@ struct Eu4GlResources {
     bool *buffer_alive;
     Eu4Texture *texture_descriptors;
     bool *texture_alive;
-    bool ordered;      /* an ordered execution entry has been used */
-    bool incremental;  /* an incremental execution entry has been used */
+    bool incremental;  /* immutable execution mode fixed at preparation */
 };
 
 static Eu4Status reflect_uniforms(GLuint program, Eu4GlUniform **out,
@@ -1512,11 +1511,10 @@ Eu4Status gl_incremental_create_buffer(Eu4GlResources *resources, Eu4Bytes paylo
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context or index was supplied");
     }
-    if (resources->ordered) {
+    if (!resources->incremental) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "an ordered execution cannot use the incremental entry");
+                          "the context was prepared for ordered execution");
     }
-    resources->incremental = true;
     if (payload.size != 0 && payload.data == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the buffer payload is malformed");
@@ -1556,11 +1554,10 @@ Eu4Status gl_incremental_create_texture(Eu4GlResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context, texture or index was supplied");
     }
-    if (resources->ordered) {
+    if (!resources->incremental) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "an ordered execution cannot use the incremental entry");
+                          "the context was prepared for ordered execution");
     }
-    resources->incremental = true;
     Eu4Status admitted = eu4_workload_admit_texture(texture, reason, reason_size);
     if (admitted != EU4_OK) return admitted;
     if (resources->texture_capacity >= UINT32_MAX) {
@@ -1606,11 +1603,10 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context or operation was supplied");
     }
-    if (resources->ordered) {
+    if (!resources->incremental) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "an ordered execution cannot use the incremental entry");
+                          "the context was prepared for ordered execution");
     }
-    resources->incremental = true;
     if (resources->execution_failed) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; no later operation is admitted");
@@ -1685,6 +1681,14 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
     return EU4_OK;
 }
 
+Eu4Status gl_prepare_incremental(const Eu4Workload *workload,
+                                 Eu4GlResources **out, char *reason,
+                                 size_t reason_size) {
+    Eu4Status status = gl_prepare(workload, out, reason, reason_size);
+    if (status == EU4_OK) (*out)->incremental = true;
+    return status;
+}
+
 Eu4Status gl_execute_operation(Eu4GlResources *resources, size_t index,
                                char *reason, size_t reason_size) {
     if (resources == NULL) {
@@ -1695,7 +1699,6 @@ Eu4Status gl_execute_operation(Eu4GlResources *resources, size_t index,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "an incremental execution cannot use the ordered entry");
     }
-    resources->ordered = true;
     if (resources->execution_failed) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; no later operation is admitted");
@@ -1722,6 +1725,12 @@ Eu4Status gl_bind(Eu4GlResources *resources, char *reason, size_t reason_size) {
     if (resources == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no prepared workload was supplied");
+    }
+    if (resources->incremental || resources->workload->operation_count == 0 ||
+        resources->workload->operations == NULL) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the legacy single-draw binding requires an ordered "
+                          "workload with operations");
     }
     const Eu4Operation *operation = &resources->workload->operations[0];
     if (operation->kind != EU4_OP_DRAW) {

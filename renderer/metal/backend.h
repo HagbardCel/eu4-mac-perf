@@ -120,6 +120,14 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                         size_t program_count, Eu4MetalResources **out,
                         char *reason, size_t reason_size);
 
+/* Prepare an incremental Metal execution context; the mode is fixed here. */
+Eu4Status metal_prepare_incremental(id<MTLDevice> device,
+                                   const Eu4Workload *workload,
+                                   const Eu4MetalProgram *const *programs,
+                                   size_t program_count,
+                                   Eu4MetalResources **out, char *reason,
+                                   size_t reason_size);
+
 /* Execute the next operation in workload order. The single-draw form is the
  * one-operation special case: callers execute index 0. Only the next admissible
  * operation may execute; a failure is sticky and prevents any successor. The

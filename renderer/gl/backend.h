@@ -37,6 +37,12 @@ typedef struct Eu4GlResources Eu4GlResources;
 Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
                      char *reason, size_t reason_size);
 
+/* Prepare an incremental execution context: the seed declares programs,
+ * targets and target-owned storage only. The mode is fixed here. */
+Eu4Status gl_prepare_incremental(const Eu4Workload *workload,
+                                 Eu4GlResources **out, char *reason,
+                                 size_t reason_size);
+
 /* Execute one operation in workload order. The single-draw form is the
  * one-operation special case of the same execution model: callers that used
  * to submit one draw call this with index 0. */

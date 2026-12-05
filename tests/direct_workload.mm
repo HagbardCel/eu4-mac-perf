@@ -672,7 +672,8 @@ static int run_incremental_metal(NSString *input, NSString *output) {
         return 4;
     }
     Eu4MetalResources *incremental = NULL;
-    if (metal_prepare(device, &seed_workload, table, 2, &incremental, reason,
+    if (metal_prepare_incremental(device, &seed_workload, table, 2, &incremental,
+                                  reason,
                       sizeof(reason)) != EU4_OK) {
         fprintf(stderr, "incremental metal seed failed: %s\n", reason);
         return 4;
@@ -1244,7 +1245,8 @@ static int run_incremental_control(NSString *input, NSString *output) {
     }
     Eu4GlResources *incremental = NULL;
     Eu4GlResources *ordered = NULL;
-    if (gl_prepare(&seed_workload, &incremental, reason, sizeof(reason)) !=
+    if (gl_prepare_incremental(&seed_workload, &incremental, reason,
+                               sizeof(reason)) !=
             EU4_OK ||
         gl_prepare(&immutable, &ordered, reason, sizeof(reason)) != EU4_OK) {
         fprintf(stderr, "incremental preparation failed: %s\n", reason);
