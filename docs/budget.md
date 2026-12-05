@@ -249,11 +249,12 @@ print(counts, sum(counts.values()))
 ## Phase C incremental execution closure
 
 Measured with the grouped census above at the frozen source closure
-`59db65bd0acb1c33b8b511fe5e75876352b28ba5`. The previous reviewed head was
-`7958d14d264676616d94fbeb59ef193ca60fdd8b`; the Phase C D revision was
-`f0538298a832c940044514e31b7e373016dc82b4`.
+`59db65bd0acb1c33b8b511fe5e75876352b28ba5`. The Phase A boundary is
+`685b6131` (30,896); the Phase B/C stack produces the D revision
+`f0538298a832c940044514e31b7e373016dc82b4`; the localized correction produces
+`59db65bd`.
 
-| Responsibility | Plan head `685b6131` | Phase C D `f0538298` | Corrected `59db65bd` | Phase C net | Correction net |
+| Responsibility | Phase A boundary `685b6131` | D revision `f0538298` | Corrected `59db65bd` | Combined B/C growth | Correction |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Canonical workload contract | 3,135 | 3,628 | 3,632 | +497 | +4 |
 | OpenGL backend | 1,455 | 1,906 | 1,914 | +459 | +8 |
@@ -269,25 +270,33 @@ Measured with the grouped census above at the frozen source closure
 | Tests | 8,612 | 10,022 | 10,157 | +1,545 | +135 |
 | **Total** | **30,896** | **34,272** | **34,449** | **+3,553** | **+177** |
 
+The +3,553 growth since the Phase A boundary covers **both** Phase B and Phase
+C (`685b6131` → `59db65bd`); it is not a Phase C-only figure. Phase B alone
+(through `73c65d88`) is +364 (31,260); Phase C (through `59db65bd`) is +3,189;
+the localized correction is +177 over the D revision. The Phase C allocation
+was 600–900 lines, so the Phase C growth exceeds it by 2,289–2,589 lines.
+
 The complete corrected revision delta over the same seven maintained source
 files is +1,290 / −1,143 raw lines (net +147) from the previous reviewed head,
 not the narrower +1,067 / −1,097 (net −30) reported for the D revision. The
 reconciliation excludes stacked-PR #337 changes and documentation, so the two
-figures measure the same PR #338 source boundary. The difference is the correction pass itself:
-+342 / −165 (net +177), which adds the mandated negative controls and their
-actual incremental entry points while removing the superseded fill shaders,
-the ignored observation parameter, the no-op ordered finish, the duplicate GL
-readback wrappers and the repeated Metal completion/readback mechanics.
-Relative to the D revision the net is a small increase, not a reduction; no
-unrelated infrastructure was reopened to meet a line count.
+figures measure the same PR #338 source boundary. The difference is the
+correction pass itself: +342 / −165 (net +177), which adds the mandated
+negative controls and their actual incremental entry points while removing the
+superseded fill shaders, the ignored observation parameter, the no-op ordered
+finish, the duplicate GL readback wrappers and the repeated Metal
+completion/readback mechanics. Relative to the D revision the net is a small
+increase, not a reduction; no unrelated infrastructure was reopened to meet a
+line count.
 
-Deviation from the earlier proposed ceilings:
+Deviation from the proposed ceilings:
 
-- Preferred whole-workbench target **34,000**: over by **449**.
-- Exceptional workbench maximum **35,000**: within by **551**.
+- Preferred completed-workbench target **34,000**: over by **449**.
+- Previously proposed Phase C pause ceiling **33,000**: over by **1,449**.
 - Architectural target **29,500**: over by **4,949**.
-- Phase C allocation **600–900**: actual Phase C growth **3,553**, over by
-  **2,653–2,953**.
+- The earlier 35,000 exceptional-workbench proposal does not authorize this
+  boundary and is not treated as an accepted ceiling.
 
-The 34,449 boundary is therefore an exceptional-ceiling outcome and requires
-operator review; it is not automatically accepted.
+The 34,449 boundary is a final budget exception and requires operator
+acceptance. It is not automatically accepted, and the excess was not removed by
+deleting scientific controls or reopening unrelated code.

@@ -91,7 +91,7 @@ below. No full-frame exactness is claimed.
   The frame's cube draws were not selected for state observation in the
   development run. The selected Metal observation path is independently
   qualified on the synthetic ordered fixture (see the
-  [authoritative G2 receipt](../../status.md#current-integrated-qualification)),
+  [retained G2 receipt](../../status.md#historical-receipt-index)),
   not on the authentic frame.
 
 ## Composite state check and dependency diagnostics
@@ -224,7 +224,7 @@ zero-filled unobserved-array-tail assumption.
 
 The canonical workload, converter and receipt are retained as **research
 diagnostics** under `$EU4_EVIDENCE_ROOT/research/g2/menu-frame/`. The current
-[authoritative G2 receipt](../../status.md#current-integrated-qualification)
+[retained G2 receipt](../../status.md#historical-receipt-index)
 qualifies the redevelopment infrastructure and observation mechanism, not this
 authentic frame. No `workloads/menu-frame` input, reference set or mandatory
 frame case is admitted; the authentic menu frame remains **unqualified** until

@@ -22,8 +22,8 @@ commit, which does not alter the qualified sources.
 | Verdict | Independent `pass`; all ten mandatory cases `exact`; `independent: true`, `focused: false` |
 | Provenance | Candidate and validator clean and distinct; the validator compiled the trusted closure from its own checkout and materialised only the candidate allowlist from the immutable commit |
 | Environment | macOS build `26A434`, arm64; Xcode clang and SDK `27.2` identities recorded in the report |
-| Protected references | The qualification wrote only its fresh output; `original/`, `import/` and `workloads/` were not modified |
-| Final source census | 34,449 maintained physical LOC: 449 above the preferred 34,000 workbench target, 551 below the exceptional 35,000 maximum and 4,949 above the 29,500 architectural target. [Accounting](budget.md) |
+| Protected references | `original/`, `import/` and `workloads/` contain 3,816 regular files, matching the retained 3,816-file inventory; the qualification, observation and differential wrote only under `qualification/` and `research/`, so no protected reference was modified |
+| Final source census | 34,449 maintained physical LOC: 449 above the preferred 34,000 completed-workbench target, 1,449 above the previously proposed Phase C pause ceiling of 33,000, and 4,949 above the 29,500 architectural target. [Accounting](budget.md) |
 | Maintained Python suite | 144 tests, 138 pass, 0 failures, 6 skips (`GHIDRA_INSTALL`/`JAVA_HOME` not provisioned) |
 | Native DSH integration | 9 tests, all pass |
 | Native builds and controls | arm64 and x86_64 CMake builds complete; the ordered direct-workload control and the unified incremental control pass on both architectures |
@@ -31,8 +31,8 @@ commit, which does not alter the qualified sources.
 | Incremental execution | Development-verified; the ten mandatory cases are ordered workloads and do not exercise the incremental entry points. [Scope](knowledge/renderer/incremental_execution.md) |
 | Phases D–F | Unimplemented. No authentic acquisition (D), thin live `_Gfx*` integration (E) or three-way differential (F) was started. |
 | Autonomous migration | No autonomous migration session occurred. |
-| Budget decision | The 34,449 boundary is an exceptional-ceiling outcome and requires operator review; it is not automatically accepted. |
-| Integration | PR #338's branch was updated to this closure and `redevelopment` was fast-forwarded from `dac6b496` to it; PR #337 (`685b6131`) is an ancestor, so both reach redevelopment with the qualified source `59db65bd` preserved. |
+| Budget decision | The 34,449 boundary is a final budget exception and requires operator acceptance; it is not automatically accepted. |
+| Integration | PR #337 merged 2026-12-05. PR #338's source is integrated in `redevelopment` (fast-forward from `dac6b496`); the PR is closed administratively without a merge commit after this documentation-only reconciliation. The qualified source `59db65bd` is preserved. |
 
 ## Consolidated redevelopment qualification (2026-12-04)
 
@@ -60,7 +60,7 @@ clean and distinct.
 ## Corrective boundary (2026-12-04)
 
 The N01–N17 corrective pass is committed on `plan/redevelopment-2026` (PR #337,
-open and unmerged). This section records that historical boundary; the Phase C
+merged 2026-12-05). This section records that historical boundary; the Phase C
 closure above supersedes it as the current status. The corrective boundary is
 **not** independently qualified and no autonomous migration session was started. Findings, dispositions, verification
 and the decisions required are recorded in the
@@ -89,7 +89,7 @@ and the decisions required are recorded in the
 | Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
 | Evidence discovery and inspection | Implemented | One bounded, pageable inventory of declared evidence metadata and canonical inspection of a workload operation, resource or program. Payloads are not read. Reference inputs may name `evidence:` diagnostics under `research/` only. Tool-level path admission refuses protected references; the DSH shell/file read boundary is not established. |
 | Original-process capture | Implemented and development-verified | Isolated interception, exactly-once forwarding, executable/library identity, protected output admission and acquisition scope admission. |
-| Independent qualification | Current: ten-case aggregate `pass` | `62294822` candidate and validator, clean distinct checkouts; all ten mandatory cases `exact`; receipt above. |
+| Independent qualification | Current: Phase C ten-case aggregate `pass` | `59db65bd` candidate and validator, clean distinct checkouts; all ten mandatory cases `exact`; Phase C receipt above. The `62294822` consolidated receipt is historical. |
 | Static reverse engineering | Implemented | Ghidra query interface through `tools/research.py`; findings in `docs/knowledge/functions/`. |
 | Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. |
 | Original-function differential | Implemented for two functions | One experiment declares the candidate function, resolved original function identity and comparison scope, runs the original window as emulated-original evidence and the reconstructed function through the trusted generic host, and compares the complete declared effects. Development roles/protocols/comparison live in `renderer/engine/function_experiments.py`; the trusted qualification observation adapter is compiled from the validator. The Ghidra controls are two positive whole-function original/candidate comparisons (`_GfxSetConstantBuffer`, `_GfxForceWireframe`) and one original-identity refusal integration; offset-`0x20`, uncompared-region and identity/scope violations are falsified. See [function-differential.md](knowledge/functions/function-differential.md). |
@@ -142,7 +142,7 @@ The menu-frame reproduction is regression detection against the previous
 candidate output, not original-EU4 equivalence and not admission of the frame.
 See [the reconstruction note](knowledge/renderer/menu_frame_reconstruction.md).
 
-## Workbench expansion verification (development)
+## Workbench expansion verification (historical development record; final counts in the Phase C receipt above)
 
 Executed on the expanded source closure; none of these results is independent
 qualification.
@@ -155,7 +155,7 @@ qualification.
 | Native tool surface | `eu4_replay` ordered observations, `eu4_compare` image and manifest modes, `eu4_translate` and `eu4_inspect` route through the existing CLIs; path admission and mixed-mode refusal are unchanged |
 | Evidence discovery and inspection | the evidence root's existing workload, function, rendering, qualification and research records are enumerated without reading payloads; a declared operation, resource or program is inspectable |
 | Native scientific tools | `eu4_research`, `eu4_emulate`, `eu4_replay`, `eu4_compare`, `eu4_inspect`, `eu4_translate`, `eu4_qualify`, and Phase B `eu4_function_compare` (candidate-rooted differential over an admitted authentic or emulated original) and `eu4_trace` (authentic acquisition with operator-bound prerequisites and model selectors only) |
-| Diagnostic access | native tools admit read-only `evidence:research/...` inputs for inspection, reference comparison, replay and translation; directories are walked and nested symlinks or entries resolving outside the research class are refused. This is path admission, not proof of protected-reference read denial: the external DSH sandbox and operator must enforce read isolation, and the current development session runs with full file access. |
+| Diagnostic access | native tools admit read-only `evidence:research/...` inputs for inspection, reference comparison, replay and translation; directories are walked and nested symlinks or entries resolving outside the research class are refused. This is path admission, not proof of protected-reference read denial. Additional agent-wide read isolation is not established and is not a mandatory completion gate (operator-accepted limitation); the current development session runs with full file access. |
 | Authentic shader inventory | 310 of 317 menu-frame draws translate (15 of 17 programs). A captured array prefix is admitted only when every executable access is a constant index inside it; prog-262 and prog-346 access element 22 and are refused |
 | Focused translation controls | exact GL/Metal output for a target-backed sampler parameter, explicit LOD, active vertex-stage sampling, cube sampling and fragment derivative sign |
 | RGB8 target semantics | a clear with non-unit alpha, a draw that writes alpha, target-backed sampling and readback are exact between GL and Metal; the absent alpha is observed as one |
@@ -164,7 +164,7 @@ qualification.
 | Vertex-attribute conversion | normalized UByte4, constant attributes, 2/3/4-component GL_SHORT and 3-float default-component reconstruction are exact between GL and Metal |
 | Second-function control | `_GfxForceWireframe` executes through the same host and comparison as `_GfxSetConstantBuffer`; a corrupted stored byte, a canary byte, a wrong value and a wrong pre-state are each detected |
 | Emulated-original control | Ghidra P-code execution of `_GfxForceWireframe` reports five executed instructions, the stored byte and preserved RAX/RBP; `_GfxSetConstantBuffer` reports fifteen executed instructions, word count 4, the stored buffer pointer, dirty byte 1 and no undeclared accesses; deliberately truncated regions report `unsupported` with classified undeclared reads/writes; a one-step bound reports an incomplete execution |
-| Native observation control | four authentic `_GfxSetConstantBuffer` invocations captured through LLDB at slot 0, selector `-1`, first dword `0x10`: word count `4`, buffer pointer stored, dirty byte set, RBP preserved; the corrected v2 also verifies entry/exit memory address identity, the return PC, invocation thread and stack relationship |
+| Native observation control | six authentic `_GfxSetConstantBuffer` invocations captured through LLDB at slot 0, selector `-1`, first dword `0x10`: word count `4`, buffer pointer stored, dirty byte set, RBP preserved; the corrected v2 also verifies entry/exit memory address identity, the return PC, invocation thread and stack relationship; v5 records the corrected window/lifecycle evidence and v6 records the Phase C closure observation and its authentic differential |
 | Image diagnostics | divergence extent, per-channel errors and bounded sample pixels are reported in addition to exact equality |
 
 The authentic inventory result is a translation-coverage result. It does not
@@ -173,9 +173,12 @@ evidence contradiction is not resolved by tooling.
 
 ## Authoritative independent qualification
 
-The current authoritative receipt is the consolidation qualification recorded
-above. It supersedes the G2 infrastructure receipt for this closure while the
-G2 result remains in the historical index.
+The current authoritative receipt is the Phase C closure qualification
+recorded above: `59db65bd` candidate and validator in distinct clean checkouts,
+report SHA-256 `6826f6f130ce6d7751783172fd9c486ded3eadfba4117a894c65647ef4dfba07`.
+The `62294822` consolidated redevelopment receipt and the G2 infrastructure
+receipt are historical. The mandatory corpus establishes ordered rendering
+regression acceptance; incremental execution remains development-verified.
 
 The ten mandatory cases all returned `exact` with `independent: true`,
 `focused: false` and aggregate verdict `pass`. The retained report records the
@@ -209,10 +212,11 @@ report SHA-256. Historical receipts are provenance, not current authority.
 - Metal refuses framebuffer sRGB conversion, alpha test, colour logic
   operations, polygon offset, non-default depth range and instanced draws. These
   are explicit refusals, not approximations.
-- Authentic live function observation and continuous rendering acquisition are
-  the next development priority (Phases B–D), not yet implemented. Native
-  function observation exists as an operator-authorized, bounded tool; the native
-  live tools and the authentic original-side differential are not yet exposed.
+- Authentic live function observation (Phase B) is implemented through the
+  operator-authorized bounded tools: six `_GfxSetConstantBuffer` observations and
+  an authentic-original differential are retained. Continuous rendering
+  acquisition (Phase D), live `_Gfx*` integration (Phase E) and the live
+  three-way original/GL/Metal differential (Phase F) are not implemented.
   Multi-frame execution is development-tested with synthetic two-frame
   workloads; authentic frame sequences and startup execution are not acquired or
   replayed.
@@ -227,8 +231,24 @@ report SHA-256. Historical receipts are provenance, not current authority.
   are translated; biased/gradient/projective sampling and Fine/Coarse
   derivatives are refused with the construct named. The unobserved tail of a
   captured array prefix is zero and is never read by the original executable.
-- The consolidated candidate requires a reviewed validator revision and a new
-  independent aggregate run before any qualified claim.
+- The Phase C closure is independently qualified at `59db65bd`; any further
+  source change requires a new reviewed validator revision and aggregate run.
+
+### Retained Phase C limitations
+
+- Incremental execution is development-verified through synthetic native
+  acceptance, not independently qualified; the ten mandatory cases are ordered
+  workloads.
+- No incremental clear and no general dynamic program or target creation.
+- No authentic continuous rendering acquisition.
+- No live `_Gfx*` integration.
+- No live three-way original/OpenGL/Metal differential.
+- No autonomous migration session occurred, and no new development package is
+  authorized.
+- Ordinary common/backend preflight refusals are nonterminal and leave a valid
+  context usable. Failures during native preparation may be terminal; some
+  unsupported vertex-binding allocation conditions are discovered during
+  preparation rather than preflight, and no recovery machinery is provided.
 
 ## Recovery
 

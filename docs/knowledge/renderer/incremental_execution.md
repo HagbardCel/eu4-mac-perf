@@ -32,9 +32,12 @@ tables, and each newly supplied operation is admitted against those tables.
   operation.
 - On Metal, sampler capability admission and the required mip depth are
   established before the submission is associated. An unsupported incremental
-  clear is refused before association as an ordinary refusal, so an otherwise
-  valid context remains usable after it. The same applies to ordinary
-  admission refusals.
+  clear is refused before association as an ordinary refusal.
+- Ordinary common and backend preflight refusals are nonterminal and leave an
+  otherwise valid context usable. Failures during native preparation may be
+  terminal: some unsupported vertex-binding allocation conditions are discovered
+  while preparing the draw rather than during preflight, and the execution then
+  fails. No recovery machinery is provided for that accepted limitation.
 
 ## Admitted incremental domain
 
@@ -50,11 +53,13 @@ tables, and each newly supplied operation is admitted against those tables.
 - **Metal sampling.** Every incremental sampled binding reuses the ordered
   `required_mip_depth` check: the prepared allocation must support the sampler's
   required depth. Mipmapped target-backed sampling remains refused.
-- **Operations.** Draw, buffer update, buffer recreate/destroy, texture
-  update/recreate/destroy and the ordinary lifecycle refusals. Incremental
-  clears are refused. A `frame` operation is a no-op on this path; incremental
-  presentation and frame semantics remain adapter concerns and are not
-  established here.
+- **Operations.** Draw, buffer update, buffer destroy, texture update and
+  texture destroy, plus the ordinary lifecycle refusals. Incremental clears are
+  refused. Same-slot recreation of a live allocation is not exercised by the
+  incremental acceptance and is not part of the demonstrated domain; replacement
+  uses distinct, newly created indices. A `frame` operation is a no-op on this
+  path; incremental presentation and frame semantics remain adapter concerns and
+  are not established here.
 - The admitted draw domain is the ordered draw domain: single-sample RGBA8/RGB8
   colour targets where the backend admits them, no instancing, no nonzero base
   vertex, and the backend's captured-state requirements. No new capability is

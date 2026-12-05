@@ -623,12 +623,12 @@ declares no levels. `output` names the attachment the adapter reads back.
 | `draw` | `target`, `program`, `state`, `draw`, `attributes`, `uniforms`, `samplers`, `texture_bindings` | Restores the complete captured state, binds the persistent resources and submits exactly one draw. |
 | `clear` | `target`, `mask`, `color`, `depth`, `stencil`, `state` | Binds the target, restores the captured clear state and issues the recorded `glClear` mask. |
 | `buffer_update` | `buffer`, `offset`, `data` | Replaces bytes inside the declared allocation without allocating a new identity. Metal encodes a GPU-ordered blit from prepared immutable source bytes; an update that Metal's blit alignment cannot represent is refused never rounded. |
+| `texture_update` | `texture`, `level`, `data` | Replaces one declared uncompressed 2-D level's tight rows inside the existing texture object. Target-backed textures, compressed levels and undeclared levels are refused. |
 
 `mask` is the GL clear bit set (`16384` colour, `256` depth, `1024` stencil); a
-bit without a corresponding attachment is invalid. The operation names
-`texture_update` and `copy` are refused by the loader: no currently admitted
-canonical workload exercises their semantics, and they are not part of the typed
-contract.
+bit without a corresponding attachment is invalid. The `copy` (framebuffer-transfer) operation name is refused by the loader: it is
+not part of the typed contract. `texture_update` is admitted for a whole-level
+uncompressed 2-D update and executed by both backends.
 
 Both backends execute ordered workloads. The Metal backend prepares persistent
 native buffers, textures, targets and compiled programs once, assigns compact

@@ -35,9 +35,10 @@ once is a one-operation workload; there is no embedded single-draw descriptor
 set, compatibility accessor or backend branch. The frozen serialized single-draw
 records remain byte-identical input and are normalized by the loader before any
 typed descriptor exists. The typed contract contains exactly the executed kinds.
-Serialized operation names without an admitted execution record — a texture
-update or a framebuffer transfer — are refused explicitly by the loader rather
-than carried as placeholder descriptors.
+Serialized operation names without an admitted execution record — a framebuffer
+transfer — are refused explicitly by the loader rather than carried as
+placeholder descriptors. `texture_update` is an admitted operation for a
+whole-level uncompressed 2-D update.
 
 ## Representation, validity and capability
 
@@ -215,8 +216,12 @@ incremental entry refuses an ordered context.
 - Sampler capability admission and Metal's required mip depth happen before the
   submission is associated. An unsupported incremental clear is an ordinary
   refusal before association and does not fail an otherwise valid context.
-  Native preparation or encoding failures may remain terminal; the first-use
-  native program preparation failure is terminal on both backends.
+  Ordinary common and backend preflight refusals are nonterminal. Failures
+  during native preparation may be terminal: the first-use native program
+  preparation failure is terminal on both backends, and some unsupported
+  vertex-binding allocation conditions are discovered during preparation rather
+  than preflight. No recovery machinery is provided for that accepted
+  limitation.
 - The incremental acceptance compares independent known-pixel observations and
   compares the ordered workload only at the final durable targets. It does not
   establish intermediate ordered/incremental equivalence. The domain and scope

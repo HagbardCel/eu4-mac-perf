@@ -3,7 +3,9 @@
 Established by candidate execution in the reconstructed OpenGL and Metal
 backends with synthetic fixtures. The synthetic ordered workload is
 independently qualified at `e29f56b2f3237930818a019afd4c172f9d121ada`
-([authoritative receipt](../../status.md#current-integrated-qualification)); this
+([retained G2 receipt](../../status.md#historical-receipt-index)); the ordered GL
+and Metal cases are re-qualified in the current Phase C receipt
+([status](../../status.md#phase-c-incremental-execution-closure-2026-12-05)). This
 note remains synthetic evidence, not original-EU4 evidence, and states how the
 reconstructed execution model behaves as the prerequisite for testing retained
 original workloads later.
@@ -211,10 +213,12 @@ digests. The ordered Metal receipt verifies the exact final image, two
 independent byte-identical executions and seven selected intermediate
 observations in each execution. The intermediate observation mechanism is
 therefore qualified; the authentic frame remains unqualified.
-Framebuffer-to-texture transfers, texture updates, nonzero base vertices,
-instancing, multisampled attachments, ordered and clear-initialized Metal
-omission, and general depth/stencil precision equivalence have no execution
-record here; those operations are refused or their scope is bounded explicitly.
+Whole-level uncompressed 2-D texture updates are executed by both backends and
+exercised by the common acceptance. Framebuffer-to-texture transfers, nonzero
+base vertices, instancing, multisampled attachments, ordered and
+clear-initialized Metal omission, and general depth/stencil precision
+equivalence have no execution record here; those operations are refused or
+their scope is bounded explicitly.
 
 The full authentic frame is not exact, and the final-frame divergence's owner is
 unresolved. The trusted observer captures cube faces and cube sampler bindings;
