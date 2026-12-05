@@ -30,13 +30,13 @@ def image_rows(*rows: list[tuple[int, ...]], repeat: int = 1) -> bytes:
 class RenderingTests(unittest.TestCase):
     def test_native_observation_argument_rejects_malformed(self):
         executable = support.host(self, "gl")
+        fixture = support.prepared(self, support.FIXTURES / "tiny-gl")
         for value in ("0:0junk", "-1:2", "1:", "1:4294967296",
                       "18446744073709551616:1", "+1:2"):
             with self.subTest(value=value):
                 out = support.scratch(self)
                 completed = subprocess.run(
-                    [str(executable), "--input",
-                     str(support.FIXTURES / "tiny-gl"), "--out", str(out),
+                    [str(executable), "--input", str(fixture), "--out", str(out),
                      "--mode", "draw", "--observe", value],
                     capture_output=True, text=True)
                 self.assertEqual(completed.returncode, 2, value)
@@ -45,13 +45,13 @@ class RenderingTests(unittest.TestCase):
                               value)
         out = support.scratch(self)
         completed = subprocess.run(
-            [str(executable), "--input", str(support.FIXTURES / "tiny-gl"),
+            [str(executable), "--input", str(fixture),
              "--out", str(out), "--mode", "draw", "--observe"],
             capture_output=True, text=True)
         self.assertEqual(completed.returncode, 2)
         self.assertIn("missing value", completed.stderr)
         completed = subprocess.run(
-            [str(executable), "--input", str(support.FIXTURES / "tiny-gl"),
+            [str(executable), "--input", str(fixture),
              "--out", str(support.scratch(self)), "--mode", "draw",
              "--unknown", "value"], capture_output=True, text=True)
         self.assertEqual(completed.returncode, 2)
@@ -378,6 +378,19 @@ class RenderingTests(unittest.TestCase):
         document["output"] = "output"
         support.write_workload(directory, document)
         self.assert_backend_exact(directory, None, green * 4)
+
+    def test_backend_lifecycle_transitions_are_refused(self):
+        # The direct host calls the backend execution primitives without the
+        # serialized loader, so this is the live-boundary control: duplicate
+        # destruction, use after destruction, recreation while live and
+        # target-owned destruction are refused by GL and Metal.
+        direct = support.direct(self)
+        completed = subprocess.run(
+            [str(direct), "--lifecycle", "--input",
+             str(support.FIXTURES / "tiny-gl"), "--out",
+             str(support.scratch(self))],
+            capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_ordered_texture_destroy_recreate(self):
         # Sample the original texture, cross a submission boundary, destroy and

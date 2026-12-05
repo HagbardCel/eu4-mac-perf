@@ -1,9 +1,9 @@
 """Bounded emulated-original function experimentation through the pinned project.
 
 The complete observation is retained in an admitted candidate artifact; stdout
-carries a bounded summary so a multi-region experiment cannot exceed a tool
-result limit. The result remains emulated-original evidence, not native or live
-observation.
+carries the bounded classification so a multi-region experiment cannot exceed a
+tool result limit. The result remains emulated-original evidence, not native or
+live observation.
 """
 
 from __future__ import annotations
@@ -16,16 +16,15 @@ from pathlib import Path
 from tools import evidence, research
 
 
-def summary(document: dict, artifact: dict | None) -> dict:
+def summary(document: dict, artifact: dict) -> dict:
+    """Project the admitted classification, dropping the bulky observations."""
     result = document.get("result")
     bounded = {key: document.get(key) for key in
                ("operation", "status", "evidence_tier", "detail")}
     bounded["artifact"] = artifact
     if isinstance(result, dict):
-        bounded["result"] = {
-            key: result.get(key) for key in
-            ("status", "scope", "completion", "termination", "normal_return",
-             "executed_instructions", "max_steps", "access", "unsupported")}
+        bounded["result"] = {key: value for key, value in result.items()
+                             if key not in ("regions", "initial_registers", "registers")}
         bounded["result"]["regions"] = len(result.get("regions") or [])
     return bounded
 
@@ -54,8 +53,9 @@ def main(argv: list[str] | None = None) -> int:
     path = destination / "emulation.json"
     path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n",
                     encoding="utf-8")
-    artifact = {"path": str(path), "sha256": evidence.sha256_file(path)}
-    print(json.dumps(summary(document, artifact), indent=2, sort_keys=True))
+    print(json.dumps(summary(document, {"path": str(path),
+                                        "sha256": evidence.sha256_file(path)}),
+                     indent=2, sort_keys=True))
     # Every structured scientific result is a successful tool invocation; only a
     # malformed request or failed subprocess is an execution error.
     return 0

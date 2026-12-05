@@ -46,22 +46,7 @@ class ResearchTests(unittest.TestCase):
                     "program_name": "eu4", "image_base": BASE} | changes
         self.metadata.write_text(json.dumps(document), encoding="utf-8")
 
-    def _run(self, operation, target, raw=None, *, exit_code=0, raise_timeout=False, **kwargs):
-        self.runner.reset_mock()
-        self.request = None
-        def fake(command, **_):
-            self.request = json.loads(Path(command[-2]).read_text())
-            if raise_timeout:
-                raise TimeoutError("late")
-            if raw is not None:
-                Path(command[-1]).write_text(raw if isinstance(raw, str) else json.dumps(raw))
-            return subprocess.CompletedProcess(
-                [str(argument) for argument in command], exit_code, "", "")
-        self.runner.side_effect = fake
-        return research.query(operation, target, project_metadata=self.metadata, **kwargs)
-
-    def _run_emulate(self, request, raw=None, *, exit_code=0,
-                     raise_timeout=False, **kwargs):
+    def _invoke(self, call, raw, *, exit_code=0, raise_timeout=False):
         self.runner.reset_mock()
         self.request = None
         def fake(command, **_):
@@ -74,7 +59,20 @@ class ResearchTests(unittest.TestCase):
             return subprocess.CompletedProcess(
                 [str(argument) for argument in command], exit_code, "", "")
         self.runner.side_effect = fake
-        return research.emulate(request, project_metadata=self.metadata, **kwargs)
+        return call()
+
+    def _run(self, operation, target, raw=None, *, exit_code=0,
+             raise_timeout=False, **kwargs):
+        return self._invoke(
+            lambda: research.query(operation, target,
+                                   project_metadata=self.metadata, **kwargs),
+            raw, exit_code=exit_code, raise_timeout=raise_timeout)
+
+    def _run_emulate(self, request, raw=None, *, exit_code=0,
+                     raise_timeout=False, **kwargs):
+        return self._invoke(
+            lambda: research.emulate(request, project_metadata=self.metadata, **kwargs),
+            raw, exit_code=exit_code, raise_timeout=raise_timeout)
 
     def _emulation_response(self, **changes):
         result = {
@@ -84,21 +82,11 @@ class ResearchTests(unittest.TestCase):
             "entry_rva": "0x15ed175", "end_rva": "0x15ed182",
             "executed_instructions": 5, "max_steps": 64,
             "termination": "boundary", "status": "completed",
-            "writable_block": {"name": "ram", "address": "0x101de4000",
-                               "size": 0x10000},
             "regions": [{"address": "0x101de4000", "size": 16,
                          "access": "read_write", "pre": "00" * 16,
                          "post": "00" * 16}],
-            "stack": {"address": "0x101de5000", "size": 0x2000,
-                      "access": "read_write", "pre": "cc" * 0x2000,
-                      "post": "cc" * 0x2000},
-            "access": {"reads": 3, "writes": 1, "code_reads": 2,
-                       "code_writes": 0, "stack_reads": 1,
-                       "stack_writes": 0, "declared_reads": 0,
-                       "declared_writes": 1, "undeclared": 0,
-                       "undeclared_reads": 0, "undeclared_writes": 0,
-                       "executable_writes": 0},
-            "undeclared": [], "violations": [],
+            "access": {"undeclared": 0, "executable_writes": 0},
+            "violations": [],
             "initial_registers": {"RDI": "0x101de4000", "RSI": "0x7f",
                                   "RSP": "0x101de4ff8",
                                   "RIP": "0x1015ed175", "RAX": "0xdeadbeef"},
@@ -110,7 +98,7 @@ class ResearchTests(unittest.TestCase):
                                         "R12", "R13", "R14", "R15"],
                           "engine_registers": ["RSP", "RIP"],
                           "excluded_state": ["RFLAGS", "XMM"]},
-            "tool": {"name": "ghidra-pcode-emulator", "version": "12.2"},
+            "tool": {"name": "ghidra-pcode-emulator"},
             "unsupported": []}
         result.update(changes)
         return _response(status=result["status"], result=result)
@@ -131,7 +119,9 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(self.request["regions"][0]["address"], "0x101de4000")
         self.assertEqual(len(self.request["regions"][0]["bytes"]) // 2, 16)
         self.assertEqual(self.request["regions"][0]["access"], "read_write")
-        self.assertEqual(self.request["registers"], request["registers"])
+        self.assertEqual(self.request["registers"],
+                         {name: int(value, 0) for name, value in
+                          request["registers"].items()})
         self.assertEqual(document["project_metadata_sha256"],
                          evidence.sha256_bytes(self.metadata.read_bytes()))
 
@@ -171,8 +161,6 @@ class ResearchTests(unittest.TestCase):
                          ["0x101de4000", "0x101de4100"])
         # A write to executable memory is refused.
         executable = self._emulation_response()
-        executable["result"]["access"]["code_writes"] = 1
-        executable["result"]["access"]["writes"] = 2
         executable["result"]["access"]["executable_writes"] = 1
         executable["result"]["violations"] = [{
             "kind": "write", "classification": "executable_write",
@@ -277,7 +265,7 @@ class ResearchTests(unittest.TestCase):
                 "completion": "instruction_window", "termination": "return",
                 "normal_return": True, "executed_instructions": 3,
                 "max_steps": 64,
-                "access": {"reads": 3, "writes": 1, "undeclared": 0},
+                "access": {"undeclared": 0, "executable_writes": 0},
                 "unsupported": [],
                 "regions": [{"address": "0x101de4000", "size": 0x10000,
                              "pre": "00" * 0x10000, "post": "00" * 0x10000}],
@@ -504,13 +492,14 @@ if __name__ == "__main__":
 class EmulationIntegrationTests(unittest.TestCase):
     """Real Ghidra P-code execution; skipped unless explicitly provisioned."""
 
-    def test_force_wireframe_emulated_original(self):
-        install = os.environ.get("GHIDRA_INSTALL")
-        if not install or not os.environ.get("JAVA_HOME"):
+    def _require_project(self):
+        if not os.environ.get("GHIDRA_INSTALL") or not os.environ.get("JAVA_HOME"):
             self.skipTest("GHIDRA_INSTALL and JAVA_HOME are not provisioned")
-        project = evidence.root() / "original/ghidra_project.json"
-        if not project.is_file():
+        if not (evidence.root() / "original/ghidra_project.json").is_file():
             self.skipTest("the pinned Ghidra project is absent")
+
+    def test_force_wireframe_emulated_original(self):
+        self._require_project()
         request = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
                    "max_steps": 64,
                    "regions": [{"address": "0x101de4000", "size": 0x1A0,
@@ -546,12 +535,7 @@ class EmulationIntegrationTests(unittest.TestCase):
                          bytes.fromhex(limited["result"]["regions"][0]["pre"]))
 
     def test_function_invocation_emulated_original(self):
-        install = os.environ.get("GHIDRA_INSTALL")
-        if not install or not os.environ.get("JAVA_HOME"):
-            self.skipTest("GHIDRA_INSTALL and JAVA_HOME are not provisioned")
-        project = evidence.root() / "original/ghidra_project.json"
-        if not project.is_file():
-            self.skipTest("the pinned Ghidra project is absent")
+        self._require_project()
         handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
         request = {
             "entry_rva": "0x15ec36a", "end_rva": "0x15ec3b5",
@@ -581,12 +565,7 @@ class EmulationIntegrationTests(unittest.TestCase):
                          "conditional on the declared experiment state")
 
     def test_set_constant_buffer_emulated_original(self):
-        install = os.environ.get("GHIDRA_INSTALL")
-        if not install or not os.environ.get("JAVA_HOME"):
-            self.skipTest("GHIDRA_INSTALL and JAVA_HOME are not provisioned")
-        project = evidence.root() / "original/ghidra_project.json"
-        if not project.is_file():
-            self.skipTest("the pinned Ghidra project is absent")
+        self._require_project()
         handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
         request = {
             "entry_rva": "0x15ec36a", "end_rva": "0x15ec3b5",
@@ -647,5 +626,5 @@ class EmulationIntegrationTests(unittest.TestCase):
                 self.assertGreaterEqual(
                     document["result"]["access"]["undeclared"], 1)
                 self.assertTrue(any(item["kind"] == kind
-                                    for item in document["result"]["undeclared"]))
+                                    for item in document["result"]["violations"]))
 

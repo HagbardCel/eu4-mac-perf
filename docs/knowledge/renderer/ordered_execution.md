@@ -11,11 +11,25 @@ original workloads later.
 ## Resource identity and order
 
 - One declared buffer, texture, program or target identity corresponds to one
-  native object for the whole workload. Two identities with identical payloads
-  remain two objects.
+  native object for as long as that identity is live. Two identities with
+  identical payloads remain two objects. Destruction ends an identity;
+  recreation creates a new generation, not a mutation of the old one.
 - Prepared resources and linked programs are created once. Moving to the next
   operation never recreates an attachment, re-uploads a buffer or recompiles a
-  program.
+  program, except for the operation that explicitly recreates a resource.
+- A texture update changes one declared level in place. A texture recreate
+  requires a destroyed identity and is admitted only for single-level
+  uncompressed 2-D sampled storage. Target-owned storage cannot be destroyed or
+  recreated.
+- A Metal prepared draw retains sampler state and the canonical texture
+  identity, not the native texture object. Encoding resolves the current
+  generation, so a draw after recreation samples the new contents, while
+  already encoded commands keep the object they consumed. A destroyed or
+  missing texture is a precise execution failure, never a skipped binding.
+- Use after destruction, duplicate destruction, recreation while live and
+  recreation of target-owned storage are refused at the operation boundary, in
+  the loader for serialized workloads and in the backend for direct incremental
+  calls.
 - Operations execute in their declared order in one native context. A recorded
   clear is a rendering operation with its own captured state; attachment
   initialization is harness state and cannot be reordered with it. On Metal the
