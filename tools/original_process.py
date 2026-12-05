@@ -238,6 +238,10 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
     receipt = {"executable": str(executable), "library": str(library),
                "library_sha256": prepared["library"]["sha256"], "window_probes": [],
                "settings": None, "cleanup": None, "observed": False, "loaded": False}
+    def cancel(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    previous = signal.signal(signal.SIGTERM, cancel)
     game = None
     failure = None
     try:
@@ -279,18 +283,22 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
     except (OSError, ValueError, TimeoutError, LaunchError) as error:
         failure = str(error)
     finally:
-        cleanup = _stop_game(game.pid if game else None, owner_exited=False, deadline=deadline)
-        if game and cleanup["terminated"]:
-            game.wait(timeout=max(0.1, deadline - time.monotonic()))
-            cleanup["reaped"] = True
-        receipt["cleanup"] = cleanup
-        if cleanup["terminated"]:
-            receipt["settings"] = _restore_settings(settings, before)
-        receipt["failure"] = failure
-        receipt["ok"] = (receipt["observed"] and cleanup["terminated"] and cleanup["reaped"] and
-                         receipt["settings"]["restored"] and failure is None)
-        with (directory / "launch-receipt.json").open("x", encoding="utf-8") as file:
-            json.dump(receipt, file, indent=2, sort_keys=True)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        try:
+            cleanup = _stop_game(game.pid if game else None, owner_exited=False, deadline=deadline)
+            if game and cleanup["terminated"]:
+                game.wait(timeout=max(0.1, deadline - time.monotonic()))
+                cleanup["reaped"] = True
+            receipt["cleanup"] = cleanup
+            if cleanup["terminated"]:
+                receipt["settings"] = _restore_settings(settings, before)
+            receipt["failure"] = failure
+            receipt["ok"] = (receipt["observed"] and cleanup["terminated"] and cleanup["reaped"] and
+                             receipt["settings"]["restored"] and failure is None)
+            with (directory / "launch-receipt.json").open("x", encoding="utf-8") as file:
+                json.dump(receipt, file, indent=2, sort_keys=True)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
     return receipt
 
 
