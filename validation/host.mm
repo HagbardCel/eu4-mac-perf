@@ -215,7 +215,7 @@ int main(int argc, char **argv) {
                 manifest[@"input_sha256"] = @(digest);
                 NSData *updated = [NSJSONSerialization dataWithJSONObject:manifest
                                                                   options:0 error:NULL];
-                if (updated != nil) [updated writeToFile:manifest_path atomically:YES];
+                if (updated != nil) [updated writeToFile:manifest_path atomically:NO];
             }
         }
         free(observations);
