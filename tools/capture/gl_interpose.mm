@@ -921,6 +921,11 @@ static void capture_elements(GLenum mode, GLsizei count, GLenum type,
                  offset > UINT32_MAX ? @"index_offset_unsupported" : nil);
 }
 
+static void capture_end() {
+    capture_submission(nullptr, 0, __builtin_return_address(0), @"glEnd",
+                       [] { glEnd(); }, @"immediate_mode_unrepresented");
+}
+
 static void capture_clear(GLbitfield mask) {
     capture_submission(nullptr, mask, __builtin_return_address(0), @"glClear",
                        [&] { glClear(mask); });
@@ -1121,6 +1126,7 @@ __attribute__((used)) static const struct {
     {(const void *)capture_arrays, (const void *)glDrawArrays},
     {(const void *)capture_elements, (const void *)glDrawElements},
     {(const void *)capture_clear, (const void *)glClear},
+    {(const void *)capture_end, (const void *)glEnd},
     {(const void *)capture_copy, (const void *)glCopyTexSubImage2D},
     {(const void *)capture_lookup, (const void *)dlsym},
     {(const void *)capture_buffer_data<false>, (const void *)glBufferData},

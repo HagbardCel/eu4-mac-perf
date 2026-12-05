@@ -421,7 +421,13 @@ static NSDictionary *rendering_record(const Eu4GlObservation *observation, int p
     if (acquisition) {
         [record addEntriesFromDictionary:@{@"kind": @"draw", @"target": target_id,
                                            @"program": program_id}];
+        NSMutableArray *native_buffers = [NSMutableArray array], *native_textures = [NSMutableArray array];
+        for (size_t i = 0; i < w->buffer_count; i++)
+            [native_buffers addObject:allocation(*acquisition, @"buffer", observation->native_buffers[phase][i])];
+        for (size_t i = 0; i < w->texture_count; i++)
+            [native_textures addObject:allocation(*acquisition, @"texture", observation->native_textures[phase][i])];
         [mapping addEntriesFromDictionary:@{@"buffers": buffer_ids, @"textures": texture_ids,
+            @"native_buffers": native_buffers, @"native_textures": native_textures,
             @"program": program_id, @"native_program": native_program, @"target": target_id}];
     } else {
         [record addEntriesFromDictionary:@{@"format_version": @1, @"target": target,

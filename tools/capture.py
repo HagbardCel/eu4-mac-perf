@@ -391,6 +391,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                 not _integer(row["name"]) or row["name"] <= 0 or \
                 not _integer(row["generation"]) or row["generation"] < 0:
             raise EvidenceError("the resource lifecycle witness is malformed")
+    allocations = {"buffers": {}, "textures": {}}
     offset = 0
     context = None
     for sequence, event in enumerate(events):
@@ -434,6 +435,17 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             if sequence == 0 and not selection.get("start_clear"):
                 problems.append("the observed start does not satisfy the request")
             continue
+        for kind, field in (("buffers", "native_buffers"), ("textures", "native_textures")):
+            if "submissions" not in observation:
+                continue
+            identities = event[kind]
+            native = event[field]
+            if len(identities) != len(native) or len(set(native)) != len(native):
+                raise EvidenceError("native allocations do not match canonical resources")
+            for identity, witness in zip(identities, native, strict=True):
+                if not re.fullmatch(r"(buffer|texture)/[1-9][0-9]*/[0-9]+", witness) or \
+                        allocations[kind].setdefault(identity, witness) != witness:
+                    raise EvidenceError("a resource has conflicting native allocation witnesses")
         attributes, uniforms, samplers = (op[k] for k in ("attributes", "uniforms", "samplers"))
         for field, count in (("active_attributes", len(attributes)),
                              ("active_uniforms", len(uniforms) + len(samplers))):
