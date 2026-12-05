@@ -1143,11 +1143,18 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                                             reason_size);
                     if (status == EU4_OK && texture_index == EU4_NO_BUFFER) {
                         texture_index = (uint32_t)workload->texture_count;
-                        status = texture_content(
-                            observation, (uint32_t)unit, sampler_target,
-                            sampler.min_filter,
-                            &workload->textures[texture_index], reason,
-                            reason_size);
+                        Eu4Texture *texture = &workload->textures[texture_index];
+                        if (sampler_target == GL_TEXTURE_2D && observation->target_texture &&
+                            observation->target_texture(observation->attachment_owner, (uint32_t)native)) {
+                            texture->target = GL_TEXTURE_2D;
+                            GLint base = 0;
+                            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, &base);
+                            if (base || sampler.min_filter >= GL_NEAREST_MIPMAP_NEAREST)
+                                status = unsupported(reason, reason_size, "unsupported_target_texture_sampling");
+                        } else {
+                            status = texture_content(observation, (uint32_t)unit, sampler_target,
+                                                     sampler.min_filter, texture, reason, reason_size);
+                        }
                         if (status == EU4_OK) {
                             texture_names[texture_index] = (GLuint)native;
                             workload->texture_count++;

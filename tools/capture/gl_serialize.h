@@ -42,6 +42,7 @@ struct Eu4GlAcquisition {
     NSString *output;
 };
 
+bool eu4_gl_target_texture(void *owner, uint32_t name);
 bool eu4_gl_known_attachment(void *owner, const Eu4GlContinuity *witness);
 NSString *eu4_gl_append(Eu4GlAcquisition &acquisition, const Eu4GlObservation *observation,
                         NSMutableDictionary *mapping);

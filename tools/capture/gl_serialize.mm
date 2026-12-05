@@ -164,6 +164,11 @@ static NSDictionary *identified(NSDictionary *record, NSString *identity) {
     return result;
 }
 
+bool eu4_gl_target_texture(void *owner, uint32_t name) {
+    auto &a = *(Eu4GlAcquisition *)owner;
+    return a.target_ids[allocation(a, @"texture", name)] != nil;
+}
+
 bool eu4_gl_known_attachment(void *owner, const Eu4GlContinuity *witness) {
     auto &a = *(Eu4GlAcquisition *)owner;
     NSString *key = witness->draw_framebuffer

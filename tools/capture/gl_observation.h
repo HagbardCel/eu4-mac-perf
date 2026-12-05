@@ -82,6 +82,7 @@ typedef struct {
     bool skip_post_image;
     bool drawable_image;
     bool (*known_attachment)(void *, const Eu4GlContinuity *);
+    bool (*target_texture)(void *, uint32_t);
     void *attachment_owner;
     uint32_t native_program[2];
     int32_t uniform_probe;   /* capture only: 1 + a selected zero-based element */

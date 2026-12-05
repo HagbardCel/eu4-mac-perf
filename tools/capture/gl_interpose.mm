@@ -809,6 +809,7 @@ static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *calle
         Eu4GlObservation observation = {};
         observation.scope = EU4_GL_SCOPE_CAPTURE;
         observation.known_attachment = eu4_gl_known_attachment;
+        observation.target_texture = eu4_gl_target_texture;
         observation.attachment_owner = &tx.acquisition;
         observation.uniform_probe = g_config.uniform_probe;
         observation.skip_post_image = g_config.frames || tx.submissions.count + 1 != g_config.submissions;
@@ -966,6 +967,11 @@ static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_st
                 tx.status = @"incomplete";
                 tx.failure = @"resource_context_or_thread_changed";
             } else {
+                if ([kind isEqual:@"texture"] && ![action isEqual:@"delete"] &&
+                    eu4_gl_target_texture(&tx.acquisition, name)) {
+                    tx.status = @"unsupported";
+                    tx.failure = @"target_texture_cpu_mutation_unrepresented";
+                }
                 NSString *key = [NSString stringWithFormat:@"%@/%u", kind, name];
                 unsigned generation = [tx.acquisition.generations[key] unsignedIntValue];
                 if (new_storage) tx.acquisition.generations[key] = @(++generation);
