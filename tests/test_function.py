@@ -16,6 +16,14 @@ from tools.evidence import root
 from validation import function_compare as fc
 
 
+def _wireframe(host, value, size, workdir, pre=None):
+    """Build, serialize and execute one force-wireframe host input."""
+    spec = fc.force_wireframe_spec(
+        value, size, fc.wireframe_pattern(size) if pre is None else pre)
+    observed, error = fc.run_host(host, fc.protocol_text(spec), workdir)
+    return spec, observed, error
+
+
 class FunctionComparisonTests(unittest.TestCase):
     def corpus(self) -> tuple[object, object]:
         base = root() / "workloads/constant-buffer"
@@ -38,7 +46,7 @@ class FunctionComparisonTests(unittest.TestCase):
             if fc.path_label(fc.hexint(item["r9d"])) == "explicit_length"
             and item["buffer_first_dword"] is None)
         observed, error = fc.run_host(
-            host, fc._protocol_text(fc.scenario_protocol(scenario, context)),
+            host, fc.protocol_text(fc.scenario_protocol(scenario, context)),
             support.scratch(self))
         self.assertIsNone(error)
         expected = recorded[scenario["id"]]
@@ -72,30 +80,37 @@ class FunctionComparisonTests(unittest.TestCase):
         workdir = support.scratch(self)
         observations = {}
         for value in (0, 1, 0x7F, 0xFF):
-            failures, error = fc.run_force_wireframe(host, value, size, workdir)
+            sp, observed, error = _wireframe(host, value, size, workdir)
             self.assertIsNone(error)
-            self.assertEqual(failures, [], value)
-            observed, error = fc.run_host(
-                host, fc._protocol_text(fc.force_wireframe_protocol(value, size)),
-                workdir)
-            self.assertIsNone(error)
+            self.assertEqual(fc.compare_observation(sp, observed, None), [], value)
             observations[value] = observed
 
         observed = observations[0x7F]
+        # The host receives its initial object bytes explicitly, including when
+        # they differ from the historical synthetic pattern.
+        custom = bytes((index * 3 + 1) & 0xFF for index in range(size))
+        sp, explicit, error = _wireframe(host, 0x7F, size, workdir, custom)
+        self.assertIsNone(error)
+        self.assertEqual(bytes.fromhex(explicit["pre"]), custom)
+        self.assertEqual(
+            bytes.fromhex(explicit["post"]),
+            custom[:fc.FORCE_WIREFRAME_OFFSET] + b"\x7f"
+            + custom[fc.FORCE_WIREFRAME_OFFSET + 1:])
+        sp = fc.force_wireframe_spec(0x7F, size)
         post = bytearray.fromhex(observed["post"])
         post[fc.FORCE_WIREFRAME_OFFSET] ^= 0x01
-        altered = dict(observed, post=post.hex())
-        self.assertTrue(fc.compare_force_wireframe(0x7F, size, altered))
+        self.assertTrue(fc.compare_observation(
+            sp, dict(observed, post=post.hex()), None))
         post = bytearray.fromhex(observed["post"])
         post[0] ^= 0x01
-        altered = dict(observed, post=post.hex())
-        self.assertTrue(fc.compare_force_wireframe(0x7F, size, altered))
-        altered = dict(observed, value=0x7E)
-        self.assertTrue(fc.compare_force_wireframe(0x7F, size, altered))
+        self.assertTrue(fc.compare_observation(
+            sp, dict(observed, post=post.hex()), None))
+        self.assertTrue(fc.compare_observation(
+            sp, dict(observed, value=0x7E), None))
         pre = bytearray.fromhex(observed["pre"])
         pre[1] ^= 0x01
-        altered = dict(observed, pre=pre.hex())
-        self.assertTrue(fc.compare_force_wireframe(0x7F, size, altered))
+        self.assertTrue(fc.compare_observation(
+            sp, dict(observed, pre=pre.hex()), None))
 
     def test_force_wireframe_protocol_refusals(self):
         host = support.REPO_ROOT / ".build/arm64/eu4-function-host"
@@ -106,9 +121,8 @@ class FunctionComparisonTests(unittest.TestCase):
                 (0, 0x100, "bad-force-wireframe-extent"),
                 (0x100, fc.FORCE_WIREFRAME_SIZE, "bad-force-wireframe-value")):
             with self.subTest(value=value, size=size):
-                failures, error = fc.run_force_wireframe(
-                    host, value, size, workdir)
-                self.assertIsNone(failures)
+                _, observed, error = _wireframe(host, value, size, workdir)
+                self.assertIsNone(observed)
                 self.assertIn(message, error)
         completed = subprocess.run(
             [str(host)], input="unknown-function\n", capture_output=True,
