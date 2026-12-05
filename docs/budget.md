@@ -341,17 +341,17 @@ the accepted 34,449 exception. [Review closure and qualification](status.md#post
 
 The `redevelopment` base `e1970860` reproduces 34,128 LOC and the operator
 approved a cumulative cap of 35,453 LOC for the draft. The implementation
-at `c581099` has 35,427 maintained LOC, a net increase of 1,299 against the
+at `11dede7` has 35,450 maintained LOC, a net increase of 1,322 against the
 1,325 estimate.
 
 | Responsibility | Added | Removed | Net |
 | --- | ---: | ---: | ---: |
 | Native acquisition and interception | 711 | 166 | +545 |
 | Shared GL observation and serialization | 499 | 135 | +364 |
-| Python evidence and original-process integration | 413 | 125 | +288 |
+| Python evidence and original-process integration | 427 | 126 | +301 |
 | Qualification caller and build | 2 | 2 | 0 |
-| Tests | 129 | 27 | +102 |
-| **Total** | **1,754** | **455** | **+1,299** |
+| Tests | 140 | 28 | +112 |
+| **Total** | **1,779** | **457** | **+1,322** |
 
 The added native scope covers dispatch, ordering, native witnesses and resource
 projection. The Python changes reconcile source evidence and use the shared

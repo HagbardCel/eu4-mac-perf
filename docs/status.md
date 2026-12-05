@@ -8,17 +8,17 @@ section.
 
 [Draft PR #340](https://github.com/HagbardCel/eu4-mac-perf/pull/340) extends
 the `e1970860` baseline. The implementation is
-`c58109930878adce722f643445a7a8f20ce8f5e7`.
+`11dede72cb2f005c820dabb05601f6e1c7475ff2`.
 
 | Record | Result |
 | --- | --- |
-| Native capture controls | x86-64 single draw, selected multi-draw submission, indexed input, resolver-routed buffer mutation, partial clear, operation and byte limits, unsupported-state forwarding and corrupt evidence controls passed. Removing the load-bearing buffer mutation changes the replayed image. |
+| Native capture controls | x86-64 single draw, selected multi-draw submission, indexed input, resolver-routed buffer mutation, partial clear, operation and byte limits, unsupported-state forwarding and corrupt evidence controls passed. Removing the load-bearing buffer mutation changes the replayed image. A synthetic isolation failure terminated and reaped the owned process and restored the settings. A stale prepared directory is refused before launch. |
 | Persistent target | A synthetic interval retained seven draws and one clear over two targets. Draws sampled the producing target's canonical texture. The final reference matched exactly, with intermediate observations unsampled. |
 | Texture update and reuse | A synthetic whole-level update produced precisely the expected image. Omitting it changed four pixels. A separate deletion and recreation reused native name 1 and projected distinct canonical allocation identities. |
 | Development gate | Clean arm64 and x86-64 Release builds succeeded. All 138 Python tests ran with Ghidra/JDK provisioned and passed without skips. All 9 DSH integration tests passed. |
 | Development qualification self-test | The existing ten mandatory cases were `exact`. The aggregate verdict was `fail`, with `independent: false`, as required for a development self-test. |
 | Original acquisition | Launch authorization is pending. A fresh authentic interval, original frame and consecutive frames, bounded startup, and active interfaces for programs 262 and 346 remain unobserved by this branch. |
-| Independent qualification | The exact validator revision awaits approval. |
+| Independent qualification | Validator revision `c58109930878adce722f643445a7a8f20ce8f5e7` awaits approval. The subsequent original-process and Python test changes leave the native and qualification sources intact. |
 | Protected evidence | All 3,816 files matched before and after the development gate. The diagnostic inventory digest is `9670d0a5041f6661c6d4e6b39a1c566ebe2163a42eb3514b0a168f89cf332d3e`. |
 
 The frame projection requires witnessed back-buffer state immediately before
@@ -40,6 +40,8 @@ The development reports are under
 | `producer-consumer/comparison.json` | `bc848269fee24d71c0db3fdea56a410cb3236f394debcce55764bbda176ff053` |
 | `texture-update/control.json` | `12ae72637bf73c778598a7c5639d9c5567c81b6588d7d5ec219bf03ccf74c28d` |
 | `texture-generation/control.json` | `3ad79c452559cd5d5d2ecbba3e274fe174205c4ecf5b31b12f57944b366efc6c` |
+| `producer-consumer/association-negative.json` | `c64be135fad04743b49a356a21e2513e4befb44e5f1ff4e8d0090e246bc3dd13` |
+| `process-failure-final/capture/launch-receipt.json` | `1e36755e76eafb0cec3a8df0495d12523b910e62287d123722a29c080076b89d` |
 
 ## Phase C incremental execution closure (2026-12-05)
 
