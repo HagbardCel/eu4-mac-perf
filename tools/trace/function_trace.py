@@ -258,7 +258,6 @@ def main(debugger):
         observation["killed"] = killed
         observation["invocations"] = captured
         if captured:
-            observation.update(captured[0])
             observation["status"] = "captured"
         _write(spec, observation)
 

@@ -522,6 +522,24 @@ class RenderingTests(unittest.TestCase):
         support.write_workload(directory, document)
         self.assert_backend_exact(directory, None, reference)
 
+        # Recreated indices that reference a vertex outside the buffer are
+        # refused by the same temporal range validation.
+        directory, document, _ = support.ordered_continuity(
+            support.scratch(self))
+        support.add_resource(directory, document, "wide-indices",
+                             struct.pack("<6H", 0, 1, 2, 9, 9, 9))
+        operations = document["operations"]
+        update = next(index for index, operation in enumerate(operations)
+                      if operation.get("kind") == "buffer_update"
+                      and operation.get("buffer") == "indices")
+        operations[update:update + 1] = [
+            {"kind": "buffer_destroy", "buffer": "indices"},
+            {"kind": "buffer_recreate", "buffer": "indices",
+             "data": "wide-indices"}]
+        support.write_workload(directory, document)
+        support.assert_refusal(self, "gl", directory, None, "invalid_input",
+                               "span runs past")
+
     def test_ordered_buffer_recreate_uses_new_contents(self):
         # Analytically valid sequence: the original geometry fills the whole
         # target red; the recreated geometry fills only the left half green.

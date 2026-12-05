@@ -95,10 +95,9 @@ def admit_observation(directory: Path, *, invocation: int | None = None
     """
     destination = Path(directory)
     request = json.loads((destination / "request.json").read_text(encoding="utf-8"))
-    if invocation is not None:
-        request = dict(request, invocation=invocation)
     observation = json.loads((destination / "observation.json").read_text(encoding="utf-8"))
-    return _admit(observation, request, destination), request
+    # The original request is retained; an explicit selector is admission-time.
+    return _admit(observation, request, destination, selected=invocation), request
 
 
 def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
@@ -165,7 +164,8 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     return record
 
 
-def _admit(observation: dict, request: dict, destination: Path) -> dict:
+def _admit(observation: dict, request: dict, destination: Path,
+           selected: int | None = None) -> dict:
     names = [selector["name"] for selector in request["memory"]]
     if len(names) != len(set(names)):
         raise TraceError("the trace declares duplicate memory selector identities")
@@ -181,11 +181,15 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
                   "launch-failed"):
         return observation
     retained = observation.get("invocations")
-    if (not isinstance(retained, list) or not retained
-            or not isinstance(retained[0], dict)
-            or "function" not in retained[0]):
-        # Older retained observations project their one invocation at the top;
-        # an index-only retained list is not an authoritative invocation.
+    if not isinstance(retained, list) or not retained:
+        # The historical single-invocation representation projects the one
+        # record at the top level and retains an index-only list.
+        if isinstance(retained, list):
+            retained = [observation]
+        else:
+            raise TraceError("the trace retains no invocation list")
+    elif (len(retained) == 1 and isinstance(retained[0], dict)
+          and "function" not in retained[0] and "registers" not in retained[0]):
         retained = [observation]
     image_base = observation.get("image_base")
     if not isinstance(image_base, int):
@@ -194,23 +198,17 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
                 for record in retained]
     for index, record in enumerate(admitted, 1):
         record.setdefault("invocation", index)
-    requested = request.get("invocation", 1)
+    identities = [record.get("invocation") for record in admitted]
+    if len(identities) != len(set(identities)):
+        raise TraceError("the retained invocations have duplicate identities")
+    requested = selected if selected is not None else request.get("invocation", 1)
     count = request.get("count", 1)
     chosen = next((record for record in admitted
                    if record.get("invocation") == requested), None)
-    requested_admitted = chosen is not None
     if chosen is None:
-        chosen = admitted[-1]
-    observation.update(chosen)
-    observation["invocations"] = [dict(record) for record in admitted]
-    observation["admission"] = {
-        "requested_invocation": requested,
-        "requested_count": count,
-        "captured": len(retained),
-        "admitted": len(admitted),
-        "selected": chosen.get("invocation"),
-        "complete": requested_admitted and len(admitted) >= count,
-    }
+        raise TraceError(
+            "the requested invocation was not captured or admitted; "
+            f"available: {sorted(identities)}")
     display = request.get("display") or {}
     loaded = observation.get("loaded_libraries")
     if not isinstance(loaded, dict):
@@ -249,7 +247,17 @@ def _admit(observation: dict, request: dict, destination: Path) -> dict:
             raise TraceError("the game window is not on the qualified display")
         if window.get("frontmost_is_target") is not False:
             raise TraceError("the game window is frontmost during acquisition")
-    observation["status"] = "observed" if requested_admitted else "incomplete"
+    observation.update(chosen)
+    observation["invocations"] = [dict(record) for record in admitted]
+    observation["admission"] = {
+        "requested_invocation": requested,
+        "requested_count": count,
+        "captured": len(retained),
+        "admitted": len(admitted),
+        "selected": chosen.get("invocation"),
+        "complete": (len(admitted) >= count and requested <= len(admitted)),
+    }
+    observation["status"] = "observed"
     observation["image_base"] = image_base
     observation["return_address"] = observation.get("return_address")
     return observation

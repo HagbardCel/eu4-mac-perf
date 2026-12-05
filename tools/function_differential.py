@@ -223,6 +223,34 @@ def _build_identity(host: Path) -> dict:
     return identity
 
 
+def _incomplete_document(function: str, host: Path, original: dict,
+                         incomplete: dict, observation: dict | None,
+                         observation_source: Path | None) -> dict:
+    identity = _build_identity(host)
+    identity.update({
+        "original_function": original["name"],
+        "original_scope": original["scope"],
+        "original_entry_rva": original["entry_rva"],
+        "candidate_function": function,
+    })
+    return {
+        "format": FORMAT, "function": function,
+        "verdict": "incomplete", "execution": "not-run",
+        "observed": "unobserved", "completeness": "incomplete",
+        "failures": [], "uncompared_regions": [],
+        "unaccounted_effects": [],
+        "missing_observation": incomplete,
+        "identity": identity, "original": original,
+        "comparison": {},
+        "normalised_roles": {},
+        "evidence": {"tier": "authentic-original",
+                     "source": (str(observation_source)
+                                if observation_source else None)},
+        "original_observation": observation,
+        "emulated": None, "candidate": None,
+    }
+
+
 def evaluate(function: str, experiment: dict, host: Path,
              scratch: Path, *, observation: dict | None = None,
              observation_source: Path | None = None,
@@ -265,29 +293,8 @@ def evaluate(function: str, experiment: dict, host: Path,
         adapter_experiment, result, incomplete = _authentic_original(
             experiment, observation)
         if incomplete is not None:
-            identity = _build_identity(host)
-            identity.update({
-                "original_function": original["name"],
-                "original_scope": original["scope"],
-                "original_entry_rva": original["entry_rva"],
-                "candidate_function": function,
-            })
-            return {
-                "format": FORMAT, "function": function,
-                "verdict": "incomplete", "execution": "not-run",
-                "observed": "unobserved", "completeness": "incomplete",
-                "failures": [], "uncompared_regions": [],
-                "unaccounted_effects": [],
-                "missing_observation": incomplete,
-                "identity": identity, "original": original,
-                "comparison": {},
-                "normalised_roles": {},
-                "evidence": {"tier": "authentic-original",
-                             "source": (str(observation_source)
-                                        if observation_source else None)},
-                "original_observation": observation,
-                "emulated": None, "candidate": None,
-            }
+            return _incomplete_document(function, host, original, incomplete,
+                                        observation, observation_source)
         evidence = {"tier": "authentic-original",
                     "source": (str(observation_source)
                                if observation_source else None),
@@ -298,6 +305,12 @@ def evaluate(function: str, experiment: dict, host: Path,
         protocol = adapter["protocol"](roles)
         observed, error = fc.run_host(host, protocol, scratch)
         failures = adapter["compare"](roles, observed, error)
+    except experiments.MissingObservation as error:
+        return _incomplete_document(
+            function, host, original,
+            {"reason": "the required observation region is missing",
+             "role": error.role},
+            observation, observation_source)
     except experiments.ExperimentError as error:
         raise DifferentialError(str(error)) from None
     uncompared = roles.get("uncompared_regions") or []

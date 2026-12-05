@@ -536,7 +536,8 @@ class InspectionTests(unittest.TestCase):
         self.assertFalse(updates[0]["replaces"])
         partial = next(entry for entry in indexed["effective_resource_inputs"]["entries"]
                        if entry["established_by"] == 4)
-        self.assertFalse(partial["complete"])
+        self.assertEqual(partial["replacement_scope"], "update")
+        self.assertFalse(partial["replaces_declaration"])
         sampled = inspect(directory, operation=3)["selected"]["sampled_textures"]["entries"]
         surface = next(entry for entry in sampled if entry["texture"]["id"] == "surface")
         self.assertEqual(surface["target"], "scene")

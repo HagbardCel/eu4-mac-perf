@@ -290,7 +290,7 @@ def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
             resource_writes.append(
                 {"operation": other, "kind": kind,
                  "resource": candidate.get("texture"),
-                 "replaces": kind in ("texture_update", "texture_recreate"),
+                 "replaces": kind == "texture_recreate",
                  **{key: candidate.get(key) for key in
                     ("level", "data") if key in candidate}})
     for sample in textures:
@@ -305,16 +305,20 @@ def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
         kind, name = identity
         writes = [write for write in resource_writes if write["resource"] == name]
         latest = writes[-1] if writes else None
+        # A whole resource recreation replaces the declared allocation; a
+        # texture mip-level update replaces only that level; a partial buffer
+        # update composes with the declaration and earlier writes.
+        scope = (latest["kind"].removeprefix("texture_").removeprefix("buffer_")
+                 if latest else None)
+        replaced = (latest["kind"] in ("texture_recreate", "buffer_recreate")
+                    if latest else False)
         effective_inputs.append({
             "resource": name, "kind": kind,
             "initial_declaration": latest is None,
             "established_by": latest["operation"] if latest else None,
             "established_kind": latest["kind"] if latest else None,
-            # A whole-level texture write or a buffer recreation replaces the
-            # declared contents; a partial buffer update composes with them.
-            "complete": (latest is None or
-                         (latest["kind"] in ("texture_update", "texture_recreate",
-                                             "buffer_recreate"))),
+            "replacement_scope": scope,
+            "replaces_declaration": replaced,
         })
     return {
         "index": index,
@@ -323,7 +327,7 @@ def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
         "target": (dict(_find(_records(document, "targets"), target, "target")[1])
                    if isinstance(target, str) else None),
         "effective_resource_inputs": _bounded(effective_inputs, limit, offset),
-        "referenced_resources": _bounded(
+        "declared_resources": _bounded(
             [dict(workload_record(document, identity))
              for identity in _resource_identities(document, operation)],
             limit, offset),

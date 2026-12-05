@@ -195,6 +195,7 @@ const DEFINITIONS = [
       function: { type: 'string', required: true },
       experiment: { type: 'string', required: true },
       observation: { type: 'string' },
+      invocation: { type: 'integer' },
       host: { type: 'string' },
       out: { type: 'string', required: true },
     },
@@ -208,6 +209,9 @@ const DEFINITIONS = [
         argv.push('--observation', candidate(args.observation, 'observation', config))
       }
       if (args.host !== undefined) argv.push('--host', candidate(args.host, 'host', config))
+      if (args.invocation !== undefined) {
+        argv.push('--invocation', String(args.invocation))
+      }
       return argv
     },
   },
