@@ -3079,12 +3079,10 @@ static Eu4Status check_sampler_descriptors(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
-static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
-                                  size_t reason_size) {
-    const Eu4Workload *workload = resources->workload;
-    const size_t operations = workload->operation_count;
-    for (size_t i = 0; i < operations; i++) {
-        const Eu4Operation *operation = &workload->operations[i];
+static Eu4Status check_operation(Eu4MetalResources *resources,
+                                 const Eu4Workload *workload,
+                                 const Eu4Operation *operation, size_t i,
+                                 char *reason, size_t reason_size) {
         if (operation->kind == EU4_OP_DRAW) {
             const Eu4DrawOperation *draw = &operation->value.draw;
             if (draw->target >= resources->targets.size()) {
@@ -3205,6 +3203,17 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                               "operation %zu has an unknown kind", i);
         }
+    return EU4_OK;
+}
+
+static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
+                                  size_t reason_size) {
+    const Eu4Workload *workload = resources->workload;
+    for (size_t i = 0; i < workload->operation_count; i++) {
+        Eu4Status status = check_operation(resources, workload,
+                                           &workload->operations[i], i, reason,
+                                           reason_size);
+        if (status != EU4_OK) return status;
     }
     return EU4_OK;
 }
@@ -3524,8 +3533,6 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
     synthetic.buffer_count = resources->buffer_descriptors.size();
     synthetic.textures = resources->texture_descriptors.data();
     synthetic.texture_count = resources->texture_descriptors.size();
-    synthetic.operations = const_cast<Eu4Operation *>(operation);
-    synthetic.operation_count = 1;
     Eu4Status status = EU4_OK;
     const bool draw_operation = operation->kind == EU4_OP_DRAW;
     const bool update_operation = operation->kind == EU4_OP_BUFFER_UPDATE ||
@@ -3572,12 +3579,8 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
     char detail[512] = {0};
     if (draw_operation || update_operation) {
-        /* The one-operation typed view carries the runtime resource tables and
-         * the supplied operation to the existing per-operation admission. */
-        const Eu4Workload *saved = resources->workload;
-        resources->workload = &synthetic;
-        status = check_operations(resources, detail, sizeof(detail));
-        resources->workload = saved;
+        status = check_operation(resources, &synthetic, operation, 0, detail,
+                                 sizeof(detail));
         if (status != EU4_OK) {
             resources->execution_failed = true;
             return set_reason(reason, reason_size, status,
