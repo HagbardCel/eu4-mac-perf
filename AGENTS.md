@@ -110,8 +110,8 @@ Maintain one canonical owner per responsibility.
 The canonical typed and serialized workload contracts own rendering inputs.
 There is one native workload representation: resource tables and an ordered
 operation array. A single draw is a one-operation workload. Historical
-serialized shapes end at the loader boundary and never become a second native
-representation. Acquisition witnesses retain provenance and observation
+serialized shapes end at the Python preparation boundary and never become a
+second native representation; the native loader admits only the canonical form. Acquisition witnesses retain provenance and observation
 continuity. Consumers reuse canonical workload admission. Keep resource
 identity separate from payload identity across native state, serialization and
 comparison. Ordered

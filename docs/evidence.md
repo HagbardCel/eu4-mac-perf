@@ -77,6 +77,14 @@ declared metadata only, and reports program sources and identities, targets and
 attachments, render state, attributes, uniforms and samplers, sampled textures,
 preceding producers and later consumers.
 
+A historical single-draw workload is converted by
+`tools.workload_view.prepare()` into a derived canonical directory before native
+execution. The derived `preparation.json` records the source `workload.json`
+digest and the converter revision; replay adds `source_input` and
+`source_input_sha256` to the observation manifest while `input` and
+`input_sha256` identify the canonical artifact that actually executed. Payload
+bytes are shared, not copied, and the source evidence is never rewritten.
+
 The model-facing `eu4_inspect` tool exposes both operations. A model-supplied
 reference input may also use `evidence:<relative path>`, which resolves only
 under `$EU4_EVIDENCE_ROOT/research/`, the agent-readable diagnostic class.

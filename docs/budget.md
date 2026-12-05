@@ -5,7 +5,12 @@ By operator approval on 2026-12-04, the original 22,500 consolidation ceiling is
 superseded by an exceptional maximum of **24,175** maintained physical lines.
 The preferred target remains 24,000 and the architectural budget remains 29,500.
 
-**Measured current total: 31,248** at the Phase B frontier (the foundation boundary remains 30,896). Phase B added **352** lines (reverse engineering +165, agent integration +91, tests +96) within its 400-700 allocation; the foundation boundary remains within the proposed 31,100 ceiling.
+**Current branch measurement (2026-12-05): 33,988** on
+`plan/consolidation-completion` from `bfd6ff49` (34,449), a net of -461 and
+within the operator-accepted 34,449 exception. The Phase B figures below are
+historical.
+
+**Measured current total (historical Phase B): 31,248** at the Phase B frontier (the foundation boundary remains 30,896). Phase B added **352** lines (reverse engineering +165, agent integration +91, tests +96) within its 400-700 allocation; the foundation boundary remains within the proposed 31,100 ceiling.
 The Q01–Q08 closure measured 31,001; the acceptance preparation added 32; the
 process simplification removed 137 (shared −78, tests −45, research −14). The
 boundary is **within the proposed 31,100 exceptional foundation ceiling** by 204
@@ -301,3 +306,42 @@ The 34,449 boundary was accepted by the operator as the final budget exception
 on 2026-12-05. It exceeds the preferred 34,000 target by 449 and the proposed
 33,000 Phase C pause ceiling by 1,449. The excess was not removed by deleting
 scientific controls or reopening unrelated code.
+
+
+## Post-integration consolidation branch (2026-12-05)
+
+`plan/consolidation-completion` is rebased on the integrated `redevelopment`
+head `bfd6ff49` (34,449) and measures **33,988** maintained lines: 23,857
+implementation/enabling and 10,131 tests, a net of **-461**. It remains within
+the operator-accepted 34,449 exception and does not request a new ceiling.
+
+| Responsibility | `bfd6ff49` | Current | Net | Work package |
+| --- | ---: | ---: | ---: | --- |
+| Tests | 10,157 | 10,131 | -26 | S1/S2 test changes |
+| Reverse engineering | 1,841 | 1,603 | -238 | S1 |
+| Acquisition and replay (incl. `workload_view.py`) | 6,275 | 6,354 | +79 | S4 Python boundary |
+| Engine reconstruction | 774 | 605 | -169 | S2 |
+| Qualification | 2,828 | 2,849 | +21 | S2 +56, S4 +11, S3 -48 |
+| Workload contract | 3,247 | 3,119 | -128 | S4 native conversion removal |
+| Metal | 4,070 | 4,070 | 0 | shared incremental architecture retained |
+| OpenGL | 1,914 | 1,914 | 0 | shared incremental architecture retained |
+| Shared primitives | 866 | 866 | 0 | — |
+| Shader translation | 1,303 | 1,303 | 0 | — |
+| Agent integration | 1,095 | 1,095 | 0 | — |
+| Build | 79 | 79 | 0 | — |
+| **Total** | **34,449** | **33,988** | **-461** | |
+
+| Work package | Commit | Production net | Test net | Total net | Target |
+| --- | --- | ---: | ---: | ---: | ---: |
+| S1 emulation | `d29857ba` | -238 | -21 | -259 | 500-800 |
+| S4/S5 boundary and inspection | `1d658778` | -33 | +10 | -23 | 150-250 / 100-200 |
+| S2 function observation | `46a86e6e` | -115 | -16 | -131 | 250-450 |
+| S3 qualification | `6cf044dd` | -49 | +1 | -48 | 400-700 |
+| **Consolidation total** | | **-435** | **-26** | **-461** | 1,900-3,300 |
+
+The consolidation objective was **not met**: the actual net is -461. The
+estimate assumed more removable duplication than the code contained; the
+remaining bulk is pinned evidence/case data, required observation reporting and
+retained scientific controls. No formatting was compressed and no check was
+deleted to reach a target. No new budget approval is requested because the
+branch remains below the already accepted 34,449 exception.

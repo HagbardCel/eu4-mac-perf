@@ -33,8 +33,10 @@ programs, targets) and an ordered array of draw, clear and buffer-update
 operations that reference them by workload-local index. A workload that draws
 once is a one-operation workload; there is no embedded single-draw descriptor
 set, compatibility accessor or backend branch. The frozen serialized single-draw
-records remain byte-identical input and are normalized by the loader before any
-typed descriptor exists. The typed contract contains exactly the executed kinds.
+records remain byte-identical input and are converted once by
+`tools/workload_view.prepare()` into a canonical artifact; the native loader
+admits only that canonical representation. The typed contract contains exactly
+the executed kinds.
 Serialized operation names without an admitted execution record — a framebuffer
 transfer — are refused explicitly by the loader rather than carried as
 placeholder descriptors. `texture_update` is an admitted operation for a
