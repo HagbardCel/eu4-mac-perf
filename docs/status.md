@@ -36,22 +36,28 @@ commit, which does not alter the qualified sources.
 
 ## Post-integration consolidation branch (2026-12-05)
 
-`plan/consolidation-completion` (PR #339) is rebased on the integrated
-`redevelopment` head `bfd6ff49` and is **not independently qualified**. The
-qualified Phase C receipt above remains authoritative for `59db65bd`.
+`plan/consolidation-completion` (PR #339) is based on redevelopment
+`bfd6ff49`. Its reviewed implementation is frozen at
+`5264351d71abcbc1e1d686fb2b4e21701540a43b`. The subsequent documentation
+commit preserves the verified implementation and test closure.
 
 | Record | Value |
 | --- | --- |
-| Candidate revision | the `plan/consolidation-completion` head, from base `bfd6ff49`; unqualified |
-| Current source census | 34,128 maintained lines (24,010 implementation/enabling and 10,118 tests), 321 below the operator-accepted 34,449 ceiling |
+| Independent qualification | Approved candidate and validator `5264351d71abcbc1e1d686fb2b4e21701540a43b`, in distinct clean checkouts. Aggregate `pass`, all ten cases `exact`, arm64 on macOS build `26A434` |
+| Independent receipt | `$EU4_EVIDENCE_ROOT/qualification/pr339-5264351d-imPjmm/qualification.json`, SHA-256 `5f1d813564dd2d76ab728c53524163b1bfd1110ebd08cdd1c16294587f4c11e0` |
+| Ordered GL and Metal | GL and both Metal executions matched all 7 selected observations with established workload provenance. The report retains unsampled intervals. |
+| Prepared-source refusal | The regression retains an `invalid_provenance` case in the aggregate report and the subsequent case completes as `exact`. |
+| Trusted development self-test | All ten mandatory cases `exact` at `5264351d` with aggregate `fail` by design. Receipt SHA-256 `50c10ec6e92f9a4be2083601a1b7df53e24a777735fbacf00a3ed0033a4f3165` |
+| Current source census | [PR #339 current source census](budget.md#pr-339-current-source-census) |
 | Work delivered | S1 emulation consolidation (-259), S4/S5 Python historical boundary and inspection (-23), S2 one function serializer/parser/comparator (-131), S3 shared qualification runners (-48), review corrections R01-R09 (+288 production/test split) and S6 test consolidation (-301 tests) |
 | Review corrections | independent resource copies and derivation identity (R01/R02), explicit historical admission (R03), linear inspection with generation diagnostics (R04/R05), applicable final-output check (R06), strict observation types (R07), four-byte candidate effect accounting (R08) and actual Ghidra execution (R09); second pass verifies the native execution identity before attribution, admits observations before attribution without rewriting them, maps preparation/attribution failures into retained cases, simplifies resource-state output and tightens integer fields (R10-R17); the third pass pins the ordered reference and reconciles prepared identity, preserves each mutation’s resource, checks historical replay against specified synthetic pixels and creates preparation metadata exclusively (R18–R22) |
+| Clean native Release builds | arm64 and x86-64 completed. CMake configuration and native inputs are byte-identical between the second-review tree and the frozen implementation. |
 | Maintained Python suite | 137 tests, all pass; 0 skips with the provisioned Ghidra/JDK dependencies |
-| Native DSH integration | 9 tests, all pass |
-| Ghidra integration | instruction-window, whole-function, access, step-limit and original-versus-candidate controls executed against Ghidra 12.2 with a provisioned JDK |
+| Native DSH integration | 9 tests, all pass. The DSH source and test trees are byte-identical to the frozen implementation. |
+| Ghidra integration | instruction-window, whole-function, access, step-limit and original-versus-candidate controls executed against Ghidra 12.2 with JDK 27 |
 | Authentic observations | both retained `_GfxSetConstantBuffer` observations return `agree`/`complete`; a deliberate word-count defect is detected at context offset `0xc8` and restored agreement is re-established |
 | Historical conversion | both GL replays and the Metal replay match the historical workload identity and independently specified synthetic fixture pixels; unrelated workloads and missing, incorrect or receipt-inconsistent native identities are refused |
-| Protected evidence at second review | inventory unchanged before and after the gate: 3,816 regular files, digest `ab1735881dd2ff4292f131e63bd57390bade1ead1913e80e47014d5bcc043b12` |
+| Protected evidence | All 3,816 regular files in the protected workload, import and original trees matched before and after both the final development gate and independent qualification. The path-and-content inventory SHA-256 was `5c9bc3d6934d6b25787c1be22208c0ed0e281d6129435ab943bfff4a4d7998ef`. |
 | Superseded work | the branch's earlier execution-boundary liveness and incremental controls were dropped because redevelopment's D/E series owns that architecture |
 | Remaining | S6 saved 301 test lines (below the 500-900 target); S7 had no compliant change; Phases D-F remain unimplemented as recorded above |
 
