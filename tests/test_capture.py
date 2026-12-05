@@ -19,7 +19,7 @@ import unittest
 from unittest import mock
 
 from tests import support
-from tools import capture
+from tools import capture, original_process
 from tools.evidence import EvidenceError, sha256_bytes, workload_record
 from tools.replay import replay
 
@@ -487,6 +487,16 @@ class CaptureTests(unittest.TestCase):
                          str((directory / "request.json").resolve()))
         self.assertEqual(environment["DYLD_INSERT_LIBRARIES"],
                          str(library.resolve()))
+        def attempt_launch():
+            original_process.run_capture(
+                {"display": {}}, directory, executable=executable, library=library,
+                duration=20, lease_fds=(), display_env={})
+
+        with self.assertRaisesRegex(original_process.LaunchError, "bounded background"):
+            attempt_launch()
+        (directory / "observation.json").write_text("{}")
+        with self.assertRaisesRegex(original_process.LaunchError, "fresh prepared"):
+            attempt_launch()
         with self.assertRaises(capture.CaptureError):
             capture.prepare(support.scratch(self), executable=executable,
                             library=library, expected_width=0)
