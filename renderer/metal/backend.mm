@@ -1920,8 +1920,7 @@ static Eu4Status validate_sampler_descriptor(
     Eu4MetalResources *resources, const Eu4TextureBinding *binding,
     bool require_captured, Eu4MetalSamplerConfig *config, char *reason,
     size_t reason_size) {
-    const Eu4Workload *workload = resources->workload;
-    if (binding->texture_index >= workload->texture_count) {
+    if (binding->texture_index >= resources->textures.size()) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "a texture binding references a missing texture");
     }

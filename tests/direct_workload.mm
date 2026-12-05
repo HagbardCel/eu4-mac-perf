@@ -486,6 +486,35 @@ static const char incremental_fill_fragment_msl[] = R"MSL(
 using namespace metal;
 fragment float4 fmain() { return float4(1.0, 0.0, 0.0, 1.0); }
 )MSL";
+static const char incremental_sample_vertex_glsl[] =
+    "#version 120\nattribute vec2 in_POSITION;\nvarying vec2 v_uv;\n"
+    "void main() { v_uv = (in_POSITION + 1.0) * 0.5; "
+    "gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
+static const char incremental_sample_fragment_glsl[] =
+    "#version 120\nuniform sampler2D MapSampler;\nvarying vec2 v_uv;\n"
+    "void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n";
+static const char incremental_sample_vertex_msl[] = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+struct Vin { float2 position [[attribute(0)]]; };
+struct VOut { float4 position [[position]]; float2 uv; };
+vertex VOut vmain(Vin in [[stage_in]]) {
+    VOut out;
+    out.position = float4(in.position, 0.0, 1.0);
+    out.uv = (in.position + 1.0) * 0.5;
+    return out;
+}
+)MSL";
+static const char incremental_sample_fragment_msl[] = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+struct VOut { float4 position [[position]]; float2 uv; };
+fragment float4 fmain(VOut in [[stage_in]],
+                      texture2d<float> MapSampler [[texture(0)]],
+                      sampler MapSamplerSampler [[sampler(0)]]) {
+    return float4(MapSampler.sample(MapSamplerSampler, in.uv).rgb, 1.0);
+}
+)MSL";
 
 static int read_metal_pixels(id<MTLTexture> texture, uint8_t *pixels) {
     if (texture == nil) return 0;
@@ -531,7 +560,30 @@ static int run_incremental_metal(NSString *input, NSString *output) {
     program.attributes[0].components = 2;
     program.constants_binding = EU4_METAL_NO_BINDING;
     program.uniform_binding = EU4_METAL_NO_BINDING;
-    const Eu4MetalProgram *table[1] = {&program};
+    Eu4Program sample_source = {
+        .vertex = {(const uint8_t *)incremental_sample_vertex_glsl,
+                   sizeof(incremental_sample_vertex_glsl) - 1},
+        .fragment = {(const uint8_t *)incremental_sample_fragment_glsl,
+                     sizeof(incremental_sample_fragment_glsl) - 1}};
+    eu4_workload_set_shader_identities(&sample_source);
+    Eu4MetalProgram sample_program = {};
+    sample_program.vertex = {(const uint8_t *)incremental_sample_vertex_msl,
+                             sizeof(incremental_sample_vertex_msl) - 1};
+    sample_program.fragment = {(const uint8_t *)incremental_sample_fragment_msl,
+                               sizeof(incremental_sample_fragment_msl) - 1};
+    strcpy(sample_program.vertex_entry, "vmain");
+    strcpy(sample_program.fragment_entry, "fmain");
+    memcpy(sample_program.vertex_identity, sample_source.vertex_identity,
+           EU4_HASH_CAP);
+    memcpy(sample_program.fragment_identity, sample_source.fragment_identity,
+           EU4_HASH_CAP);
+    strcpy(sample_program.attributes[0].name, "in_POSITION");
+    sample_program.attributes[0].components = 2;
+    strcpy(sample_program.samplers[0].name, "MapSampler");
+    sample_program.samplers[0].stages = 0x2u;
+    sample_program.constants_binding = EU4_METAL_NO_BINDING;
+    sample_program.uniform_binding = EU4_METAL_NO_BINDING;
+    const Eu4MetalProgram *table[2] = {&program, &sample_program};
     Eu4Target target = {
         .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
         .color_bits = {8, 8, 8, 8}, .color_texture = -1,
@@ -596,13 +648,19 @@ static int run_incremental_metal(NSString *input, NSString *output) {
         fprintf(stderr, "incremental metal immutable invalid: %s\n", reason);
         return 4;
     }
+    Eu4Program seed_programs[2] = {source, sample_source};
+    Eu4Target targets[2] = {target, target};
     Eu4Workload seed_workload = immutable;
     seed_workload.buffers = NULL;
     seed_workload.buffer_count = 0;
     seed_workload.operations = NULL;
     seed_workload.operation_count = 0;
+    seed_workload.programs = seed_programs;
+    seed_workload.program_count = 2;
+    seed_workload.targets = targets;
+    seed_workload.target_count = 2;
     Eu4MetalResources *incremental = NULL;
-    if (metal_prepare(device, &seed_workload, table, 1, &incremental, reason,
+    if (metal_prepare(device, &seed_workload, table, 2, &incremental, reason,
                       sizeof(reason)) != EU4_OK) {
         fprintf(stderr, "incremental metal seed failed: %s\n", reason);
         return 4;
@@ -683,6 +741,105 @@ static int run_incremental_metal(NSString *input, NSString *output) {
     }
     if (memcmp(first_pixels, second_pixels, 64) == 0) {
         fail("the metal buffer update did not change the observation");
+    }
+    /* A genuine sampled-texture draw: the created texture's effective contents
+       are sampled over the full quad on the second target, compared with
+       independently known pixels and the equivalent ordered workload. */
+    Eu4SamplerState nearest = {
+        .min_filter = 0x2600u, .mag_filter = 0x2600u, .wrap_s = 0x812Fu,
+        .wrap_t = 0x812Fu, .wrap_r = 0x812Fu, .min_lod = -1000.0f,
+        .max_lod = 1000.0f, .lod_bias = 0.0f, .compare_mode = 0,
+        .compare_func = 0x0203u, .anisotropy = 1.0f,
+        .gl_sampler_captured = true};
+    Eu4TextureBinding sample_binding = {.unit = 0, .texture_index = 0,
+                                        .sampler = nearest};
+    Eu4SamplerBinding sample_sampler = {.name = "MapSampler", .unit = 0};
+    Eu4DrawOperation sample_draw = draw;
+    sample_draw.program = 1;
+    sample_draw.target = 0;
+    sample_draw.texture_bindings = &sample_binding;
+    sample_draw.texture_binding_count = 1;
+    sample_draw.samplers = &sample_sampler;
+    sample_draw.sampler_count = 1;
+    Eu4Operation sample_op = {.kind = EU4_OP_DRAW};
+    sample_op.value.draw = sample_draw;
+    Eu4Operation incremental_sample = sample_op;
+    incremental_sample.value.draw.target = 1;
+    id<MTLCommandBuffer> sampled = [queue commandBuffer];
+    if (metal_incremental_execute(incremental, &incremental_sample, sampled,
+                                  reason, sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "incremental metal sampled draw failed: %s\n", reason);
+        failures++;
+    }
+    id<MTLTexture> sampled_target = nil;
+    if (metal_prepare_readback(incremental, 1, sampled, &sampled_target, reason,
+                               sizeof(reason)) != EU4_OK) {
+        fail("incremental metal sampled readback failed");
+    }
+    [sampled commit];
+    [sampled waitUntilCompleted];
+    uint8_t sampled_pixels[64] = {0};
+    read_metal_pixels(sampled_target, sampled_pixels);
+    if (metal_incremental_complete(incremental, sampled, reason,
+                                   sizeof(reason)) != EU4_OK) {
+        fail("incremental metal sampled completion failed");
+    }
+    const uint8_t sampled_known[64] = {
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255};
+    if (memcmp(sampled_pixels, sampled_known, 64) != 0) {
+        fail("the sampled texture's known pixels were not reproduced");
+    }
+    Eu4TextureLevel sample_level = level;
+    sample_level.data = {red, sizeof(red)};
+    Eu4Texture sample_texture = {.target = 0x0DE1u, .base_level = 0,
+                                 .max_level = 0, .levels = &sample_level,
+                                 .level_count = 1};
+    Eu4Buffer sample_buffers[1] = {
+        {.bytes = {(const uint8_t *)vertices.bytes, (size_t)vertices.length}}};
+    Eu4Operation sample_ops[1] = {sample_op};
+    sample_ops[0].value.draw.program = 0;
+    Eu4Workload sample_workload = {
+        .buffers = sample_buffers, .buffer_count = 1,
+        .targets = &target, .target_count = 1,
+        .programs = &sample_source, .program_count = 1,
+        .textures = &sample_texture, .texture_count = 1,
+        .operations = sample_ops, .operation_count = 1, .output_target = 0};
+    if (eu4_workload_validate(&sample_workload, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fprintf(stderr, "sampled ordered workload invalid: %s\n", reason);
+        failures++;
+    } else {
+        const Eu4MetalProgram *sample_table[1] = {&sample_program};
+        Eu4MetalResources *ordered_sample = NULL;
+        if (metal_prepare(device, &sample_workload, sample_table, 1,
+                          &ordered_sample, reason, sizeof(reason)) != EU4_OK) {
+            fprintf(stderr, "sampled ordered preparation failed: %s\n", reason);
+            failures++;
+        } else {
+            id<MTLCommandBuffer> ordered_command = [queue commandBuffer];
+            if (metal_execute_operation(ordered_sample, 0, ordered_command,
+                                        reason, sizeof(reason)) != EU4_OK) {
+                fprintf(stderr, "sampled ordered draw failed: %s\n", reason);
+                failures++;
+            }
+            id<MTLTexture> ordered_texture = nil;
+            if (metal_prepare_readback(ordered_sample, 0, ordered_command,
+                                       &ordered_texture, reason,
+                                       sizeof(reason)) != EU4_OK) {
+                fail("sampled ordered readback failed");
+            }
+            [ordered_command commit];
+            [ordered_command waitUntilCompleted];
+            uint8_t ordered_pixels[64] = {0};
+            read_metal_pixels(ordered_texture, ordered_pixels);
+            if (memcmp(sampled_pixels, ordered_pixels, 64) != 0) {
+                fail("the sampled draw differs from the ordered replay");
+            }
+            metal_release(ordered_sample);
+        }
     }
     /* Retired references are refused. */
     uint8_t green[16] = {0, 255, 0, 255, 0, 255, 0, 255,
@@ -809,6 +966,51 @@ static int run_incremental_metal(NSString *input, NSString *output) {
     if (memcmp(final_pixels, indexed_pixels, 64) != 0) {
         fail("the metal indexed draw changed the geometry");
     }
+    /* Compact negative controls for the identified failure mechanisms. */
+    uint32_t bad_index = 0;
+    if (metal_incremental_create_buffer(incremental, {NULL, 8}, false,
+                                        &bad_index, reason,
+                                        sizeof(reason)) != EU4_INVALID_INPUT) {
+        fail("a null buffer payload was admitted");
+    }
+    Eu4Operation probe_op = draw_operation;
+    Eu4Attribute probe_attributes[1] = {attributes[0]};
+    probe_attributes[0].location = 31;
+    probe_op.value.draw.attributes = probe_attributes;
+    id<MTLCommandBuffer> probe = [queue commandBuffer];
+    if (metal_incremental_execute(incremental, &probe_op, probe, reason,
+                                  sizeof(reason)) == EU4_OK) {
+        fail("an attribute location outside the native domain was admitted");
+    }
+    Eu4DrawOperation probe_draw = sample_op.value.draw;
+    Eu4TextureBinding probe_binding = sample_binding;
+    probe_binding.unit = 16;
+    probe_draw.texture_bindings = &probe_binding;
+    probe_op = sample_op;
+    probe_op.value.draw = probe_draw;
+    id<MTLCommandBuffer> probe_sampler = [queue commandBuffer];
+    if (metal_incremental_execute(incremental, &probe_op, probe_sampler,
+                                  reason, sizeof(reason)) == EU4_OK) {
+        fail("a sampler unit outside the native domain was admitted");
+    }
+    probe_draw = draw_operation.value.draw;
+    probe_draw.draw.instance_count = 2;
+    probe_op = draw_operation;
+    probe_op.value.draw = probe_draw;
+    id<MTLCommandBuffer> probe_instance = [queue commandBuffer];
+    if (metal_incremental_execute(incremental, &probe_op, probe_instance,
+                                  reason, sizeof(reason)) == EU4_OK) {
+        fail("instancing was admitted");
+    }
+    uint8_t two_bytes[2] = {0, 0};
+    probe_op = buffer_update;
+    probe_op.value.buffer_update.offset = 2;
+    probe_op.value.buffer_update.data = {two_bytes, sizeof(two_bytes)};
+    id<MTLCommandBuffer> probe_blit = [queue commandBuffer];
+    if (metal_incremental_execute(incremental, &probe_op, probe_blit, reason,
+                                  sizeof(reason)) == EU4_OK) {
+        fail("a misaligned buffer blit was admitted");
+    }
     if (failures == 0) {
         NSData *data = [NSData dataWithBytes:final_pixels length:64];
         NSString *path =
@@ -867,6 +1069,13 @@ static int run_incremental_control(NSString *input, NSString *output) {
     program = (Eu4Program){.vertex = borrowed(vertex_source),
                            .fragment = borrowed(fragment_source)};
     eu4_workload_set_shader_identities(&program);
+    Eu4Program sample_source = {
+        .vertex = {(const uint8_t *)incremental_sample_vertex_glsl,
+                   sizeof(incremental_sample_vertex_glsl) - 1},
+        .fragment = {(const uint8_t *)incremental_sample_fragment_glsl,
+                     sizeof(incremental_sample_fragment_glsl) - 1}};
+    eu4_workload_set_shader_identities(&sample_source);
+    Eu4Program seed_programs[2] = {program, sample_source};
     Eu4TextureLevel level = {
         .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
         .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
@@ -990,8 +1199,8 @@ static int run_incremental_control(NSString *input, NSString *output) {
     seed_workload.buffer_count = 0;
     seed_workload.textures = NULL;
     seed_workload.texture_count = 0;
-    seed_workload.programs = &program;
-    seed_workload.program_count = 1;
+    seed_workload.programs = seed_programs;
+    seed_workload.program_count = 2;
     /* The seed declares only admitted programs and targets; the common ordered
        validation requires an operation, and the incremental caller supplies
        operations after preparation. */
@@ -1194,6 +1403,107 @@ static int run_incremental_control(NSString *input, NSString *output) {
     }
     step(12);
     compare_target(1, "indexed");
+    /* The same sampled-texture experiment on GL: the created texture's
+       effective contents sampled over the full quad, compared with the known
+       pixels and the equivalent ordered workload. */
+    Eu4TextureLevel sample_level = level;
+    sample_level.data = {blue, sizeof(blue)};
+    Eu4Texture sample_texture = {.target = 0x0DE1u, .base_level = 0,
+                                 .max_level = 0, .levels = &sample_level,
+                                 .level_count = 1};
+    uint32_t sample_index = 0;
+    if (gl_incremental_create_texture(incremental, &sample_texture,
+                                      &sample_index, reason,
+                                      sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "incremental sampled texture creation failed: %s\n",
+                reason);
+        failures++;
+    }
+    Eu4TextureBinding sampled_binding = {.unit = 0,
+                                         .texture_index = sample_index,
+                                         .sampler = sampler};
+    Eu4SamplerBinding sampled_sampler = {.name = "MapSampler", .unit = 0};
+    Eu4Operation sampled_draw = first;
+    sampled_draw.value.draw.program = 1;
+    sampled_draw.value.draw.target = 1;
+    sampled_draw.value.draw.attributes = replacement_attributes;
+    sampled_draw.value.draw.uniforms = NULL;
+    sampled_draw.value.draw.uniform_count = 0;
+    sampled_draw.value.draw.texture_bindings = &sampled_binding;
+    sampled_draw.value.draw.texture_binding_count = 1;
+    sampled_draw.value.draw.samplers = &sampled_sampler;
+    sampled_draw.value.draw.sampler_count = 1;
+    if (gl_incremental_execute(incremental, &sampled_draw, reason,
+                               sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "incremental sampled draw failed: %s\n", reason);
+        failures++;
+    }
+    uint8_t sampled_pixels[64] = {0};
+    if (gl_read_target(incremental, 1, sampled_pixels, reason,
+                       sizeof(reason)) != EU4_OK) {
+        fail("incremental sampled readback failed");
+    }
+    const uint8_t sampled_known[64] = {
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255};
+    if (memcmp(sampled_pixels, sampled_known, 64) != 0) {
+        fail("the sampled GL texture's known pixels were not reproduced");
+    }
+    Eu4Operation ordered_sample_op = sampled_draw;
+    ordered_sample_op.value.draw.target = 0;
+    ordered_sample_op.value.draw.program = 0;
+    ordered_sample_op.value.draw.attributes = share_attributes;
+    sampled_binding.texture_index = 0;
+    Eu4Buffer sample_buffer[1] = {
+        {.bytes = {(const uint8_t *)vertices.bytes, (size_t)vertices.length}}};
+    Eu4Workload sample_workload = {
+        .buffers = sample_buffer, .buffer_count = 1,
+        .targets = &targets[0], .target_count = 1,
+        .programs = &sample_source, .program_count = 1,
+        .textures = &sample_texture, .texture_count = 1,
+        .operations = &ordered_sample_op, .operation_count = 1,
+        .output_target = 0};
+    if (eu4_workload_validate(&sample_workload, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fprintf(stderr, "sampled GL ordered workload invalid: %s\n", reason);
+        failures++;
+    } else {
+        Eu4GlResources *sample_resources = NULL;
+        if (gl_prepare(&sample_workload, &sample_resources, reason,
+                       sizeof(reason)) != EU4_OK ||
+            gl_execute_operation(sample_resources, 0, reason,
+                                 sizeof(reason)) != EU4_OK) {
+            fprintf(stderr, "sampled GL ordered execution failed: %s\n",
+                    reason);
+            failures++;
+        } else {
+            uint8_t ordered_pixels[64] = {0};
+            if (gl_read_target(sample_resources, 0, ordered_pixels, reason,
+                               sizeof(reason)) != EU4_OK) {
+                fail("sampled GL ordered readback failed");
+            } else if (memcmp(sampled_pixels, ordered_pixels, 64) != 0) {
+                fail("the sampled GL draw differs from the ordered replay");
+            }
+        }
+        gl_release(sample_resources);
+    }
+    /* GL negative controls: a malformed payload and an attribute location
+       outside the native domain are refused before native execution. */
+    uint32_t bad_index = 0;
+    if (gl_incremental_create_buffer(incremental, {NULL, 8}, false, &bad_index,
+                                     reason, sizeof(reason)) != EU4_INVALID_INPUT) {
+        fail("a null GL buffer payload was admitted");
+    }
+    Eu4Operation probe_op = fifth;
+    Eu4Attribute probe_attributes[1] = {replacement_attributes[0]};
+    probe_attributes[0].location = 40;
+    probe_op.value.draw.attributes = probe_attributes;
+    if (gl_incremental_execute(incremental, &probe_op, reason,
+                               sizeof(reason)) == EU4_OK) {
+        fail("a GL attribute location outside the native domain was admitted");
+    }
     if (failures == 0) {
         NSData *data = [NSData dataWithBytes:incremental_pixels length:64];
         NSString *path = [output stringByAppendingPathComponent:@"incremental.bgra"];
