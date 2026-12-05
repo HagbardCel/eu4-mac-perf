@@ -1,10 +1,13 @@
-// Trusted executor for one declared `_GfxSetConstantBuffer` input.
+// Trusted executor for one declared reconstructed engine-function input.
 //
-// stdin: line 1 slot (decimal), line 2 selector (hex, optional 0x), line 3 buffer first dword
-// (hex) or `absent`, line 4 the 0x130-byte context pre-state (hex). The six-position ABI adapter
-// runs the reconstructed function; one JSON line reports the observed post-state and the role
-// checks. There is no path to the reference, so the host cannot agree by construction.
-// Diagnostics go to stderr with a nonzero exit status; nothing is printed on refusal.
+// stdin line 1 is the function identity; the remaining lines are that function's declared
+// host input. `_GfxSetConstantBuffer`: slot (decimal), selector (hex, optional 0x), buffer
+// first dword (hex) or `absent`, the 0x130-byte context pre-state (hex). `_GfxForceWireframe`:
+// value (hex), object extent (decimal), the initial object bytes (hex, explicit even when they
+// match the historical synthetic pattern). The typed ABI adapter runs the reconstructed
+// function; one JSON line reports the observed post-state and role checks. There is no path to
+// the reference, so the host cannot agree by construction. Diagnostics go to stderr with a
+// nonzero exit status; nothing is printed on refusal.
 
 #include "gfx_force_wireframe.hpp"
 #include "gfx_set_constant_buffer.hpp"
@@ -117,10 +120,11 @@ bool load_scenario(std::istream &in, Scenario &scenario) {
     return read_trimmed(in, line) && parse_bytes(line, kContextSize, scenario.context);
 }
 
-void write_result(std::ostream &out, const Scenario &scenario, const std::uint8_t *pre, const std::uint8_t *post,
-                  bool returned_context, bool stored_argument, bool handle_preserved,
-                  bool buffer_preserved) {
-    out << "{\"context_size\":" << kContextSize
+void write_result(std::ostream &out, const Scenario &scenario,
+                  const std::uint8_t *pre, const std::uint8_t *post,
+                  bool returned_context, bool stored_argument,
+                  bool handle_preserved, bool buffer_preserved) {
+    out << "{\"function\":\"gfx_set_constant_buffer\",\"context_size\":" << kContextSize
               << ",\"pre\":\"" << hex_bytes(pre, kContextSize)
               << "\",\"post\":\"" << hex_bytes(post, kContextSize)
               << "\",\"returned_context\":" << (returned_context ? "true" : "false")
@@ -145,15 +149,9 @@ int run_force_wireframe(std::istream &in, std::ostream &out) {
     }
     std::vector<std::uint8_t> object(static_cast<std::size_t>(size));
     std::string pre_line;
-    if (read_trimmed(in, pre_line)) {
-        if (pre_line.empty() || pre_line.size() != size * 2 ||
-            !parse_bytes(pre_line, size, object.data())) {
-            return fail("bad-force-wireframe-pre");
-        }
-    } else {
-        for (std::size_t i = 0; i < object.size(); ++i) {
-            object[i] = static_cast<std::uint8_t>((i * 7u + 3u) & 0xFFu);
-        }
+    if (!read_trimmed(in, pre_line) || pre_line.size() != size * 2 ||
+        !parse_bytes(pre_line, size, object.data())) {
+        return fail("bad-force-wireframe-pre");
     }
     const std::vector<std::uint8_t> pre = object;
     eu4::re::gfx::gfx_force_wireframe(object.data(),
