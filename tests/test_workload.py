@@ -538,10 +538,14 @@ class InspectionTests(unittest.TestCase):
                    if entry["kind"] == "buffer_update"]
         self.assertEqual([entry["operation"] for entry in updates], [4])
         self.assertFalse(updates[0]["replaces"])
-        partial = next(entry for entry in indexed["effective_resource_inputs"]["entries"]
-                       if entry["established_by"] == 4)
-        self.assertEqual(partial["replacement_scope"], "update")
-        self.assertFalse(partial["replaces_declaration"])
+        partial = next(
+            entry for entry in indexed["effective_resource_inputs"]["entries"]
+            if (entry["latest_mutation"] or {}).get("operation") == 4)
+        self.assertEqual(partial["allocation"]["source"], "declaration")
+        self.assertEqual(partial["latest_mutation"]["kind"], "buffer_update")
+        self.assertEqual(partial["mutation_count"], 1)
+        self.assertTrue(partial["declared_contents_apply"])
+        self.assertNotIn("mutations", partial)
         sampled = inspect(directory, operation=3)["selected"]["sampled_textures"]["entries"]
         surface = next(entry for entry in sampled if entry["texture"]["id"] == "surface")
         self.assertEqual(surface["target"], "scene")
@@ -613,7 +617,11 @@ class InspectionTests(unittest.TestCase):
         blob = next(record for record in document["resources"]
                     if record["id"] == "vertex-buffer")["blob"]
         source_digest = sha256_file(source / blob)
-        destination = prepare(source, support.scratch(self) / "input")
+        prepared = prepare(source, support.scratch(self) / "input")
+        destination = prepared.path
+        self.assertTrue(prepared.converted)
+        self.assertEqual(len(prepared.source_sha256), 64)
+        self.assertEqual(len(prepared.effective_sha256), 64)
         self.assertFalse((destination / "unrelated.txt").exists())
         (destination / blob).write_bytes(b"mutated derived payload")
         self.assertEqual(sha256_file(source / blob), source_digest)
@@ -682,11 +690,26 @@ class InspectionTests(unittest.TestCase):
         vertex = next(entry for entry in
                       selected["effective_resource_inputs"]["entries"]
                       if entry["resource"] == "vertices")
-        self.assertEqual(vertex["generation"], "recreated")
-        self.assertEqual(vertex["generation_established_by"], 2)
+        self.assertEqual(vertex["allocation"]["source"], "recreation")
+        self.assertEqual(vertex["allocation"]["operation"], 2)
+        self.assertEqual(vertex["allocation"]["kind"], "buffer_recreate")
         self.assertFalse(vertex["declared_contents_apply"])
-        self.assertEqual([mutation["operation"] for mutation in vertex["mutations"]],
-                         [3])
-        self.assertEqual(vertex["replacement_scope"], "update")
-        self.assertFalse(vertex["replaces_declaration"])
+        self.assertEqual(vertex["latest_mutation"]["operation"], 3)
+        self.assertEqual(vertex["latest_mutation"]["kind"], "buffer_update")
+        self.assertEqual(vertex["mutation_count"], 1)
+        self.assertNotIn("mutations", vertex)
         self.assertIsNotNone(first)
+
+        # A long mutation history is summarized, not nested into every state.
+        patch = {"kind": "buffer_update", "buffer": "vertices", "offset": 0,
+                 "data": "patch"}
+        document["operations"] = [draw] + [dict(patch)] * 300 + [draw]
+        support.write_workload(directory, document)
+        selected = inspect(directory, operation=301)["selected"]
+        vertex = next(entry for entry in
+                      selected["effective_resource_inputs"]["entries"]
+                      if entry["resource"] == "vertices")
+        self.assertEqual(vertex["mutation_count"], 300)
+        self.assertNotIn("mutations", vertex)
+        self.assertLessEqual(
+            len(selected["preceding_resource_writes"]["entries"]), 64)

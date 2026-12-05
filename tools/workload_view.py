@@ -11,6 +11,7 @@ from __future__ import annotations
 import bisect
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 from tools.evidence import (EvidenceError, admit_output, page, sha256_bytes,
                             verified_file, workload_record)
@@ -102,15 +103,22 @@ def view(document: dict) -> dict:
             "texture_bindings": bindings}]}
 
 
-def prepare(directory: Path | str, destination: Path | str) -> Path:
+class Prepared(NamedTuple):
+    """The effective workload path and the identities preparation established."""
+    path: Path
+    source_sha256: str
+    effective_sha256: str
+    converted: bool
+
+
+def prepare(directory: Path | str, destination: Path | str) -> Prepared:
     """Materialize one canonical serialized workload in a fresh directory.
 
-    This is the sole historical normalization boundary. Canonical input is
-    returned unchanged; only the frozen historical single-draw shape is
-    converted. The derived directory contains an independent copy of every
-    declared resource, the canonical manifest and a receipt binding the source
-    and canonical digests to the converter revision. Undeclared source entries
-    are never copied.
+    Historical input is converted once; canonical input is returned unchanged.
+    The derived directory contains an independent copy of every declared
+    resource, the canonical manifest and a receipt binding the source and
+    canonical digests to the converter revision. Undeclared source entries are
+    never copied, and generated metadata may not collide with a resource path.
     """
     source = Path(directory)
     try:
@@ -123,8 +131,9 @@ def prepare(directory: Path | str, destination: Path | str) -> Path:
         raise EvidenceError(f"workload.json is not valid JSON: {error}") from error
     if not isinstance(document, dict):
         raise EvidenceError("workload.json is not an object")
+    source_digest = sha256_bytes(payload)
     if "operations" in document:
-        return source
+        return Prepared(source, source_digest, source_digest, False)
     canonical = view(document)
     resources = _records(document, "resources") if "resources" in document else []
     if not resources:
@@ -133,76 +142,85 @@ def prepare(directory: Path | str, destination: Path | str) -> Path:
     root = source.resolve()
     if destination.resolve() == root or root in destination.resolve().parents:
         raise EvidenceError("the derived workload directory is inside the source")
-    destination.mkdir()
+    blobs = []
     for record in resources:
         identity = record.get("id")
         blob = record.get("blob")
         if not isinstance(identity, str) or not identity:
             raise EvidenceError("a resource record is missing id, blob or sha256")
         if not isinstance(blob, str) or not blob:
+            raise EvidenceError("a resource record is missing id, blob or sha256")
+        if blob in ("workload.json", "preparation.json"):
             raise EvidenceError(
-                f"a resource record is missing id, blob or sha256")
-        size = record.get("bytes")
-        digest = record.get("sha256")
+                f"resource {identity} collides with generated workload metadata")
+        blobs.append((identity, blob, record.get("bytes"),
+                      record.get("sha256")))
+    destination.mkdir()
+    written: dict[Path, tuple[int, str]] = {}
+    for identity, blob, size, digest in blobs:
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
             raise EvidenceError(f"resource {identity} has no byte count")
         if not isinstance(digest, str):
             raise EvidenceError(f"resource {identity} has no sha256")
-        data = verified_file(source, blob, size, digest)
         target = destination / blob
+        if target in written:
+            if written[target] != (size, digest):
+                raise EvidenceError(
+                    f"resource {identity} collides with another declared file")
+            continue
+        data = verified_file(source, blob, size, digest)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+        written[target] = (size, digest)
     canonical_bytes = json.dumps(canonical, indent=2, sort_keys=True).encode()
     (destination / "workload.json").write_bytes(canonical_bytes)
+    effective_digest = sha256_bytes(canonical_bytes)
     (destination / "preparation.json").write_text(json.dumps({
         "converter": CONVERTER,
-        "source_workload_sha256": sha256_bytes(payload),
-        "canonical_workload_sha256": sha256_bytes(canonical_bytes),
+        "source_workload_sha256": source_digest,
+        "canonical_workload_sha256": effective_digest,
     }, indent=2, sort_keys=True), encoding="utf-8")
-    return destination
+    return Prepared(destination, source_digest, effective_digest, True)
 
 
-def attribute_manifest(path: Path | str, source: Path | str,
-                       prepared: Path | str) -> dict:
-    """Bind an observation manifest to the workload it actually describes.
+def attribute_manifest(manifest: dict, source: Path | str,
+                       prepared: Prepared) -> dict:
+    """Return a manifest bound to the workload it verifiably describes.
 
-    A canonical artifact derived from historical input is a representation of
-    the same workload, so `input_sha256` keeps the source identity and the
-    effective canonical identity is recorded separately. The receipt must agree
-    with both the source manifest and the executed artifact; a missing or
-    inconsistent receipt is refused rather than silently ignored.
+    The native observation must report the digest of the artifact actually
+    executed. Only then may the retained source identity be associated with it;
+    a missing or inconsistent identity is refused and never overwritten.
     """
-    source, prepared = Path(source), Path(prepared)
-    manifest = json.loads(Path(path).read_text(encoding="utf-8"))
-    if prepared.resolve() == source.resolve():
-        return manifest
+    if not isinstance(manifest, dict):
+        raise EvidenceError("the native observation is not an object")
+    reported = manifest.get("input_sha256")
+    if not isinstance(reported, str) or reported != prepared.effective_sha256:
+        raise EvidenceError(
+            "the native observation does not identify the prepared workload")
+    if not prepared.converted:
+        return dict(manifest)
     try:
         receipt = json.loads(
-            (prepared / "preparation.json").read_text(encoding="utf-8"))
-        source_payload = (source / "workload.json").read_bytes()
-        canonical_payload = (prepared / "workload.json").read_bytes()
+            (prepared.path / "preparation.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise EvidenceError(
             f"the workload derivation receipt is unreadable: {error}") from error
-    source_digest = sha256_bytes(source_payload)
-    canonical_digest = sha256_bytes(canonical_payload)
     if (not isinstance(receipt, dict) or
             receipt.get("converter") != CONVERTER or
-            receipt.get("source_workload_sha256") != source_digest or
-            receipt.get("canonical_workload_sha256") != canonical_digest):
+            receipt.get("source_workload_sha256") != prepared.source_sha256 or
+            receipt.get("canonical_workload_sha256") !=
+            prepared.effective_sha256):
         raise EvidenceError("the workload derivation receipt is inconsistent")
-    manifest["input"] = str(source.resolve())
-    manifest["input_sha256"] = source_digest
-    manifest["effective_input"] = str(prepared.resolve())
-    manifest["effective_input_sha256"] = canonical_digest
-    manifest["workload_derivation"] = {
+    attributed = dict(manifest)
+    attributed["input"] = str(Path(source).resolve())
+    attributed["input_sha256"] = prepared.source_sha256
+    attributed["effective_input_sha256"] = prepared.effective_sha256
+    attributed["workload_derivation"] = {
         "converter": CONVERTER,
-        "source_workload_sha256": source_digest,
-        "canonical_workload_sha256": canonical_digest,
+        "source_workload_sha256": prepared.source_sha256,
+        "canonical_workload_sha256": prepared.effective_sha256,
     }
-    Path(path).write_text(
-        json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-    return manifest
+    return attributed
 
 
 def _records(document: dict, key: str) -> list:
@@ -366,30 +384,45 @@ def _bounded(entries: list, limit: int = MAX_REFERENCES,
     return page(entries, limit, offset, maximum=MAX_REFERENCES)
 
 
-def _generation(writes: list[dict], kind: str) -> dict:
-    """The generation and mutations established by the writes before an operation."""
+def _resource_state(writes: list[dict], kind: str, name: str,
+                    index: int) -> dict:
+    """The current allocation and its latest mutation before one operation."""
     relevant = [write for write in writes
-                if write["kind"].startswith(kind + "_")]
+                if write["operation"] < index and
+                write["kind"].startswith(kind + "_")]
     structural = [write for write in relevant
                   if write["kind"] in (f"{kind}_destroy",
                                        f"{kind}_recreate")]
-    generation, established_by, established_kind = "original", None, None
+    allocation = {"source": "declaration", "operation": None, "kind": None}
+    start = -1
     if structural:
         latest = structural[-1]
         if latest["kind"] == f"{kind}_recreate":
-            generation, established_by = "recreated", latest["operation"]
-            established_kind = latest["kind"]
+            allocation = {"source": "recreation",
+                          "operation": latest["operation"],
+                          "kind": latest["kind"]}
+            start = latest["operation"]
         else:
-            generation = "retired"
-    mutations = [] if generation == "retired" else [
-        write for write in relevant
-        if write["kind"] == f"{kind}_update" and
-        (established_by is None or write["operation"] > established_by)]
-    return {"generation": generation,
-            "generation_established_by": established_by,
-            "generation_established_kind": established_kind,
-            "declared_contents_apply": generation == "original",
-            "mutations": [dict(write) for write in mutations]}
+            return {"resource": name, "kind": kind,
+                    "allocation": {"source": "retired",
+                                   "operation": latest["operation"],
+                                   "kind": latest["kind"]},
+                    "latest_mutation": None, "mutation_count": 0,
+                    "declared_contents_apply": False}
+    mutations = [write for write in relevant
+                 if write["kind"] == f"{kind}_update" and
+                 write["operation"] > start]
+    latest = mutations[-1] if mutations else None
+    mutation = None
+    if latest is not None:
+        mutation = {"kind": latest["kind"], "operation": latest["operation"]}
+        for key in ("offset", "level", "data"):
+            if key in latest:
+                mutation[key] = latest[key]
+    return {"resource": name, "kind": kind, "allocation": allocation,
+            "latest_mutation": mutation,
+            "mutation_count": len(mutations),
+            "declared_contents_apply": allocation["source"] == "declaration"}
 
 
 def _operation(document: dict, relations: dict, index: int,
@@ -440,38 +473,14 @@ def _operation(document: dict, relations: dict, index: int,
             if write["kind"].startswith(kind + "_"):
                 resource_writes.append(dict(write))
     resource_writes.sort(key=lambda entry: entry["operation"])
-    effective_inputs = []
-    for kind, name in sorted(used):
-        writes = [write for write in relations["writes"].get(name, [])
-                  if write["operation"] < index and
-                  write["kind"].startswith(kind + "_")]
-        latest = writes[-1] if writes else None
-        scope = (latest["kind"].removeprefix("texture_")
-                 .removeprefix("buffer_") if latest else None)
-        effective_inputs.append({
-            "resource": name, "kind": kind,
-            "initial_declaration": latest is None,
-            "established_by": latest["operation"] if latest else None,
-            "established_kind": latest["kind"] if latest else None,
-            "replacement_scope": scope,
-            "replaces_declaration": (latest["kind"] in
-                                     ("texture_recreate", "buffer_recreate")
-                                     if latest else False),
-            **_generation(writes, kind),
-        })
+    states = {(kind, name): _resource_state(
+        relations["writes"].get(name, []), kind, name, index)
+        for kind, name in used}
+    effective_inputs = [states[key] for key in sorted(states)]
     for sample in samples:
         identity = sample["texture"].get("id")
-        writes = [write for write in relations["writes"].get(identity, [])
-                  if write["operation"] < index and
-                  write["kind"].startswith("texture_")]
-        latest = writes[-1] if writes else None
-        sample["effective"] = {
-            "established_by": latest["operation"] if latest else None,
-            "kind": latest["kind"] if latest else None,
-            "replaces_declared": (latest["kind"] == "texture_recreate"
-                                  if latest else False),
-            **_generation(writes, "texture"),
-        }
+        if isinstance(identity, str) and ("texture", identity) in states:
+            sample["effective"] = dict(states[("texture", identity)])
     return {
         "index": index,
         "operation": operation,

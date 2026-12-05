@@ -11,6 +11,8 @@ from pathlib import Path
 
 from tests import support
 from tools.compare import compare_observations, compare_pixels
+from tools.evidence import EvidenceError
+from tools.workload_view import attribute_manifest, prepare
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -248,6 +250,7 @@ class ObservationComparisonTests(unittest.TestCase):
 
     def test_replay_manifest_binds_workload_identity(self):
         support.host(self, "gl")
+        support.host(self, "metal")
         directory, _ = support.copy("tiny-gl", support.scratch(self))
         first_out, _report, first = support.replay_run(
             self, "gl", directory, observations=[(0, 0)])
@@ -259,18 +262,57 @@ class ObservationComparisonTests(unittest.TestCase):
             self.assertEqual(Path(manifest["input"]).resolve(), directory.resolve())
             self.assertEqual(manifest["input_sha256"], source_digest)
             self.assertEqual(len(manifest["effective_input_sha256"]), 64)
+            self.assertNotIn("effective_input", manifest)
             self.assertEqual(manifest["workload_derivation"], {
                 "converter": "tools.workload_view.view:1",
                 "source_workload_sha256": source_digest,
                 "canonical_workload_sha256": manifest["effective_input_sha256"]})
-        self.assertNotEqual(Path(first["effective_input"]).resolve(),
-                            directory.resolve())
         self.assertEqual(first["effective_input_sha256"],
                          second["effective_input_sha256"])
+        # The original-side reference carries only the source identity; both
+        # canonical GL replays correspond to it.
+        reference = {"format_version": 1, "execution": "reference",
+                     "input_sha256": source_digest,
+                     "observations": first["observations"]}
+        for manifest, out_dir in ((first, first_out), (second, second_out)):
+            report = compare_observations(
+                reference, manifest, reference_dir=first_out,
+                candidate_dir=out_dir, operation_count=1)
+            self.assertEqual(report["correspondence"]["workload"], "matched")
+            self.assertTrue(report["exact"])
+
+        # Metal consumes the same historical source through the same boundary.
+        program = support.translate(self, directory)
+        metal_out, _report, metal = support.replay_run(
+            self, "metal", directory, program=program,
+            observations=[(0, 0)])
+        self.assertEqual(metal["input_sha256"], source_digest)
+        self.assertEqual(metal["effective_input_sha256"],
+                         first["effective_input_sha256"])
         self.assertEqual(compare_observations(
-            first, second, reference_dir=first_out,
-            candidate_dir=second_out,
-            operation_count=1)["correspondence"]["workload"], "matched")
+            reference, metal, reference_dir=first_out,
+            candidate_dir=metal_out, operation_count=1
+        )["correspondence"]["workload"], "matched")
+
+        # A native identity that does not name the prepared artifact is refused.
+        prepared = prepare(directory, support.scratch(self) / "prepared")
+        for manifest in ({"input_sha256": "0" * 64}, {},
+                         {"input_sha256": first["effective_input_sha256"]}):
+            if len(manifest) == 1 and manifest.get("input_sha256") == \
+                    first["effective_input_sha256"]:
+                attributed = attribute_manifest(manifest, directory, prepared)
+                self.assertEqual(attributed["input_sha256"], source_digest)
+                continue
+            with self.assertRaises(EvidenceError):
+                attribute_manifest(manifest, directory, prepared)
+        receipt = json.loads(
+            (prepared.path / "preparation.json").read_text())
+        receipt["canonical_workload_sha256"] = "0" * 64
+        (prepared.path / "preparation.json").write_text(json.dumps(receipt))
+        with self.assertRaises(EvidenceError):
+            attribute_manifest(
+                {"input_sha256": prepared.effective_sha256}, directory,
+                prepared)
 
         other, document = support.copy("tiny-gl", support.scratch(self))
         support.add_resource(other, document, "unrelated", b"unused")

@@ -945,20 +945,23 @@ def check_environment(environment: dict, expected: dict | None) -> None:
                 "inapplicable_environment",
                 f"observed GL {key} {environment.get(key)!r} is not the qualified {value!r}")
 
-def canonical_input(directory: Path, workdir: Path) -> Path:
-    """The prepared canonical workload the trusted hosts admit."""
-    prepared = workdir / "prepared-input"
-    if prepared.exists():
-        return prepared
-    return prepare_workload(directory, prepared)
+def canonical_input(directory: Path, workdir: Path):
+    """The prepared canonical workload and the identities preparation established."""
+    try:
+        return prepare_workload(directory, workdir / "prepared-input")
+    except EvidenceError as error:
+        raise QualificationProblem(
+            "invalid_provenance", f"workload preparation failed: {error}") from error
 
 def execute_gl(case: dict, executable: Path, workdir: Path,
                directory: Path, mode: str,
-               observations: list[tuple[int, int]] | None = None) -> tuple:
+               observations: list[tuple[int, int]] | None = None,
+               prepared=None) -> tuple:
     """The one GL execution and observation path for both policies."""
     mode_dir = workdir / mode
     mode_dir.mkdir()
-    input_dir = canonical_input(directory, workdir)
+    prepared = prepared or canonical_input(directory, workdir)
+    input_dir = prepared.path
     command = [str(executable), "--input", str(input_dir), "--out", str(mode_dir),
                "--mode", mode]
     for operation, target in observations or ():
@@ -980,8 +983,11 @@ def execute_gl(case: dict, executable: Path, workdir: Path,
     environment = legacy_gl_context(rows[0].pop("context", None))
     manifest = None
     if observations:
-        attribute_manifest(mode_dir / "observations.json", directory, input_dir)
-        manifest = read_observation_json(mode_dir, "observations.json")
+        raw = read_observation_json(mode_dir, "observations.json")
+        try:
+            manifest = attribute_manifest(raw, directory, prepared)
+        except EvidenceError as error:
+            raise QualificationProblem("execution_error", str(error)) from error
     return mode_dir, rows, result, environment, manifest
 
 def python_executables() -> tuple[Path, ...]:
@@ -1086,14 +1092,16 @@ def translate_case(workload_dir: Path, workdir: Path, translator: dict
 def execute_metal(case: dict, executable: Path, workdir: Path,
                   constants: dict, directory: Path,
                   modes: list[str],
-                  observations: list[tuple[int, int]] | None = None) -> tuple:
+                  observations: list[tuple[int, int]] | None = None,
+                  prepared=None) -> tuple:
     """The one Metal execution path for single and ordered policies."""
     program = None
     translation = None
     if case.get("translated", False):
         program, translation = translate_case(
             directory, workdir, constants["translator"])
-    input_dir = canonical_input(directory, workdir)
+    prepared = prepared or canonical_input(directory, workdir)
+    input_dir = prepared.path
     readable = ((directory, input_dir, program.parent)
                 if program is not None else (directory, input_dir))
     results = []
@@ -1128,9 +1136,11 @@ def execute_metal(case: dict, executable: Path, workdir: Path,
             environment = gpu
         manifest = None
         if mode == "draw" and observations:
-            attribute_manifest(run_dir / "observations.json", directory,
-                               input_dir)
-            manifest = read_observation_json(run_dir, "observations.json")
+            raw = read_observation_json(run_dir, "observations.json")
+            try:
+                manifest = attribute_manifest(raw, directory, prepared)
+            except EvidenceError as error:
+                raise QualificationProblem("execution_error", str(error)) from error
         results.append(
             (read_observation(run_dir, "result.bgra"), gpu, manifest, run_dir))
     return translation, results, environment
@@ -1371,10 +1381,12 @@ def run_gl_draws(case: dict, executable: Path, workdir: Path, constants: dict,
                      for ordinal, draw in enumerate(draws)
                      for phase in ("restore", "post")]
     executions = {}
+    prepared_input = canonical_input(directory, workdir)
     for mode in ("draw", "omit"):
         mode_dir, rows, result, environment, manifest = execute_gl(
             case, executable, workdir, directory, mode,
-            observations=schedule if mode == "draw" else None)
+            observations=schedule if mode == "draw" else None,
+            prepared=prepared_input)
         if [(row.get("transition"), row.get("operation"), row.get("phase"))
                 for row in rows] != expected_rows:
             raise QualificationProblem(
@@ -1489,7 +1501,8 @@ def run_metal_draws(case: dict, executable: Path, workdir: Path,
     modes = ["draw", "draw"] + ([] if pinned else ["omit"])
     translation, executed, environment = execute_metal(
         case, executable, workdir, constants, directory, modes,
-        observations=ordered_observation_schedule(workload) if pinned else None)
+        observations=ordered_observation_schedule(workload) if pinned else None,
+        prepared=canonical_input(directory, workdir))
     results = [item[0] for item in executed]
     problems = []
     if results[0] != results[1]:
@@ -1761,6 +1774,9 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                 except QualificationProblem as problem:
                     entry.update(status=problem.status, problems=[str(problem)],
                                  statistics={})
+                except EvidenceError as error:
+                    entry.update(status="execution_error",
+                                 problems=[str(error)], statistics={})
                 except (OSError, KeyError, TypeError, ValueError, IndexError) as error:
                     entry.update(status="execution_error",
                                  problems=[f"{type(error).__name__}: {error}"],

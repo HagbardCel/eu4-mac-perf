@@ -214,25 +214,34 @@ def _build_identity(host: Path) -> dict:
 
 
 
+def _envelope(function: str, identity: dict, original: dict, evidence: dict,
+              observation: dict | None, emulated: dict | None) -> dict:
+    """The one result contract; callers fill the fields execution establishes."""
+    return {
+        "format": FORMAT, "function": function,
+        "verdict": "error", "execution": "failed",
+        "observed": "unobserved", "completeness": "incomplete",
+        "failures": [], "uncompared_regions": [],
+        "unaccounted_effects": [],
+        "identity": identity, "original": original, "comparison": {},
+        "normalised_roles": {}, "unobservable": [],
+        "evidence": evidence,
+        "original_observation": observation,
+        "emulated": emulated, "candidate": None,
+    }
+
+
 def _incomplete_document(identity: dict, function: str, original: dict,
                          incomplete: dict, evidence: dict,
                          observation: dict | None,
                          emulated: dict | None = None) -> dict:
     """The one explicit incomplete result; no unobserved value is substituted."""
-    return {
-        "format": FORMAT, "function": function,
-        "verdict": "incomplete", "execution": "not-run",
-        "observed": "unobserved", "completeness": "incomplete",
-        "failures": [], "uncompared_regions": [],
-        "unaccounted_effects": [],
-        "missing_observation": incomplete,
-        "identity": identity, "original": original,
-        "comparison": {},
-        "normalised_roles": {},
-        "evidence": evidence,
-        "original_observation": observation,
-        "emulated": emulated, "candidate": None,
-    }
+    result = _envelope(function, identity, original, evidence, observation,
+                       emulated)
+    result.update(verdict="incomplete", execution="not-run",
+                  missing_observation=incomplete)
+    return result
+
 
 def evaluate(function: str, experiment: dict, host: Path,
              scratch: Path, *, observation: dict | None = None,
@@ -331,26 +340,15 @@ def evaluate(function: str, experiment: dict, host: Path,
                           for entry in spec.get("compared", ())),
         "accounting": fc.accounting(spec, uncompared),
     }
-    return {
-        "format": FORMAT,
-        "function": function,
-        "verdict": verdict,
-        "execution": execution,
-        "observed": observed_state,
-        "completeness": completeness,
-        "failures": failures,
-        "uncompared_regions": uncompared,
-        "unaccounted_effects": unaccounted,
-        "identity": identity,
-        "original": original,
-        "comparison": comparisons,
-        "normalised_roles": spec["host"],
-        "unobservable": spec.get("unobservable", ()),
-        "evidence": evidence,
-        "original_observation": observation,
-        "emulated": emulated,
-        "candidate": observed,
-    }
+    result = _envelope(function, identity, original, evidence, observation,
+                       emulated)
+    result.update(
+        verdict=verdict, execution=execution, observed=observed_state,
+        completeness=completeness, failures=failures,
+        uncompared_regions=uncompared, unaccounted_effects=unaccounted,
+        comparison=comparisons, normalised_roles=spec["host"],
+        unobservable=spec.get("unobservable", ()), candidate=observed)
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:

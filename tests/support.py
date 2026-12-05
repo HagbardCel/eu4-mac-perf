@@ -55,7 +55,7 @@ def prepared(test, directory: Path) -> Path:
     from tools.workload_view import prepare
 
     destination = scratch(test, prefix="eu4-prepared-")
-    return prepare(directory, destination / "input")
+    return prepare(directory, destination / "input").path
 
 def capture_library(test, architecture: str = "x86_64") -> Path:
     path = build(architecture) / "libeu4-gl-capture.dylib"

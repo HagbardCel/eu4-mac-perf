@@ -237,6 +237,9 @@ def compare_observation(spec: dict, observed: dict | None,
         value = fields[name]
         if isinstance(expected, bool):
             return value is expected
+        if isinstance(expected, int):
+            return (isinstance(value, int) and not isinstance(value, bool)
+                    and value == expected)
         return value == expected
 
     failures = [

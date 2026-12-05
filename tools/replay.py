@@ -75,8 +75,8 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             (out_dir / "execution.json").write_text(
                 json.dumps(report, indent=2, sort_keys=True))
             return report
-        command = [str(binary), "--input", str(prepared), "--out", str(out_dir),
-                   "--mode", mode]
+        command = [str(binary), "--input", str(prepared.path),
+                   "--out", str(out_dir), "--mode", mode]
         if program is not None:
             command += ["--program", str(program)]
         for operation, target in observations or ():
@@ -84,7 +84,10 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
         completed = process.run(command, timeout=timeout)
         manifest_path = out_dir / "observations.json"
         if manifest_path.is_file():
-            attribute_manifest(manifest_path, input_dir, prepared)
+            manifest = json.loads(manifest_path.read_text())
+            attributed = attribute_manifest(manifest, input_dir, prepared)
+            manifest_path.write_text(
+                json.dumps(attributed, indent=2, sort_keys=True))
     report_path = out_dir / "execution.json"
     report = json.loads(report_path.read_text()) if report_path.is_file() else {}
     report["exit_code"] = completed.returncode

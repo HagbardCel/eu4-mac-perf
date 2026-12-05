@@ -397,6 +397,15 @@ class ObservationTypeTests(unittest.TestCase):
         self.assertTrue(fc.compare_observation(absent, base, None))
         self.assertEqual(fc.compare_observation(
             absent, {**base, "value": None}, None), [])
+        integer = {"function": "gfx_force_wireframe", "extent": 1,
+                   "pre": b"\x00", "post": b"\x00",
+                   "fields": {"object_size": 416}}
+        self.assertTrue(fc.compare_observation(
+            integer, {**base, "object_size": 416.0}, None))
+        self.assertTrue(fc.compare_observation(
+            integer, {**base, "object_size": True}, None))
+        self.assertEqual(fc.compare_observation(
+            integer, {**base, "object_size": 416}, None), [])
 
 
 class DifferentialIntegrationTests(unittest.TestCase):
