@@ -630,7 +630,7 @@ back.
 | `buffer_update` | `buffer`, `offset`, `data` | Replaces bytes inside the declared allocation without allocating a new identity. Metal encodes a GPU-ordered blit from prepared immutable source bytes; an update that Metal's blit alignment cannot represent is refused, never rounded. |
 | `texture_update` | `texture`, `level`, `data` | Replaces one declared uncompressed 2D level's contents in place. |
 | `buffer_destroy` / `buffer_recreate` | `buffer`; `buffer`, `data` | Ends an identity, then creates a new generation with new contents. Recreation requires a destroyed identity and a nonempty payload. |
-| `texture_destroy` / `texture_recreate` | `texture`; `texture`, `data` | Ends a sampled texture identity, then creates a new generation. Recreation replaces the first declared level's contents; target-owned storage cannot be destroyed or recreated. |
+| `texture_destroy` / `texture_recreate` | `texture`; `texture`, `data` | Ends a sampled texture identity, then creates a new generation. Recreation is admitted only for single-level uncompressed 2-D sampled storage; target-owned storage cannot be destroyed or recreated. |
 
 `mask` is the GL clear bit set (`16384` colour, `256` depth, `1024` stencil); a
 bit without a corresponding attachment is invalid. Operation kinds outside this
