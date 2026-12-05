@@ -311,17 +311,17 @@ scientific controls or reopening unrelated code.
 ## Post-integration consolidation branch (2026-12-05)
 
 `plan/consolidation-completion` is rebased on the integrated `redevelopment`
-head `bfd6ff49` (34,449) and measures **33,975** maintained lines: 23,968
-implementation/enabling and 10,007 tests, a net of **-474**. It remains within
+head `bfd6ff49` (34,449) and measures **34,078** maintained lines: 23,997
+implementation/enabling and 10,081 tests, a net of **-371**. It remains within
 the operator-accepted 34,449 exception and does not request a new ceiling.
 
 | Responsibility | `bfd6ff49` | Current | Net | Work package |
 | --- | ---: | ---: | ---: | --- |
-| Tests | 10,157 | 10,007 | -150 | S1/S2 -26, review controls +177, S6 -301 |
+| Tests | 10,157 | 10,081 | -76 | S1/S2 -26, review controls +251, S6 -301 |
 | Reverse engineering | 1,841 | 1,603 | -238 | S1 |
-| Acquisition and replay (incl. `workload_view.py`) | 6,275 | 6,422 | +147 | S4 boundary, R01/R02 preparation, R04/R05 inspection |
+| Acquisition and replay (incl. `workload_view.py`) | 6,275 | 6,432 | +157 | S4 boundary, R01/R02/R10/R15 preparation, R04/R05/R14 inspection |
 | Engine reconstruction | 774 | 615 | -159 | S2 |
-| Qualification | 2,828 | 2,878 | +50 | S2 +56, S4 +11, S3 -48, R02/R06 +31 |
+| Qualification | 2,828 | 2,897 | +69 | S2 +56, S4 +11, S3 -48, R02/R06/R11/R12 +50 |
 | Workload contract | 3,247 | 3,119 | -128 | S4 native conversion removal |
 | Metal | 4,070 | 4,070 | 0 | shared incremental architecture retained |
 | OpenGL | 1,914 | 1,914 | 0 | shared incremental architecture retained |
@@ -329,7 +329,7 @@ the operator-accepted 34,449 exception and does not request a new ceiling.
 | Shader translation | 1,303 | 1,303 | 0 | — |
 | Agent integration | 1,095 | 1,095 | 0 | — |
 | Build | 79 | 79 | 0 | — |
-| **Total** | **34,449** | **33,975** | **-474** | |
+| **Total** | **34,449** | **34,078** | **-371** | |
 
 | Work package | Commit | Production net | Test net | Total net | Target |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -339,12 +339,14 @@ the operator-accepted 34,449 exception and does not request a new ceiling.
 | S3 qualification | `6cf044dd` | -49 | +1 | -48 | 400-700 |
 | Review corrections R01-R09 | `a31e6e4a` | +111 | +177 | +288 | correctness |
 | S6 test consolidation | `42ca92cf` | 0 | -301 | -301 | 500-900 |
-| **Additional pass total** | | **+111** | **-124** | **-13** | 1,100-2,300 |
-| **Branch total** | | **-324** | **-150** | **-474** | 1,900-3,300 |
+| Second corrective pass R10-R17 | `c72670a5` | +29 | +74 | +103 | correctness |
+| **Additional pass total** | | **+140** | **-50** | **+90** | 1,100-2,300 |
+| **Branch total** | | **-295** | **-76** | **-371** | 1,900-3,300 |
 
 The additional consolidation objective of 1,100-2,300 lines was **not met**:
-the review corrections necessarily added production and control lines (+288)
-and S6 removed 301 test lines, for a net of -13 on this pass (-474 from the
+the review corrections necessarily added production and control lines, S6
+removed 301 test lines, and the second correctness pass added 103 lines of
+verification controls, for a net of +90 on the additional passes (-371 from the
 base). The remaining bulk is pinned evidence/case data, required observation
 reporting and retained scientific controls. No formatting was compressed and no
 check was deleted to reach a target. No new budget approval is requested

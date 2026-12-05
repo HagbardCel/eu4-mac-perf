@@ -83,11 +83,14 @@ execution. Every declared resource is admitted through the evidence checks and
 copied independently; undeclared entries and symlinks are not propagated, and a
 nested or nonempty destination is refused. `preparation.json` records the source
 manifest digest, the canonical artifact digest and the converter revision. The
-observation manifest keeps the source identity in `input_sha256` and records the
-executed canonical identity separately in `effective_input_sha256` and
-`workload_derivation`, so a canonical replay and an original observation are
-recognised as the same workload while an unrelated workload remains
-incompatible. Receipt inconsistencies are refused, not silently ignored.
+native observation must report the digest of the artifact actually executed;
+attribution refuses a missing or different reported identity and never replaces
+it with an expected one. Only then is the manifest bound to the source identity,
+with the executed canonical identity retained separately in
+`effective_input_sha256` and `workload_derivation`. Qualification admits the
+candidate observation through the existing trusted output check first and
+attributes the admitted dictionary in memory, leaving the raw native file
+unchanged. Receipt inconsistencies are refused, not silently ignored.
 
 The model-facing `eu4_inspect` tool exposes both operations. A model-supplied
 reference input may also use `evidence:<relative path>`, which resolves only
