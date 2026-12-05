@@ -343,6 +343,42 @@ class RenderingTests(unittest.TestCase):
             self.assert_backend_exact(
                 directory, program, expected if visible else bytes(16 * 4))
 
+    def test_ordered_texture_update_at_nonzero_base_level(self):
+        # The allocation maps the declared base level to native Metal level zero;
+        # a texture update at the declared level must still reach that storage.
+        support.host(self, "gl")
+        support.host(self, "metal")
+        red = bytes([255, 0, 0, 255]) * 4
+        green = bytes([0, 255, 0, 255]) * 4
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad", support.quad_geometry())
+        support.add_resource(directory, document, "shader-sample-vertex", SAMPLE_VERTEX)
+        support.add_resource(directory, document, "shader-sample-fragment", SAMPLE_FRAGMENT)
+        support.add_resource(directory, document, "red", red)
+        support.add_resource(directory, document, "green", green)
+        document["targets"] = [support.ordered_target("output")]
+        document["programs"] = [{
+            "id": "sample", "vertex": {"source": "shader-sample-vertex"},
+            "fragment": {"source": "shader-sample-fragment"}}]
+        document["textures"] = [{
+            "id": "image", "target": 3553, "base_level": 1, "max_level": 1,
+            "levels": [{"level": 1, "width": 2, "height": 2,
+                        "internal_format": 32856, "layout": "RGBA8",
+                        "compressed": False, "row_stride": 8, "data": "red"}]}]
+        sampler = support.nearest_sampler()
+        draw = support.draw_operation(
+            "output", "sample", attributes=[support.attribute(buffer="quad")],
+            texture_bindings=[{"unit": 0, "texture": "image", "sampler": sampler}],
+            samplers=[{"name": "MapSampler", "unit": 0}])
+        document["operations"] = [
+            draw,
+            {"kind": "texture_update", "texture": "image", "level": 1,
+             "data": "green"},
+            draw]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        self.assert_backend_exact(directory, None, green * 4)
+
     def test_ordered_texture_destroy_recreate(self):
         # Sample the original texture, cross a submission boundary, destroy and
         # recreate with different contents, then sample again. The first
