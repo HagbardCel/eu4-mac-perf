@@ -32,6 +32,7 @@ commit, which does not alter the qualified sources.
 | Phases D–F | Unimplemented. No authentic acquisition (D), thin live `_Gfx*` integration (E) or three-way differential (F) was started. |
 | Autonomous migration | No autonomous migration session occurred. |
 | Budget decision | The 34,449 boundary is an exceptional-ceiling outcome and requires operator review; it is not automatically accepted. |
+| Integration | PR #338's branch was updated to this closure and `redevelopment` was fast-forwarded from `dac6b496` to it; PR #337 (`685b6131`) is an ancestor, so both reach redevelopment with the qualified source `59db65bd` preserved. |
 
 ## Consolidated redevelopment qualification (2026-12-04)
 
