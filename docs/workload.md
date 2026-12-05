@@ -5,8 +5,11 @@ only to transport state between an acquisition step and the typed interface in
 `renderer/workload.h`; backends never read this format. The canonical form
 declares persistent resource tables and an ordered operation array; a workload
 that draws once is a one-operation workload. The earlier single-draw shape is
-retained only as frozen historical input and is normalized by the loader before
-native validation or execution.
+retained only as frozen historical input. `tools/workload_view.prepare()` is the
+sole conversion boundary: it writes one canonical artifact into a writable
+directory, shares the immutable payloads without copying them, and records the
+source digest and converter revision. The native loader admits only the
+canonical form and refuses a historical document directly.
 
 ```
 <input-dir>/
@@ -612,28 +615,38 @@ The same decoders parse each descriptor; the operations only reference them.
 ```
 
 `operations` is the canonical execution table. A frozen document without it is
-historical input: the loader constructs one deterministic target, program and
-draw operation, moves the draw-local descriptors to that operation, normalizes
-combined texture/binding records, and validates the result through the same
-canonical path. Every target-backed texture is owned by exactly one target and
-declares no levels. `output` names the attachment the adapter reads back.
+converted by `tools/workload_view.prepare()` before native loading: it
+constructs one deterministic target, program and draw operation, moves the
+draw-local descriptors to that operation, normalizes combined texture/binding
+records, and the canonical result is validated through the same path as any
+other ordered document. Every target-backed texture is owned by exactly one
+target and declares no levels. `output` names the attachment the adapter reads
+back.
 
 | `kind` | Fields | Execution |
 | --- | --- | --- |
 | `draw` | `target`, `program`, `state`, `draw`, `attributes`, `uniforms`, `samplers`, `texture_bindings` | Restores the complete captured state, binds the persistent resources and submits exactly one draw. |
 | `clear` | `target`, `mask`, `color`, `depth`, `stencil`, `state` | Binds the target, restores the captured clear state and issues the recorded `glClear` mask. |
-| `buffer_update` | `buffer`, `offset`, `data` | Replaces bytes inside the declared allocation without allocating a new identity. Metal encodes a GPU-ordered blit from prepared immutable source bytes; an update that Metal's blit alignment cannot represent is refused never rounded. |
+| `buffer_update` | `buffer`, `offset`, `data` | Replaces bytes inside the declared allocation without allocating a new identity. Metal encodes a GPU-ordered blit from prepared immutable source bytes; an update that Metal's blit alignment cannot represent is refused, never rounded. |
+| `texture_update` | `texture`, `level`, `data` | Replaces one declared uncompressed 2D level's contents in place. |
+| `buffer_destroy` / `buffer_recreate` | `buffer`; `buffer`, `data` | Ends an identity, then creates a new generation with new contents. Recreation requires a destroyed identity and a nonempty payload. |
+| `texture_destroy` / `texture_recreate` | `texture`; `texture`, `data` | Ends a sampled texture identity, then creates a new generation. Recreation replaces the first declared level's contents; target-owned storage cannot be destroyed or recreated. |
 
 `mask` is the GL clear bit set (`16384` colour, `256` depth, `1024` stencil); a
-bit without a corresponding attachment is invalid. The operation names
-`texture_update` and `copy` are refused by the loader: no currently admitted
-canonical workload exercises their semantics, and they are not part of the typed
-contract.
+bit without a corresponding attachment is invalid. Operation kinds outside this
+table (`copy`) are refused by the loader rather than carried as placeholder
+descriptors. Resource identity and resource contents are distinct: a destroyed
+identity cannot be used, a live identity cannot be recreated, and a recreated
+identity resolves only to its current generation.
 
 Both backends execute ordered workloads. The Metal backend prepares persistent
 native buffers, textures, targets and compiled programs once, assigns compact
 vertex-buffer slots per draw, prepares one pipeline per distinct configuration,
-then encodes operations in order. It
+then encodes operations in order. A prepared draw retains sampler state and the
+canonical texture identity, not a native texture object: draw encoding resolves
+the current generation from the backend resource table and refuses a destroyed
+or missing resource, while already encoded commands keep the object they
+consumed. It
 initializes a target exactly once before its first use, loads and stores existing
 attachment contents for ordinary draws, samples a target-backed texture through
 the same native texture object, and refuses a sampled attachment that aliases
@@ -648,10 +661,11 @@ depth/omission domain.
 
 Temporal validation follows operation order. It tracks effective index bytes
 (so a later indexed draw is checked against the buffer contents effective at
-that operation) and feedback aliases between a sampled resource and the
-attachment being written. Updates must lie inside the declared allocation, and
-the original initial payload is never mutated: a mutable scratch copy exists
-only for buffers that an update actually changes.
+that operation), resource liveness (use after destruction, duplicate
+destruction and recreation while live are refused) and feedback aliases between
+a sampled resource and the attachment being written. Updates must lie inside
+the declared allocation, and the original initial payload is never mutated: a
+mutable scratch copy exists only for buffers that an update actually changes.
 
 ## Validation and backend admission
 
