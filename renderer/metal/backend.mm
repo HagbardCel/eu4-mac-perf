@@ -3593,23 +3593,36 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
             if (status != EU4_OK) return status;
             program.description = resolved;
             program.reconstructed = reconstructed;
-            status = prepare_program_at(resources, draw->program, reason,
-                                        reason_size);
-            if (status != EU4_OK) return status;
+        }
+    }
+    /* Complete admission before associating the submission, then prepare the
+       native program only once the derived interface is proven compatible. */
+    char detail[512] = {0};
+    status = check_operation(resources, &synthetic, operation, 0, detail,
+                             sizeof(detail));
+    if (status != EU4_OK) {
+        return set_reason(reason, reason_size, status,
+                          "incremental admission: %s", detail);
+    }
+    if (draw_operation) {
+        Eu4MetalProgramState &program =
+            resources->programs[operation->value.draw.program];
+        if (program.vertex == nil) {
+            status = prepare_program_at(resources,
+                                        operation->value.draw.program, detail,
+                                        sizeof(detail));
+            if (status != EU4_OK) {
+                program.description = nullptr;
+                resources->execution_failed = true;
+                return set_reason(reason, reason_size, status,
+                                  "incremental preparation: %s", detail);
+            }
         }
     }
     status = bind_command_buffer(resources, command, reason, reason_size);
     if (status != EU4_OK) return status;
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
-    char detail[512] = {0};
     if (draw_operation || update_operation) {
-        status = check_operation(resources, &synthetic, operation, 0, detail,
-                                 sizeof(detail));
-        if (status != EU4_OK) {
-            resources->execution_failed = true;
-            return set_reason(reason, reason_size, status,
-                              "incremental admission: %s", detail);
-        }
         if (draw_operation) {
             Eu4MetalDrawRecord record{};
             status = prepare_draw(resources, &operation->value.draw, &record,
