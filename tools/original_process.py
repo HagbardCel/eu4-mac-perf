@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from tools import process
-from tools.evidence import admit_output, sha256_file
+from tools.evidence import admit_output, admitted_output_file, sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET = REPO_ROOT / "docs/knowledge/target.json"
@@ -205,10 +205,15 @@ def _restore_settings(path: Path, before: bytes | None) -> dict:
 def run_capture(request: dict, directory: Path, *, executable: Path, library: Path,
                 duration: float, lease_fds: tuple[int, ...], display_env: dict) -> dict:
     """Run one prepared rendering acquisition inside an operator-held display lease."""
-    directory = admit_output(directory)
+    directory = Path(directory).resolve(strict=True)
+    admit_output(directory / "launch-receipt.json")
+    blobs = directory / "blobs"
+    if {member.name for member in directory.iterdir()} != {"request.json", "blobs"} or \
+            blobs.is_symlink() or not blobs.is_dir() or any(blobs.iterdir()):
+        raise LaunchError("capture requires a fresh prepared request directory")
     executable = executable.resolve()
     library = library.resolve()
-    prepared = json.loads((directory / "request.json").read_text())
+    prepared = json.loads(admitted_output_file(directory / "request.json", directory).read_bytes())
     display = request["display"]
     if not lease_fds or not 1 <= duration <= 120 or display_env.get("EU4_DISPLAY_MODE") != "background":
         raise LaunchError("capture requires the bounded background display session")
