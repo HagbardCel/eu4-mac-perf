@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from renderer.engine import function_experiments as fe
 from tests import support
 from tools import function_differential as fd
 from validation import function_compare as fc
@@ -372,6 +373,53 @@ class FunctionDifferentialTests(unittest.TestCase):
                           summary["completeness"]),
                          ("completed", "diverge", "incomplete"))
         self.assertTrue(summary["artifact"].endswith("differential.json"))
+
+class EffectAccountingTests(unittest.TestCase):
+    def test_buffer_preservation_uses_the_candidate_range(self):
+        raw = _emulation_set_constant()["result"]
+        original = fc.original_observation(raw)
+        unchanged = fe.set_constant_observation(original)
+        self.assertTrue(unchanged["fields"]["buffer_preserved"])
+        self.assertEqual(unchanged["unaccounted_effects"], [])
+        self.assertTrue(any(guard["length"] == 12
+                            for guard in unchanged["guards"]))
+
+        changed = fc.original_observation(raw)
+        changed["regions"][2]["post"] = (
+            changed["regions"][2]["post"][:4] +
+            b"\xAA" * 12)
+        observed = fe.set_constant_observation(changed)
+        self.assertTrue(observed["fields"]["buffer_preserved"])
+        self.assertEqual(len(observed["unaccounted_effects"]), 1)
+        compared = [entry for entry in observed["compared"]
+                    if entry["region"] == changed["regions"][2]["address"]]
+        self.assertEqual(compared[0]["length"], 4)
+
+
+class ObservationTypeTests(unittest.TestCase):
+    """The shared parser refuses values the previous comparators did not."""
+
+    def test_observed_integers_are_strict(self):
+        for value in (True, 1.5, "42", "0x", -1, 2**64, None):
+            with self.subTest(value=value), self.assertRaises(fc.ObservationError):
+                fc.integer(value)
+        self.assertEqual(fc.integer("0x10"), 16)
+        self.assertEqual(fc.integer(16), 16)
+
+    def test_boolean_and_missing_fields_are_strict(self):
+        base = {"function": "gfx_force_wireframe", "pre": "00", "post": "00"}
+        spec = {"function": "gfx_force_wireframe", "extent": 1,
+                "pre": b"\x00", "post": b"\x00", "fields": {"value": True}}
+        self.assertTrue(fc.compare_observation(
+            spec, {**base, "value": 1}, None))
+        self.assertEqual(fc.compare_observation(
+            spec, {**base, "value": True}, None), [])
+        absent = {"function": "gfx_force_wireframe", "extent": 1,
+                  "pre": b"\x00", "post": b"\x00", "fields": {"value": None}}
+        self.assertTrue(fc.compare_observation(absent, base, None))
+        self.assertEqual(fc.compare_observation(
+            absent, {**base, "value": None}, None), [])
+
 
 class DifferentialIntegrationTests(unittest.TestCase):
     def host(self) -> Path:

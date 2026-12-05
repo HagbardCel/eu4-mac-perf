@@ -14,6 +14,7 @@ reference identity, not the historical capture-time qualification.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -54,13 +55,19 @@ def hexint(value: str | int) -> int:
 
 
 def integer(value: str | int) -> int:
-    """Decode one observed integer; booleans and malformed values are refused."""
+    """Decode one observed integer in the 64-bit address/register domain."""
     if isinstance(value, bool):
         raise ObservationError("an observed integer is a boolean")
-    try:
-        return int(value, 16) if isinstance(value, str) else int(value)
-    except (TypeError, ValueError):
-        raise ObservationError(f"{value!r} is not an observed integer") from None
+    if isinstance(value, int):
+        decoded = value
+    elif (isinstance(value, str) and
+          re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}", value)):
+        decoded = int(value, 16)
+    else:
+        raise ObservationError(f"{value!r} is not an observed integer")
+    if not 0 <= decoded < 2**64:
+        raise ObservationError(f"{value!r} is outside the 64-bit domain")
+    return decoded
 
 
 def _payload(record: dict, field: str) -> bytes:
@@ -224,11 +231,19 @@ def compare_observation(spec: dict, observed: dict | None,
         return [error]
     observation = host_observation(observed, spec["function"], spec["extent"])
     fields = observation["fields"]
+    def same_field(name: str, expected: object) -> bool:
+        if name not in fields:
+            return False
+        value = fields[name]
+        if isinstance(expected, bool):
+            return value is expected
+        return value == expected
+
     failures = [
         f"the candidate {name.replace('_', ' ')} is {fields.get(name)!r}, "
         f"expected {expected!r}"
         for name, expected in spec["fields"].items()
-        if fields.get(name) != expected]
+        if not same_field(name, expected)]
     pre, post = observation["pre"], observation["post"]
     if pre != spec["pre"]:
         failures.append("the candidate did not start from the original pre-state")

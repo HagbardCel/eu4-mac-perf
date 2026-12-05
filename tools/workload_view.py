@@ -8,12 +8,12 @@ Inspection reads the declared metadata only; it never reads a payload blob.
 
 from __future__ import annotations
 
+import bisect
 import json
-import os
-import shutil
 from pathlib import Path
 
-from tools.evidence import EvidenceError, page, sha256_bytes, workload_record
+from tools.evidence import (EvidenceError, admit_output, page, sha256_bytes,
+                            verified_file, workload_record)
 
 MAX_REFERENCES = 64
 CONVERTER = "tools.workload_view.view:1"
@@ -28,6 +28,8 @@ def view(document: dict) -> dict:
     """
     if "operations" in document:
         return document
+    if document.get("format_version") != 1:
+        raise ValueError("unsupported workload format version")
     for key, message in (("target", "workload has no target"),
                          ("program", "workload has no program"),
                          ("state", "workload has no state"),
@@ -43,7 +45,7 @@ def view(document: dict) -> dict:
     if ("texture_bindings" in document and
             not isinstance(document["texture_bindings"], list)):
         raise ValueError("texture binding must be an array")
-    if document["target"].get("color_texture") is not None:
+    if "color_texture" in document["target"]:
         raise ValueError("a single-draw target cannot alias a texture resource")
     program = dict(document["program"], id="program-0")
     target = dict(document["target"], id="target-0")
@@ -101,13 +103,14 @@ def view(document: dict) -> dict:
 
 
 def prepare(directory: Path | str, destination: Path | str) -> Path:
-    """Return a directory holding one canonical serialized workload.
+    """Materialize one canonical serialized workload in a fresh directory.
 
     This is the sole historical normalization boundary. Canonical input is
     returned unchanged; only the frozen historical single-draw shape is
-    converted, once, into the canonical artifact the native loader admits. The
-    derived directory shares the immutable source payloads without copying them
-    and records the source digest and converter revision.
+    converted. The derived directory contains an independent copy of every
+    declared resource, the canonical manifest and a receipt binding the source
+    and canonical digests to the converter revision. Undeclared source entries
+    are never copied.
     """
     source = Path(directory)
     try:
@@ -123,44 +126,83 @@ def prepare(directory: Path | str, destination: Path | str) -> Path:
     if "operations" in document:
         return source
     canonical = view(document)
-    destination = Path(destination)
-    if destination.resolve() == source.resolve():
-        raise EvidenceError("the derived workload directory is the source directory")
-    destination.mkdir(parents=True, exist_ok=True)
-    _share_tree(source, destination)
-    (destination / "workload.json").write_text(
-        json.dumps(canonical, indent=2, sort_keys=True), encoding="utf-8")
+    resources = _records(document, "resources") if "resources" in document else []
+    if not resources:
+        raise EvidenceError("workload declares no resources")
+    destination = admit_output(destination)
+    root = source.resolve()
+    if destination.resolve() == root or root in destination.resolve().parents:
+        raise EvidenceError("the derived workload directory is inside the source")
+    destination.mkdir()
+    for record in resources:
+        identity = record.get("id")
+        blob = record.get("blob")
+        if not isinstance(identity, str) or not identity:
+            raise EvidenceError("a resource record is missing id, blob or sha256")
+        if not isinstance(blob, str) or not blob:
+            raise EvidenceError(
+                f"a resource record is missing id, blob or sha256")
+        size = record.get("bytes")
+        digest = record.get("sha256")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise EvidenceError(f"resource {identity} has no byte count")
+        if not isinstance(digest, str):
+            raise EvidenceError(f"resource {identity} has no sha256")
+        data = verified_file(source, blob, size, digest)
+        target = destination / blob
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    canonical_bytes = json.dumps(canonical, indent=2, sort_keys=True).encode()
+    (destination / "workload.json").write_bytes(canonical_bytes)
     (destination / "preparation.json").write_text(json.dumps({
-        "source_workload_sha256": sha256_bytes(payload),
         "converter": CONVERTER,
-        "source": str(source),
+        "source_workload_sha256": sha256_bytes(payload),
+        "canonical_workload_sha256": sha256_bytes(canonical_bytes),
     }, indent=2, sort_keys=True), encoding="utf-8")
     return destination
 
 
-def _share_tree(source: Path, destination: Path) -> None:
-    """Share every source entry without copying payload bytes.
+def attribute_manifest(path: Path | str, source: Path | str,
+                       prepared: Path | str) -> dict:
+    """Bind an observation manifest to the workload it actually describes.
 
-    Regular files are hard-linked (or copied across devices); directories are
-    recreated. A symlink stays a symlink so native path admission still refuses
-    an artifact that escapes the input directory.
+    A canonical artifact derived from historical input is a representation of
+    the same workload, so `input_sha256` keeps the source identity and the
+    effective canonical identity is recorded separately. The receipt must agree
+    with both the source manifest and the executed artifact; a missing or
+    inconsistent receipt is refused rather than silently ignored.
     """
-    for entry in source.iterdir():
-        if entry.name == "workload.json":
-            continue
-        target = destination / entry.name
-        if target.exists() or target.is_symlink():
-            continue
-        if entry.is_symlink():
-            os.symlink(os.readlink(entry), target)
-        elif entry.is_dir():
-            target.mkdir()
-            _share_tree(entry, target)
-        else:
-            try:
-                os.link(entry, target)
-            except OSError:
-                shutil.copy2(entry, target)
+    source, prepared = Path(source), Path(prepared)
+    manifest = json.loads(Path(path).read_text(encoding="utf-8"))
+    if prepared.resolve() == source.resolve():
+        return manifest
+    try:
+        receipt = json.loads(
+            (prepared / "preparation.json").read_text(encoding="utf-8"))
+        source_payload = (source / "workload.json").read_bytes()
+        canonical_payload = (prepared / "workload.json").read_bytes()
+    except (OSError, ValueError) as error:
+        raise EvidenceError(
+            f"the workload derivation receipt is unreadable: {error}") from error
+    source_digest = sha256_bytes(source_payload)
+    canonical_digest = sha256_bytes(canonical_payload)
+    if (not isinstance(receipt, dict) or
+            receipt.get("converter") != CONVERTER or
+            receipt.get("source_workload_sha256") != source_digest or
+            receipt.get("canonical_workload_sha256") != canonical_digest):
+        raise EvidenceError("the workload derivation receipt is inconsistent")
+    manifest["input"] = str(source.resolve())
+    manifest["input_sha256"] = source_digest
+    manifest["effective_input"] = str(prepared.resolve())
+    manifest["effective_input_sha256"] = canonical_digest
+    manifest["workload_derivation"] = {
+        "converter": CONVERTER,
+        "source_workload_sha256": source_digest,
+        "canonical_workload_sha256": canonical_digest,
+    }
+    Path(path).write_text(
+        json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    return manifest
 
 
 def _records(document: dict, key: str) -> list:
@@ -183,12 +225,13 @@ def _find(table: list, identity: object, label: str) -> tuple[int, dict]:
 
 
 def _relations(document: dict) -> dict:
-    """One on-demand traversal of the canonical declared relationships.
+    """One linear pass of the canonical declared relationships.
 
-    The tables are the canonical records replay and translation consume. One
-    operation pass derives resource consumers, program usage, sampled textures,
-    target producers and output consumers; every inspection selection is a
-    bounded page over this one result.
+    It stores direct relationships only: operations per target and program,
+    resource consumers, sampled textures, and mutations per resource. Preceding
+    and following relationships are derived for the selected operation, so the
+    stored state is linear in operations and declared references rather than
+    quadratic in operations that share a target.
     """
     targets = _records(document, "targets")
     programs = _records(document, "programs")
@@ -211,21 +254,23 @@ def _relations(document: dict) -> dict:
                 raise ValueError(
                     f"texture {color!r} is owned by more than one target")
             owners[color] = identity
+    by_target: dict[str, list[int]] = {}
+    by_program: dict[str, list[int]] = {}
     consumers: dict[str, list[dict]] = {}
-    usage: dict[str, list[dict]] = {}
-    writes: list[tuple[int, dict]] = []
-    on_target: dict[str, list[int]] = {}
-    producing: dict[str, list[int]] = {}
-    rows: list[dict] = []
+    references: list[list[tuple[str, str, dict]]] = []
+    buffers: list[set] = []
+    samples: list[list[dict]] = []
+    sample_consumers: dict[str, list[int]] = {}
+    writes: dict[str, list[dict]] = {}
     for index, operation in enumerate(operations):
         kind, target = operation.get("kind"), operation.get("target")
-        row = {"producers": [], "following": [], "consumers": [],
-               "textures": [], "buffers": set(), "references": []}
-        references: list[tuple[str, str, dict]] = []
+        refs: list[tuple[str, str, dict]] = []
+        used_buffers: set = set()
+        used_samples: list[dict] = []
 
         def add(identity: object, role: str, detail: dict) -> None:
             if isinstance(identity, str):
-                references.append((identity, role, detail))
+                refs.append((identity, role, detail))
                 consumers.setdefault(identity, []).append(
                     {"operation": index, "role": role, **detail})
 
@@ -233,17 +278,17 @@ def _relations(document: dict) -> dict:
             draw = operation.get("draw")
             if isinstance(draw, dict):
                 add(draw.get("index_buffer"), "index-buffer", {})
-                row["buffers"].add(draw.get("index_buffer"))
+                used_buffers.add(draw.get("index_buffer"))
             for entry in operation.get("attributes") or []:
                 if isinstance(entry, dict):
                     add(entry.get("buffer"), "attribute",
                         {"location": entry.get("location")})
-                    row["buffers"].add(entry.get("buffer"))
+                    used_buffers.add(entry.get("buffer"))
             for entry in operation.get("uniforms") or []:
                 if isinstance(entry, dict):
                     add(entry.get("buffer"), "uniform",
                         {"name": entry.get("name")})
-                    row["buffers"].add(entry.get("buffer"))
+                    used_buffers.add(entry.get("buffer"))
             for binding in operation.get("texture_bindings") or []:
                 if not isinstance(binding, dict):
                     continue
@@ -259,16 +304,9 @@ def _relations(document: dict) -> dict:
                           "sampler": binding.get("sampler")}
                 owner = owners.get(identity)
                 if owner is not None:
-                    prior = on_target.get(owner, [])
                     sample["target"] = owner
-                    sample["producer"] = (
-                        {"operation": prior[-1], "inferred": True,
-                         "basis": "latest preceding operation targeting "
-                                  "the attached target"}
-                        if prior else None)
-                row["textures"].append(sample)
-                for other in producing.get(identity, []):
-                    rows[other]["consumers"].append(index)
+                used_samples.append(sample)
+                sample_consumers.setdefault(identity, []).append(index)
                 for level in texture.get("levels") or []:
                     if isinstance(level, dict):
                         add(level.get("data"), "texture-level",
@@ -294,23 +332,33 @@ def _relations(document: dict) -> dict:
                 {"texture": operation.get("texture")})
         if kind in ("buffer_update", "buffer_destroy", "buffer_recreate",
                     "texture_update", "texture_destroy", "texture_recreate"):
-            writes.append((index, operation))
+            mutation = {"operation": index, "kind": kind,
+                        "replaces": kind in ("buffer_recreate",
+                                             "texture_recreate")}
+            if kind.startswith("buffer_"):
+                resource = operation.get("buffer")
+                for key in ("offset", "data"):
+                    if key in operation:
+                        mutation[key] = operation[key]
+            else:
+                resource = operation.get("texture")
+                for key in ("level", "data"):
+                    if key in operation:
+                        mutation[key] = operation[key]
+            if isinstance(resource, str):
+                writes.setdefault(resource, []).append(mutation)
         if isinstance(target, str):
-            row["producers"] = list(on_target.setdefault(target, []))
-            for other in row["producers"]:
-                rows[other]["following"].append(index)
-            on_target[target].append(index)
-            color = colors.get(target)
-            if isinstance(color, str):
-                producing.setdefault(color, []).append(index)
+            by_target.setdefault(target, []).append(index)
         if isinstance(operation.get("program"), str):
-            usage.setdefault(operation["program"], []).append(
-                {"index": index, "kind": kind, "target": target})
-        row["references"] = references
-        rows.append(row)
+            by_program.setdefault(operation["program"], []).append(index)
+        references.append(refs)
+        buffers.append(used_buffers)
+        samples.append(used_samples)
     return {"operations": operations, "targets": targets, "programs": programs,
-            "textures": textures, "owners": owners, "rows": rows,
-            "consumers": consumers, "usage": usage, "writes": writes}
+            "textures": textures, "owners": owners, "by_target": by_target,
+            "by_program": by_program, "consumers": consumers,
+            "references": references, "buffers": buffers, "samples": samples,
+            "sample_consumers": sample_consumers, "writes": writes}
 
 
 def _bounded(entries: list, limit: int = MAX_REFERENCES,
@@ -318,86 +366,129 @@ def _bounded(entries: list, limit: int = MAX_REFERENCES,
     return page(entries, limit, offset, maximum=MAX_REFERENCES)
 
 
+def _generation(writes: list[dict], kind: str) -> dict:
+    """The generation and mutations established by the writes before an operation."""
+    relevant = [write for write in writes
+                if write["kind"].startswith(kind + "_")]
+    structural = [write for write in relevant
+                  if write["kind"] in (f"{kind}_destroy",
+                                       f"{kind}_recreate")]
+    generation, established_by, established_kind = "original", None, None
+    if structural:
+        latest = structural[-1]
+        if latest["kind"] == f"{kind}_recreate":
+            generation, established_by = "recreated", latest["operation"]
+            established_kind = latest["kind"]
+        else:
+            generation = "retired"
+    mutations = [] if generation == "retired" else [
+        write for write in relevant
+        if write["kind"] == f"{kind}_update" and
+        (established_by is None or write["operation"] > established_by)]
+    return {"generation": generation,
+            "generation_established_by": established_by,
+            "generation_established_kind": established_kind,
+            "declared_contents_apply": generation == "original",
+            "mutations": [dict(write) for write in mutations]}
+
+
 def _operation(document: dict, relations: dict, index: int,
                limit: int = MAX_REFERENCES, offset: int = 0) -> dict:
-    """One operation selection, paged from the single relation traversal."""
+    """One operation selection, derived from direct relationships only."""
     operations = relations["operations"]
     if not isinstance(index, int) or isinstance(index, bool) or index < 0:
         raise ValueError("operation must be a non-negative integer index")
     if index >= len(operations):
         raise ValueError(
             f"operation {index} is outside the {len(operations)}-operation workload")
-    operation, row = operations[index], relations["rows"][index]
+    operation = operations[index]
     target = operation.get("target")
     program = operation.get("program")
-    buffers = row["buffers"]
-    sampled = {binding.get("texture")
-               for binding in operation.get("texture_bindings") or []
-               if isinstance(binding, dict)}
+    positions = relations["by_target"].get(target, []) \
+        if isinstance(target, str) else []
+    position = bisect.bisect_left(positions, index)
+    producers = positions[:position]
+    following = positions[position + 1:]
+    target_record = (next((record for record in relations["targets"]
+                           if record.get("id") == target), None)
+                     if isinstance(target, str) else None)
+    color = target_record.get("color_texture") if target_record else None
+    outputs = ([other for other in relations["sample_consumers"].get(color, [])
+                if other > index] if isinstance(color, str) else [])
+    buffers = relations["buffers"][index]
+    samples = [dict(sample) for sample in relations["samples"][index]]
+    for sample in samples:
+        owner = sample.get("target")
+        if not isinstance(owner, str):
+            continue
+        prior = relations["by_target"].get(owner, [])
+        at = bisect.bisect_left(prior, index)
+        sample["producer"] = (
+            {"operation": prior[at - 1], "inferred": True,
+             "basis": "latest preceding operation targeting the attached target"}
+            if at else None)
+    sampled = {sample["texture"].get("id") for sample in samples}
+    used = ({("buffer", name) for name in buffers
+             if isinstance(name, str)} |
+            {("texture", name) for name in sampled
+             if isinstance(name, str)})
     resource_writes = []
-    for other, record in relations["writes"]:
-        if other >= index:
-            continue
-        kind = record.get("kind")
-        if kind.startswith("buffer_") and record.get("buffer") in buffers:
-            resource, fields = record.get("buffer"), ("offset", "data")
-        elif kind.startswith("texture_") and record.get("texture") in sampled:
-            resource, fields = record.get("texture"), ("level", "data")
-        else:
-            continue
-        resource_writes.append(
-            {"operation": other, "kind": kind, "resource": resource,
-             "replaces": kind in ("buffer_recreate", "texture_recreate"),
-             **{key: record[key] for key in fields if key in record}})
-    sampled_textures = [dict(sample) for sample in row["textures"]]
-    for sample in sampled_textures:
-        writes = [write for write in resource_writes
-                  if write["resource"] == sample["texture"].get("id")]
-        if writes:
-            sample["effective"] = {
-                "established_by": writes[-1]["operation"],
-                "kind": writes[-1]["kind"],
-                "replaces_declared": writes[-1]["replaces"]}
+    for kind, name in sorted(used):
+        for write in relations["writes"].get(name, []):
+            if write["operation"] >= index:
+                break
+            if write["kind"].startswith(kind + "_"):
+                resource_writes.append(dict(write))
+    resource_writes.sort(key=lambda entry: entry["operation"])
     effective_inputs = []
-    for kind, name in sorted({("buffer", name) for name in buffers
-                             if isinstance(name, str)}
-                             | {("texture", name) for name in sampled
-                                if isinstance(name, str)}):
-        writes = [write for write in resource_writes
-                  if write["resource"] == name]
+    for kind, name in sorted(used):
+        writes = [write for write in relations["writes"].get(name, [])
+                  if write["operation"] < index and
+                  write["kind"].startswith(kind + "_")]
         latest = writes[-1] if writes else None
-        # A whole resource recreation replaces the declared allocation; a
-        # texture mip-level update replaces only that level; a partial buffer
-        # update composes with the declaration and earlier writes.
-        scope = (latest["kind"].removeprefix("texture_").removeprefix("buffer_")
-                 if latest else None)
-        replaced = (latest["kind"] in ("texture_recreate", "buffer_recreate")
-                    if latest else False)
+        scope = (latest["kind"].removeprefix("texture_")
+                 .removeprefix("buffer_") if latest else None)
         effective_inputs.append({
             "resource": name, "kind": kind,
             "initial_declaration": latest is None,
             "established_by": latest["operation"] if latest else None,
             "established_kind": latest["kind"] if latest else None,
             "replacement_scope": scope,
-            "replaces_declaration": replaced,
+            "replaces_declaration": (latest["kind"] in
+                                     ("texture_recreate", "buffer_recreate")
+                                     if latest else False),
+            **_generation(writes, kind),
         })
+    for sample in samples:
+        identity = sample["texture"].get("id")
+        writes = [write for write in relations["writes"].get(identity, [])
+                  if write["operation"] < index and
+                  write["kind"].startswith("texture_")]
+        latest = writes[-1] if writes else None
+        sample["effective"] = {
+            "established_by": latest["operation"] if latest else None,
+            "kind": latest["kind"] if latest else None,
+            "replaces_declared": (latest["kind"] == "texture_recreate"
+                                  if latest else False),
+            **_generation(writes, "texture"),
+        }
     return {
         "index": index,
         "operation": operation,
         "program": (dict(_find(relations["programs"], program, "program")[1])
                     if isinstance(program, str) else None),
-        "target": (dict(_find(relations["targets"], target, "target")[1])
-                   if isinstance(target, str) else None),
+        "target": (dict(target_record) if target_record is not None else None),
         "declared_resources": _bounded(
             [dict(workload_record(document, identity))
-             for identity in sorted({entry[0] for entry in row["references"]})],
+             for identity in sorted({entry[0]
+                                     for entry in relations["references"][index]})],
             limit, offset),
-        "sampled_textures": _bounded(sampled_textures, limit, offset),
-        "preceding_operations_on_target": _bounded(row["producers"], limit, offset),
+        "sampled_textures": _bounded(samples, limit, offset),
+        "preceding_operations_on_target": _bounded(producers, limit, offset),
         "preceding_resource_writes": _bounded(resource_writes, limit, offset),
         "effective_resource_inputs": _bounded(effective_inputs, limit, offset),
-        "following_operations_on_target": _bounded(row["following"], limit, offset),
-        "later_consumers_of_output": _bounded(row["consumers"], limit, offset),
+        "following_operations_on_target": _bounded(following, limit, offset),
+        "later_consumers_of_output": _bounded(outputs, limit, offset),
     }
 
 
@@ -460,8 +551,8 @@ def _selected(document: dict, operation: int | None, resource: str | None,
         }
     index, record = _find(relations["programs"], program, "program")
     return {"selection": "program", "index": index, "program": record,
-            "operations": _bounded(relations["usage"].get(program, []),
-                                   limit, offset)}
+            "operations": _bounded(
+                relations["by_program"].get(program, []), limit, offset)}
 
 
 def inspect(directory: Path | str, *, operation: int | None = None,

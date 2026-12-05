@@ -20,7 +20,8 @@ import sys
 import tempfile
 
 from tools.compare import compare_observations, compare_pixels
-from tools.workload_view import prepare as prepare_workload
+from tools.workload_view import (attribute_manifest,
+                                 prepare as prepare_workload)
 from tools.workload_view import view as workload_view
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root,
@@ -979,6 +980,7 @@ def execute_gl(case: dict, executable: Path, workdir: Path,
     environment = legacy_gl_context(rows[0].pop("context", None))
     manifest = None
     if observations:
+        attribute_manifest(mode_dir / "observations.json", directory, input_dir)
         manifest = read_observation_json(mode_dir, "observations.json")
     return mode_dir, rows, result, environment, manifest
 
@@ -1126,6 +1128,8 @@ def execute_metal(case: dict, executable: Path, workdir: Path,
             environment = gpu
         manifest = None
         if mode == "draw" and observations:
+            attribute_manifest(run_dir / "observations.json", directory,
+                               input_dir)
             manifest = read_observation_json(run_dir, "observations.json")
         results.append(
             (read_observation(run_dir, "result.bgra"), gpu, manifest, run_dir))
@@ -1341,6 +1345,15 @@ def ordered_observation_problems(case: dict, workload: dict, manifest,
         f"selected {label} observations are {report['status']}: "
         f"{report['first_evidence_gap'] or report['first_observed_divergence']}"]
 
+def final_output_applies(prepared: dict, case: dict) -> bool:
+    """Whether the final readback must equal the last draw's post observation.
+
+    A single-draw case always ends with its one output draw. An ordered case
+    only guarantees this when its pinned definition declares that it ends with
+    a draw to the output target.
+    """
+    return (not prepared["pinned"]) or bool(case.get("ends_with_output"))
+
 def run_gl_draws(case: dict, executable: Path, workdir: Path, constants: dict,
                  prepared: dict) -> dict:
     """Execute one GL draw workload under both omission policies.
@@ -1398,11 +1411,12 @@ def run_gl_draws(case: dict, executable: Path, workdir: Path, constants: dict,
             case, workload, executions["draw"]["manifest"],
             executions["draw"]["directory"], "GL")
         problems.extend(observation_problems)
-    for mode in ("draw", "omit"):
-        if executions[mode]["result"] != executions[mode]["images"][-1][1]:
-            problems.append(
-                f"ordered GL {mode}: candidate readback differs from the "
-                "trusted final observation")
+    if final_output_applies(prepared, case):
+        for mode in ("draw", "omit"):
+            if executions[mode]["result"] != executions[mode]["images"][-1][1]:
+                problems.append(
+                    f"ordered GL {mode}: candidate readback differs from the "
+                    "trusted final observation")
     if not prepared["pinned"]:
         seed = prepared["images"][0][0]
         reference = prepared["reference"]

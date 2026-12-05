@@ -214,21 +214,11 @@ def _build_identity(host: Path) -> dict:
 
 
 
-def _incomplete_document(function: str, host: Path, original: dict,
-                         incomplete: dict, observation: dict | None,
-                         observation_source: Path | None,
-                         tier: str = "authentic-original",
+def _incomplete_document(identity: dict, function: str, original: dict,
+                         incomplete: dict, evidence: dict,
+                         observation: dict | None,
                          emulated: dict | None = None) -> dict:
     """The one explicit incomplete result; no unobserved value is substituted."""
-    identity = _build_identity(host)
-    if emulated is not None:
-        identity["emulated"] = emulated.get("identity")
-    identity.update({
-        "original_function": original["name"],
-        "original_scope": original["scope"],
-        "original_entry_rva": original["entry_rva"],
-        "candidate_function": function,
-    })
     return {
         "format": FORMAT, "function": function,
         "verdict": "incomplete", "execution": "not-run",
@@ -239,9 +229,7 @@ def _incomplete_document(function: str, host: Path, original: dict,
         "identity": identity, "original": original,
         "comparison": {},
         "normalised_roles": {},
-        "evidence": {"tier": tier,
-                     "source": (str(observation_source)
-                                if observation_source else None)},
+        "evidence": evidence,
         "original_observation": observation,
         "emulated": emulated, "candidate": None,
     }
@@ -284,19 +272,23 @@ def evaluate(function: str, experiment: dict, host: Path,
                     "status": observation.get("status"),
                     "returned": observation.get("returned")}
 
-    identity = _build_identity(host)
+    if emulated is not None:
+        identity = _build_identity(host)
+        identity["emulated"] = emulated.get("identity")
+    else:
+        identity = _build_identity(host)
     identity.update({
+        "candidate_function": function,
         "original_executable_sha256": executable_sha256,
         "original_function": original["name"],
         "original_scope": original["scope"],
         "original_entry_rva": original["entry_rva"],
         "emulation_window": [experiment.get("entry_rva"),
                              experiment.get("end_rva")],
-        "candidate_function": function,
     })
     if incomplete is not None:
-        return _incomplete_document(function, host, original, incomplete,
-                                    observation, observation_source)
+        return _incomplete_document(identity, function, original, incomplete,
+                                    evidence, observation)
 
     try:
         original_state = fc.original_observation(result, declared)
@@ -307,22 +299,14 @@ def evaluate(function: str, experiment: dict, host: Path,
         protocol = fc.protocol_text(spec)
     except experiments.MissingObservation as error:
         return _incomplete_document(
-            function, host, original,
+            identity, function, original,
             {"reason": "the required observation region is missing",
-             "role": error.role},
-            observation, observation_source,
-            tier=("emulated-original" if observation is None
-                  else "authentic-original"),
-            emulated=emulated)
+             "role": error.role}, evidence, observation, emulated)
     except fc.ObservationError as error:
         return _incomplete_document(
-            function, host, original,
+            identity, function, original,
             {"reason": "the observation is missing a required memory role",
-             "detail": str(error)},
-            observation, observation_source,
-            tier=("emulated-original" if observation is None
-                  else "authentic-original"),
-            emulated=emulated)
+             "detail": str(error)}, evidence, observation, emulated)
     except (experiments.ExperimentError, ValueError) as error:
         raise DifferentialError(str(error)) from None
     observed, error = fc.run_host(host, protocol, scratch)

@@ -218,8 +218,12 @@ def verified_file(directory: Path, relative: str, size: int,
     except OSError as error:
         raise EvidenceError(
             f"resource {relative} cannot be read: {error}") from error
-    if len(data) != size or sha256_bytes(data) != sha256:
-        raise EvidenceError(f"resource {relative} does not match its declared identity")
+    if len(data) != size:
+        raise EvidenceError(
+            f"resource {relative} is {len(data)} bytes, declared {size}")
+    if sha256_bytes(data) != sha256:
+        raise EvidenceError(
+            f"resource {relative} does not match its declared sha256")
     return data
 
 
@@ -252,7 +256,7 @@ def admitted_output_file(path: Path, directory: Path) -> Path:
     except OSError as error:
         raise EvidenceError(f"cannot admit output file {path}: {error}") from error
     if root not in resolved.parents:
-        raise EvidenceError(f"output file escapes its directory: {path}")
+        raise EvidenceError(f"output file resolves outside its directory: {path}")
     return resolved
 
 

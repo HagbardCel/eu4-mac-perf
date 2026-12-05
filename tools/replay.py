@@ -15,8 +15,9 @@ import tempfile
 from pathlib import Path
 
 from tools import process
-from tools.evidence import EvidenceError, admit_output, sha256_bytes
-from tools.workload_view import prepare as prepare_workload
+from tools.evidence import EvidenceError, admit_output
+from tools.workload_view import (attribute_manifest,
+                                 prepare as prepare_workload)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
@@ -83,15 +84,7 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
         completed = process.run(command, timeout=timeout)
         manifest_path = out_dir / "observations.json"
         if manifest_path.is_file():
-            try:
-                manifest = json.loads(manifest_path.read_text())
-                manifest["source_input"] = str(Path(input_dir).resolve())
-                manifest["source_input_sha256"] = sha256_bytes(
-                    (Path(input_dir) / "workload.json").read_bytes())
-                manifest_path.write_text(
-                    json.dumps(manifest, indent=2, sort_keys=True))
-            except (OSError, ValueError):
-                pass
+            attribute_manifest(manifest_path, input_dir, prepared)
     report_path = out_dir / "execution.json"
     report = json.loads(report_path.read_text()) if report_path.is_file() else {}
     report["exit_code"] = completed.returncode

@@ -42,6 +42,14 @@ class QualificationTests(unittest.TestCase):
                          "--force", str(path)], capture_output=True)
         return path
 
+    def test_final_output_applicability(self):
+        single = {"pinned": False}
+        ordered = {"pinned": True}
+        self.assertTrue(qualify.final_output_applies(single, {}))
+        self.assertFalse(qualify.final_output_applies(ordered, {}))
+        self.assertTrue(qualify.final_output_applies(
+            ordered, {"ends_with_output": True}))
+
     def test_verdict_scope(self):
         full = [{"id": name, "status": "exact"} for name in MANDATORY_IDS]
         one = full[:1]

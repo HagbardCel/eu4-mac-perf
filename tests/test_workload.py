@@ -102,6 +102,13 @@ class WorkloadContractTests(unittest.TestCase):
                 "unsupported", "invalid level range"),
             "missing textures collection": (lambda d: d.pop("textures"),
                                             "invalid_input", "textures must be an array"),
+            "missing format version": (lambda d: d.pop("format_version"),
+                                       "invalid_input", "format version"),
+            "unsupported format version": (lambda d: d.__setitem__(
+                "format_version", 2), "invalid_input", "format version"),
+            "single-draw target ownership field": (
+                lambda d: d["target"].__setitem__("color_texture", None),
+                "invalid_input", "alias a texture resource"),
             "contradictory srgb declaration": (
                 lambda d: d["target"].__setitem__("srgb", True),
                 "invalid_input", "srgb declaration"),
@@ -611,6 +618,93 @@ class InspectionTests(unittest.TestCase):
             inspect(directory, resource="absent")
         with self.assertRaises(EvidenceError):
             inspect(support.scratch(self))
+
+    def test_historical_preparation_preserves_source_and_receipt(self):
+        from tools.evidence import sha256_file
+        from tools.workload_view import prepare
+
+        source, document = support.copy("tiny-gl", support.scratch(self))
+        (source / "unrelated.txt").write_text("not a declared resource")
+        blob = next(record for record in document["resources"]
+                    if record["id"] == "vertex-buffer")["blob"]
+        source_digest = sha256_file(source / blob)
+        destination = prepare(source, support.scratch(self) / "input")
+        self.assertFalse((destination / "unrelated.txt").exists())
+        (destination / blob).write_bytes(b"mutated derived payload")
+        self.assertEqual(sha256_file(source / blob), source_digest)
+        receipt = json.loads((destination / "preparation.json").read_text())
+        self.assertEqual(receipt["converter"], "tools.workload_view.view:1")
+        self.assertEqual(len(receipt["source_workload_sha256"]), 64)
+        self.assertEqual(len(receipt["canonical_workload_sha256"]), 64)
+
+        nonempty = support.scratch(self) / "input"
+        nonempty.mkdir()
+        (nonempty / "existing").write_text("x")
+        with self.assertRaises(EvidenceError):
+            prepare(source, nonempty)
+        with self.assertRaises(EvidenceError):
+            prepare(source, source / "nested")
+
+    def test_inspection_stores_direct_relationships_only(self):
+        from tools.workload_view import _relations, inspect, view
+
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad", support.quad_geometry())
+        support.fill_program(directory, document)
+        document["targets"] = [support.ordered_target("output")]
+        draw = support.draw_operation(
+            "output", "fill", attributes=[support.attribute(buffer="quad")])
+        count = 200
+        document["operations"] = [dict(draw) for _ in range(count)]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        relations = _relations(view(document))
+        self.assertEqual(sum(len(entries) for entries in
+                             relations["by_target"].values()), count)
+        self.assertNotIn("producers", relations)
+        self.assertNotIn("following", relations)
+        selected = inspect(directory, operation=100)["selected"]
+        self.assertEqual(selected["preceding_operations_on_target"]["count"], 100)
+        self.assertEqual(selected["following_operations_on_target"]["count"], 99)
+        self.assertLessEqual(
+            len(selected["preceding_operations_on_target"]["entries"]), 64)
+
+    def test_inspection_reports_resource_generations(self):
+        from tools.workload_view import inspect
+
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "vertices",
+                             support.quad_geometry())
+        support.add_resource(directory, document, "left-quad",
+                             support.quad_geometry(-1.0, -1.0, 0.0, 1.0))
+        support.fill_program(directory, document)
+        document["targets"] = [support.ordered_target("output")]
+        draw = support.draw_operation(
+            "output", "fill", attributes=[support.attribute(buffer="vertices")])
+        first = support.add_resource(directory, document, "patch",
+                                     support.quad_geometry())
+        document["operations"] = [
+            draw,
+            {"kind": "buffer_destroy", "buffer": "vertices"},
+            {"kind": "buffer_recreate", "buffer": "vertices",
+             "data": "left-quad"},
+            {"kind": "buffer_update", "buffer": "vertices", "offset": 0,
+             "data": "patch"},
+            draw]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        selected = inspect(directory, operation=4)["selected"]
+        vertex = next(entry for entry in
+                      selected["effective_resource_inputs"]["entries"]
+                      if entry["resource"] == "vertices")
+        self.assertEqual(vertex["generation"], "recreated")
+        self.assertEqual(vertex["generation_established_by"], 2)
+        self.assertFalse(vertex["declared_contents_apply"])
+        self.assertEqual([mutation["operation"] for mutation in vertex["mutations"]],
+                         [3])
+        self.assertEqual(vertex["replacement_scope"], "update")
+        self.assertFalse(vertex["replaces_declaration"])
+        self.assertIsNotNone(first)
 
     def test_cli_reports_selection_and_refusal(self):
         directory, _ = support.copy("tiny-gl", support.scratch(self))

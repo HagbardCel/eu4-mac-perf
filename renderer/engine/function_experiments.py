@@ -80,7 +80,18 @@ def set_constant_observation(original: dict) -> dict:
     guards, unaccounted = _guards(context_region, ranges)
     pointer = fc.BUFFER_BASE + slot * fc.SLOT_STRIDE
     handle_preserved = handle_pre == handle_post
-    buffer_preserved = buffer_pre == buffer_post
+    # The candidate host represents exactly the four-byte input value; any
+    # additional original buffer bytes are original-only effects.
+    buffer_four_pre = buffer_pre[buffer_offset:buffer_offset + 4]
+    buffer_four_post = buffer_post[buffer_offset:buffer_offset + 4]
+    buffer_preserved = buffer_four_pre == buffer_four_post
+    buffer_ranges = []
+    if buffer_offset:
+        buffer_ranges.append((0, buffer_offset))
+    if buffer_offset + 4 < len(buffer_pre):
+        buffer_ranges.append(
+            (buffer_offset + 4, len(buffer_pre) - buffer_offset - 4))
+    buffer_guards, buffer_unaccounted = _guards(buffer_region, buffer_ranges)
     return {
         "function": "gfx_set_constant_buffer",
         "extent": fc.CONTEXT_SIZE,
@@ -88,8 +99,7 @@ def set_constant_observation(original: dict) -> dict:
         "post": context_post,
         "host": {
             "slot": slot, "selector": selector,
-            "buffer_first_dword": int.from_bytes(
-                buffer_pre[buffer_offset:buffer_offset + 4], "little")},
+            "buffer_first_dword": int.from_bytes(buffer_four_pre, "little")},
         "fields": {"context_size": fc.CONTEXT_SIZE, "returned_context": True,
                    "stored_buffer": "argument",
                    "handle_preserved": handle_preserved,
@@ -116,8 +126,8 @@ def set_constant_observation(original: dict) -> dict:
             {"region": context_region["address"], "offset": context_offset,
              "length": fc.CONTEXT_SIZE, "kind": "candidate-observed object"},
         ),
-        "guards": guards,
-        "unaccounted_effects": unaccounted,
+        "guards": guards + buffer_guards,
+        "unaccounted_effects": unaccounted + buffer_unaccounted,
     }
 
 
