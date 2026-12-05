@@ -11,10 +11,13 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 from tools import process
 from tools.evidence import EvidenceError, admit_output
+from tools.workload_view import (attribute_manifest,
+                                 prepare as prepare_workload)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
@@ -61,13 +64,30 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
         raise EvidenceError("capture admission applies to the OpenGL backend only")
     out_dir.mkdir(parents=True, exist_ok=True)
     mode = "validate-capture" if capture_admission else "omit" if omit else "draw"
-    command = [str(binary), "--input", str(input_dir), "--out", str(out_dir),
-               "--mode", mode]
-    if program is not None:
-        command += ["--program", str(program)]
-    for operation, target in observations or ():
-        command += ["--observe", f"{operation}:{target}"]
-    completed = process.run(command, timeout=timeout)
+    with tempfile.TemporaryDirectory(prefix="eu4-replay-") as scratch:
+        try:
+            prepared = prepare_workload(input_dir, Path(scratch) / "input")
+        except (EvidenceError, ValueError) as invalid:
+            reason = str(invalid)
+            report = {"execution": "invalid_input", "reason": reason,
+                      "exit_code": 2, "stdout": "", "stderr": reason,
+                      "ok": False}
+            (out_dir / "execution.json").write_text(
+                json.dumps(report, indent=2, sort_keys=True))
+            return report
+        command = [str(binary), "--input", str(prepared.path),
+                   "--out", str(out_dir), "--mode", mode]
+        if program is not None:
+            command += ["--program", str(program)]
+        for operation, target in observations or ():
+            command += ["--observe", f"{operation}:{target}"]
+        completed = process.run(command, timeout=timeout)
+        manifest_path = out_dir / "observations.json"
+        if manifest_path.is_file():
+            manifest = json.loads(manifest_path.read_text())
+            attributed = attribute_manifest(manifest, input_dir, prepared)
+            manifest_path.write_text(
+                json.dumps(attributed, indent=2, sort_keys=True))
     report_path = out_dir / "execution.json"
     report = json.loads(report_path.read_text()) if report_path.is_file() else {}
     report["exit_code"] = completed.returncode

@@ -1,24 +1,28 @@
 # Source budget
 
 The architectural target is 29,500 maintained physical lines, including tests.
-By operator approval on 2026-12-04, the original 22,500 consolidation ceiling is
-superseded by an exceptional maximum of **24,175** maintained physical lines.
-The preferred target remains 24,000 and the architectural budget remains 29,500.
+The operator accepted **34,449** maintained lines as the redevelopment exception
+on 2026-12-05. The preferred completed-workbench target is 34,000.
 
-**Measured current total: 31,248** at the Phase B frontier (the foundation boundary remains 30,896). Phase B added **352** lines (reverse engineering +165, agent integration +91, tests +96) within its 400-700 allocation; the foundation boundary remains within the proposed 31,100 ceiling.
-The Q01–Q08 closure measured 31,001; the acceptance preparation added 32; the
-process simplification removed 137 (shared −78, tests −45, research −14). The
-boundary is **within the proposed 31,100 exceptional foundation ceiling** by 204
-lines and exceeds the 29,500 architectural target by 1,396.
-The read-isolation decision in `docs/architecture.md` remains an operator gate.
+The [PR #339 census](#pr-339-current-source-census) is the authoritative current
+measurement. The earlier measurements and ceiling discussions below record their
+respective historical boundaries.
+
+### Historical Phase B boundary
+
+The Phase B frontier measured **31,248** against the 30,896-line foundation.
+Phase B added **352** lines (reverse engineering +165, agent integration +91,
+tests +96) within its 400–700 allocation. The Q01–Q08 closure measured 31,001.
+Acceptance preparation added 32, and process simplification removed 137
+(shared −78, tests −45, research −14). The Phase B boundary was 148 lines
+above the proposed 31,100 foundation ceiling, while the foundation was 204
+lines below it.
 
 ## Historical localized closure census
 
-This pinned table records the earlier localized closure state, not the current
-capability. The authoritative current census is the foundation-closure table
-under "Workbench expansion census".
+This table records the earlier 24,174-line localized closure within the 24,175-line exception approved on 2026-12-04.
 
-| Responsibility | Baseline `296f7be6` | Current | Net | Corrective-pass change |
+| Responsibility | Baseline `296f7be6` | Localized closure | Net | Corrective-pass change |
 | --- | ---: | ---: | ---: | ---: |
 | Engine reconstruction | 150 | 150 | 0 | 0 |
 | Canonical workload contract | 2,765 | 2,795 | +30 | +15 |
@@ -49,7 +53,7 @@ remaining increase.
 
 This development pass implements the approved work packages for native tools,
 evidence inspection, shader translation and the complete-frame capability work.
-The census is measured from `dac6b496` to the current development revision.
+The census traces the historical expansion from `dac6b496` through the foundation and Phase B boundaries.
 
 | Responsibility | Baseline `dac6b496` | Reviewed `e8b48c44` | Corrected | Net vs baseline | Corrected change |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -132,17 +136,14 @@ transition controls.
 
 No scientific control was removed and no source was artificially compressed.
 
-## Foundation budget decision and remaining workbench
+## Historical foundation budget proposal and workbench allocation
 
 The N01–Q08 corrective and foundation passes and the Phase A process
-simplification are committed. The authoritative current budget is the measured
-table above; the earlier corrective-boundary figures are pinned history and do
-not request recovery of any particular line count. The proposed exceptional
-foundation ceiling is **31,100** maintained lines, subject to operator approval.
-The current boundary is **30,896**, within the proposal by 204 lines and below
-the prior 31,033 boundary.
+simplification were committed at this boundary. The 30,896-line foundation
+was 204 lines below the proposed **31,100** ceiling. The following proposals
+and allocations are preserved as historical planning records.
 
-The concrete decisions required:
+The review recorded three decisions:
 
 1. **Budget.** Approve the proposed 31,100 exceptional foundation ceiling before
    acceptance. The remaining workbench target is 34,000 with an exceptional
@@ -157,7 +158,7 @@ The concrete decisions required:
    qualification. No merge, independent qualification or autonomous migration
    session is authorized by this document.
 
-### Remaining workbench allocation (not implemented)
+### Workbench allocation proposed at the foundation boundary
 
 | Package | Scope | Estimated maintained LOC |
 | --- | --- | ---: |
@@ -246,7 +247,7 @@ for path in subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\
 print(counts, sum(counts.values()))
 ```
 
-## Phase C incremental execution closure
+## Historical Phase C incremental execution closure
 
 Measured with the grouped census above at the frozen source closure
 `59db65bd0acb1c33b8b511fe5e75876352b28ba5`. The Phase A boundary is
@@ -301,3 +302,36 @@ The 34,449 boundary was accepted by the operator as the final budget exception
 on 2026-12-05. It exceeds the preferred 34,000 target by 449 and the proposed
 33,000 Phase C pause ceiling by 1,449. The excess was not removed by deleting
 scientific controls or reopening unrelated code.
+
+
+## PR #339 current source census
+
+Reproduced from the committed trees for redevelopment base `bfd6ff49`,
+second review `a130bfc3` and frozen implementation
+`5264351d71abcbc1e1d686fb2b4e21701540a43b`. This documentation update leaves
+the frozen source closure and counts intact. The census uses the responsibility
+assignments above consistently across all three revisions.
+
+| Responsibility | Redevelopment `bfd6ff49` | Historical `a130bfc3` | Frozen `5264351d` | Net vs redevelopment |
+| --- | ---: | ---: | ---: | ---: |
+| Engine reconstruction | 775 | 616 | 616 | −159 |
+| Canonical workload contract | 3,632 | 3,664 | 3,670 | +38 |
+| OpenGL backend | 1,914 | 1,914 | 1,914 | 0 |
+| Metal backend | 4,070 | 4,070 | 4,070 | 0 |
+| Acquisition, adapters and replay | 4,055 | 4,075 | 4,075 | +20 |
+| Independent qualification | 2,828 | 2,897 | 2,906 | +78 |
+| Reverse engineering | 2,874 | 2,613 | 2,611 | −263 |
+| Shader translation | 1,303 | 1,303 | 1,303 | 0 |
+| Native agent integration | 1,006 | 1,006 | 1,006 | 0 |
+| Shared enabling primitives | 1,667 | 1,671 | 1,671 | +4 |
+| Build and configuration | 168 | 168 | 168 | 0 |
+| **Implementation and enabling subtotal** | **24,292** | **23,997** | **24,010** | **−282** |
+| Tests | 10,157 | 10,085 | 10,118 | −39 |
+| **Total** | **34,449** | **34,082** | **34,128** | **−321** |
+
+R18–R22 closed with a net **+46** lines over `a130bfc3`. Qualification
+added 9, the workload contract added 6, reverse engineering removed 2, and
+tests added 33. The branch saved **321** lines against the original
+**1,900–3,300** consolidation target, a shortfall of **1,579** lines against
+its lower bound. The frozen implementation has **321** lines of headroom under
+the accepted 34,449 exception. [Review closure and qualification](status.md#post-integration-consolidation-branch-2026-12-05)

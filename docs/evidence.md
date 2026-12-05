@@ -77,6 +77,21 @@ declared metadata only, and reports program sources and identities, targets and
 attachments, render state, attributes, uniforms and samplers, sampled textures,
 preceding producers and later consumers.
 
+A historical single-draw workload is converted by
+`tools.workload_view.prepare()` into a fresh derived directory before native
+execution. Every declared resource is admitted through the evidence checks and
+copied independently; undeclared entries and symlinks are not propagated, and a
+nested or nonempty destination is refused. `preparation.json` records the source
+manifest digest, the canonical artifact digest and the converter revision. The
+native observation must report the digest of the artifact actually executed;
+attribution refuses a missing or different reported identity and never replaces
+it with an expected one. Only then is the manifest bound to the source identity,
+with the executed canonical identity retained separately in
+`effective_input_sha256` and `workload_derivation`. Qualification admits the
+candidate observation through the existing trusted output check first and
+attributes the admitted dictionary in memory, leaving the raw native file
+unchanged. Receipt inconsistencies are refused, not silently ignored.
+
 The model-facing `eu4_inspect` tool exposes both operations. A model-supplied
 reference input may also use `evidence:<relative path>`, which resolves only
 under `$EU4_EVIDENCE_ROOT/research/`, the agent-readable diagnostic class.

@@ -1,31 +1,58 @@
 # Original-versus-candidate function differential
 
 `tools/function_differential.py` is the candidate-development entry point for one
-function experiment. It connects the two evidence tiers through the existing
-adapters rather than a new execution harness:
+function experiment. The original-side reference is primary and is acquired
+independently of candidate execution:
 
-1. The declared experiment (instruction window, registers, explicit regions)
-   executes as **emulated-original** evidence through `tools/research.emulate`.
-2. The reconstructed function executes through the existing trusted
-   `validation/function_host.cpp` with a function-specific typed scenario.
-3. Pointer roles are normalised; the memory and register-role effects are
-   compared; the result is retained.
+1. An admitted authentic observation (`--observation`) is the original reference.
+   Its frame, entry and return boundary identify the original invocation; no
+   Ghidra emulation is invoked and the static project is not consulted.
+2. Otherwise the declared instruction window or whole invocation is executed as
+   supplementary **emulated-original** evidence through `tools/research.emulate`.
 
-This is a development diagnostic. The trusted host and comparison constants are
-consumed read-only and the frozen qualification corpus is unchanged.
+Both sources are normalized by the shared observation parser, so acquisition
+never changes candidate execution or comparison. The reconstructed function is
+executed through the trusted generic host with its typed ABI adapter.
 
-## Function adapters
+## One implementation per mechanism
 
-| Function | Typed adapter | Role normalisation |
-| --- | --- | --- |
-| `gfx_set_constant_buffer` | `scenario_protocol` from `validation.function_compare` | The handle region yields the context address; the context region yields the pre-state; the buffer region yields its first dword; the stored pointer is compared as the buffer role, not an absolute address. |
-| `gfx_force_wireframe` | `force_wireframe_protocol` | The object region at `RDI` is the observed object; `RSI` is the stored value. |
+`validation/function_compare.py` owns all three shared mechanisms:
+
+| Mechanism | Owner |
+| --- | --- |
+| Host-input serialization | `protocol_text` over the declared per-function protocol fields |
+| Observation parsing | `host_observation` (candidate) and `original_observation` (emulated or authentic-translated), including function identity, payload decoding, memory extents and completion checks |
+| Effect comparison | `compare_observation`: normalized pre-state, post-state, return values and pointer roles, plus declared-change containment |
+
+`renderer/engine/function_experiments.py` declares only the function-specific
+roles: which register/pointer maps to which memory extent, which scalar roles the
+host reports, and the typed host input. `renderer/engine/function_adapters.cpp`
+is the minimum typed ABI translation and always receives the declared initial
+object bytes explicitly, including for `_GfxForceWireframe` where they may differ
+from the historical synthetic pattern.
 
 The comparison covers the declared memory changes (the common context region
-with the stored-pointer field normalised), `RAX` as the returned-context role,
-the handle/buffer preservation roles, and the original `RBP` preservation. The
-C++ candidate does not expose its own `RBP` value, so that specific register is
-not compared on the candidate side.
+with the stored-pointer field normalized), `RAX` as a return role, the
+handle/buffer preservation roles and the original `RBP` preservation. A pointer
+value is compared only through its declared role. The candidate C++ host exposes
+neither `RAX` nor `RBP`; those candidate registers are recorded as unobservable
+instead of being counted as compared. The original-side observations remain
+checked.
+
+Effect accounting is scoped to what the candidate host actually represents. For
+`_GfxSetConstantBuffer` the host represents the four-byte buffer input;
+preservation is compared on that four-byte range, and any additional original
+buffer bytes are reported as original-only effects rather than silently counted
+as compared. In the authentic handle/context aliasing case the adapter compares
+the declared semantic roles; the C++ host constructs a separate context object,
+so agreement is not presented as equivalence of arbitrary pointer topology.
+
+## Classifications
+
+Results distinguish agreement, divergence, incomplete observation (uncompared
+declared region or unaccounted original-only effect), execution failure and
+incomparable input/identity. An unverified frozen corpus is refused before
+execution.
 
 ## Retained results
 
@@ -34,51 +61,17 @@ not compared on the candidate side.
 | `gfx_set_constant_buffer` | `$EU4_EVIDENCE_ROOT/research/g2/functions/_GfxSetConstantBuffer/differential-20261204-gfx_set_constant_buffer/differential.json` | `173d90c3fa84032d9a6c1d996bae2b2103e0ad05c14690c67544657013c61d71` |
 | `gfx_force_wireframe` | `$EU4_EVIDENCE_ROOT/research/g2/functions/_GfxForceWireframe/differential-20261204-gfx_force_wireframe/differential.json` | `b3d82adebd55b8a1d15d11da06dba11af612ad056602921f320c7ad91dc92c45` |
 
-Both report `agree` with zero failures. A deliberately altered candidate
-observation (word count 9 instead of 4) is falsified by the unit control.
+Both report `agree` with zero failures. These artifacts record the result shape
+before the mechanism consolidation; the retained hashes identify those runs, not
+output of the current revision.
 
 ## Limitations
 
-- Two functions are wired. A new function needs a small typed adapter here and
-  the matching trusted-host case; it must not require a new harness.
-- The candidate-side `RBP` is not observable through the C++ host; the original
-  `RBP` preservation is checked.
+- Two functions are wired. A new function needs its declared roles, a typed C++
+  ABI adapter and a regression; it does not add another serializer, parser or
+  comparator.
 - Emulated-original plus candidate execution is not native/live evidence and not
   independent qualification.
-
-
-## Authentic original-side reference (Phase B)
-
-An admitted authentic original-function observation may replace the emulated
-original for the same experiment. The observation's entry registers and
-entry-pinned memory regions are the original authority; the existing
-function-specific role adapters, trusted host and comparator are reused. The
-result records the evidence tier (`authentic-original` versus
-`emulated-original`), the observation artifact and, when a declared register or
-memory effect is absent, an explicit `incomplete` classification with the
-additional observation required rather than substituted emulator defaults. The
-trace request carries a 1-based invocation selector and a bounded count so a
-later authentic invocation can be used for repeatability. Development evidence,
-not qualification until deterministic acceptance and independent qualification.
-
-
-## Authentic live acceptance (2026-12-04)
-
-Two distinct operator-authorized authentic `_GfxSetConstantBuffer` invocations
-were captured through the shared owner (caller `CEU3Graphics::ShowBasicLoadText`):
-`research/native-b5-20261204` (invocation 1) and
-`research/native-b5-inv2-20261204` (invocation 2), each with a different context
-and buffer but the same observed effects (word count 4, stored buffer pointer,
-dirty byte 1, RAX = context, RBP preserved). Both invocations returned normally
-on the same thread with `exit_rsp = entry_rsp + 8`; the `EU4 Test` display window
-recorded on-display geometry and the settings were restored.
-
-The authentic differential against the reconstructed candidate host returned
-`agree` (`complete`) for both invocations. The observed live input layout
-differs from the emulated experiment: the RDI is the context base itself, so the
-handle eight-byte region aliases the context's first eight bytes; the authentic
-translation and the role adapter now handle that aliasing without fabricating a
-pointer. A deliberate temporary candidate defect (word count +1) produced
-`differ` with `the candidate context differs at 0xc8 (0x05 vs 0x04)`; the correct
-implementation was restored and rebuilt and the comparison returned to `agree`.
-Development acceptance evidence; not independent qualification.
+- Independent qualification compiles `validation/function_compare.py` and the
+  typed host from the trusted validator revision; candidate edits to the
+  candidate-side adapters cannot change its acceptance criteria.

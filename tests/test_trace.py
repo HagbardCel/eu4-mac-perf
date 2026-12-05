@@ -82,6 +82,18 @@ def observation(spec: dict, *, status: str = "observed",
 
 
 class TraceRequestTests(unittest.TestCase):
+    def display_fixture(self) -> dict:
+        libs = support.scratch(self)
+        placement, isolate = libs / "placement.dylib", libs / "isolate.dylib"
+        placement.write_bytes(b"placement")
+        isolate.write_bytes(b"isolate")
+        return {"placement_library": str(placement),
+                "isolation_library": str(isolate),
+                "placement_library_sha256": trace.sha256_file(placement),
+                "isolation_library_sha256": trace.sha256_file(isolate),
+                "placement_library_uuid": "U",
+                "isolation_library_uuid": "U"}
+
     def test_memory_selector_parsing(self):
         self.assertEqual(trace._memory_spec("context=rdi:0:304:indirect"),
                          {"name": "context", "source": "rdi", "offset": 0,
@@ -95,23 +107,14 @@ class TraceRequestTests(unittest.TestCase):
                 trace._memory_spec(value)
 
     def test_observation_admission(self):
-        libs = support.scratch(self)
-        placement = libs / "placement.dylib"
-        isolate = libs / "isolate.dylib"
-        placement.write_bytes(b"placement")
-        isolate.write_bytes(b"isolate")
+        display = self.display_fixture()
         request = {"executable": "/pinned/eu4", "function": "GfxSetConstantBuffer",
                    "rva": "0x15ec36a", "registers": ["rdi"],
                    "memory": [{"name": "context", "size": 304}],
-                   "display": {"placement_library": str(placement),
-                               "isolation_library": str(isolate),
-                               "placement_library_sha256": trace.sha256_file(placement),
-                               "isolation_library_sha256": trace.sha256_file(isolate),
-                               "placement_library_uuid": "U",
-                               "isolation_library_uuid": "U"}}
+                   "display": display}
         base = {"exe": "/pinned/eu4", "function": "GfxSetConstantBuffer",
                 "rva": "0x15ec36a", "registers": ["rdi"],
-                "memory": request["memory"], "display": request["display"]}
+                "memory": request["memory"], "display": display}
         document = trace._admit(observation(base), request, Path("/tmp"))
         self.assertEqual(document["status"], "observed")
         refused = observation(base)
@@ -143,8 +146,9 @@ class TraceRequestTests(unittest.TestCase):
                 mutate(refused)
                 with self.assertRaises(trace.TraceError):
                     trace._admit(refused, request, Path("/tmp"))
-        probed = dict(request, display=dict(request["display"],
-                                            window_probe=str(libs / "probe")))
+        probed = dict(request, display=dict(
+            request["display"],
+            window_probe=str(Path(display["placement_library"]).parent / "probe")))
         document = trace._admit(observation(dict(base, display=probed["display"])),
                                 probed, Path("/tmp"))
         self.assertEqual(document["status"], "observed")
@@ -166,17 +170,7 @@ class TraceRequestTests(unittest.TestCase):
 
     def test_current_format_admission_and_selection(self):
         import copy
-        libs = support.scratch(self)
-        placement = libs / "placement.dylib"
-        isolate = libs / "isolate.dylib"
-        placement.write_bytes(b"placement")
-        isolate.write_bytes(b"isolate")
-        display = {"placement_library": str(placement),
-                   "isolation_library": str(isolate),
-                   "placement_library_sha256": trace.sha256_file(placement),
-                   "isolation_library_sha256": trace.sha256_file(isolate),
-                   "placement_library_uuid": "U",
-                   "isolation_library_uuid": "U"}
+        display = self.display_fixture()
         request = {"executable": "/pinned/eu4", "function": "GfxSetConstantBuffer",
                    "rva": "0x15ec36a", "registers": ["rdi"],
                    "memory": [{"name": "context", "size": 304}],
@@ -212,19 +206,25 @@ class TraceRequestTests(unittest.TestCase):
         with self.assertRaisesRegex(trace.TraceError, "outside the requested"):
             trace._admit(outside, request, Path("/tmp"))
 
-    def test_owned_child_is_terminated_and_waited(self):
+    def sleeper(self):
         child = subprocess.Popen([sys.executable, "-c",
                                   "import time; time.sleep(30)"])
-        try:
-            record = trace.original_process._stop_game(
-                child.pid, owner_exited=False, deadline=time.monotonic() + 10)
-            self.assertTrue(record["terminated"], record)
-            self.assertTrue(record["sigterm"], record)
-            child.wait(timeout=5)
-        finally:
+
+        def reap():
             if child.poll() is None:
                 child.kill()
                 child.wait(timeout=5)
+
+        self.addCleanup(reap)
+        return child
+
+    def test_owned_child_is_terminated_and_waited(self):
+        child = self.sleeper()
+        record = trace.original_process._stop_game(
+            child.pid, owner_exited=False, deadline=time.monotonic() + 10)
+        self.assertTrue(record["terminated"], record)
+        self.assertTrue(record["sigterm"], record)
+        child.wait(timeout=5)
         root = support.scratch(self)
         settings = root / "settings.txt"
         settings.write_bytes(b"before")
@@ -242,22 +242,22 @@ class TraceRequestTests(unittest.TestCase):
         self.assertTrue(record["restored"], record)
         self.assertFalse(settings.exists())
 
-    def test_completed_debugger_is_the_termination_owner(self):
-        with mock.patch.object(trace.original_process.os, "kill") as kill:
-            record = trace.original_process._stop_game(
-                424242, owner_exited=True, deadline=time.monotonic() + 10)
-        self.assertTrue(record["terminated"])
-        self.assertEqual(record["owner"], "debugger")
-        self.assertEqual(kill.call_count, 0)
-
-    def test_already_exited_process_requires_no_signal(self):
+    def test_termination_owner_precedence(self):
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
-        with mock.patch.object(trace.original_process.os, "kill") as kill:
-            record = trace.original_process._stop_game(
-                dead.pid, owner_exited=False, deadline=time.monotonic() + 10)
-        self.assertTrue(record["terminated"])
-        self.assertEqual(kill.call_count, 0)
+        for name, pid, owner_exited, owner in (
+                ("completed debugger owns the child", 424242, True, "debugger"),
+                ("already exited process needs no signal", dead.pid, False,
+                 "emergency")):
+            with self.subTest(case=name), \
+                    mock.patch.object(trace.original_process.os,
+                                      "kill") as kill:
+                record = trace.original_process._stop_game(
+                    pid, owner_exited=owner_exited,
+                    deadline=time.monotonic() + 10)
+                self.assertTrue(record["terminated"])
+                self.assertEqual(record.get("owner"), owner)
+                self.assertEqual(kill.call_count, 0)
 
     def _lifecycle_fixture(self, settings: bool = True) -> tuple:
         root = support.scratch(self)
@@ -337,37 +337,25 @@ class TraceRequestTests(unittest.TestCase):
         self.assertTrue(lifecycle["launch_failed"])
         self.assertEqual(document.get("status"), "launch-failed")
 
-        child = subprocess.Popen([sys.executable, "-c",
-                                  "import time; time.sleep(30)"])
-        try:
-            with self.assertRaises(SystemExit):
-                run("cancelled", child=child)
-            lifecycle = json.loads((root / "out-cancelled-child/lifecycle.json").read_text())
-            self.assertTrue(lifecycle["interrupted"])
-            self.assertTrue(lifecycle["cleanup"]["terminated"])
-            self.assertTrue(lifecycle["settings"]["restored"])
-            self.assertEqual(settings.read_bytes(), b"before")
-            child.wait(timeout=5)
-        finally:
-            if child.poll() is None:
-                child.kill()
-                child.wait(timeout=5)
+        child = self.sleeper()
+        with self.assertRaises(SystemExit):
+            run("cancelled", child=child)
+        lifecycle = json.loads((root / "out-cancelled-child/lifecycle.json").read_text())
+        self.assertTrue(lifecycle["interrupted"])
+        self.assertTrue(lifecycle["cleanup"]["terminated"])
+        self.assertTrue(lifecycle["settings"]["restored"])
+        self.assertEqual(settings.read_bytes(), b"before")
+        child.wait(timeout=5)
 
-        child = subprocess.Popen([sys.executable, "-c",
-                                  "import time; time.sleep(30)"])
-        try:
-            with self.assertRaisesRegex(trace.original_process.LaunchError,
-                                        "budget"):
-                run("timeout", child=child)
-            lifecycle = json.loads((root / "out-timeout-child/lifecycle.json").read_text())
-            self.assertTrue(lifecycle["timed_out"])
-            self.assertTrue(lifecycle["cleanup"]["terminated"])
-            self.assertTrue(lifecycle["settings"]["restored"])
-            child.wait(timeout=5)
-        finally:
-            if child.poll() is None:
-                child.kill()
-                child.wait(timeout=5)
+        child = self.sleeper()
+        with self.assertRaisesRegex(trace.original_process.LaunchError,
+                                    "budget"):
+            run("timeout", child=child)
+        lifecycle = json.loads((root / "out-timeout-child/lifecycle.json").read_text())
+        self.assertTrue(lifecycle["timed_out"])
+        self.assertTrue(lifecycle["cleanup"]["terminated"])
+        self.assertTrue(lifecycle["settings"]["restored"])
+        child.wait(timeout=5)
 
         spawn = self._launch("captured", root, settings, pid=dead)
         with mock.patch.object(trace.original_process.process, "run",
@@ -395,69 +383,62 @@ class TraceRequestTests(unittest.TestCase):
                 trace.original_process.run(Path("script"), request, exe=exe,
                                            timeout=2, out=root / "out-receipt")
 
-    def test_trace_requires_the_placement_probe(self):
+    DISPLAY = dict(window_pos="1755,27", display_name="EU4 Test",
+                   display_id="8", window_size="1728x1117", margin="27",
+                   display_origin="1728,0", display_size="1920x1200")
+
+    def placement_fixture(self, executable=b"pinned"):
         root = support.scratch(self)
         exe = root / "eu4"
-        exe.write_bytes(b"pinned")
-        placement = root / "placement.dylib"
-        isolate = root / "isolate.dylib"
+        exe.write_bytes(executable)
+        placement, isolate = root / "placement.dylib", root / "isolate.dylib"
         for path in (placement, isolate):
             path.write_bytes(b"library")
+        return root, exe, placement, isolate
+
+    def observe(self, exe, placement, isolate, *, memory=(), timeout=1,
+                probe=None, out=None):
+        return trace.observe(
+            exe, "GfxSetConstantBuffer", "0x15ec36a", registers=["rdi"],
+            memory=list(memory), placement=placement, isolate=isolate,
+            window_probe=probe, timeout=timeout,
+            out=out or support.scratch(self) / "out", **self.DISPLAY)
+
+    def test_prerequisites_are_refused_before_launch(self):
+        for name, executable, forged, reason in (
+                ("placement probe", b"pinned", False, "placement probe"),
+                ("identity", b"not the pinned image", True, "identity")):
+            with self.subTest(case=name):
+                root, exe, placement, isolate = self.placement_fixture(executable)
+
+                def digest(path):
+                    return ("0" * 64 if forged else TARGET["sha256"]
+                            if Path(path).resolve() == exe.resolve() else "a" * 64)
+
+                with mock.patch.object(trace.original_process, "sha256_file",
+                                       side_effect=digest), \
+                        mock.patch.object(trace.original_process, "_library_uuid",
+                                          return_value="U"), \
+                        mock.patch.object(trace, "sha256_file",
+                                          side_effect=digest), \
+                        mock.patch.object(trace.original_process.process,
+                                          "run") as spawned:
+                    with self.assertRaisesRegex(trace.TraceError, reason):
+                        self.observe(exe, placement, isolate)
+                    spawned.assert_not_called()
+
+    def test_a_bounded_launch_writes_only_the_observation(self):
+        root, exe, placement, isolate = self.placement_fixture()
+
         def digest(path):
             return (TARGET["sha256"] if Path(path).resolve() == exe.resolve()
                     else "a" * 64)
-        with mock.patch.object(trace.original_process, "sha256_file",
-                               side_effect=digest), \
-                mock.patch.object(trace.original_process, "_library_uuid",
-                                  return_value="U"), \
-                mock.patch.object(trace.original_process.process, "run") as spawned:
-            with self.assertRaisesRegex(trace.TraceError, "placement probe"):
-                trace.observe(exe, "GfxSetConstantBuffer", "0x15ec36a",
-                              registers=["rdi"], memory=[],
-                              placement=placement, isolate=isolate,
-                              window_pos="1755,27", display_name="EU4 Test",
-                              display_id="8", window_size="1728x1117",
-                              margin="27", display_origin="1728,0",
-                              display_size="1920x1200", window_probe=None,
-                              timeout=1, out=root / "out")
-            spawned.assert_not_called()
 
-    def test_identity_and_isolation_are_refused_before_launch(self):
-        root = support.scratch(self)
-        exe = root / "eu4"
-        exe.write_bytes(b"not the pinned image")
-        placement = root / "placement.dylib"
-        isolate = root / "isolate.dylib"
-        for path in (placement, isolate):
-            path.write_bytes(b"library")
-        with mock.patch.object(trace.original_process.process, "run") as spawned, \
-                mock.patch.object(trace.original_process, "sha256_file",
-                                  return_value="0" * 64):
-            with self.assertRaisesRegex(trace.TraceError, "identity"):
-                trace.observe(exe, "GfxSetConstantBuffer", "0x15ec36a",
-                              registers=["rdi"], memory=[],
-                              placement=placement, isolate=isolate,
-                              window_pos="1755,27", display_name="EU4 Test",
-                              display_id="8", window_size="1728x1117",
-                              margin="27", display_origin="1728,0",
-                              display_size="1920x1200", window_probe=None,
-                              timeout=1, out=root / "out")
-            spawned.assert_not_called()
-
-    def test_a_bounded_launch_writes_only_the_observation(self):
-        root = support.scratch(self)
-        exe = root / "eu4"
-        exe.write_bytes(b"pinned")
-        placement = root / "placement.dylib"
-        isolate = root / "isolate.dylib"
-        for path in (placement, isolate):
-            path.write_bytes(b"library")
-        def digest(path):
-            return TARGET["sha256"] if Path(path).resolve() == exe.resolve() else "a" * 64
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
         probe = root / "probe"
         probe.write_bytes(b"probe")
+
         def spawn(command, **options):
             if Path(command[0]).name == "ps":
                 return subprocess.CompletedProcess(command, 1, "", "")
@@ -465,6 +446,7 @@ class TraceRequestTests(unittest.TestCase):
             Path(spec["out"]).write_text(json.dumps(observation(spec)))
             Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
             return subprocess.CompletedProcess(command, 0, "", "")
+
         with mock.patch.object(trace.original_process, "sha256_file",
                                side_effect=digest), \
                 mock.patch.object(trace.original_process, "_library_uuid",
@@ -472,22 +454,14 @@ class TraceRequestTests(unittest.TestCase):
                 mock.patch.object(trace, "sha256_file", side_effect=digest), \
                 mock.patch.object(trace.original_process.process, "run",
                                   side_effect=spawn):
-            document = trace.observe(
-                exe, "GfxSetConstantBuffer", "0x15ec36a", registers=["rdi"],
+            document = self.observe(
+                exe, placement, isolate,
                 memory=[{"name": "context", "source": "rdi", "offset": 0,
                          "size": 304, "indirection": True}],
-                placement=placement, isolate=isolate, window_pos="1755,27",
-                display_name="EU4 Test", display_id="8",
-                window_size="1728x1117", margin="27",
-                display_origin="1728,0", display_size="1920x1200",
-                window_probe=probe, timeout=5, out=root / "out")
+                probe=probe, timeout=5, out=root / "out")
         self.assertEqual(document["status"], "observed")
         self.assertTrue((root / "out/request.json").is_file())
         self.assertTrue((root / "out/observation.json").is_file())
         request = json.loads((root / "out/request.json").read_text())
         self.assertIn("SDL_VIDEO_WINDOW_POS", request["environment"])
         self.assertEqual(request["executable_sha256"], TARGET["sha256"])
-
-
-if __name__ == "__main__":
-    unittest.main()

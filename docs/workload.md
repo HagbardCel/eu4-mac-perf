@@ -5,8 +5,11 @@ only to transport state between an acquisition step and the typed interface in
 `renderer/workload.h`; backends never read this format. The canonical form
 declares persistent resource tables and an ordered operation array; a workload
 that draws once is a one-operation workload. The earlier single-draw shape is
-retained only as frozen historical input and is normalized by the loader before
-native validation or execution.
+retained only as frozen historical input. `tools/workload_view.prepare()` is the
+sole conversion boundary: it writes one canonical artifact into a writable
+directory, shares the immutable payloads, and records the source digest and
+converter revision. The native loader admits only the canonical form and refuses
+a historical document directly.
 
 ```
 <input-dir>/
@@ -612,10 +615,11 @@ The same decoders parse each descriptor; the operations only reference them.
 ```
 
 `operations` is the canonical execution table. A frozen document without it is
-historical input: the loader constructs one deterministic target, program and
-draw operation, moves the draw-local descriptors to that operation, normalizes
-combined texture/binding records, and validates the result through the same
-canonical path. Every target-backed texture is owned by exactly one target and
+converted by `tools/workload_view.prepare()` before native loading: it
+constructs one deterministic target, program and draw operation, moves the
+draw-local descriptors to that operation, normalizes combined texture/binding
+records, and the canonical result is validated through the same path as any
+other ordered document. Every target-backed texture is owned by exactly one target and
 declares no levels. `output` names the attachment the adapter reads back.
 
 | `kind` | Fields | Execution |
@@ -624,6 +628,8 @@ declares no levels. `output` names the attachment the adapter reads back.
 | `clear` | `target`, `mask`, `color`, `depth`, `stencil`, `state` | Binds the target, restores the captured clear state and issues the recorded `glClear` mask. |
 | `buffer_update` | `buffer`, `offset`, `data` | Replaces bytes inside the declared allocation without allocating a new identity. Metal encodes a GPU-ordered blit from prepared immutable source bytes; an update that Metal's blit alignment cannot represent is refused never rounded. |
 | `texture_update` | `texture`, `level`, `data` | Replaces one declared uncompressed 2-D level's tight rows inside the existing texture object. Target-backed textures, compressed levels and undeclared levels are refused. |
+| `buffer_destroy` / `buffer_recreate` | `buffer`; `buffer`, `data` | Ends an identity, then creates a new generation with new contents. Recreation requires a destroyed identity and a nonempty payload. |
+| `texture_destroy` / `texture_recreate` | `texture`; `texture`, `data` | Ends a sampled texture identity, then creates a new generation. Recreation is admitted only for single-level uncompressed 2-D storage; target-backed storage cannot be destroyed or recreated. |
 
 `mask` is the GL clear bit set (`16384` colour, `256` depth, `1024` stencil); a
 bit without a corresponding attachment is invalid. The `copy` (framebuffer-transfer) operation name is refused by the loader: it is

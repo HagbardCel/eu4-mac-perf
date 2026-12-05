@@ -428,7 +428,3 @@ class CaptureTests(unittest.TestCase):
         with self.assertRaises(capture.CaptureError):
             capture.prepare(support.scratch(self), executable=executable,
                             library=library, require_target=True)
-
-
-if __name__ == "__main__":
-    unittest.main()

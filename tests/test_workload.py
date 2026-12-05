@@ -8,10 +8,8 @@ the current backend cannot execute (unsupported).
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
+import shutil
 import unittest
-
 import struct
 
 from tests import support
@@ -102,6 +100,13 @@ class WorkloadContractTests(unittest.TestCase):
                 "unsupported", "invalid level range"),
             "missing textures collection": (lambda d: d.pop("textures"),
                                             "invalid_input", "textures must be an array"),
+            "missing format version": (lambda d: d.pop("format_version"),
+                                       "invalid_input", "format version"),
+            "unsupported format version": (lambda d: d.__setitem__(
+                "format_version", 2), "invalid_input", "format version"),
+            "single-draw target ownership field": (
+                lambda d: d["target"].__setitem__("color_texture", None),
+                "invalid_input", "alias a texture resource"),
             "contradictory srgb declaration": (
                 lambda d: d["target"].__setitem__("srgb", True),
                 "invalid_input", "srgb declaration"),
@@ -524,20 +529,24 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(resource["resource"]["id"], identity)
         self.assertGreaterEqual(resource["references"]["count"], 1)
 
-    def test_ordered_workload_reports_producers_and_consumers(self):
+    def test_ordered_workload_reports_relations(self):
         from tools.workload_view import inspect
 
-        directory, _, _ = support.ordered_continuity(support.scratch(self))
+        directory, document, _ = support.ordered_continuity(support.scratch(self))
         indexed = inspect(directory, operation=5)["selected"]
         self.assertTrue(indexed["operation"]["draw"]["indexed"])
         updates = [entry for entry in indexed["preceding_resource_writes"]["entries"]
                    if entry["kind"] == "buffer_update"]
         self.assertEqual([entry["operation"] for entry in updates], [4])
         self.assertFalse(updates[0]["replaces"])
-        partial = next(entry for entry in indexed["effective_resource_inputs"]["entries"]
-                       if entry["established_by"] == 4)
-        self.assertEqual(partial["replacement_scope"], "update")
-        self.assertFalse(partial["replaces_declaration"])
+        partial = next(
+            entry for entry in indexed["effective_resource_inputs"]["entries"]
+            if (entry["latest_mutation"] or {}).get("operation") == 4)
+        self.assertEqual(partial["allocation"]["source"], "declaration")
+        self.assertEqual(partial["latest_mutation"]["kind"], "buffer_update")
+        self.assertEqual(partial["mutation_count"], 1)
+        self.assertTrue(partial["declared_contents_apply"])
+        self.assertNotIn("mutations", partial)
         sampled = inspect(directory, operation=3)["selected"]["sampled_textures"]["entries"]
         surface = next(entry for entry in sampled if entry["texture"]["id"] == "surface")
         self.assertEqual(surface["target"], "scene")
@@ -545,10 +554,6 @@ class InspectionTests(unittest.TestCase):
         self.assertTrue(surface["producer"]["inferred"])
         self.assertEqual(surface["texture"]["levels"], [])
 
-    def test_output_consumers_follow_the_written_target(self):
-        from tools.workload_view import inspect
-
-        directory, document, _ = support.ordered_continuity(support.scratch(self))
         targets = {record["id"]: record for record in document["targets"]}
         for index, operation in enumerate(document["operations"]):
             if operation.get("kind") != "draw":
@@ -569,15 +574,14 @@ class InspectionTests(unittest.TestCase):
             return
         self.fail("the ordered fixture has no target output with a later consumer")
 
-    def test_inspection_pages_and_validates(self):
+    def test_inspection_validates_requests(self):
         from tools.workload_view import inspect
 
         directory, _, _ = support.ordered_continuity(support.scratch(self))
         first = inspect(directory, limit=1, offset=0)["programs"]
         second = inspect(directory, limit=1, offset=1)["programs"]
-        self.assertEqual(first["count"], 2)
-        self.assertEqual(len(first["entries"]), 1)
-        self.assertEqual(first["next"], 1)
+        self.assertEqual((first["count"], len(first["entries"]), first["next"]),
+                         (2, 1, 1))
         self.assertEqual(len(second["entries"]), 1)
         self.assertIsNone(second["next"])
         self.assertNotEqual(first["entries"], second["entries"])
@@ -587,43 +591,140 @@ class InspectionTests(unittest.TestCase):
             with self.subTest(call=call), self.assertRaises(ValueError):
                 call()
 
-    def test_malformed_operation_record_is_refused(self):
-        from tools.workload_view import inspect
-
-        directory, _, _ = support.ordered_continuity(support.scratch(self))
         document = json.loads((directory / "workload.json").read_text())
         document["operations"].append("junk")
         (directory / "workload.json").write_text(json.dumps(document))
         with self.assertRaises(ValueError):
             inspect(directory)
 
-    def test_inspection_refuses_ambiguous_or_unavailable_selectors(self):
-        from tools.workload_view import inspect
-
-        directory, _ = support.copy("tiny-gl", support.scratch(self))
+        single, _ = support.copy("tiny-gl", support.scratch(self))
         for call in (
-                lambda: inspect(directory, operation=1),
-                lambda: inspect(directory, operation=-1),
-                lambda: inspect(directory, operation=0, program="program-0")):
+                lambda: inspect(single, operation=1),
+                lambda: inspect(single, operation=-1),
+                lambda: inspect(single, operation=0, program="program-0")):
             with self.subTest(call=call), self.assertRaises(ValueError):
                 call()
         with self.assertRaises(EvidenceError):
-            inspect(directory, resource="absent")
+            inspect(single, resource="absent")
         with self.assertRaises(EvidenceError):
             inspect(support.scratch(self))
 
-    def test_cli_reports_selection_and_refusal(self):
-        directory, _ = support.copy("tiny-gl", support.scratch(self))
-        completed = subprocess.run(
-            [sys.executable, "-m", "tools.workload_view",
-             "--input", str(directory), "--operation", "0"],
-            cwd=support.REPO_ROOT, capture_output=True, text=True)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(json.loads(completed.stdout)["selected"]["selection"],
-                         "operation")
-        refused = subprocess.run(
-            [sys.executable, "-m", "tools.workload_view",
-             "--input", str(directory), "--operation", "9"],
-            cwd=support.REPO_ROOT, capture_output=True, text=True)
-        self.assertEqual(refused.returncode, 2)
-        self.assertIn("outside", refused.stdout)
+    def test_historical_preparation_preserves_source_and_receipt(self):
+        from tools.evidence import sha256_file
+        from tools.workload_view import prepare
+
+        source, document = support.copy("tiny-gl", support.scratch(self))
+        (source / "unrelated.txt").write_text("not a declared resource")
+        blob = next(record for record in document["resources"]
+                    if record["id"] == "vertex-buffer")["blob"]
+        source_digest = sha256_file(source / blob)
+        prepared = prepare(source, support.scratch(self) / "input")
+        destination = prepared.path
+        self.assertTrue(prepared.converted)
+        self.assertEqual(len(prepared.source_sha256), 64)
+        self.assertEqual(len(prepared.effective_sha256), 64)
+        self.assertFalse((destination / "unrelated.txt").exists())
+        (destination / blob).write_bytes(b"mutated derived payload")
+        self.assertEqual(sha256_file(source / blob), source_digest)
+        receipt = json.loads((destination / "preparation.json").read_text())
+        self.assertEqual(receipt["converter"], "tools.workload_view.view:1")
+        self.assertEqual(len(receipt["source_workload_sha256"]), 64)
+        self.assertEqual(len(receipt["canonical_workload_sha256"]), 64)
+
+        nonempty = support.scratch(self) / "input"
+        nonempty.mkdir()
+        (nonempty / "existing").write_text("x")
+        with self.assertRaises(EvidenceError):
+            prepare(source, nonempty)
+        with self.assertRaises(EvidenceError):
+            prepare(source, source / "nested")
+
+        resource = next(record for record in document["resources"]
+                        if record["id"] == "vertex-buffer")
+        resource["blob"] = "./preparation.json"
+        shutil.copyfile(source / blob, source / "preparation.json")
+        support.write_workload(source, document)
+        with self.assertRaisesRegex(EvidenceError, "generated workload metadata"):
+            prepare(source, support.scratch(self) / "collision")
+
+    def test_inspection_stores_direct_relationships_only(self):
+        from tools.workload_view import _relations, inspect, view
+
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad", support.quad_geometry())
+        support.fill_program(directory, document)
+        document["targets"] = [support.ordered_target("output")]
+        draw = support.draw_operation(
+            "output", "fill", attributes=[support.attribute(buffer="quad")])
+        count = 200
+        document["operations"] = [dict(draw) for _ in range(count)]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        relations = _relations(view(document))
+        self.assertEqual(sum(len(entries) for entries in
+                             relations["by_target"].values()), count)
+        self.assertNotIn("producers", relations)
+        self.assertNotIn("following", relations)
+        selected = inspect(directory, operation=100)["selected"]
+        self.assertEqual(selected["preceding_operations_on_target"]["count"], 100)
+        self.assertEqual(selected["following_operations_on_target"]["count"], 99)
+        self.assertLessEqual(
+            len(selected["preceding_operations_on_target"]["entries"]), 64)
+
+    def test_inspection_reports_resource_generations(self):
+        from tools.workload_view import inspect
+
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "vertices",
+                             support.quad_geometry())
+        support.add_resource(directory, document, "left-quad",
+                             support.quad_geometry(-1.0, -1.0, 0.0, 1.0))
+        support.fill_program(directory, document)
+        document["targets"] = [support.ordered_target("output")]
+        draw = support.draw_operation(
+            "output", "fill", attributes=[support.attribute(buffer="vertices")])
+        support.add_resource(directory, document, "patch", support.quad_geometry())
+        support.add_resource(directory, document, "tints", support.quad_geometry())
+        draw["attributes"].append(support.attribute("in_TINT", 1, buffer="tints"))
+        document["operations"] = [
+            draw,
+            {"kind": "buffer_destroy", "buffer": "vertices"},
+            {"kind": "buffer_recreate", "buffer": "vertices",
+             "data": "left-quad"},
+            {"kind": "buffer_update", "buffer": "vertices", "offset": 0,
+             "data": "patch"},
+            {"kind": "buffer_update", "buffer": "tints", "offset": 0,
+             "data": "patch"},
+            draw]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        selected = inspect(directory, operation=5)["selected"]
+        writes = selected["preceding_resource_writes"]["entries"]
+        self.assertEqual([(write["operation"], write["resource"]) for write in writes],
+                         [(1, "vertices"), (2, "vertices"),
+                          (3, "vertices"), (4, "tints")])
+        vertex = next(entry for entry in
+                      selected["effective_resource_inputs"]["entries"]
+                      if entry["resource"] == "vertices")
+        self.assertEqual(vertex["allocation"]["source"], "recreation")
+        self.assertEqual(vertex["allocation"]["operation"], 2)
+        self.assertEqual(vertex["allocation"]["kind"], "buffer_recreate")
+        self.assertFalse(vertex["declared_contents_apply"])
+        self.assertEqual(vertex["latest_mutation"]["operation"], 3)
+        self.assertEqual(vertex["latest_mutation"]["kind"], "buffer_update")
+        self.assertEqual(vertex["mutation_count"], 1)
+        self.assertNotIn("mutations", vertex)
+
+        # A long mutation history is summarized, not nested into every state.
+        patch = {"kind": "buffer_update", "buffer": "vertices", "offset": 0,
+                 "data": "patch"}
+        document["operations"] = [draw] + [dict(patch)] * 300 + [draw]
+        support.write_workload(directory, document)
+        selected = inspect(directory, operation=301)["selected"]
+        vertex = next(entry for entry in
+                      selected["effective_resource_inputs"]["entries"]
+                      if entry["resource"] == "vertices")
+        self.assertEqual(vertex["mutation_count"], 300)
+        self.assertNotIn("mutations", vertex)
+        self.assertLessEqual(
+            len(selected["preceding_resource_writes"]["entries"]), 64)

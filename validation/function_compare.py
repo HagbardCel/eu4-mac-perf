@@ -1,20 +1,20 @@
-"""Differential comparison of the reconstructed _GfxSetConstantBuffer with the frozen reference.
+"""Differential comparison of a reconstructed engine function with the frozen reference.
 
-For every scenario the trusted host executes only the declared input and reports the observed
-context; this module compares that observation with the original-emulation record row by row.
-It independently verifies the pinned identities of the scenario and reference files, but it does
-not reimplement the historical capture-time qualification (executable identity, instruction
-bytes, execution order, declared stores, repeat-run consistency) and does not require the
-historical checkout. A row is accepted only when the candidate agrees with the frozen reference
-inside the common comparison region and passes the role, containment and preservation checks.
+One implementation owns the shared mechanisms: `protocol_text` serializes host
+input, `host_observation`/`original_observation` parse candidate and original
+evidence into one normalized shape, and `compare_observation` compares
+normalized pre-state, post-state, register values and pointer roles. A function
+adapter only declares which registers and memory extents carry those roles.
 
-The corpus is verified against its pinned identities before any row executes; an unverified
-corpus is refused rather than compared.
+The frozen corpus is executed only after its pinned identities and layout are
+verified; an unverified corpus is refused rather than compared. This verifies the
+reference identity, not the historical capture-time qualification.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -25,7 +25,6 @@ PINNED_SCENARIOS_SHA256 = "c67f45ab6ec0116094673798175cc361833eed3b7f7131d838c8b
 PINNED_REFERENCE_SHA256 = "34b273977eddbbc658399d4515794887515dbf2d4957c148e9b29feb6d0df24e"
 
 CONTEXT_SIZE = 0x130
-SLOT_COUNT = 6
 SLOT_STRIDE = 0x10
 WORD_COUNT_BASE = 0xC8
 BUFFER_BASE = 0xD0
@@ -37,13 +36,70 @@ FORCE_WIREFRAME_OFFSET = 0x194
 FORCE_WIREFRAME_SIZE = 0x1A0
 HOST_TIMEOUT = 60
 
+# The function-host input line order and encoding. This is the one serializer;
+# the frozen corpus and a live-derived observation share it.
+PROTOCOLS = {
+    "gfx_set_constant_buffer": (("slot", "dec"), ("selector", "hex8"),
+                                ("buffer_first_dword", "hex8_absent"),
+                                ("pre", "bytes")),
+    "gfx_force_wireframe": (("value", "hex2"), ("size", "dec"), ("pre", "bytes")),
+}
+
+
+class ObservationError(RuntimeError):
+    """The host observation itself is malformed, so there is no result to compare."""
+
 
 def hexint(value: str | int) -> int:
     return int(value, 16) if isinstance(value, str) else int(value)
 
 
-class ObservationError(RuntimeError):
-    """The host observation itself is malformed, so there is no result to compare."""
+def integer(value: str | int) -> int:
+    """Decode one observed integer in the 64-bit address/register domain."""
+    if isinstance(value, bool):
+        raise ObservationError("an observed integer is a boolean")
+    if isinstance(value, int):
+        decoded = value
+    elif (isinstance(value, str) and
+          re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}", value)):
+        decoded = int(value, 16)
+    else:
+        raise ObservationError(f"{value!r} is not an observed integer")
+    if not 0 <= decoded < 2**64:
+        raise ObservationError(f"{value!r} is outside the 64-bit domain")
+    return decoded
+
+
+def _payload(record: dict, field: str) -> bytes:
+    text = record.get(field)
+    if not isinstance(text, str):
+        raise ObservationError(f"the observed {field} payload is not a hex string")
+    try:
+        return bytes.fromhex(text)
+    except ValueError:
+        raise ObservationError(f"the observed {field} payload is not valid hex") from None
+
+
+def protocol_text(spec: dict) -> str:
+    """Serialize one function-host input from its declared typed fields."""
+    function = spec["function"]
+    schema = PROTOCOLS.get(function)
+    if schema is None:
+        raise ValueError(f"no function-host protocol for {function!r}")
+    lines = [function]
+    for name, encoding in schema:
+        value = spec["pre"] if encoding == "bytes" else spec["host"].get(name)
+        if encoding == "bytes":
+            lines.append(value.hex())
+        elif encoding == "dec":
+            lines.append(str(int(value)))
+        elif encoding == "hex2":
+            lines.append(f"{value:02x}")
+        elif encoding == "hex8":
+            lines.append(f"{value:08x}")
+        else:
+            lines.append("absent" if value is None else f"{value:08x}")
+    return "\n".join(lines) + "\n"
 
 
 def fill_pattern(corpus: dict) -> bytes:
@@ -63,70 +119,186 @@ def path_label(selector: int) -> str:
 
 def scenario_protocol(scenario: dict, context: bytes) -> dict:
     """The host input for one frozen scenario; shared with the tests."""
-    first_dword = scenario["buffer_first_dword"]
-    return {
-        "function": "gfx_set_constant_buffer",
-        "slot": scenario["slot"],
-        "selector": f"{hexint(scenario['r9d']):08x}",
-        "buffer_first_dword": (
-            None if first_dword is None else f"{hexint(first_dword):08x}"
-        ),
-        "context": context.hex(),
-    }
+    first = scenario["buffer_first_dword"]
+    return {"function": "gfx_set_constant_buffer", "pre": context,
+            "host": {"slot": int(scenario["slot"]),
+                     "selector": hexint(scenario["r9d"]),
+                     "buffer_first_dword": None if first is None else hexint(first)}}
 
 
-def force_wireframe_protocol(value: int, size: int = FORCE_WIREFRAME_SIZE) -> dict:
-    """The host input for one `_GfxForceWireframe` observation."""
-    return {"function": "gfx_force_wireframe", "value": value, "size": size}
-
-
-def _protocol_text(spec: dict) -> str:
-    if spec.get("function") == "gfx_force_wireframe":
-        return "\n".join((spec["function"], f"{spec['value']:02x}",
-                          str(spec["size"]))) + "\n"
-    return "\n".join((
-        spec["function"],
-        str(spec["slot"]),
-        spec["selector"],
-        "absent" if spec["buffer_first_dword"] is None else spec["buffer_first_dword"],
-        spec["context"],
-    )) + "\n"
+def wireframe_pattern(size: int) -> bytes:
+    return bytes((index * 7 + 3) & 0xFF for index in range(size))
 
 
 def layout_failures(corpus: dict) -> list[str]:
     """The documented offsets are part of the compared contract, not a free input."""
     layout = corpus["layout"]
-    expected = {
-        "word_count_base": WORD_COUNT_BASE,
-        "pointer_base": BUFFER_BASE,
-        "dirty": DIRTY_OFFSET,
-        "slot_stride": SLOT_STRIDE,
-        "canary_before_start": COMMON_START,
-        "canary_after_end": 0x139,
-    }
-    failures = []
-    for key, value in expected.items():
-        if hexint(layout.get(key, -1)) != value:
-            failures.append(f"corpus layout {key}={layout.get(key)!r}, expected {value:#x}")
-    return failures
+    expected = {"word_count_base": WORD_COUNT_BASE, "pointer_base": BUFFER_BASE,
+                "dirty": DIRTY_OFFSET, "slot_stride": SLOT_STRIDE,
+                "canary_before_start": COMMON_START, "canary_after_end": 0x139}
+    return [f"corpus layout {key}={layout.get(key)!r}, expected {value:#x}"
+            for key, value in expected.items()
+            if hexint(layout.get(key, -1)) != value]
 
 
 def identity_failures(scenarios_data: bytes, reference_data: bytes) -> list[str]:
     """Pinned identities of the two corpus files, verified from their bytes once."""
     failures = []
-    scenarios_sha256 = sha256_bytes(scenarios_data)
-    if scenarios_sha256 != PINNED_SCENARIOS_SHA256:
-        failures.append(
-            f"scenarios.json sha256 {scenarios_sha256} is not the pinned identity "
-            f"{PINNED_SCENARIOS_SHA256}"
-        )
-    reference_sha256 = sha256_bytes(reference_data)
-    if reference_sha256 != PINNED_REFERENCE_SHA256:
-        failures.append(
-            f"reference.json sha256 {reference_sha256} is not the pinned identity "
-            f"{PINNED_REFERENCE_SHA256}"
-        )
+    for name, data, pinned in (
+            ("scenarios.json", scenarios_data, PINNED_SCENARIOS_SHA256),
+            ("reference.json", reference_data, PINNED_REFERENCE_SHA256)):
+        digest = sha256_bytes(data)
+        if digest != pinned:
+            failures.append(
+                f"{name} sha256 {digest} is not the pinned identity {pinned}")
     return failures
+
+
+def host_observation(observed: dict | None, function: str, extent: int) -> dict:
+    """Decode one candidate-host observation once, with the common completion checks."""
+    if not isinstance(observed, dict):
+        raise ObservationError("the host observation is not a JSON object")
+    if observed.get("function") != function:
+        raise ObservationError("the host observation is for a different function")
+    pre, post = _payload(observed, "pre"), _payload(observed, "post")
+    if len(pre) != extent or len(post) != extent:
+        raise ObservationError(
+            f"the host observed {len(pre)}/{len(post)} bytes, expected {extent}")
+    return {"pre": pre, "post": post,
+            "fields": {name: value for name, value in observed.items()
+                       if name not in ("function", "pre", "post")}}
+
+
+def original_observation(result: dict, declared=()) -> dict:
+    """Decode one admitted original result once, for every evidence source."""
+    if not isinstance(result, dict):
+        raise ObservationError("the original result is not an object")
+    try:
+        records = result["regions"]
+        initial, final = result["initial_registers"], result["registers"]
+    except (KeyError, TypeError):
+        raise ObservationError("the original result has no regions or registers") from None
+    if (not isinstance(records, list) or not isinstance(initial, dict)
+            or not isinstance(final, dict)):
+        raise ObservationError("the original result is malformed")
+    collected = []
+    for record in records:
+        if not isinstance(record, dict):
+            raise ObservationError("an original result region is not an object")
+        address = integer(record.get("address"))
+        pre, post = _payload(record, "pre"), _payload(record, "post")
+        if len(pre) != len(post):
+            raise ObservationError("an original region changed extent")
+        for previous in collected:
+            other = previous["address"]
+            for phase, body in (("pre", pre), ("post", post)):
+                low = max(address, other)
+                high = min(address + len(body),
+                           other + len(previous[phase]))
+                if low >= high:
+                    continue
+                if (previous[phase][low - other:high - other] !=
+                        body[low - address:high - address]):
+                    raise ObservationError(
+                        f"overlapping observed {phase} bytes disagree at {low:#x}")
+        collected.append({"address": address, "pre": pre, "post": post})
+    regions = {}
+    for item in collected:
+        # Keep the larger extent; role-specific slices still read their own bytes.
+        previous = regions.get(item["address"])
+        if previous is None or len(item["pre"]) > len(previous["pre"]):
+            regions[item["address"]] = item
+    return {
+        "regions": list(regions.values()),
+        "declared": sorted({integer(address) for address in declared}),
+        "registers": {name.upper(): integer(value) for name, value in initial.items()},
+        "exit_registers": {name.upper(): integer(value) for name, value in final.items()}}
+
+
+def region_at(regions: list[dict], address: int, size: int) -> tuple[dict, int]:
+    """The declared original region containing `address + size`, and its offset."""
+    for region in regions:
+        if (region["address"] <= address
+                and address + size <= region["address"] + len(region["pre"])):
+            return region, address - region["address"]
+    raise ObservationError(f"no original region contains {address:#x}+{size}")
+
+
+def compare_observation(spec: dict, observed: dict | None,
+                        error: str | None) -> list[str]:
+    """Compare one normalized original expectation with one candidate observation."""
+    if error is not None:
+        return [error]
+    observation = host_observation(observed, spec["function"], spec["extent"])
+    fields = observation["fields"]
+    def same_field(name: str, expected: object) -> bool:
+        if name not in fields:
+            return False
+        value = fields[name]
+        if isinstance(expected, bool):
+            return value is expected
+        if isinstance(expected, int):
+            return (isinstance(value, int) and not isinstance(value, bool)
+                    and value == expected)
+        return value == expected
+
+    failures = [
+        f"the candidate {name.replace('_', ' ')} is {fields.get(name)!r}, "
+        f"expected {expected!r}"
+        for name, expected in spec["fields"].items()
+        if not same_field(name, expected)]
+    pre, post = observation["pre"], observation["post"]
+    if pre != spec["pre"]:
+        failures.append("the candidate did not start from the original pre-state")
+    start, stop = spec.get("window", (0, spec["extent"]))
+    roles = spec.get("pointer_roles", ())
+    shown = {offset for role in roles
+             for offset in range(role["offset"], role["offset"] + role["length"])}
+    differing = [offset for offset in range(start, stop)
+                 if offset not in shown and post[offset] != spec["post"][offset - start]]
+    if differing:
+        failures.append(
+            "the candidate post-state differs at "
+            + ", ".join(f"{offset:#x}" for offset in differing[:8])
+            + (" ..." if len(differing) > 8 else ""))
+    for role in roles:
+        stored = int.from_bytes(
+            spec["post"][role["offset"] - start:
+                         role["offset"] - start + role["length"]], "little")
+        if stored != role["address"]:
+            failures.append(
+                f"{role['role']}: {stored:#x}, expected {role['address']:#x}")
+    for register in spec.get("registers", ()):
+        if register["value"] != register["expected"]:
+            failures.append(
+                f"{register['role']}: {register['value']:#x}, "
+                f"expected {register['expected']:#x}")
+    declared = spec.get("declared")
+    if declared is not None:
+        changed = {index for index in range(spec["extent"]) if pre[index] != post[index]}
+        extra = sorted(changed - declared)
+        if extra:
+            failures.append(
+                "the candidate changed bytes outside the declared fields: "
+                + ", ".join(f"{offset:#x}" for offset in extra[:8]))
+    return failures
+
+
+def accounting(spec: dict, uncompared: list[str]) -> dict:
+    """The declared effect accounting of one comparison."""
+    return {
+        "compared": [
+            dict(entry, region=hex(entry["region"]))
+            for entry in spec.get("compared", ())],
+        "pointer_roles": [
+            {"region": hex(role["region"]),
+             "offset": role.get("region_offset", role["offset"]),
+             "length": role["length"], "role": role["role"]}
+            for role in spec.get("pointer_roles", ())],
+        "guards": spec.get("guards", []),
+        "unobserved": [{"region": address, "reason": "not compared by this adapter"}
+                       for address in uncompared],
+    }
 
 
 def run_host(host: Path, stdin_text: str, workdir: Path,
@@ -156,115 +328,42 @@ def run_host(host: Path, stdin_text: str, workdir: Path,
     return observation, None
 
 
-def _wireframe_pattern(size: int) -> bytes:
-    return bytes((index * 7 + 3) & 0xFF for index in range(size))
-
-
-def compare_force_wireframe(value: int, size: int, observed: dict | None) -> list[str]:
-    """Reconcile one `_GfxForceWireframe` observation with its static contract."""
-    if observed is None:
-        return ["no observation"]
-    failures: list[str] = []
-    if observed.get("function") != "gfx_force_wireframe":
-        return ["the observation is for a different function"]
-    if observed.get("object_size") != size:
-        return [f"the observation extent is {observed.get('object_size')!r}, expected {size}"]
-    if observed.get("value") != value:
-        return [f"the observation value is {observed.get('value')!r}, expected {value}"]
-    try:
-        pre = bytes.fromhex(observed["pre"])
-        post = bytes.fromhex(observed["post"])
-    except (KeyError, TypeError, ValueError):
-        return ["the observation payloads are not valid hex"]
-    if len(pre) != size or len(post) != size:
-        return [f"the observation payloads are not {size} bytes"]
-    pattern = _wireframe_pattern(size)
-    if pre != pattern:
-        failures.append("the candidate did not start from the declared object pre-state")
-    if post[FORCE_WIREFRAME_OFFSET] != (value & 0xFF):
-        failures.append(
-            f"the stored byte is {post[FORCE_WIREFRAME_OFFSET]}, expected {value & 0xFF}")
-    differing = [index for index in range(size)
-                 if index != FORCE_WIREFRAME_OFFSET and post[index] != pre[index]]
-    if differing:
-        failures.append(
-            f"the candidate changed bytes outside the declared field: {differing[:8]}"
-            + (" ..." if len(differing) > 8 else ""))
-    return failures
-
-
-def run_force_wireframe(host: Path, value: int, size: int,
-                        workdir: Path, runner=None) -> tuple[list[str] | None, str | None]:
-    """Execute one declared second-function input and compare its observation."""
-    observed, error = run_host(
-        host, _protocol_text(force_wireframe_protocol(value, size)),
-        workdir, runner=runner)
-    if error is not None:
-        return None, error
-    return compare_force_wireframe(value, size, observed), None
-
-
-def _observed_context(observed: dict, field: str, tag: str) -> bytes:
-    """One observed context payload; malformed payloads are execution errors."""
-    payload = observed.get(field)
-    if not isinstance(payload, str):
-        raise ObservationError(f"{tag}: the host {field} payload is not a hex string")
-    try:
-        data = bytes.fromhex(payload)
-    except ValueError:
-        raise ObservationError(f"{tag}: the host {field} payload is not valid hex") from None
-    if len(data) != CONTEXT_SIZE:
-        raise ObservationError(
-            f"{tag}: the host reported a {field} context of {len(data)} bytes, "
-            f"expected {CONTEXT_SIZE}")
-    return data
+def force_wireframe_spec(value: int, size: int, pre: bytes | None = None) -> dict:
+    """The host input and static contract of one `_GfxForceWireframe` observation."""
+    if pre is None:
+        pre = wireframe_pattern(size)
+    if len(pre) != size:
+        raise ValueError("the declared object pre-state is not `size` bytes")
+    post = bytearray(pre)
+    if FORCE_WIREFRAME_OFFSET < size:
+        post[FORCE_WIREFRAME_OFFSET] = value & 0xFF
+    return {"function": "gfx_force_wireframe", "extent": size, "pre": pre,
+            "post": bytes(post), "host": {"value": value, "size": size},
+            "fields": {"object_size": size, "value": value}}
 
 
 def compare_case(scenario: dict, expected: dict | None, corpus: dict, context: bytes,
                  observed: dict | None) -> list[str]:
     """Reconcile one row; returns every disagreement, with the row id as the prefix."""
     tag = scenario["id"]
-
-    def check(condition: bool, message: str) -> None:
-        if not condition:
-            failures.append(f"{tag}: {message}")
-
-    failures: list[str] = []
     if expected is None:
         return [f"{tag}: the reference has no row for this scenario input"]
     if observed is None:
         return [f"{tag}: no observation"]
-
-    selector = hexint(scenario["r9d"])
-    slot = int(scenario["slot"])
-    check(slot == expected.get("slot"), "the reference row's slot is not the scenario's")
-    check(hexint(expected.get("r9d", "0xdeadbeef")) == selector,
-          "the reference row's selector is not the scenario's")
-    check(expected.get("path") == path_label(selector),
-          f"the reference row's path is not what selector {selector:#x} selects")
-    check(expected.get("qualified") is True, "the frozen reference row is not qualified")
-    check(expected.get("uninitialized_reads") == [],
-          "the frozen reference row read uninitialized constructed state")
-
-    check(observed.get("context_size") == CONTEXT_SIZE,
-          f"the host reported context size {observed.get('context_size')!r}")
-    check(observed.get("returned_context") is True, "the function did not return the context")
-    check(observed.get("stored_buffer") == "argument",
-          f"the function stored {observed.get('stored_buffer')!r}, not the buffer argument")
-    check(observed.get("handle_preserved") is True, "the input handle was modified")
-
-    if scenario["buffer_first_dword"] is None:
-        check(observed.get("buffer_absent") is True,
-              "the host did not treat the buffer contents as unreadable")
-    else:
-        check(observed.get("buffer_absent") is False,
-              "the host treated a declared buffer as unreadable")
-        check(observed.get("buffer_preserved") is True, "the input buffer was modified")
-
-    pre = _observed_context(observed, "pre", tag)
-    post = _observed_context(observed, "post", tag)
-    check(pre == context, "the candidate did not start from the declared context pre-state")
-
+    selector, slot = hexint(scenario["r9d"]), int(scenario["slot"])
+    checks = (
+        (slot == expected.get("slot"),
+         "the reference row's slot is not the scenario's"),
+        (hexint(expected.get("r9d", "0xdeadbeef")) == selector,
+         "the reference row's selector is not the scenario's"),
+        (expected.get("path") == path_label(selector),
+         f"the reference row's path is not what selector {selector:#x} selects"),
+        (expected.get("qualified") is True,
+         "the frozen reference row is not qualified"),
+        (expected.get("uninitialized_reads") == [],
+         "the frozen reference row read uninitialized constructed state"),
+    )
+    failures = [f"{tag}: {message}" for ok, message in checks if not ok]
     try:
         window_before = bytes.fromhex(expected.get("ctx_window_before", ""))
         window_after = bytes.fromhex(expected.get("ctx_window_after", ""))
@@ -273,58 +372,44 @@ def compare_case(scenario: dict, expected: dict | None, corpus: dict, context: b
     length = COMMON_END - COMMON_START
     if len(window_before) < length or len(window_after) < length:
         return failures + [f"{tag}: the reference row's compared window is too short"]
-    reference_before = window_before[:length]
-    reference_after = window_after[:length]
-
+    reference_before, reference_after = window_before[:length], window_after[:length]
     context_base = hexint(corpus["memory"]["ctx"])
-    check(hexint(expected.get("ctx_window_base", "0x0")) == context_base + COMMON_START,
-          "the reference row's window is not the declared common region")
-    check(reference_before == context[COMMON_START:COMMON_END],
-          "the frozen reference began from a different context pre-state")
-
+    buffer_base = hexint(corpus["memory"]["buffer"])
     word_count = WORD_COUNT_BASE + slot * SLOT_STRIDE
     pointer = BUFFER_BASE + slot * SLOT_STRIDE
-    window_pointer = pointer - COMMON_START
-
-    # The stored pointer is compared as a role: the reference stores the constructed
-    # address, the candidate its host argument. The declared word-count field and dirty
-    # byte need no separate check; the complete common-region comparison below covers
-    # every byte except the stored pointer.
-    stored_pointer = int.from_bytes(reference_after[window_pointer:window_pointer + 8], "little")
-    check(stored_pointer == hexint(corpus["memory"]["buffer"]),
-          f"the frozen reference stored {stored_pointer:#x}, not the constructed buffer address")
-    check(hexint(expected.get("final_registers", {}).get("RAX", "0xdeadbeef")) == context_base,
-          "the frozen reference did not leave the context base in RAX")
-
-    # The common region [ctx+0xb8, ctx+0x130), with only the stored-pointer field normalised.
-    differing = [
-        offset
-        for offset in range(COMMON_START, COMMON_END)
-        if post[offset] != reference_after[offset - COMMON_START]
-        and not pointer <= offset < pointer + 8
-    ]
-    check(not differing,
-          f"candidate context differs from the frozen reference at "
-          f"{[hex(offset) for offset in differing[:8]]}"
-          + (" ..." if len(differing) > 8 else ""))
-
-    # Containment: only the declared fields may change, on either side.
-    declared = set(range(word_count, word_count + 4)) | set(range(pointer, pointer + 8)) | {
-        DIRTY_OFFSET
+    declared = (set(range(word_count, word_count + 4))
+                | set(range(pointer, pointer + 8)) | {DIRTY_OFFSET})
+    checks = (
+        (hexint(expected.get("ctx_window_base", "0x0")) == context_base + COMMON_START,
+         "the reference row's window is not the declared common region"),
+        (reference_before == context[COMMON_START:COMMON_END],
+         "the frozen reference began from a different context pre-state"),
+    )
+    failures += [f"{tag}: {message}" for ok, message in checks if not ok]
+    reference_changed = {COMMON_START + index for index in range(length)
+                         if reference_before[index] != reference_after[index]}
+    if not reference_changed <= declared:
+        failures.append(
+            f"{tag}: the frozen reference changed bytes outside the declared fields: "
+            f"{sorted(reference_changed - declared)}")
+    buffer_absent = scenario["buffer_first_dword"] is None
+    spec = {
+        "function": "gfx_set_constant_buffer", "extent": CONTEXT_SIZE,
+        "pre": context, "post": reference_after,
+        "window": (COMMON_START, COMMON_END),
+        "pointer_roles": ({"offset": pointer, "length": 8, "address": buffer_base,
+                           "role": "the reference row's stored buffer pointer"},),
+        "fields": {"context_size": CONTEXT_SIZE, "returned_context": True,
+                   "stored_buffer": "argument", "handle_preserved": True,
+                   "buffer_absent": buffer_absent,
+                   "buffer_preserved": None if buffer_absent else True},
+        "registers": ({"name": "RAX", "value": hexint(
+            expected.get("final_registers", {}).get("RAX", "0xdeadbeef")),
+            "expected": context_base,
+            "role": "the reference row's final RAX"},),
+        "declared": declared,
     }
-    candidate_changed = {index for index in range(CONTEXT_SIZE) if pre[index] != post[index]}
-    check(candidate_changed <= declared,
-          f"the candidate changed bytes outside the declared fields: "
-          f"{sorted(candidate_changed - declared)}")
-    reference_changed = {
-        COMMON_START + index
-        for index in range(length)
-        if reference_before[index] != reference_after[index]
-    }
-    check(reference_changed <= declared,
-          f"the frozen reference changed bytes outside the declared fields: "
-          f"{sorted(reference_changed - declared)}")
-    return failures
+    return failures + compare_observation(spec, observed, None)
 
 
 def _refused(failures: list[str]) -> dict:
@@ -359,12 +444,11 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
     with tempfile.TemporaryDirectory(prefix="constant-buffer-") as temporary:
         workdir = Path(temporary)
         for scenario in corpus["scenarios"]:
-            spec = scenario_protocol(scenario, context)
-            observed, error = run_host(Path(host), _protocol_text(spec), workdir,
-                                       runner=runner)
+            observed, error = run_host(
+                Path(host), protocol_text(scenario_protocol(scenario, context)),
+                workdir, runner=runner)
             if error is not None:
-                case_failures = [f"{scenario['id']}: {error}"]
-                kind = "execution_error"
+                case_failures, kind = [f"{scenario['id']}: {error}"], "execution_error"
             else:
                 try:
                     case_failures = compare_case(
@@ -372,24 +456,17 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
                 except ObservationError as exc:
                     # A malformed observation is no result at all, not a numerical
                     # difference; record it and keep processing the corpus.
-                    case_failures = [str(exc)]
-                    kind = "execution_error"
+                    case_failures, kind = [str(exc)], "execution_error"
                 else:
                     kind = "mismatch" if case_failures else "match"
             verdicts.append(
                 {"id": scenario["id"], "ok": not case_failures, "kind": kind,
-                 "failures": case_failures, "observation": observed}
-            )
-
+                 "failures": case_failures, "observation": observed})
     passed = sum(1 for verdict in verdicts if verdict["ok"])
-    execution_errors = [verdict for verdict in verdicts
-                        if verdict["kind"] == "execution_error"]
     return {
-        "total": len(verdicts),
-        "passed": passed,
-        "failed": len(verdicts) - passed,
+        "total": len(verdicts), "passed": passed, "failed": len(verdicts) - passed,
         "executed": True,
-        "execution_errors": execution_errors,
-        "identity_failures": failures,
-        "verdicts": verdicts,
+        "execution_errors": [verdict for verdict in verdicts
+                             if verdict["kind"] == "execution_error"],
+        "identity_failures": failures, "verdicts": verdicts,
     }

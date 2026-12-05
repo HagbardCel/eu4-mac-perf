@@ -42,7 +42,12 @@ class QualificationTests(unittest.TestCase):
                          "--force", str(path)], capture_output=True)
         return path
 
-    def test_verdict_scope(self):
+    def test_verdict_scope_and_final_output(self):
+        self.assertTrue(qualify.final_output_applies({"pinned": False}, {}))
+        self.assertFalse(qualify.final_output_applies({"pinned": True}, {}))
+        self.assertTrue(qualify.final_output_applies(
+            {"pinned": True}, {"ends_with_output": True}))
+
         full = [{"id": name, "status": "exact"} for name in MANDATORY_IDS]
         one = full[:1]
         different = [dict(one[0], status="different")]
@@ -112,6 +117,7 @@ class QualificationTests(unittest.TestCase):
             witness = dict(attachment, context=hex(identity), draw_framebuffer=identity,
                            read_framebuffer=identity, attachment_name=identity)
             return {"phase": phase, "submitted": int(mode == "draw" and phase == "post"),
+                    "submitted_draws": int(mode == "draw" and phase == "post"),
                     "rendering": workload, "continuity": witness}
 
         def problems(rows):
@@ -241,6 +247,24 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(report["cases"][0]["id"], "synthetic-gl")
         self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
 
+        def prepare_with_wrong_source(*args):
+            return prepare(*args)._replace(source_sha256="0" * 64)
+
+        prepare = qualify.prepare_workload
+        output = support.scratch(self)
+        with mock.patch.object(qualify, "MANDATORY", ("synthetic-gl", "constant-buffer")), \
+                mock.patch.object(qualify, "prepare_workload", prepare_with_wrong_source):
+            qualify.qualify(candidate, qualify.git(candidate, "rev-parse", "HEAD").strip(),
+                            output, None, self_test=True)
+        report = json.loads((output / "qualification.json").read_text())
+        self.assertEqual(report["verdict"], "fail")
+        failed, subsequent = report["cases"]
+        self.assertEqual((failed["id"], failed["status"], failed["execution"]),
+                         ("synthetic-gl", "invalid_provenance", "failed"))
+        self.assertIn("prepared workload source identity", failed["problems"][0])
+        self.assertEqual((subsequent["id"], subsequent["status"]),
+                         ("constant-buffer", "exact"))
+
     def test_confinement_denies_protected_inputs(self):
         protected = support.scratch(self, prefix="protected-") / "secret.txt"
         protected.write_text("protected\n")
@@ -354,13 +378,13 @@ except PermissionError: print('child-denied')
 
     def test_json_summary_cli_contract(self):
         output = support.scratch(self)
-        for extra, expected, code in (
-                ([], {"verdict": "pass", "focused": False,
-                      "cases": [{"id": "synthetic-gl", "status": "exact"}]}, 0),
-                (["--case", "synthetic-gl"], {"verdict": "focused-fail", "focused": True,
-                                              "cases": [{"id": "synthetic-gl", "status": "different"}]}, 1)):
-            report = {"candidate_commit": "c" * 40, "validator_commit": "v" * 40,
-                      "independent": True, **expected}
+        for extra, verdict, code in (
+                ([], "pass", 0),
+                (["--case", "synthetic-gl"], "focused-fail", 1)):
+            report = {"candidate_commit": "c" * 40,
+                      "validator_commit": "v" * 40, "independent": True,
+                      "verdict": verdict, "focused": verdict != "pass",
+                      "cases": []}
             with mock.patch.object(qualify, "qualify", return_value=report), \
                     mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
                 self.assertEqual(qualify.main([
@@ -368,8 +392,7 @@ except PermissionError: print('child-denied')
                     "--out", str(output), "--validator-commit", "v" * 40,
                     "--json-summary", *extra]), code)
             self.assertEqual(json.loads(stdout.getvalue()), {
-                **expected, "candidate_commit": "c" * 40, "validator_commit": "v" * 40,
-                "independent": True,
+                **report,
                 "report": str((output / "qualification.json").resolve())})
 
     def test_output_policy(self):

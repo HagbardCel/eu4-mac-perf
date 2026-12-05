@@ -94,7 +94,3 @@ class ProcessSupervision(unittest.TestCase):
                                         ("sigterm", 600, 128 + signal.SIGTERM)):
             with self.subTest(mode=mode):
                 self.run_case(mode, timeout, expected)
-
-
-if __name__ == "__main__":
-    unittest.main()

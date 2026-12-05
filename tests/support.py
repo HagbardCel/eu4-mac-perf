@@ -18,6 +18,7 @@ from tools.replay import executable  # re-exported for tests
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+TINY_GL_EXPECTED_BGRA = bytes([255, 255, 0, 255]) * 16
 
 SAMPLE_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"
                  b"varying vec2 v_uv;\nvoid main() { v_uv = in_POSITION * 0.5 + 0.5;\n"
@@ -49,6 +50,13 @@ def direct(test, architecture: str = "arm64") -> Path:
     if not path.is_file():
         test.skipTest(f"direct-workload control is not built: {path}")
     return path
+
+def prepared(test, directory: Path) -> Path:
+    """The canonical serialized workload the native loader admits."""
+    from tools.workload_view import prepare
+
+    destination = scratch(test, prefix="eu4-prepared-")
+    return prepare(directory, destination / "input").path
 
 def capture_library(test, architecture: str = "x86_64") -> Path:
     path = build(architecture) / "libeu4-gl-capture.dylib"
@@ -585,3 +593,35 @@ def blend_transition(destination: Path) -> tuple[Path, dict, bytes]:
         for _ in range(4)])
     write_workload(directory, document)
     return directory, document, reference
+
+def set_constant_request() -> dict:
+    """The shared `_GfxSetConstantBuffer` scenario for emulation and differentials."""
+    handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
+    return {
+        "entry_rva": "0x15ec36a", "end_rva": "0x15ec3b5",
+        "max_steps": 64,
+        "regions": [
+            {"address": hex(handle), "bytes": context.to_bytes(8, "little").hex(),
+             "access": "read"},
+            {"address": hex(context), "size": 0x200, "fill": 0,
+             "access": "read_write"},
+            {"address": hex(buffer),
+             "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12,
+             "access": "read"}],
+        "registers": {"RDI": hex(handle), "RSI": hex(buffer),
+                      "RCX": "0x0", "R9": "0xffffffff", "RDX": "0x2",
+                      "RAX": "0x6000007c7140", "RBP": "0x306fe0180"}}
+
+def set_constant_experiment() -> dict:
+    """The same scenario as a whole-function differential declaration."""
+    request = set_constant_request()
+    return {
+        "function": "gfx_set_constant_buffer",
+        "entry_rva": request["entry_rva"],
+        "end_rva": request["end_rva"],
+        "scope": "function_invocation",
+        "return_rva": request["end_rva"],
+        "original": {"name": "_GfxSetConstantBuffer", "scope": "function"},
+        "regions": request["regions"],
+        "registers": {name: request["registers"][name]
+                      for name in ("RDI", "RSI", "RCX", "R9")}}
