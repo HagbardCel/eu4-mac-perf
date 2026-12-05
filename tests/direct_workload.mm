@@ -7,6 +7,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 
+#include <dlfcn.h>
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
 #include <OpenGL/glext.h>
@@ -360,9 +361,17 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
         GLint vertex_buffer = 0;
         glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &vertex_buffer);
         glBindBuffer(GL_ARRAY_BUFFER, (GLuint)vertex_buffer);
+        void *framework = dlopen("/System/Library/Frameworks/OpenGL.framework/OpenGL", RTLD_LAZY);
+        auto update = framework ? reinterpret_cast<decltype(&glBufferSubData)>(
+            dlsym(framework, "glBufferSubDataARB")) : nullptr;
+        if (!update) {
+            fprintf(stderr, "cannot resolve the original buffer update route\n");
+            return 4;
+        }
         const float black[3] = {};
         for (size_t i = 0; i < 6; i++)
-            glBufferSubData(GL_ARRAY_BUFFER, (i * 5 + 2) * sizeof(float), sizeof(black), black);
+            update(GL_ARRAY_BUFFER, (i * 5 + 2) * sizeof(float), sizeof(black), black);
+        dlclose(framework);
         GLuint index = 0;
         const GLushort indices[] = {0, 1, 2};
         glGenBuffers(1, &index);

@@ -33,7 +33,7 @@ target_include_directories(eu4-gl-capture PRIVATE renderer tools)
 target_compile_options(eu4-gl-capture PRIVATE -Wno-deprecated-declarations
   -Wall $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
 target_link_libraries(eu4-gl-capture PRIVATE "-framework OpenGL"
-  "-framework Foundation")
+  "-framework AppKit" "-framework Foundation")
 
 # One execution path: the development hosts are the trusted hosts, linked with
 # the same observer and adapters the independent qualifier compiles.

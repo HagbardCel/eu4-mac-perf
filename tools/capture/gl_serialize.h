@@ -12,8 +12,8 @@
 extern "C" {
 #endif
 
-NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int phase,
-                                       NSMutableDictionary *payloads);
+NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int phase);
+NSDictionary *eu4_gl_interface_record(const Eu4GlObservation *observation);
 
 NSDictionary *eu4_gl_native_record(const Eu4GlObservation *observation,
                                     int phase);

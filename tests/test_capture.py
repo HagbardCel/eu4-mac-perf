@@ -74,6 +74,8 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(summary["ok"], summary)
         workload = json.loads((directory / "workload.json").read_text())
         first, update, indexed, clear = workload["operations"]
+        self.assertTrue(any(event["action"] == "content" and event["resolved"]
+                            for event in self.report(directory)["lifecycle"]))
         self.assertEqual([row["kind"] for row in workload["operations"]],
                          ["draw", "buffer_update", "draw", "clear"])
         vertex = next(a["buffer"] for a in first["attributes"] if a["enabled"])

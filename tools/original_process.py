@@ -1,12 +1,4 @@
-"""One maintained original-process launch, observation and cleanup owner.
-
-Function tracing uses this owner today; future rendering acquisition and live
-differential execution must use the same path rather than adding another
-launcher. It admits the pinned executable, the supplied display libraries and
-the placement probe, runs one LLDB script under the shared process-group
-deadline/cleanup owner, retains the request, observation and LLDB log, and
-returns the raw observation for the caller's scientific admission.
-"""
+"""Original-process admission, bounded ownership and cleanup for native observation."""
 
 from __future__ import annotations
 
@@ -14,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import tempfile
 import time
 
@@ -207,6 +200,98 @@ def _restore_settings(path: Path, before: bytes | None) -> dict:
     except OSError:
         record["restored"] = False
         return record
+
+
+def run_capture(request: dict, directory: Path, *, executable: Path, library: Path,
+                duration: float, lease_fds: tuple[int, ...], display_env: dict) -> dict:
+    """Run one prepared rendering acquisition inside an operator-held display lease."""
+    directory = admit_output(directory)
+    executable = executable.resolve()
+    library = library.resolve()
+    prepared = json.loads((directory / "request.json").read_text())
+    display = request["display"]
+    if not lease_fds or not 1 <= duration <= 120 or display_env.get("EU4_DISPLAY_MODE") != "background":
+        raise LaunchError("capture requires the bounded background display session")
+    for role, path in (("executable", executable), ("library", library)):
+        expected = prepared.get(role, {})
+        if expected != {"path": str(path), "sha256": sha256_file(path)}:
+            raise LaunchError(f"capture request {role} identity changed")
+    if prepared["executable"]["sha256"] != request["executable_sha256"] or \
+            request["executable_sha256"] != json.loads(TARGET.read_text())["sha256"]:
+        raise LaunchError("capture executable is outside the pinned target")
+    for role in ("placement", "isolation", "window_probe"):
+        path = display.get(role if role == "window_probe" else f"{role}_library")
+        key = f"{role}_sha256" if role == "window_probe" else f"{role}_library_sha256"
+        if not path or sha256_file(Path(path)) != display.get(key):
+            raise LaunchError(f"capture {role} identity changed")
+    command = [display["window_probe"]]
+    for flag, key in (("window-pos", "window_pos"), ("window-size", "window_size"),
+                      ("display-id", "id"), ("display-origin", "origin"), ("display-size", "size")):
+        command += [f"--{flag}", str(display[key])]
+    env = dict(os.environ, **display_env)
+    env.update(request["environment"])
+    env["DYLD_INSERT_LIBRARIES"] += ":" + str(library)
+    env["EU4_GL_CAPTURE_REQUEST"] = str(directory / "request.json")
+    settings = Path(request["settings_path"])
+    before = settings.read_bytes() if settings.is_file() else None
+    deadline = time.monotonic() + duration
+    receipt = {"executable": str(executable), "library": str(library),
+               "library_sha256": prepared["library"]["sha256"], "window_probes": [],
+               "settings": None, "cleanup": None, "observed": False, "loaded": False}
+    game = None
+    failure = None
+    try:
+        with (directory / "game.stdout").open("xb") as stdout, \
+                (directory / "game.stderr").open("xb") as stderr:
+            game = subprocess.Popen([str(executable)], cwd=executable.parent, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+                                    pass_fds=lease_fds, start_new_session=True)
+        receipt["pid"] = game.pid
+        observation = directory / "observation.json"
+        placed = False
+        while game.poll() is None and (remaining := deadline - time.monotonic()) > 10:
+            result = process.run(command + ["--pid", str(game.pid)], timeout=min(remaining - 10, 2))
+            sample = json.loads(result.stdout)
+            receipt["window_probes"].append(sample)
+            if sample.get("checks", {}).get("foreground") is not True or \
+                    sample.get("checks", {}).get("display") is not True or \
+                    ((placed or sample.get("window_count")) and sample.get("ok") is not True):
+                raise LaunchError("actual game window isolation failed")
+            placed = sample.get("ok") is True
+            if placed and not receipt["loaded"]:
+                maps = process.run(["/usr/sbin/lsof", "-a", "-p", str(game.pid), "-d", "txt", "-Fn"],
+                                   timeout=min(remaining - 10, 2))
+                receipt["loaded"] = all("n" + path in maps.stdout.splitlines() for path in
+                    (str(library), display["placement_library"], display["isolation_library"]))
+            if observation.is_file() and placed and receipt["loaded"]:
+                try:
+                    native = json.loads(observation.read_bytes())
+                except ValueError:
+                    native = {}
+                identity = native.get("process", {})
+                if native.get("pid") == game.pid and identity.get("library_sha256") == \
+                        prepared["library"]["sha256"]:
+                    receipt["observed"] = True
+                    break
+            time.sleep(0.25)
+        if not receipt["observed"]:
+            raise LaunchError("capture did not finalize with verified isolation and loaded libraries")
+    except (OSError, ValueError, TimeoutError, LaunchError) as error:
+        failure = str(error)
+    finally:
+        cleanup = _stop_game(game.pid if game else None, owner_exited=False, deadline=deadline)
+        if game and cleanup["terminated"]:
+            game.wait(timeout=max(0.1, deadline - time.monotonic()))
+            cleanup["reaped"] = True
+        receipt["cleanup"] = cleanup
+        if cleanup["terminated"]:
+            receipt["settings"] = _restore_settings(settings, before)
+        receipt["failure"] = failure
+        receipt["ok"] = (receipt["observed"] and cleanup["terminated"] and cleanup["reaped"] and
+                         receipt["settings"]["restored"] and failure is None)
+        with (directory / "launch-receipt.json").open("x", encoding="utf-8") as file:
+            json.dump(receipt, file, indent=2, sort_keys=True)
+    return receipt
 
 
 def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:

@@ -67,6 +67,34 @@ NSDictionary *eu4_gl_continuity_record(const Eu4GlObservation *observation,
     };
 }
 
+NSDictionary *eu4_gl_interface_record(const Eu4GlObservation *observation) {
+    NSMutableArray *uniforms = [NSMutableArray array];
+    for (size_t i = 0; i < observation->interface_count[0]; i++) {
+        const Eu4GlUniformWitness &uniform = observation->interface[0][i];
+        NSMutableArray *locations = [NSMutableArray array], *values = [NSMutableArray array];
+        for (int32_t j = 0; uniform.locations && j < uniform.extent; j++) {
+            [locations addObject:@(uniform.locations[j])];
+            if (uniform.locations[j] < 0 || !uniform.values.data) continue;
+            const float *data = (const float *)uniform.values.data + j * uniform.components;
+            NSData *element = [NSData dataWithBytes:data length:uniform.components * sizeof(float)];
+            [values addObject:@{@"index": @(j), @"f32le": [element base64EncodedStringWithOptions:0]}];
+        }
+        NSMutableDictionary *entry = [@{@"name": text(uniform.name), @"type": @(uniform.type),
+            @"extent": @(uniform.extent), @"locations": locations, @"values": values} mutableCopy];
+        if (observation->uniform_probe && strstr(uniform.name, "[0]")) {
+            NSUInteger bytes = uniform.probe_location < 0 ? 0 : uniform.components * sizeof(float);
+            NSData *value = [NSData dataWithBytes:uniform.probe_value length:bytes];
+            entry[@"probe"] = @{@"index": @(observation->uniform_probe - 1),
+                @"location": @(uniform.probe_location), @"f32le": [value base64EncodedStringWithOptions:0]};
+        }
+        [uniforms addObject:entry];
+    }
+    const Eu4Program &program = observation->program[0];
+    return @{@"native_program": @(observation->native_program[0]),
+        @"vertex_sha256": text(program.vertex_identity),
+        @"fragment_sha256": text(program.fragment_identity), @"uniforms": uniforms};
+}
+
 static BOOL retain_resource(NSMutableArray *table, NSMutableDictionary *payloads,
                             NSString *identity, NSString *path, Eu4Bytes bytes,
                             NSString *known) {
@@ -138,12 +166,15 @@ static NSDictionary *identified(NSDictionary *record, NSString *identity) {
 
 bool eu4_gl_known_attachment(void *owner, const Eu4GlContinuity *witness) {
     auto &a = *(Eu4GlAcquisition *)owner;
-    return a.target_ids[allocation(a, @"texture", witness->attachment_name)] != nil;
+    NSString *key = witness->draw_framebuffer
+        ? allocation(a, @"texture", witness->attachment_name) : @"drawable";
+    return a.target_ids[key] != nil;
 }
 
 static NSString *append_target(Eu4GlAcquisition &a, const Eu4GlObservation *observation,
                                const Eu4Target *target, NSMutableDictionary *description) {
-    NSString *key = allocation(a, @"texture", observation->continuity[0].attachment_name);
+    NSString *key = observation->continuity[0].draw_framebuffer
+        ? allocation(a, @"texture", observation->continuity[0].attachment_name) : @"drawable";
     NSDictionary *before = a.target_ids[key];
     if (before) {
         for (NSString *property in description)
@@ -157,13 +188,15 @@ static NSString *append_target(Eu4GlAcquisition &a, const Eu4GlObservation *obse
     NSString *path = index ? resource_path(seed) : @"observed-0-restore.bgra";
     if (!retain_resource(a.resources, a.payloads, seed, path, target->initial_color, nil))
         return nil;
-    NSString *texture_id = numbered(@"texture", a.textures.count);
-    NSDictionary *texture = @{@"id": texture_id, @"target": @0x0DE1,
-        @"base_level": @0, @"max_level": @0, @"levels": @[]};
-    a.texture_ids[key] = texture;
-    [a.textures addObject:texture];
+    if (observation->continuity[0].draw_framebuffer) {
+        NSString *texture_id = numbered(@"texture", a.textures.count);
+        NSDictionary *texture = @{@"id": texture_id, @"target": @0x0DE1,
+            @"base_level": @0, @"max_level": @0, @"levels": @[]};
+        a.texture_ids[key] = texture;
+        [a.textures addObject:texture];
+        description[@"color_texture"] = texture_id;
+    }
     description[@"id"] = identity;
-    description[@"color_texture"] = texture_id;
     description[@"initial_color"] = @{@"blob": seed, @"layout": @"BGRA8",
                                       @"origin": @"lower_left"};
     a.target_ids[key] = description;
@@ -397,8 +430,7 @@ static NSDictionary *rendering_record(const Eu4GlObservation *observation, int p
     return record;
 }
 
-NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int phase,
-                                      NSMutableDictionary *unused) {
+NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int phase) {
     return rendering_record(observation, phase, nullptr, [NSMutableDictionary dictionary]);
 }
 
