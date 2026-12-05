@@ -63,8 +63,16 @@ typedef struct {
     GLuint handle;
     Eu4GlUniform *uniforms;
     size_t uniform_count;
-    size_t representative;   /* first draw referencing this program */
+    Eu4Attribute *linkage;   /* the admitted attribute interface */
+    size_t linkage_count;
 } Eu4GlProgram;
+
+/* Device capabilities fixed at preparation and reused by every admission. */
+typedef struct {
+    GLint max_attributes;
+    GLint max_texture_units;
+    bool anisotropy;
+} Eu4GlCapabilities;
 
 /* One framebuffer configuration and the storage it owns. A canonical texture
  * resource owns target-backed colour storage, so owned_color stays zero then. */
@@ -88,6 +96,7 @@ struct Eu4GlResources {
     bool *attribute_enabled;     /* native vertex-array enable state we own */
     GLint max_attributes;
     bool anisotropy_supported;
+    Eu4GlCapabilities caps;
     /* Runtime resource tables. The seed entries mirror the workload; later
      * incremental allocations append with distinct, non-recycled indices. */
     size_t buffer_capacity;
@@ -322,11 +331,39 @@ static Eu4Status check_draw_operation(const Eu4Workload *workload,
 }
 
 static Eu4Status check_operation(const Eu4Workload *workload,
+                                 const Eu4GlCapabilities *caps,
                                  const Eu4Operation *operation, size_t ordinal,
                                  char *reason, size_t reason_size) {
     if (operation->kind == EU4_OP_DRAW) {
-        return check_draw_operation(workload, &operation->value.draw, ordinal,
-                                    reason, reason_size);
+        const Eu4DrawOperation *draw = &operation->value.draw;
+        Eu4Status status = check_draw_operation(workload, draw, ordinal, reason,
+                                                reason_size);
+        if (status != EU4_OK) return status;
+        for (size_t j = 0; j < draw->attribute_count; j++) {
+            if (draw->attributes[j].enabled &&
+                draw->attributes[j].location >= (uint32_t)caps->max_attributes) {
+                return unsupported(reason, reason_size,
+                                   "operation %zu attribute location %u exceeds "
+                                   "the native domain", ordinal,
+                                   draw->attributes[j].location);
+            }
+        }
+        for (size_t j = 0; j < draw->texture_binding_count; j++) {
+            if (!caps->anisotropy &&
+                draw->texture_bindings[j].sampler.anisotropy > 1.0f) {
+                return unsupported(reason, reason_size,
+                                   "operation %zu requests anisotropic filtering "
+                                   "that is not available", ordinal);
+            }
+            if (draw->texture_bindings[j].unit >=
+                (uint32_t)caps->max_texture_units) {
+                return unsupported(reason, reason_size,
+                                   "operation %zu texture unit %u exceeds the "
+                                   "native domain", ordinal,
+                                   draw->texture_bindings[j].unit);
+            }
+        }
+        return EU4_OK;
     }
     if (operation->kind == EU4_OP_CLEAR) {
         const Eu4Clear *clear = &operation->value.clear;
@@ -366,33 +403,13 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload,
                                "buffer %zu exceeds the native signed size domain", i);
         }
     }
+    const Eu4GlCapabilities caps = {(GLint)max_attributes,
+                                    (GLint)max_texture_units, anisotropy};
     for (size_t i = 0; i < workload->operation_count; i++) {
-        const Eu4Operation *operation = &workload->operations[i];
-        Eu4Status status = check_operation(workload, operation, i, reason,
+        Eu4Status status = check_operation(workload, &caps,
+                                           &workload->operations[i], i, reason,
                                            reason_size);
         if (status != EU4_OK) return status;
-        if (operation->kind != EU4_OP_DRAW) continue;
-        const Eu4DrawOperation *draw = &operation->value.draw;
-        for (size_t j = 0; j < draw->attribute_count; j++) {
-            if (draw->attributes[j].location >= (uint32_t)max_attributes) {
-                return unsupported(reason, reason_size,
-                                   "operation %zu attribute location %u exceeds the "
-                                   "native domain", i, draw->attributes[j].location);
-            }
-        }
-        for (size_t j = 0; j < draw->texture_binding_count; j++) {
-            if (!anisotropy &&
-                draw->texture_bindings[j].sampler.anisotropy > 1.0f) {
-                return unsupported(reason, reason_size,
-                                   "operation %zu requests anisotropic filtering "
-                                   "that is not available", i);
-            }
-            if (draw->texture_bindings[j].unit >= (uint32_t)max_texture_units) {
-                return unsupported(reason, reason_size,
-                                   "operation %zu texture unit %u exceeds the native "
-                                   "domain", i, draw->texture_bindings[j].unit);
-            }
-        }
     }
     return EU4_OK;
 }
@@ -716,6 +733,30 @@ static bool same_attrib_linkage(const Eu4Attribute *a, size_t a_count,
     return true;
 }
 
+/* Record the first admitted attribute interface for a program and require
+ * every later draw sharing it to agree. Only the compact descriptors are kept,
+ * never the caller's draw. */
+static Eu4Status record_linkage(Eu4GlProgram *entry,
+                                const Eu4DrawOperation *draw, char *reason,
+                                size_t reason_size) {
+    if (entry->linkage != NULL) {
+        if (!same_attrib_linkage(entry->linkage, entry->linkage_count,
+                                 draw->attributes, draw->attribute_count)) {
+            return unsupported(reason, reason_size,
+                               "draws sharing a program disagree on attribute linkage");
+        }
+        return EU4_OK;
+    }
+    size_t count = draw->attribute_count;
+    Eu4Attribute *copy = (Eu4Attribute *)malloc(
+        sizeof(Eu4Attribute) * (count == 0 ? 1 : count));
+    if (copy == NULL) return fail(reason, reason_size, "out of memory");
+    if (count > 0) memcpy(copy, draw->attributes, sizeof(Eu4Attribute) * count);
+    entry->linkage = copy;
+    entry->linkage_count = count;
+    return EU4_OK;
+}
+
 /* Every draw independently supplies a value for each active input it names;
  * linkage compatibility alone does not establish a value source. */
 static Eu4Status check_attribute_values(const Eu4DrawOperation *draw,
@@ -842,6 +883,8 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     resources->program_count = workload->program_count;
     resources->max_attributes = max_attributes;
     resources->anisotropy_supported = anisotropy;
+    resources->caps = (Eu4GlCapabilities){max_attributes, max_texture_units,
+                                          anisotropy};
     resources->targets = calloc(resources->target_count, sizeof(Eu4GlTarget));
     resources->textures = calloc(workload->texture_count == 0 ? 1 :
                                  workload->texture_count, sizeof(GLuint));
@@ -906,20 +949,13 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
         if (entry->handle == 0) {
             status = prepare_program(workload, draw->program, draw, resources,
                                      reason, reason_size);
-            entry->representative = i;
-        } else {
-            const Eu4Operation *first =
-                &workload->operations[entry->representative];
-            if (!same_attrib_linkage(first->value.draw.attributes,
-                                     first->value.draw.attribute_count,
-                                     draw->attributes,
-                                     draw->attribute_count)) {
-                status = unsupported(reason, reason_size,
-                                     "draws sharing a program disagree on "
-                                     "attribute linkage");
-                break;
+            if (status == EU4_OK) {
+                status = record_linkage(entry, draw, reason, reason_size);
             }
+        } else {
+            status = record_linkage(entry, draw, reason, reason_size);
         }
+        if (status != EU4_OK) break;
         if (status == EU4_OK) {
             status = apply_uniform_interface(resources->workload,
                                              entry->uniforms, entry->uniform_count,
@@ -1596,7 +1632,8 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
     status = eu4_workload_admit_operation(&synthetic, &state, operation, 0,
                                           NULL, 0, reason, reason_size);
     if (status != EU4_OK) return status;
-    status = check_operation(&synthetic, operation, 0, reason, reason_size);
+    status = check_operation(&synthetic, &resources->caps, operation, 0, reason,
+                             reason_size);
     if (status != EU4_OK) return status;
     if (operation->kind == EU4_OP_CLEAR) {
         return unsupported(reason, reason_size,
@@ -1604,14 +1641,6 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
     }
     if (operation->kind == EU4_OP_DRAW) {
         const Eu4DrawOperation *draw = &operation->value.draw;
-        for (size_t j = 0; j < draw->attribute_count; j++) {
-            const Eu4Attribute *attribute = &draw->attributes[j];
-            if (attribute->enabled &&
-                (attribute->location >= (uint32_t)resources->max_attributes)) {
-                return unsupported(reason, reason_size,
-                                   "an attribute location is outside the native domain");
-            }
-        }
         Eu4GlProgram *entry = &resources->programs[draw->program];
         status = check_attribute_values(draw, 0, reason, reason_size);
         if (status != EU4_OK) return status;
@@ -1619,8 +1648,9 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
             status = prepare_program(resources->workload, draw->program, draw,
                                      resources, reason, reason_size);
             if (status != EU4_OK) return status;
-            entry->representative = 0;
         }
+        status = record_linkage(entry, draw, reason, reason_size);
+        if (status != EU4_OK) return status;
         status = apply_uniform_interface(&synthetic, entry->uniforms,
                                          entry->uniform_count, draw, false,
                                          reason, reason_size);
@@ -1729,6 +1759,7 @@ void gl_release(Eu4GlResources *resources) {
         for (size_t i = 0; i < resources->program_count; i++) {
             if (resources->programs[i].handle != 0) {
                 glDeleteProgram(resources->programs[i].handle);
+                free(resources->programs[i].linkage);
             }
             free(resources->programs[i].uniforms);
         }
