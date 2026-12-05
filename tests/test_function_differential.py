@@ -74,7 +74,8 @@ def _set_experiment() -> dict:
 
 class FunctionDifferentialTests(unittest.TestCase):
     def _evaluate(self, experiment, *, function="gfx_set_constant_buffer",
-                  emulated=None, candidate=None, error=None, query=None):
+                  emulated=None, candidate=None, error=None, query=None,
+                  observation=None):
         if emulated is None:
             emulated = _emulation_set_constant()
         if candidate is None:
@@ -86,7 +87,10 @@ class FunctionDifferentialTests(unittest.TestCase):
                 mock.patch.object(fd.research, "emulate", return_value=emulated), \
                 mock.patch.object(fd.fc, "run_host",
                                   return_value=(candidate, error)):
-            return fd.evaluate(function, experiment, Path(SONAME), Path("/tmp"))
+            return fd.evaluate(function, experiment, Path(SONAME), Path("/tmp"),
+                               observation=observation,
+                               observation_source=(Path("/tmp/observation")
+                                                   if observation else None))
 
     def test_set_constant_roles_and_matching_candidate(self):
         document = self._evaluate(_set_experiment())
@@ -150,6 +154,51 @@ class FunctionDifferentialTests(unittest.TestCase):
                          ("diverge", "incomplete", "incomplete"))
         self.assertTrue(any("0xc8" in failure
                             for failure in document["failures"]))
+
+    def _authentic_observation(self) -> dict:
+        pre = bytes(0x130)
+        post = bytearray(pre)
+        post[0xC8:0xCC] = (4).to_bytes(4, "little")
+        post[0xD0:0xD8] = (0x101DE4300).to_bytes(8, "little")
+        post[0x128] = 1
+        handle = {"address": 0x101DE4000,
+                  "bytes": (0x101DE4100).to_bytes(8, "little").hex()}
+        context_pre = {"address": 0x101DE4100, "bytes": pre.hex()}
+        context_post = {"address": 0x101DE4100, "bytes": bytes(post).hex()}
+        buffer = {"address": 0x101DE4300,
+                  "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12}
+        return {
+            "status": "observed", "returned": True,
+            "function": {"frame": "_GfxSetConstantBuffer",
+                         "entry_rva": "0x15ec36a"},
+            "registers": {
+                "entry": {"RDI": 0x101DE4000, "RSI": 0x101DE4300, "RCX": 0,
+                          "R9": 0xFFFFFFFF, "RBP": 0x306FE0180},
+                "exit": {"RAX": 0x101DE4100, "RBP": 0x306FE0180}},
+            "memory": {"entry": {"handle": handle, "context": context_pre,
+                                 "buffer": buffer},
+                       "exit": {"handle": handle, "context": context_post,
+                                "buffer": buffer}},
+            "launch": {"executable": "/original", "executable_sha256": "a" * 64},
+        }
+
+    def test_authentic_observation_is_the_original_reference(self):
+        document = self._evaluate(_set_experiment(),
+                                  observation=self._authentic_observation())
+        self.assertEqual(document["verdict"], "agree", document["failures"])
+        self.assertEqual(document["evidence"]["tier"], "authentic-original")
+        self.assertIsNone(document["emulated"])
+        self.assertEqual(document["identity"]["original_executable_sha256"],
+                         "a" * 64)
+        self.assertEqual(document["original_observation"]["status"], "observed")
+
+    def test_incomplete_authentic_observation_is_not_run(self):
+        observation = self._authentic_observation()
+        observation["status"] = "incomplete"
+        document = self._evaluate(_set_experiment(), observation=observation)
+        self.assertEqual(document["verdict"], "incomplete")
+        self.assertEqual(document["execution"], "not-run")
+        self.assertEqual(document["missing_observation"]["status"], "incomplete")
 
     def test_uncompared_declared_region_is_incomplete(self):
         experiment = _set_experiment()

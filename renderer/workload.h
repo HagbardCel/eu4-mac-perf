@@ -294,6 +294,11 @@ typedef enum {
     EU4_OP_DRAW = 0,
     EU4_OP_CLEAR,
     EU4_OP_BUFFER_UPDATE,
+    EU4_OP_BUFFER_DESTROY,
+    EU4_OP_BUFFER_RECREATE,
+    EU4_OP_TEXTURE_UPDATE,
+    EU4_OP_TEXTURE_DESTROY,
+    EU4_OP_TEXTURE_RECREATE,
     EU4_OP_FRAME
 } Eu4OperationKind;
 
@@ -332,12 +337,43 @@ typedef struct {
     Eu4Bytes data;
 } Eu4BufferUpdate;
 
+/* A whole-level update of an uncompressed 2D texture resource. The payload is
+ * the declared level's tight rows; identity is the texture table index. */
+typedef struct {
+    uint32_t texture;
+    int32_t level;
+    Eu4Bytes data;
+} Eu4TextureUpdate;
+
+typedef struct {
+    uint32_t buffer;
+} Eu4BufferDestroy;
+
+typedef struct {
+    uint32_t texture;
+} Eu4TextureDestroy;
+
+typedef struct {
+    uint32_t texture;
+    Eu4Bytes data;
+} Eu4TextureRecreate;
+
+typedef struct {
+    uint32_t buffer;
+    Eu4Bytes data;
+} Eu4BufferRecreate;
+
 typedef struct {
     Eu4OperationKind kind;
     union {
         Eu4DrawOperation draw;
         Eu4Clear clear;
         Eu4BufferUpdate buffer_update;
+        Eu4BufferDestroy buffer_destroy;
+        Eu4BufferRecreate buffer_recreate;
+        Eu4TextureUpdate texture_update;
+        Eu4TextureDestroy texture_destroy;
+        Eu4TextureRecreate texture_recreate;
     } value;
 } Eu4Operation;
 
@@ -408,6 +444,15 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
  * cannot be established well enough to validate it safely. */
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                 size_t reason_size);
+
+/* Admit one draw against the supplied effective buffer views and resource
+ * tables. The offline validator uses the complete workload; an incremental
+ * execution supplies its current runtime descriptors, so the same checks apply
+ * without revalidating accumulated history. */
+Eu4Status eu4_workload_admit_draw(const Eu4Workload *workload,
+                                  const Eu4DrawOperation *draw,
+                                  const Eu4Bytes *current, char *reason,
+                                  size_t reason_size);
 
 /* Release loader-owned storage. A workload built directly by a producer has no
  * loader owner, so this returns immediately and the producer remains

@@ -347,10 +347,24 @@ class OrderedWorkloadContractTests(unittest.TestCase):
             "feedback alias": (
                 lambda directory, d: feedback_alias(d), "invalid_input",
                 "samples the attachment it writes"),
-            "unevidenced texture update": (
+            "buffer used after destruction": (
+                lambda directory, d: d["operations"].extend([
+                    {"kind": "buffer_destroy", "buffer": "vertex-buffer"},
+                    dict(d["operations"][0])]),
+                "invalid_input", "destroyed"),
+            "target-backed texture destruction": (
+                lambda directory, d: (
+                    d["textures"].append({"id": "surface", "target": 3553,
+                                          "base_level": 0, "max_level": 0,
+                                          "levels": []}),
+                    d["targets"][0].__setitem__("color_texture", "surface"),
+                    d["operations"].append(
+                        {"kind": "texture_destroy", "texture": "surface"})),
+                "unsupported", "target-backed storage"),
+            "texture update without identity": (
                 lambda directory, d: d["operations"].append(
-                    {"kind": "texture_update"}),
-                "unsupported", "no admitted execution semantics"),
+                    {"kind": "texture_update", "level": 0}),
+                "invalid_input", "missing its identity"),
             "missing active uniform": (
                 lambda directory, d: reflected_array(directory, d, omit=True),
                 "unsupported", "complete active uniform set"),
@@ -516,9 +530,14 @@ class InspectionTests(unittest.TestCase):
         directory, _, _ = support.ordered_continuity(support.scratch(self))
         indexed = inspect(directory, operation=5)["selected"]
         self.assertTrue(indexed["operation"]["draw"]["indexed"])
-        self.assertEqual(
-            [entry["operation"] for entry in indexed["preceding_buffer_updates"]["entries"]],
-            [4])
+        updates = [entry for entry in indexed["preceding_resource_writes"]["entries"]
+                   if entry["kind"] == "buffer_update"]
+        self.assertEqual([entry["operation"] for entry in updates], [4])
+        self.assertFalse(updates[0]["replaces"])
+        partial = next(entry for entry in indexed["effective_resource_inputs"]["entries"]
+                       if entry["established_by"] == 4)
+        self.assertEqual(partial["replacement_scope"], "update")
+        self.assertFalse(partial["replaces_declaration"])
         sampled = inspect(directory, operation=3)["selected"]["sampled_textures"]["entries"]
         surface = next(entry for entry in sampled if entry["texture"]["id"] == "surface")
         self.assertEqual(surface["target"], "scene")

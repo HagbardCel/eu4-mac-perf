@@ -19,8 +19,22 @@ class ExperimentError(RuntimeError):
     """The development experiment or one of its executions is not comparable."""
 
 
+class MissingObservation(ExperimentError):
+    """A required empirical region was not observed."""
+
+    def __init__(self, role: str):
+        super().__init__(f"the observation did not record the {role} region")
+        self.role = role
+
+
 def _register(experiment: dict, name: str) -> int:
-    value = experiment.get("registers", {}).get(name, 0)
+    registers = experiment.get("registers", {})
+    if name not in registers:
+        if experiment.get("authentic"):
+            raise ExperimentError(
+                f"the authentic observation did not record register {name}")
+        return 0
+    value = registers[name]
     if isinstance(value, bool):
         raise ExperimentError(f"register {name} is not an integer")
     return int(value, 0) if isinstance(value, str) else int(value)
@@ -31,17 +45,38 @@ def _region_records(experiment: dict, result: dict) -> dict[str, dict]:
     for record in result["regions"]:
         if not isinstance(record, dict) or not isinstance(record.get("address"), str):
             raise ExperimentError("the emulation result has an invalid region")
-        returned[record["address"]] = record
+        start = int(record["address"], 16)
+        for previous in returned.values():
+            other = int(previous["address"], 16)
+            for phase in ("pre", "post"):
+                first = bytes.fromhex(str(previous.get(phase, "")))
+                second = bytes.fromhex(str(record.get(phase, "")))
+                low = max(start, other)
+                high = min(start + len(second), other + len(first))
+                if low >= high:
+                    continue
+                if (first[low - other:high - other] !=
+                        second[low - start:high - start]):
+                    raise ExperimentError(
+                        f"overlapping observed {phase} bytes disagree at {low:#x}")
+        # Aliased authentic regions (a handle overlapping its context base) must
+        # agree on the bytes both observed before the combined record is used.
+        previous = returned.get(record["address"])
+        # Keep the larger extent; role-specific slices still read their own bytes.
+        if previous is None or len(str(record.get("pre", ""))) > len(
+                str(previous.get("pre", ""))):
+            returned[record["address"]] = record
     return returned
 
 
-def _containing(experiment: dict, address: int, size: int) -> tuple[dict, int]:
+def _containing(experiment: dict, address: int, size: int,
+                role: str = "required") -> tuple[dict, int]:
     for region in experiment.get("regions", []):
         start = int(region["address"], 16)
         extent = region.get("size", len(region.get("bytes", "")) // 2)
         if start <= address and address + size <= start + extent:
             return region, start
-    raise ExperimentError(f"no declared region contains {address:#x}+{size}")
+    raise MissingObservation(role)
 
 
 def _bytes(record: dict) -> bytes:
@@ -55,19 +90,23 @@ def set_constant_roles(experiment: dict, result: dict) -> dict:
     returned = _region_records(experiment, result)
     handle_address = _register(experiment, "RDI")
     buffer_address = _register(experiment, "RSI")
-    handle_region, handle_start = _containing(experiment, handle_address, 8)
+    handle_region, handle_start = _containing(experiment, handle_address, 8, "handle")
     handle_pre, handle_post = _bytes(returned[handle_region["address"]])
     offset = handle_address - handle_start
-    if len(handle_pre) < offset + 8:
+    if len(handle_pre) < offset + 8 or len(handle_post) < offset + 8:
         raise ExperimentError("the handle region does not contain the pointer")
-    context_address = int.from_bytes(handle_pre[offset:offset + 8], "little")
+    # Select the role's eight-byte payload at its declared offset; an authentic
+    # invocation may alias the handle region with the context base.
+    handle_pre = handle_pre[offset:offset + 8]
+    handle_post = handle_post[offset:offset + 8]
+    context_address = int.from_bytes(handle_pre, "little")
     context_region, context_start = _containing(
-        experiment, context_address, fc.CONTEXT_SIZE)
+        experiment, context_address, fc.CONTEXT_SIZE, "context")
     context_pre, context_post = _bytes(returned[context_region["address"]])
     context_offset = context_address - context_start
     if len(context_pre) < context_offset + fc.CONTEXT_SIZE:
         raise ExperimentError("the context region does not contain the object")
-    buffer_region, buffer_start = _containing(experiment, buffer_address, 4)
+    buffer_region, buffer_start = _containing(experiment, buffer_address, 4, "buffer")
     buffer_pre, buffer_post = _bytes(returned[buffer_region["address"]])
     buffer_offset = buffer_address - buffer_start
     if len(buffer_pre) < buffer_offset + 4:
@@ -94,7 +133,7 @@ def set_constant_roles(experiment: dict, result: dict) -> dict:
     ]
     accounting = {
         "compared": [
-            {"region": handle_region["address"], "offset": 0,
+            {"region": handle_region["address"], "offset": offset,
              "length": len(handle_pre), "kind": "preservation"},
             {"region": buffer_region["address"], "offset": 0,
              "length": len(buffer_pre), "kind": "preservation"},
@@ -139,7 +178,7 @@ def force_wireframe_roles(experiment: dict, result: dict) -> dict:
     returned = _region_records(experiment, result)
     object_address = _register(experiment, "RDI")
     value = _register(experiment, "RSI") & 0xFF
-    region, start = _containing(experiment, object_address, 1)
+    region, start = _containing(experiment, object_address, 1, "object")
     pre, post = _bytes(returned[region["address"]])
     offset = object_address - start
     if offset >= len(pre):
@@ -282,6 +321,8 @@ REGISTRY = {
     "gfx_set_constant_buffer": {
         "original": "_GfxSetConstantBuffer",
         "scope": "function",
+        "entry_registers": ["RDI", "RSI", "RCX", "R9", "RBP"],
+        "exit_registers": ["RAX", "RBP"],
         "roles": set_constant_roles,
         "protocol": set_constant_protocol,
         "compare": compare_set_constant,
@@ -289,6 +330,8 @@ REGISTRY = {
     "gfx_force_wireframe": {
         "original": "_GfxForceWireframe",
         "scope": "function",
+        "entry_registers": ["RDI", "RSI", "RBP"],
+        "exit_registers": ["RAX", "RBP"],
         "roles": force_wireframe_roles,
         "protocol": force_wireframe_protocol,
         "compare": compare_force_wireframe,

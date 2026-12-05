@@ -45,3 +45,40 @@ observation (word count 9 instead of 4) is falsified by the unit control.
   `RBP` preservation is checked.
 - Emulated-original plus candidate execution is not native/live evidence and not
   independent qualification.
+
+
+## Authentic original-side reference (Phase B)
+
+An admitted authentic original-function observation may replace the emulated
+original for the same experiment. The observation's entry registers and
+entry-pinned memory regions are the original authority; the existing
+function-specific role adapters, trusted host and comparator are reused. The
+result records the evidence tier (`authentic-original` versus
+`emulated-original`), the observation artifact and, when a declared register or
+memory effect is absent, an explicit `incomplete` classification with the
+additional observation required rather than substituted emulator defaults. The
+trace request carries a 1-based invocation selector and a bounded count so a
+later authentic invocation can be used for repeatability. Development evidence,
+not qualification until deterministic acceptance and independent qualification.
+
+
+## Authentic live acceptance (2026-12-04)
+
+Two distinct operator-authorized authentic `_GfxSetConstantBuffer` invocations
+were captured through the shared owner (caller `CEU3Graphics::ShowBasicLoadText`):
+`research/native-b5-20261204` (invocation 1) and
+`research/native-b5-inv2-20261204` (invocation 2), each with a different context
+and buffer but the same observed effects (word count 4, stored buffer pointer,
+dirty byte 1, RAX = context, RBP preserved). Both invocations returned normally
+on the same thread with `exit_rsp = entry_rsp + 8`; the `EU4 Test` display window
+recorded on-display geometry and the settings were restored.
+
+The authentic differential against the reconstructed candidate host returned
+`agree` (`complete`) for both invocations. The observed live input layout
+differs from the emulated experiment: the RDI is the context base itself, so the
+handle eight-byte region aliases the context's first eight bytes; the authentic
+translation and the role adapter now handle that aliasing without fabricating a
+pointer. A deliberate temporary candidate defect (word count +1) produced
+`differ` with `the candidate context differs at 0xc8 (0x05 vs 0x04)`; the correct
+implementation was restored and rebuilt and the comparison returned to `agree`.
+Development acceptance evidence; not independent qualification.

@@ -47,6 +47,22 @@ Eu4Status gl_execute_operation(Eu4GlResources *resources, size_t index,
  * submission, without submitting. */
 Eu4Status gl_bind(Eu4GlResources *resources, char *reason, size_t reason_size);
 
+/* Incremental execution: create resources after preparation and execute newly
+ * supplied typed operations without a future operation array. Allocations earn
+ * distinct, non-recycled indices for the execution's lifetime; a destroyed
+ * index stays dead. The seed workload still declares the programs and targets;
+ * the callers keep every supplied payload alive until gl_release(). */
+Eu4Status gl_incremental_create_buffer(Eu4GlResources *resources, Eu4Bytes payload,
+                                       uint32_t *index, char *reason,
+                                       size_t reason_size);
+Eu4Status gl_incremental_create_texture(Eu4GlResources *resources,
+                                         const Eu4Texture *texture,
+                                         uint32_t *index, char *reason,
+                                         size_t reason_size);
+Eu4Status gl_incremental_execute(Eu4GlResources *resources,
+                                 const Eu4Operation *operation, char *reason,
+                                 size_t reason_size);
+
 /* Read one prepared target's colour attachment as lower-left BGRA8 rows. */
 Eu4Status gl_read_target(Eu4GlResources *resources, uint32_t target,
                          uint8_t *pixels, char *reason, size_t reason_size);

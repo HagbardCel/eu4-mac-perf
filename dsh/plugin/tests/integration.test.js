@@ -65,7 +65,8 @@ function toolHarness(t, options = {}) {
     qualificationTarget: async () => SETTLED }
   mountTools(ctx, { python: PYTHON, infra: INFRA, workspace, validator: VALIDATOR,
     validatorCommit: COMMIT, evidenceRoot: evidence,
-    qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session })
+    qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session,
+    live: options.live ?? null })
   return { root, workspace, evidence, spawned, confined, execute: (name, args) => mounted.get(name).execute(args,
     { agent: {}, signal: new AbortController().signal }) }
 }
@@ -73,6 +74,51 @@ function toolHarness(t, options = {}) {
 const COMPARE = { reference: 'evidence/ref.bgra', actual: '.build/result.bgra', width: 16,
   height: 1, reference_layout: 'BGRA8', reference_origin: 'lower_left',
   actual_layout: 'BGRA8', actual_origin: 'top_left' }
+
+test('eu4_function_compare routes from the candidate workspace', async t => {
+  const routing = toolHarness(t)
+  const p = value => path.join(routing.workspace, value)
+  fs.writeFileSync(p('in'), '{}')
+  await routing.execute('eu4_function_compare', { function: 'gfx_set_constant_buffer',
+    experiment: 'in', observation: 'in', host: '.build/host', out: '.build/diff' })
+  const spawn = routing.spawned.at(-1)
+  assert.equal(spawn.cwd, routing.workspace)
+  assert.deepEqual(spawn.argv.slice(0, 6),
+    [PYTHON, '-E', '-s', '-B', '-m', 'tools.function_differential'])
+  assert.deepEqual(spawn.argv.slice(6), ['--function', 'gfx_set_constant_buffer',
+    '--experiment', p('in'), '--out', p('.build/diff'), '--observation', p('in'),
+    '--host', p('.build/host')])
+  assert.equal(routing.confined.length, 1)
+})
+
+test('eu4_trace requires the operator-bound live configuration', async t => {
+  const routing = toolHarness(t)
+  await assert.rejects(
+    routing.execute('eu4_trace', { function: 'GfxSetConstantBuffer', rva: '0x15ec36a', out: 'obs' }),
+    /operator-bound live acquisition configuration is absent/)
+})
+
+test('eu4_trace routes operator-bound launch prerequisites with model selectors only', async t => {
+  const live = { exe: '/original', placementLib: '/placement.dylib', isolateLib: '/isolate.dylib',
+    windowProbe: '/probe', windowPos: '1755,27', displayName: 'EU4 Test', displayId: '8',
+    windowSize: '1728x1117', margin: '27', displayOrigin: '1728,0', displaySize: '1920x1200',
+    timeout: 120 }
+  const routing = toolHarness(t, { live })
+  await routing.execute('eu4_trace', { function: 'GfxSetConstantBuffer', rva: '0x15ec36a',
+    registers: ['rdi'], memory: ['context=rdi:0:304'], invocation: 2, count: 1, out: 'obs' })
+  const spawn = routing.spawned.at(-1)
+  assert.equal(spawn.cwd, INFRA)
+  assert.equal(spawn.argv.slice(0, 6).join(' '), `${PYTHON} -E -s -B -m tools.trace`)
+  assert.deepEqual(spawn.argv.slice(6), [
+    '--exe', '/original', '--function', 'GfxSetConstantBuffer', '--rva', '0x15ec36a',
+    '--placement-lib', '/placement.dylib', '--isolate-lib', '/isolate.dylib',
+    '--window-pos', '1755,27', '--display-name', 'EU4 Test', '--display-id', '8',
+    '--window-size', '1728x1117', '--margin', '27', '--display-origin', '1728,0',
+    '--display-size', '1920x1200', '--timeout', '120', '--out', path.join(routing.workspace, 'obs'),
+    '--window-probe', '/probe', '--observe-register', 'rdi',
+    '--observe-memory', 'context=rdi:0:304', '--invocation', '2', '--count', '1'])
+  assert.equal(routing.confined.length, 0)
+})
 
 test('the four tools route to one module at the correct root', async t => {
   setEnv(t, 'G1_SENTINEL', 'leak')

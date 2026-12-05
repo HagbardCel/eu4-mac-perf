@@ -186,6 +186,79 @@ const DEFINITIONS = [
     },
   },
   {
+    name: 'eu4_function_compare',
+    description: 'Compare one reconstructed candidate function against an admitted authentic '
+      + 'original-function observation, or against the emulated original when no observation '
+      + 'is supplied. Runs from the candidate workspace so the candidate registry and '
+      + 'implementation are loaded; the evidence tier is explicit in the result.',
+    parameters: {
+      function: { type: 'string', required: true },
+      experiment: { type: 'string', required: true },
+      observation: { type: 'string' },
+      invocation: { type: 'integer' },
+      host: { type: 'string' },
+      out: { type: 'string', required: true },
+    },
+    module: 'tools.function_differential',
+    root: config => config.workspace,
+    argv: (args, config) => {
+      const argv = ['--function', required(args.function, 'function'),
+        '--experiment', candidate(args.experiment, 'experiment', config),
+        '--out', candidate(args.out, 'out', config)]
+      if (args.observation !== undefined) {
+        argv.push('--observation', candidate(args.observation, 'observation', config))
+      }
+      if (args.host !== undefined) argv.push('--host', candidate(args.host, 'host', config))
+      if (args.invocation !== undefined) {
+        argv.push('--invocation', String(args.invocation))
+      }
+      return argv
+    },
+  },
+  {
+    name: 'eu4_trace',
+    description: 'Acquire selected authentic original-function observations within the '
+      + 'operator-authorized bounded session. Launch prerequisites and display configuration '
+      + 'are operator-bound; the model supplies only scientific selectors.',
+    parameters: {
+      function: { type: 'string', required: true },
+      rva: { type: 'string', required: true },
+      registers: { type: 'array', items: { type: 'string' } },
+      memory: { type: 'array', items: { type: 'string' } },
+      invocation: { type: 'integer' },
+      count: { type: 'integer' },
+      out: { type: 'string', required: true },
+    },
+    module: 'tools.trace',
+    root: config => config.infra,
+    privileged: true,
+    argv: (args, config) => {
+      const live = config.live
+      if (!live || !live.exe) {
+        throw new Error('the operator-bound live acquisition configuration is absent')
+      }
+      const argv = ['--exe', live.exe, '--function', required(args.function, 'function'),
+        '--rva', required(args.rva, 'rva'),
+        '--placement-lib', live.placementLib, '--isolate-lib', live.isolateLib,
+        '--window-pos', live.windowPos,
+        '--display-name', live.displayName, '--display-id', live.displayId,
+        '--window-size', live.windowSize, '--margin', live.margin,
+        '--display-origin', live.displayOrigin, '--display-size', live.displaySize,
+        '--timeout', String(live.timeout),
+        '--out', candidate(args.out, 'out', config)]
+      if (live.windowProbe) argv.push('--window-probe', live.windowProbe)
+      for (const register of args.registers ?? []) {
+        argv.push('--observe-register', required(register, 'register'))
+      }
+      for (const memory of args.memory ?? []) {
+        argv.push('--observe-memory', required(memory, 'memory selector'))
+      }
+      if (args.invocation !== undefined) argv.push('--invocation', String(args.invocation))
+      if (args.count !== undefined) argv.push('--count', String(args.count))
+      return argv
+    },
+  },
+  {
     name: 'eu4_inspect',
     description: 'Inspect one retained workload, operation, resource or program without reading '
       + 'payloads. With no input, enumerate admitted evidence from its existing records. '

@@ -227,6 +227,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validator-commit", required=True, help="approved full validator SHA")
     parser.add_argument("--minutes", type=int, default=120, help="1..120, default 120")
     parser.add_argument("--port", type=int, default=0, help="web port; 0 selects dynamically")
+    parser.add_argument("--live-exe", help="operator-authorized original executable")
+    parser.add_argument("--live-placement-lib", help="approved placement library")
+    parser.add_argument("--live-isolate-lib", help="approved isolation library")
+    parser.add_argument("--live-window-probe", help="operator-built placement probe")
+    parser.add_argument("--live-timeout", type=float, default=120)
     args = parser.parse_args(argv)
     if not 1 <= args.minutes <= 120 or not 0 <= args.port <= 65535:
         raise SystemExit("run: --minutes must be 1..120 and --port 0..65535")
@@ -241,8 +246,24 @@ def main(argv: list[str] | None = None) -> int:
     run_once([python, "-E", "-s", "-c", "import numpy"], timeout=30)
     deadline = time.time() + args.minutes * 60
     stop = paths["home"] / "state" / f"stopped-{uuid.uuid4().hex}"
+    live = None
+    if args.live_exe:
+        if not (args.live_placement_lib and args.live_isolate_lib
+                and args.live_window_probe):
+            raise SystemExit(
+                "run: --live-exe requires the approved libraries and window probe")
+        live = {
+            "exe": str(Path(args.live_exe).expanduser().resolve()),
+            "placementLib": str(Path(args.live_placement_lib).expanduser().resolve()),
+            "isolateLib": str(Path(args.live_isolate_lib).expanduser().resolve()),
+            "windowProbe": str(Path(args.live_window_probe).expanduser().resolve()),
+            "windowPos": "1755,27", "displayName": "EU4 Test", "displayId": "8",
+            "windowSize": "1728x1117", "margin": "27",
+            "displayOrigin": "1728,0", "displaySize": "1920x1200",
+            "timeout": args.live_timeout,
+        }
     session = {
-        "python": python, "infra": str(ROOT),
+        "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,
         "evidenceRoot": str(paths["evidence"]),
         "qualifierEnvironment": {"PATH": trusted["path"], "HOME": str(trusted["home"]),

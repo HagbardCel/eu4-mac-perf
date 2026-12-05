@@ -343,6 +343,341 @@ class RenderingTests(unittest.TestCase):
             self.assert_backend_exact(
                 directory, program, expected if visible else bytes(16 * 4))
 
+    def test_ordered_texture_update_at_nonzero_base_level(self):
+        # The allocation maps the declared base level to native Metal level zero;
+        # a texture update at the declared level must still reach that storage.
+        support.host(self, "gl")
+        support.host(self, "metal")
+        red = bytes([255, 0, 0, 255]) * 4
+        green = bytes([0, 255, 0, 255]) * 4
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad", support.quad_geometry())
+        support.add_resource(directory, document, "shader-sample-vertex", SAMPLE_VERTEX)
+        support.add_resource(directory, document, "shader-sample-fragment", SAMPLE_FRAGMENT)
+        support.add_resource(directory, document, "red", red)
+        support.add_resource(directory, document, "green", green)
+        document["targets"] = [support.ordered_target("output")]
+        document["programs"] = [{
+            "id": "sample", "vertex": {"source": "shader-sample-vertex"},
+            "fragment": {"source": "shader-sample-fragment"}}]
+        document["textures"] = [{
+            "id": "image", "target": 3553, "base_level": 1, "max_level": 1,
+            "levels": [{"level": 1, "width": 2, "height": 2,
+                        "internal_format": 32856, "layout": "RGBA8",
+                        "compressed": False, "row_stride": 8, "data": "red"}]}]
+        sampler = support.nearest_sampler()
+        draw = support.draw_operation(
+            "output", "sample", attributes=[support.attribute(buffer="quad")],
+            texture_bindings=[{"unit": 0, "texture": "image", "sampler": sampler}],
+            samplers=[{"name": "MapSampler", "unit": 0}])
+        document["operations"] = [
+            draw,
+            {"kind": "texture_update", "texture": "image", "level": 1,
+             "data": "green"},
+            draw]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        self.assert_backend_exact(directory, None, green * 4)
+
+    def test_ordered_texture_destroy_recreate(self):
+        # Sample the original texture, destroy and recreate with different
+        # contents, then sample again. The same setup exercises recreation
+        # across a completed submission boundary and within one submission.
+        support.host(self, "gl")
+        support.host(self, "metal")
+        red = bytes([255, 0, 0, 255]) * 4
+        green = bytes([0, 255, 0, 255]) * 4
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad", support.quad_geometry())
+        support.add_resource(directory, document, "shader-sample-vertex", SAMPLE_VERTEX)
+        support.add_resource(directory, document, "shader-sample-fragment", SAMPLE_FRAGMENT)
+        support.add_resource(directory, document, "red", red)
+        support.add_resource(directory, document, "green", green)
+        document["targets"] = [support.ordered_target("output")]
+        document["programs"] = [{
+            "id": "sample", "vertex": {"source": "shader-sample-vertex"},
+            "fragment": {"source": "shader-sample-fragment"}}]
+        document["textures"] = [{
+            "id": "image", "target": 3553, "base_level": 0, "max_level": 0,
+            "levels": [{"level": 0, "width": 2, "height": 2,
+                        "internal_format": 32856, "layout": "RGBA8",
+                        "compressed": False, "row_stride": 8, "data": "red"}]}]
+        sampler = support.nearest_sampler()
+        draw = support.draw_operation(
+            "output", "sample", attributes=[support.attribute(buffer="quad")],
+            texture_bindings=[{"unit": 0, "texture": "image", "sampler": sampler}],
+            samplers=[{"name": "MapSampler", "unit": 0}])
+        for boundary in (True, False):
+            with self.subTest(boundary=boundary):
+                operations = [draw]
+                if boundary:
+                    operations.append({"kind": "frame"})
+                operations += [
+                    {"kind": "texture_destroy", "texture": "image"},
+                    {"kind": "texture_recreate", "texture": "image",
+                     "data": "green"},
+                    draw]
+                document["operations"] = operations
+                document["output"] = "output"
+                support.write_workload(directory, document)
+                program = support.translate(self, directory)
+                for backend, origin in (("gl", "lower_left"),
+                                        ("metal", "top_left")):
+                    out, _, manifest = support.replay_run(
+                        self, backend, directory,
+                        program=program if backend == "metal" else None,
+                        observations=[(0, 0), (len(operations) - 1, 0)])
+                    records = {(item["operation"], item["target"]): item
+                               for item in manifest["observations"]}
+                    first = canonical_pixels(
+                        (out / records[(0, 0)]["file"]).read_bytes(),
+                        width=records[(0, 0)]["width"],
+                        height=records[(0, 0)]["height"],
+                        layout=records[(0, 0)]["layout"], origin=origin)
+                    second = canonical_pixels(
+                        (out / records[(len(operations) - 1, 0)]["file"]).read_bytes(),
+                        width=records[(len(operations) - 1, 0)]["width"],
+                        height=records[(len(operations) - 1, 0)]["height"],
+                        layout=records[(len(operations) - 1, 0)]["layout"],
+                        origin=origin)
+                    self.assertEqual(first.tobytes(), red * 4,
+                                     (boundary, backend))
+                    self.assertEqual(second.tobytes(), green * 4,
+                                     (boundary, backend))
+
+
+    def test_incremental_execution_matches_the_ordered_replay(self):
+        # The direct host initialises from a seed that declares only a program
+        # and target, then creates resources, executes newly supplied typed
+        # operations and observes. The same sequence replayed as an immutable
+        # ordered workload must agree at every observation.
+        direct = support.direct(self)
+        output = support.scratch(self)
+        completed = subprocess.run(
+            [str(direct), "--incremental", "--input",
+             str(support.FIXTURES / "tiny-gl"), "--out", str(output)],
+            capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0,
+                         (completed.stdout, completed.stderr))
+        self.assertTrue((output / "incremental.bgra").is_file(),
+                        completed.stderr)
+        self.assertTrue((output / "incremental-metal.bgra").is_file(),
+                        completed.stderr)
+
+    def test_buffer_recreation_changes_the_effective_extent(self):
+        # A larger declared buffer recreated with a smaller payload is refused
+        # for a draw whose span no longer fits; a smaller declared buffer
+        # recreated larger is valid for the same draw.
+        base_directory, base_document = support.copy(
+            "tiny-gl", support.scratch(self))
+        support.as_ordered(base_document)
+        support.write_workload(base_directory, base_document)
+        base_out, _, _ = support.replay_run(self, "gl", base_directory)
+        reference = canonical_pixels(
+            (base_out / "result.bgra").read_bytes(), width=4, height=4,
+            layout="BGRA8", origin="lower_left").tobytes()
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        support.as_ordered(document)
+        support.add_resource(directory, document, "tiny", b"\x00" * 8)
+        document["operations"] = [
+            {"kind": "buffer_destroy", "buffer": "vertex-buffer"},
+            {"kind": "buffer_recreate", "buffer": "vertex-buffer",
+             "data": "tiny"},
+            dict(document["operations"][0])]
+        support.write_workload(directory, document)
+        support.assert_refusal(self, "gl", directory, None, "invalid_input",
+                               "span runs past")
+
+        directory, document = support.copy("tiny-gl", support.scratch(self))
+        support.as_ordered(document)
+        support.add_resource(
+            directory, document, "full",
+            (support.FIXTURES / "tiny-gl/blobs/vertex.bin").read_bytes())
+        support.add_resource(directory, document, "tiny", b"\x00" * 8)
+        tiny = next(r for r in document["resources"] if r["id"] == "tiny")
+        vertex = next(r for r in document["resources"]
+                      if r["id"] == "vertex-buffer")
+        vertex.update(blob=tiny["blob"], bytes=tiny["bytes"],
+                      sha256=tiny["sha256"])
+        document["operations"] = [
+            {"kind": "buffer_destroy", "buffer": "vertex-buffer"},
+            {"kind": "buffer_recreate", "buffer": "vertex-buffer",
+             "data": "full"},
+            dict(document["operations"][0])]
+        support.write_workload(directory, document)
+        self.assert_backend_exact(directory, None, reference)
+
+    def test_indexed_recreation_consumes_the_recreated_indices(self):
+        # The indexed draw decodes recreated indices without an intervening
+        # update; an indexed update after recreation applies to the new
+        # allocation. Both produce the fixture's reference image.
+        directory, document, reference = support.ordered_continuity(
+            support.scratch(self))
+        operations = document["operations"]
+        update = next(index for index, operation in enumerate(operations)
+                      if operation.get("kind") == "buffer_update"
+                      and operation.get("buffer") == "indices")
+        write = operations[update]
+        operations[update:update + 1] = [
+            {"kind": "buffer_destroy", "buffer": write["buffer"]},
+            {"kind": "buffer_recreate", "buffer": write["buffer"],
+             "data": write["data"]}]
+        support.write_workload(directory, document)
+        self.assert_backend_exact(directory, None, reference)
+
+        directory, document, reference = support.ordered_continuity(
+            support.scratch(self))
+        operations = document["operations"]
+        update = next(index for index, operation in enumerate(operations)
+                      if operation.get("kind") == "buffer_update"
+                      and operation.get("buffer") == "indices")
+        write = operations[update]
+        operations[update:update + 1] = [
+            {"kind": "buffer_destroy", "buffer": write["buffer"]},
+            {"kind": "buffer_recreate", "buffer": write["buffer"],
+             "data": "indices"},
+            dict(write)]
+        support.write_workload(directory, document)
+        self.assert_backend_exact(directory, None, reference)
+
+        # Recreated indices that reference a vertex outside the buffer are
+        # refused by the same temporal range validation.
+        directory, document, _ = support.ordered_continuity(
+            support.scratch(self))
+        support.add_resource(directory, document, "wide-indices",
+                             struct.pack("<6H", 0, 1, 2, 9, 9, 9))
+        operations = document["operations"]
+        update = next(index for index, operation in enumerate(operations)
+                      if operation.get("kind") == "buffer_update"
+                      and operation.get("buffer") == "indices")
+        operations[update:update + 1] = [
+            {"kind": "buffer_destroy", "buffer": "indices"},
+            {"kind": "buffer_recreate", "buffer": "indices",
+             "data": "wide-indices"}]
+        support.write_workload(directory, document)
+        support.assert_refusal(self, "gl", directory, None, "invalid_input",
+                               "span runs past")
+
+    def test_ordered_buffer_recreate_uses_new_contents(self):
+        # Analytically valid sequence: the original geometry fills the whole
+        # target red; the recreated geometry fills only the left half green.
+        # The first observation shows the original geometry; the second shows
+        # the recreated geometry, and the retained red right half demonstrates
+        # that recreation alone did not erase the attachment.
+        support.host(self, "gl")
+        support.host(self, "metal")
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "vertices", support.quad_geometry())
+        support.add_resource(directory, document, "left-quad",
+                             support.quad_geometry(-1.0, -1.0, 0.0, 1.0))
+        support.fill_program(directory, document)
+        support.add_resource(directory, document, "u-red",
+                             struct.pack("<4f", 1.0, 0.0, 0.0, 1.0))
+        support.add_resource(directory, document, "u-green",
+                             struct.pack("<4f", 0.0, 1.0, 0.0, 1.0))
+        document["targets"] = [support.ordered_target("output")]
+
+        def draw(colour):
+            return support.draw_operation(
+                "output", "fill", attributes=[support.attribute(buffer="vertices")],
+                uniforms=[support.colour_uniform("u_Color", colour)])
+
+        document["operations"] = [
+            draw("u-red"),
+            {"kind": "buffer_destroy", "buffer": "vertices"},
+            {"kind": "buffer_recreate", "buffer": "vertices",
+             "data": "left-quad"},
+            draw("u-green")]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        red = bytes([255, 0, 0, 255])
+        green = bytes([0, 255, 0, 255])
+        full_red = red * 16
+        recreated = b"".join([green * 2 + red * 2 for _ in range(4)])
+        program = support.translate(self, directory)
+        for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
+            out, _, manifest = support.replay_run(
+                self, backend, directory,
+                program=program if backend == "metal" else None,
+                observations=[(0, 0), (3, 0)])
+            records = {(item["operation"], item["target"]): item
+                       for item in manifest["observations"]}
+            first = canonical_pixels(
+                (out / records[(0, 0)]["file"]).read_bytes(),
+                width=records[(0, 0)]["width"],
+                height=records[(0, 0)]["height"],
+                layout=records[(0, 0)]["layout"], origin=origin)
+            second = canonical_pixels(
+                (out / records[(3, 0)]["file"]).read_bytes(),
+                width=records[(3, 0)]["width"],
+                height=records[(3, 0)]["height"],
+                layout=records[(3, 0)]["layout"], origin=origin)
+            self.assertEqual(first.tobytes(), full_red, backend)
+            self.assertEqual(second.tobytes(), recreated, backend)
+            self.assertEqual(
+                canonical_pixels((out / "result.bgra").read_bytes(), width=4,
+                                 height=4, layout="BGRA8", origin=origin).tobytes(),
+                recreated, backend)
+
+
+    def test_ordered_texture_update_is_ordered_and_visible(self):
+        support.host(self, "gl")
+        support.host(self, "metal")
+        red = bytes([255, 0, 0, 255]) * 4
+        green = bytes([0, 255, 0, 255]) * 4
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad", support.quad_geometry())
+        support.add_resource(directory, document, "shader-sample-vertex", SAMPLE_VERTEX)
+        support.add_resource(directory, document, "shader-sample-fragment", SAMPLE_FRAGMENT)
+        support.add_resource(directory, document, "red", red)
+        support.add_resource(directory, document, "green", green)
+        document["targets"] = [support.ordered_target("output")]
+        document["programs"] = [{
+            "id": "sample", "vertex": {"source": "shader-sample-vertex"},
+            "fragment": {"source": "shader-sample-fragment"}}]
+        document["textures"] = [{
+            "id": "image", "target": 3553, "base_level": 0, "max_level": 0,
+            "levels": [{"level": 0, "width": 2, "height": 2,
+                        "internal_format": 32856, "layout": "RGBA8",
+                        "compressed": False, "row_stride": 8, "data": "red"}]}]
+        sampler = support.nearest_sampler()
+        draw = support.draw_operation(
+            "output", "sample", attributes=[support.attribute(buffer="quad")],
+            texture_bindings=[{"unit": 0, "texture": "image", "sampler": sampler}],
+            samplers=[{"name": "MapSampler", "unit": 0}])
+        document["operations"] = [
+            draw,
+            {"kind": "texture_update", "texture": "image", "level": 0,
+             "data": "green"},
+            draw,
+            {"kind": "frame"},
+            draw]
+        document["output"] = "output"
+        support.write_workload(directory, document)
+        self.assert_backend_exact(directory, None, green * 4)
+        # The schedule retains the pre-update contents (red), the updated draw
+        # and the post-frame draw. Expected extents come from the record.
+        program = support.translate(self, directory)
+        for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
+            out, _, manifest = support.replay_run(
+                self, backend, directory, program=program if backend == "metal" else None,
+                observations=[(0, 0), (2, 0), (4, 0)])
+            records = {(item["operation"], item["target"]): item
+                       for item in manifest["observations"]}
+            for operation, texel in (
+                    (0, bytes([255, 0, 0, 255])),
+                    (2, bytes([0, 255, 0, 255])),
+                    (4, bytes([0, 255, 0, 255]))):
+                record = records[(operation, 0)]
+                observed = canonical_pixels(
+                    (out / record["file"]).read_bytes(),
+                    width=record["width"], height=record["height"],
+                    layout=record["layout"], origin=origin)
+                self.assertEqual(
+                    observed.tobytes(),
+                    texel * (record["width"] * record["height"]),
+                    (backend, operation))
+
     def test_translated_sampled_texture(self):
         support.host(self, "gl")
         support.host(self, "metal")
