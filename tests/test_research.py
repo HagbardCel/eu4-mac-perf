@@ -459,21 +459,7 @@ class ResearchTests(unittest.TestCase):
 
 
 def _set_constant_request() -> dict:
-    handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
-    return {
-        "entry_rva": "0x15ec36a", "end_rva": "0x15ec3b5",
-        "max_steps": 64,
-        "regions": [
-            {"address": hex(handle), "bytes": context.to_bytes(8, "little").hex(),
-             "access": "read"},
-            {"address": hex(context), "size": 0x200, "fill": 0,
-             "access": "read_write"},
-            {"address": hex(buffer),
-             "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12,
-             "access": "read"}],
-        "registers": {"RDI": hex(handle), "RSI": hex(buffer),
-                      "RCX": "0x0", "R9": "0xffffffff", "RDX": "0x2",
-                      "RAX": "0x6000007c7140", "RBP": "0x306fe0180"}}
+    return support.set_constant_request()
 
 
 class EmulationIntegrationTests(unittest.TestCase):

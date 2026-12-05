@@ -43,7 +43,7 @@ qualified Phase C receipt above remains authoritative for `59db65bd`.
 | Record | Value |
 | --- | --- |
 | Candidate revision | the `plan/consolidation-completion` head, from base `bfd6ff49`; unqualified |
-| Current source census | 34,078 maintained lines (23,997 implementation/enabling and 10,081 tests), a net of -371 from 34,449. This is within the operator-accepted 34,449 exception; no new ceiling is claimed |
+| Current source census | 34,082 maintained lines (23,997 implementation/enabling and 10,085 tests), a net of -367 from 34,449. This is within the operator-accepted 34,449 exception; no new ceiling is claimed |
 | Work delivered | S1 emulation consolidation (-259), S4/S5 Python historical boundary and inspection (-23), S2 one function serializer/parser/comparator (-131), S3 shared qualification runners (-48), review corrections R01-R09 (+288 production/test split) and S6 test consolidation (-301 tests) |
 | Review corrections | independent resource copies and derivation identity (R01/R02), explicit historical admission (R03), linear inspection with generation diagnostics (R04/R05), applicable final-output check (R06), strict observation types (R07), four-byte candidate effect accounting (R08) and actual Ghidra execution (R09); second pass verifies the native execution identity before attribution, admits observations before attribution without rewriting them, maps preparation/attribution failures into retained cases, simplifies resource-state output and tightens integer fields (R10-R17) |
 | Maintained Python suite | 137 tests, all pass; 0 skips with the provisioned Ghidra/JDK dependencies |

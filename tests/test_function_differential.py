@@ -61,21 +61,7 @@ def _candidate_set_constant() -> dict:
 
 
 def _set_experiment() -> dict:
-    return {
-        "function": "gfx_set_constant_buffer",
-        "entry_rva": "0x15ec36a", "end_rva": "0x15ec3b5",
-        "scope": "function_invocation", "return_rva": "0x15ec3b5",
-        "original": {"name": "_GfxSetConstantBuffer",
-                     "scope": "function"},
-        "regions": [
-            {"address": "0x101de4000", "bytes": "0041de0101000000",
-             "access": "read"},
-            {"address": "0x101de4100", "size": 0x200, "fill": 0,
-             "access": "read_write"},
-            {"address": "0x101de4300", "bytes": "10000000" + "00" * 12,
-             "access": "read"}],
-        "registers": {"RDI": "0x101de4000", "RSI": "0x101de4300",
-                      "RCX": "0x0", "R9": "0xffffffff"}}
+    return support.set_constant_experiment()
 
 
 def _wireframe_case(*, offset: int = 0, size: int = 0x1A0,
