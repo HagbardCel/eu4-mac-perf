@@ -3,34 +3,34 @@
 The architectural target is 29,500 maintained physical lines, including tests.
 The consolidated redevelopment closure was independently qualified at 24,174
 lines under an exceptional 24,175 maximum on 2026-12-04. PR #337 then expanded
-the workbench; PR #338's latest head (`605b350b`, 2026-12-05) is the combined
-starting implementation for this branch and measures **32,144** lines. This
+the workbench; PR #338's review head (`fc098d7b`, 2026-12-05) is the combined
+starting implementation for this branch and measures **32,322** lines. This
 branch is **not** independently qualified.
 
 ## Current census: consolidation branch (2026-12-05)
 
-**Measured current total: 31,964** (22,848 implementation/enabling and 9,116
-tests) at commit `34d6bd03`, a net of **-180** from the `605b350b` start. The
-branch remains 2,464 above the 29,500 architectural target and 864 above the
+**Measured current total: 32,169** (22,949 implementation/enabling and 9,220
+tests) at the branch head, a net of **-153** from the `fc098d7b` start. The
+branch remains 2,669 above the 29,500 architectural target and 1,069 above the
 proposed 31,100 foundation ceiling. Neither the exceptional foundation ceiling
 nor the 35,000 workbench ceiling is claimed as authorized; any increase requires
 operator approval.
 
-| Responsibility | `605b350b` | Current | Net | Work package |
+| Responsibility | `fc098d7b` | Current | Net | Work package |
 | --- | ---: | ---: | ---: | --- |
-| Tests | 8,927 | 9,116 | +189 | lifecycle control +216, other test changes -27 |
+| Tests | 9,030 | 9,220 | +190 | lifecycle control +216, other test changes -26 |
 | Reverse engineering | 1,841 | 1,603 | -238 | S1 |
-| Acquisition and replay (incl. `workload_view.py`) | 6,171 | 6,212 | +41 | S4 Python boundary |
-| Engine reconstruction | 748 | 591 | -157 | S2 |
-| Qualification | 2,828 | 2,835 | +7 | S2 +45, S4 +11, S3 -49 |
-| Workload contract | 3,093 | 2,965 | -128 | S4 native conversion removal |
-| Metal | 3,635 | 3,686 | +51 | backend liveness |
+| Acquisition and replay (incl. `workload_view.py`) | 6,228 | 6,298 | +70 | S4/S5 Python boundary and inspection |
+| Engine reconstruction | 761 | 593 | -168 | S2 |
+| Qualification | 2,828 | 2,843 | +15 | S2 +53, S4 +11, S3 -49 |
+| Workload contract | 3,109 | 2,981 | -128 | S4 native conversion removal |
+| Metal | 3,624 | 3,675 | +51 | backend liveness |
 | OpenGL | 1,562 | 1,617 | +55 | backend liveness |
 | Shared primitives | 866 | 866 | 0 | — |
 | Shader translation | 1,303 | 1,303 | 0 | — |
 | Agent integration | 1,091 | 1,091 | 0 | — |
 | Build | 79 | 79 | 0 | — |
-| **Total** | **32,144** | **31,964** | **-180** | |
+| **Total** | **32,322** | **32,169** | **-153** | |
 
 Category mapping: `tests/` and `dsh/plugin/tests/` are tests; qualification is
 `validation/`; acquisition and replay include `renderer/adapter*`,
@@ -44,17 +44,17 @@ Category mapping: `tests/` and `dsh/plugin/tests/` are tests; qualification is
 
 | Work package | Commit | Added | Removed | Prod net | Test net | Total | Target | Status |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| S1 — emulation | `6d88cdf6` | 295 | 554 | -238 | -21 | -259 | 500-800 | Partial; remainder is required observations and controls |
-| S4/S5 — workload boundary and inspection | `9157f37c` | 327 | 353 | -36 | +10 | -26 | 150-250 / 100-200 | S4 complete, S5 partial; Python boundary reproduces native refusals |
-| S2 — function observation | `83dee1b9` | 671 | 857 | -167 | -19 | -186 | 250-450 | Complete; -16 is a knowledge note outside the source census |
-| S3 — qualification | `b2d162cc` | 493 | 541 | -49 | +1 | -48 | 400-700 | Partial; one runner per backend, shared routines |
-| Stage 1-corrected — backend liveness | `34d6bd03` | 345 | 23 | +106 | +216 | +322 | local correction | Complete; replaces the earlier pre-rebase local correction, which duplicated PR #338's `5d43f560` |
-| Adapter-shape control reconciliation | `ce05c70c` | 5 | 3 | 0 | +2 | +2 | — | Test-only |
+| S1 — emulation | `b25b2ca3` | 295 | 554 | -238 | -21 | -259 | 500-800 | Partial; remainder is required observations and controls |
+| S4/S5 — workload boundary and inspection | `77e7792b` | 327 | 353 | -36 | +10 | -26 | 150-250 / 100-200 | S4 complete, S5 partial; Python boundary reproduces native refusals |
+| S2 — function observation | `3912abf1` | 671 | 857 | -128 | -19 | -147 | 250-450 | Complete; -15 is a knowledge note outside the source census |
+| S3 — qualification | `5085aab1` | 493 | 541 | -49 | +1 | -48 | 400-700 | Partial; one runner per backend, shared routines |
+| Corrected backend liveness | `45a22262` | 345 | 23 | +106 | +216 | +322 | local correction | Complete; supersedes the earlier pre-rebase correction, which duplicated PR #338 |
+| Rebase reconciliations | `28f0557c`, `775a1806` | 9 | 5 | +2 | +1 | +3 | — | Controls and the single traversal aligned with the PR #338 review |
 | S6 — tests | — | — | — | — | — | 0 | 400-700 | Not implemented; no low-risk duplicate identified without dropping scientific controls |
 | S7 — orchestration | — | — | — | — | — | 0 | 100-200 | No change required offline; rendering acquisition belongs to Phase D |
 
 The consolidation objective of 1,900-3,300 lines was **not met**: the source net
-is -180, of which consolidation packages contribute -494 and the corrected
+is -153, of which consolidation packages contribute -480 and the corrected
 backend-liveness control adds +322 (its tests add +216). The estimate assumed
 more removable duplication than the code contained; the remaining bulk is
 pinned evidence/case data, required observation reporting, and retained

@@ -57,13 +57,13 @@ qualification and applies to `62294822`, not to this branch.
 
 | Record | Value |
 | --- | --- |
-| Candidate revision | `34d6bd03` and the commits listed in [budget.md](budget.md); unqualified |
-| Current source census | 31,964 maintained lines (22,848 implementation/enabling and 9,116 tests) from 32,144 at the combined PR #338 head `605b350b`, a branch net of -180. Still above the 31,100 proposed foundation ceiling and the 29,500 architectural target; see [budget.md](budget.md) |
+| Candidate revision | final head of `plan/consolidation-completion` (see [budget.md](budget.md)); unqualified |
+| Current source census | 32,169 maintained lines (22,949 implementation/enabling and 9,220 tests) from 32,322 at the PR #338 review head `fc098d7b`, a branch net of -153. Still above the 31,100 proposed foundation ceiling and the 29,500 architectural target; see [budget.md](budget.md) |
 | Maintained Python suite | 140 tests, all pass; 11 evidence/host/compiler-dependent skips |
 | Trusted self-tests (development) | `synthetic-gl`, `ordered-gl` and `constant-buffer` returned `focused-exact` against a clean candidate checkout; not independent qualification |
 | Texture lifecycle | `texture_update`, `texture_destroy` and `texture_recreate` execute on both backends; recreation is restricted to single-level uncompressed 2-D sampled storage. The ordered regression samples red before destruction and green after recreation, and the direct lifecycle control refuses invalid transitions at the GL and Metal execution boundary |
 | Maintenance boundary | Emulation, function comparison, qualification runners, the historical workload boundary and evidence inspection were consolidated. S6 (tests) and S7 (orchestration) had no compliant change here. The Phase C incremental primitive refactor, Phase D authentic acquisition, Phase D2 shader experiment, Phase E live `_Gfx*` integration and Phase F three-way differential remain outstanding; D/E/F require an operator-authorized live acquisition |
-| Remaining workbench allocation | Operator approval is required for any budget beyond the current 31,964 lines; no new ceiling is claimed |
+| Remaining workbench allocation | Operator approval is required for any budget beyond the current 32,169 lines; no new ceiling is claimed |
 
 ### Branch verification (development, not independent qualification)
 
@@ -71,7 +71,7 @@ qualification and applies to `62294822`, not to this branch.
 | --- | --- |
 | arm64 Release build | succeeded; all maintained native targets built |
 | x86-64 Release build | succeeded; all maintained native targets built, including the direct-workload control |
-| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 142 tests, all pass; 6 skips, all Ghidra/JDK-dependent integration tests (Ghidra and a JDK are not provisioned) |
+| Maintained Python suite (`python3.14 -m unittest discover -s tests`) | 144 tests, all pass; 6 skips, all Ghidra/JDK-dependent integration tests (Ghidra and a JDK are not provisioned) |
 | Native DSH integration (`node --test dsh/plugin/tests/integration.test.js`) | 9 tests, all pass |
 | Focused trusted self-tests | `synthetic-gl`, `ordered-gl` and `constant-buffer` returned `focused-exact`; S3 additionally ran all ten mandatory cases `focused-exact` against a clean candidate checkout of the then-head. `--self-test` never produces an aggregate pass |
 | Ghidra emulation integration | not run: Ghidra and a JDK are not provisioned; the Python admission/classification tests pass and the Java script was reviewed but not compiled |
