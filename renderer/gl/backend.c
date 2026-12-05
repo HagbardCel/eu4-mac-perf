@@ -532,6 +532,20 @@ static Eu4Status prepare_texture(const Eu4Texture *texture, size_t index,
     return EU4_OK;
 }
 
+static Eu4Status allocate_buffer(GLuint *name, Eu4Bytes payload, char *reason,
+                                 size_t reason_size) {
+    glGenBuffers(1, name);
+    glBindBuffer(GL_ARRAY_BUFFER, *name);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)payload.size, payload.data,
+                 GL_STATIC_DRAW);
+    if (glGetError() != GL_NO_ERROR) {
+        glDeleteBuffers(1, name);
+        *name = 0;
+        return fail(reason, reason_size, "buffer creation produced a GL error");
+    }
+    return EU4_OK;
+}
+
 static Eu4Status prepare_buffers(Eu4GlResources *resources, char *reason,
                                  size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
@@ -542,14 +556,10 @@ static Eu4Status prepare_buffers(Eu4GlResources *resources, char *reason,
         }
     }
     for (size_t i = 0; i < workload->buffer_count; i++) {
-        const Eu4Bytes bytes = workload->buffers[i].bytes;
-        glGenBuffers(1, &resources->buffers[i]);
-        glBindBuffer(GL_ARRAY_BUFFER, resources->buffers[i]);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bytes.size, bytes.data,
-                     GL_STATIC_DRAW);
-    }
-    if (glGetError() != GL_NO_ERROR) {
-        return fail(reason, reason_size, "buffer preparation produced a GL error");
+        Eu4Status status = allocate_buffer(&resources->buffers[i],
+                                           workload->buffers[i].bytes, reason,
+                                           reason_size);
+        if (status != EU4_OK) return status;
     }
     return EU4_OK;
 }
@@ -1374,15 +1384,9 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
             return fail(reason, reason_size, "a recreate names a missing buffer");
         }
         GLuint name = 0;
-        glGenBuffers(1, &name);
-        glBindBuffer(GL_ARRAY_BUFFER, name);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)recreate->data.size,
-                     recreate->data.data, GL_STATIC_DRAW);
-        if (glGetError() != GL_NO_ERROR) {
-            glDeleteBuffers(1, &name);
-            return fail(reason, reason_size,
-                        "the buffer recreation produced a GL error");
-        }
+        Eu4Status allocated = allocate_buffer(&name, recreate->data, reason,
+                                              reason_size);
+        if (allocated != EU4_OK) return allocated;
         resources->buffers[recreate->buffer] = name;
         return EU4_OK;
     }
@@ -1488,15 +1492,9 @@ Eu4Status gl_incremental_create_buffer(Eu4GlResources *resources, Eu4Bytes paylo
     if (!grow_buffer_tables(resources, next)) {
         return fail(reason, reason_size, "out of memory");
     }
-    glGenBuffers(1, &resources->buffers[next]);
-    glBindBuffer(GL_ARRAY_BUFFER, resources->buffers[next]);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)payload.size, payload.data,
-                 GL_STATIC_DRAW);
-    if (glGetError() != GL_NO_ERROR) {
-        glDeleteBuffers(1, &resources->buffers[next]);
-        resources->buffers[next] = 0;
-        return fail(reason, reason_size, "buffer creation produced a GL error");
-    }
+    Eu4Status created = allocate_buffer(&resources->buffers[next], payload,
+                                        reason, reason_size);
+    if (created != EU4_OK) return created;
     resources->buffer_descriptors[next].bytes = payload;
     resources->buffer_alive[next] = true;
     resources->buffer_capacity = next + 1;
