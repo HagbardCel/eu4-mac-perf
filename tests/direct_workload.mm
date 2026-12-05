@@ -200,7 +200,7 @@ static int read_target(Eu4GlResources *resources, const char *path) {
 }
 
 static int run_capture_control(NSString *input, NSString *output, int depth,
-                               int rgb_texture) {
+                               int rgb_texture, bool continuous) {
     NSData *seed __attribute__((objc_precise_lifetime)) =
         read_blob(input, "blobs/seed.bgra");
     NSData *vertices __attribute__((objc_precise_lifetime)) =
@@ -356,9 +356,36 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     glDrawArrays(GL_TRIANGLES, 0, 3);
     check("selected");
 
-    establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    check("final");
+    if (continuous) {
+        GLint vertex_buffer = 0;
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &vertex_buffer);
+        glBindBuffer(GL_ARRAY_BUFFER, (GLuint)vertex_buffer);
+        const float black[3] = {};
+        for (size_t i = 0; i < 6; i++)
+            glBufferSubData(GL_ARRAY_BUFFER, (i * 5 + 2) * sizeof(float), sizeof(black), black);
+        GLuint index = 0;
+        const GLushort indices[] = {0, 1, 2};
+        glGenBuffers(1, &index);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
+        establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
+        snapshot_state(before);
+        glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, nullptr);
+        check("indexed");
+        glDeleteBuffers(1, &index);
+        establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(0, 0, 1, 1);
+        glColorMask(GL_TRUE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glClearColor(1, 0, 0, 0);
+        snapshot_state(before);
+        glClear(GL_COLOR_BUFFER_BIT);
+        check("final");
+    } else {
+        establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        check("final");
+    }
 
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -1489,13 +1516,14 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
-        bool capture = false, depth = false, rgb_texture = false;
+        bool capture = false, depth = false, rgb_texture = false, continuous = false;
         bool incremental = false;
         bool cube_observation = false, preexisting_error = false;
         for (int i = 1; i < argc; i++) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
             if ([flag isEqualToString:@"--incremental"]) incremental = true;
             else if ([flag isEqualToString:@"--capture"]) capture = true;
+            else if ([flag isEqualToString:@"--continuous"]) continuous = true;
             else if ([flag isEqualToString:@"--depth"]) depth = true;
             else if ([flag isEqualToString:@"--rgb-texture"]) rgb_texture = true;
             else if ([flag isEqualToString:@"--observe-cube-inconsistent"])
@@ -1528,7 +1556,7 @@ int main(int argc, char **argv) {
         }
         if (capture) {
             return run_capture_control(input, output, depth ? 1 : 0,
-                                       rgb_texture ? 1 : 0);
+                                       rgb_texture ? 1 : 0, continuous);
         }
         if (cube_observation || preexisting_error)
             return run_cube_observation_control(output, preexisting_error);

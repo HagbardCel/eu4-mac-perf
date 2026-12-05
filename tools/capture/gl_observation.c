@@ -308,6 +308,10 @@ static Eu4Status collect_continuity(Eu4GlObservation *observation, int phase,
             return unsupported(reason, reason_size, "multisample_target");
         }
     }
+    if ((phase == 1 && observation->skip_post_image) ||
+        (phase == 0 && observation->known_attachment != NULL &&
+         observation->known_attachment(observation->attachment_owner, witness)))
+        return EU4_OK;
     return read_attachment(observation, phase, witness->width, witness->height, reason, reason_size);
 }
 
@@ -396,19 +400,11 @@ static bool capture_texture_levels(uint32_t filter, int32_t base, int32_t max) {
            (max <= 0 || filter < GL_NEAREST_MIPMAP_NEAREST || filter > GL_LINEAR_MIPMAP_LINEAR);
 }
 
-Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
-                                 size_t reason_size) {
-    if (workload == NULL || workload->operation_count != 1 ||
-        workload->operations[0].kind != EU4_OP_DRAW ||
-        workload->target_count != 1 || workload->program_count != 1 ||
-        workload->output_target != 0 ||
-        workload->operations[0].value.draw.target != 0 ||
-        workload->operations[0].value.draw.program != 0) {
-        return unsupported(reason, reason_size, "unsupported_capture_shape");
-    }
-    const Eu4Target *target = &workload->targets[0];
-    const Eu4Program *program = &workload->programs[0];
-    const Eu4DrawOperation *draw = &workload->operations[0].value.draw;
+static Eu4Status capture_draw_domain(const Eu4Workload *workload,
+                                      const Eu4DrawOperation *draw, char *reason,
+                                      size_t reason_size) {
+    const Eu4Target *target = &workload->targets[draw->target];
+    const Eu4Program *program = &workload->programs[draw->program];
     for (size_t i = 0; i < 4; i++)
         if (target->color_bits[i] != 8)
             return unsupported(reason, reason_size, "unsupported_captured_color_precision");
@@ -425,7 +421,7 @@ Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
     if (!draw->state.gl_captured || draw->state.cull_effect_unobserved)
         return unsupported(reason, reason_size, "incomplete_captured_gl_state");
     uint32_t mode = draw->draw.mode;
-    if (draw->draw.indexed || draw->draw.instance_count != 1 ||
+    if (draw->draw.instance_count != 1 ||
         (mode != GL_TRIANGLES && mode != GL_TRIANGLE_STRIP && mode != GL_TRIANGLE_FAN)) {
         return unsupported(reason, reason_size, "unsupported_draw_mode %u",
                            (unsigned)mode);
@@ -459,6 +455,7 @@ Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
     }
     for (size_t i = 0; i < workload->texture_count; i++) {
         const Eu4Texture *t = &workload->textures[i];
+        if (t->level_count == 0) continue; /* target-backed texture */
         const Eu4TextureLevel *level = t->levels;
         if (t->level_count != 1 || level->level != 0 || level->layout != EU4_LAYOUT_RGBA8 ||
             !capture_texture_format(level->internal_format, level->width, level->height))
@@ -473,6 +470,19 @@ Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
             return unsupported(reason, reason_size, "incomplete_captured_sampler_state");
         if (!capture_texture_levels(b->sampler.min_filter, t->base_level, t->max_level))
             return unsupported(reason, reason_size, "unsupported_captured_texture_levels");
+    }
+    return EU4_OK;
+}
+
+Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
+                                 size_t reason_size) {
+    for (size_t i = 0; i < workload->operation_count; i++) {
+        const Eu4Operation *operation = &workload->operations[i];
+        if (operation->kind == EU4_OP_DRAW) {
+            Eu4Status status = capture_draw_domain(workload, &operation->value.draw,
+                                                   reason, reason_size);
+            if (status != EU4_OK) return status;
+        }
     }
     return EU4_OK;
 }
@@ -1254,6 +1264,7 @@ static Eu4Status observe_state(Eu4GlObservation *observation, int phase,
         }
     }
     if (status == EU4_OK) {
+        observation->native_program[phase] = (uint32_t)program;
         status = collect_program(observation, program_record, (GLuint)program,
                                  reason, reason_size);
     }
@@ -1298,6 +1309,29 @@ Eu4Status eu4_gl_observe_before(Eu4GlObservation *observation,
     }
     observation->draw = *draw;
     return observe_state(observation, 0, reason, reason_size);
+}
+
+Eu4Status eu4_gl_observe_clear(Eu4GlObservation *observation, uint32_t mask,
+                              char *reason, size_t reason_size) {
+    Eu4Status status = begin_phase(observation, 0, reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = admit_readback(observation, reason, reason_size);
+    if (status == EU4_OK)
+        status = collect_continuity(observation, 0, reason, reason_size);
+    if (status == EU4_OK)
+        status = fill_target(observation, &observation->target[0], 0, reason, reason_size);
+    if (status == EU4_OK) {
+        observation->operation[0].kind = EU4_OP_CLEAR;
+        Eu4Clear *clear = &observation->operation[0].value.clear;
+        clear->mask = mask;
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, clear->color);
+        glGetDoublev(GL_DEPTH_CLEAR_VALUE, &clear->depth);
+        glGetIntegerv(GL_STENCIL_CLEAR_VALUE, &clear->stencil);
+        status = collect_raster_state(&clear->state, reason, reason_size);
+        if (status == EU4_OK && mask != GL_COLOR_BUFFER_BIT)
+            status = unsupported(reason, reason_size, "clear_mask_unsupported");
+    }
+    return finish_phase(status, observation, 0, reason, reason_size);
 }
 
 Eu4Status eu4_gl_observe_after(Eu4GlObservation *observation, char *reason,

@@ -68,6 +68,10 @@ typedef struct {
 
     Eu4Draw draw;
     Eu4GlScope scope;
+    bool skip_post_image;
+    bool (*known_attachment)(void *, const Eu4GlContinuity *);
+    void *attachment_owner;
+    uint32_t native_program[2];
 
     const void *context;
     int32_t context_profile;
@@ -109,6 +113,9 @@ typedef struct {
 Eu4Status eu4_gl_observe_before(Eu4GlObservation *observation,
                                 const Eu4Draw *draw, char *reason,
                                 size_t reason_size);
+
+Eu4Status eu4_gl_observe_clear(Eu4GlObservation *observation, uint32_t mask,
+                              char *reason, size_t reason_size);
 
 /* Observe the complete effective input state again (qualification contract). */
 Eu4Status eu4_gl_observe_after(Eu4GlObservation *observation, char *reason,

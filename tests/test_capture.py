@@ -1,4 +1,4 @@
-"""Native capture controls: Darwin interposition, one-shot selection,
+"""Native capture controls: Darwin interposition, bounded selection,
 exactly-once forwarding, retained effective state, GL-state preservation and
 raw-acquisition verification.
 
@@ -36,11 +36,13 @@ class CaptureTests(unittest.TestCase):
         return directory
 
     def render(self, *, depth: bool = False, rgb_texture: bool = False,
-               environment: dict | None = None) -> Path:
+               continuous=False, environment: dict | None = None) -> Path:
         binary = support.direct(self, "x86_64")
         output = support.scratch(self, prefix="capture-render-")
         command = [str(binary), "--capture", "--input", str(FIXTURE),
                    "--out", str(output)]
+        if continuous:
+            command.append("--continuous")
         if depth:
             command.append("--depth")
         if rgb_texture:
@@ -64,6 +66,55 @@ class CaptureTests(unittest.TestCase):
         self._assert_current_verification(directory)
         self._assert_staging(directory)
 
+    def test_continuous_indexed_mutation_and_clear(self):
+        directory = self.prepare(mode=4, count=3, submissions=3, max_operations=5)
+        plain = self.render(continuous=True)
+        injected = self.render(continuous=True, environment=capture.runtime_environment(directory))
+        summary = capture.verify(directory)
+        self.assertTrue(summary["ok"], summary)
+        workload = json.loads((directory / "workload.json").read_text())
+        first, update, indexed, clear = workload["operations"]
+        self.assertEqual([row["kind"] for row in workload["operations"]],
+                         ["draw", "buffer_update", "draw", "clear"])
+        vertex = next(a["buffer"] for a in first["attributes"] if a["enabled"])
+        self.assertEqual(vertex, update["buffer"])
+        self.assertEqual({vertex}, {a["buffer"] for a in indexed["attributes"] if a["enabled"]})
+        index = workload_record(workload, indexed["draw"]["index_buffer"])
+        self.assertEqual((directory / index["blob"]).read_bytes(), struct.pack("<3H", 0, 1, 2))
+        self.assertEqual(clear["state"]["color_mask"], [True, False, False, False])
+        self.assertEqual(clear["state"]["scissor"]["box"], [0, 0, 1, 1])
+        selected = (plain / "selected.bgra").read_bytes()
+        after_indices = (plain / "indexed.bgra").read_bytes()
+        self.assertEqual(after_indices[0::4], selected[0::4])
+        self.assertEqual(after_indices[1::4], selected[1::4])
+        self.assertEqual(after_indices[2::4], selected[2::4])
+        self.assertNotEqual(after_indices[3::4], selected[3::4])
+        expected = after_indices[:2] + bytes([255]) + after_indices[3:]
+        self.assertEqual((injected / "final.bgra").read_bytes(), expected)
+        self.assertEqual((directory / "observed-3-post.bgra").read_bytes(), expected)
+        native = support.scratch(self)
+        result = replay("gl", directory, native, observations=[(3, 0)])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((native / "result.bgra").read_bytes(), expected)
+        variant = support.scratch(self) / "missing-update"
+        shutil.copytree(directory, variant)
+        del workload["operations"][1]
+        support.write_workload(variant, workload)
+        output = support.scratch(self)
+        result = replay("gl", variant, output)
+        self.assertTrue(result["ok"], result)
+        self.assertNotEqual((output / "result.bgra").read_bytes(), expected)
+
+        for bounds, reason in (({"max_operations": 2}, "operation_limit"),
+                               ({"max_bytes": 100}, "byte_limit")):
+            with self.subTest(reason=reason):
+                limited = self.prepare(mode=4, count=3, submissions=3, **bounds)
+                rendered = self.render(continuous=True, environment=capture.runtime_environment(limited))
+                report = self.report(limited)
+                self.assertEqual((report["status"], report["reason"]), ("incomplete", reason))
+                self.assertEqual((rendered / "final.bgra").read_bytes(), expected)
+                self.assertFalse(capture.verify(limited)["ok"])
+
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         summary = capture.verify(directory)
         self.assertTrue(summary["ok"], summary)
@@ -71,23 +122,24 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(self.report(directory)["process"]["architecture"], "x86_64")
 
         workload = json.loads((directory / "workload.json").read_text())
-        self.assertEqual(workload["state"]["blend"], {
+        operation, = workload["operations"]
+        self.assertEqual(operation["state"]["blend"], {
             "enabled": True, "src_rgb": 1, "dst_rgb": 1, "src_alpha": 1, "dst_alpha": 1,
             "eq_rgb": 0x8006, "eq_alpha": 0x8006})
-        self.assertEqual({a["buffer"] for a in workload["attributes"]
+        self.assertEqual({a["buffer"] for a in operation["attributes"]
                           if a.get("enabled")}, {"buffer-0"})
-        constant, = (a for a in workload["attributes"]
+        constant, = (a for a in operation["attributes"]
                      if not a.get("enabled"))
         self.assertEqual(constant["name"], "in_CONST")
         self.assertNotIn("buffer", constant)
         self.assertEqual(constant["constant_value"], [1.0, 1.0, 1.0, 1.0])
-        texture, = workload["textures"]
+        texture, = (t for t in workload["textures"] if t["levels"])
         # The native texture carries an unused allocated level; acquisition
         # retains the level-zero content only.
         self.assertEqual([level["level"] for level in texture["levels"]], [0])
-        self.assertEqual({b["unit"]: b["texture"] for b in workload["texture_bindings"]},
+        self.assertEqual({b["unit"]: b["texture"] for b in operation["texture_bindings"]},
                          {0: texture["id"], 1: texture["id"]})
-        self.assertEqual({s["name"]: s["unit"] for s in workload["samplers"]},
+        self.assertEqual({s["name"]: s["unit"] for s in operation["samplers"]},
                          {"MapSampler": 0, "OtherSampler": 1})
         payload = workload_record(workload, texture["levels"][0]["data"])["blob"]
         self.assertEqual((directory / payload).read_bytes(),
@@ -99,7 +151,7 @@ class CaptureTests(unittest.TestCase):
         variant = support.scratch(self) / "distinct"
         shutil.copytree(directory, variant)
         workload["textures"].append(dict(texture, id="distinct-image"))
-        next(b for b in workload["texture_bindings"] if b["unit"] == 1)["texture"] = "distinct-image"
+        next(b for b in operation["texture_bindings"] if b["unit"] == 1)["texture"] = "distinct-image"
         support.write_workload(variant, workload)
         for source, resource_count in [(directory, 1), (variant, 2)]:
             output = support.scratch(self)
@@ -203,23 +255,26 @@ class CaptureTests(unittest.TestCase):
             retain(path, path.read_bytes()[:extent].ljust(extent, b"\0"), record)
 
         def drop_uniform(workload, root):
-            record = workload_record(workload, workload["uniforms"].pop()["buffer"])
+            record = workload_record(workload, workload["operations"][0]["uniforms"].pop()["buffer"])
             workload["resources"].remove(record)
             (root / record["blob"]).unlink()
+
+        def extra_resource(workload, root):
+            support.add_resource(root, workload, "extra", b"unconsumed")
 
         for mutate, fragment in [
             (manifest(lambda w, d: resize(w, d, "buffer-0", 20)), "runs past"),
             (manifest(drop_uniform), "active_uniforms disagrees"),
-            (manifest(lambda w, _: w["target"]["color_bits"].__setitem__(3, 4)), "unsupported_captured_color_precision"),
-            (manifest(lambda w, _: w["uniforms"][0].update(type="int")), "unsupported_captured_uniform"),
-            (manifest(lambda w, d: w["state"].pop("gl_state")), "incomplete_captured_gl_state"),
-            (manifest(lambda w, d: w["texture_bindings"][0]["sampler"].pop("gl_sampler")),
+            (manifest(lambda w, _: w["targets"][0]["color_bits"].__setitem__(3, 4)), "unsupported_captured_color_precision"),
+            (manifest(lambda w, _: w["operations"][0]["uniforms"][0].update(type="int")), "unsupported_captured_uniform"),
+            (manifest(lambda w, d: w["operations"][0]["state"].pop("gl_state")), "incomplete_captured_gl_state"),
+            (manifest(lambda w, d: w["operations"][0]["texture_bindings"][0]["sampler"].pop("gl_sampler")),
              "incomplete_captured_sampler_state"),
             (manifest(lambda w, d: resize(w, d, w["textures"][0]["levels"][0]["data"], 17)),
              "captured_texture_payload_extent"),
-            (manifest(lambda w, d: w["resources"].append(dict(w["resources"][0], id="extra"))),
+            (manifest(extra_resource),
              "declarations differ from consumed resources"),
-            (manifest(lambda w, d: w["texture_bindings"].append(dict(w["texture_bindings"][0], unit=2))),
+            (manifest(lambda w, d: w["operations"][0]["texture_bindings"].append(dict(w["operations"][0]["texture_bindings"][0], unit=2))),
              "bindings and sampler units disagree"),
             (lambda r, d: r["context"].update(vendor=""), "invalid legacy GL context"),
             (lambda r, d: artifact(r, d, "observed-0-post.bgra", b"short"), "wrong semantic extent"),
@@ -227,10 +282,9 @@ class CaptureTests(unittest.TestCase):
              "not bound to the retained request"),
             (lambda r, d: r["process"].update(sha256=capture.target()["sha256"]),
              "not the requested executable"),
-            (lambda r, d: r["after"].update(attachment_name=0), "continuity failed"),
-            (lambda r, d: r["continuity"].update(established=1), "did not establish continuity"),
-            (lambda r, d: r.update(continuity=[]), "continuity is missing or malformed"),
-            (lambda r, d: (r["before"].update(samples=True), r["after"].update(samples=True)),
+            (lambda r, d: r["submissions"][0]["after"].update(attachment_name=0), "continuity failed"),
+            (lambda r, d: r.update(submissions=[]), "submission sequence"),
+            (lambda r, d: (r["submissions"][0]["before"].update(samples=True), r["submissions"][0]["after"].update(samples=True)),
              "sample count is invalid"),
         ]:
             with self.subTest(problem=fragment):
@@ -274,6 +328,15 @@ class CaptureTests(unittest.TestCase):
         next(item for item in report["artifacts"]
              if item["path"] == "workload.json").update(
             bytes=len(data), sha256=sha256_bytes(data))
+        path = directory / "observations.json"
+        observations = json.loads(path.read_text())
+        observations["input_sha256"] = sha256_bytes(data)
+        path.write_text(json.dumps(observations))
+        body = path.read_bytes()
+        next(item for item in report["artifacts"] if item["path"] == path.name).update(
+            bytes=len(body), sha256=sha256_bytes(body))
+        report["retained_bytes"] = sum(row["bytes"] for row in report["artifacts"]) + sum(
+            row["bytes"] for row in json.loads(data)["resources"])
         return report
 
     def test_authentic_process_predicates(self):
@@ -383,7 +446,7 @@ class CaptureTests(unittest.TestCase):
 
         def seed_alias(document, root):
             seed = next(item for item in document["resources"]
-                        if item["id"] == document["target"]["initial_color"]["blob"])
+                        if item["id"] == document["targets"][0]["initial_color"]["blob"])
             (root / seed["blob"]).unlink()
             os.link(root / "observed-0-post.bgra", root / seed["blob"])
             self.assertTrue(os.path.samefile(root / seed["blob"],

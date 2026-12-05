@@ -24,4 +24,27 @@ NSDictionary *eu4_gl_continuity_record(const Eu4GlObservation *observation,
 #ifdef __cplusplus
 }
 #endif
+
+#ifdef __cplusplus
+struct Eu4GlAcquisition {
+    NSMutableArray *resources = [NSMutableArray array];
+    NSMutableArray *targets = [NSMutableArray array];
+    NSMutableArray *programs = [NSMutableArray array];
+    NSMutableArray *textures = [NSMutableArray array];
+    NSMutableArray *operations = [NSMutableArray array];
+    NSMutableDictionary *payloads = [NSMutableDictionary dictionary];
+    NSMutableDictionary *buffers = [NSMutableDictionary dictionary];
+    NSMutableDictionary *program_ids = [NSMutableDictionary dictionary];
+    NSMutableDictionary *texture_ids = [NSMutableDictionary dictionary];
+    NSMutableDictionary *target_ids = [NSMutableDictionary dictionary];
+    NSMutableDictionary *generations = [NSMutableDictionary dictionary];
+    NSMutableDictionary *effective = [NSMutableDictionary dictionary];
+    NSString *output;
+};
+
+bool eu4_gl_known_attachment(void *owner, const Eu4GlContinuity *witness);
+NSString *eu4_gl_append(Eu4GlAcquisition &acquisition, const Eu4GlObservation *observation,
+                        NSMutableDictionary *mapping);
+NSDictionary *eu4_gl_workload(const Eu4GlAcquisition &acquisition);
+#endif
 #endif
