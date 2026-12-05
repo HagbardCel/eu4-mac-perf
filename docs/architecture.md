@@ -105,28 +105,29 @@ effective interface; it does not become a way to admit a different program.
 
 ## Observation and acquisition boundary
 
-One implementation observes OpenGL state and resources:
-`tools/capture/gl_observation.c`. It constructs the canonical one-operation
-typed workload from effective GL state immediately before submission, so the workload contract
-remains the single authority for rendering semantics; it adds only native
-witnesses and transaction-owned retained storage. `tools/capture/gl_serialize.mm`
-projects the canonical serialized descriptors and one resource declaration per
-payload. Capture retains a seeded workload and an acquisition witness that binds
-its digest and the post-draw image. Capture verification reuses the native loader
-without opening a graphics context. Qualification compares the same descriptor
-structure with pinned inputs, selecting applicable state from those inputs.
+One implementation observes OpenGL state and resources in
+`tools/capture/gl_observation.c`. Each observation constructs effective
+typed descriptors and native witnesses for one submission. The trusted
+qualification consumer observes applicable state before and after each draw.
+The original-process consumer observes input state, attachment continuity
+and selected readbacks. Both use the same descriptor and raster-state
+projection in `tools/capture/gl_serialize.mm`.
 
-The trusted qualification consumer (`validation/gl_observer.mm`) observes the
-applicable rendering state before and after submission, including the arguments
-of an indexed submission, the bound index buffer and its bytes, and every
-allocated texture level the draw consumes. These observations can lack attachment initialization. The original-process consumer
-(`tools/capture/gl_interpose.mm`) observes complete input state before and
-attachment continuity afterwards, forwards exactly once, verifies executable and
-loaded-library identity against the prepared request, and writes through the
-admitted request directory descriptor with exclusive creation. Python
-preparation remains the protected-evidence admission authority; bypassing it is
-unsupported. Process-local GL object numbers are transaction-local and are not
-compared across independent qualification processes.
+The original interposer owns one bounded transaction. Its native names and
+observed allocation generations map to canonical resource identities. Shader
+and resource payloads are immutable once declared. Effective buffer and
+sampled texture changes are projected as ordered updates. Target-backed
+textures retain their identity across producing and sampling draws. A
+presentation observation comes from the back buffer before the Cocoa swap.
+The witness tracks presentation separately from the workload projection so an
+unsupported operation can leave usable diagnostic evidence.
+
+The acquisition verifies the executable and loaded interposer identities
+against the request and creates artifacts exclusively through the admitted
+directory descriptor. Python reconciles the evidence and invokes the
+existing native workload loader without opening a graphics context.
+`tools/original_process.py` owns process observation and cleanup under the
+operator-held display lease. [Acquisition evidence](evidence.md#raw-acquisition-artifacts).
 
 The renderer exposes the shared bind-before-submit operation (`gl_bind`) and the
 legacy context helper, so the native capture fixture reuses ordinary prepared

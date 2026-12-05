@@ -4,6 +4,43 @@ Functional status of the current repository. Evidence tiers, qualification
 scope and limitations are stated once here; other documents link to this
 section.
 
+## Continuous rendering acquisition draft
+
+[Draft PR #340](https://github.com/HagbardCel/eu4-mac-perf/pull/340) extends
+the `e1970860` baseline. The implementation is
+`c58109930878adce722f643445a7a8f20ce8f5e7`.
+
+| Record | Result |
+| --- | --- |
+| Native capture controls | x86-64 single draw, selected multi-draw submission, indexed input, resolver-routed buffer mutation, partial clear, operation and byte limits, unsupported-state forwarding and corrupt evidence controls passed. Removing the load-bearing buffer mutation changes the replayed image. |
+| Persistent target | A synthetic interval retained seven draws and one clear over two targets. Draws sampled the producing target's canonical texture. The final reference matched exactly, with intermediate observations unsampled. |
+| Texture update and reuse | A synthetic whole-level update produced precisely the expected image. Omitting it changed four pixels. A separate deletion and recreation reused native name 1 and projected distinct canonical allocation identities. |
+| Development gate | Clean arm64 and x86-64 Release builds succeeded. All 138 Python tests ran with Ghidra/JDK provisioned and passed without skips. All 9 DSH integration tests passed. |
+| Development qualification self-test | The existing ten mandatory cases were `exact`. The aggregate verdict was `fail`, with `independent: false`, as required for a development self-test. |
+| Original acquisition | Launch authorization is pending. A fresh authentic interval, original frame and consecutive frames, bounded startup, and active interfaces for programs 262 and 346 remain unobserved by this branch. |
+| Independent qualification | The exact validator revision awaits approval. |
+| Protected evidence | All 3,816 files matched before and after the development gate. The diagnostic inventory digest is `9670d0a5041f6661c6d4e6b39a1c566ebe2163a42eb3514b0a168f89cf332d3e`. |
+
+The frame projection requires witnessed back-buffer state immediately before
+the Cocoa presentation. On a subsequent frame, the first use of that drawable
+requires an observed full color clear. The retained startup scope begins with
+observed context activation. Context creation and the interval before
+activation require additional original evidence. Framebuffer transfers,
+unknown depth/stencil initialization, and mutable target-backed texture uploads
+remain outside replay admission. Buffer and independent texture snapshots can
+establish effective bytes at consumption. Command-level mutation and lifecycle
+coverage remain limited to the intercepted routes.
+
+The development reports are under
+`$EU4_EVIDENCE_ROOT/research/continuous-verification.P7DalW/`.
+
+| Report | SHA-256 |
+| --- | --- |
+| `final-self-test/qualification.json` | `df26d2c29b8d49e67e1985a966b118f3973e2aa9fbf4bfe3d000e4db098e5cbd` |
+| `producer-consumer/comparison.json` | `bc848269fee24d71c0db3fdea56a410cb3236f394debcce55764bbda176ff053` |
+| `texture-update/control.json` | `12ae72637bf73c778598a7c5639d9c5567c81b6588d7d5ec219bf03ccf74c28d` |
+| `texture-generation/control.json` | `3ad79c452559cd5d5d2ecbba3e274fe174205c4ecf5b31b12f57944b366efc6c` |
+
 ## Phase C incremental execution closure (2026-12-05)
 
 The corrected Phase A–C source closure is frozen at

@@ -220,6 +220,28 @@ candidate commit `d4f7772d`, the reference and output identities, both completed
 executions, the 25-pixel Metal and 18,603-pixel GL differentials, and the
 zero-filled unobserved-array-tail assumption.
 
+## Acquisition coverage and active interface
+
+Static analysis of the pinned x86-64 input finds imported calls for
+`glDrawArrays`, `glDrawElements`, and `glClear`. `_GfxDrawIndexed` can also
+dispatch through the GLEW `glDrawElementsBaseVertex` slot. SDL's Cocoa swap
+path issues `flushBuffer` on its current `NSOpenGLContext`.
+`_GfxResolve` calls `glCopyTexSubImage2D`, while
+`_GfxResolveTexture` references `glBlitFramebufferEXT`. Static dispatch
+identifies acquisition boundaries. `_GfxInitializeTexture` references
+`glCompressedTexImage2D`. The named map/unmap slots were found in GLEW
+initialization, with no direct engine reference found in the static scan.
+Indirect calls through other paths remain unresolved.
+
+The retained trace contains 271 indexed draws, 46 array draws and nine
+clears. The six draws using native program 262 and the single draw using
+346 all record 19 elements of `UNIFORM0[0]`. At historical revision
+`23e8b99c`, the recorder enumerated the extent through `glGetActiveUniform`
+and derived element locations from the base location. Its artifact does not
+contain GL's element locations. Exact new shader identities and explicit
+location queries are required to decide whether element 22 is accessible.
+The active-interface proof in the translator remains unchanged.
+
 ## Consequence
 
 The canonical workload, converter and receipt are retained as **research

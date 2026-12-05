@@ -4,9 +4,9 @@ The architectural target is 29,500 maintained physical lines, including tests.
 The operator accepted **34,449** maintained lines as the redevelopment exception
 on 2026-12-05. The preferred completed-workbench target is 34,000.
 
-The [PR #339 census](#pr-339-current-source-census) is the authoritative current
-measurement. The earlier measurements and ceiling discussions below record their
-respective historical boundaries.
+The [continuous acquisition draft census](#continuous-acquisition-draft-census)
+records this branch. The [PR #339 census](#pr-339-current-source-census) records
+the integrated baseline.
 
 ### Historical Phase B boundary
 
@@ -335,3 +335,25 @@ tests added 33. The branch saved **321** lines against the original
 **1,900–3,300** consolidation target, a shortfall of **1,579** lines against
 its lower bound. The frozen implementation has **321** lines of headroom under
 the accepted 34,449 exception. [Review closure and qualification](status.md#post-integration-consolidation-branch-2026-12-05)
+
+
+## Continuous acquisition draft census
+
+The `redevelopment` base `e1970860` reproduces 34,128 LOC and the operator
+approved a cumulative cap of 35,453 LOC for the draft. The implementation
+at `c581099` has 35,427 maintained LOC, a net increase of 1,299 against the
+1,325 estimate.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Native acquisition and interception | 711 | 166 | +545 |
+| Shared GL observation and serialization | 499 | 135 | +364 |
+| Python evidence and original-process integration | 413 | 125 | +288 |
+| Qualification caller and build | 2 | 2 | 0 |
+| Tests | 129 | 27 | +102 |
+| **Total** | **1,754** | **455** | **+1,299** |
+
+The added native scope covers dispatch, ordering, native witnesses and resource
+projection. The Python changes reconcile source evidence and use the shared
+process cleanup. The earlier estimate assigned more lines to tests than this
+draft consumed. Several authentic and native acceptance controls remain open.
