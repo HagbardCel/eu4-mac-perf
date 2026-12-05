@@ -161,7 +161,49 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
                 memory["exit"][selector["name"]]["address"]):
             raise TraceError(
                 f"the {selector['name']} memory identity changed between entry and exit")
+    _admit_display(record, request)
     return record
+
+
+def _admit_display(record: dict, request: dict) -> None:
+    """Display isolation and placement observations for one admitted record."""
+    display = request.get("display") or {}
+    loaded = record.get("loaded_libraries")
+    if not isinstance(loaded, dict):
+        raise TraceError("the trace did not observe the loaded isolation libraries")
+    for role, expected, digest, uuid in (
+            ("placement", display.get("placement_library"),
+             display.get("placement_library_sha256"),
+             display.get("placement_library_uuid")),
+            ("isolation", display.get("isolation_library"),
+             display.get("isolation_library_sha256"),
+             display.get("isolation_library_uuid"))):
+        library = loaded.get(role)
+        if (not isinstance(library, dict) or library.get("valid") is not True or
+                library.get("path") != expected or
+                not isinstance(library.get("uuid"), str) or not library["uuid"]):
+            raise TraceError(f"the {role} library was not observed as loaded")
+        if uuid is not None and library["uuid"] != uuid:
+            raise TraceError(
+                f"the loaded {role} library UUID does not match the approved library")
+        try:
+            observed_digest = sha256_file(Path(library["path"]))
+        except OSError:
+            raise TraceError(
+                f"the loaded {role} library cannot be re-identified") from None
+        if digest is not None and observed_digest != digest:
+            raise TraceError(
+                f"the loaded {role} library does not match the supplied library")
+    if display.get("window_probe") is not None:
+        window = record.get("window_observation")
+        if not isinstance(window, dict):
+            raise TraceError("the trace did not observe the window placement")
+        if window.get("ok") is not True:
+            raise TraceError("the window placement checks did not all hold")
+        if window.get("on_display") is not True:
+            raise TraceError("the game window is not on the qualified display")
+        if window.get("frontmost_is_target") is not False:
+            raise TraceError("the game window is frontmost during acquisition")
 
 
 def _admit(observation: dict, request: dict, destination: Path,
@@ -196,66 +238,39 @@ def _admit(observation: dict, request: dict, destination: Path,
         raise TraceError("the trace has no loaded image base")
     admitted = [_admit_invocation(record, request, image_base)
                 for record in retained]
-    for index, record in enumerate(admitted, 1):
-        record.setdefault("invocation", index)
     identities = [record.get("invocation") for record in admitted]
+    for identity in identities:
+        if (not isinstance(identity, int) or isinstance(identity, bool)
+                or identity <= 0):
+            raise TraceError("a retained invocation has no positive identity")
     if len(identities) != len(set(identities)):
         raise TraceError("the retained invocations have duplicate identities")
-    requested = selected if selected is not None else request.get("invocation", 1)
-    count = request.get("count", 1)
+    requested_first = request.get("invocation", 1)
+    requested_count = request.get("count", 1)
+    interval = set(range(requested_first, requested_first + requested_count))
+    for identity in identities:
+        if identity not in interval:
+            raise TraceError(
+                f"invocation {identity} is outside the requested interval")
+    requested = selected if selected is not None else requested_first
+    if requested not in interval:
+        raise TraceError("the selected invocation is outside the requested interval")
     chosen = next((record for record in admitted
                    if record.get("invocation") == requested), None)
     if chosen is None:
         raise TraceError(
             "the requested invocation was not captured or admitted; "
             f"available: {sorted(identities)}")
-    display = request.get("display") or {}
-    loaded = observation.get("loaded_libraries")
-    if not isinstance(loaded, dict):
-        raise TraceError("the trace did not observe the loaded isolation libraries")
-    for role, expected, digest, uuid in (
-            ("placement", display.get("placement_library"),
-             display.get("placement_library_sha256"),
-             display.get("placement_library_uuid")),
-            ("isolation", display.get("isolation_library"),
-             display.get("isolation_library_sha256"),
-             display.get("isolation_library_uuid"))):
-        record = loaded.get(role)
-        if (not isinstance(record, dict) or record.get("valid") is not True or
-                record.get("path") != expected or
-                not isinstance(record.get("uuid"), str) or not record["uuid"]):
-            raise TraceError(
-                f"the {role} library was not observed as loaded")
-        if uuid is not None and record["uuid"] != uuid:
-            raise TraceError(
-                f"the loaded {role} library UUID does not match the approved library")
-        try:
-            observed_digest = sha256_file(Path(record["path"]))
-        except OSError:
-            raise TraceError(
-                f"the loaded {role} library cannot be re-identified") from None
-        if digest is not None and observed_digest != digest:
-            raise TraceError(
-                f"the loaded {role} library does not match the supplied library")
-    if display.get("window_probe") is not None:
-        window = observation.get("window_observation")
-        if not isinstance(window, dict):
-            raise TraceError("the trace did not observe the window placement")
-        if window.get("ok") is not True:
-            raise TraceError("the window placement checks did not all hold")
-        if window.get("on_display") is not True:
-            raise TraceError("the game window is not on the qualified display")
-        if window.get("frontmost_is_target") is not False:
-            raise TraceError("the game window is frontmost during acquisition")
     observation.update(chosen)
     observation["invocations"] = [dict(record) for record in admitted]
+    admitted_identities = {record.get("invocation") for record in admitted}
     observation["admission"] = {
-        "requested_invocation": requested,
-        "requested_count": count,
+        "requested_invocation": requested_first,
+        "requested_count": requested_count,
         "captured": len(retained),
         "admitted": len(admitted),
         "selected": chosen.get("invocation"),
-        "complete": (len(admitted) >= count and requested <= len(admitted)),
+        "complete": interval <= admitted_identities,
     }
     observation["status"] = "observed"
     observation["image_base"] = image_base

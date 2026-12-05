@@ -225,8 +225,12 @@ def _build_identity(host: Path) -> dict:
 
 def _incomplete_document(function: str, host: Path, original: dict,
                          incomplete: dict, observation: dict | None,
-                         observation_source: Path | None) -> dict:
+                         observation_source: Path | None,
+                         tier: str = "authentic-original",
+                         emulated: dict | None = None) -> dict:
     identity = _build_identity(host)
+    if emulated is not None:
+        identity["emulated"] = emulated.get("identity")
     identity.update({
         "original_function": original["name"],
         "original_scope": original["scope"],
@@ -243,11 +247,11 @@ def _incomplete_document(function: str, host: Path, original: dict,
         "identity": identity, "original": original,
         "comparison": {},
         "normalised_roles": {},
-        "evidence": {"tier": "authentic-original",
+        "evidence": {"tier": tier,
                      "source": (str(observation_source)
                                 if observation_source else None)},
         "original_observation": observation,
-        "emulated": None, "candidate": None,
+        "emulated": emulated, "candidate": None,
     }
 
 
@@ -310,7 +314,10 @@ def evaluate(function: str, experiment: dict, host: Path,
             function, host, original,
             {"reason": "the required observation region is missing",
              "role": error.role},
-            observation, observation_source)
+            observation, observation_source,
+            tier=("emulated-original" if observation is None
+                  else "authentic-original"),
+            emulated=emulated)
     except experiments.ExperimentError as error:
         raise DifferentialError(str(error)) from None
     uncompared = roles.get("uncompared_regions") or []
@@ -393,7 +400,8 @@ def main(argv: list[str] | None = None) -> int:
                             arguments.host.expanduser().resolve(), destination,
                             observation=observation, observation_source=source,
                             observation_request=request)
-    except (OSError, ValueError, DifferentialError, research.ResearchError) as exc:
+    except (OSError, ValueError, DifferentialError, research.ResearchError,
+            trace.TraceError) as exc:
         print(json.dumps({"format": FORMAT, "verdict": "error",
                           "detail": str(exc)}, indent=2, sort_keys=True))
         return 2

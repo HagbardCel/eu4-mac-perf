@@ -29,7 +29,8 @@ MANIFEST = {"schema": "native-function-observation/v3",
             "return_matched": True, "stack_matched": True}
 
 
-def observation(spec: dict, *, status: str = "observed") -> dict:
+def observation(spec: dict, *, status: str = "observed",
+                current: bool = False) -> dict:
     rva = int(spec["rva"], 16)
     memory = {
         phase: {record["name"]: {"address": 0x2000,
@@ -51,6 +52,23 @@ def observation(spec: dict, *, status: str = "observed") -> dict:
                       "valid": True, "load_address": 0x2000,
                       "uuid": display.get("isolation_library_uuid")
                       or "isolation-uuid"}}
+    window = None
+    if display.get("window_probe"):
+        window = {
+            "ok": True, "on_display": True, "frontmost_is_target": False,
+            "frontmost_pid": 1, "windows": [
+                {"owner_pid": 7, "onscreen": True, "on_display": True,
+                 "bounds": [1755, 28, 1728, 1117]}]}
+    if current:
+        record = dict(MANIFEST, invocation=1, registers=registers, memory=memory,
+                      loaded_libraries=loaded,
+                      function={"frame": spec["function"],
+                                "entry_rva": spec["rva"],
+                                "frame_pc": 0x100000000 + rva})
+        if window is not None:
+            record["window_observation"] = window
+        return dict(MANIFEST, status=status, invocation=1,
+                    invocations=[record], launch={"executable": spec["exe"]})
     document = dict(MANIFEST, status=status, invocation=1,
                     invocations=[{"invocation": 1}],
                     launch={"executable": spec["exe"]},
@@ -58,12 +76,8 @@ def observation(spec: dict, *, status: str = "observed") -> dict:
                               "frame_pc": 0x100000000 + rva},
                     registers=registers, memory=memory,
                     loaded_libraries=loaded)
-    if display.get("window_probe"):
-        document["window_observation"] = {
-            "ok": True, "on_display": True, "frontmost_is_target": False,
-            "frontmost_pid": 1, "windows": [
-                {"owner_pid": 7, "onscreen": True, "on_display": True,
-                 "bounds": [1755, 28, 1728, 1117]}]}
+    if window is not None:
+        document["window_observation"] = window
     return document
 
 
@@ -149,6 +163,54 @@ class TraceRequestTests(unittest.TestCase):
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
+
+    def test_current_format_admission_and_selection(self):
+        import copy
+        libs = support.scratch(self)
+        placement = libs / "placement.dylib"
+        isolate = libs / "isolate.dylib"
+        placement.write_bytes(b"placement")
+        isolate.write_bytes(b"isolate")
+        display = {"placement_library": str(placement),
+                   "isolation_library": str(isolate),
+                   "placement_library_sha256": trace.sha256_file(placement),
+                   "isolation_library_sha256": trace.sha256_file(isolate),
+                   "placement_library_uuid": "U",
+                   "isolation_library_uuid": "U"}
+        request = {"executable": "/pinned/eu4", "function": "GfxSetConstantBuffer",
+                   "rva": "0x15ec36a", "registers": ["rdi"],
+                   "memory": [{"name": "context", "size": 304}],
+                   "invocation": 1, "count": 2, "display": display}
+        base = {"exe": "/pinned/eu4", "function": "GfxSetConstantBuffer",
+                "rva": "0x15ec36a", "registers": ["rdi"],
+                "memory": request["memory"], "display": display}
+        document = observation(base, current=True)
+        second = copy.deepcopy(document["invocations"][0])
+        second["invocation"] = 2
+        document["invocations"].append(second)
+        admitted = trace._admit(document, request, Path("/tmp"))
+        self.assertTrue(admitted["admission"]["complete"])
+        self.assertEqual((admitted["admission"]["captured"],
+                          admitted["admission"]["admitted"],
+                          admitted["admission"]["selected"]), (2, 2, 1))
+        selected = trace._admit(document, request, Path("/tmp"), selected=2)
+        self.assertEqual(selected["admission"]["selected"], 2)
+        later = copy.deepcopy(document)
+        later["invocations"][0]["invocation"] = 5
+        later["invocations"][1]["invocation"] = 6
+        admitted = trace._admit(later, dict(request, invocation=5), Path("/tmp"))
+        self.assertTrue(admitted["admission"]["complete"])
+        self.assertEqual(admitted["admission"]["selected"], 5)
+        duplicate = copy.deepcopy(document)
+        duplicate["invocations"][1]["invocation"] = 1
+        with self.assertRaisesRegex(trace.TraceError, "duplicate"):
+            trace._admit(duplicate, request, Path("/tmp"))
+        with self.assertRaisesRegex(trace.TraceError, "outside the requested"):
+            trace._admit(document, request, Path("/tmp"), selected=99)
+        outside = copy.deepcopy(document)
+        outside["invocations"][0]["invocation"] = 7
+        with self.assertRaisesRegex(trace.TraceError, "outside the requested"):
+            trace._admit(outside, request, Path("/tmp"))
 
     def test_owned_child_is_terminated_and_waited(self):
         child = subprocess.Popen([sys.executable, "-c",
