@@ -31,7 +31,7 @@ commit, which does not alter the qualified sources.
 | Incremental execution | Development-verified; the ten mandatory cases are ordered workloads and do not exercise the incremental entry points. [Scope](knowledge/renderer/incremental_execution.md) |
 | Phases D–F | Unimplemented. No authentic acquisition (D), thin live `_Gfx*` integration (E) or three-way differential (F) was started. |
 | Autonomous migration | No autonomous migration session occurred. |
-| Budget decision | The 34,449 boundary is a final budget exception and requires operator acceptance; it is not automatically accepted. |
+| Budget decision | Operator accepted the 34,449 final budget exception on 2026-12-05. The preferred 34,000 completed-workbench target is exceeded by 449 and the proposed 33,000 Phase C pause ceiling by 1,449. |
 | Integration | PR #337 merged 2026-12-05. PR #338's source is integrated in `redevelopment` (fast-forward from `dac6b496`); the PR is closed administratively without a merge commit after this documentation-only reconciliation. The qualified source `59db65bd` is preserved. |
 
 ## Consolidated redevelopment qualification (2026-12-04)

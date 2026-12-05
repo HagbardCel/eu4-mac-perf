@@ -297,6 +297,7 @@ Deviation from the proposed ceilings:
 - The earlier 35,000 exceptional-workbench proposal does not authorize this
   boundary and is not treated as an accepted ceiling.
 
-The 34,449 boundary is a final budget exception and requires operator
-acceptance. It is not automatically accepted, and the excess was not removed by
-deleting scientific controls or reopening unrelated code.
+The 34,449 boundary was accepted by the operator as the final budget exception
+on 2026-12-05. It exceeds the preferred 34,000 target by 449 and the proposed
+33,000 Phase C pause ceiling by 1,449. The excess was not removed by deleting
+scientific controls or reopening unrelated code.
