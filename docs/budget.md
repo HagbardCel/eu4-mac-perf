@@ -269,9 +269,11 @@ Measured with the grouped census above at the frozen source closure
 | Tests | 8,612 | 10,022 | 10,157 | +1,545 | +135 |
 | **Total** | **30,896** | **34,272** | **34,449** | **+3,553** | **+177** |
 
-The complete corrected revision delta is +1,290 / −1,143 raw lines (net +147)
-from the previous reviewed head, not the narrower +1,067 / −1,097 (net −30)
-reported for the D revision. The difference is the correction pass itself:
+The complete corrected revision delta over the same seven maintained source
+files is +1,290 / −1,143 raw lines (net +147) from the previous reviewed head,
+not the narrower +1,067 / −1,097 (net −30) reported for the D revision. The
+reconciliation excludes stacked-PR #337 changes and documentation, so the two
+figures measure the same PR #338 source boundary. The difference is the correction pass itself:
 +342 / −165 (net +177), which adds the mandated negative controls and their
 actual incremental entry points while removing the superseded fill shaders,
 the ignored observation parameter, the no-op ordered finish, the duplicate GL
