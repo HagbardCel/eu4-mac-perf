@@ -18,9 +18,9 @@ original workloads later.
   operation never recreates an attachment, re-uploads a buffer or recompiles a
   program, except for the operation that explicitly recreates a resource.
 - A texture update changes one declared level in place. A texture recreate
-  requires a destroyed identity and replaces the first declared level's
-  contents; the other declared levels keep their contents. Target-owned storage
-  cannot be destroyed or recreated.
+  requires a destroyed identity and is admitted only for single-level
+  uncompressed 2-D sampled storage. Target-owned storage cannot be destroyed or
+  recreated.
 - A Metal prepared draw retains sampler state and the canonical texture
   identity, not the native texture object. Encoding resolves the current
   generation, so a draw after recreation samples the new contents, while
