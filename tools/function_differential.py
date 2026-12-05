@@ -1,18 +1,13 @@
 """One original-versus-candidate function experiment through the shared host.
 
-The experiment declares the candidate function identity, the original function
-identity and comparison scope, the emulation window, registers and explicit
-memory regions. The original is executed through the emulated-original adapter;
-the reconstructed function is executed through the trusted generic host with a
-candidate-owned typed development adapter. The result records the resolved
-original function, executed window, comparison scope and candidate build
-identity.
-
-This is not independent qualification. The trusted comparison constants and
-host runner remain in validation/function_compare.py; the development role
-mapping, protocol construction and effect comparison live in the
-candidate-admitted renderer/engine/function_experiments.py. A new function adds
-one registry entry there, not a new harness or tool.
+The experiment declares the original function identity and scope, the emulation
+window and explicit inputs. An admitted authentic observation is the primary
+original reference; the supplementary emulated-original result is used only when
+none is supplied. Both are normalized by the shared parser, so acquisition never
+changes candidate execution or comparison. The one host-input serializer,
+observation parser and effect comparator live in validation/function_compare.py;
+this tool admits the original, executes the candidate, invokes the comparator and
+retains the result. This is a development diagnostic, not qualification.
 """
 
 from __future__ import annotations
@@ -37,22 +32,49 @@ class DifferentialError(RuntimeError):
     """The experiment or one of its executions is not comparable."""
 
 
-def _emulation_request(experiment: dict) -> dict:
-    return {key: experiment[key] for key in research.EMULATION_KEYS
-            if key in experiment}
+def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
+    """Resolve and verify the declared original identity and comparison scope.
 
-
-def _original_scope(experiment: dict) -> dict:
+    An admitted authentic observation identifies its own invoked function and is
+    therefore primary; only the supplementary emulated path consults the static
+    Ghidra project to confirm the declared window and identity.
+    """
     original = experiment.get("original")
-    if (not isinstance(original, dict) or
-            not isinstance(original.get("name"), str) or
-            original.get("scope") not in ("instruction_window", "function")):
+    if (not isinstance(original, dict) or not isinstance(original.get("name"), str)
+            or original.get("scope") not in ("instruction_window", "function")):
         raise DifferentialError(
             "the experiment must declare original.name and original.scope")
-    entry_text, end_text = experiment.get("entry_rva"), experiment.get("end_rva")
-    if not isinstance(entry_text, str) or not isinstance(end_text, str):
-        raise DifferentialError("the experiment must declare entry_rva and end_rva")
-    entry, end = int(entry_text, 16), int(end_text, 16)
+    entry_text = experiment.get("entry_rva")
+    if not isinstance(entry_text, str):
+        raise DifferentialError("the experiment must declare entry_rva")
+    entry = int(entry_text, 16)
+    if observation is not None:
+        if original["scope"] != "function":
+            raise DifferentialError(
+                "an authentic observation compares a whole-function invocation")
+        if observation.get("status") in ("observed", "captured"):
+            frame = observation.get("function") or {}
+            # The LLDB frame symbol omits the Mach-O leading underscore.
+            if (not isinstance(frame.get("frame"), str)
+                    or frame["frame"].lstrip("_") != original["name"].lstrip("_")):
+                raise DifferentialError(
+                    "the observed frame is not the declared original function")
+            if (not isinstance(frame.get("entry_rva"), str)
+                    or entry != int(frame["entry_rva"], 16)):
+                raise DifferentialError(
+                    "the observation does not describe the declared entry")
+            if observation.get("returned") is not True:
+                raise DifferentialError(
+                    "the authentic observation has no verified return boundary")
+        # The authentic reference is the observed invocation: its symbol, RVA
+        # and verified return boundary, not an emulation instruction window.
+        return {"name": original["name"], "scope": original["scope"],
+                "entry_rva": f"0x{entry:x}", "end_rva": None,
+                "emulation_scope": None, "body": [], "authentic": True}
+    end_text = experiment.get("end_rva")
+    if not isinstance(end_text, str):
+        raise DifferentialError("the experiment must declare end_rva")
+    end = int(end_text, 16)
     if end <= entry:
         raise DifferentialError("the experiment window is empty")
     document = research.query("function", f"0x{entry:x}")
@@ -96,29 +118,22 @@ def _original_scope(experiment: dict) -> dict:
                      for start, stop in ranges]}
 
 
-def _authentic_scope(experiment: dict) -> dict:
-    """The whole-function scope of an authentic observation, without Ghidra."""
-    original = experiment.get("original")
-    if (not isinstance(original, dict)
-            or not isinstance(original.get("name"), str)
-            or original.get("scope") != "function"):
+def _emulated_original(experiment: dict) -> tuple[dict, list, dict]:
+    """Acquire the supplementary emulated-original observation."""
+    request = {key: experiment[key] for key in research.EMULATION_KEYS
+               if key in experiment}
+    emulated = research.emulate(request, timeout=300)
+    if emulated.get("status") != "completed":
         raise DifferentialError(
-            "an authentic observation compares a whole-function invocation")
-    entry_text = experiment.get("entry_rva")
-    if not isinstance(entry_text, str):
-        raise DifferentialError("the experiment must declare entry_rva")
-    entry = int(entry_text, 16)
-    # The authentic reference is the observed invocation: its symbol, RVA and
-    # verified return boundary, not an emulation-oriented instruction window.
-    return {"name": original["name"], "scope": "function",
-            "entry_rva": f"0x{entry:x}", "end_rva": None,
-            "emulation_scope": None, "body": [], "authentic": True}
+            f"the original experiment did not complete: {emulated.get('status')}")
+    declared = [record["address"] for record in experiment.get("regions", [])]
+    return emulated["result"], declared, emulated
 
 
 def _authentic_original(experiment: dict, observation: dict) -> tuple:
-    """Translate an admitted authentic observation into adapter inputs.
+    """Translate an admitted authentic observation into the shared result shape.
 
-    Returns (adapter_experiment, result, incomplete). The observation's entry
+    Returns (result, declared_addresses, incomplete). The observation's entry
     registers and entry-pinned memory are the original authority; a missing
     register or memory effect yields an incomplete classification instead of a
     substituted default.
@@ -128,22 +143,6 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
         return None, None, {"status": status,
                             "detail": observation.get("detail"),
                             "reason": "the admitted authentic observation is incomplete"}
-    frame = observation.get("function") or {}
-    original = experiment["original"]
-    # The LLDB frame symbol omits the Mach-O leading underscore of the static name.
-    def identity(name):
-        return name.lstrip("_") if isinstance(name, str) else name
-    if identity(frame.get("frame")) != identity(original["name"]):
-        raise DifferentialError(
-            "the observed frame is not the declared original function")
-    entry = frame.get("entry_rva")
-    if (not isinstance(entry, str)
-            or int(experiment["entry_rva"], 16) != int(entry, 16)):
-        raise DifferentialError(
-            "the observation does not describe the declared entry")
-    if observation.get("returned") is not True:
-        raise DifferentialError(
-            "the authentic observation has no verified return boundary")
     registers = observation.get("registers") or {}
     entry_regs = registers.get("entry") or {}
     exit_regs = registers.get("exit") or {}
@@ -165,40 +164,32 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
             "reason": "the observation is missing required registers",
             "missing_entry_registers": missing_entry,
             "missing_exit_registers": missing_exit}
-    for name, record in entry_mem.items():
-        if (not isinstance(record, dict)
-                or not isinstance(record.get("address"), int)
-                or not isinstance(record.get("bytes"), str)):
-            raise DifferentialError(f"the {name} entry memory is malformed")
-        exit_record = exit_mem.get(name)
-        if not isinstance(exit_record, dict) or not isinstance(exit_record.get("bytes"), str):
-            return None, None, {
-                "reason": "the observation is missing a required memory effect",
-                "missing_memory_roles": [name]}
-        if len(bytes.fromhex(exit_record["bytes"])) != len(bytes.fromhex(record["bytes"])):
-            raise DifferentialError(f"the {name} memory effect changed extent")
-    adapter_experiment = dict(
-        experiment, authentic=True,
-        registers={name.upper(): hex(value) for name, value in entry_regs.items()},
-        regions=[{"address": hex(record["address"]), "bytes": record["bytes"]}
-                 for record in entry_mem.values()])
-    result = {
-        "regions": [{"address": hex(entry_mem[name]["address"]),
-                     "pre": entry_mem[name]["bytes"],
-                     "post": exit_mem[name]["bytes"]} for name in entry_mem],
-        "registers": {name.upper(): hex(value)
-                      for name, value in exit_regs.items()},
-        "initial_registers": {name.upper(): hex(value)
-                              for name, value in entry_regs.items()},
-    }
-    return adapter_experiment, result, None
+    missing_memory = [name for name in entry_mem if name not in exit_mem]
+    if missing_memory:
+        return None, None, {
+            "reason": "the observation is missing a required memory effect",
+            "missing_memory_roles": missing_memory}
+    try:
+        result = {
+            "regions": [{"address": hex(record["address"]),
+                         "pre": record["bytes"],
+                         "post": exit_mem[name]["bytes"]}
+                        for name, record in entry_mem.items()],
+            "initial_registers": {name.upper(): hex(value)
+                                  for name, value in entry_regs.items()},
+            "registers": {name.upper(): hex(value)
+                          for name, value in exit_regs.items()},
+        }
+        declared = [record["address"] for record in entry_mem.values()]
+    except (KeyError, TypeError, AttributeError):
+        raise DifferentialError(
+            "the authentic observation's register or memory effect is malformed") from None
+    return result, declared, None
 
 
 def _build_identity(host: Path) -> dict:
-    identity = {"candidate_host": str(host),
-                "candidate_host_sha256": None,
-                "candidate_commit": None,
-                "candidate_worktree_dirty": None,
+    identity = {"candidate_host": str(host), "candidate_host_sha256": None,
+                "candidate_commit": None, "candidate_worktree_dirty": None,
                 "candidate_build_association": "unverified",
                 "candidate_build_note": "the host digest and worktree commit are "
                                         "recorded independently; no build receipt "
@@ -216,11 +207,11 @@ def _build_identity(host: Path) -> dict:
             completed = process.run(command, timeout=10)
         except (OSError, TimeoutError):
             continue
-        if completed.returncode != 0:
-            continue
-        text = (completed.stdout or "").strip()
-        identity[key] = bool(text) if key.endswith("dirty") else text
+        if completed.returncode == 0:
+            text = (completed.stdout or "").strip()
+            identity[key] = bool(text) if key.endswith("dirty") else text
     return identity
+
 
 
 def _incomplete_document(function: str, host: Path, original: dict,
@@ -228,6 +219,7 @@ def _incomplete_document(function: str, host: Path, original: dict,
                          observation_source: Path | None,
                          tier: str = "authentic-original",
                          emulated: dict | None = None) -> dict:
+    """The one explicit incomplete result; no unobserved value is substituted."""
     identity = _build_identity(host)
     if emulated is not None:
         identity["emulated"] = emulated.get("identity")
@@ -254,61 +246,65 @@ def _incomplete_document(function: str, host: Path, original: dict,
         "emulated": emulated, "candidate": None,
     }
 
-
 def evaluate(function: str, experiment: dict, host: Path,
              scratch: Path, *, observation: dict | None = None,
              observation_source: Path | None = None,
              observation_request: dict | None = None) -> dict:
-    """Run the original and candidate experiments and return the differential.
-
-    With an admitted authentic observation the observation is the original-side
-    reference; otherwise the original is executed through the emulator.
-    """
+    """Run the original and candidate experiments and return the differential."""
     if function not in experiments.REGISTRY:
         raise DifferentialError(f"unknown function {function!r}")
     if experiment.get("function") != function:
         raise DifferentialError(
             "the declared experiment function does not match the requested function")
-    original = _authentic_scope(experiment) if observation is not None \
-        else _original_scope(experiment)
+    original = _original_scope(experiment, observation)
     adapter = experiments.REGISTRY[function]
     if adapter.get("original") != original["name"]:
         raise DifferentialError(
-            "the declared original function is incomparable with the "
-            "candidate adapter")
+            "the declared original function is incomparable with the candidate adapter")
     if adapter.get("scope") != original["scope"]:
         raise DifferentialError(
             "the admitted original semantic scope is not supported by the "
             "candidate adapter")
+
     emulated = None
+    incomplete = None
     if observation is None:
-        emulated = research.emulate(_emulation_request(experiment), timeout=300)
-        if emulated.get("status") != "completed":
-            raise DifferentialError(
-                f"the original experiment did not complete: {emulated.get('status')}")
-        result = emulated["result"]
-        adapter_experiment = experiment
+        result, declared, emulated = _emulated_original(experiment)
         evidence = {"tier": "emulated-original",
                     "emulation_scope": experiment.get("scope", "instruction_window")}
+        executable_sha256 = (emulated.get("identity") or {}).get("executable_sha256")
     else:
-        if original["scope"] != "function":
-            raise DifferentialError(
-                "an authentic observation compares a whole-function invocation")
-        adapter_experiment, result, incomplete = _authentic_original(
-            experiment, observation)
-        if incomplete is not None:
-            return _incomplete_document(function, host, original, incomplete,
-                                        observation, observation_source)
+        result, declared, incomplete = _authentic_original(experiment, observation)
+        executable_sha256 = (
+            (observation_request or {}).get("executable_sha256")
+            or (observation.get("launch") or {}).get("executable_sha256"))
         evidence = {"tier": "authentic-original",
                     "source": (str(observation_source)
                                if observation_source else None),
                     "status": observation.get("status"),
                     "returned": observation.get("returned")}
+
+    identity = _build_identity(host)
+    identity.update({
+        "original_executable_sha256": executable_sha256,
+        "original_function": original["name"],
+        "original_scope": original["scope"],
+        "original_entry_rva": original["entry_rva"],
+        "emulation_window": [experiment.get("entry_rva"),
+                             experiment.get("end_rva")],
+        "candidate_function": function,
+    })
+    if incomplete is not None:
+        return _incomplete_document(function, host, original, incomplete,
+                                    observation, observation_source)
+
     try:
-        roles = adapter["roles"](adapter_experiment, result)
-        protocol = adapter["protocol"](roles)
-        observed, error = fc.run_host(host, protocol, scratch)
-        failures = adapter["compare"](roles, observed, error)
+        original_state = fc.original_observation(result, declared)
+    except (fc.ObservationError, experiments.ExperimentError, ValueError) as error:
+        raise DifferentialError(str(error)) from None
+    try:
+        spec = adapter["observe"](original_state)
+        protocol = fc.protocol_text(spec)
     except experiments.MissingObservation as error:
         return _incomplete_document(
             function, host, original,
@@ -318,10 +314,26 @@ def evaluate(function: str, experiment: dict, host: Path,
             tier=("emulated-original" if observation is None
                   else "authentic-original"),
             emulated=emulated)
-    except experiments.ExperimentError as error:
+    except fc.ObservationError as error:
+        return _incomplete_document(
+            function, host, original,
+            {"reason": "the observation is missing a required memory role",
+             "detail": str(error)},
+            observation, observation_source,
+            tier=("emulated-original" if observation is None
+                  else "authentic-original"),
+            emulated=emulated)
+    except (experiments.ExperimentError, ValueError) as error:
         raise DifferentialError(str(error)) from None
-    uncompared = roles.get("uncompared_regions") or []
-    unaccounted = roles.get("unaccounted_effects") or []
+    observed, error = fc.run_host(host, protocol, scratch)
+    try:
+        failures = fc.compare_observation(spec, observed, error)
+    except fc.ObservationError as exc:
+        observed, error, failures = None, str(exc), [str(exc)]
+    compared = {entry["region"] for entry in spec.get("compared", ())}
+    uncompared = sorted(hex(address) for address in original_state["declared"]
+                        if address not in compared)
+    unaccounted = spec.get("unaccounted_effects") or []
     execution = "failed" if error is not None or observed is None else "completed"
     observed_state = ("unobserved" if execution == "failed"
                       else "agree" if not failures else "diverge")
@@ -330,25 +342,10 @@ def evaluate(function: str, experiment: dict, host: Path,
     verdict = ("error" if execution == "failed"
                else "incomplete" if completeness == "incomplete"
                else "agree" if observed_state == "agree" else "differ")
-    identity = _build_identity(host)
-    identity.update({
-        "original_executable_sha256": (
-            (emulated.get("identity") or {}).get("executable_sha256")
-            if emulated is not None else (
-                (observation_request or {}).get("executable_sha256")
-                or (observation.get("launch") or {}).get("executable_sha256"))),
-        "original_function": original["name"],
-        "original_scope": original["scope"],
-        "original_entry_rva": original["entry_rva"],
-        "emulation_window": [experiment.get("entry_rva"),
-                             experiment.get("end_rva")],
-        "candidate_function": function,
-    })
     comparisons = {
-        "regions": roles.get("compared_regions"),
-        "accounting": roles.get("accounting"),
-        "unaccounted_effects": unaccounted,
-        "uncompared_regions": uncompared,
+        "regions": sorted(hex(entry["region"])
+                          for entry in spec.get("compared", ())),
+        "accounting": fc.accounting(spec, uncompared),
     }
     return {
         "format": FORMAT,
@@ -363,10 +360,8 @@ def evaluate(function: str, experiment: dict, host: Path,
         "identity": identity,
         "original": original,
         "comparison": comparisons,
-        "normalised_roles": {
-            key: value if not isinstance(value, bytes) else value.hex()
-            for key, value in roles.items()
-            if key not in ("context_pre", "context_post", "pre", "post")},
+        "normalised_roles": spec["host"],
+        "unobservable": spec.get("unobservable", ()),
         "evidence": evidence,
         "original_observation": observation,
         "emulated": emulated,
