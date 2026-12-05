@@ -156,8 +156,10 @@ Eu4Status metal_frame_transition(Eu4MetalResources *resources, size_t index,
 /* Incremental execution: create resources after preparation and execute newly
  * supplied typed operations without a future operation array. Allocations earn
  * distinct, non-recycled indices; a destroyed index stays dead. The seed
- * workload declares the programs and targets; callers keep every supplied
- * payload and texture descriptor alive until metal_release(). */
+ * workload declares the programs and targets and remains alive until
+ * metal_release(); supplied dynamic upload payloads need not: creation copies
+ * the descriptor metadata, the level descriptors and, for an index buffer, the
+ * effective index bytes. */
 Eu4Status metal_incremental_create_buffer(Eu4MetalResources *resources,
                                           Eu4Bytes payload, bool index_buffer,
                                           uint32_t *index, char *reason,

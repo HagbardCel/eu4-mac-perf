@@ -3458,10 +3458,6 @@ Eu4Status metal_incremental_create_buffer(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the buffer payload is malformed");
     }
-    if (payload.size > resources->device.maxBufferLength) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the buffer exceeds the device limit");
-    }
     if (resources->buffers.size() >= UINT32_MAX) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the buffer table is full");

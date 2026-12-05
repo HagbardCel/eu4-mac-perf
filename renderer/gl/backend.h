@@ -56,8 +56,10 @@ Eu4Status gl_bind(Eu4GlResources *resources, char *reason, size_t reason_size);
 /* Incremental execution: create resources after preparation and execute newly
  * supplied typed operations without a future operation array. Allocations earn
  * distinct, non-recycled indices for the execution's lifetime; a destroyed
- * index stays dead. The seed workload still declares the programs and targets;
- * the callers keep every supplied payload alive until gl_release(). */
+ * index stays dead. The seed workload declares the programs and targets and
+ * remains alive until gl_release(); supplied dynamic upload payloads need not:
+ * creation copies the descriptor metadata and, for an index buffer, the
+ * effective index bytes the shared validator decodes. */
 Eu4Status gl_incremental_create_buffer(Eu4GlResources *resources, Eu4Bytes payload,
                                        bool index_buffer, uint32_t *index,
                                        char *reason, size_t reason_size);

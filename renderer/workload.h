@@ -431,8 +431,10 @@ bool eu4_uniform_name_matches(const char *captured, const char *canonical,
  *
  * A workload constructed directly from engine state belongs to its producer:
  * `eu4_workload_release` only frees loader-owned storage, so the producer keeps
- * the descriptor arrays and byte views it supplied alive for the whole
- * execution and frees them itself.
+ * the descriptor arrays, programs and targets it supplied alive for the whole
+ * execution and frees them itself. Payloads supplied only to a dynamic
+ * incremental upload (a later create/update) are consumed by that call; the
+ * backend owns the descriptor metadata and effective index bytes it needs.
  */
 Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
                             char *reason, size_t reason_size);

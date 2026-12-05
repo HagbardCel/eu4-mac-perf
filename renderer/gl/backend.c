@@ -396,12 +396,6 @@ static Eu4Status check_supported_workload(const Eu4Workload *workload,
                                         i, reason, reason_size);
         if (status != EU4_OK) return status;
     }
-    for (size_t i = 0; i < workload->buffer_count; i++) {
-        if (workload->buffers[i].bytes.size > (size_t)PTRDIFF_MAX) {
-            return unsupported(reason, reason_size,
-                               "buffer %zu exceeds the native signed size domain", i);
-        }
-    }
     const Eu4GlCapabilities caps = {(GLint)max_attributes,
                                     (GLint)max_texture_units, anisotropy};
     for (size_t i = 0; i < workload->operation_count; i++) {
@@ -550,6 +544,10 @@ static Eu4Status prepare_texture(const Eu4Texture *texture, size_t index,
 
 static Eu4Status allocate_buffer(GLuint *name, Eu4Bytes payload, char *reason,
                                  size_t reason_size) {
+    if (payload.size > (size_t)PTRDIFF_MAX) {
+        return unsupported(reason, reason_size,
+                           "the buffer exceeds the native signed size domain");
+    }
     glGenBuffers(1, name);
     glBindBuffer(GL_ARRAY_BUFFER, *name);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)payload.size, payload.data,
