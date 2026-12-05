@@ -20,6 +20,7 @@ import sys
 import tempfile
 
 from tools.compare import compare_observations, compare_pixels
+from tools.workload_view import prepare as prepare_workload
 from tools.workload_view import view as workload_view
 from tools.evidence import (EvidenceError, admit_output,
                             admitted_output_file, root,
@@ -938,19 +939,27 @@ def check_environment(environment: dict, expected: dict | None) -> None:
                 "inapplicable_environment",
                 f"observed GL {key} {environment.get(key)!r} is not the qualified {value!r}")
 
+def canonical_input(directory: Path, workdir: Path) -> Path:
+    """The prepared canonical workload the trusted hosts admit."""
+    prepared = workdir / "prepared-input"
+    if prepared.exists():
+        return prepared
+    return prepare_workload(directory, prepared)
+
 def execute_gl(case: dict, executable: Path, workdir: Path,
                directory: Path, mode: str,
                observations: list[tuple[int, int]] | None = None) -> tuple:
     """The one GL execution and observation path for both policies."""
     mode_dir = workdir / mode
     mode_dir.mkdir()
-    command = [str(executable), "--input", str(directory), "--out", str(mode_dir),
+    input_dir = canonical_input(directory, workdir)
+    command = [str(executable), "--input", str(input_dir), "--out", str(mode_dir),
                "--mode", mode]
     for operation, target in observations or ():
         command += ["--observe", f"{operation}:{target}"]
     completed = worker.run(
-        command, writable=mode_dir, readable=(directory,), graphics="gl",
-        translated=case["architecture"] == "x86_64")
+        command, writable=mode_dir, readable=(directory, input_dir),
+        graphics="gl", translated=case["architecture"] == "x86_64")
     native_status(mode_dir, completed, f"GL {mode}", jsonl=True)
     try:
         rows = [json.loads(line)
@@ -1151,7 +1160,9 @@ def execute_metal(case: dict, executable: Path, workdir: Path,
     if case.get("translated", False):
         program, translation = translate_case(
             directory, workdir, constants["translator"])
-    readable = (directory, program.parent) if program is not None else (directory,)
+    input_dir = canonical_input(directory, workdir)
+    readable = ((directory, input_dir, program.parent)
+                if program is not None else (directory, input_dir))
     results = []
     environment = {}
     draw_index = 0
@@ -1161,7 +1172,7 @@ def execute_metal(case: dict, executable: Path, workdir: Path,
             draw_index += 1
         run_dir = workdir / name
         run_dir.mkdir()
-        command = [str(executable), "--input", str(directory),
+        command = [str(executable), "--input", str(input_dir),
                    "--out", str(run_dir)]
         if program is not None:
             command += ["--program", str(program)]
