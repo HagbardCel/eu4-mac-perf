@@ -465,6 +465,314 @@ static int run_cube_observation_control(NSString *output, bool inject_error) {
     return 5;
 }
 
+static const char incremental_fill_vertex_glsl[] =
+    "#version 120\nattribute vec2 in_POSITION;\n"
+    "void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
+static const char incremental_fill_fragment_glsl[] =
+    "#version 120\nvoid main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n";
+static const char incremental_fill_vertex_msl[] = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+struct Vin { float2 position [[attribute(0)]]; };
+struct VOut { float4 position [[position]]; };
+vertex VOut vmain(Vin in [[stage_in]]) {
+    VOut out;
+    out.position = float4(in.position, 0.0, 1.0);
+    return out;
+}
+)MSL";
+static const char incremental_fill_fragment_msl[] = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+fragment float4 fmain() { return float4(1.0, 0.0, 0.0, 1.0); }
+)MSL";
+
+static int read_metal_pixels(id<MTLTexture> texture, uint8_t *pixels) {
+    if (texture == nil) return 0;
+    [texture getBytes:pixels bytesPerRow:16
+          fromRegion:MTLRegionMake2D(0, 0, 4, 4) mipmapLevel:0];
+    return 1;
+}
+
+static int run_incremental_metal(NSString *input, NSString *output) {
+    NSData *seed = read_blob(input, "blobs/seed.bgra");
+    NSData *vertices = read_blob(input, "blobs/vertex.bin");
+    if (seed.length != 64 || vertices.length != 120) {
+        fprintf(stderr, "incremental metal fixture inputs are incomplete\n");
+        return 4;
+    }
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (device == nil) {
+        fprintf(stderr, "incremental metal: no device\n");
+        return 4;
+    }
+    char reason[512] = {0};
+    int failures = 0;
+    auto fail = [&](const char *message) {
+        fprintf(stderr, "incremental metal: %s\n", message);
+        failures++;
+    };
+    Eu4Program source = {
+        .vertex = {(const uint8_t *)incremental_fill_vertex_glsl,
+                   sizeof(incremental_fill_vertex_glsl) - 1},
+        .fragment = {(const uint8_t *)incremental_fill_fragment_glsl,
+                     sizeof(incremental_fill_fragment_glsl) - 1}};
+    eu4_workload_set_shader_identities(&source);
+    Eu4MetalProgram program = {};
+    program.vertex = {(const uint8_t *)incremental_fill_vertex_msl,
+                      sizeof(incremental_fill_vertex_msl) - 1};
+    program.fragment = {(const uint8_t *)incremental_fill_fragment_msl,
+                        sizeof(incremental_fill_fragment_msl) - 1};
+    strcpy(program.vertex_entry, "vmain");
+    strcpy(program.fragment_entry, "fmain");
+    memcpy(program.vertex_identity, source.vertex_identity, EU4_HASH_CAP);
+    memcpy(program.fragment_identity, source.fragment_identity, EU4_HASH_CAP);
+    strcpy(program.attributes[0].name, "in_POSITION");
+    program.attributes[0].components = 2;
+    program.constants_binding = EU4_METAL_NO_BINDING;
+    program.uniform_binding = EU4_METAL_NO_BINDING;
+    const Eu4MetalProgram *table[1] = {&program};
+    Eu4Target target = {
+        .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
+        .color_bits = {8, 8, 8, 8}, .color_texture = -1,
+        .initialization = EU4_ATTACHMENT_SEED,
+        .initial_layout = EU4_LAYOUT_BGRA8,
+        .initial_origin = EU4_ORIGIN_LOWER_LEFT,
+        .initial_color = {(const uint8_t *)seed.bytes, 64}};
+    /* The initial geometry covers only the centre; the update grows it to the
+       full quad so the draw's observation changes. */
+    static uint8_t small[120] = {};
+    const float corners[6][2] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {-0.5f, 0.5f},
+                                 {-0.5f, 0.5f},  {0.5f, -0.5f}, {0.5f, 0.5f}};
+    for (size_t i = 0; i < 6; i++) {
+        memcpy(small + i * 20, corners[i], sizeof(corners[i]));
+        float tint[3] = {1.0f, 1.0f, 1.0f};
+        memcpy(small + i * 20 + 8, tint, sizeof(tint));
+    }
+    Eu4Buffer buffers[1] = {{.bytes = {small, sizeof(small)}}};
+    Eu4Attribute attributes[1] = {{
+        .location = 0, .name = "in_POSITION", .enabled = true, .components = 2,
+        .gl_type = 0x1406u, .stride = 20, .buffer_index = 0}};
+    Eu4DrawOperation draw = {};
+    draw.draw = (Eu4Draw){.mode = 4, .count = 6, .index_buffer = EU4_NO_BUFFER,
+                          .instance_count = 1};
+    draw.state = (Eu4State){
+        .blend_src_rgb = 1, .blend_dst_rgb = 0, .blend_src_alpha = 1,
+        .blend_dst_alpha = 0, .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
+        .color_mask = {1, 1, 1, 1}, .depth_func = 0x0203u,
+        .depth_range = {0.0f, 1.0f}, .stencil_func = 0x0207u,
+        .stencil_value_mask = 0xFFFFFFFFu, .stencil_fail = 0x1E00u,
+        .stencil_zfail = 0x1E00u, .stencil_zpass = 0x1E00u,
+        .stencil_write_mask = 0xFFFFFFFFu, .cull_mode = 0x0405u,
+        .front_face = 0x0901u, .polygon_mode_front = 0x1B02u,
+        .polygon_mode_back = 0x1B02u, .alpha_func = 0x0206u, .alpha_ref = 1.0f,
+        .scissor_box = {0, 0, 4, 4}, .viewport = {0, 0, 4, 4},
+        .multisample = false, .gl_captured = true};
+    draw.attributes = attributes;
+    draw.attribute_count = 1;
+    Eu4Operation draw_operation = {.kind = EU4_OP_DRAW};
+    draw_operation.value.draw = draw;
+    Eu4Operation buffer_update = {.kind = EU4_OP_BUFFER_UPDATE};
+    buffer_update.value.buffer_update.buffer = 0;
+    buffer_update.value.buffer_update.offset = 0;
+    buffer_update.value.buffer_update.data = {(const uint8_t *)vertices.bytes,
+                                              (size_t)vertices.length};
+    Eu4Operation buffer_destroy = {.kind = EU4_OP_BUFFER_DESTROY};
+    buffer_destroy.value.buffer_destroy.buffer = 0;
+    Eu4Operation buffer_recreate = {.kind = EU4_OP_BUFFER_RECREATE};
+    buffer_recreate.value.buffer_recreate.buffer = 0;
+    buffer_recreate.value.buffer_recreate.data =
+        {(const uint8_t *)vertices.bytes, (size_t)vertices.length};
+    Eu4Operation immutable_ops[6] = {
+        draw_operation, buffer_update, draw_operation,
+        buffer_destroy, buffer_recreate, draw_operation};
+    Eu4Workload immutable = {
+        .buffers = buffers, .buffer_count = 1,
+        .targets = &target, .target_count = 1,
+        .programs = &source, .program_count = 1,
+        .operations = immutable_ops, .operation_count = 6,
+        .output_target = 0};
+    if (eu4_workload_validate(&immutable, reason, sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "incremental metal immutable invalid: %s\n", reason);
+        return 4;
+    }
+    Eu4Workload seed_workload = immutable;
+    seed_workload.buffers = NULL;
+    seed_workload.buffer_count = 0;
+    seed_workload.operations = NULL;
+    seed_workload.operation_count = 0;
+    Eu4MetalResources *incremental = NULL;
+    if (metal_prepare(device, &seed_workload, table, 1, &incremental, reason,
+                      sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "incremental metal seed failed: %s\n", reason);
+        return 4;
+    }
+    Eu4MetalResources *ordered = NULL;
+    if (metal_prepare(device, &immutable, table, 1, &ordered, reason,
+                      sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "incremental metal ordered failed: %s\n", reason);
+        metal_release(incremental);
+        return 4;
+    }
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    if (queue == nil) {
+        fail("incremental metal: no queue");
+        metal_release(incremental);
+        metal_release(ordered);
+        return 4;
+    }
+    uint8_t first_pixels[64] = {0};
+    uint8_t second_pixels[64] = {0};
+    uint8_t final_pixels[64] = {0};
+    uint32_t buffer = 0;
+    if (metal_incremental_create_buffer(incremental, {small, sizeof(small)},
+                                        &buffer, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fail("incremental metal buffer creation failed");
+    }
+    static uint8_t red[16] = {0, 0, 255, 255, 0, 0, 255, 255,
+                              0, 0, 255, 255, 0, 0, 255, 255};
+    Eu4TextureLevel level = {.level = 0, .width = 2, .height = 2,
+                             .internal_format = 0x8058u,
+                             .layout = EU4_LAYOUT_RGBA8, .compressed = false,
+                             .row_stride = 8, .data = {red, sizeof(red)}};
+    Eu4Texture texture = {.target = 0x0DE1u, .base_level = 0, .max_level = 0,
+                          .levels = &level, .level_count = 1};
+    uint32_t created = 0;
+    if (metal_incremental_create_texture(incremental, &texture, &created, reason,
+                                         sizeof(reason)) != EU4_OK) {
+        fail("incremental metal texture creation failed");
+    }
+    id<MTLCommandBuffer> first = [queue commandBuffer];
+    if (metal_incremental_execute(incremental, &draw_operation, first, reason,
+                                  sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "incremental metal first draw failed: %s\n", reason);
+        failures++;
+    }
+    id<MTLTexture> first_target = nil;
+    if (metal_prepare_readback(incremental, 0, first, &first_target, reason,
+                               sizeof(reason)) != EU4_OK) {
+        fail("incremental metal first readback failed");
+    }
+    [first commit];
+    [first waitUntilCompleted];
+    read_metal_pixels(first_target, first_pixels);
+    if (metal_incremental_complete(incremental, first, reason,
+                                   sizeof(reason)) != EU4_OK) {
+        fail("incremental metal first completion failed");
+    }
+    /* Second submission across the boundary: grow the geometry and draw. */
+    id<MTLCommandBuffer> second = [queue commandBuffer];
+    if (metal_incremental_execute(incremental, &buffer_update, second, reason,
+                                  sizeof(reason)) != EU4_OK ||
+        metal_incremental_execute(incremental, &draw_operation, second, reason,
+                                  sizeof(reason)) != EU4_OK) {
+        fail("incremental metal update/draw failed");
+    }
+    id<MTLTexture> second_target = nil;
+    if (metal_prepare_readback(incremental, 0, second, &second_target, reason,
+                               sizeof(reason)) != EU4_OK) {
+        fail("incremental metal second readback failed");
+    }
+    [second commit];
+    [second waitUntilCompleted];
+    read_metal_pixels(second_target, second_pixels);
+    if (metal_incremental_complete(incremental, second, reason,
+                                   sizeof(reason)) != EU4_OK) {
+        fail("incremental metal second completion failed");
+    }
+    if (memcmp(first_pixels, second_pixels, 64) == 0) {
+        fail("the metal buffer update did not change the observation");
+    }
+    /* Retired references are refused. */
+    uint8_t green[16] = {0, 255, 0, 255, 0, 255, 0, 255,
+                         0, 255, 0, 255, 0, 255, 0, 255};
+    Eu4Operation texture_update = {.kind = EU4_OP_TEXTURE_UPDATE};
+    texture_update.value.texture_update.texture = created;
+    texture_update.value.texture_update.level = 0;
+    texture_update.value.texture_update.data = {green, sizeof(green)};
+    Eu4Operation texture_destroy = {.kind = EU4_OP_TEXTURE_DESTROY};
+    texture_destroy.value.texture_destroy.texture = created;
+    id<MTLCommandBuffer> third = [queue commandBuffer];
+    if (metal_incremental_execute(incremental, &texture_update, third, reason,
+                                  sizeof(reason)) != EU4_OK) {
+        fail("incremental metal texture update failed");
+    }
+    if (metal_incremental_execute(incremental, &texture_destroy, third, reason,
+                                  sizeof(reason)) != EU4_OK ||
+        metal_incremental_execute(incremental, &texture_update, third, reason,
+                                  sizeof(reason)) != EU4_INVALID_INPUT) {
+        fail("a retired metal texture reference was admitted");
+    }
+    if (metal_incremental_execute(incremental, &buffer_destroy, third, reason,
+                                  sizeof(reason)) != EU4_OK ||
+        metal_incremental_execute(incremental, &draw_operation, third, reason,
+                                  sizeof(reason)) != EU4_INVALID_INPUT) {
+        fail("a retired metal buffer reference was admitted");
+    }
+    uint32_t replacement = 0;
+    if (metal_incremental_create_buffer(
+            incremental, {(const uint8_t *)vertices.bytes, 120}, &replacement,
+            reason, sizeof(reason)) != EU4_OK) {
+        fail("incremental metal buffer replacement failed");
+    }
+    Eu4Attribute replacement_attributes[1] = {attributes[0]};
+    replacement_attributes[0].buffer_index = replacement;
+    Eu4Operation replacement_draw = draw_operation;
+    replacement_draw.value.draw.attributes = replacement_attributes;
+    if (metal_incremental_execute(incremental, &replacement_draw, third, reason,
+                                  sizeof(reason)) != EU4_OK) {
+        fail("incremental metal replacement draw failed");
+    }
+    id<MTLTexture> third_target = nil;
+    if (metal_prepare_readback(incremental, 0, third, &third_target, reason,
+                               sizeof(reason)) != EU4_OK) {
+        fail("incremental metal third readback failed");
+    }
+    [third commit];
+    [third waitUntilCompleted];
+    read_metal_pixels(third_target, final_pixels);
+    if (metal_incremental_complete(incremental, third, reason,
+                                   sizeof(reason)) != EU4_OK) {
+        fail("incremental metal third completion failed");
+    }
+    if (memcmp(second_pixels, final_pixels, 64) != 0) {
+        fail("the metal replacement buffer did not preserve the geometry");
+    }
+    /* The equivalent immutable workload in one submission. */
+    id<MTLCommandBuffer> ordered_command = [queue commandBuffer];
+    for (size_t index = 0; index < immutable.operation_count; index++) {
+        if (metal_execute_operation(ordered, index, ordered_command, reason,
+                                    sizeof(reason)) != EU4_OK) {
+            fprintf(stderr, "incremental metal ordered step %zu: %s\n", index,
+                    reason);
+            failures++;
+            break;
+        }
+    }
+    id<MTLTexture> ordered_target = nil;
+    if (metal_prepare_readback(ordered, 0, ordered_command, &ordered_target,
+                               reason, sizeof(reason)) != EU4_OK) {
+        fail("incremental metal ordered readback failed");
+    }
+    [ordered_command commit];
+    [ordered_command waitUntilCompleted];
+    uint8_t ordered_pixels[64] = {0};
+    read_metal_pixels(ordered_target, ordered_pixels);
+    if (memcmp(final_pixels, ordered_pixels, 64) != 0) {
+        fail("incremental metal final differs from the ordered replay");
+    }
+    if (failures == 0) {
+        NSData *data = [NSData dataWithBytes:final_pixels length:64];
+        NSString *path =
+            [output stringByAppendingPathComponent:@"incremental-metal.bgra"];
+        if (![data writeToFile:path atomically:NO]) fail("observation write failed");
+    }
+    metal_release(incremental);
+    metal_release(ordered);
+    return failures == 0 ? 0 : 4;
+}
+
 /* Genuine incremental execution acceptance (GL): initialise from a seed that
  * declares only the program and target, then create resources, execute newly
  * supplied typed operations and observe. The same sequence is replayed as an
@@ -839,7 +1147,9 @@ int main(int argc, char **argv) {
                                                    attributes:nil
                                                         error:NULL];
         if (incremental) {
-            return run_incremental_control(input, output);
+            int gl = run_incremental_control(input, output);
+            int metal = run_incremental_metal(input, output);
+            return gl != 0 ? gl : metal;
         }
         if (capture) {
             return run_capture_control(input, output, depth ? 1 : 0,

@@ -461,6 +461,8 @@ class RenderingTests(unittest.TestCase):
                          (completed.stdout, completed.stderr))
         self.assertTrue((output / "incremental.bgra").is_file(),
                         completed.stderr)
+        self.assertTrue((output / "incremental-metal.bgra").is_file(),
+                        completed.stderr)
 
     def test_buffer_recreation_changes_the_effective_extent(self):
         # A larger declared buffer recreated with a smaller payload is refused

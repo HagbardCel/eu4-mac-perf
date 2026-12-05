@@ -3466,6 +3466,8 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
     synthetic.buffer_count = resources->buffer_descriptors.size();
     synthetic.textures = resources->texture_descriptors.data();
     synthetic.texture_count = resources->texture_descriptors.size();
+    synthetic.operations = const_cast<Eu4Operation *>(operation);
+    synthetic.operation_count = 1;
     Eu4Status status = EU4_OK;
     bool draw_operation = false;
     bool update_operation = false;
@@ -3600,8 +3602,8 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
         resources->workload = &synthetic;
         status = draw_operation ? prepare_draws(resources, detail, sizeof(detail))
                                 : prepare_updates(resources, detail, sizeof(detail));
-        resources->workload = saved;
         if (status != EU4_OK) {
+            resources->workload = saved;
             resources->execution_failed = true;
             return set_reason(reason, reason_size, status,
                               "incremental preparation: %s", detail);
@@ -3609,6 +3611,7 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
         status = draw_operation
                      ? execute_draw(resources, 0, command, detail, sizeof(detail))
                      : execute_update(resources, 0, command, detail, sizeof(detail));
+        resources->workload = saved;
     } else {
         status = execute_lifecycle(resources, operation,
                                    resources->texture_descriptors.data(),
