@@ -220,9 +220,9 @@ struct Eu4MetalResources {
     /* Incremental runtime tables: seed entries mirror the workload; later
      * allocations append distinct, non-recycled indices. */
     std::vector<Eu4Buffer> buffer_descriptors;
-    std::vector<uint8_t> buffer_alive;
+    std::vector<Eu4Liveness> buffer_alive;
     std::vector<Eu4Texture> texture_descriptors;
-    std::vector<uint8_t> texture_alive;
+    std::vector<Eu4Liveness> texture_alive;
     std::vector<const Eu4MetalProgram *> supplied_programs;
     size_t seed_buffer_count = 0;
     size_t seed_texture_count = 0;
@@ -3573,10 +3573,10 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
     const bool update_operation = operation->kind == EU4_OP_BUFFER_UPDATE ||
                                   operation->kind == EU4_OP_TEXTURE_UPDATE;
     Eu4AdmissionState state = {
-        (const Eu4Bytes *)resources->buffer_descriptors.data(),
-        (const bool *)resources->buffer_alive.data(),
+        resources->buffer_descriptors.data(),
+        resources->buffer_alive.data(),
         resources->texture_descriptors.data(),
-        (const bool *)resources->texture_alive.data(),
+        resources->texture_alive.data(),
         resources->buffer_descriptors.size(),
         resources->texture_descriptors.size(),
         false, false};

@@ -1558,7 +1558,7 @@ static Eu4Status validate_draw_descriptor(const Eu4Workload *workload,
                                           const Eu4Attribute *attributes,
                                           size_t attribute_count,
                                           const uint8_t *index_bytes,
-                                          size_t index_size, const Eu4Bytes *current, char *reason,
+                                          size_t index_size, const Eu4Buffer *current, char *reason,
                                           size_t reason_size) {
     if (attribute_count > INT32_MAX ||
         (attribute_count > 0 && attributes == NULL)) {
@@ -1593,7 +1593,7 @@ static Eu4Status validate_draw_descriptor(const Eu4Workload *workload,
                         @"indexed draw references a missing index buffer");
         }
         const Eu4Bytes indexes = current != NULL
-            ? current[draw->index_buffer]
+            ? current[draw->index_buffer].bytes
             : workload->buffers[draw->index_buffer].bytes;
         const uint8_t *bytes = index_bytes != NULL ? index_bytes : indexes.data;
         size_t size = index_bytes != NULL ? index_size : indexes.size;
@@ -1710,7 +1710,7 @@ static Eu4Status validate_draw_descriptor(const Eu4Workload *workload,
                             @"attribute %zu span overflows", i);
             }
             const Eu4Bytes bound = current != NULL
-                ? current[item->buffer_index]
+                ? current[item->buffer_index].bytes
                 : workload->buffers[item->buffer_index].bytes;
             if (end > bound.size) {
                 return fail(reason, reason_size,
@@ -1730,7 +1730,7 @@ static Eu4Status validate_draw_descriptor(const Eu4Workload *workload,
 static Eu4Status validate_draw_operation(const Eu4Workload *workload,
                                          const Eu4DrawOperation *draw,
                                          const uint8_t *index_bytes,
-                                         size_t index_size, const Eu4Bytes *current, char *reason,
+                                         size_t index_size, const Eu4Buffer *current, char *reason,
                                          size_t reason_size) {
     Eu4Status status = validate_draw_descriptor(
         workload, &draw->draw, draw->attributes, draw->attribute_count,
@@ -1898,7 +1898,7 @@ Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
             return fail(reason, reason_size,
                         @"operation %zu updates a destroyed buffer", ordinal);
         }
-        size_t size = state->buffers[update->buffer].size;
+        size_t size = state->buffers[update->buffer].bytes.size;
         if (!valid_bytes(update->data) || update->offset > size ||
             update->data.size > size - update->offset) {
             return fail(reason, reason_size,
@@ -2091,11 +2091,13 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
        effective indices a later draw decodes. */
     bool *indexed = (bool *)calloc(workload->buffer_count == 0 ? 1 :
                                    workload->buffer_count, sizeof(bool));
-    bool *alive = (bool *)calloc(workload->buffer_count == 0 ? 1 :
-                                 workload->buffer_count, sizeof(bool));
-    bool *texture_alive = (bool *)calloc(workload->texture_count == 0 ? 1 :
-                                         workload->texture_count, sizeof(bool));
-    Eu4Bytes *current = (Eu4Bytes *)calloc(
+    Eu4Liveness *alive = (Eu4Liveness *)calloc(
+        workload->buffer_count == 0 ? 1 : workload->buffer_count,
+        sizeof(Eu4Liveness));
+    Eu4Liveness *texture_alive = (Eu4Liveness *)calloc(
+        workload->texture_count == 0 ? 1 : workload->texture_count,
+        sizeof(Eu4Liveness));
+    Eu4Buffer *current = (Eu4Buffer *)calloc(
         workload->buffer_count == 0 ? 1 : workload->buffer_count,
         sizeof(Eu4Bytes));
     uint8_t **effective = (uint8_t **)calloc(workload->buffer_count == 0 ? 1 :
@@ -2110,10 +2112,10 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
         return fail(reason, reason_size, @"out of memory");
     }
     for (size_t i = 0; i < workload->buffer_count; i++) {
-        alive[i] = true;
-        current[i] = workload->buffers[i].bytes;
+        alive[i] = 1;
+        current[i] = workload->buffers[i];
     }
-    for (size_t i = 0; i < workload->texture_count; i++) texture_alive[i] = true;
+    for (size_t i = 0; i < workload->texture_count; i++) texture_alive[i] = 1;
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
         if (operation->kind == EU4_OP_DRAW &&
@@ -2135,7 +2137,8 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             operation->value.draw.draw.index_buffer < workload->buffer_count &&
             effective[operation->value.draw.draw.index_buffer] != NULL) {
             index_bytes = effective[operation->value.draw.draw.index_buffer];
-            index_size = current[operation->value.draw.draw.index_buffer].size;
+            index_size =
+                current[operation->value.draw.draw.index_buffer].bytes.size;
         }
         result = eu4_workload_admit_operation(workload, &state, operation, i,
                                               index_bytes, index_size, reason,
@@ -2149,7 +2152,7 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
         if (operation->kind == EU4_OP_BUFFER_UPDATE) {
             const Eu4BufferUpdate *update = &operation->value.buffer_update;
             if (update->data.size == 0 || !indexed[update->buffer]) continue;
-            size_t size = current[update->buffer].size;
+            size_t size = current[update->buffer].bytes.size;
             if (effective[update->buffer] == NULL) {
                 effective[update->buffer] =
                     (uint8_t *)malloc(size == 0 ? 1 : size);
@@ -2157,7 +2160,8 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                     result = fail(reason, reason_size, @"out of memory");
                     break;
                 }
-                memcpy(effective[update->buffer], current[update->buffer].data,
+                memcpy(effective[update->buffer],
+                       current[update->buffer].bytes.data,
                        size);
             }
             memcpy(effective[update->buffer] + update->offset,
@@ -2165,24 +2169,24 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             continue;
         }
         if (operation->kind == EU4_OP_BUFFER_DESTROY) {
-            alive[operation->value.buffer_destroy.buffer] = false;
+            alive[operation->value.buffer_destroy.buffer] = 0;
             continue;
         }
         if (operation->kind == EU4_OP_BUFFER_RECREATE) {
             const Eu4BufferRecreate *recreate =
                 &operation->value.buffer_recreate;
-            current[recreate->buffer] = recreate->data;
+            current[recreate->buffer].bytes = recreate->data;
             free(effective[recreate->buffer]);
             effective[recreate->buffer] = NULL;
-            alive[recreate->buffer] = true;
+            alive[recreate->buffer] = 1;
             continue;
         }
         if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
-            texture_alive[operation->value.texture_destroy.texture] = false;
+            texture_alive[operation->value.texture_destroy.texture] = 0;
             continue;
         }
         if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
-            texture_alive[operation->value.texture_recreate.texture] = true;
+            texture_alive[operation->value.texture_recreate.texture] = 1;
             continue;
         }
     }

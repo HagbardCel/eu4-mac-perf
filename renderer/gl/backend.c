@@ -102,9 +102,9 @@ struct Eu4GlResources {
     size_t buffer_capacity;
     size_t texture_capacity;
     Eu4Buffer *buffer_descriptors;
-    bool *buffer_alive;
+    Eu4Liveness *buffer_alive;
     Eu4Texture *texture_descriptors;
-    bool *texture_alive;
+    Eu4Liveness *texture_alive;
     bool incremental;  /* immutable execution mode fixed at preparation */
 };
 
@@ -1471,7 +1471,7 @@ static bool grow_buffer_tables(Eu4GlResources *resources, size_t next) {
                                         (next + 1) * sizeof(GLuint));
     Eu4Buffer *descriptors = (Eu4Buffer *)realloc(
         resources->buffer_descriptors, (next + 1) * sizeof(Eu4Buffer));
-    bool *alive = (bool *)realloc(resources->buffer_alive,
+    Eu4Liveness *alive = (Eu4Liveness *)realloc(resources->buffer_alive,
                                   (next + 1) * sizeof(bool));
     if (buffers == NULL || descriptors == NULL || alive == NULL) {
         if (buffers != NULL) resources->buffers = buffers;
@@ -1490,7 +1490,7 @@ static bool grow_texture_tables(Eu4GlResources *resources, size_t next) {
                                          (next + 1) * sizeof(GLuint));
     Eu4Texture *descriptors = (Eu4Texture *)realloc(
         resources->texture_descriptors, (next + 1) * sizeof(Eu4Texture));
-    bool *alive = (bool *)realloc(resources->texture_alive,
+    Eu4Liveness *alive = (Eu4Liveness *)realloc(resources->texture_alive,
                                   (next + 1) * sizeof(bool));
     if (textures == NULL || descriptors == NULL || alive == NULL) {
         if (textures != NULL) resources->textures = textures;
@@ -1618,7 +1618,7 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
     synthetic.texture_count = resources->texture_capacity;
     Eu4Status status = EU4_OK;
     Eu4AdmissionState state = {
-        (const Eu4Bytes *)resources->buffer_descriptors,
+        resources->buffer_descriptors,
         resources->buffer_alive,
         resources->texture_descriptors,
         resources->texture_alive,

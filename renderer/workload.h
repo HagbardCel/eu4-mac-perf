@@ -42,8 +42,6 @@ typedef struct {
 
 /* The incremental and ordered paths view a buffer table as its current byte
  * extents; a one-member descriptor has the same layout as its payload view. */
-_Static_assert(sizeof(Eu4Buffer) == sizeof(Eu4Bytes),
-               "buffer descriptor and payload view must share a layout");
 
 #define EU4_NO_BUFFER UINT32_MAX
 
@@ -463,11 +461,15 @@ Eu4Status eu4_workload_admit_seed(const Eu4Workload *workload, char *reason,
 /* The current admission state for one operation sequence. The ordered path
  * supplies its temporal views; an incremental path supplies its live runtime
  * descriptors. Both use the same per-operation admission. */
+/* The one liveness element type shared by the admission state and the backend
+ * tables; the values are exactly 0 (retired) and 1 (alive). */
+typedef uint8_t Eu4Liveness;
+
 typedef struct {
-    const Eu4Bytes *buffers;      /* current buffer extents and payloads */
-    const bool *buffer_alive;
+    const Eu4Buffer *buffers;     /* current buffer descriptors */
+    const Eu4Liveness *buffer_alive;
     const Eu4Texture *textures;   /* current texture descriptors */
-    const bool *texture_alive;
+    const Eu4Liveness *texture_alive;
     size_t buffer_count;
     size_t texture_count;
     bool allow_recreation;        /* ordered temporal slots only */
