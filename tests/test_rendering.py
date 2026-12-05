@@ -446,6 +446,22 @@ class RenderingTests(unittest.TestCase):
                                      (boundary, backend))
 
 
+    def test_incremental_execution_matches_the_ordered_replay(self):
+        # The direct host initialises from a seed that declares only a program
+        # and target, then creates resources, executes newly supplied typed
+        # operations and observes. The same sequence replayed as an immutable
+        # ordered workload must agree at every observation.
+        direct = support.direct(self)
+        output = support.scratch(self)
+        completed = subprocess.run(
+            [str(direct), "--incremental", "--input",
+             str(support.FIXTURES / "tiny-gl"), "--out", str(output)],
+            capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0,
+                         (completed.stdout, completed.stderr))
+        self.assertTrue((output / "incremental.bgra").is_file(),
+                        completed.stderr)
+
     def test_buffer_recreation_changes_the_effective_extent(self):
         # A larger declared buffer recreated with a smaller payload is refused
         # for a draw whose span no longer fits; a smaller declared buffer

@@ -1241,7 +1241,7 @@ static Eu4Status bind_draw(Eu4GlResources *resources,
     for (size_t i = 0; i < draw->texture_binding_count; i++) {
         const Eu4TextureBinding *binding = &draw->texture_bindings[i];
         const Eu4Texture *texture =
-            &resources->workload->textures[binding->texture_index];
+            &resources->texture_descriptors[binding->texture_index];
         glActiveTexture(GL_TEXTURE0 + binding->unit);
         apply_sampler_state(resources, texture->target,
                             resources->textures[binding->texture_index],
@@ -1320,7 +1320,7 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
     }
     if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
         const Eu4TextureUpdate *update = &operation->value.texture_update;
-        const Eu4Texture *texture = &resources->workload->textures[update->texture];
+        const Eu4Texture *texture = &resources->texture_descriptors[update->texture];
         GLuint handle = resources->textures[update->texture];
         if (handle == 0) {
             return fail(reason, reason_size,
@@ -1400,7 +1400,7 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
         if (recreate->texture >= resources->workload->texture_count) {
             return fail(reason, reason_size, "a recreate names a missing texture");
         }
-        const Eu4Texture *texture = &resources->workload->textures[recreate->texture];
+        const Eu4Texture *texture = &resources->texture_descriptors[recreate->texture];
         if (texture_storage_only(texture)) {
             return fail(reason, reason_size,
                         "a target-backed texture cannot be recreated");
@@ -1601,7 +1601,7 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
             if (status != EU4_OK) return status;
             entry->representative = 0;
         }
-        status = apply_uniform_interface(resources->workload, entry->uniforms,
+        status = apply_uniform_interface(&synthetic, entry->uniforms,
                                          entry->uniform_count, draw, false,
                                          reason, reason_size);
         if (status != EU4_OK) return status;
@@ -1690,7 +1690,10 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
                            "the operation kind is not incrementally executable");
     }
     char detail[512] = {0};
+    const Eu4Workload *saved = resources->workload;
+    resources->workload = &synthetic;
     status = execute_operation(resources, operation, detail, sizeof(detail));
+    resources->workload = saved;
     if (status != EU4_OK) {
         resources->execution_failed = true;
         return set_reason(reason, reason_size, status,

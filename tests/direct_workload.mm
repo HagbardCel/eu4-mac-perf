@@ -465,15 +465,354 @@ static int run_cube_observation_control(NSString *output, bool inject_error) {
     return 5;
 }
 
+/* Genuine incremental execution acceptance (GL): initialise from a seed that
+ * declares only the program and target, then create resources, execute newly
+ * supplied typed operations and observe. The same sequence is replayed as an
+ * immutable ordered workload and the observations must agree. */
+static int run_incremental_control(NSString *input, NSString *output) {
+    NSData *seed __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/seed.bgra");
+    NSData *vertices __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/vertex.bin");
+    NSData *texture __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/capture-texture.rgba");
+    NSData *vertex_source __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/capture.vert");
+    NSData *fragment_source __attribute__((objc_precise_lifetime)) =
+        read_blob(input, "blobs/capture.frag");
+    if (seed.length != 64 || vertices.length != 120 || texture.length != 16 ||
+        vertex_source.length == 0 || fragment_source.length == 0) {
+        fprintf(stderr, "incremental control fixture inputs are incomplete\n");
+        return 4;
+    }
+    void *context = NULL, *pixel_format = NULL;
+    char reason[512] = {0};
+    if (eu4_gl_context_open(&context, &pixel_format, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fprintf(stderr, "incremental control: %s\n", reason);
+        return 4;
+    }
+    CGLSetCurrentContext((CGLContextObj)context);
+    int failures = 0;
+    auto fail = [&](const char *message) {
+        fprintf(stderr, "incremental control: %s\n", message);
+        failures++;
+    };
+    Eu4Buffer share_buffers[2] = {};
+    Eu4Attribute share_attributes[3] = {};
+    Eu4Workload base;
+    Eu4Target target;
+    Eu4Program program;
+    Eu4Operation draw_operation;
+    fill_shared_workload(&base, &target, &program, &draw_operation, seed,
+                         vertices, share_buffers, share_attributes);
+    program = (Eu4Program){.vertex = borrowed(vertex_source),
+                           .fragment = borrowed(fragment_source)};
+    eu4_workload_set_shader_identities(&program);
+    Eu4TextureLevel level = {
+        .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
+        .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
+        .data = {(const uint8_t *)texture.bytes, 4u * 4u}};
+    Eu4SamplerState sampler = {
+        .min_filter = 0x2600u, .mag_filter = 0x2600u, .wrap_s = 0x812Fu,
+        .wrap_t = 0x812Fu, .wrap_r = 0x812Fu, .min_lod = -1000.0f,
+        .max_lod = 1000.0f, .lod_bias = 0.0f, .compare_mode = 0,
+        .compare_func = 0x0203u, .anisotropy = 1.0f, .gl_sampler_captured = true,
+    };
+    Eu4TextureBinding bindings[2] = {
+        {.unit = 0, .texture_index = 0, .sampler = sampler},
+        {.unit = 1, .texture_index = 0, .sampler = sampler},
+    };
+    Eu4SamplerBinding samplers[2] = {{.name = "MapSampler", .unit = 0},
+                                     {.name = "OtherSampler", .unit = 1}};
+    float scale = 0.1f;
+    Eu4Uniform uniforms[1] = {
+        {.name = "u_Scale", .scalar = EU4_UNIFORM_FLOAT, .rows = 1,
+         .columns = 1, .elements = 1,
+         .data = {(const uint8_t *)&scale, sizeof(scale)}},
+    };
+    share_attributes[2] = (Eu4Attribute){
+        .location = 2, .name = "in_CONST", .enabled = false, .components = 4,
+        .buffer_index = EU4_NO_BUFFER, .constant = true,
+        .constant_value = {1.0f, 1.0f, 1.0f, 1.0f}};
+    Eu4DrawOperation* draw = &draw_operation.value.draw;
+    draw->attribute_count = 3;
+    draw->uniforms = uniforms;
+    draw->uniform_count = 1;
+    draw->texture_bindings = bindings;
+    draw->texture_binding_count = 2;
+    draw->samplers = samplers;
+    draw->sampler_count = 2;
+    draw->state.blend = true;
+    draw->state.blend_src_rgb = 1;
+    draw->state.blend_dst_rgb = 1;
+    draw->state.blend_src_alpha = 1;
+    draw->state.blend_dst_alpha = 1;
+
+    /* The immutable equivalent declares the same initial state and operations. */
+    Eu4Buffer immutable_buffers[1] = {share_buffers[0]};
+    immutable_buffers[0].bytes = {(const uint8_t *)vertices.bytes,
+                                  (size_t)vertices.length};
+    Eu4Texture immutable_textures[1] = {{.target = 0x0DE1u, .base_level = 0,
+                                         .max_level = 0, .levels = &level,
+                                         .level_count = 1}};
+    uint8_t moved[120];
+    memcpy(moved, vertices.bytes, sizeof(moved));
+    for (size_t i = 0; i < 6; i++) {
+        float x = 0.0f;
+        memcpy(&x, moved + i * 20, sizeof(x));
+        x += 0.5f;
+        memcpy(moved + i * 20, &x, sizeof(x));
+    }
+    uint8_t green[16] = {0, 255, 0, 255, 0, 255, 0, 255,
+                         0, 255, 0, 255, 0, 255, 0, 255};
+    uint8_t blue[16] = {0, 0, 255, 255, 0, 0, 255, 255,
+                        0, 0, 255, 255, 0, 0, 255, 255};
+    Eu4Operation immutable_ops[12] = {};
+    size_t immutable_count = 0;
+    Eu4Operation* first_draw = &immutable_ops[immutable_count++];
+    *first_draw = draw_operation;
+    first_draw->value.draw.attributes = share_attributes;
+    Eu4Operation* buffer_update = &immutable_ops[immutable_count++];
+    buffer_update->kind = EU4_OP_BUFFER_UPDATE;
+    buffer_update->value.buffer_update.buffer = 0;
+    buffer_update->value.buffer_update.offset = 0;
+    buffer_update->value.buffer_update.data = {moved, sizeof(moved)};
+    Eu4Operation* texture_update = &immutable_ops[immutable_count++];
+    texture_update->kind = EU4_OP_TEXTURE_UPDATE;
+    texture_update->value.texture_update.texture = 0;
+    texture_update->value.texture_update.level = 0;
+    texture_update->value.texture_update.data = {green, sizeof(green)};
+    Eu4Operation* second_draw = &immutable_ops[immutable_count++];
+    *second_draw = *first_draw;
+    immutable_ops[immutable_count++].kind = EU4_OP_FRAME;
+    Eu4Operation* third_draw = &immutable_ops[immutable_count++];
+    *third_draw = *first_draw;
+    immutable_ops[immutable_count].kind = EU4_OP_TEXTURE_DESTROY;
+    immutable_ops[immutable_count++].value.texture_destroy.texture = 0;
+    Eu4Operation* texture_recreate = &immutable_ops[immutable_count++];
+    texture_recreate->kind = EU4_OP_TEXTURE_RECREATE;
+    texture_recreate->value.texture_recreate.texture = 0;
+    texture_recreate->value.texture_recreate.data = {blue, sizeof(blue)};
+    Eu4Operation* fourth_draw = &immutable_ops[immutable_count++];
+    *fourth_draw = *first_draw;
+    immutable_ops[immutable_count].kind = EU4_OP_BUFFER_DESTROY;
+    immutable_ops[immutable_count++].value.buffer_destroy.buffer = 0;
+    Eu4Operation* buffer_recreate = &immutable_ops[immutable_count++];
+    buffer_recreate->kind = EU4_OP_BUFFER_RECREATE;
+    buffer_recreate->value.buffer_recreate.buffer = 0;
+    buffer_recreate->value.buffer_recreate.data =
+        {(const uint8_t *)vertices.bytes, (size_t)vertices.length};
+    Eu4Operation* fifth_draw = &immutable_ops[immutable_count++];
+    *fifth_draw = *first_draw;
+    Eu4Workload immutable = base;
+    immutable.buffers = immutable_buffers;
+    immutable.buffer_count = 1;
+    immutable.textures = immutable_textures;
+    immutable.texture_count = 1;
+    immutable.operations = immutable_ops;
+    immutable.operation_count = immutable_count;
+    if (eu4_workload_validate(&immutable, reason, sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "incremental immutable workload invalid: %s\n", reason);
+        eu4_gl_context_close(context, pixel_format);
+        return 4;
+    }
+    Eu4Workload seed_workload = base;
+    seed_workload.operations = NULL;
+    seed_workload.operation_count = 0;
+    seed_workload.buffers = NULL;
+    seed_workload.buffer_count = 0;
+    seed_workload.textures = NULL;
+    seed_workload.texture_count = 0;
+    seed_workload.programs = &program;
+    seed_workload.program_count = 1;
+    /* The seed declares only admitted programs and targets; the common ordered
+       validation requires an operation, and the incremental caller supplies
+       operations after preparation. */
+    Eu4GlResources *incremental = NULL;
+    Eu4GlResources *ordered = NULL;
+    if (gl_prepare(&seed_workload, &incremental, reason, sizeof(reason)) !=
+            EU4_OK ||
+        gl_prepare(&immutable, &ordered, reason, sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "incremental preparation failed: %s\n", reason);
+        gl_release(incremental);
+        gl_release(ordered);
+        eu4_gl_context_close(context, pixel_format);
+        return 4;
+    }
+    uint8_t incremental_pixels[64];
+    uint8_t ordered_pixels[64];
+    auto compare = [&](const char* name) {
+        if (gl_read_target(incremental, 0, incremental_pixels, reason,
+                           sizeof(reason)) != EU4_OK ||
+            gl_read_target(ordered, 0, ordered_pixels, reason,
+                           sizeof(reason)) != EU4_OK) {
+            fail("readback failed");
+            return;
+        }
+        if (memcmp(incremental_pixels, ordered_pixels, 64) != 0) {
+            fprintf(stderr, "incremental %s differs from the ordered replay\n",
+                    name);
+            failures++;
+        }
+    };
+    auto step = [&](size_t index) {
+        if (gl_execute_operation(ordered, index, reason, sizeof(reason)) !=
+            EU4_OK) {
+            fprintf(stderr, "ordered step %zu failed: %s\n", index, reason);
+            failures++;
+        }
+    };
+    uint32_t buffer = 0, created = 0;
+    if (gl_incremental_create_buffer(
+            incremental,
+            {(const uint8_t *)vertices.bytes, (size_t)vertices.length}, &buffer,
+            reason, sizeof(reason)) != EU4_OK) {
+        fail("incremental buffer creation failed");
+    }
+    Eu4Texture created_texture = {.target = 0x0DE1u, .base_level = 0,
+                                  .max_level = 0, .levels = &level,
+                                  .level_count = 1};
+    if (gl_incremental_create_texture(incremental, &created_texture, &created,
+                                      reason, sizeof(reason)) != EU4_OK) {
+        fail("incremental texture creation failed");
+    }
+    Eu4Operation first = draw_operation;
+    first.value.draw.attributes = share_attributes;
+    step(0);
+    Eu4Status first_status =
+        gl_incremental_execute(incremental, &first, reason, sizeof(reason));
+    if (first_status != EU4_OK) {
+        fprintf(stderr, "incremental first draw failed: %d: %s\n",
+                (int)first_status, reason);
+        failures++;
+    }
+    compare("initial");
+    uint8_t first_pixels[64];
+    memcpy(first_pixels, incremental_pixels, sizeof(first_pixels));
+    Eu4Operation second = first;
+    if (gl_incremental_execute(incremental, buffer_update, reason,
+                               sizeof(reason)) != EU4_OK ||
+        gl_incremental_execute(incremental, texture_update, reason,
+                               sizeof(reason)) != EU4_OK) {
+        fail("incremental update failed");
+    }
+    step(1);
+    step(2);
+    step(3);
+    if (gl_incremental_execute(incremental, &second, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fail("incremental second draw failed");
+    }
+    compare("updated");
+    if (memcmp(first_pixels, incremental_pixels, 64) == 0) {
+        fail("the updates did not change the observation");
+    }
+    uint8_t second_pixels[64];
+    memcpy(second_pixels, incremental_pixels, sizeof(second_pixels));
+    Eu4Operation frame = {.kind = EU4_OP_FRAME};
+    if (gl_incremental_execute(incremental, &frame, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fail("incremental frame failed");
+    }
+    step(4);
+    compare("post-frame-attachment");
+    if (memcmp(second_pixels, incremental_pixels, 64) != 0) {
+        fail("the frame boundary did not preserve the attachment");
+    }
+    Eu4Operation third = first;
+    step(5);
+    if (gl_incremental_execute(incremental, &third, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fail("incremental post-frame draw failed");
+    }
+    compare("post-frame");
+    Eu4Operation texture_destroy = {.kind = EU4_OP_TEXTURE_DESTROY};
+    texture_destroy.value.texture_destroy.texture = created;
+    if (gl_incremental_execute(incremental, &texture_destroy, reason,
+                               sizeof(reason)) != EU4_OK) {
+        fail("incremental texture destroy failed");
+    }
+    Eu4Operation retired = first;
+    if (gl_incremental_execute(incremental, &retired, reason, sizeof(reason)) !=
+        EU4_INVALID_INPUT) {
+        fail("a retired texture reference was admitted");
+    }
+    uint32_t replacement = 0;
+    Eu4TextureLevel blue_level = level;
+    blue_level.data = {blue, sizeof(blue)};
+    Eu4Texture blue_texture = created_texture;
+    blue_texture.levels = &blue_level;
+    if (gl_incremental_create_texture(incremental, &blue_texture, &replacement,
+                                      reason, sizeof(reason)) != EU4_OK) {
+        fail("incremental texture replacement failed");
+    }
+    Eu4TextureBinding replacement_bindings[2] = {bindings[0], bindings[1]};
+    replacement_bindings[0].texture_index = replacement;
+    replacement_bindings[1].texture_index = replacement;
+    Eu4Operation fourth = first;
+    fourth.value.draw.texture_bindings = replacement_bindings;
+    step(6);
+    step(7);
+    step(8);
+    if (gl_incremental_execute(incremental, &fourth, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fail("incremental replacement draw failed");
+    }
+    compare("replaced-texture");
+    Eu4Operation buffer_destroy = {.kind = EU4_OP_BUFFER_DESTROY};
+    buffer_destroy.value.buffer_destroy.buffer = buffer;
+    if (gl_incremental_execute(incremental, &buffer_destroy, reason,
+                               sizeof(reason)) != EU4_OK) {
+        fail("incremental buffer destroy failed");
+    }
+    if (gl_incremental_execute(incremental, &fourth, reason, sizeof(reason)) !=
+        EU4_INVALID_INPUT) {
+        fail("a retired buffer reference was admitted");
+    }
+    uint32_t new_buffer = 0;
+    if (gl_incremental_create_buffer(
+            incremental,
+            {(const uint8_t *)vertices.bytes, (size_t)vertices.length},
+            &new_buffer, reason, sizeof(reason)) != EU4_OK) {
+        fail("incremental buffer replacement failed");
+    }
+    Eu4Attribute replacement_attributes[3] = {
+        share_attributes[0], share_attributes[1], share_attributes[2]};
+    replacement_attributes[0].buffer_index = new_buffer;
+    replacement_attributes[1].buffer_index = new_buffer;
+    Eu4Operation fifth = fourth;
+    fifth.value.draw.attributes = replacement_attributes;
+    step(9);
+    step(10);
+    step(11);
+    if (gl_incremental_execute(incremental, &fifth, reason, sizeof(reason)) !=
+        EU4_OK) {
+        fail("incremental replacement-buffer draw failed");
+    }
+    compare("replaced-buffer");
+    if (failures == 0) {
+        NSData *data = [NSData dataWithBytes:incremental_pixels length:64];
+        NSString *path = [output stringByAppendingPathComponent:@"incremental.bgra"];
+        if (![data writeToFile:path atomically:NO]) fail("observation write failed");
+    }
+    gl_release(incremental);
+    gl_release(ordered);
+    eu4_gl_context_close(context, pixel_format);
+    return failures == 0 ? 0 : 4;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
         bool capture = false, depth = false, rgb_texture = false;
+        bool incremental = false;
         bool cube_observation = false, preexisting_error = false;
         for (int i = 1; i < argc; i++) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
-            if ([flag isEqualToString:@"--capture"]) capture = true;
+            if ([flag isEqualToString:@"--incremental"]) incremental = true;
+            else if ([flag isEqualToString:@"--capture"]) capture = true;
             else if ([flag isEqualToString:@"--depth"]) depth = true;
             else if ([flag isEqualToString:@"--rgb-texture"]) rgb_texture = true;
             else if ([flag isEqualToString:@"--observe-cube-inconsistent"])
@@ -499,6 +838,9 @@ int main(int argc, char **argv) {
                                   withIntermediateDirectories:YES
                                                    attributes:nil
                                                         error:NULL];
+        if (incremental) {
+            return run_incremental_control(input, output);
+        }
         if (capture) {
             return run_capture_control(input, output, depth ? 1 : 0,
                                        rgb_texture ? 1 : 0);
