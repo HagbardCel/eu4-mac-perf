@@ -1001,9 +1001,10 @@ static GLint uniform_location(GLuint program, const char *name, const char *suff
 
 static Eu4Status collect_interface(Eu4GlObservation *observation, GLuint program,
                                    int phase, GLint count, char *reason, size_t size) {
-    if (count < 0 || count > 4096 ||
-        (count && query_int(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS) < 1))
-        return unsupported(reason, size, "uniform_count_unsupported");
+    GLint maximum = 0;
+    glGetProgramiv(program, GL_ACTIVE_UNIFORM_MAX_LENGTH, &maximum);
+    if (count < 0 || count > 4096 || (count && (maximum < 1 || maximum > EU4_NAME_CAP)))
+        return unsupported(reason, size, "uniform_interface_extent_unsupported");
     Eu4GlUniformWitness *rows = take(observation, (size_t)count * sizeof(*rows));
     if (rows == NULL) return execution(reason, size, "out_of_memory");
     observation->interface[phase] = rows;
@@ -1015,7 +1016,7 @@ static Eu4Status collect_interface(Eu4GlObservation *observation, GLuint program
         row->probe_location = -1;
         observation->interface_count[phase]++;
         if (row->extent < 1 || row->extent > 512 || length < 1 ||
-            length >= (GLsizei)sizeof(row->name) - 1 || !simple_uniform_name(row->name))
+            length >= (GLsizei)sizeof(row->name) || !simple_uniform_name(row->name))
             return unsupported(reason, size, "uniform_interface_unsupported %s", row->name);
         const char *suffix = strstr(row->name, "[0]");
         if (!suffix && row->extent > 1)
