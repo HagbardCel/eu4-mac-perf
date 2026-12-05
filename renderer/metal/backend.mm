@@ -864,6 +864,12 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
         reconstructed ? EU4_UNSUPPORTED : EU4_INVALID_INPUT;
     for (size_t i = 0; i < draw->attribute_count; i++) {
         const Eu4Attribute *item = &draw->attributes[i];
+        /* Constant generic attributes feed the same native location domain. */
+        if (item->location > EU4_METAL_MAX_BUFFER_INDEX) {
+            return set_reason(reason, reason_size, mismatch,
+                              "attribute location %u is outside the Metal "
+                              "attribute domain", item->location);
+        }
         if (item->enabled == false) continue;
         if (item->integer) {
             return set_reason(reason, reason_size, mismatch,
@@ -878,11 +884,6 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
             return set_reason(reason, reason_size, mismatch,
                               "a normalized vertex attribute has no reconstructed "
                               "integer representation");
-        }
-        if (item->location > EU4_METAL_MAX_BUFFER_INDEX) {
-            return set_reason(reason, reason_size, mismatch,
-                              "attribute location %u is outside the Metal "
-                              "attribute domain", item->location);
         }
     }
     for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX;
@@ -3373,8 +3374,12 @@ Eu4Status metal_prepare_incremental(id<MTLDevice> device,
                                    size_t program_count,
                                    Eu4MetalResources **out, char *reason,
                                    size_t reason_size) {
-    Eu4Status status = metal_prepare(device, workload, programs, program_count,
-                                     out, reason, reason_size);
+    if (out != NULL) *out = NULL;
+    Eu4Status status = eu4_workload_admit_seed(workload, reason, reason_size);
+    if (status == EU4_OK) {
+        status = metal_prepare(device, workload, programs, program_count, out,
+                               reason, reason_size);
+    }
     if (status == EU4_OK) (*out)->incremental = true;
     return status;
 }
@@ -3601,6 +3606,28 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
             program.description = resolved;
             program.reconstructed = reconstructed;
         }
+        /* Establish the sampler's required mip depth against the prepared
+           allocation and admit the remaining sampler capabilities before any
+           submission state changes. */
+        const bool captured = !program.reconstructed;
+        for (size_t j = 0; j < draw->texture_binding_count; j++) {
+            const Eu4TextureBinding *binding = &draw->texture_bindings[j];
+            int32_t depth = 0;
+            status = required_mip_depth(&synthetic.textures[binding->texture_index],
+                                        binding->texture_index, &binding->sampler,
+                                        &depth, reason, reason_size);
+            if (status != EU4_OK) return status;
+            if (depth > resources->texture_depths[binding->texture_index]) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "texture %u requires mip depth %d beyond its "
+                                  "incremental allocation",
+                                  binding->texture_index, (int)depth);
+            }
+            Eu4MetalSamplerConfig config;
+            status = validate_sampler_descriptor(resources, binding, captured,
+                                                 &config, reason, reason_size);
+            if (status != EU4_OK) return status;
+        }
     }
     /* Complete admission before associating the submission, then prepare the
        native program only once the derived interface is proven compatible. */
@@ -3610,6 +3637,12 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
     if (status != EU4_OK) {
         return set_reason(reason, reason_size, status,
                           "incremental admission: %s", detail);
+    }
+    /* An unsupported clear is an ordinary refusal: it must not associate or
+       fail an otherwise usable incremental context. */
+    if (operation->kind == EU4_OP_CLEAR) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "incremental clears are not supported");
     }
     if (draw_operation) {
         Eu4MetalProgramState &program =
@@ -3647,9 +3680,6 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
                                         detail, sizeof(detail));
             }
         }
-    } else if (operation->kind == EU4_OP_CLEAR) {
-        status = set_reason(detail, sizeof(detail), EU4_UNSUPPORTED,
-                            "incremental clears are not supported");
     } else {
         status = execute_lifecycle(resources, operation,
                                    resources->texture_descriptors.data(),

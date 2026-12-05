@@ -339,8 +339,7 @@ static Eu4Status check_operation(const Eu4Workload *workload,
                                                 reason_size);
         if (status != EU4_OK) return status;
         for (size_t j = 0; j < draw->attribute_count; j++) {
-            if (draw->attributes[j].enabled &&
-                draw->attributes[j].location >= (uint32_t)caps->max_attributes) {
+            if (draw->attributes[j].location >= (uint32_t)caps->max_attributes) {
                 return unsupported(reason, reason_size,
                                    "operation %zu attribute location %u exceeds "
                                    "the native domain", ordinal,
@@ -1641,7 +1640,12 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
         if (entry->handle == 0) {
             status = prepare_program(resources->workload, draw->program, draw,
                                      resources, reason, reason_size);
-            if (status != EU4_OK) return status;
+            if (status != EU4_OK) {
+                /* A partially prepared native program must never be reused by
+                   a later operation: native preparation failure is terminal. */
+                resources->execution_failed = true;
+                return status;
+            }
         }
         status = record_linkage(entry, draw, reason, reason_size);
         if (status != EU4_OK) return status;
@@ -1682,7 +1686,11 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
 Eu4Status gl_prepare_incremental(const Eu4Workload *workload,
                                  Eu4GlResources **out, char *reason,
                                  size_t reason_size) {
-    Eu4Status status = gl_prepare(workload, out, reason, reason_size);
+    if (out != NULL) *out = NULL;
+    Eu4Status status = eu4_workload_admit_seed(workload, reason, reason_size);
+    if (status == EU4_OK) {
+        status = gl_prepare(workload, out, reason, reason_size);
+    }
     if (status == EU4_OK) (*out)->incremental = true;
     return status;
 }

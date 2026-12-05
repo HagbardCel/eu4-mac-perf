@@ -465,27 +465,6 @@ static int run_cube_observation_control(NSString *output, bool inject_error) {
     return 5;
 }
 
-static const char incremental_fill_vertex_glsl[] =
-    "#version 120\nattribute vec2 in_POSITION;\n"
-    "void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
-static const char incremental_fill_fragment_glsl[] =
-    "#version 120\nvoid main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n";
-static const char incremental_fill_vertex_msl[] = R"MSL(
-#include <metal_stdlib>
-using namespace metal;
-struct Vin { float2 position [[attribute(0)]]; };
-struct VOut { float4 position [[position]]; };
-vertex VOut vmain(Vin in [[stage_in]]) {
-    VOut out;
-    out.position = float4(in.position, 0.0, 1.0);
-    return out;
-}
-)MSL";
-static const char incremental_fill_fragment_msl[] = R"MSL(
-#include <metal_stdlib>
-using namespace metal;
-fragment float4 fmain() { return float4(1.0, 0.0, 0.0, 1.0); }
-)MSL";
 static const char incremental_sample_vertex_glsl[] =
     "#version 120\nattribute vec2 in_POSITION;\nvarying vec2 v_uv;\n"
     "void main() { v_uv = (in_POSITION + 1.0) * 0.5; "
@@ -523,6 +502,23 @@ static int read_metal_pixels(id<MTLTexture> texture, uint8_t *pixels) {
     return 1;
 }
 
+/* The one test-local Metal submission completion used by both observation
+ * forms: commit, wait, and require a successful command buffer before any
+ * readback. */
+static Eu4Status complete_metal_command(id<MTLCommandBuffer> command,
+                                        char *reason, size_t size) {
+    [command commit];
+    [command waitUntilCompleted];
+    if (command.status != MTLCommandBufferStatusCompleted || command.error != nil) {
+        snprintf(reason, size,
+                 "the Metal submission did not complete successfully: %s",
+                 command.error.localizedDescription.UTF8String
+                     ?: "command buffer status");
+        return EU4_EXECUTION_ERROR;
+    }
+    return EU4_OK;
+}
+
 /* One incremental acceptance, executed through a small native adapter. Both
  * backends run the same typed lifecycle with the same shader, targets, quad,
  * index payload, texture colours, sampler/render state and expectations. */
@@ -550,11 +546,8 @@ typedef struct {
                                  char *reason, size_t size);
     Eu4Status (*execute_ordered)(void *resources, size_t index, char *reason,
                                  size_t size);
-    Eu4Status (*submit_ordered)(void *resources, uint32_t target,
-                                uint8_t *pixels, char *reason, size_t size);
-    Eu4Status (*finish_ordered)(void *resources, uint8_t *pixels0,
-                                uint8_t *pixels1, char *reason, size_t size);
-    Eu4Status (*ordered_probe)(void *resources, char *reason, size_t size);
+    Eu4Status (*observe_ordered)(void *resources, uint8_t *pixels0,
+                                 uint8_t *pixels1, char *reason, size_t size);
     void (*release)(void *resources);
 } IncrementalAdapter;
 
@@ -601,8 +594,8 @@ static Eu4Status gl_adapter_execute(void *resources,
     return gl_incremental_execute((Eu4GlResources *)resources, operation, reason,
                                   size);
 }
-static Eu4Status gl_adapter_submit(void *resources, uint32_t target,
-                                   uint8_t *pixels, char *reason, size_t size) {
+static Eu4Status gl_adapter_read(void *resources, uint32_t target,
+                                 uint8_t *pixels, char *reason, size_t size) {
     return gl_read_target((Eu4GlResources *)resources, target, pixels, reason,
                           size);
 }
@@ -611,21 +604,12 @@ static Eu4Status gl_adapter_execute_ordered(void *resources, size_t index,
     return gl_execute_operation((Eu4GlResources *)resources, index, reason,
                                 size);
 }
-static Eu4Status gl_adapter_submit_ordered(void *resources, uint32_t target,
-                                           uint8_t *pixels, char *reason,
-                                           size_t size) {
-    return gl_read_target((Eu4GlResources *)resources, target, pixels, reason,
-                          size);
-}
-static Eu4Status gl_adapter_finish_ordered(void *resources, uint8_t *pixels0,
-                                           uint8_t *pixels1, char *reason,
-                                           size_t size) {
-    (void)resources; (void)pixels0; (void)pixels1; (void)reason; (void)size;
-    return EU4_OK;
-}
-static Eu4Status gl_adapter_ordered_probe(void *resources, char *reason,
-                                          size_t size) {
-    return gl_execute_operation((Eu4GlResources *)resources, 0, reason, size);
+static Eu4Status gl_adapter_observe_ordered(void *resources, uint8_t *pixels0,
+                                            uint8_t *pixels1, char *reason,
+                                            size_t size) {
+    Eu4Status status = gl_adapter_read(resources, 0, pixels0, reason, size);
+    if (status != EU4_OK) return status;
+    return gl_adapter_read(resources, 1, pixels1, reason, size);
 }
 static void gl_adapter_release(void *resources) {
     gl_release((Eu4GlResources *)resources);
@@ -634,9 +618,9 @@ static void gl_adapter_release(void *resources) {
 static const IncrementalAdapter kGlAdapter = {
     "incremental control", "incremental.bgra", false, NULL,
     gl_adapter_prepare, gl_adapter_create_buffer, gl_adapter_create_texture,
-    gl_adapter_execute, gl_adapter_submit, gl_adapter_prepare_ordered,
-    gl_adapter_execute_ordered, gl_adapter_submit_ordered,
-    gl_adapter_finish_ordered, gl_adapter_ordered_probe, gl_adapter_release};
+    gl_adapter_execute, gl_adapter_read, gl_adapter_prepare_ordered,
+    gl_adapter_execute_ordered, gl_adapter_observe_ordered,
+    gl_adapter_release};
 
 /* --- Metal adapter --- */
 typedef struct {
@@ -649,9 +633,13 @@ struct MetalAdapterState {
     id<MTLCommandQueue> queue;
     id<MTLCommandBuffer> command;
     id<MTLCommandBuffer> ordered_command;
-    id<MTLTexture> ordered_texture[2] = {nil, nil};
 };
 
+static void metal_adapter_destroy(MetalAdapterState *state) {
+    if (state == nullptr) return;
+    metal_release(state->resources);
+    delete state;
+}
 static Eu4Status metal_adapter_prepare(void *context, const Eu4Workload *seed,
                                        const Eu4MetalProgram *const *programs,
                                        size_t program_count, void **resources,
@@ -662,8 +650,13 @@ static Eu4Status metal_adapter_prepare(void *context, const Eu4Workload *seed,
     Eu4Status status = metal_prepare_incremental(ctx->device, seed, programs,
                                                 program_count, &state->resources,
                                                 reason, size);
+    if (status != EU4_OK) {
+        metal_adapter_destroy(state);
+        *resources = NULL;
+        return status;
+    }
     *resources = state;
-    return status;
+    return EU4_OK;
 }
 static Eu4Status metal_adapter_prepare_ordered(void *context,
                                                const Eu4Workload *workload,
@@ -677,8 +670,13 @@ static Eu4Status metal_adapter_prepare_ordered(void *context,
     Eu4Status status = metal_prepare(ctx->device, workload, programs,
                                      program_count, &state->resources, reason,
                                      size);
+    if (status != EU4_OK) {
+        metal_adapter_destroy(state);
+        *resources = NULL;
+        return status;
+    }
     *resources = state;
-    return status;
+    return EU4_OK;
 }
 static Eu4Status metal_adapter_create_buffer(void *resources, Eu4Bytes payload,
                                              bool index_buffer,
@@ -701,9 +699,8 @@ static Eu4Status metal_adapter_execute(void *resources,
                                        char *reason, size_t size) {
     MetalAdapterState *state = (MetalAdapterState *)resources;
     if (state->command == nil) state->command = [state->queue commandBuffer];
-    Eu4Status status = metal_incremental_execute(state->resources, operation,
-                                                 state->command, reason, size);
-    return status;
+    return metal_incremental_execute(state->resources, operation, state->command,
+                                     reason, size);
 }
 static Eu4Status metal_adapter_submit(void *resources, uint32_t target,
                                       uint8_t *pixels, char *reason,
@@ -714,10 +711,13 @@ static Eu4Status metal_adapter_submit(void *resources, uint32_t target,
     Eu4Status status = metal_prepare_readback(state->resources, target,
                                               state->command, &texture, reason,
                                               size);
+    if (status == EU4_OK) status = complete_metal_command(state->command, reason,
+                                                          size);
+    if (status == EU4_OK && !read_metal_pixels(texture, pixels)) {
+        snprintf(reason, size, "%s", "the incremental readback is unavailable");
+        status = EU4_EXECUTION_ERROR;
+    }
     if (status == EU4_OK) {
-        [state->command commit];
-        [state->command waitUntilCompleted];
-        read_metal_pixels(texture, pixels);
         status = metal_incremental_complete(state->resources, state->command,
                                             reason, size);
     }
@@ -733,47 +733,37 @@ static Eu4Status metal_adapter_execute_ordered(void *resources, size_t index,
     return metal_execute_operation(state->resources, index,
                                    state->ordered_command, reason, size);
 }
-static Eu4Status metal_adapter_submit_ordered(void *resources, uint32_t target,
-                                              uint8_t *pixels, char *reason,
-                                              size_t size) {
+static Eu4Status metal_adapter_observe_ordered(void *resources, uint8_t *pixels0,
+                                               uint8_t *pixels1, char *reason,
+                                               size_t size) {
     MetalAdapterState *state = (MetalAdapterState *)resources;
     if (state->ordered_command == nil) {
         snprintf(reason, size, "%s", "no ordered submission is pending");
         return EU4_INVALID_INPUT;
     }
-    (void)pixels;
-    id<MTLTexture> texture = nil;
-    Eu4Status status = metal_prepare_readback(state->resources, target,
-                                              state->ordered_command, &texture,
-                                              reason, size);
-    if (status == EU4_OK) state->ordered_texture[target] = texture;
+    id<MTLTexture> textures[2] = {nil, nil};
+    Eu4Status status = EU4_OK;
+    for (uint32_t target = 0; status == EU4_OK && target < 2; target++) {
+        id<MTLTexture> texture = nil;
+        status = metal_prepare_readback(state->resources, target,
+                                        state->ordered_command, &texture,
+                                        reason, size);
+        textures[target] = texture;
+    }
+    if (status == EU4_OK) {
+        status = complete_metal_command(state->ordered_command, reason, size);
+    }
+    if (status == EU4_OK &&
+        (!read_metal_pixels(textures[0], pixels0) ||
+         !read_metal_pixels(textures[1], pixels1))) {
+        snprintf(reason, size, "%s", "the ordered readback is unavailable");
+        status = EU4_EXECUTION_ERROR;
+    }
+    state->ordered_command = nil;
     return status;
 }
-static Eu4Status metal_adapter_finish_ordered(void *resources, uint8_t *pixels0,
-                                              uint8_t *pixels1, char *reason,
-                                              size_t size) {
-    (void)reason; (void)size;
-    MetalAdapterState *state = (MetalAdapterState *)resources;
-    if (state->ordered_command == nil) return EU4_INVALID_INPUT;
-    [state->ordered_command commit];
-    [state->ordered_command waitUntilCompleted];
-    read_metal_pixels(state->ordered_texture[0], pixels0);
-    read_metal_pixels(state->ordered_texture[1], pixels1);
-    state->ordered_command = nil;
-    return EU4_OK;
-}
-static Eu4Status metal_adapter_ordered_probe(void *resources, char *reason,
-                                             size_t size) {
-    MetalAdapterState *state = (MetalAdapterState *)resources;
-    id<MTLCommandBuffer> command = [state->queue commandBuffer];
-    return metal_execute_operation(state->resources, 0, command, reason, size);
-}
 static void metal_adapter_release(void *resources) {
-    MetalAdapterState *state = (MetalAdapterState *)resources;
-    if (state != NULL) {
-        metal_release(state->resources);
-        delete state;
-    }
+    metal_adapter_destroy((MetalAdapterState *)resources);
 }
 
 static const IncrementalAdapter kMetalAdapter = {
@@ -781,8 +771,7 @@ static const IncrementalAdapter kMetalAdapter = {
     metal_adapter_prepare, metal_adapter_create_buffer,
     metal_adapter_create_texture, metal_adapter_execute, metal_adapter_submit,
     metal_adapter_prepare_ordered, metal_adapter_execute_ordered,
-    metal_adapter_submit_ordered, metal_adapter_finish_ordered,
-    metal_adapter_ordered_probe, metal_adapter_release};
+    metal_adapter_observe_ordered, metal_adapter_release};
 
 static void scenario_known_centre(uint8_t *pixels, const uint8_t *seed,
                                   const uint8_t colour[4]) {
@@ -915,7 +904,11 @@ static int run_incremental_scenario(NSString *input, NSString *output,
         float tint[3] = {1.0f, 1.0f, 1.0f};
         memcpy(small + i * 20 + 8, tint, sizeof(tint));
     }
-    uint8_t index_data[12] = {0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0};
+    /* The initial index contents draw no coverage; the update selects the
+       real vertex sequence, so the observed image proves the effective bytes
+       rather than the non-indexed order. */
+    uint8_t degenerate_indices[12] = {0};
+    uint8_t full_indices[12] = {0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0};
     uint8_t blue_rgba[16] = {0, 0, 255, 255, 0, 0, 255, 255,
                              0, 0, 255, 255, 0, 0, 255, 255};
     uint8_t green_rgba[16] = {0, 255, 0, 255, 0, 255, 0, 255,
@@ -971,9 +964,9 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     /* The equivalent ordered workload: the same resources and operations. */
     Eu4Buffer immutable_buffers[2] = {
         {.bytes = {small, sizeof(small)}},
-        {.bytes = {index_data, sizeof(index_data)}}};
+        {.bytes = {degenerate_indices, sizeof(degenerate_indices)}}};
     Eu4Texture immutable_textures[1] = {blue_texture};
-    Eu4Operation immutable_ops[14] = {};
+    Eu4Operation immutable_ops[16] = {};
     size_t immutable_count = 0;
     immutable_ops[immutable_count++] = make_draw(0, 0, 0, false, 0);
     immutable_ops[immutable_count++] = scenario_buffer_update(
@@ -987,6 +980,9 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     immutable_ops[immutable_count++] = scenario_buffer_update(
         0, (const uint8_t *)vertices.bytes, (size_t)vertices.length);
     immutable_ops[immutable_count++] = make_draw(1, 0, 0, true, 1);
+    immutable_ops[immutable_count++] =
+        scenario_buffer_update(1, full_indices, sizeof(full_indices));
+    immutable_ops[immutable_count++] = make_draw(1, 0, 0, true, 1);
     immutable_ops[immutable_count++] = scenario_buffer_destroy(0);
     immutable_ops[immutable_count++] = scenario_buffer_recreate(
         0, (const uint8_t *)vertices.bytes, (size_t)vertices.length);
@@ -995,9 +991,9 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     immutable_ops[immutable_count++] = make_draw(0, 0, 0, false, 0);
     Eu4Workload immutable = {
         .buffers = immutable_buffers, .buffer_count = 2,
+        .textures = immutable_textures, .texture_count = 1,
         .targets = targets, .target_count = 2,
         .programs = &source, .program_count = 1,
-        .textures = immutable_textures, .texture_count = 1,
         .operations = immutable_ops, .operation_count = immutable_count,
         .output_target = 0};
     if (eu4_workload_validate(&immutable, reason, sizeof(reason)) != EU4_OK) {
@@ -1005,30 +1001,31 @@ static int run_incremental_scenario(NSString *input, NSString *output,
                 reason);
         return 4;
     }
-    /* Seed admission: programs and targets only, no borrowed payloads. */
+    /* Seed admission: programs and targets only, no borrowed payloads or
+       future operations. The actual public preparation interface is the
+       authority, and a refused preparation leaves no handle. */
     Eu4Workload seed_workload = {
         .targets = targets, .target_count = 2,
         .programs = &source, .program_count = 1,
         .output_target = 0};
+    void *refused = (void *)1;
     Eu4Workload borrowed_seed = seed_workload;
     borrowed_seed.buffers = immutable_buffers;
     borrowed_seed.buffer_count = 1;
-    if (eu4_workload_admit_seed(&borrowed_seed, reason, sizeof(reason)) !=
-        EU4_INVALID_INPUT) {
+    if (adapter->prepare(adapter->context, &borrowed_seed, table, 1, &refused,
+                         reason, sizeof(reason)) != EU4_INVALID_INPUT ||
+        refused != NULL) {
         fail("a seed with a borrowed buffer was admitted");
     }
     Eu4Operation future_operation = make_draw(0, 0, 0, false, 0);
     Eu4Workload operating_seed = seed_workload;
     operating_seed.operations = &future_operation;
     operating_seed.operation_count = 1;
-    if (eu4_workload_admit_seed(&operating_seed, reason, sizeof(reason)) !=
-        EU4_INVALID_INPUT) {
+    refused = (void *)1;
+    if (adapter->prepare(adapter->context, &operating_seed, table, 1, &refused,
+                         reason, sizeof(reason)) != EU4_INVALID_INPUT ||
+        refused != NULL) {
         fail("a seed with a future operation was admitted");
-    }
-    if (eu4_workload_admit_seed(&seed_workload, reason, sizeof(reason)) !=
-        EU4_OK) {
-        fprintf(stderr, "%s: seed invalid: %s\n", adapter->label, reason);
-        return 4;
     }
     void *incremental = NULL, *ordered = NULL;
     Eu4Status status = adapter->prepare(adapter->context, &seed_workload, table,
@@ -1048,7 +1045,6 @@ static int run_incremental_scenario(NSString *input, NSString *output,
         return 4;
     }
     uint8_t pixels[64] = {0};
-    uint8_t ordered_pixels[64] = {0};
     size_t next_ordered = 0;
     auto ordered_to = [&](size_t up_to) {
         for (; next_ordered < up_to; next_ordered++) {
@@ -1062,8 +1058,7 @@ static int run_incremental_scenario(NSString *input, NSString *output,
         }
     };
     auto observe = [&](uint32_t target_index, const uint8_t *known,
-                       const char *label, size_t up_to) {
-        (void)up_to;
+                       const char *label) {
         if (adapter->submit(incremental, target_index, pixels, reason,
                             sizeof(reason)) != EU4_OK) {
             fprintf(stderr, "%s: %s submission failed: %s\n", adapter->label,
@@ -1094,13 +1089,35 @@ static int run_incremental_scenario(NSString *input, NSString *output,
                                 sizeof(reason)) != EU4_OK) {
         fail("incremental texture creation failed");
     }
+    /* Invalid incremental texture creation is refused before any native
+       allocation. */
+    Eu4Texture bad_texture = blue_texture;
+    bad_texture.levels = NULL;
+    if (adapter->create_texture(incremental, &bad_texture, &created, reason,
+                                sizeof(reason)) != EU4_INVALID_INPUT) {
+        fail("a texture without level descriptors was admitted");
+    }
+    bad_texture = blue_texture;
+    bad_texture.max_level = 1;
+    if (adapter->create_texture(incremental, &bad_texture, &created, reason,
+                                sizeof(reason)) != EU4_UNSUPPORTED) {
+        fail("an inconsistent incremental mip range was admitted");
+    }
+    Eu4TextureLevel short_level = blue_level;
+    short_level.data.size = 12;
+    bad_texture = blue_texture;
+    bad_texture.levels = &short_level;
+    if (adapter->create_texture(incremental, &bad_texture, &created, reason,
+                                sizeof(reason)) != EU4_INVALID_INPUT) {
+        fail("an undersized incremental texture payload was admitted");
+    }
     /* 1. Initial sampled rendering with known pixels. */
     Eu4Operation draw_small_blue = make_draw(0, 0, 0, false, 0);
     if (adapter->execute(incremental, &draw_small_blue, reason,
                          sizeof(reason)) != EU4_OK) {
         fail("initial draw failed");
     }
-    observe(0, known_centre_blue, "initial sample", 1);
+    observe(0, known_centre_blue, "initial sample");
     /* 2. Buffer mutation producing a distinguishable geometry change. */
     Eu4Operation update_full = scenario_buffer_update(
         0, (const uint8_t *)vertices.bytes, (size_t)vertices.length);
@@ -1111,7 +1128,7 @@ static int run_incremental_scenario(NSString *input, NSString *output,
                          sizeof(reason)) != EU4_OK) {
         fail("geometry update failed");
     }
-    observe(0, known_full_blue, "geometry change", 3);
+    observe(0, known_full_blue, "geometry change");
     /* 3. Texture mutation producing a distinguishable sampled colour. */
     Eu4Operation update_green = scenario_texture_update(0, green_rgba);
     Eu4Operation draw_full_green = make_draw(0, 0, 0, false, 0);
@@ -1121,7 +1138,7 @@ static int run_incremental_scenario(NSString *input, NSString *output,
                          sizeof(reason)) != EU4_OK) {
         fail("texture update failed");
     }
-    observe(0, known_full_green, "texture change", 5);
+    observe(0, known_full_green, "texture change");
     /* 4. A later buffer update after the texture update. */
     Eu4Operation update_small = scenario_buffer_update(0, small,
                                                        sizeof(small));
@@ -1132,10 +1149,11 @@ static int run_incremental_scenario(NSString *input, NSString *output,
                          sizeof(reason)) != EU4_OK) {
         fail("buffer update after texture update failed");
     }
-    observe(1, known_centre_green, "buffer after texture", 7);
+    observe(1, known_centre_green, "buffer after texture");
     /* 5. Indexed drawing with effective index contents. */
     uint32_t index_buffer = 0;
-    if (adapter->create_buffer(incremental, {index_data, sizeof(index_data)},
+    if (adapter->create_buffer(incremental,
+                               {degenerate_indices, sizeof(degenerate_indices)},
                                true, &index_buffer, reason,
                                sizeof(reason)) != EU4_OK) {
         fail("index buffer creation failed");
@@ -1147,11 +1165,20 @@ static int run_incremental_scenario(NSString *input, NSString *output,
                          sizeof(reason)) != EU4_OK ||
         adapter->execute(incremental, &draw_indexed_green, reason,
                          sizeof(reason)) != EU4_OK) {
-        fail("indexed draw failed");
+        fail("degenerate indexed draw failed");
     }
-    observe(1, known_full_green, "indexed draw", 9);
+    observe(1, known_centre_green, "indexed contents");
+    Eu4Operation update_indices = scenario_buffer_update(
+        index_buffer, full_indices, sizeof(full_indices));
+    if (adapter->execute(incremental, &update_indices, reason,
+                         sizeof(reason)) != EU4_OK ||
+        adapter->execute(incremental, &draw_indexed_green, reason,
+                         sizeof(reason)) != EU4_OK) {
+        fail("index update failed");
+    }
+    observe(1, known_full_green, "indexed draw");
     /* 6. Attachment persistence across submissions. */
-    observe(1, known_full_green, "attachment persistence", 9);
+    observe(1, known_full_green, "attachment persistence");
     /* 7. Destruction and retired-identity refusal. */
     Eu4Operation destroy_buffer = scenario_buffer_destroy(0);
     Eu4Operation destroy_texture = scenario_texture_destroy(0);
@@ -1189,7 +1216,7 @@ static int run_incremental_scenario(NSString *input, NSString *output,
                          sizeof(reason)) != EU4_OK) {
         fail("replacement draw failed");
     }
-    observe(0, known_full_blue, "replacement sample", 14);
+    observe(0, known_full_blue, "replacement sample");
     /* 9. Retired identities cannot be resurrected or mixed. */
     Eu4Operation resurrect = scenario_buffer_recreate(
         0, (const uint8_t *)vertices.bytes, (size_t)vertices.length);
@@ -1197,9 +1224,15 @@ static int run_incremental_scenario(NSString *input, NSString *output,
         EU4_UNSUPPORTED) {
         fail("a retired identity could be resurrected");
     }
-    if (adapter->ordered_probe(incremental, reason, sizeof(reason)) !=
+    /* Ordered and incremental execution cannot substitute for each other in
+       either direction. */
+    if (adapter->execute_ordered(incremental, 0, reason, sizeof(reason)) !=
         EU4_INVALID_INPUT) {
-        fail("the ordered entry admitted an incremental execution");
+        fail("the ordered entry admitted an incremental context");
+    }
+    if (adapter->execute(ordered, &draw_replacement, reason, sizeof(reason)) !=
+        EU4_INVALID_INPUT) {
+        fail("the incremental entry admitted an ordered context");
     }
     /* 10. Compact negative controls built from live operations. */
     uint32_t bad_index = 0;
@@ -1207,21 +1240,38 @@ static int run_incremental_scenario(NSString *input, NSString *output,
                                reason, sizeof(reason)) != EU4_INVALID_INPUT) {
         fail("a null buffer payload was admitted");
     }
+    /* Constant generic attributes share the native location domain. */
     Eu4Attribute bad_attribute = attributes[replacement_buffer];
     bad_attribute.location = 31;
+    bad_attribute.enabled = false;
+    bad_attribute.constant = true;
+    bad_attribute.constant_value[0] = 1.0f;
     Eu4Operation bad_location = draw_replacement;
     bad_location.value.draw.attributes = &bad_attribute;
     if (adapter->execute(incremental, &bad_location, reason, sizeof(reason)) ==
         EU4_OK) {
         fail("an attribute location outside the native domain was admitted");
     }
+    /* Both corresponding unit fields must move: an unbound sampler is a
+       different (common) refusal than the native-domain check. */
+    uint32_t out_of_domain = EU4_METAL_MAX_SAMPLER_INDEX + 1;
+    if (!adapter->metal) {
+        GLint max_units = 0;
+        glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &max_units);
+        out_of_domain = (uint32_t)max_units;
+    }
     Eu4TextureBinding bad_binding = bindings[replacement_texture];
-    bad_binding.unit = 32;
+    bad_binding.unit = out_of_domain;
+    Eu4SamplerBinding bad_sampler = samplers[0];
+    bad_sampler.unit = out_of_domain;
     Eu4Operation bad_unit = draw_replacement;
     bad_unit.value.draw.texture_bindings = &bad_binding;
-    if (adapter->execute(incremental, &bad_unit, reason, sizeof(reason)) ==
-        EU4_OK) {
-        fail("a texture unit outside the native domain was admitted");
+    bad_unit.value.draw.samplers = &bad_sampler;
+    bad_unit.value.draw.sampler_count = 1;
+    if (adapter->execute(incremental, &bad_unit, reason, sizeof(reason)) !=
+            EU4_UNSUPPORTED ||
+        strstr(reason, "domain") == NULL) {
+        fail("a texture unit outside the native domain was not refused precisely");
     }
     float bad_value = 1.0f;
     Eu4Uniform bad_uniform = {.name = "u_Unknown", .scalar = EU4_UNIFORM_FLOAT,
@@ -1239,7 +1289,7 @@ static int run_incremental_scenario(NSString *input, NSString *output,
         Eu4Operation bad_instance = draw_replacement;
         bad_instance.value.draw.draw.instance_count = 2;
         if (adapter->execute(incremental, &bad_instance, reason,
-                             sizeof(reason)) == EU4_OK) {
+                             sizeof(reason)) != EU4_UNSUPPORTED) {
             fail("instancing was admitted");
         }
         uint8_t two_bytes[2] = {0, 0};
@@ -1248,13 +1298,24 @@ static int run_incremental_scenario(NSString *input, NSString *output,
         bad_blit.value.buffer_update.buffer = replacement_buffer;
         bad_blit.value.buffer_update.offset = 2;
         if (adapter->execute(incremental, &bad_blit, reason,
-                             sizeof(reason)) == EU4_OK) {
+                             sizeof(reason)) != EU4_UNSUPPORTED) {
             fail("a misaligned buffer blit was admitted");
         }
     }
+    /* An unsupported incremental clear is an ordinary refusal and must leave
+       the context usable. */
+    Eu4Operation incremental_clear = {.kind = EU4_OP_CLEAR};
+    incremental_clear.value.clear = (Eu4Clear){
+        .target = 0, .mask = EU4_CLEAR_COLOR, .color = {0, 0, 0, 1},
+        .state = render_state};
+    if (adapter->execute(incremental, &incremental_clear, reason,
+                         sizeof(reason)) != EU4_UNSUPPORTED) {
+        fail("an incremental clear was admitted");
+    }
     uint32_t plain_buffer = 0;
-    if (adapter->create_buffer(incremental, {index_data, sizeof(index_data)},
-                               false, &plain_buffer, reason,
+    if (adapter->create_buffer(incremental,
+                               {full_indices, sizeof(full_indices)}, false,
+                               &plain_buffer, reason,
                                sizeof(reason)) != EU4_OK) {
         fail("plain buffer creation failed");
     }
@@ -1265,7 +1326,13 @@ static int run_incremental_scenario(NSString *input, NSString *output,
                          sizeof(reason)) == EU4_OK) {
         fail("an indexed draw without effective index bytes was admitted");
     }
-    /* 12. Both durable targets match the single ordered equivalent. */
+    /* An ordinary admission refusal leaves the context usable. */
+    if (adapter->execute(incremental, &draw_replacement, reason,
+                         sizeof(reason)) != EU4_OK) {
+        fail("a valid operation was refused after an admission refusal");
+    }
+    observe(0, known_full_blue, "recovery after refusal");
+    /* 11. Both durable targets match the single ordered equivalent. */
     uint8_t indexed_pixels[64] = {0};
     if (adapter->submit(incremental, 1, indexed_pixels, reason,
                         sizeof(reason)) != EU4_OK) {
@@ -1273,12 +1340,8 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     }
     ordered_to(immutable_count);
     uint8_t ordered0[64] = {0}, ordered1[64] = {0};
-    if (adapter->submit_ordered(ordered, 0, ordered0, reason,
-                                sizeof(reason)) != EU4_OK ||
-        adapter->submit_ordered(ordered, 1, ordered1, reason,
-                                sizeof(reason)) != EU4_OK ||
-        adapter->finish_ordered(ordered, ordered0, ordered1, reason,
-                                sizeof(reason)) != EU4_OK) {
+    if (adapter->observe_ordered(ordered, ordered0, ordered1, reason,
+                                 sizeof(reason)) != EU4_OK) {
         fail("the ordered submission failed");
     } else {
         if (memcmp(pixels, ordered0, 64) != 0) {
@@ -1287,6 +1350,77 @@ static int run_incremental_scenario(NSString *input, NSString *output,
         if (memcmp(indexed_pixels, ordered1, 64) != 0) {
             fail("the indexed target differs from the ordered replay");
         }
+    }
+    /* A first-use native GL program preparation failure is terminal: the
+       partially prepared program must not be reused by a later operation. */
+    if (!adapter->metal) {
+        void *terminal = NULL;
+        if (adapter->prepare(adapter->context, &seed_workload, table, 1,
+                             &terminal, reason, sizeof(reason)) != EU4_OK) {
+            fail("the terminal-preparation control context failed");
+        } else {
+            uint32_t terminal_buffer = 0, terminal_texture = 0;
+            Eu4Attribute missing = attributes[0];
+            strcpy(missing.name, "in_MISSING");
+            Eu4Operation bad_program = make_draw(0, 0, 0, false, 0);
+            bad_program.value.draw.attributes = &missing;
+            if (adapter->create_buffer(terminal, {small, sizeof(small)}, false,
+                                       &terminal_buffer, reason,
+                                       sizeof(reason)) != EU4_OK ||
+                adapter->create_texture(terminal, &blue_texture,
+                                        &terminal_texture, reason,
+                                        sizeof(reason)) != EU4_OK) {
+                fail("the terminal-preparation control resources failed");
+            } else if (
+                adapter->execute(terminal, &bad_program, reason,
+                                 sizeof(reason)) == EU4_OK) {
+                fail("a program with an uncaptured active input was admitted");
+            } else if (adapter->execute(terminal, &bad_program, reason,
+                                        sizeof(reason)) != EU4_INVALID_INPUT ||
+                       strstr(reason, "execution already failed") == NULL) {
+                fail("failed GL program preparation was not terminal");
+            }
+        }
+        adapter->release(terminal);
+    }
+    /* Incremental Metal sampling must establish the sampler's required mip
+       depth against the prepared allocation. */
+    if (adapter->metal) {
+        Eu4Target mip_targets[2] = {target, target};
+        mip_targets[1].color_texture = 0;
+        Eu4Texture mip_storage = {.target = 0x0DE1u, .level_count = 0};
+        Eu4Workload mip_seed = seed_workload;
+        mip_seed.targets = mip_targets;
+        mip_seed.target_count = 2;
+        mip_seed.textures = &mip_storage;
+        mip_seed.texture_count = 1;
+        void *mip_context = NULL;
+        if (adapter->prepare(adapter->context, &mip_seed, table, 1,
+                             &mip_context, reason, sizeof(reason)) != EU4_OK) {
+            fail("the mip-allocated control context failed");
+        } else {
+            uint32_t mip_buffer = 0;
+            Eu4SamplerState mipmapped = nearest;
+            mipmapped.min_filter = 0x2700u;
+            Eu4TextureBinding mip_binding = {.unit = 0, .texture_index = 0,
+                                             .sampler = mipmapped};
+            Eu4Operation mip_draw = make_draw(0, 0, 0, false, 0);
+            mip_draw.value.draw.texture_bindings = &mip_binding;
+            Eu4Status mip_status =
+                adapter->create_buffer(mip_context, {small, sizeof(small)},
+                                       false, &mip_buffer, reason,
+                                       sizeof(reason));
+            if (mip_status == EU4_OK) {
+                mip_status = adapter->execute(mip_context, &mip_draw, reason,
+                                              sizeof(reason));
+            }
+            if (mip_status != EU4_UNSUPPORTED) {
+                fprintf(stderr, "%s: mip control status %d (%s)\n",
+                        adapter->label, (int)mip_status, reason);
+                fail("mipmapped target-backed sampling was admitted incrementally");
+            }
+        }
+        adapter->release(mip_context);
     }
     /* 11. Target-backed feedback is refused by the common admission. */
     Eu4Texture target_storage = {.target = 0x0DE1u, .level_count = 0};
@@ -1298,9 +1432,9 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     Eu4Buffer feedback_buffers[1] = {immutable_buffers[0]};
     Eu4Workload feedback = {
         .buffers = feedback_buffers, .buffer_count = 1,
+        .textures = feedback_textures, .texture_count = 1,
         .targets = feedback_targets, .target_count = 1,
         .programs = &source, .program_count = 1,
-        .textures = feedback_textures, .texture_count = 1,
         .operations = &feedback_op, .operation_count = 1, .output_target = 0};
     if (eu4_workload_validate(&feedback, reason, sizeof(reason)) !=
         EU4_INVALID_INPUT) {
@@ -1640,13 +1774,10 @@ fragment float4 direct_fragment() {
                             break;
                         }
                     }
-                    [command commit];
-                    [command waitUntilCompleted];
-                    if (command.status != MTLCommandBufferStatusCompleted ||
-                        command.error != nil) {
+                    if (complete_metal_command(command, reason,
+                                               sizeof(reason)) != EU4_OK) {
                         fprintf(stderr, "ordered Metal command failed: %s\n",
-                                command.error.localizedDescription.UTF8String
-                                    ?: "status");
+                                reason);
                         failures++;
                     }
                     Eu4MetalResources *bound = NULL;
@@ -1658,6 +1789,12 @@ fragment float4 direct_fragment() {
                         id<MTLCommandBuffer> a = [queue commandBuffer];
                         id<MTLCommandBuffer> b = [queue commandBuffer];
                         id<MTLTexture> readback = nil;
+                        if (metal_incremental_complete(bound, a, reason,
+                                                       sizeof(reason)) !=
+                            EU4_INVALID_INPUT) {
+                            fail("incremental completion admitted an ordered "
+                                 "context");
+                        }
                         auto prepare_readback = [&](uint32_t target,
                                                     id<MTLCommandBuffer> buffer) {
                             readback = nil;
@@ -1676,8 +1813,10 @@ fragment float4 direct_fragment() {
                             readback == nil) {
                             fail("command-buffer association failed");
                         }
-                        [a commit];
-                        [a waitUntilCompleted];
+                        if (complete_metal_command(a, reason,
+                                                   sizeof(reason)) != EU4_OK) {
+                            fail("the command-buffer control submission failed");
+                        }
                         if (metal_execute_operation(bound, 1, a, reason,
                                                     sizeof(reason)) != EU4_INVALID_INPUT) {
                             fail("a submitted command admitted an operation");
@@ -1726,10 +1865,8 @@ fragment float4 direct_fragment() {
                                                    sizeof(reason)) != EU4_INVALID_INPUT) {
                             fail("transition admitted an incomplete preceding submission");
                         }
-                        [first commit];
-                        [first waitUntilCompleted];
-                        if (first.status != MTLCommandBufferStatusCompleted ||
-                            first.error != nil ||
+                        if (complete_metal_command(first, reason,
+                                                   sizeof(reason)) != EU4_OK ||
                             metal_complete_submission(framed, first, reason,
                                                       sizeof(reason)) != EU4_OK) {
                             fail("frame-boundary submission did not complete");
@@ -1768,10 +1905,8 @@ fragment float4 direct_fragment() {
                                                     sizeof(reason)) != EU4_OK) {
                             fail("post-boundary draw failed");
                         }
-                        [next commit];
-                        [next waitUntilCompleted];
-                        if (next.status != MTLCommandBufferStatusCompleted ||
-                            next.error != nil) {
+                        if (complete_metal_command(next, reason,
+                                                   sizeof(reason)) != EU4_OK) {
                             fail("post-boundary submission failed");
                         }
                     }

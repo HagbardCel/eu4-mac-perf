@@ -1760,8 +1760,12 @@ Eu4Status eu4_workload_admit_texture(const Eu4Texture *texture, char *reason,
     if (texture == NULL) {
         return fail(reason, reason_size, @"no texture descriptor was supplied");
     }
+    if (texture->level_count > 0 && texture->levels == NULL) {
+        return fail(reason, reason_size,
+                    @"the texture declares levels without descriptors");
+    }
     if (texture->target != GL_TEXTURE_2D || texture->level_count != 1 ||
-        texture->base_level != 0) {
+        texture->base_level != 0 || texture->max_level != 0) {
         return unsupported(reason, reason_size,
                            @"incremental textures require single-level 2-D storage");
     }
