@@ -1,16 +1,67 @@
 # Source budget
 
 The architectural target is 29,500 maintained physical lines, including tests.
-By operator approval on 2026-12-04, the original 22,500 consolidation ceiling is
-superseded by an exceptional maximum of **24,175** maintained physical lines.
-The preferred target remains 24,000 and the architectural budget remains 29,500.
+The consolidated redevelopment closure was independently qualified at 24,174
+lines under an exceptional 24,175 maximum on 2026-12-04. PR #337 then expanded
+the workbench, so the current branch starts from the combined PR #337/#338
+revision (`c24f9736`) at **31,811** maintained lines and is **not**
+independently qualified.
 
-**Measured current total: 31,248** at the Phase B frontier (the foundation boundary remains 30,896). Phase B added **352** lines (reverse engineering +165, agent integration +91, tests +96) within its 400-700 allocation; the foundation boundary remains within the proposed 31,100 ceiling.
-The Q01–Q08 closure measured 31,001; the acceptance preparation added 32; the
-process simplification removed 137 (shared −78, tests −45, research −14). The
-boundary is **within the proposed 31,100 exceptional foundation ceiling** by 204
-lines and exceeds the 29,500 architectural target by 1,396.
-The read-isolation decision in `docs/architecture.md` remains an operator gate.
+## Current census: consolidation and completion branch (2026-12-05)
+
+**Measured current total: 31,627** (22,800 implementation/enabling and 8,827
+tests) at commit `56528358`, a net of **-184** from the `c24f9736` start. The
+branch remains 2,127 above the 29,500 architectural target and 527 above the
+proposed 31,100 foundation ceiling. Neither the exceptional foundation ceiling
+nor the 35,000 workbench ceiling is claimed as authorized; any increase requires
+operator approval.
+
+| Responsibility | `c24f9736` | Current | Net | Work package |
+| --- | ---: | ---: | ---: | --- |
+| Tests | 8,801 | 8,827 | +26 | Stage 1 tests, S1/S2/S3/S4 test changes |
+| Reverse engineering | 1,841 | 1,603 | -238 | S1 |
+| Acquisition and replay (incl. `workload_view.py`) | 6,088 | 6,156 | +68 | S4 Python boundary |
+| Engine reconstruction | 739 | 589 | -150 | S2 |
+| Qualification | 2,828 | 2,835 | +7 | S2 +45, S4 +11, S3 -49 |
+| Workload contract | 3,085 | 2,976 | -109 | S4 native conversion removal, Stage 1 validation |
+| Metal | 3,566 | 3,680 | +114 | Stage 1 lifecycle execution |
+| OpenGL | 1,524 | 1,622 | +98 | Stage 1 lifecycle execution |
+| Shared primitives | 866 | 866 | 0 | — |
+| Shader translation | 1,303 | 1,303 | 0 | — |
+| Agent integration | 1,091 | 1,091 | 0 | — |
+| Build | 79 | 79 | 0 | — |
+| **Total** | **31,811** | **31,627** | **-184** | |
+
+Category mapping: `tests/` and `dsh/plugin/tests/` are tests; qualifica-
+tion is `validation/`; acquisition and replay include `renderer/adapter*`,
+`renderer/workload_io.h`, `tools/capture*`, `tools/replay.py`, `tools/trace*`,
+`tools/original_process.py`, `tools/process.py`, `tools/window_probe.mm` and
+`tools/workload_view.py`; shared primitives are `tools/evidence.py`,
+`tools/compare.py` and `renderer/sha256.h`; reverse engineering is
+`tools/research.py`, `tools/emulate.py` and `tools/ghidra/`.
+
+### Work-package deltas
+
+| Work package | Commit | Added | Removed | Net | Target | Status |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Stage 1 — texture lifecycle | `2845d615` | 371 | 85 | +286 | local correction | Complete; the growth is backend liveness checks and the regression |
+| S1 — emulation | `7fdf082d` | 295 | 554 | -259 | 500-800 | Partial; remainder is required observations and controls |
+| S4/S5 — workload boundary and inspection | `abe3793a` | 299 | 319 | -20 | 150-250 / 100-200 | S4 complete, S5 partial; Python boundary reproduces native refusals |
+| S2 — function observation | `caae65bb` | 678 | 836 | -158 | 250-450 | Complete; -16 is a knowledge note outside the census; remainder is provenance and accounting |
+| S3 — qualification | `56528358` | 493 | 541 | -48 | 400-700 | Partial; one runner per backend, shared routines |
+| S6 — tests | — | — | — | 0 | 400-700 | Not implemented; no low-risk duplicate identified without dropping scientific controls |
+| S7 — orchestration | — | — | — | 0 | 100-200 | No change required offline; rendering acquisition belongs to Phase D |
+
+The consolidation objective of 1,900-3,300 lines was **not met**. The actual
+consolidation net was -184 including the local correction. The estimate assumed
+more removable duplication than the code contained: the remaining bulk is
+pinned evidence/case data, required observation reporting, and retained
+scientific controls. No formatting was compressed and no check was deleted to
+reach a target.
+
+## Historical budgets
+
+The sections below retain earlier approved states and are not current.
 
 ## Historical localized closure census
 

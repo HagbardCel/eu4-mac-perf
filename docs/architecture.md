@@ -28,15 +28,26 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 The serialized layer never becomes the renderer's execution interface. A future live adapter constructs typed state and supplies backend-owned resources directly; it does not serialize engine state to disk and does not reconstruct a fake process.
 
 The typed workload has exactly one form: resource tables (buffers, textures,
-programs, targets) and an ordered array of draw, clear and buffer-update
-operations that reference them by workload-local index. A workload that draws
-once is a one-operation workload; there is no embedded single-draw descriptor
-set, compatibility accessor or backend branch. The frozen serialized single-draw
-records remain byte-identical input and are normalized by the loader before any
-typed descriptor exists. The typed contract contains exactly the executed kinds.
-Serialized operation names without an admitted execution record — a texture
-update or a framebuffer transfer — are refused explicitly by the loader rather
+programs, targets) and an ordered array of draw, clear, update and resource
+lifetime operations that reference them by workload-local index. A workload that
+draws once is a one-operation workload; there is no embedded single-draw
+descriptor set, compatibility accessor or backend branch. The frozen serialized
+single-draw records remain byte-identical input and are converted once by
+`tools/workload_view.prepare()` into a canonical artifact; the native loader
+admits only that canonical representation. The typed contract contains exactly
+the executed kinds. Serialized operation names without an admitted execution
+record — a framebuffer transfer — are refused explicitly by the loader rather
 than carried as placeholder descriptors.
+
+Resource identity and resource contents are separate. Both backends keep an
+explicit live-state table for buffers and sampled textures: destruction ends an
+identity, recreation creates a new generation, a destroyed identity cannot be
+used, a live identity cannot be recreated, and target-owned storage cannot be
+destroyed or recreated. A Metal prepared draw retains sampler state and the
+canonical texture identity; encoding resolves the current native generation,
+while already encoded commands retain the object they consumed. This is the
+incremental resource boundary the live adapter will consume; replay is a
+sequential client of the same operations.
 
 ## Representation, validity and capability
 
