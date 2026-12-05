@@ -360,8 +360,10 @@ def _operation(document: dict, relations: dict, index: int,
                 "kind": writes[-1]["kind"],
                 "replaces_declared": writes[-1]["replaces"]}
     effective_inputs = []
-    for kind, name in sorted({("buffer", name) for name in buffers}
-                             | {("texture", name) for name in sampled}):
+    for kind, name in sorted({("buffer", name) for name in buffers
+                             if isinstance(name, str)}
+                             | {("texture", name) for name in sampled
+                                if isinstance(name, str)}):
         writes = [write for write in resource_writes
                   if write["resource"] == name]
         latest = writes[-1] if writes else None

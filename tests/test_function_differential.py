@@ -326,7 +326,8 @@ class FunctionDifferentialTests(unittest.TestCase):
             with self.subTest(function=name):
                 self.assertEqual(
                     set(adapter),
-                    {"original", "scope", "required_registers", "observe"},
+                    {"original", "scope", "entry_registers",
+                     "exit_registers", "observe"},
                     "a function adapter declares observation roles only; it "
                     "must not own serialization or comparison")
 
