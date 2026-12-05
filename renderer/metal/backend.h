@@ -145,6 +145,28 @@ Eu4Status metal_frame_transition(Eu4MetalResources *resources, size_t index,
                                  id<MTLCommandBuffer> command, char *reason,
                                  size_t reason_size);
 
+/* Incremental execution: create resources after preparation and execute newly
+ * supplied typed operations without a future operation array. Allocations earn
+ * distinct, non-recycled indices; a destroyed index stays dead. The seed
+ * workload declares the programs and targets; callers keep every supplied
+ * payload and texture descriptor alive until metal_release(). */
+Eu4Status metal_incremental_create_buffer(Eu4MetalResources *resources,
+                                          Eu4Bytes payload, uint32_t *index,
+                                          char *reason, size_t reason_size);
+Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
+                                           const Eu4Texture *texture,
+                                           uint32_t *index, char *reason,
+                                           size_t reason_size);
+Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
+                                    const Eu4Operation *operation,
+                                    id<MTLCommandBuffer> command, char *reason,
+                                    size_t reason_size);
+/* Release the incremental submission after the adapter observed completion.
+ * No future frame operation is required. */
+Eu4Status metal_incremental_complete(Eu4MetalResources *resources,
+                                     id<MTLCommandBuffer> command, char *reason,
+                                     size_t reason_size);
+
 /* The actual render target, so the calling adapter reads what was rendered
  * instead of trusting a backend-provided copy. Rows are top-left. */
 id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,

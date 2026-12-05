@@ -445,6 +445,15 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                 size_t reason_size);
 
+/* Admit one draw against the supplied effective buffer views and resource
+ * tables. The offline validator uses the complete workload; an incremental
+ * execution supplies its current runtime descriptors, so the same checks apply
+ * without revalidating accumulated history. */
+Eu4Status eu4_workload_admit_draw(const Eu4Workload *workload,
+                                  const Eu4DrawOperation *draw,
+                                  const Eu4Bytes *current, char *reason,
+                                  size_t reason_size);
+
 /* Release loader-owned storage. A workload built directly by a producer has no
  * loader owner, so this returns immediately and the producer remains
  * responsible for its descriptor arrays and byte views. */

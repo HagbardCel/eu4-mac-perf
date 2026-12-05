@@ -2143,6 +2143,17 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     return result;
 }
 
+Eu4Status eu4_workload_admit_draw(const Eu4Workload *workload,
+                                  const Eu4DrawOperation *draw,
+                                  const Eu4Bytes *current, char *reason,
+                                  size_t reason_size) {
+    if (workload == NULL || draw == NULL) {
+        return fail(reason, reason_size, @"no draw was supplied");
+    }
+    return validate_draw_operation(workload, draw, NULL, 0, current, reason,
+                                   reason_size);
+}
+
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                 size_t reason_size) {
     if (workload == NULL) {

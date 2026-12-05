@@ -88,6 +88,14 @@ struct Eu4GlResources {
     bool *attribute_enabled;     /* native vertex-array enable state we own */
     GLint max_attributes;
     bool anisotropy_supported;
+    /* Runtime resource tables. The seed entries mirror the workload; later
+     * incremental allocations append with distinct, non-recycled indices. */
+    size_t buffer_capacity;
+    size_t texture_capacity;
+    Eu4Buffer *buffer_descriptors;
+    bool *buffer_alive;
+    Eu4Texture *texture_descriptors;
+    bool *texture_alive;
 };
 
 static Eu4Status reflect_uniforms(GLuint program, Eu4GlUniform **out,
@@ -828,10 +836,34 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     resources->programs =
         calloc(resources->program_count, sizeof(Eu4GlProgram));
     resources->attribute_enabled = calloc((size_t)max_attributes, sizeof(bool));
+    resources->buffer_capacity = workload->buffer_count;
+    resources->texture_capacity = workload->texture_count;
+    resources->buffer_descriptors = calloc(
+        resources->buffer_capacity == 0 ? 1 : resources->buffer_capacity,
+        sizeof(Eu4Buffer));
+    resources->buffer_alive = calloc(
+        resources->buffer_capacity == 0 ? 1 : resources->buffer_capacity,
+        sizeof(bool));
+    resources->texture_descriptors = calloc(
+        resources->texture_capacity == 0 ? 1 : resources->texture_capacity,
+        sizeof(Eu4Texture));
+    resources->texture_alive = calloc(
+        resources->texture_capacity == 0 ? 1 : resources->texture_capacity,
+        sizeof(bool));
     if (resources->targets == NULL || resources->textures == NULL ||
-        resources->programs == NULL || resources->attribute_enabled == NULL) {
+        resources->programs == NULL || resources->attribute_enabled == NULL ||
+        resources->buffer_descriptors == NULL || resources->buffer_alive == NULL ||
+        resources->texture_descriptors == NULL || resources->texture_alive == NULL) {
         gl_release(resources);
         return fail(reason, reason_size, "out of memory");
+    }
+    for (size_t i = 0; i < resources->buffer_capacity; i++) {
+        resources->buffer_descriptors[i] = workload->buffers[i];
+        resources->buffer_alive[i] = true;
+    }
+    for (size_t i = 0; i < resources->texture_capacity; i++) {
+        resources->texture_descriptors[i] = workload->textures[i];
+        resources->texture_alive[i] = true;
     }
     while (glGetError() != GL_NO_ERROR) {}
     status = prepare_buffers(resources, reason, reason_size);
@@ -1393,6 +1425,294 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
                       "operation kind is not executable");
 }
 
+static bool grow_buffer_tables(Eu4GlResources *resources, size_t next) {
+    GLuint *buffers = (GLuint *)realloc(resources->buffers,
+                                        (next + 1) * sizeof(GLuint));
+    Eu4Buffer *descriptors = (Eu4Buffer *)realloc(
+        resources->buffer_descriptors, (next + 1) * sizeof(Eu4Buffer));
+    bool *alive = (bool *)realloc(resources->buffer_alive,
+                                  (next + 1) * sizeof(bool));
+    if (buffers == NULL || descriptors == NULL || alive == NULL) {
+        if (buffers != NULL) resources->buffers = buffers;
+        if (descriptors != NULL) resources->buffer_descriptors = descriptors;
+        if (alive != NULL) resources->buffer_alive = alive;
+        return false;
+    }
+    resources->buffers = buffers;
+    resources->buffer_descriptors = descriptors;
+    resources->buffer_alive = alive;
+    return true;
+}
+
+static bool grow_texture_tables(Eu4GlResources *resources, size_t next) {
+    GLuint *textures = (GLuint *)realloc(resources->textures,
+                                         (next + 1) * sizeof(GLuint));
+    Eu4Texture *descriptors = (Eu4Texture *)realloc(
+        resources->texture_descriptors, (next + 1) * sizeof(Eu4Texture));
+    bool *alive = (bool *)realloc(resources->texture_alive,
+                                  (next + 1) * sizeof(bool));
+    if (textures == NULL || descriptors == NULL || alive == NULL) {
+        if (textures != NULL) resources->textures = textures;
+        if (descriptors != NULL) resources->texture_descriptors = descriptors;
+        if (alive != NULL) resources->texture_alive = alive;
+        return false;
+    }
+    resources->textures = textures;
+    resources->texture_descriptors = descriptors;
+    resources->texture_alive = alive;
+    return true;
+}
+
+Eu4Status gl_incremental_create_buffer(Eu4GlResources *resources, Eu4Bytes payload,
+                                       uint32_t *index, char *reason,
+                                       size_t reason_size) {
+    if (resources == NULL || index == NULL) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "no incremental context or index was supplied");
+    }
+    if (payload.size != 0 && payload.data == NULL) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the buffer payload is malformed");
+    }
+    if (resources->buffer_capacity >= UINT32_MAX) {
+        return unsupported(reason, reason_size, "the buffer table is full");
+    }
+    const size_t next = resources->buffer_capacity;
+    if (!grow_buffer_tables(resources, next)) {
+        return fail(reason, reason_size, "out of memory");
+    }
+    glGenBuffers(1, &resources->buffers[next]);
+    glBindBuffer(GL_ARRAY_BUFFER, resources->buffers[next]);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)payload.size, payload.data,
+                 GL_STATIC_DRAW);
+    if (glGetError() != GL_NO_ERROR) {
+        glDeleteBuffers(1, &resources->buffers[next]);
+        resources->buffers[next] = 0;
+        return fail(reason, reason_size, "buffer creation produced a GL error");
+    }
+    resources->buffer_descriptors[next].bytes = payload;
+    resources->buffer_alive[next] = true;
+    resources->buffer_capacity = next + 1;
+    *index = (uint32_t)next;
+    return EU4_OK;
+}
+
+Eu4Status gl_incremental_create_texture(Eu4GlResources *resources,
+                                         const Eu4Texture *texture,
+                                         uint32_t *index, char *reason,
+                                         size_t reason_size) {
+    if (resources == NULL || texture == NULL || index == NULL) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "no incremental context, texture or index was supplied");
+    }
+    if (texture->level_count == 0 || texture->levels == NULL) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the created texture declares no levels");
+    }
+    if (resources->texture_capacity >= UINT32_MAX) {
+        return unsupported(reason, reason_size, "the texture table is full");
+    }
+    const size_t next = resources->texture_capacity;
+    Eu4Texture copy = *texture;
+    copy.levels = (Eu4TextureLevel *)malloc(texture->level_count *
+                                            sizeof(Eu4TextureLevel));
+    if (copy.levels == NULL) return fail(reason, reason_size, "out of memory");
+    memcpy((void *)copy.levels, texture->levels,
+           texture->level_count * sizeof(Eu4TextureLevel));
+    if (!grow_texture_tables(resources, next)) {
+        free((void *)copy.levels);
+        return fail(reason, reason_size, "out of memory");
+    }
+    Eu4Status status = prepare_texture(&copy, next, resources, reason,
+                                       reason_size);
+    if (status != EU4_OK) {
+        free((void *)copy.levels);
+        return status;
+    }
+    resources->texture_descriptors[next] = copy;
+    resources->texture_alive[next] = true;
+    resources->texture_capacity = next + 1;
+    *index = (uint32_t)next;
+    return EU4_OK;
+}
+
+Eu4Status gl_incremental_execute(Eu4GlResources *resources,
+                                 const Eu4Operation *operation, char *reason,
+                                 size_t reason_size) {
+    if (resources == NULL || operation == NULL) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "no incremental context or operation was supplied");
+    }
+    if (resources->execution_failed) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "execution already failed; no later operation is admitted");
+    }
+    Eu4Workload synthetic = *resources->workload;
+    synthetic.buffers = resources->buffer_descriptors;
+    synthetic.buffer_count = resources->buffer_capacity;
+    synthetic.textures = resources->texture_descriptors;
+    synthetic.texture_count = resources->texture_capacity;
+    Eu4Status status = EU4_OK;
+    if (operation->kind == EU4_OP_DRAW) {
+        const Eu4DrawOperation *draw = &operation->value.draw;
+        if (draw->target >= resources->target_count ||
+            draw->program >= resources->program_count) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the draw names a missing target or program");
+        }
+        if (draw->draw.indexed) {
+            return unsupported(reason, reason_size,
+                               "incremental indexed draws are not supported");
+        }
+        const size_t count = resources->buffer_capacity;
+        Eu4Bytes *current = (Eu4Bytes *)calloc(count == 0 ? 1 : count,
+                                               sizeof(Eu4Bytes));
+        if (current == NULL) return fail(reason, reason_size, "out of memory");
+        for (size_t i = 0; i < count; i++) {
+            current[i] = resources->buffer_descriptors[i].bytes;
+        }
+        status = eu4_workload_admit_draw(&synthetic, draw, current, reason,
+                                         reason_size);
+        free(current);
+        if (status != EU4_OK) return status;
+        for (size_t j = 0; j < draw->attribute_count; j++) {
+            uint32_t bound = draw->attributes[j].buffer_index;
+            if (bound != EU4_NO_BUFFER &&
+                (bound >= resources->buffer_capacity ||
+                 !resources->buffer_alive[bound])) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "the draw reads a retired or missing buffer");
+            }
+        }
+        for (size_t j = 0; j < draw->texture_binding_count; j++) {
+            uint32_t bound = draw->texture_bindings[j].texture_index;
+            if (bound >= resources->texture_capacity ||
+                !resources->texture_alive[bound]) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "the draw samples a retired or missing texture");
+            }
+        }
+        Eu4GlProgram *entry = &resources->programs[draw->program];
+        status = check_attribute_values(draw, 0, reason, reason_size);
+        if (status != EU4_OK) return status;
+        if (entry->handle == 0) {
+            status = prepare_program(resources->workload, draw->program, draw,
+                                     resources, reason, reason_size);
+            if (status != EU4_OK) return status;
+            entry->representative = 0;
+        }
+        status = apply_uniform_interface(resources->workload, entry->uniforms,
+                                         entry->uniform_count, draw, false,
+                                         reason, reason_size);
+        if (status != EU4_OK) return status;
+    } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
+        const Eu4BufferUpdate *update = &operation->value.buffer_update;
+        if (update->buffer >= resources->buffer_capacity ||
+            !resources->buffer_alive[update->buffer]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the update targets a retired or missing buffer");
+        }
+        size_t size = resources->buffer_descriptors[update->buffer].bytes.size;
+        if (update->offset > size || update->data.size > size - update->offset) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the update exceeds its buffer extent");
+        }
+    } else if (operation->kind == EU4_OP_BUFFER_DESTROY) {
+        uint32_t buffer = operation->value.buffer_destroy.buffer;
+        if (buffer >= resources->buffer_capacity ||
+            !resources->buffer_alive[buffer]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the destroy targets a retired or missing buffer");
+        }
+    } else if (operation->kind == EU4_OP_BUFFER_RECREATE) {
+        const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
+        if (recreate->buffer >= resources->buffer_capacity ||
+            resources->buffer_alive[recreate->buffer]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the recreate targets a live or missing buffer");
+        }
+    } else if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
+        const Eu4TextureUpdate *update = &operation->value.texture_update;
+        if (update->texture >= resources->texture_capacity ||
+            !resources->texture_alive[update->texture]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the update targets a retired or missing texture");
+        }
+        const Eu4Texture *texture =
+            &resources->texture_descriptors[update->texture];
+        if (texture->target != GL_TEXTURE_2D) {
+            return unsupported(reason, reason_size,
+                               "incremental texture updates require 2-D storage");
+        }
+        const Eu4TextureLevel *level =
+            eu4_gfx_texture_level(texture, update->level);
+        if (level == NULL || level->compressed) {
+            return unsupported(reason, reason_size,
+                               "the update targets unsupported texture storage");
+        }
+        if (update->data.size != level->data.size) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the texture update payload has the wrong extent");
+        }
+    } else if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
+        uint32_t texture = operation->value.texture_destroy.texture;
+        if (texture >= resources->texture_capacity ||
+            !resources->texture_alive[texture]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the destroy targets a retired or missing texture");
+        }
+        if (resources->texture_descriptors[texture].level_count == 0) {
+            return unsupported(reason, reason_size,
+                               "target-backed storage cannot be destroyed");
+        }
+    } else if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
+        const Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
+        if (recreate->texture >= resources->texture_capacity ||
+            resources->texture_alive[recreate->texture]) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the recreate targets a live or missing texture");
+        }
+        const Eu4Texture *texture =
+            &resources->texture_descriptors[recreate->texture];
+        if (texture->level_count != 1 ||
+            texture->levels[0].compressed ||
+            recreate->data.size != texture->levels[0].data.size) {
+            return unsupported(reason, reason_size,
+                               "the recreate targets unsupported texture storage");
+        }
+    } else if (operation->kind == EU4_OP_CLEAR) {
+        if (operation->value.clear.target >= resources->target_count) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the clear names a missing target");
+        }
+    } else if (operation->kind != EU4_OP_FRAME) {
+        return unsupported(reason, reason_size,
+                           "the operation kind is not incrementally executable");
+    }
+    char detail[512] = {0};
+    status = execute_operation(resources, operation, detail, sizeof(detail));
+    if (status != EU4_OK) {
+        resources->execution_failed = true;
+        return set_reason(reason, reason_size, status,
+                          "incremental operation: %s", detail);
+    }
+    if (operation->kind == EU4_OP_BUFFER_DESTROY) {
+        resources->buffer_alive[operation->value.buffer_destroy.buffer] = false;
+    } else if (operation->kind == EU4_OP_BUFFER_RECREATE) {
+        const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
+        resources->buffer_descriptors[recreate->buffer].bytes = recreate->data;
+        resources->buffer_alive[recreate->buffer] = true;
+    } else if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
+        resources->texture_alive[operation->value.texture_destroy.texture] = false;
+    } else if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
+        const Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
+        ((Eu4TextureLevel *)resources->texture_descriptors[recreate->texture]
+             .levels)[0].data = recreate->data;
+        resources->texture_alive[recreate->texture] = true;
+    }
+    return EU4_OK;
+}
+
 Eu4Status gl_execute_operation(Eu4GlResources *resources, size_t index,
                                char *reason, size_t reason_size) {
     if (resources == NULL) {
@@ -1468,17 +1788,26 @@ void gl_release(Eu4GlResources *resources) {
         free(resources->programs);
     }
     if (resources->textures != NULL) {
-        for (size_t i = 0; i < workload->texture_count; i++) {
+        for (size_t i = 0; i < resources->texture_capacity; i++) {
             if (resources->textures[i] != 0) glDeleteTextures(1, &resources->textures[i]);
         }
         free(resources->textures);
     }
     if (resources->buffers != NULL) {
-        for (size_t i = 0; i < workload->buffer_count; i++) {
+        for (size_t i = 0; i < resources->buffer_capacity; i++) {
             if (resources->buffers[i] != 0) glDeleteBuffers(1, &resources->buffers[i]);
         }
         free(resources->buffers);
     }
+    if (resources->texture_descriptors != NULL) {
+        for (size_t i = workload->texture_count; i < resources->texture_capacity; i++) {
+            free((void *)resources->texture_descriptors[i].levels);
+        }
+        free(resources->texture_descriptors);
+    }
+    free(resources->buffer_descriptors);
+    free(resources->buffer_alive);
+    free(resources->texture_alive);
     if (resources->targets != NULL) {
         for (size_t i = 0; i < resources->target_count; i++) {
             if (resources->targets[i].stencil != 0) {
