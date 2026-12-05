@@ -245,3 +245,47 @@ for path in subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\
     counts[matches[0]] = counts.get(matches[0], 0) + count
 print(counts, sum(counts.values()))
 ```
+
+## Phase C incremental execution closure
+
+Measured with the grouped census above at the frozen source closure
+`59db65bd0acb1c33b8b511fe5e75876352b28ba5`. The previous reviewed head was
+`7958d14d264676616d94fbeb59ef193ca60fdd8b`; the Phase C D revision was
+`f0538298a832c940044514e31b7e373016dc82b4`.
+
+| Responsibility | Plan head `685b6131` | Phase C D `f0538298` | Corrected `59db65bd` | Phase C net | Correction net |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Canonical workload contract | 3,135 | 3,628 | 3,632 | +497 | +4 |
+| OpenGL backend | 1,455 | 1,906 | 1,914 | +459 | +8 |
+| Metal backend | 3,446 | 4,040 | 4,070 | +624 | +30 |
+| Engine reconstruction | 732 | 775 | 775 | +43 | 0 |
+| Acquisition, adapters and replay | 4,055 | 4,055 | 4,055 | 0 | 0 |
+| Independent qualification | 2,828 | 2,828 | 2,828 | 0 | 0 |
+| Static reverse engineering | 2,584 | 2,874 | 2,874 | +290 | 0 |
+| Shader translation | 1,303 | 1,303 | 1,303 | 0 | 0 |
+| Native agent integration | 911 | 1,006 | 1,006 | +95 | 0 |
+| Shared enabling primitives | 1,667 | 1,667 | 1,667 | 0 | 0 |
+| Build and configuration | 168 | 168 | 168 | 0 | 0 |
+| Tests | 8,612 | 10,022 | 10,157 | +1,545 | +135 |
+| **Total** | **30,896** | **34,272** | **34,449** | **+3,553** | **+177** |
+
+The complete corrected revision delta is +1,290 / −1,143 raw lines (net +147)
+from the previous reviewed head, not the narrower +1,067 / −1,097 (net −30)
+reported for the D revision. The difference is the correction pass itself:
++342 / −165 (net +177), which adds the mandated negative controls and their
+actual incremental entry points while removing the superseded fill shaders,
+the ignored observation parameter, the no-op ordered finish, the duplicate GL
+readback wrappers and the repeated Metal completion/readback mechanics.
+Relative to the D revision the net is a small increase, not a reduction; no
+unrelated infrastructure was reopened to meet a line count.
+
+Deviation from the earlier proposed ceilings:
+
+- Preferred whole-workbench target **34,000**: over by **449**.
+- Exceptional workbench maximum **35,000**: within by **551**.
+- Architectural target **29,500**: over by **4,949**.
+- Phase C allocation **600–900**: actual Phase C growth **3,553**, over by
+  **2,653–2,953**.
+
+The 34,449 boundary is therefore an exceptional-ceiling outcome and requires
+operator review; it is not automatically accepted.

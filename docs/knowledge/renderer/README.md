@@ -16,6 +16,7 @@ Start with [project status](../../status.md) for current capabilities, the
   [Historical executor (pinned)](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/gl/eu4_gfx_draw_control.c)
 - [Faithful Metal](metal.md) covers captured-state replay and exact attachment comparison.
 - [Ordered execution and persistent resources](ordered_execution.md) records the established reconstruction invariants: resource identity across operations, attachment continuity, render-target sampling, observable indexed submission, selected observation readback, constant vertex attributes and cube textures.
+- [Incremental execution](incremental_execution.md) records the seed-owned lifecycle, the admitted incremental texture and sampler domain, the acceptance scope (including the final-target-only ordered comparison) and the development-only limitation.
 - [Authentic menu-frame reconstruction](menu_frame_reconstruction.md) records the development normalisation, the four exact offscreen intermediates and the two remaining divergences. The full frame is not admitted or qualified.
 - [BC3/DXT5 decode conformance](compressed_textures.md) records the negative finding that the Apple Silicon legacy profile does not decode DXT5 conformantly, and why compressed execution is probe-gated rather than decompressed.
 - [Optimized Metal](metal_optimized.md) records the proposed workload, measurement and qualification requirements.

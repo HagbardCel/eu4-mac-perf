@@ -98,3 +98,46 @@ process is terminated and reaped by the shared owner.
 - The frozen 414-row differential remains the scientific control for this
   function. This native observation corroborates the contract on one authentic
   invocation; it does not requalify the reconstruction.
+
+## Fresh observation and authentic differential (2026-12-05)
+
+One fresh operator-authorized authentic invocation was captured through the
+shared original-process owner for the corrected Phase C closure. It is a sixth
+`_GfxSetConstantBuffer` observation and uses the current observation schema.
+
+| Record | Value |
+| --- | --- |
+| Observation | `$EU4_EVIDENCE_ROOT/research/native-trace-v6-20261205T182649Z/observation.json` |
+| Observation SHA-256 | `e0642cef40cf6e569aaa88e0ba7bda3a932023fe4394d331f4cdf5e81e622b6b` |
+| Request | `.../request.json`, SHA-256 `bdc51b7f4145749300e67c23d1004b63c7a7ab6c2896f7249e4b90756552eee6` |
+| Lifecycle | `.../lifecycle.json`, SHA-256 `828606886b1d34bce9940ad298339e3b77fc2ef3fdd2beeebe43ed1308b5cad0` |
+| Executable | pinned GOG EU IV 1.37.5 x86-64, SHA-256 `b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d` |
+| Window probe | fresh candidate build at the qualified source closure, SHA-256 `bdb04c34329199025e8ee8a58903d2aaacca3b5644f791fc0ef6144181561a88` |
+| Caller | `CEU3Graphics::ShowBasicLoadText(CString const&, bool, bool)` |
+| Boundary | entry RVA `0x15ec36a`; one invocation; returned normally on the same thread; `return_pc == return_address`; `exit_rsp = entry_rsp + 8` |
+
+The entry/exit effects match the established contract: context word count at
+`+0xc8` became `4`, the context slot buffer at `+0xd0` became the observed
+`RSI`, the dirty byte at `+0x128` became `1`, `RAX` became the context base and
+`RBP` was preserved. The context and buffer regions resolved to the same
+addresses at exit. The window observation placed `Europa Universalis IV` at
+`[1755, 28, 1728, 1145]` on the qualified `EU4 Test` display (1728,0 /
+1920x1200), contained, one window, not frontmost; the placement and isolation
+libraries loaded validly. Settings were unchanged and restored.
+
+| Differential | Value |
+| --- | --- |
+| Artifact | `$EU4_EVIDENCE_ROOT/research/g2/functions/_GfxSetConstantBuffer/differential-fresh-20261205T183039Z-59db65bd/differential.json` |
+| SHA-256 | `1c29559efaa9e393144cbf709cc2a70fa7033c0b7f6a6d29aac516791d82a418` |
+| Experiment input | `.../experiment.json`, SHA-256 `e0e2557a8cdcb2b4683df7a32dfeb6c746a90071c770e267430b5f0527f85404` |
+| Evidence tier | `authentic-original`; `complete`; zero failures |
+| Verdict | `agree` |
+| Candidate host | fresh build at `59db65bd0acb1c33b8b511fe5e75876352b28ba5`, clean worktree, SHA-256 `c18285231f9d39c345e06b3774f9528f26912783de769a34ea96740cedb74c15` |
+
+The experiment input is the declared entry/end RVAs, regions and registers of
+the retained emulated experiment; the authentic invocation supplies the
+original-side registers and memory. The comparison is development evidence for
+one invocation, not independent qualification. The earlier deliberate
+mutation-detection evidence (a temporary word-count defect producing
+`the candidate context differs at 0xc8 (0x05 vs 0x04)`) remains retained; it
+was not rerun.

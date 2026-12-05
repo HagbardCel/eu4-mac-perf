@@ -10,6 +10,7 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | Rendering input representation       | `renderer/workload.*`|
 | Derived Metal program description    | `renderer/metal/backend.h` |
 | Metal persistent resources, ordered execution and pipeline construction | `renderer/metal/backend.mm` |
+| Incremental seed admission and runtime allocation lifecycle | `renderer/gl/backend.c`, `renderer/metal/backend.mm`, `eu4_workload_admit_seed`/`eu4_workload_admit_texture` in `renderer/workload.mm` |
 | Context, submission and readback     | `renderer/adapter_*.mm` |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
@@ -174,7 +175,7 @@ review and publication remain outside candidate execution.
 - Prepared resources belong to the validated workload object that produced them and are the execution handle: execution and readback take the resource object, not a second workload pointer. Callers keep the workload and referenced descriptors immutable until release. The same persistence covers attachments, so a target keeps its contents across framebuffer switches and recorded clears execute at their declared position in the order.
 - Attachment allocation and attachment initialization are distinct. `seed` uploads the authorized image once, `clear` establishes known contents without inheriting a preceding operation's write masks or scissor, and a recorded clear reproduces an actual captured clear with its own captured state.
 - One OpenGL backend, one Metal backend. No generic backend class, factory or virtual dispatch layer.
-- Both backends execute the same lifecycle: validate the immutable workload, prepare persistent resources and programs once, execute operations in order, read the declared output attachment, release.
+- Both backends execute the same lifecycle: validate the immutable workload, prepare persistent resources and programs once, execute operations in order, read the declared output attachment, release. The incremental form shares the validation, admission and operation implementation; only preparation, allocation and readback are entered through the seed-based interface.
 - A backend must preserve resource identity and effective resource contents across ordered operations and frame boundaries. A `frame` operation declares a submission boundary without resetting resources, targets or programs. Reinitializing a resource from captured intermediate data is not faithful execution.
 - GPU-visible updates preserve execution order, including values consumed by previously encoded but not yet completed commands. A buffer update is a GPU-ordered copy into the persistent allocation, never a CPU write interleaved with pending reads.
 - The ordered workload's resource slots are temporal, not generation-safe. A resource-table reference resolves the allocation occupying its slot at the operation's position in the sequence; alive/dead validation establishes use within the sequence, not the identity of a native allocation across a destroy/recreate. Distinct canonical allocation identities are required when live execution or authentic acquisition reuses native object names.
@@ -186,6 +187,41 @@ review and publication remain outside candidate execution.
   and the evidence root. `tools/research.py` is the one Python query interface
   and `tools/ghidra/QueryProgram.java` the one Ghidra script; no renderer,
   adapter, validator or DSH tool reimplements the query path.
+
+## Incremental execution
+
+The ordered form is one workload with a finite operation array. The incremental
+form is the same typed contract without a future operation array: preparation
+admits a seed of programs, targets and target-owned attachment storage only, and
+newly supplied typed operations execute against live runtime tables. The mode is
+fixed at preparation; the ordered entry refuses an incremental context and the
+incremental entry refuses an ordered context.
+
+- `gl_prepare_incremental` and `metal_prepare_incremental` call
+  `eu4_workload_admit_seed` before native preparation. A refused seed leaves the
+  output handle null. The seed declares no operations, no initial buffer
+  payloads and no independently owned initial sampled textures.
+- Every operation is admitted by the shared `eu4_workload_admit_operation`
+  against the current runtime buffers, textures and liveness. Native
+  allocations earn distinct, non-recycled indices; a destroyed identity stays
+  dead.
+- Created sampled textures are two-dimensional, uncompressed, exactly one level
+  with base and maximum level zero, a valid level descriptor and a fully backed
+  tight-row payload. The level descriptor is checked before level lookup; native
+  allocation begins only after admission.
+- Metal reuses the ordered `required_mip_depth` check for incremental sampled
+  bindings, so the prepared allocation must support the sampler's required
+  depth. Mipmapped target-backed sampling remains refused.
+- Sampler capability admission and Metal's required mip depth happen before the
+  submission is associated. An unsupported incremental clear is an ordinary
+  refusal before association and does not fail an otherwise valid context.
+  Native preparation or encoding failures may remain terminal; the first-use
+  native program preparation failure is terminal on both backends.
+- The incremental acceptance compares independent known-pixel observations and
+  compares the ordered workload only at the final durable targets. It does not
+  establish intermediate ordered/incremental equivalence. The domain and scope
+  are recorded in
+  [incremental execution](knowledge/renderer/incremental_execution.md).
 
 ## Capability contract
 
