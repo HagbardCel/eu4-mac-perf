@@ -246,11 +246,16 @@ def main(debugger):
         if not captured:
             observation["status"] = "no-invocation"
     finally:
+        killed = False
         try:
-            process.Kill()
-            observation["killed"] = True
+            result = process.Kill()
+            state = process.GetState()
+            killed = ((result is None or result.Success()) and
+                      state in (lldb.eStateExited, lldb.eStateKilled,
+                                lldb.eStateDetached))
         except Exception:
-            observation["killed"] = False
+            killed = False
+        observation["killed"] = killed
         observation["invocations"] = captured
         if captured:
             observation.update(captured[0])

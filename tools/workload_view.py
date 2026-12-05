@@ -137,6 +137,22 @@ def _references(document: dict) -> dict[str, list[dict]]:
         elif kind == "buffer_update":
             add(operation.get("data"), index, "buffer-update",
                 {"buffer": operation.get("buffer")})
+        elif kind == "buffer_destroy":
+            add(operation.get("buffer"), index, "buffer-destroy", {})
+        elif kind == "buffer_recreate":
+            add(operation.get("buffer"), index, "buffer-recreate", {})
+            add(operation.get("data"), index, "buffer-recreate-data",
+                {"buffer": operation.get("buffer")})
+        elif kind == "texture_update":
+            add(operation.get("data"), index, "texture-update",
+                {"texture": operation.get("texture"),
+                 "level": operation.get("level")})
+        elif kind == "texture_destroy":
+            add(operation.get("texture"), index, "texture-destroy", {})
+        elif kind == "texture_recreate":
+            add(operation.get("texture"), index, "texture-recreate", {})
+            add(operation.get("data"), index, "texture-recreate-data",
+                {"texture": operation.get("texture")})
     return references
 
 
@@ -173,8 +189,13 @@ def _resource_identities(document: dict, operation: dict) -> list[str]:
     for uniform in operation.get("uniforms") or []:
         if isinstance(uniform, dict):
             add(uniform.get("buffer"))
-    if operation.get("kind") == "buffer_update":
+    if operation.get("kind") in ("buffer_update", "buffer_recreate",
+                                 "texture_update", "texture_recreate"):
         add(operation.get("data"))
+    if operation.get("kind") in ("buffer_destroy", "buffer_recreate"):
+        add(operation.get("buffer"))
+    if operation.get("kind") in ("texture_destroy", "texture_recreate"):
+        add(operation.get("texture"))
     for binding in operation.get("texture_bindings") or []:
         if not isinstance(binding, dict) or not isinstance(binding.get("texture"), str):
             continue
@@ -255,6 +276,29 @@ def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
         if candidate.get("kind") == "buffer_update"
         and candidate.get("buffer") in buffers
     ]
+    # The effective input of a resource is established by the latest preceding
+    # write, not by its initial declaration. Destroy/recreate participate.
+    resources = {("buffer", name) for name in buffers if isinstance(name, str)}
+    for binding in operation.get("texture_bindings") or []:
+        if isinstance(binding, dict) and isinstance(binding.get("texture"), str):
+            resources.add(("texture", binding["texture"]))
+    resource_writes = []
+    for other, candidate in enumerate(operations[:index]):
+        kind = candidate.get("kind")
+        if kind in ("buffer_update", "buffer_recreate", "buffer_destroy") and \
+                ("buffer", candidate.get("buffer")) in resources:
+            resource_writes.append(
+                {"operation": other, "kind": kind,
+                 "resource": candidate.get("buffer"),
+                 **{key: candidate.get(key) for key in
+                    ("offset", "data") if key in candidate}})
+        elif kind in ("texture_update", "texture_recreate", "texture_destroy") and \
+                ("texture", candidate.get("texture")) in resources:
+            resource_writes.append(
+                {"operation": other, "kind": kind,
+                 "resource": candidate.get("texture"),
+                 **{key: candidate.get(key) for key in
+                    ("level", "data") if key in candidate}})
     return {
         "index": index,
         "operation": operation,
@@ -268,6 +312,7 @@ def _operation(document: dict, index: int, limit: int = MAX_REFERENCES,
         "sampled_textures": _bounded(textures, limit, offset),
         "preceding_operations_on_target": _bounded(producers, limit, offset),
         "preceding_buffer_updates": _bounded(buffer_writes, limit, offset),
+        "preceding_resource_writes": _bounded(resource_writes, limit, offset),
         "following_operations_on_target": _bounded(later, limit, offset),
         "later_consumers_of_output": _bounded(outputs, limit, offset),
     }

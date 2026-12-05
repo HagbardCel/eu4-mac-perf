@@ -331,6 +331,8 @@ static Eu4Status check_operation(const Eu4Workload *workload,
     if (operation->kind == EU4_OP_BUFFER_DESTROY) return EU4_OK;
     if (operation->kind == EU4_OP_BUFFER_RECREATE) return EU4_OK;
     if (operation->kind == EU4_OP_TEXTURE_UPDATE) return EU4_OK;
+    if (operation->kind == EU4_OP_TEXTURE_DESTROY) return EU4_OK;
+    if (operation->kind == EU4_OP_TEXTURE_RECREATE) return EU4_OK;
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
     return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                       "operation %zu has an unknown kind", ordinal);
@@ -1349,6 +1351,42 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
         }
         resources->buffers[recreate->buffer] = name;
         return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
+        const Eu4TextureDestroy *destroy = &operation->value.texture_destroy;
+        if (destroy->texture >= resources->workload->texture_count) {
+            return fail(reason, reason_size, "a destroy names a missing texture");
+        }
+        if (resources->textures[destroy->texture] != 0) {
+            glDeleteTextures(1, &resources->textures[destroy->texture]);
+            resources->textures[destroy->texture] = 0;
+        }
+        return EU4_OK;
+    }
+    if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
+        const Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
+        if (recreate->texture >= resources->workload->texture_count) {
+            return fail(reason, reason_size, "a recreate names a missing texture");
+        }
+        const Eu4Texture *texture = &resources->workload->textures[recreate->texture];
+        if (texture_storage_only(texture)) {
+            return fail(reason, reason_size,
+                        "a target-backed texture cannot be recreated");
+        }
+        if (texture->level_count != 1) {
+            return fail(reason, reason_size,
+                        "a texture recreate requires single-level storage");
+        }
+        Eu4Texture local = *texture;
+        Eu4TextureLevel level = local.levels[0];
+        level.data = recreate->data;
+        local.levels = &level;
+        if (resources->textures[recreate->texture] != 0) {
+            glDeleteTextures(1, &resources->textures[recreate->texture]);
+            resources->textures[recreate->texture] = 0;
+        }
+        return prepare_texture(&local, recreate->texture, resources, reason,
+                               reason_size);
     }
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
     return set_reason(reason, reason_size, EU4_INVALID_INPUT,

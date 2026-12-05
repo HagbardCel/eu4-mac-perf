@@ -20,7 +20,13 @@ class ExperimentError(RuntimeError):
 
 
 def _register(experiment: dict, name: str) -> int:
-    value = experiment.get("registers", {}).get(name, 0)
+    registers = experiment.get("registers", {})
+    if name not in registers:
+        if experiment.get("authentic"):
+            raise ExperimentError(
+                f"the authentic observation did not record register {name}")
+        return 0
+    value = registers[name]
     if isinstance(value, bool):
         raise ExperimentError(f"register {name} is not an integer")
     return int(value, 0) if isinstance(value, str) else int(value)
@@ -62,13 +68,14 @@ def set_constant_roles(experiment: dict, result: dict) -> dict:
     buffer_address = _register(experiment, "RSI")
     handle_region, handle_start = _containing(experiment, handle_address, 8)
     handle_pre, handle_post = _bytes(returned[handle_region["address"]])
-    # An authentic invocation may alias the handle region with the context base;
-    # the handle role compares only its declared eight bytes.
-    handle_pre, handle_post = handle_pre[:8], handle_post[:8]
     offset = handle_address - handle_start
-    if len(handle_pre) < offset + 8:
+    if len(handle_pre) < offset + 8 or len(handle_post) < offset + 8:
         raise ExperimentError("the handle region does not contain the pointer")
-    context_address = int.from_bytes(handle_pre[offset:offset + 8], "little")
+    # Select the role's eight-byte payload at its declared offset; an authentic
+    # invocation may alias the handle region with the context base.
+    handle_pre = handle_pre[offset:offset + 8]
+    handle_post = handle_post[offset:offset + 8]
+    context_address = int.from_bytes(handle_pre, "little")
     context_region, context_start = _containing(
         experiment, context_address, fc.CONTEXT_SIZE)
     context_pre, context_post = _bytes(returned[context_region["address"]])
@@ -290,6 +297,7 @@ REGISTRY = {
     "gfx_set_constant_buffer": {
         "original": "_GfxSetConstantBuffer",
         "scope": "function",
+        "required_registers": ["RDI", "RSI", "RCX", "R9", "RAX", "RBP"],
         "roles": set_constant_roles,
         "protocol": set_constant_protocol,
         "compare": compare_set_constant,
@@ -297,6 +305,7 @@ REGISTRY = {
     "gfx_force_wireframe": {
         "original": "_GfxForceWireframe",
         "scope": "function",
+        "required_registers": ["RDI", "RSI", "RAX", "RBP"],
         "roles": force_wireframe_roles,
         "protocol": force_wireframe_protocol,
         "compare": compare_force_wireframe,
