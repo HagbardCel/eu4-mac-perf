@@ -112,6 +112,7 @@ class QualificationTests(unittest.TestCase):
             witness = dict(attachment, context=hex(identity), draw_framebuffer=identity,
                            read_framebuffer=identity, attachment_name=identity)
             return {"phase": phase, "submitted": int(mode == "draw" and phase == "post"),
+                    "submitted_draws": int(mode == "draw" and phase == "post"),
                     "rendering": workload, "continuity": witness}
 
         def problems(rows):
