@@ -249,23 +249,6 @@ class ObservationComparisonTests(unittest.TestCase):
     def test_replay_manifest_binds_workload_identity(self):
         support.host(self, "gl")
         directory, _ = support.copy("tiny-gl", support.scratch(self))
-        _out, _report, manifest = support.replay_run(
-            self, "gl", directory, observations=[(0, 0)])
-        source_digest = hashlib.sha256(
-            (directory / "workload.json").read_bytes()).hexdigest()
-        self.assertEqual(Path(manifest["input"]).resolve(), directory.resolve())
-        self.assertEqual(manifest["input_sha256"], source_digest)
-        self.assertNotEqual(Path(manifest["effective_input"]).resolve(),
-                            directory.resolve())
-        self.assertEqual(len(manifest["effective_input_sha256"]), 64)
-        self.assertEqual(manifest["workload_derivation"], {
-            "converter": "tools.workload_view.view:1",
-            "source_workload_sha256": source_digest,
-            "canonical_workload_sha256": manifest["effective_input_sha256"]})
-
-    def test_historical_and_canonical_observations_share_identity(self):
-        support.host(self, "gl")
-        directory, _ = support.copy("tiny-gl", support.scratch(self))
         first_out, _report, first = support.replay_run(
             self, "gl", directory, observations=[(0, 0)])
         second_out, _report, second = support.replay_run(
@@ -273,26 +256,31 @@ class ObservationComparisonTests(unittest.TestCase):
         source_digest = hashlib.sha256(
             (directory / "workload.json").read_bytes()).hexdigest()
         for manifest in (first, second):
+            self.assertEqual(Path(manifest["input"]).resolve(), directory.resolve())
             self.assertEqual(manifest["input_sha256"], source_digest)
-            self.assertEqual(manifest["workload_derivation"][
-                "source_workload_sha256"], source_digest)
             self.assertEqual(len(manifest["effective_input_sha256"]), 64)
+            self.assertEqual(manifest["workload_derivation"], {
+                "converter": "tools.workload_view.view:1",
+                "source_workload_sha256": source_digest,
+                "canonical_workload_sha256": manifest["effective_input_sha256"]})
+        self.assertNotEqual(Path(first["effective_input"]).resolve(),
+                            directory.resolve())
         self.assertEqual(first["effective_input_sha256"],
                          second["effective_input_sha256"])
-        matched = compare_observations(
+        self.assertEqual(compare_observations(
             first, second, reference_dir=first_out,
-            candidate_dir=second_out, operation_count=1)
-        self.assertEqual(matched["correspondence"]["workload"], "matched")
+            candidate_dir=second_out,
+            operation_count=1)["correspondence"]["workload"], "matched")
 
         other, document = support.copy("tiny-gl", support.scratch(self))
         support.add_resource(other, document, "unrelated", b"unused")
         support.write_workload(other, document)
         other_out, _report, unrelated = support.replay_run(
             self, "gl", other, observations=[(0, 0)])
-        mismatched = compare_observations(
+        self.assertEqual(compare_observations(
             first, unrelated, reference_dir=first_out,
-            candidate_dir=other_out, operation_count=1)
-        self.assertEqual(mismatched["correspondence"]["workload"], "mismatched")
+            candidate_dir=other_out,
+            operation_count=1)["correspondence"]["workload"], "mismatched")
 
     def test_image_comparison_detects_channel_and_alpha_changes(self):
         rgba = bytes([10, 20, 30, 40, 50, 60, 70, 80,

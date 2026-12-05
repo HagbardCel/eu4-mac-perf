@@ -22,7 +22,3 @@ class LauncherPathTests(unittest.TestCase):
                             (root, {temp}), (trusted / "inside", {trusted}), (link, {temp})):
             with self.subTest(path=str(path)), self.assertRaises(SystemExit):
                 LAUNCHER.protect(path, candidate, roots, overlap=True)
-
-
-if __name__ == "__main__":
-    unittest.main()

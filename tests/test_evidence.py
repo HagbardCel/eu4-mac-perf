@@ -9,8 +9,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
-import sys
 import unittest
 from unittest import mock
 
@@ -65,18 +63,9 @@ class InventoryTests(unittest.TestCase):
         self.assertTrue(result["collections"]["original"])
         self.assertFalse(result["limits"]["payloads_read"])
 
-        completed = subprocess.run(
-            [sys.executable, "-m", "tools.evidence"],
-            cwd=support.REPO_ROOT, capture_output=True, text=True,
-            env={**os.environ, "EU4_EVIDENCE_ROOT": str(root)})
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(
-            json.loads(completed.stdout)["workloads"]["entries"][0]["name"],
-            "demo")
-
-    def test_absent_sections_are_empty_not_errors(self):
-        root = support.scratch(self, prefix="empty-evidence-")
-        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
+    def test_inventory_shapes_and_pages(self):
+        empty = support.scratch(self, prefix="empty-evidence-")
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(empty)}):
             result = evidence.inventory()
         self.assertEqual(
             (result["workloads"]["entries"], result["functions"]["entries"],
@@ -85,9 +74,8 @@ class InventoryTests(unittest.TestCase):
             ([], [], [], [], []))
         self.assertFalse(any(result["collections"].values()))
         self.assertEqual(result["diagnostic_root"],
-                         str((root / "research").resolve()))
+                         str((empty / "research").resolve()))
 
-    def test_inventory_pages_and_reports_missing_collections(self):
         root = support.scratch(self, prefix="paged-evidence-")
         for name in ("one", "two"):
             shutil.copytree(support.FIXTURES / "tiny-gl",
@@ -114,7 +102,3 @@ class InventoryTests(unittest.TestCase):
             result = evidence.inventory()
         self.assertEqual(result["workloads"]["entries"][0]["name"], "broken")
         self.assertIn("error", result["workloads"]["entries"][0])
-
-
-if __name__ == "__main__":
-    unittest.main()

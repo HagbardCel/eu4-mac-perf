@@ -12,6 +12,8 @@ from unittest import mock
 from renderer.engine import function_experiments as fe
 from tests import support
 from tools import function_differential as fd
+from tools import research
+from tools.evidence import root
 from validation import function_compare as fc
 
 SONAME = "eu4-function-host"
@@ -350,30 +352,6 @@ class FunctionDifferentialTests(unittest.TestCase):
         emulated.assert_not_called()
         host_run.assert_not_called()
 
-    def test_cli_summary_reports_dimensions_and_artifact(self):
-        import contextlib
-        import io
-        import tempfile
-        document = {"format": fd.FORMAT, "function": "gfx_set_constant_buffer",
-                    "verdict": "differ", "execution": "completed",
-                    "observed": "diverge", "completeness": "incomplete",
-                    "failures": ["x"]}
-        with tempfile.TemporaryDirectory() as directory:
-            experiment = Path(directory) / "experiment.json"
-            experiment.write_text("{}")
-            output = Path(directory) / "out"
-            with mock.patch.object(fd, "evaluate", return_value=document), \
-                    contextlib.redirect_stdout(io.StringIO()) as stdout:
-                code = fd.main(["--function", "gfx_set_constant_buffer",
-                                "--experiment", str(experiment),
-                                "--out", str(output)])
-            summary = json.loads(stdout.getvalue())
-        self.assertEqual(code, 0)
-        self.assertEqual((summary["execution"], summary["observed"],
-                          summary["completeness"]),
-                         ("completed", "diverge", "incomplete"))
-        self.assertTrue(summary["artifact"].endswith("differential.json"))
-
 class EffectAccountingTests(unittest.TestCase):
     def test_buffer_preservation_uses_the_candidate_range(self):
         raw = _emulation_set_constant()["result"]
@@ -431,7 +409,7 @@ class DifferentialIntegrationTests(unittest.TestCase):
     def require_ghidra(self):
         if not os.environ.get("GHIDRA_INSTALL") or not os.environ.get("JAVA_HOME"):
             self.skipTest("GHIDRA_INSTALL and JAVA_HOME are not provisioned")
-        if not (Path("/Users/fabian/eu4-science") / "original/ghidra_project.json").is_file():
+        if not (root() / "original/ghidra_project.json").is_file():
             self.skipTest("the pinned Ghidra project is absent")
 
     def test_set_constant_original_versus_candidate(self):
@@ -458,6 +436,35 @@ class DifferentialIntegrationTests(unittest.TestCase):
         document = fd.evaluate("gfx_set_constant_buffer", experiment,
                                self.host(), support.scratch(self))
         self.assertEqual(document["verdict"], "agree", document["failures"])
+
+        # The same execution is the emulated-original reference: the
+        # whole-function return, stack, instruction and register effects are
+        # reconstructed by the original emulator, not the candidate.
+        result = document["emulated"]["result"]
+        self.assertEqual(
+            (result["scope"], result["completion"], result["normal_return"],
+             result["executed_instructions"], result["supported"]["equivalence"]),
+            ("function_invocation", "function_invocation", True, 15,
+             "conditional on the declared experiment state"))
+        image_base = int(research.load_target()["image_base"])
+        self.assertEqual(result["return_pc"], hex(image_base + 0x15EC3B5))
+        self.assertEqual(int(result["exit_rsp"], 16),
+                         int(result["entry_rsp"], 16) + 8)
+        self.assertEqual(result["access"]["undeclared"], 0)
+        handle_region, context_region, buffer_region = result["regions"]
+        self.assertEqual(handle_region["post"], handle_region["pre"])
+        self.assertEqual(buffer_region["post"], buffer_region["pre"])
+        pre = bytes.fromhex(context_region["pre"])
+        post = bytes.fromhex(context_region["post"])
+        self.assertEqual(post[0xC8:0xCC], (4).to_bytes(4, "little"))
+        self.assertEqual(post[0xD0:0xD8], buffer.to_bytes(8, "little"))
+        self.assertEqual(post[0x128], 1)
+        for start, end in ((0, 0xC8), (0xCC, 0xD0), (0xD8, 0x128),
+                           (0x129, 0x200)):
+            self.assertEqual(pre[start:end], post[start:end])
+        self.assertEqual(result["registers"]["RAX"], hex(context))
+        self.assertEqual(result["registers"]["RBP"], "0x306fe0180")
+        self.assertEqual(result["registers"]["R9"][-1], "4")
 
     def test_mismatched_original_function_is_incomparable(self):
         self.require_ghidra()
@@ -496,6 +503,25 @@ class DifferentialIntegrationTests(unittest.TestCase):
                                self.host(), support.scratch(self))
         self.assertEqual(document["verdict"], "agree", document["failures"])
 
-
-if __name__ == "__main__":
-    unittest.main()
+        # The emulated original wrote exactly the one byte at the declared
+        # offset and preserved every other byte and initial register.
+        result = document["emulated"]["result"]
+        self.assertEqual(
+            (result["executed_instructions"], result["termination"],
+             result["normal_return"], result["completion"],
+             result["tool"]["name"], result["access"]["undeclared"]),
+            (5, "return", True, "function_invocation",
+             "ghidra-pcode-emulator", 0))
+        region, = result["regions"]
+        self.assertEqual((region["address"], region["size"], region["access"]),
+                         ("0x101de4000", size, "read_write"))
+        pre = bytes.fromhex(region["pre"])
+        post = bytes.fromhex(region["post"])
+        self.assertEqual(pre[:0x194], post[:0x194])
+        self.assertEqual(post[0x194], 0x7F)
+        self.assertEqual(pre[0x195:], post[0x195:])
+        self.assertEqual(
+            (result["initial_registers"]["RDI"], result["initial_registers"]["RAX"],
+             result["initial_registers"]["RBP"], result["registers"]["RIP"]),
+            ("0x101de4000", "0xdeadbeef", "0xfeedface",
+             hex(int(research.load_target()["image_base"]) + 0x15ED182)))

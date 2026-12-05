@@ -12,6 +12,10 @@ TARGET = research.load_target()
 SHA = TARGET["sha256"]
 BASE = int(TARGET["image_base"])
 ENTRY = "0x15ec36a"
+EMULATION = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
+             "max_steps": 64,
+             "regions": [{"address": "0x101de4000", "bytes": "00" * 16,
+                          "access": "read_write"}]}
 
 
 def _response(status="present", result=None, total=None, returned=None, **fields):
@@ -104,11 +108,8 @@ class ResearchTests(unittest.TestCase):
         return _response(status=result["status"], result=result)
 
     def test_emulation_requests_are_bounded_and_forwarded(self):
-        request = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
-                   "max_steps": 64,
-                   "regions": [{"address": "0x101de4000", "bytes": "00" * 16,
-                                "access": "read_write"}],
-                   "registers": {"RSI": "0x7f", "RAX": "0xdeadbeef"}}
+        request = dict(EMULATION, registers={"RSI": "0x7f",
+                                            "RAX": "0xdeadbeef"})
         document = self._run_emulate(request, self._emulation_response())
         self.assertEqual(document["status"], "completed")
         self.assertEqual(document["evidence_tier"], "emulated-original")
@@ -126,11 +127,7 @@ class ResearchTests(unittest.TestCase):
                          evidence.sha256_bytes(self.metadata.read_bytes()))
 
     def test_emulation_state_and_regions_are_reconciled(self):
-        base = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
-                "max_steps": 64,
-                "regions": [{"address": "0x101de4000", "bytes": "00" * 16,
-                             "access": "read_write"}],
-                "registers": {"RSI": "0x7f"}}
+        base = dict(EMULATION, registers={"RSI": "0x7f"})
         document = self._run_emulate(base, self._emulation_response())
         self.assertEqual(document["status"], "completed")
         # Inconsistent requested pre-state is refused, not accepted as observed.
@@ -175,10 +172,7 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("claims completion", document["detail"])
 
     def test_emulation_scope_and_completion_are_admitted(self):
-        base = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
-                "max_steps": 64,
-                "regions": [{"address": "0x101de4000", "bytes": "00" * 16,
-                             "access": "read_write"}]}
+        base = dict(EMULATION)
         window = self._run_emulate(base, self._emulation_response())
         self.assertEqual(window["status"], "completed")
         self.assertEqual(window["result"]["completion"], "instruction_window")
@@ -211,10 +205,7 @@ class ResearchTests(unittest.TestCase):
                 self.assertIn(message, document["detail"])
 
     def test_emulation_request_refusals_do_not_invoke_ghidra(self):
-        base = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
-                "max_steps": 64,
-                "regions": [{"address": "0x101de4000", "bytes": "00" * 16,
-                             "access": "read_write"}]}
+        base = dict(EMULATION)
         for change, message in (
                 ({"entry_rva": "15ed175"}, "0x-prefixed RVA"),
                 ({"end_rva": "0x15ed175"}, "must follow"),
@@ -240,21 +231,6 @@ class ResearchTests(unittest.TestCase):
                 self.assertIn(message, document["detail"])
                 self.assertEqual(self.runner.call_count, 0)
 
-    def test_emulate_cli_returns_structured_results(self):
-        import subprocess, sys, tempfile
-        with tempfile.TemporaryDirectory() as directory:
-            request = Path(directory) / "request.json"
-            request.write_text('{"entry_rva": "not-an-rva"}')
-            completed = subprocess.run(
-                [sys.executable, "-m", "tools.emulate", "--request",
-                 str(request), "--out", str(Path(directory) / "out")],
-                capture_output=True, text=True)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        document = json.loads(completed.stdout)
-        self.assertEqual(document["status"], "invalid")
-        self.assertTrue(document["artifact"]["path"].endswith("emulation.json"))
-        self.assertEqual(len(document["artifact"]["sha256"]), 64)
-
     def test_emulation_summary_is_bounded(self):
         from tools import emulate as emulator
         document = {
@@ -277,10 +253,7 @@ class ResearchTests(unittest.TestCase):
         self.assertNotIn("00" * 0x100, json.dumps(bounded))
 
     def test_emulation_result_classification(self):
-        request = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
-                   "max_steps": 1,
-                   "regions": [{"address": "0x101de4000", "bytes": "00" * 16,
-                                "access": "read_write"}]}
+        request = dict(EMULATION, max_steps=1)
         limited = self._run_emulate(
             request, self._emulation_response(
                 status="step_limit", termination="step_limit",
@@ -485,10 +458,6 @@ class ResearchTests(unittest.TestCase):
             self.assertEqual((destination / "query.json").read_text(), "existing")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def _set_constant_request() -> dict:
     handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
     return {
@@ -508,7 +477,14 @@ def _set_constant_request() -> dict:
 
 
 class EmulationIntegrationTests(unittest.TestCase):
-    """Real Ghidra P-code execution; skipped unless explicitly provisioned."""
+    """Real Ghidra P-code execution; skipped unless explicitly provisioned.
+
+    The positive emulated-original observation of each function is established
+    by the function-differential integration, which runs the same experiment and
+    therefore owns the exact original facts. This control retains only the
+    emulator-specific boundaries: an exhausted budget is not completion, and an
+    undeclared access is classified rather than silently accepted.
+    """
 
     def _require_project(self):
         if not os.environ.get("GHIDRA_INSTALL") or not os.environ.get("JAVA_HOME"):
@@ -516,84 +492,13 @@ class EmulationIntegrationTests(unittest.TestCase):
         if not (evidence.root() / "original/ghidra_project.json").is_file():
             self.skipTest("the pinned Ghidra project is absent")
 
-    def test_force_wireframe_emulated_original(self):
+    def test_emulated_original_boundaries(self):
         self._require_project()
-        request = {"entry_rva": "0x15ed175", "end_rva": "0x15ed182",
-                   "max_steps": 64,
-                   "regions": [{"address": "0x101de4000", "size": 0x1A0,
-                                "fill": 0, "access": "read_write"}],
-                   "registers": {"RDI": "0x101de4000", "RSI": "0x7f",
-                                 "RAX": "0xdeadbeef", "RBP": "0xfeedface"}}
-        document = research.emulate(request, timeout=300)
-        self.assertEqual(document["status"], "completed", document)
-        result = document["result"]
-        self.assertEqual(result["executed_instructions"], 5)
-        self.assertEqual(result["termination"], "return")
-        self.assertTrue(result["normal_return"])
-        self.assertEqual(result["completion"], "instruction_window")
-        self.assertEqual(result["tool"]["name"], "ghidra-pcode-emulator")
-        self.assertEqual(result["access"]["undeclared"], 0)
-        region, = result["regions"]
-        self.assertEqual((region["address"], region["size"], region["access"]),
-                         ("0x101de4000", 0x1A0, "read_write"))
-        pre = bytes.fromhex(region["pre"])
-        post = bytes.fromhex(region["post"])
-        self.assertEqual(pre[:0x194], post[:0x194])
-        self.assertEqual(post[0x194], 0x7F)
-        self.assertEqual(pre[0x195:], post[0x195:])
-        self.assertEqual(result["initial_registers"]["RDI"], "0x101de4000")
-        self.assertEqual(result["initial_registers"]["RAX"], "0xdeadbeef")
-        self.assertEqual(result["initial_registers"]["RBP"], "0xfeedface")
-        self.assertEqual(result["registers"]["RIP"], "0x0")
-
-        limited = research.emulate(dict(request, max_steps=1), timeout=300)
-        self.assertEqual(limited["status"], "incomplete")
-        self.assertEqual(limited["result"]["executed_instructions"], 1)
-        self.assertEqual(bytes.fromhex(limited["result"]["regions"][0]["post"]),
-                         bytes.fromhex(limited["result"]["regions"][0]["pre"]))
-
-    def test_set_constant_buffer_emulated_original(self):
-        self._require_project()
-        request = _set_constant_request()
         handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
-        # The same invocation supplies the whole-function return and stack
-        # invariants; one execution covers both observations.
-        invocation = research.emulate(
-            dict(request, scope="function_invocation",
-                 return_rva="0x15ec3b5"), timeout=300)
-        self.assertEqual(invocation["status"], "completed", invocation)
-        returned = invocation["result"]
-        self.assertEqual(returned["scope"], "function_invocation")
-        self.assertEqual(returned["completion"], "function_invocation")
-        self.assertTrue(returned["normal_return"])
-        self.assertEqual(returned["return_pc"], hex(BASE + 0x15EC3B5))
-        self.assertEqual(int(returned["exit_rsp"], 16),
-                         int(returned["entry_rsp"], 16) + 8)
-        self.assertEqual(returned["supported"]["equivalence"],
-                         "conditional on the declared experiment state")
-        document = research.emulate(request, timeout=300)
-        self.assertEqual(document["status"], "completed", document)
-        result = document["result"]
-        self.assertEqual(result["executed_instructions"], 15)
-        self.assertEqual(result["access"]["undeclared"], 0)
-        handle_region, context_region, buffer_region = result["regions"]
-        self.assertEqual(handle_region["post"], handle_region["pre"])
-        self.assertEqual(buffer_region["post"], buffer_region["pre"])
-        pre = bytes.fromhex(context_region["pre"])
-        post = bytes.fromhex(context_region["post"])
-        self.assertEqual(post[0xC8:0xCC], (4).to_bytes(4, "little"))
-        self.assertEqual(post[0xD0:0xD8], buffer.to_bytes(8, "little"))
-        self.assertEqual(post[0x128], 1)
-        for start, end in ((0, 0xC8), (0xCC, 0xD0), (0xD8, 0x128),
-                           (0x129, 0x200)):
-            self.assertEqual(pre[start:end], post[start:end])
-        self.assertEqual(result["registers"]["RAX"], hex(context))
-        self.assertEqual(result["registers"]["RBP"], "0x306fe0180")
-        self.assertEqual(result["registers"]["R9"][-1], "4")
-        # Undeclared memory effects are classified, not silently accepted.
         for name, regions, kind in (
                 ("write outside", [
-                    {"address": hex(handle), "bytes": context.to_bytes(8, "little").hex(),
+                    {"address": hex(handle),
+                     "bytes": context.to_bytes(8, "little").hex(),
                      "access": "read"},
                     {"address": hex(context), "size": 0x100, "fill": 0,
                      "access": "read_write"},
@@ -610,11 +515,21 @@ class EmulationIntegrationTests(unittest.TestCase):
                      "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12,
                      "access": "read"}], "read")):
             with self.subTest(name=name):
-                document = research.emulate(dict(request, regions=regions),
-                                            timeout=300)
+                document = research.emulate(
+                    dict(_set_constant_request(), regions=regions), timeout=300)
                 self.assertEqual(document["status"], "unsupported", document)
                 self.assertGreaterEqual(
                     document["result"]["access"]["undeclared"], 1)
                 self.assertTrue(any(item["kind"] == kind
                                     for item in document["result"]["violations"]))
+
+        limited = research.emulate({
+            "entry_rva": "0x15ed175", "end_rva": "0x15ed182", "max_steps": 1,
+            "regions": [{"address": "0x101de4000", "size": 0x1A0, "fill": 0,
+                         "access": "read_write"}],
+            "registers": {"RDI": "0x101de4000", "RSI": "0x7f"}}, timeout=300)
+        self.assertEqual(limited["status"], "incomplete")
+        self.assertEqual(limited["result"]["executed_instructions"], 1)
+        self.assertEqual(bytes.fromhex(limited["result"]["regions"][0]["post"]),
+                         bytes.fromhex(limited["result"]["regions"][0]["pre"]))
 

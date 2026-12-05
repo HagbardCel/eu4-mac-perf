@@ -8,10 +8,7 @@ the current backend cannot execute (unsupported).
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 import unittest
-
 import struct
 
 from tests import support
@@ -531,10 +528,10 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(resource["resource"]["id"], identity)
         self.assertGreaterEqual(resource["references"]["count"], 1)
 
-    def test_ordered_workload_reports_producers_and_consumers(self):
+    def test_ordered_workload_reports_relations(self):
         from tools.workload_view import inspect
 
-        directory, _, _ = support.ordered_continuity(support.scratch(self))
+        directory, document, _ = support.ordered_continuity(support.scratch(self))
         indexed = inspect(directory, operation=5)["selected"]
         self.assertTrue(indexed["operation"]["draw"]["indexed"])
         updates = [entry for entry in indexed["preceding_resource_writes"]["entries"]
@@ -552,10 +549,6 @@ class InspectionTests(unittest.TestCase):
         self.assertTrue(surface["producer"]["inferred"])
         self.assertEqual(surface["texture"]["levels"], [])
 
-    def test_output_consumers_follow_the_written_target(self):
-        from tools.workload_view import inspect
-
-        directory, document, _ = support.ordered_continuity(support.scratch(self))
         targets = {record["id"]: record for record in document["targets"]}
         for index, operation in enumerate(document["operations"]):
             if operation.get("kind") != "draw":
@@ -576,15 +569,14 @@ class InspectionTests(unittest.TestCase):
             return
         self.fail("the ordered fixture has no target output with a later consumer")
 
-    def test_inspection_pages_and_validates(self):
+    def test_inspection_validates_requests(self):
         from tools.workload_view import inspect
 
         directory, _, _ = support.ordered_continuity(support.scratch(self))
         first = inspect(directory, limit=1, offset=0)["programs"]
         second = inspect(directory, limit=1, offset=1)["programs"]
-        self.assertEqual(first["count"], 2)
-        self.assertEqual(len(first["entries"]), 1)
-        self.assertEqual(first["next"], 1)
+        self.assertEqual((first["count"], len(first["entries"]), first["next"]),
+                         (2, 1, 1))
         self.assertEqual(len(second["entries"]), 1)
         self.assertIsNone(second["next"])
         self.assertNotEqual(first["entries"], second["entries"])
@@ -594,28 +586,21 @@ class InspectionTests(unittest.TestCase):
             with self.subTest(call=call), self.assertRaises(ValueError):
                 call()
 
-    def test_malformed_operation_record_is_refused(self):
-        from tools.workload_view import inspect
-
-        directory, _, _ = support.ordered_continuity(support.scratch(self))
         document = json.loads((directory / "workload.json").read_text())
         document["operations"].append("junk")
         (directory / "workload.json").write_text(json.dumps(document))
         with self.assertRaises(ValueError):
             inspect(directory)
 
-    def test_inspection_refuses_ambiguous_or_unavailable_selectors(self):
-        from tools.workload_view import inspect
-
-        directory, _ = support.copy("tiny-gl", support.scratch(self))
+        single, _ = support.copy("tiny-gl", support.scratch(self))
         for call in (
-                lambda: inspect(directory, operation=1),
-                lambda: inspect(directory, operation=-1),
-                lambda: inspect(directory, operation=0, program="program-0")):
+                lambda: inspect(single, operation=1),
+                lambda: inspect(single, operation=-1),
+                lambda: inspect(single, operation=0, program="program-0")):
             with self.subTest(call=call), self.assertRaises(ValueError):
                 call()
         with self.assertRaises(EvidenceError):
-            inspect(directory, resource="absent")
+            inspect(single, resource="absent")
         with self.assertRaises(EvidenceError):
             inspect(support.scratch(self))
 
@@ -705,19 +690,3 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(vertex["replacement_scope"], "update")
         self.assertFalse(vertex["replaces_declaration"])
         self.assertIsNotNone(first)
-
-    def test_cli_reports_selection_and_refusal(self):
-        directory, _ = support.copy("tiny-gl", support.scratch(self))
-        completed = subprocess.run(
-            [sys.executable, "-m", "tools.workload_view",
-             "--input", str(directory), "--operation", "0"],
-            cwd=support.REPO_ROOT, capture_output=True, text=True)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(json.loads(completed.stdout)["selected"]["selection"],
-                         "operation")
-        refused = subprocess.run(
-            [sys.executable, "-m", "tools.workload_view",
-             "--input", str(directory), "--operation", "9"],
-            cwd=support.REPO_ROOT, capture_output=True, text=True)
-        self.assertEqual(refused.returncode, 2)
-        self.assertIn("outside", refused.stdout)

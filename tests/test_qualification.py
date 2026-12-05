@@ -42,15 +42,12 @@ class QualificationTests(unittest.TestCase):
                          "--force", str(path)], capture_output=True)
         return path
 
-    def test_final_output_applicability(self):
-        single = {"pinned": False}
-        ordered = {"pinned": True}
-        self.assertTrue(qualify.final_output_applies(single, {}))
-        self.assertFalse(qualify.final_output_applies(ordered, {}))
+    def test_verdict_scope_and_final_output(self):
+        self.assertTrue(qualify.final_output_applies({"pinned": False}, {}))
+        self.assertFalse(qualify.final_output_applies({"pinned": True}, {}))
         self.assertTrue(qualify.final_output_applies(
-            ordered, {"ends_with_output": True}))
+            {"pinned": True}, {"ends_with_output": True}))
 
-    def test_verdict_scope(self):
         full = [{"id": name, "status": "exact"} for name in MANDATORY_IDS]
         one = full[:1]
         different = [dict(one[0], status="different")]
@@ -363,13 +360,13 @@ except PermissionError: print('child-denied')
 
     def test_json_summary_cli_contract(self):
         output = support.scratch(self)
-        for extra, expected, code in (
-                ([], {"verdict": "pass", "focused": False,
-                      "cases": [{"id": "synthetic-gl", "status": "exact"}]}, 0),
-                (["--case", "synthetic-gl"], {"verdict": "focused-fail", "focused": True,
-                                              "cases": [{"id": "synthetic-gl", "status": "different"}]}, 1)):
-            report = {"candidate_commit": "c" * 40, "validator_commit": "v" * 40,
-                      "independent": True, **expected}
+        for extra, verdict, code in (
+                ([], "pass", 0),
+                (["--case", "synthetic-gl"], "focused-fail", 1)):
+            report = {"candidate_commit": "c" * 40,
+                      "validator_commit": "v" * 40, "independent": True,
+                      "verdict": verdict, "focused": verdict != "pass",
+                      "cases": []}
             with mock.patch.object(qualify, "qualify", return_value=report), \
                     mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
                 self.assertEqual(qualify.main([
@@ -377,8 +374,7 @@ except PermissionError: print('child-denied')
                     "--out", str(output), "--validator-commit", "v" * 40,
                     "--json-summary", *extra]), code)
             self.assertEqual(json.loads(stdout.getvalue()), {
-                **expected, "candidate_commit": "c" * 40, "validator_commit": "v" * 40,
-                "independent": True,
+                **report,
                 "report": str((output / "qualification.json").resolve())})
 
     def test_output_policy(self):
