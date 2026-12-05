@@ -1011,6 +1011,19 @@ static int run_incremental_metal(NSString *input, NSString *output) {
                                   sizeof(reason)) == EU4_OK) {
         fail("a misaligned buffer blit was admitted");
     }
+    float bad_value = 1.0f;
+    Eu4Uniform bad_uniform = {.name = "u_Unknown", .scalar = EU4_UNIFORM_FLOAT,
+                              .rows = 1, .columns = 1, .elements = 1,
+                              .data = {(const uint8_t *)&bad_value,
+                                       sizeof(bad_value)}};
+    probe_op = sample_op;
+    probe_op.value.draw.uniforms = &bad_uniform;
+    probe_op.value.draw.uniform_count = 1;
+    id<MTLCommandBuffer> probe_uniform = [queue commandBuffer];
+    if (metal_incremental_execute(incremental, &probe_op, probe_uniform,
+                                  reason, sizeof(reason)) == EU4_OK) {
+        fail("an incompatible uniform interface was admitted");
+    }
     if (failures == 0) {
         NSData *data = [NSData dataWithBytes:final_pixels length:64];
         NSString *path =
@@ -1503,6 +1516,18 @@ static int run_incremental_control(NSString *input, NSString *output) {
     if (gl_incremental_execute(incremental, &probe_op, reason,
                                sizeof(reason)) == EU4_OK) {
         fail("a GL attribute location outside the native domain was admitted");
+    }
+    float bad_value = 1.0f;
+    Eu4Uniform bad_uniform = {.name = "u_Unknown", .scalar = EU4_UNIFORM_FLOAT,
+                              .rows = 1, .columns = 1, .elements = 1,
+                              .data = {(const uint8_t *)&bad_value,
+                                       sizeof(bad_value)}};
+    probe_op = sampled_draw;
+    probe_op.value.draw.uniforms = &bad_uniform;
+    probe_op.value.draw.uniform_count = 1;
+    if (gl_incremental_execute(incremental, &probe_op, reason,
+                               sizeof(reason)) == EU4_OK) {
+        fail("a GL incompatible uniform interface was admitted");
     }
     if (failures == 0) {
         NSData *data = [NSData dataWithBytes:incremental_pixels length:64];
