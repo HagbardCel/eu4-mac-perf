@@ -53,8 +53,8 @@ Eu4Status gl_bind(Eu4GlResources *resources, char *reason, size_t reason_size);
  * index stays dead. The seed workload still declares the programs and targets;
  * the callers keep every supplied payload alive until gl_release(). */
 Eu4Status gl_incremental_create_buffer(Eu4GlResources *resources, Eu4Bytes payload,
-                                       uint32_t *index, char *reason,
-                                       size_t reason_size);
+                                       bool index_buffer, uint32_t *index,
+                                       char *reason, size_t reason_size);
 Eu4Status gl_incremental_create_texture(Eu4GlResources *resources,
                                          const Eu4Texture *texture,
                                          uint32_t *index, char *reason,

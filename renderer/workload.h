@@ -465,6 +465,7 @@ typedef struct {
     size_t buffer_count;
     size_t texture_count;
     bool allow_recreation;        /* ordered temporal slots only */
+    bool require_cpu_storage;     /* ordered declared payloads only */
 } Eu4AdmissionState;
 
 /* Admit one operation against the applicable current resources. The draw is

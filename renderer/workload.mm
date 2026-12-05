@@ -842,7 +842,8 @@ static bool optional_array(NSDictionary *object, NSString *key, NSArray **out) {
 }
 
 static Eu4Status level_payload(const Eu4TextureLevel *level, bool cube,
-                               uint64_t *payload, char *reason, size_t size);
+                               bool require_storage, uint64_t *payload,
+                               char *reason, size_t size);
 
 static Eu4Status load_draw_operation(Eu4Loader *loader, Eu4Workload *workload,
                                      NSDictionary *record, NSDictionary *targets,
@@ -1276,7 +1277,8 @@ static Eu4Status validate_program_descriptor(const Eu4Program *program, char *re
 /* Byte extent of one declared subresource. The one authority for the
  * block/pixel accounting shared by texture resources and texture updates. */
 static Eu4Status level_payload(const Eu4TextureLevel *level, bool cube,
-                               uint64_t *payload, char *reason, size_t size) {
+                               bool require_storage, uint64_t *payload,
+                               char *reason, size_t size) {
     if (level->width == 0 || level->height == 0 ||
         level->width > INT32_MAX || level->height > INT32_MAX) {
         return fail(reason, size,
@@ -1354,11 +1356,15 @@ static Eu4Status level_payload(const Eu4TextureLevel *level, bool cube,
                             @"2D texture level supplies cube faces");
             }
         }
-        if (level->data.data == NULL) {
-            return fail(reason, size, @"texture level has no backing storage");
-        }
-        if (level->data.size < (size_t)extent) {
-            return fail(reason, size, @"texture level payload is too small");
+        if (require_storage) {
+            if (level->data.data == NULL) {
+                return fail(reason, size,
+                            @"texture level has no backing storage");
+            }
+            if (level->data.size < (size_t)extent) {
+                return fail(reason, size,
+                            @"texture level payload is too small");
+            }
         }
     }
     *payload = extent;
@@ -1413,7 +1419,7 @@ static Eu4Status validate_texture_set(const Eu4Texture *textures, size_t count,
             }
             uint64_t payload = 0;
             Eu4Status status = level_payload(
-                level, texture->target == GL_TEXTURE_CUBE_MAP, &payload,
+                level, texture->target == GL_TEXTURE_CUBE_MAP, true, &payload,
                 reason, reason_size);
             if (status != EU4_OK) return status;
         }
@@ -1928,8 +1934,9 @@ Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
                                ordinal);
         }
         uint64_t payload = 0;
-        Eu4Status status = level_payload(declared, false, &payload, reason,
-                                         reason_size);
+        Eu4Status status = level_payload(declared, false,
+                                         state->require_cpu_storage, &payload,
+                                         reason, reason_size);
         if (status != EU4_OK) return status;
         if (!valid_bytes(update->data) || update->data.size != payload) {
             return fail(reason, reason_size,
@@ -1983,8 +1990,9 @@ Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
                                ordinal);
         }
         uint64_t payload = 0;
-        Eu4Status status = level_payload(declared, false, &payload, reason,
-                                         reason_size);
+        Eu4Status status = level_payload(declared, false,
+                                         state->require_cpu_storage, &payload,
+                                         reason, reason_size);
         if (status != EU4_OK) return status;
         if (!valid_bytes(recreate->data) || recreate->data.size != payload) {
             return fail(reason, reason_size,
@@ -2084,7 +2092,7 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     Eu4Status result = EU4_OK;
     Eu4AdmissionState state = {
         current, alive, workload->textures, texture_alive,
-        workload->buffer_count, workload->texture_count, true};
+        workload->buffer_count, workload->texture_count, true, true};
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
         const uint8_t *index_bytes = NULL;

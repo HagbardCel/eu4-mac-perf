@@ -1470,8 +1470,8 @@ static bool grow_texture_tables(Eu4GlResources *resources, size_t next) {
 }
 
 Eu4Status gl_incremental_create_buffer(Eu4GlResources *resources, Eu4Bytes payload,
-                                       uint32_t *index, char *reason,
-                                       size_t reason_size) {
+                                       bool index_buffer, uint32_t *index,
+                                       char *reason, size_t reason_size) {
     if (resources == NULL || index == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context or index was supplied");
@@ -1495,7 +1495,18 @@ Eu4Status gl_incremental_create_buffer(Eu4GlResources *resources, Eu4Bytes paylo
     Eu4Status created = allocate_buffer(&resources->buffers[next], payload,
                                         reason, reason_size);
     if (created != EU4_OK) return created;
-    resources->buffer_descriptors[next].bytes = payload;
+    /* Only an index buffer needs its effective bytes retained for the shared
+       indexed-range validation; the native allocation owns the contents. */
+    if (index_buffer && payload.size > 0) {
+        uint8_t *effective = (uint8_t *)malloc(payload.size);
+        if (effective == NULL) return fail(reason, reason_size, "out of memory");
+        memcpy(effective, payload.data, payload.size);
+        resources->buffer_descriptors[next].bytes.data = effective;
+        resources->buffer_descriptors[next].bytes.size = payload.size;
+    } else {
+        resources->buffer_descriptors[next].bytes.data = NULL;
+        resources->buffer_descriptors[next].bytes.size = payload.size;
+    }
     resources->buffer_alive[next] = true;
     resources->buffer_capacity = next + 1;
     *index = (uint32_t)next;
@@ -1539,6 +1550,11 @@ Eu4Status gl_incremental_create_texture(Eu4GlResources *resources,
         free((void *)copy.levels);
         return status;
     }
+    /* The native texture owns its contents; only the level extents are needed
+       for later admission. */
+    for (size_t level = 0; level < copy.level_count; level++) {
+        ((Eu4TextureLevel *)&copy.levels[level])->data.data = NULL;
+    }
     resources->texture_descriptors[next] = copy;
     resources->texture_alive[next] = true;
     resources->texture_capacity = next + 1;
@@ -1575,12 +1591,16 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
         resources->texture_alive,
         resources->buffer_capacity,
         resources->texture_capacity,
-        false};
+        false, false};
     status = eu4_workload_admit_operation(&synthetic, &state, operation, 0,
                                           NULL, 0, reason, reason_size);
     if (status != EU4_OK) return status;
     status = check_operation(&synthetic, operation, 0, reason, reason_size);
     if (status != EU4_OK) return status;
+    if (operation->kind == EU4_OP_CLEAR) {
+        return unsupported(reason, reason_size,
+                           "incremental clears are not supported");
+    }
     if (operation->kind == EU4_OP_DRAW) {
         const Eu4DrawOperation *draw = &operation->value.draw;
         for (size_t j = 0; j < draw->attribute_count; j++) {
@@ -1610,13 +1630,24 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
     resources->workload = &synthetic;
     status = execute_operation(resources, operation, detail, sizeof(detail));
     resources->workload = saved;
+    if (status == EU4_OK && operation->kind == EU4_OP_BUFFER_UPDATE) {
+        const Eu4BufferUpdate *update = &operation->value.buffer_update;
+        if (resources->buffer_descriptors[update->buffer].bytes.data != NULL) {
+            memcpy((uint8_t *)resources->buffer_descriptors[update->buffer]
+                       .bytes.data + update->offset,
+                   update->data.data, update->data.size);
+        }
+    }
     if (status != EU4_OK) {
         resources->execution_failed = true;
         return set_reason(reason, reason_size, status,
                           "incremental operation: %s", detail);
     }
     if (operation->kind == EU4_OP_BUFFER_DESTROY) {
-        resources->buffer_alive[operation->value.buffer_destroy.buffer] = false;
+        uint32_t buffer = operation->value.buffer_destroy.buffer;
+        resources->buffer_alive[buffer] = false;
+        free((void *)resources->buffer_descriptors[buffer].bytes.data);
+        resources->buffer_descriptors[buffer].bytes.data = NULL;
     } else if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
         resources->texture_alive[operation->value.texture_destroy.texture] = false;
     }
@@ -1720,7 +1751,13 @@ void gl_release(Eu4GlResources *resources) {
         }
         free(resources->texture_descriptors);
     }
-    free(resources->buffer_descriptors);
+    if (resources->buffer_descriptors != NULL) {
+        for (size_t i = workload->buffer_count; i < resources->buffer_capacity;
+             i++) {
+            free((void *)resources->buffer_descriptors[i].bytes.data);
+        }
+        free(resources->buffer_descriptors);
+    }
     free(resources->buffer_alive);
     free(resources->texture_alive);
     if (resources->targets != NULL) {

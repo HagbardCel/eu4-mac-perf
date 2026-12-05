@@ -224,6 +224,8 @@ struct Eu4MetalResources {
     std::vector<Eu4Texture> texture_descriptors;
     std::vector<uint8_t> texture_alive;
     std::vector<const Eu4MetalProgram *> supplied_programs;
+    size_t seed_buffer_count = 0;
+    size_t seed_texture_count = 0;
     bool ordered = false;
     bool incremental = false;
 };
@@ -3299,6 +3301,8 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     for (size_t i = 0; i < workload->program_count; i++) {
         resources->supplied_programs[i] = programs != NULL ? programs[i] : nullptr;
     }
+    resources->seed_buffer_count = workload->buffer_count;
+    resources->seed_texture_count = workload->texture_count;
     resources->buffer_descriptors.assign(workload->buffers,
                                          workload->buffers + workload->buffer_count);
     resources->buffer_alive.assign(workload->buffer_count, 1);
@@ -3426,8 +3430,9 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
 }
 
 Eu4Status metal_incremental_create_buffer(Eu4MetalResources *resources,
-                                          Eu4Bytes payload, uint32_t *index,
-                                          char *reason, size_t reason_size) {
+                                          Eu4Bytes payload, bool index_buffer,
+                                          uint32_t *index, char *reason,
+                                          size_t reason_size) {
     if (resources == NULL || index == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context or index was supplied");
@@ -3453,7 +3458,15 @@ Eu4Status metal_incremental_create_buffer(Eu4MetalResources *resources,
                                        reason_size);
     if (buffer == nil && payload.size != 0) return EU4_EXECUTION_ERROR;
     Eu4Buffer descriptor = {};
-    descriptor.bytes = payload;
+    if (index_buffer && payload.size > 0) {
+        uint8_t *effective = (uint8_t *)malloc(payload.size);
+        if (effective == NULL) return set_reason(reason, reason_size,
+                                                 EU4_EXECUTION_ERROR,
+                                                 "out of memory");
+        memcpy(effective, payload.data, payload.size);
+        descriptor.bytes.data = effective;
+    }
+    descriptor.bytes.size = payload.size;
     const size_t next = resources->buffers.size();
     resources->buffers.push_back(buffer);
     resources->buffer_descriptors.push_back(descriptor);
@@ -3492,20 +3505,34 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the texture table is full");
     }
+    Eu4Texture copy = *texture;
+    copy.levels = (Eu4TextureLevel *)malloc(texture->level_count *
+                                            sizeof(Eu4TextureLevel));
+    if (copy.levels == NULL) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "out of memory");
+    }
+    memcpy((void *)copy.levels, texture->levels,
+           texture->level_count * sizeof(Eu4TextureLevel));
     const size_t next = resources->textures.size();
     Eu4MetalTextureEntry entry;
     entry.format = format;
     entry.owner_target = -1;
     resources->textures.push_back(entry);
     resources->texture_depths.push_back(0);
-    status = prepare_texture_resource(resources, next, texture, reason,
+    status = prepare_texture_resource(resources, next, &copy, reason,
                                       reason_size);
     if (status != EU4_OK) {
+        free((void *)copy.levels);
         resources->textures.pop_back();
         resources->texture_depths.pop_back();
         return status;
     }
-    resources->texture_descriptors.push_back(*texture);
+    /* The native texture owns its contents; only the level extents remain. */
+    for (size_t level = 0; level < copy.level_count; level++) {
+        ((Eu4TextureLevel *)&copy.levels[level])->data.data = NULL;
+    }
+    resources->texture_descriptors.push_back(copy);
     resources->texture_alive.push_back(1);
     *index = (uint32_t)next;
     return EU4_OK;
@@ -3544,7 +3571,7 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
         (const bool *)resources->texture_alive.data(),
         resources->buffer_descriptors.size(),
         resources->texture_descriptors.size(),
-        false};
+        false, false};
     status = eu4_workload_admit_operation(&synthetic, &state, operation, 0,
                                           nullptr, 0, reason, reason_size);
     if (status != EU4_OK) return status;
@@ -3603,6 +3630,9 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
                                         detail, sizeof(detail));
             }
         }
+    } else if (operation->kind == EU4_OP_CLEAR) {
+        status = set_reason(detail, sizeof(detail), EU4_UNSUPPORTED,
+                            "incremental clears are not supported");
     } else {
         status = execute_lifecycle(resources, operation,
                                    resources->texture_descriptors.data(),
@@ -3614,19 +3644,21 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, status,
                           "incremental operation: %s", detail);
     }
-    if (operation->kind == EU4_OP_BUFFER_DESTROY) {
-        resources->buffer_alive[operation->value.buffer_destroy.buffer] = 0;
-    } else if (operation->kind == EU4_OP_BUFFER_RECREATE) {
-        const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
-        resources->buffer_descriptors[recreate->buffer].bytes = recreate->data;
-        resources->buffer_alive[recreate->buffer] = 1;
+    if (operation->kind == EU4_OP_BUFFER_UPDATE) {
+        const Eu4BufferUpdate *update = &operation->value.buffer_update;
+        if (update->buffer < resources->buffer_descriptors.size() &&
+            resources->buffer_descriptors[update->buffer].bytes.data != NULL) {
+            memcpy((uint8_t *)resources->buffer_descriptors[update->buffer]
+                       .bytes.data + update->offset,
+                   update->data.data, update->data.size);
+        }
+    } else if (operation->kind == EU4_OP_BUFFER_DESTROY) {
+        uint32_t buffer = operation->value.buffer_destroy.buffer;
+        resources->buffer_alive[buffer] = 0;
+        free((void *)resources->buffer_descriptors[buffer].bytes.data);
+        resources->buffer_descriptors[buffer].bytes.data = nullptr;
     } else if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
         resources->texture_alive[operation->value.texture_destroy.texture] = 0;
-    } else if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
-        const Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
-        ((Eu4TextureLevel *)resources->texture_descriptors[recreate->texture]
-             .levels)[0].data = recreate->data;
-        resources->texture_alive[recreate->texture] = 1;
     }
     return EU4_OK;
 }
@@ -3690,5 +3722,14 @@ Eu4Status metal_prepare_readback(Eu4MetalResources *resources,
 }
 
 void metal_release(Eu4MetalResources *resources) {
+    if (resources == NULL) return;
+    for (size_t i = resources->seed_buffer_count;
+         i < resources->buffer_descriptors.size(); i++) {
+        free((void *)resources->buffer_descriptors[i].bytes.data);
+    }
+    for (size_t i = resources->seed_texture_count;
+         i < resources->texture_descriptors.size(); i++) {
+        free((void *)resources->texture_descriptors[i].levels);
+    }
     delete resources;
 }

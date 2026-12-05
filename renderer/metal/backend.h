@@ -151,8 +151,9 @@ Eu4Status metal_frame_transition(Eu4MetalResources *resources, size_t index,
  * workload declares the programs and targets; callers keep every supplied
  * payload and texture descriptor alive until metal_release(). */
 Eu4Status metal_incremental_create_buffer(Eu4MetalResources *resources,
-                                          Eu4Bytes payload, uint32_t *index,
-                                          char *reason, size_t reason_size);
+                                          Eu4Bytes payload, bool index_buffer,
+                                          uint32_t *index, char *reason,
+                                          size_t reason_size);
 Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
                                            const Eu4Texture *texture,
                                            uint32_t *index, char *reason,

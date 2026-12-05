@@ -626,8 +626,8 @@ static int run_incremental_metal(NSString *input, NSString *output) {
     uint8_t final_pixels[64] = {0};
     uint32_t buffer = 0;
     if (metal_incremental_create_buffer(incremental, {small, sizeof(small)},
-                                        &buffer, reason, sizeof(reason)) !=
-        EU4_OK) {
+                                        false, &buffer, reason,
+                                        sizeof(reason)) != EU4_OK) {
         fail("incremental metal buffer creation failed");
     }
     static uint8_t red[16] = {0, 0, 255, 255, 0, 0, 255, 255,
@@ -725,8 +725,8 @@ static int run_incremental_metal(NSString *input, NSString *output) {
     }
     uint32_t replacement = 0;
     if (metal_incremental_create_buffer(
-            incremental, {(const uint8_t *)vertices.bytes, 120}, &replacement,
-            reason, sizeof(reason)) != EU4_OK) {
+            incremental, {(const uint8_t *)vertices.bytes, 120}, false,
+            &replacement, reason, sizeof(reason)) != EU4_OK) {
         fail("incremental metal buffer replacement failed");
     }
     Eu4Attribute replacement_attributes[1] = {attributes[0]};
@@ -774,6 +774,40 @@ static int run_incremental_metal(NSString *input, NSString *output) {
     read_metal_pixels(ordered_target, ordered_pixels);
     if (memcmp(final_pixels, ordered_pixels, 64) != 0) {
         fail("incremental metal final differs from the ordered replay");
+    }
+    uint8_t index_data[12] = {0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0};
+    uint32_t index_buffer = 0;
+    if (metal_incremental_create_buffer(incremental,
+                                        {index_data, sizeof(index_data)}, true,
+                                        &index_buffer, reason,
+                                        sizeof(reason)) != EU4_OK) {
+        fail("incremental metal index buffer creation failed");
+    }
+    Eu4Operation indexed_draw = replacement_draw;
+    indexed_draw.value.draw.draw.indexed = true;
+    indexed_draw.value.draw.draw.index_type = 0x1403u;
+    indexed_draw.value.draw.draw.index_buffer = index_buffer;
+    id<MTLCommandBuffer> fourth = [queue commandBuffer];
+    if (metal_incremental_execute(incremental, &indexed_draw, fourth, reason,
+                                  sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "incremental metal indexed draw failed: %s\n", reason);
+        failures++;
+    }
+    id<MTLTexture> fourth_target = nil;
+    if (metal_prepare_readback(incremental, 0, fourth, &fourth_target, reason,
+                               sizeof(reason)) != EU4_OK) {
+        fail("incremental metal indexed readback failed");
+    }
+    [fourth commit];
+    [fourth waitUntilCompleted];
+    uint8_t indexed_pixels[64] = {0};
+    read_metal_pixels(fourth_target, indexed_pixels);
+    if (metal_incremental_complete(incremental, fourth, reason,
+                                   sizeof(reason)) != EU4_OK) {
+        fail("incremental metal indexed completion failed");
+    }
+    if (memcmp(final_pixels, indexed_pixels, 64) != 0) {
+        fail("the metal indexed draw changed the geometry");
     }
     if (failures == 0) {
         NSData *data = [NSData dataWithBytes:final_pixels length:64];
@@ -827,6 +861,9 @@ static int run_incremental_control(NSString *input, NSString *output) {
     Eu4Operation draw_operation;
     fill_shared_workload(&base, &target, &program, &draw_operation, seed,
                          vertices, share_buffers, share_attributes);
+    Eu4Target targets[2] = {target, target};
+    base.targets = targets;
+    base.target_count = 2;
     program = (Eu4Program){.vertex = borrowed(vertex_source),
                            .fragment = borrowed(fragment_source)};
     eu4_workload_set_shader_identities(&program);
@@ -871,7 +908,9 @@ static int run_incremental_control(NSString *input, NSString *output) {
     draw->state.blend_dst_alpha = 1;
 
     /* The immutable equivalent declares the same initial state and operations. */
-    Eu4Buffer immutable_buffers[1] = {share_buffers[0]};
+    uint8_t index_data[12] = {0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0};
+    Eu4Buffer immutable_buffers[2] = {share_buffers[0],
+                                      {.bytes = {index_data, sizeof(index_data)}}};
     immutable_buffers[0].bytes = {(const uint8_t *)vertices.bytes,
                                   (size_t)vertices.length};
     Eu4Texture immutable_textures[1] = {{.target = 0x0DE1u, .base_level = 0,
@@ -889,7 +928,7 @@ static int run_incremental_control(NSString *input, NSString *output) {
                          0, 255, 0, 255, 0, 255, 0, 255};
     uint8_t blue[16] = {0, 0, 255, 255, 0, 0, 255, 255,
                         0, 0, 255, 255, 0, 0, 255, 255};
-    Eu4Operation immutable_ops[12] = {};
+    Eu4Operation immutable_ops[13] = {};
     size_t immutable_count = 0;
     Eu4Operation* first_draw = &immutable_ops[immutable_count++];
     *first_draw = draw_operation;
@@ -926,9 +965,15 @@ static int run_incremental_control(NSString *input, NSString *output) {
         {(const uint8_t *)vertices.bytes, (size_t)vertices.length};
     Eu4Operation* fifth_draw = &immutable_ops[immutable_count++];
     *fifth_draw = *first_draw;
+    Eu4Operation* indexed_draw_ordered = &immutable_ops[immutable_count++];
+    *indexed_draw_ordered = *first_draw;
+    indexed_draw_ordered->value.draw.target = 1;
+    indexed_draw_ordered->value.draw.draw.indexed = true;
+    indexed_draw_ordered->value.draw.draw.index_type = 0x1403u;
+    indexed_draw_ordered->value.draw.draw.index_buffer = 1;
     Eu4Workload immutable = base;
     immutable.buffers = immutable_buffers;
-    immutable.buffer_count = 1;
+    immutable.buffer_count = 2;
     immutable.textures = immutable_textures;
     immutable.texture_count = 1;
     immutable.operations = immutable_ops;
@@ -963,10 +1008,10 @@ static int run_incremental_control(NSString *input, NSString *output) {
     }
     uint8_t incremental_pixels[64];
     uint8_t ordered_pixels[64];
-    auto compare = [&](const char* name) {
-        if (gl_read_target(incremental, 0, incremental_pixels, reason,
+    auto compare_target = [&](uint32_t target, const char* name) {
+        if (gl_read_target(incremental, target, incremental_pixels, reason,
                            sizeof(reason)) != EU4_OK ||
-            gl_read_target(ordered, 0, ordered_pixels, reason,
+            gl_read_target(ordered, target, ordered_pixels, reason,
                            sizeof(reason)) != EU4_OK) {
             fail("readback failed");
             return;
@@ -977,6 +1022,7 @@ static int run_incremental_control(NSString *input, NSString *output) {
             failures++;
         }
     };
+    auto compare = [&](const char* name) { compare_target(0, name); };
     auto step = [&](size_t index) {
         if (gl_execute_operation(ordered, index, reason, sizeof(reason)) !=
             EU4_OK) {
@@ -987,8 +1033,8 @@ static int run_incremental_control(NSString *input, NSString *output) {
     uint32_t buffer = 0, created = 0;
     if (gl_incremental_create_buffer(
             incremental,
-            {(const uint8_t *)vertices.bytes, (size_t)vertices.length}, &buffer,
-            reason, sizeof(reason)) != EU4_OK) {
+            {(const uint8_t *)vertices.bytes, (size_t)vertices.length}, false,
+            &buffer, reason, sizeof(reason)) != EU4_OK) {
         fail("incremental buffer creation failed");
     }
     Eu4Texture created_texture = {.target = 0x0DE1u, .base_level = 0,
@@ -1012,11 +1058,17 @@ static int run_incremental_control(NSString *input, NSString *output) {
     uint8_t first_pixels[64];
     memcpy(first_pixels, incremental_pixels, sizeof(first_pixels));
     Eu4Operation second = first;
-    if (gl_incremental_execute(incremental, buffer_update, reason,
-                               sizeof(reason)) != EU4_OK ||
-        gl_incremental_execute(incremental, texture_update, reason,
-                               sizeof(reason)) != EU4_OK) {
-        fail("incremental update failed");
+    Eu4Status update_status =
+        gl_incremental_execute(incremental, buffer_update, reason,
+                               sizeof(reason));
+    if (update_status == EU4_OK) {
+        update_status = gl_incremental_execute(incremental, texture_update,
+                                               reason, sizeof(reason));
+    }
+    if (update_status != EU4_OK) {
+        fprintf(stderr, "incremental update failed: %d: %s\n",
+                (int)update_status, reason);
+        failures++;
     }
     step(1);
     step(2);
@@ -1106,7 +1158,7 @@ static int run_incremental_control(NSString *input, NSString *output) {
     uint32_t new_buffer = 0;
     if (gl_incremental_create_buffer(
             incremental,
-            {(const uint8_t *)vertices.bytes, (size_t)vertices.length},
+            {(const uint8_t *)vertices.bytes, (size_t)vertices.length}, false,
             &new_buffer, reason, sizeof(reason)) != EU4_OK) {
         fail("incremental buffer replacement failed");
     }
@@ -1124,6 +1176,24 @@ static int run_incremental_control(NSString *input, NSString *output) {
         fail("incremental replacement-buffer draw failed");
     }
     compare("replaced-buffer");
+    uint32_t index_buffer = 0;
+    if (gl_incremental_create_buffer(incremental, {index_data, sizeof(index_data)},
+                                     true, &index_buffer, reason,
+                                     sizeof(reason)) != EU4_OK) {
+        fail("incremental index buffer creation failed");
+    }
+    Eu4Operation indexed_draw = fifth;
+    indexed_draw.value.draw.target = 1;
+    indexed_draw.value.draw.draw.indexed = true;
+    indexed_draw.value.draw.draw.index_type = 0x1403u;
+    indexed_draw.value.draw.draw.index_buffer = index_buffer;
+    if (gl_incremental_execute(incremental, &indexed_draw, reason,
+                               sizeof(reason)) != EU4_OK) {
+        fprintf(stderr, "incremental indexed draw failed: %s\n", reason);
+        failures++;
+    }
+    step(12);
+    compare_target(1, "indexed");
     if (failures == 0) {
         NSData *data = [NSData dataWithBytes:incremental_pixels length:64];
         NSString *path = [output stringByAppendingPathComponent:@"incremental.bgra"];
