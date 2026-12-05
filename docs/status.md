@@ -17,9 +17,24 @@ the `e1970860` baseline. The implementation is
 | Texture update and reuse | A synthetic whole-level update produced precisely the expected image. Omitting it changed four pixels. A separate deletion and recreation reused native name 1 and projected distinct canonical allocation identities. |
 | Development gate | Clean arm64 and x86-64 Release builds succeeded. All 138 Python tests ran with Ghidra/JDK provisioned and passed without skips. All 9 DSH integration tests passed. |
 | Development qualification self-test | The existing ten mandatory cases were `exact`. The aggregate verdict was `fail`, with `independent: false`, as required for a development self-test. |
-| Original acquisition | Launch authorization is pending. A fresh authentic interval, original frame and consecutive frames, bounded startup, and active interfaces for programs 262 and 346 remain unobserved by this branch. |
-| Independent qualification | Validator revision `c58109930878adce722f643445a7a8f20ce8f5e7` awaits approval. The subsequent original-process and Python test changes leave the native and qualification sources intact. |
-| Protected evidence | All 3,816 files matched before and after the development gate. The diagnostic inventory digest is `9670d0a5041f6661c6d4e6b39a1c566ebe2163a42eb3514b0a168f89cf332d3e`. |
+| Original acquisition | Authorized x86-64 BetterDisplay capture forwarded four submissions across 164 ms. It retained three supported offscreen operations before the approved interposer refused a clear on the default back buffer. No workload or image was finalized. |
+| Independent qualification | Aggregate `pass`, all ten cases `exact`, `independent: true`, `focused: false`. Approved validator `c58109930878adce722f643445a7a8f20ce8f5e7` and candidate `11dede72cb2f005c820dabb05601f6e1c7475ff2` ran from distinct clean checkouts. |
+| Protected evidence | All 3,816 files matched before and after the development gate and independent qualification. The diagnostic inventory digest is `9670d0a5041f6661c6d4e6b39a1c566ebe2163a42eb3514b0a168f89cf332d3e`. |
+
+Independent qualification preserves the existing mandatory renderer scope.
+The report is
+`$EU4_EVIDENCE_ROOT/qualification/continuous-original.iSN9SU/full/qualification.json`,
+SHA-256 `42b7ceed1ab3992bb2268fa4e3ef15f4aa38944cf953aa0f9017ad42ce855502`.
+
+The authentic attempt began at caller `0xed7ba9` with the approved
+interposer built from `1d2576ce`. It observed a draw to RGBA8 texture 447
+(framebuffer 9), then a clear and draw to RGBA8 texture 443 (framebuffer 8).
+Both attachments were 864 × 558 in the same context and thread. The fourth
+submission was forwarded and returned the observer disposition
+`draw_buffer_unsupported 0x405` (`GL_BACK`). A three-submission request
+would stop at the offscreen boundary. An exact original comparison, full and
+consecutive frames, startup, and authentic interfaces for programs 262 and
+346 remain open.
 
 The frame projection requires witnessed back-buffer state immediately before
 the Cocoa presentation. On a subsequent frame, the first use of that drawable
@@ -30,6 +45,19 @@ unknown depth/stencil initialization, and mutable target-backed texture uploads
 remain outside replay admission. Buffer and independent texture snapshots can
 establish effective bytes at consumption. Command-level mutation and lifecycle
 coverage remain limited to the intercepted routes.
+
+The authentic attempt is retained under
+`$EU4_EVIDENCE_ROOT/research/continuous-original.PleSlz/`. The actual window
+probe admitted the window on display 8 and verified foreground isolation. The
+loaded libraries matched, the owned process was terminated and reaped, and
+the primary display and both settings paths were verified after cleanup.
+
+| Authentic artifact | SHA-256 |
+| --- | --- |
+| `offscreen-interval/request.json` | `12d54a89c7ae5dac9b19975d6c55bdd66df4263713bd0433a0f72712a89ae5ef` |
+| `offscreen-interval/observation.json` | `52821115ef177db05abf691ca02a68c7f224db8fde27196aa5631f374c28a77f` |
+| `offscreen-interval/launch-receipt.json` | `478a150092883a08fd19bb1db8ba14ff2c67a620e697abe22a11408220a55955` |
+| `operator-receipt.json` | `b621ab191ab1b7bc37c2b9746b5e5280b7e3605c0e8f5c31af0339bb186e3c15` |
 
 The development reports are under
 `$EU4_EVIDENCE_ROOT/research/continuous-verification.P7DalW/`.

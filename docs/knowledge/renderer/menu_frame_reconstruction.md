@@ -242,6 +242,13 @@ contain GL's element locations. Exact new shader identities and explicit
 location queries are required to decide whether element 22 is accessible.
 The active-interface proof in the translator remains unchanged.
 
+An authorized follow-up to the isolated capture at caller `0xed7ba9`
+observed a draw to texture 447, then a clear and draw to texture 443, then a
+clear with `GL_BACK` selected. That ordering establishes an offscreen stopping
+point ahead of the default drawable. The approved experiment instrumented the
+offscreen domain and classified the fourth submission as unsupported.
+[Original acquisition receipt](../../status.md#continuous-rendering-acquisition-draft).
+
 ## Consequence
 
 The canonical workload, converter and receipt are retained as **research
