@@ -96,6 +96,8 @@ struct Eu4GlResources {
     bool *buffer_alive;
     Eu4Texture *texture_descriptors;
     bool *texture_alive;
+    bool ordered;      /* an ordered execution entry has been used */
+    bool incremental;  /* an incremental execution entry has been used */
 };
 
 static Eu4Status reflect_uniforms(GLuint program, Eu4GlUniform **out,
@@ -1470,6 +1472,11 @@ Eu4Status gl_incremental_create_buffer(Eu4GlResources *resources, Eu4Bytes paylo
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context or index was supplied");
     }
+    if (resources->ordered) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "an ordered execution cannot use the incremental entry");
+    }
+    resources->incremental = true;
     if (payload.size != 0 && payload.data == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the buffer payload is malformed");
@@ -1505,6 +1512,11 @@ Eu4Status gl_incremental_create_texture(Eu4GlResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context, texture or index was supplied");
     }
+    if (resources->ordered) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "an ordered execution cannot use the incremental entry");
+    }
+    resources->incremental = true;
     if (texture->level_count == 0 || texture->levels == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the created texture declares no levels");
@@ -1543,6 +1555,11 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context or operation was supplied");
     }
+    if (resources->ordered) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "an ordered execution cannot use the incremental entry");
+    }
+    resources->incremental = true;
     if (resources->execution_failed) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; no later operation is admitted");
@@ -1564,16 +1581,8 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
             return unsupported(reason, reason_size,
                                "incremental indexed draws are not supported");
         }
-        const size_t count = resources->buffer_capacity;
-        Eu4Bytes *current = (Eu4Bytes *)calloc(count == 0 ? 1 : count,
-                                               sizeof(Eu4Bytes));
-        if (current == NULL) return fail(reason, reason_size, "out of memory");
-        for (size_t i = 0; i < count; i++) {
-            current[i] = resources->buffer_descriptors[i].bytes;
-        }
-        status = eu4_workload_admit_draw(&synthetic, draw, current, reason,
+        status = eu4_workload_admit_draw(&synthetic, draw, NULL, reason,
                                          reason_size);
-        free(current);
         if (status != EU4_OK) return status;
         for (size_t j = 0; j < draw->attribute_count; j++) {
             uint32_t bound = draw->attributes[j].buffer_index;
@@ -1590,6 +1599,16 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
                 !resources->texture_alive[bound]) {
                 return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                                   "the draw samples a retired or missing texture");
+            }
+        }
+        status = check_operation(&synthetic, operation, 0, reason, reason_size);
+        if (status != EU4_OK) return status;
+        for (size_t j = 0; j < draw->attribute_count; j++) {
+            const Eu4Attribute *attribute = &draw->attributes[j];
+            if (attribute->enabled &&
+                (attribute->location >= (uint32_t)resources->max_attributes)) {
+                return unsupported(reason, reason_size,
+                                   "an attribute location is outside the native domain");
             }
         }
         Eu4GlProgram *entry = &resources->programs[draw->program];
@@ -1625,12 +1644,8 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
                               "the destroy targets a retired or missing buffer");
         }
     } else if (operation->kind == EU4_OP_BUFFER_RECREATE) {
-        const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
-        if (recreate->buffer >= resources->buffer_capacity ||
-            resources->buffer_alive[recreate->buffer]) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the recreate targets a live or missing buffer");
-        }
+        return unsupported(reason, reason_size,
+                           "same-slot buffer recreation is not admitted incrementally");
     } else if (operation->kind == EU4_OP_TEXTURE_UPDATE) {
         const Eu4TextureUpdate *update = &operation->value.texture_update;
         if (update->texture >= resources->texture_capacity ||
@@ -1666,20 +1681,8 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
                                "target-backed storage cannot be destroyed");
         }
     } else if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
-        const Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
-        if (recreate->texture >= resources->texture_capacity ||
-            resources->texture_alive[recreate->texture]) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the recreate targets a live or missing texture");
-        }
-        const Eu4Texture *texture =
-            &resources->texture_descriptors[recreate->texture];
-        if (texture->level_count != 1 ||
-            texture->levels[0].compressed ||
-            recreate->data.size != texture->levels[0].data.size) {
-            return unsupported(reason, reason_size,
-                               "the recreate targets unsupported texture storage");
-        }
+        return unsupported(reason, reason_size,
+                           "same-slot texture recreation is not admitted incrementally");
     } else if (operation->kind == EU4_OP_CLEAR) {
         if (operation->value.clear.target >= resources->target_count) {
             return set_reason(reason, reason_size, EU4_INVALID_INPUT,
@@ -1701,17 +1704,8 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
     }
     if (operation->kind == EU4_OP_BUFFER_DESTROY) {
         resources->buffer_alive[operation->value.buffer_destroy.buffer] = false;
-    } else if (operation->kind == EU4_OP_BUFFER_RECREATE) {
-        const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
-        resources->buffer_descriptors[recreate->buffer].bytes = recreate->data;
-        resources->buffer_alive[recreate->buffer] = true;
     } else if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
         resources->texture_alive[operation->value.texture_destroy.texture] = false;
-    } else if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
-        const Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
-        ((Eu4TextureLevel *)resources->texture_descriptors[recreate->texture]
-             .levels)[0].data = recreate->data;
-        resources->texture_alive[recreate->texture] = true;
     }
     return EU4_OK;
 }
@@ -1722,6 +1716,11 @@ Eu4Status gl_execute_operation(Eu4GlResources *resources, size_t index,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no prepared resources were supplied");
     }
+    if (resources->incremental) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "an incremental execution cannot use the ordered entry");
+    }
+    resources->ordered = true;
     if (resources->execution_failed) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; no later operation is admitted");

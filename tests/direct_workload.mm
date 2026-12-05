@@ -710,6 +710,19 @@ static int run_incremental_metal(NSString *input, NSString *output) {
                                   sizeof(reason)) != EU4_INVALID_INPUT) {
         fail("a retired metal buffer reference was admitted");
     }
+    Eu4Operation resurrect = {.kind = EU4_OP_BUFFER_RECREATE};
+    resurrect.value.buffer_recreate.buffer = buffer;
+    resurrect.value.buffer_recreate.data =
+        {(const uint8_t *)vertices.bytes, (size_t)vertices.length};
+    if (metal_incremental_execute(incremental, &resurrect, third, reason,
+                                  sizeof(reason)) != EU4_UNSUPPORTED) {
+        fail("a retired metal identity could be resurrected incrementally");
+    }
+    id<MTLCommandBuffer> ordered_probe = [queue commandBuffer];
+    if (metal_execute_operation(incremental, 0, ordered_probe, reason,
+                                sizeof(reason)) != EU4_INVALID_INPUT) {
+        fail("the ordered metal entry admitted an incremental execution");
+    }
     uint32_t replacement = 0;
     if (metal_incremental_create_buffer(
             incremental, {(const uint8_t *)vertices.bytes, 120}, &replacement,
@@ -1077,6 +1090,18 @@ static int run_incremental_control(NSString *input, NSString *output) {
     if (gl_incremental_execute(incremental, &fourth, reason, sizeof(reason)) !=
         EU4_INVALID_INPUT) {
         fail("a retired buffer reference was admitted");
+    }
+    Eu4Operation resurrect = {.kind = EU4_OP_BUFFER_RECREATE};
+    resurrect.value.buffer_recreate.buffer = buffer;
+    resurrect.value.buffer_recreate.data =
+        {(const uint8_t *)vertices.bytes, (size_t)vertices.length};
+    if (gl_incremental_execute(incremental, &resurrect, reason,
+                               sizeof(reason)) != EU4_UNSUPPORTED) {
+        fail("a retired identity could be resurrected incrementally");
+    }
+    if (gl_execute_operation(incremental, 0, reason, sizeof(reason)) !=
+        EU4_INVALID_INPUT) {
+        fail("the ordered entry admitted an incremental execution");
     }
     uint32_t new_buffer = 0;
     if (gl_incremental_create_buffer(

@@ -224,6 +224,8 @@ struct Eu4MetalResources {
     std::vector<Eu4Texture> texture_descriptors;
     std::vector<uint8_t> texture_alive;
     std::vector<const Eu4MetalProgram *> supplied_programs;
+    bool ordered = false;
+    bool incremental = false;
 };
 
 static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
@@ -1803,42 +1805,49 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
 
 /* Compile each used program once. The executable interface is fixed for the
  * lifetime of the prepared workload. */
+static Eu4Status prepare_program_at(Eu4MetalResources *resources, size_t i,
+                                    char *reason, size_t reason_size) {
+    const Eu4Workload *workload = resources->workload;
+    Eu4MetalProgramState &state = resources->programs[i];
+    if (state.description == nullptr) return EU4_OK;
+    const Eu4MetalProgram *description = state.description;
+    Eu4Status status = compile_functions(resources->device, description,
+                                         &state.vertex, &state.fragment,
+                                         reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = check_vertex_attributes(state.vertex, description, reason,
+                                     reason_size);
+    if (status != EU4_OK) return status;
+    for (size_t j = 0; j < description->uniform_count; j++) {
+        state.uniform_stages |= description->uniforms[j].stages;
+    }
+    if (description->uniform_count > 0) {
+        const Eu4MetalUniform *last =
+            &description->uniforms[description->uniform_count - 1];
+        state.uniform_extent =
+            (size_t)((uint64_t)last->offset + uniform_member_extent(last));
+    }
+    if (description->constants_binding != EU4_METAL_NO_BINDING) {
+        const Eu4Program *source = &workload->programs[(uint32_t)i];
+        const Eu4ConstantBinding *constants = &source->constants[0];
+        state.constants =
+            [resources->device newBufferWithBytes:constants->data.data
+                                           length:description->constants_consumed
+                                          options:MTLResourceStorageModeShared];
+        if (state.constants == nil) {
+            return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                              "the constant buffer could not be created");
+        }
+    }
+    return EU4_OK;
+}
+
 static Eu4Status prepare_programs(Eu4MetalResources *resources, char *reason,
                                   size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
-    const size_t program_count = workload->program_count;
-    for (size_t i = 0; i < program_count; i++) {
-        Eu4MetalProgramState &state = resources->programs[i];
-        if (state.description == nullptr) continue;
-        const Eu4MetalProgram *description = state.description;
-        Eu4Status status = compile_functions(resources->device, description,
-                                             &state.vertex, &state.fragment,
-                                             reason, reason_size);
+    for (size_t i = 0; i < workload->program_count; i++) {
+        Eu4Status status = prepare_program_at(resources, i, reason, reason_size);
         if (status != EU4_OK) return status;
-        status = check_vertex_attributes(state.vertex, description, reason,
-                                         reason_size);
-        if (status != EU4_OK) return status;
-        for (size_t j = 0; j < description->uniform_count; j++) {
-            state.uniform_stages |= description->uniforms[j].stages;
-        }
-        if (description->uniform_count > 0) {
-            const Eu4MetalUniform *last =
-                &description->uniforms[description->uniform_count - 1];
-            state.uniform_extent =
-                (size_t)((uint64_t)last->offset + uniform_member_extent(last));
-        }
-        if (description->constants_binding != EU4_METAL_NO_BINDING) {
-            const Eu4Program *source = &workload->programs[(uint32_t)i];
-            const Eu4ConstantBinding *constants = &source->constants[0];
-            state.constants =
-                [resources->device newBufferWithBytes:constants->data.data
-                                               length:description->constants_consumed
-                                              options:MTLResourceStorageModeShared];
-            if (state.constants == nil) {
-                return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                                  "the constant buffer could not be created");
-            }
-        }
     }
     return EU4_OK;
 }
@@ -3319,6 +3328,11 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no prepared workload or command buffer was supplied");
     }
+    if (resources->incremental) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "an incremental execution cannot use the ordered entry");
+    }
+    resources->ordered = true;
     if (resources->execution_failed) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; no later operation is admitted");
@@ -3375,6 +3389,11 @@ Eu4Status metal_incremental_create_buffer(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context or index was supplied");
     }
+    if (resources->ordered) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "an ordered execution cannot use the incremental entry");
+    }
+    resources->incremental = true;
     if (payload.size != 0 && payload.data == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the buffer payload is malformed");
@@ -3413,6 +3432,11 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context, texture or index was supplied");
     }
+    if (resources->ordered) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "an ordered execution cannot use the incremental entry");
+    }
+    resources->incremental = true;
     if (texture->target != 0x0DE1u || texture->level_count != 1 ||
         texture->base_level != 0) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -3457,6 +3481,11 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no incremental context, operation or command buffer");
     }
+    if (resources->ordered) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "an ordered execution cannot use the incremental entry");
+    }
+    resources->incremental = true;
     if (resources->execution_failed) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; no later operation is admitted");
@@ -3483,19 +3512,14 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "incremental indexed draws are not supported");
         }
-        const size_t count = resources->buffer_descriptors.size();
-        std::vector<Eu4Bytes> current(count);
-        for (size_t i = 0; i < count; i++) {
-            current[i] = resources->buffer_descriptors[i].bytes;
-        }
-        status = eu4_workload_admit_draw(&synthetic, draw,
-                                         count ? current.data() : nullptr,
-                                         reason, reason_size);
+        status = eu4_workload_admit_draw(&synthetic, draw, nullptr, reason,
+                                         reason_size);
         if (status != EU4_OK) return status;
         for (size_t j = 0; j < draw->attribute_count; j++) {
             uint32_t bound = draw->attributes[j].buffer_index;
             if (bound != EU4_NO_BUFFER &&
-                (bound >= count || !resources->buffer_alive[bound])) {
+                (bound >= resources->buffer_descriptors.size() ||
+                 !resources->buffer_alive[bound])) {
                 return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                                   "the draw reads a retired or missing buffer");
             }
@@ -3506,6 +3530,12 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
                 !resources->texture_alive[bound]) {
                 return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                                   "the draw samples a retired or missing texture");
+            }
+        }
+        for (size_t j = 0; j < draw->texture_binding_count; j++) {
+            if (draw->texture_bindings[j].unit > EU4_METAL_MAX_SAMPLER_INDEX) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "a sampled unit is outside the Metal domain");
             }
         }
         Eu4MetalProgramState &state = resources->programs[draw->program];
@@ -3521,7 +3551,8 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
             if (status != EU4_OK) return status;
             state.description = resolved;
             state.reconstructed = reconstructed;
-            status = prepare_programs(resources, reason, reason_size);
+            status = prepare_program_at(resources, draw->program, reason,
+                                        reason_size);
             if (status != EU4_OK) return status;
         }
     } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
@@ -3569,12 +3600,8 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
                               "the destroy targets a retired or missing buffer");
         }
     } else if (operation->kind == EU4_OP_BUFFER_RECREATE) {
-        const Eu4BufferRecreate *recreate = &operation->value.buffer_recreate;
-        if (recreate->buffer >= resources->buffer_descriptors.size() ||
-            resources->buffer_alive[recreate->buffer]) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the recreate targets a live or missing buffer");
-        }
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "same-slot buffer recreation is not admitted incrementally");
     } else if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
         uint32_t texture = operation->value.texture_destroy.texture;
         if (texture >= resources->texture_descriptors.size() ||
@@ -3583,12 +3610,8 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
                               "the destroy targets a retired or missing texture");
         }
     } else if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
-        const Eu4TextureRecreate *recreate = &operation->value.texture_recreate;
-        if (recreate->texture >= resources->texture_descriptors.size() ||
-            resources->texture_alive[recreate->texture]) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the recreate targets a live or missing texture");
-        }
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "same-slot texture recreation is not admitted incrementally");
     } else if (operation->kind != EU4_OP_FRAME) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the operation kind is not incrementally executable");
@@ -3598,10 +3621,19 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
     char detail[512] = {0};
     if (draw_operation || update_operation) {
+        if (draw_operation) {
+            resources->draw_records.assign(1, Eu4MetalDrawRecord{});
+        } else {
+            resources->update_records.assign(1, Eu4MetalUpdateRecord{});
+        }
         const Eu4Workload *saved = resources->workload;
         resources->workload = &synthetic;
-        status = draw_operation ? prepare_draws(resources, detail, sizeof(detail))
-                                : prepare_updates(resources, detail, sizeof(detail));
+        status = check_operations(resources, detail, sizeof(detail));
+        if (status == EU4_OK) {
+            status = draw_operation
+                         ? prepare_draws(resources, detail, sizeof(detail))
+                         : prepare_updates(resources, detail, sizeof(detail));
+        }
         if (status != EU4_OK) {
             resources->workload = saved;
             resources->execution_failed = true;
