@@ -8,8 +8,9 @@ section.
 
 [Draft PR #340](https://github.com/HagbardCel/eu4-mac-perf/pull/340) extends
 the `e1970860` baseline. This first set of receipts applies to
-`11dede72cb2f005c820dabb05601f6e1c7475ff2`. The current scientific result is
-in [Authorized original experiments](#authorized-original-experiments).
+`11dede72cb2f005c820dabb05601f6e1c7475ff2`. The original experiments are
+recorded in [Authorized original experiments](#authorized-original-experiments).
+The frozen candidate is covered by [Final acceptance](#final-acquisition-acceptance).
 
 | Record | Result |
 | --- | --- |
@@ -395,8 +396,8 @@ Executable full-frame and startup replay remain project milestones. Their
 requirements include compiler-backed shader reachability, the witnessed
 whole-level framebuffer copy, authoritative drawable extent, depth/stencil
 initialization and rendering-context ownership. Consecutive original frames
-remain diagnostic. Final independent qualification requires explicit
-approval of the candidate and validator revisions.
+remain diagnostic. The later [final acceptance](#final-acquisition-acceptance)
+records independent qualification of the frozen source.
 
 ### DSH acquisition lifecycle review
 
@@ -426,8 +427,42 @@ after at `9670d0a5041f6661c6d4e6b39a1c566ebe2163a42eb3514b0a168f89cf332d3e`.
 | `dsh-smoke.json` | `17caec98ebdc302e0c6b7cb709befb8bcd0c423bdcf6ebb98473f847e0bb05cb` |
 | `self-test/qualification.json` | `1cc1bb5f23fbc6844c41f1996b162269f004cf05b8898542f333a68fcc96d862` |
 
-Independent qualification awaits approval of the frozen candidate and proposed
-validator `4140fb15cc83c7384d4531bda52212bbb1ef1e24`.
+### Final acquisition acceptance
+
+The scoped acquisition candidate `0a2e58fff27bc9f55c54e6465fb7218c8e6db779`
+passed independent qualification with approved validator
+`4140fb15cc83c7384d4531bda52212bbb1ef1e24`. Both checkouts were distinct
+and clean. All ten mandatory cases were `exact`, with `independent: true`,
+`focused: false`, and aggregate verdict `pass`. This preserves the existing
+mandatory renderer scope. The report is
+`$EU4_EVIDENCE_ROOT/qualification/continuous-final.bVeJ24/full/qualification.json`,
+SHA-256 `4d834e94c57c969d1b365a3d6f2032d515003122c09e5e590e4d5f2b0a83749e`.
+
+One authorized direct invocation used the frozen DSH Python worker command
+and environment, the unchanged prepared three-submission request, a
+70-second launch bound, the pinned executable and libraries, and the final
+arm64 Release window probe. The worker admitted draw, clear, and draw
+submissions at caller `0xed7ba9`. The sampled original window passed
+placement, containment, and foreground checks on BetterDisplay display 8.
+The receipt confirms the game terminated and was reaped. The primary
+settings digest matched, the changed alternate settings were restored, and
+the host-wide lease was free after completion. Reconstructed OpenGL matched
+the selected final output with zero differences across **482,112 pixels**.
+The retained confirmation and earlier worker acquisition were also
+readmitted and matched the same pixel count exactly on the frozen candidate.
+
+The original clean arm64 and x86-64 Release builds and the passing
+140 Python and 10 DSH tests correspond to the frozen candidate. Its census
+is **36,030 maintained LOC**. The protected inventory matched before and
+after both acceptance activities, with 3,816 files and SHA-256
+`9670d0a5041f6661c6d4e6b39a1c566ebe2163a42eb3514b0a168f89cf332d3e`.
+See [the final acquisition receipts](evidence.md#final-acquisition-receipts)
+for artifact identities.
+
+Live DSH tool dispatch remains unverified because the provider quota was
+exhausted. The operator accepted this limitation for scoped closure after a
+successful direct-worker acceptance. No DSH session was started during this
+gate. Executable menu-frame and startup replay remain separate milestones.
 
 ## Phase C incremental execution closure (2026-12-05)
 
@@ -625,8 +660,9 @@ evidence contradiction is not resolved by tooling.
 
 ## Authoritative independent qualification
 
-The current authoritative receipt is the Phase C closure qualification
-recorded above: `59db65bd` candidate and validator in distinct clean checkouts,
+The [final acquisition acceptance](#final-acquisition-acceptance) records
+the latest receipt for PR #340. The integrated Phase C closure
+qualification used `59db65bd` as candidate and validator in distinct clean checkouts,
 report SHA-256 `6826f6f130ce6d7751783172fd9c486ded3eadfba4117a894c65647ef4dfba07`.
 The `62294822` consolidated redevelopment receipt and the G2 infrastructure
 receipt are historical. The mandatory corpus establishes ordered rendering

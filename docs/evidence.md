@@ -63,6 +63,28 @@ such invocations must respect the operator's protected-evidence policy.
 
 No additional sandboxing or authorization machinery is involved.
 
+## Final acquisition receipts
+
+[Final acquisition acceptance](status.md#final-acquisition-acceptance)
+defines the operational and scientific scope. All paths below are relative
+to `$EU4_EVIDENCE_ROOT`. The private raw launch receipt includes window
+probe observations. The worker invocation records the pinned executable,
+capture and isolation libraries, and the final Release probe's SHA-256
+`f43fba2aed268b469e4fb89a82549131bba0cea964ae8f7f0a8dc6f0bcda11f2`.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `research/continuous-acceptance.dTEx6p/receipt-sha256.txt` | `f12984ecff216f3746c6fd12b5699c3852e4557b6ee872f235ba9cd55c65cfba` |
+| `research/continuous-acceptance.dTEx6p/worker-invocation.json` | `db22975fd2686827bef23c79b56e1b772c260e0a93d03c90db44114e38a6792e` |
+| `research/continuous-acceptance.dTEx6p/worker-settlement.json` | `f54aee5f21536ef5ae0a4dda0e2d939bfd5d45b5eed21451c6ee9e1298547ee2` |
+| `research/continuous-acceptance.dTEx6p/fresh-comparison.json` | `01fcc6bce8e33cfc86c2dfbfe13286a36b323364274261a4e807ad8001d1f6d8` |
+| `research/dsh-capture-rp_erqh0/acquisition/launch-receipt.json` | `f43ba6ead39679433a616e4ff6ee7a8182561157166073aac9e03d670469ca75` |
+| `research/dsh-capture-rp_erqh0/display-restoration.json` | `ce6b64278e807b75081c8d8f523aaf9b16cb9d32bf90d6525aa2acf26ed15b43` |
+
+The checksum list includes the prepared request, worker result, workload
+and observation manifests, raw selected pixels, verification and comparison
+reports, protected-inventory snapshots, and independent qualification report.
+
 ## Discovery, inspection and diagnostic access
 
 `tools.evidence.inventory` enumerates the root's existing records: workload
