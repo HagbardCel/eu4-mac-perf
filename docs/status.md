@@ -153,19 +153,31 @@ scratch copy before mutating any workload.
 | Finding | Disposition |
 | --- | --- |
 | R18 | Offset-zero pixel-unpack uploads reach target continuity checks. An x86-64 variant of the existing fixture demonstrated original forwarding and rejected complete admission while preserving the prefix. The retained previous interposer incorrectly admitted the same experiment. The maintained fixture extension remains open. |
-| R19 | Verification now requires an unscissored color clear with all channels writable on first drawable use after presentation. An assembled two-frame record passed. Draw-first, scissored, and channel-masked variants were rejected. Native presentation remains unverified. |
-| R20 | Native shader and active-interface correspondence controls remain open. |
+| R19 | Verification now requires an unscissored color clear with all channels writable on first drawable use after presentation. A native synthetic two-frame capture passed. Draw-first, scissored, and channel-masked variants derived from it were rejected. |
+| R20 | A corruption control confirmed that the verifier still admits a contradictory source digest, uniform extent or native program name. Correspondence checks remain open. |
 | R21 | A witnessed CPU upload supports effective-state reconstruction. Authentic producer coverage remains necessary for stronger causal attribution. |
 | R22 | A partially mutated projection remains ineligible for prefix retention. Where the projection stays intact, an unsupported later operation can leave a diagnostic prefix. |
 | R23 | A refusal must have the expected sequence, operation range and thread. Controls corrupting any one of these fields were refused. |
-| R24 | The 16 MiB bound counts individually serialized submission and lifecycle records plus one byte per record. Independent budget verification and native exhaustion controls remain open. |
-| R25 | A maintained native consecutive-presentation control remains open. |
+| R24 | The 16 MiB bound counts individually serialized submission and lifecycle records plus one byte per record. A native diagnostic exhausted the limit after 167,735 lifecycle records, observed the subsequent original clear in the framebuffer and refused complete admission. Independent verification and maintained coverage remain open. |
+| R25 | A native synthetic diagnostic captured two actual Cocoa presentations. The first frame produced an offscreen texture that the second sampled through the same canonical allocation. Both 4 × 4 pre-swap images matched reconstructed OpenGL exactly. Maintained coverage remains open. |
 
 | Second-review diagnostic | SHA-256 |
 | --- | --- |
 | `research/continuous-pbo-20cmajxe/control.json` | `7d000c7d8f7a763724030067efd926cef5349a2639c316217d51973b30519117` |
-| `research/continuous-review-0wr7g0hz/post-swap-admission.json` | `0c8ec06fd4c9bf51a508311aab74f54ed5db21986b656d387dcbbd6e37e83f0c` |
+| `research/continuous-drawable-d1xecyfa/comparison.json` | `622b509ae276ce983c4fb464781c2733f128d4c4b543bc6d762790cc0e55e271` |
+| `research/continuous-frame-negatives-2jfocdbc/control.json` | `0a966c14e86ac50e1c61c83913ebcad3c6eb8f8ccb055ff1184479b4c2a5c099` |
+| `research/continuous-interface-kh592zdt/control.json` | `163cb7bd5274894a33f692572fe488cce9b8063fcc2664b3b55a4f19d8af7e09` |
+| `research/continuous-metadata-f8fet7i7/control.json` | `97b7892af8bd37d8402d165da631118f804942341206259f1187b62e90b9e15e` |
+| `research/continuous-review-gate.FSRvTH/self-test/qualification.json` | `dc3aec40d641e8d95be27e9717543b32918e877784bb4a131ec2d9cea4118b0d` |
 | `research/continuous-prefix-421e1qdt/control.json` | `75fb32a56e627df9f1df02ef4c1c946d07e726e650be650f54bd8fc5e4d9e995` |
+
+The clean Release arm64 and x86-64 builds used source
+`5d02754ff778da3bd440794f7b3a681673874ae8`. All 138 Python tests and 9 DSH
+tests passed without skips. All ten development self-test cases were exact.
+Its aggregate was `fail`, with `independent: false`. The protected inventory
+matched before and after the development gate. The original three-submission
+request and its frozen interposer were reverified. A new original launch
+remains pending operator authorization.
 
 ## Phase C incremental execution closure (2026-12-05)
 

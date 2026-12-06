@@ -240,7 +240,16 @@ clears. The six draws using native program 262 and the single draw using
 and derived element locations from the base location. Its artifact does not
 contain GL's element locations. Exact new shader identities and explicit
 location queries are required to decide whether element 22 is accessible.
-The active-interface proof in the translator remains unchanged.
+The active-interface proof in the translator remains unchanged. The retained
+canonical operations 273–278 use `prog-262`, including a triangle draw with
+3,960 unsigned-short indices. Operation 279 uses `prog-346` in a three-vertex
+triangle draw. Draw counts can guide selection. Authentic attribution requires
+matching the captured shader sources and retaining the observed interface.
+
+| Historical program | Vertex source SHA-256 | Fragment source SHA-256 |
+| --- | --- | --- |
+| `prog-262` | `ada6a2844cabe629a13b64dd30d185bfe56fdd294d9adb44d44f7aca0a86e89c` | `0d4c54d71f2cdcee387a889ef3c4a712adc04fe2c8cfb6e7389b83fa8b746c0c` |
+| `prog-346` | `0dc3bca7d2455c10833e6928d6e48107be2ec0d605db75176565852b1e3a9dd9` | `405854d6779d9585c6754146d46f6a6927306b37fa08c068d3931c3cfb91460a` |
 
 An authorized follow-up to the isolated capture at caller `0xed7ba9`
 observed a draw to texture 447, then a clear and draw to texture 443, then a
