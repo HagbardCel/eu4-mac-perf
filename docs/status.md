@@ -398,6 +398,37 @@ initialization and rendering-context ownership. Consecutive original frames
 remain diagnostic. Final independent qualification requires explicit
 approval of the candidate and validator revisions.
 
+### DSH acquisition lifecycle review
+
+The frozen operational candidate is `0a2e58fff27bc9f55c54e6465fb7218c8e6db779`.
+
+| Finding | Disposition |
+| --- | --- |
+| R33 | The DSH worker and direct process owner share cancellation state. The owner checks it after admission and before spawning. The maintained handoff control refuses before spawn and verifies settings restoration and lease release. |
+| R34 | Read-only display and launch preparation precedes settings changes. Shared settings preparation and restoration use the pinned file helpers without BetterDisplay subprocess calls. The direct owner reserves cleanup time, bounds process probes and records real termination and reaping. Forced worker shutdown does not establish game cleanup. |
+| R35 | The primary and alternate settings restorations are attempted independently after known termination or refusal before spawn. The receipt preserves both dispositions and any unresolved termination. The maintained control injects a primary verification error and verifies alternate restoration. |
+| R36 | The worker checks the established display under the host-wide lease and refuses a mismatch without calling display configuration. The launch probe also requires the qualified display to remain non-primary. |
+| R37 | Maintained controls cover expired authorization, conflicting identities, preparation and handoff cancellation, settings restoration and lease exit. A separate owned-child control verified termination and reaping after cancellation during spawn. In the actual bounded DSH session, three provider turns returned quota errors before tool dispatch. The stopped session made zero acquisition calls and zero EU4 launches. A successful DSH tool call in a live session remains unverified. |
+
+Both clean Release builds passed. All 140 maintained Python tests ran
+without skips and all ten DSH tests passed. The trusted development self-test
+returned ten exact cases with `verdict: fail` and `independent: false`.
+The frozen candidate readmitted both retained original acquisitions and
+reproduced the exact selected comparison for each, with zero differences
+across 482,112 pixels. The 3,816-file protected inventory matched before and
+after at `9670d0a5041f6661c6d4e6b39a1c566ebe2163a42eb3514b0a168f89cf332d3e`.
+
+| Receipt under `$EU4_EVIDENCE_ROOT/research/continuous-operations.QwazTq/` | SHA-256 |
+| --- | --- |
+| `candidate-confirmation-comparison.json` | `5218654d3b74fbeebe44023d5efa78a47db1bb78c628c76cda57df434f75a9d9` |
+| `candidate-worker-comparison.json` | `0c9e00720d0d8d7e1c90620a9d806ff5f715a78c9c2cd7c1cff188490531204a` |
+| `owned-dummy/control.json` | `2c894bc17bcadbbf787503d125e971aee6c9f70a2244987d7950b71ad7b48f6c` |
+| `dsh-smoke.json` | `17caec98ebdc302e0c6b7cb709befb8bcd0c423bdcf6ebb98473f847e0bb05cb` |
+| `self-test/qualification.json` | `1cc1bb5f23fbc6844c41f1996b162269f004cf05b8898542f333a68fcc96d862` |
+
+Independent qualification awaits approval of the frozen candidate and proposed
+validator `4140fb15cc83c7384d4531bda52212bbb1ef1e24`.
+
 ## Phase C incremental execution closure (2026-12-05)
 
 The corrected Phase A–C source closure is frozen at

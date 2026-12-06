@@ -401,3 +401,17 @@ remove eight. The DSH change accounts for 130 net lines, above the 65–110
 estimate. The implementation includes verified display reuse, lease and
 settings cleanup, trusted artifact creation, deadline and digest admission,
 and the tool routing control. Renderer follow-ups are outside this exception.
+
+The operator approved **36,030 LOC** for operational closure. Candidate
+`0a2e58ff` reaches that ceiling, **80 net LOC** over `4140fb15` and **1,902**
+over the integrated base. The display activation path was replaced with
+reuse-only checks and the existing settings helpers. The operational edits
+add five net lines and the maintained lifecycle control adds 75.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Capture worker | 32 | 29 | +3 |
+| Original-process owner | 15 | 13 | +2 |
+| Native window probe | 1 | 1 | 0 |
+| Maintained operational controls | 75 | 0 | +75 |
+| **Total** | **123** | **43** | **+80** |

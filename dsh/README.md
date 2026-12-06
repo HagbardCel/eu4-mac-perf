@@ -147,10 +147,13 @@ Prepare the request with `tools.capture prepare` and the operator-bound
 executable and capture library. Call `eu4_capture` with that directory's
 workspace-relative path. The worker snapshots the request into a fresh
 `research/dsh-capture-*/acquisition` directory, acquires the host-wide
-lease, verifies reuse of the qualified BetterDisplay, and invokes the
-existing direct owner. It returns the retained acquisition path and
-verification disposition. Each call obtains the lease within the same
-authorized session.
+lease, checks the established BetterDisplay, and invokes the existing direct
+owner. The worker refuses an unqualified display without configuring it.
+It returns the retained acquisition path and verification disposition. Each
+call obtains the lease within the same authorized session. Cancellation is
+shared with the process owner. Cleanup receipts distinguish refused launches,
+confirmed reaping and unestablished termination, and record each settings
+path's disposition.
 
 ## Deadline, cancellation, checkpoints
 
