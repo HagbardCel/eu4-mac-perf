@@ -4,9 +4,11 @@
  * compares the rendered bytes with the serialized execution of the fixture.
  * This is a test host, not a maintained execution mode. */
 #define GL_SILENCE_DEPRECATION
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 
+#include <dlfcn.h>
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
 #include <OpenGL/glext.h>
@@ -199,8 +201,10 @@ static int read_target(Eu4GlResources *resources, const char *path) {
     return [data writeToFile:[NSString stringWithUTF8String:path] atomically:NO];
 }
 
+enum class CaptureControl { Single, Continuous, Unpack, Metadata };
+
 static int run_capture_control(NSString *input, NSString *output, int depth,
-                               int rgb_texture) {
+                               int rgb_texture, CaptureControl control) {
     NSData *seed __attribute__((objc_precise_lifetime)) =
         read_blob(input, "blobs/seed.bgra");
     NSData *vertices __attribute__((objc_precise_lifetime)) =
@@ -356,9 +360,66 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
     glDrawArrays(GL_TRIANGLES, 0, 3);
     check("selected");
 
-    establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    check("final");
+    if (control != CaptureControl::Single) {
+        GLint vertex_buffer = 0;
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &vertex_buffer);
+        glBindBuffer(GL_ARRAY_BUFFER, (GLuint)vertex_buffer);
+        void *framework = dlopen("/System/Library/Frameworks/OpenGL.framework/OpenGL", RTLD_LAZY);
+        auto update = framework ? reinterpret_cast<decltype(&glBufferSubData)>(
+            dlsym(framework, "glBufferSubDataARB")) : nullptr;
+        if (!update) {
+            fprintf(stderr, "cannot resolve the original buffer update route\n");
+            return 4;
+        }
+        const float black[3] = {};
+        for (size_t i = 0; i < 6; i++)
+            update(GL_ARRAY_BUFFER, (i * 5 + 2) * sizeof(float), sizeof(black), black);
+        dlclose(framework);
+        GLuint index = 0;
+        const GLushort indices[] = {0, 1, 2};
+        glGenBuffers(1, &index);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
+        establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
+        snapshot_state(before);
+        glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, nullptr);
+        check("indexed");
+        glDeleteBuffers(1, &index);
+        establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(0, 0, 1, 1);
+        glColorMask(GL_TRUE, GL_FALSE, GL_FALSE, GL_FALSE);
+        glClearColor(1, 0, 0, 0);
+        snapshot_state(before);
+        glClear(GL_COLOR_BUFFER_BIT);
+        check("final");
+        if (control == CaptureControl::Unpack) {
+            GLint attachment = 0;
+            const GLubyte blue[] = {0, 0, 255, 255};
+            glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &attachment);
+            glBindTexture(GL_TEXTURE_2D, (GLuint)attachment);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, scratch_buffer);
+            glBufferData(GL_PIXEL_UNPACK_BUFFER, sizeof(blue), blue, GL_STATIC_DRAW);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+            read("after-boundary");
+        } else if (control == CaptureControl::Metadata) {
+            glBindBuffer(GL_ARRAY_BUFFER, scratch_buffer);
+            const float changed = 0.5;
+            for (size_t i = 0; i < 220000; ++i)
+                glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(changed), &changed);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glClearColor(0, 0, 1, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            read("after-boundary");
+        }
+        glClear(0);
+    } else {
+        establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        check("final");
+    }
 
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -390,6 +451,72 @@ static GLuint compile_control_program(const char *vertex_source,
     glDeleteShader(vertex);
     glDeleteShader(fragment);
     return program;
+}
+
+static int run_drawable_capture_control() {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10000, -10000, 4, 4)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    const NSOpenGLPixelFormatAttribute attributes[] = {
+        NSOpenGLPFADoubleBuffer, NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8, 0,
+    };
+    NSOpenGLPixelFormat *format = [[NSOpenGLPixelFormat alloc] initWithAttributes:attributes];
+    NSOpenGLContext *drawable = [[NSOpenGLContext alloc] initWithFormat:format shareContext:nil];
+    if (!drawable) return 4;
+    [window orderBack:nil];
+    [drawable setView:window.contentView];
+    [drawable makeCurrentContext];
+    [drawable update];
+    GLint extent[] = {4, 4};
+    if (CGLSetParameter(drawable.CGLContextObj, kCGLCPSurfaceBackingSize, extent) ||
+        CGLEnable(drawable.CGLContextObj, kCGLCESurfaceBackingSize)) return 4;
+
+    GLuint texture = 0, target = 0, vertex = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glGenFramebuffers(1, &target);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    const GLuint program = compile_control_program(
+        "#version 120\nattribute vec2 Position; void main(){gl_Position=vec4(Position,0,1);}",
+        "#version 120\nuniform sampler2D Input; void main(){gl_FragColor=texture2D(Input, vec2(0.5));}");
+    glUseProgram(program);
+    GLint position = glGetAttribLocation(program, "Position");
+    if (position < 0 || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        return 4;
+    const GLfloat triangle[] = {-1,-1, 3,-1, -1,3};
+    glGenBuffers(1, &vertex);
+    glBindBuffer(GL_ARRAY_BUFFER, vertex);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(triangle), triangle, GL_STATIC_DRAW);
+    glVertexAttribPointer((GLuint)position, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glEnableVertexAttribArray((GLuint)position);
+    glViewport(0, 0, 4, 4);
+    const auto clear = [](float red, float green, float blue) {
+        glClearColor(red, green, blue, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+    };
+    [drawable flushBuffer];
+    [drawable flushBuffer];
+    clear(1, 0, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    clear(0, 0, 1);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    [drawable flushBuffer];
+    clear(0, 1, 0);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    [drawable flushBuffer];
+    glDeleteBuffers(1, &vertex);
+    glDeleteFramebuffers(1, &target);
+    glDeleteTextures(1, &texture);
+    glDeleteProgram(program);
+    [drawable clearDrawable];
+    [window orderOut:nil];
+    return 0;
 }
 
 static int run_cube_observation_control(NSString *output, bool inject_error) {
@@ -1489,13 +1616,18 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
-        bool capture = false, depth = false, rgb_texture = false;
+        bool capture = false, depth = false, rgb_texture = false, drawable = false;
+        CaptureControl control = CaptureControl::Single;
         bool incremental = false;
         bool cube_observation = false, preexisting_error = false;
         for (int i = 1; i < argc; i++) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
             if ([flag isEqualToString:@"--incremental"]) incremental = true;
             else if ([flag isEqualToString:@"--capture"]) capture = true;
+            else if ([flag isEqualToString:@"--continuous"]) control = CaptureControl::Continuous;
+            else if ([flag isEqualToString:@"--unpack"]) control = CaptureControl::Unpack;
+            else if ([flag isEqualToString:@"--metadata"]) control = CaptureControl::Metadata;
+            else if ([flag isEqualToString:@"--drawable"]) drawable = true;
             else if ([flag isEqualToString:@"--depth"]) depth = true;
             else if ([flag isEqualToString:@"--rgb-texture"]) rgb_texture = true;
             else if ([flag isEqualToString:@"--observe-cube-inconsistent"])
@@ -1526,10 +1658,9 @@ int main(int argc, char **argv) {
             int metal = run_incremental_metal(input, output);
             return gl != 0 ? gl : metal;
         }
-        if (capture) {
-            return run_capture_control(input, output, depth ? 1 : 0,
-                                       rgb_texture ? 1 : 0);
-        }
+        if (capture)
+            return drawable ? run_drawable_capture_control() :
+                run_capture_control(input, output, depth, rgb_texture, control);
         if (cube_observation || preexisting_error)
             return run_cube_observation_control(output, preexisting_error);
         /* The borrowed byte views are only valid while these objects live. */

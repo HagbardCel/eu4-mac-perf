@@ -71,7 +71,7 @@ static void submit_draw(const Eu4Draw *draw) {
 
 static void write_phase(const Eu4GlObservation *observation, int phase,
                         NSString *label, int submitted) {
-    NSDictionary *rendering = eu4_gl_rendering_record(observation, phase, nil);
+    NSDictionary *rendering = eu4_gl_rendering_record(observation, phase);
     if (rendering == nil) die(8, @"could not serialize observed rendering descriptors");
     NSMutableDictionary *record = [@{@"rendering": rendering, @"phase": label,
         @"operation": @(current_operation),

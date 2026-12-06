@@ -1,12 +1,4 @@
-"""One maintained original-process launch, observation and cleanup owner.
-
-Function tracing uses this owner today; future rendering acquisition and live
-differential execution must use the same path rather than adding another
-launcher. It admits the pinned executable, the supplied display libraries and
-the placement probe, runs one LLDB script under the shared process-group
-deadline/cleanup owner, retains the request, observation and LLDB log, and
-returns the raw observation for the caller's scientific admission.
-"""
+"""Original-process admission, bounded ownership and cleanup for native observation."""
 
 from __future__ import annotations
 
@@ -14,11 +6,12 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import tempfile
 import time
 
 from tools import process
-from tools.evidence import admit_output, sha256_file
+from tools.evidence import admit_output, admitted_output_file, sha256_bytes, sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET = REPO_ROOT / "docs/knowledge/target.json"
@@ -207,6 +200,129 @@ def _restore_settings(path: Path, before: bytes | None) -> dict:
     except OSError:
         record["restored"] = False
         return record
+
+
+def run_capture(request: dict, directory: Path, *, executable: Path, library: Path,
+                duration: float, lease_fds: tuple[int, ...], display_env: dict, cancelled=None) -> dict:
+    """Run one prepared rendering acquisition inside an operator-held display lease."""
+    deadline = time.monotonic() + duration
+    directory = Path(directory).resolve(strict=True)
+    admit_output(directory / "launch-receipt.json")
+    blobs = directory / "blobs"
+    if {member.name for member in directory.iterdir()} != {"request.json", "blobs"} or \
+            blobs.is_symlink() or not blobs.is_dir() or any(blobs.iterdir()):
+        raise LaunchError("capture requires a fresh prepared request directory")
+    executable = executable.resolve()
+    library = library.resolve()
+    request_bytes = admitted_output_file(directory / "request.json", directory).read_bytes()
+    prepared = json.loads(request_bytes)
+    display = request["display"]
+    if not lease_fds or not 1 <= duration <= 120 or display_env.get("EU4_DISPLAY_MODE") != "background":
+        raise LaunchError("capture requires the bounded background display session")
+    for role, path in (("executable", executable), ("library", library)):
+        expected = prepared.get(role, {})
+        if expected != {"path": str(path), "sha256": sha256_file(path)}:
+            raise LaunchError(f"capture request {role} identity changed")
+    if prepared["executable"]["sha256"] != request["executable_sha256"] or \
+            request["executable_sha256"] != json.loads(TARGET.read_text())["sha256"]:
+        raise LaunchError("capture executable is outside the pinned target")
+    for role in ("placement", "isolation", "window_probe"):
+        path = display.get(role if role == "window_probe" else f"{role}_library")
+        key = f"{role}_sha256" if role == "window_probe" else f"{role}_library_sha256"
+        if not path or sha256_file(Path(path)) != display.get(key):
+            raise LaunchError(f"capture {role} identity changed")
+    command = [display["window_probe"]]
+    for flag, key in (("window-pos", "window_pos"), ("window-size", "window_size"),
+                      ("display-id", "id"), ("display-origin", "origin"), ("display-size", "size")):
+        command += [f"--{flag}", str(display[key])]
+    env = dict(os.environ, **display_env)
+    env.update(request["environment"])
+    env["DYLD_INSERT_LIBRARIES"] += ":" + str(library)
+    env["EU4_GL_CAPTURE_REQUEST"] = str(directory / "request.json")
+    settings = Path(request["settings_path"])
+    before = settings.read_bytes() if settings.is_file() else None
+    receipt = dict(prepared, request_sha256=sha256_bytes(request_bytes), window_probes=[],
+                   settings=None, observed=False, loaded=False)
+    stopping = False
+
+    def cancel(_signum, _frame):
+        nonlocal stopping
+        stopping = True
+
+    previous = signal.signal(signal.SIGTERM, cancel) if cancelled is None else None
+    stopped = cancelled if cancelled is not None else lambda: stopping
+    game = None
+    failure = None
+    try:
+        with (directory / "game.stdout").open("xb") as stdout, \
+                (directory / "game.stderr").open("xb") as stderr:
+            if stopped() or deadline - time.monotonic() <= 10:
+                raise LaunchError("capture cancelled or expired before launch")
+            game = subprocess.Popen([str(executable)], cwd=executable.parent, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+                                    pass_fds=lease_fds, start_new_session=True)
+        receipt["pid"] = game.pid
+        observation = directory / "observation.json"
+        placed = False
+        while not stopped() and game.poll() is None and (remaining := deadline - time.monotonic()) > 10:
+            result = process.run(command + ["--pid", str(game.pid)], timeout=min(remaining - 10, 2),
+                                 handle_sigterm=False)
+            sample = json.loads(result.stdout)
+            receipt["window_probes"].append(sample)
+            checks = sample.get("checks", {})
+            # A contained window can still be resizing on its first appearance.
+            if checks.get("foreground") is not True or checks.get("display") is not True or \
+                    (sample.get("window_count") and (checks.get("containment") is not True or
+                                                     checks.get("one_window") is not True)) or \
+                    (placed and sample.get("ok") is not True):
+                raise LaunchError("actual game window isolation failed")
+            placed = sample.get("ok") is True
+            if placed and not receipt["loaded"] and not stopped() and (remaining := deadline - time.monotonic()) > 10:
+                maps = process.run(["/usr/sbin/lsof", "-a", "-p", str(game.pid), "-d", "txt", "-Fn"],
+                                   timeout=min(remaining - 10, 2), handle_sigterm=False)
+                receipt["loaded"] = all("n" + path in maps.stdout.splitlines() for path in
+                    (str(library), display["placement_library"], display["isolation_library"]))
+            if observation.is_file() and placed and receipt["loaded"]:
+                try:
+                    native = json.loads(observation.read_bytes())
+                except ValueError:
+                    native = {}
+                identity = native.get("process", {})
+                if native.get("pid") == game.pid and identity.get("library_sha256") == \
+                        prepared["library"]["sha256"]:
+                    receipt["observed"] = True
+                    break
+            time.sleep(0.25)
+        if not receipt["observed"]:
+            raise LaunchError("capture did not finalize with verified isolation and loaded libraries")
+    except (OSError, ValueError, TimeoutError, LaunchError) as error:
+        failure = str(error)
+    finally:
+        try:
+            cleanup = {"started": game is not None, "terminated": False, "reaped": False}
+            try:
+                if game and game.poll() is None:
+                    game.terminate()
+                    try:
+                        game.wait(timeout=max(0, min(TERMINATION_GRACE, deadline - time.monotonic())))
+                    except subprocess.TimeoutExpired:
+                        game.kill()
+                        game.wait(timeout=max(0, min(2, deadline - time.monotonic())))
+                cleanup["terminated"] = game is None or game.poll() is not None
+                cleanup["reaped"] = game is not None and cleanup["terminated"]
+                if cleanup["terminated"]:
+                    receipt["settings"] = _restore_settings(settings, before)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                cleanup["reason"] = str(error)
+            receipt.update(cleanup=cleanup, failure="capture cancelled" if stopped() else failure)
+            receipt["ok"] = (receipt["observed"] and cleanup["reaped"] and
+                             (receipt["settings"] or {}).get("restored") is True and receipt["failure"] is None)
+            with (directory / "launch-receipt.json").open("x", encoding="utf-8") as file:
+                json.dump(receipt, file, indent=2, sort_keys=True)
+        finally:
+            if previous is not None:
+                signal.signal(signal.SIGTERM, previous)
+    return receipt
 
 
 def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:

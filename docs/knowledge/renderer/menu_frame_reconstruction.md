@@ -137,26 +137,16 @@ original intermediate value. That limitation remains explicit.
 ## Authentic Metal translation inventory
 
 Fifteen programs and 310 of the 317 draw operations of the retained menu frame
-translate. Two programs (`prog-262`, `prog-346`; seven draws) access uniform
-element 22 from a reachable helper against the captured 19-element active
-prefix and are refused. A complete active-interface capture is required before
-the full frame can be replayable.
+translate. The translator refuses seven draws using programs 262 and 346
+because equivalent inactivity of the declared array tail remains unproven
+in the translated path. [Authentic interface evidence and compiler findings](#acquisition-coverage-and-active-interface).
+
 Sampler-typed function parameters carry a propagated orientation argument, so a
 target-backed sampler keeps its orientation through nested calls; explicit
 LOD-only sampling, vertex-stage sampling, cube sampling, fragment derivatives,
 captured active uniform-array prefixes, normalized integer and constant vertex
 attributes, and default attribute components are represented in the derived
 programs.
-
-The uniform-array extent is resolved from the original active interface, not
-from a source-level guess. `glGetActiveUniform` reports 19 active elements for a
-declared 23-element array. That is authoritative: the linked original
-executable does not read the unobserved tail. The derived uniform block keeps
-the declared 23 slots so the source interface is preserved, packs the 19
-captured elements at their offsets and leaves the unobserved tail zero. The
-original executable never reads that tail, so it cannot affect an applicable
-output; this is a scoped assumption, not an observed value. A captured extent
-larger than the declaration is still refused.
 
 Attribute conversion is reconstructed from the captured vertex-pointer width.
 A three-component float pointer feeding a four-component shader input receives
@@ -219,6 +209,62 @@ They are development diagnostics, not admitted evidence. The report records the
 candidate commit `d4f7772d`, the reference and output identities, both completed
 executions, the 25-pixel Metal and 18,603-pixel GL differentials, and the
 zero-filled unobserved-array-tail assumption.
+
+## Acquisition coverage and active interface
+
+Static analysis of the pinned x86-64 input finds imported calls for
+`glDrawArrays`, `glDrawElements`, and `glClear`. `_GfxDrawIndexed` can also
+dispatch through the GLEW `glDrawElementsBaseVertex` slot. SDL's Cocoa swap
+path issues `flushBuffer` on its current `NSOpenGLContext`.
+`_GfxResolve` calls `glCopyTexSubImage2D`, while
+`_GfxResolveTexture` references `glBlitFramebufferEXT`. Static dispatch
+identifies acquisition boundaries. `_GfxInitializeTexture` references
+`glCompressedTexImage2D`. The named map/unmap slots were found in GLEW
+initialization, with no direct engine reference found in the static scan.
+Indirect calls through other paths remain unresolved.
+
+The historical trace contains 271 indexed draws, 46 array draws and nine
+clears. The six draws using native program 262 and the single draw using
+346 record 19 elements of `UNIFORM0[0]`. At historical revision
+`23e8b99c`, the recorder enumerated the extent through `glGetActiveUniform`
+and derived element locations from the base location. Its artifact does not
+contain GL's element locations.
+
+A bounded live interval matched both vertex/fragment digest pairs and
+observed the six indexed submissions for program 262 followed by the array
+submission for 346. GL reported `GL_FLOAT_VEC4` and 19 active elements for
+`UNIFORM0[0]` on every one of these submissions. Locations 2–20 were reported
+for program 262. Directly querying element 22 returned `-1` for both
+programs. The receipt retains actual locations and values for all active
+elements, including the four active `UNIFORM1[0]` values for program 262.
+The same native program names and exact shader sources establish per-draw
+identity in that process. Link lifetime was outside the observed interval.
+
+The source declares 23 elements and expands element 22 in shared
+fog-of-war and snow helpers. Both fragment entry paths reference the
+two-argument `ApplyDistanceFog` overload. The live result establishes that
+the original link exposed only the 19-element active prefix. The current
+translator still refuses each program on a diagnostic input restricted to
+its matching historical draw because it cannot prove the wider source
+accesses inactive. The translator and historical workload are unchanged. The existing source
+reachability scan visits all overloads with the same name. The retained
+`glslangValidator -i -l` diagnostics resolve the entry path to
+`ApplyDistanceFog(vec3, vec3)` in both programs. The linked fragment tree
+omits the four-argument overload and `GetFoW`. This establishes a compiler
+route for a follow-up proof. The emitted Metal program still requires
+verification before admission.
+
+| Historical program | Vertex source SHA-256 | Fragment source SHA-256 |
+| --- | --- | --- |
+| `prog-262` | `ada6a2844cabe629a13b64dd30d185bfe56fdd294d9adb44d44f7aca0a86e89c` | `0d4c54d71f2cdcee387a889ef3c4a712adc04fe2c8cfb6e7389b83fa8b746c0c` |
+| `prog-346` | `0dc3bca7d2455c10833e6928d6e48107be2ec0d605db75176565852b1e3a9dd9` | `405854d6779d9585c6754146d46f6a6927306b37fa08c068d3931c3cfb91460a` |
+
+An authorized follow-up to the isolated capture at caller `0xed7ba9`
+observed a draw to texture 447, then a clear and draw to texture 443, then a
+clear with `GL_BACK` selected. That ordering establishes an offscreen stopping
+point ahead of the default drawable. The approved experiment instrumented the
+offscreen domain and classified the fourth submission as unsupported.
+[Original acquisition receipt](../../status.md#continuous-rendering-acquisition-draft).
 
 ## Consequence
 

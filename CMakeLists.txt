@@ -33,7 +33,7 @@ target_include_directories(eu4-gl-capture PRIVATE renderer tools)
 target_compile_options(eu4-gl-capture PRIVATE -Wno-deprecated-declarations
   -Wall $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
 target_link_libraries(eu4-gl-capture PRIVATE "-framework OpenGL"
-  "-framework Foundation")
+  "-framework AppKit" "-framework Foundation")
 
 # One execution path: the development hosts are the trusted hosts, linked with
 # the same observer and adapters the independent qualifier compiles.
@@ -64,7 +64,7 @@ add_executable(eu4-direct-workload tests/direct_workload.mm renderer/workload.mm
 target_include_directories(eu4-direct-workload PRIVATE renderer)
 target_compile_options(eu4-direct-workload PRIVATE
   -fobjc-arc -Wno-deprecated-declarations -Wall)
-target_link_libraries(eu4-direct-workload PRIVATE "-framework OpenGL" "-framework Metal" "-framework Foundation")
+target_link_libraries(eu4-direct-workload PRIVATE "-framework AppKit" "-framework OpenGL" "-framework Metal" "-framework Foundation")
 
 # Trusted host for one reconstructed engine function.
 add_executable(eu4-function-host

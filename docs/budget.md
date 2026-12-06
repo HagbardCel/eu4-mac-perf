@@ -4,9 +4,9 @@ The architectural target is 29,500 maintained physical lines, including tests.
 The operator accepted **34,449** maintained lines as the redevelopment exception
 on 2026-12-05. The preferred completed-workbench target is 34,000.
 
-The [PR #339 census](#pr-339-current-source-census) is the authoritative current
-measurement. The earlier measurements and ceiling discussions below record their
-respective historical boundaries.
+The [continuous acquisition draft census](#continuous-acquisition-draft-census)
+records this branch. The [PR #339 census](#pr-339-current-source-census) records
+the integrated baseline.
 
 ### Historical Phase B boundary
 
@@ -335,3 +335,83 @@ tests added 33. The branch saved **321** lines against the original
 **1,900–3,300** consolidation target, a shortfall of **1,579** lines against
 its lower bound. The frozen implementation has **321** lines of headroom under
 the accepted 34,449 exception. [Review closure and qualification](status.md#post-integration-consolidation-branch-2026-12-05)
+
+
+## Continuous acquisition draft census
+
+The `redevelopment` base `e1970860` reproduces 34,128 LOC and the operator
+approved a cumulative cap of 35,453 LOC. The reviewed head `5f731a09`
+had 35,450 LOC. The corrected implementation `86945cd` has 35,452
+maintained LOC, two lines above the reviewed head and one below the ceiling.
+
+| Responsibility | Added since base | Removed since base | Net since base | Net corrective |
+| --- | ---: | ---: | ---: | ---: |
+| Native acquisition and interception | 748 | 262 | +486 | −59 |
+| Shared GL observation and serialization | 554 | 159 | +395 | +31 |
+| Python evidence and original-process integration | 520 | 198 | +322 | +21 |
+| Qualification caller and build | 2 | 2 | 0 | 0 |
+| Tests | 149 | 28 | +121 | +9 |
+| **Total** | **1,973** | **649** | **+1,324** | **+2** |
+
+The corrective diff adds 433 and removes 431 physical maintained lines.
+Selector and finalization consolidation funds most of the strengthened
+admission, lifecycle and evidence correspondence. Native drawable acceptance
+and some maintained provenance controls remain open.
+
+The second corrective pass adds 27 maintained lines and removes 28,
+reducing the draft to **35,451 LOC**, two below the approved ceiling. Native
+interception adds 7 and removes 6. Python evidence admission adds 20 and
+removes 22.
+
+### Authorized acquisition and maintained controls
+
+Temporary operator approval covers this corrective growth. The current
+source closure has **35,731 maintained LOC**, up **280** from the second
+corrective pass and **1,603** over the integrated base. It uses 278 lines
+above the former 35,453 ceiling.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Native interception and capture boundaries | 37 | 7 | +30 |
+| Shared GL observation and serialization | 24 | 13 | +11 |
+| Python evidence and original-process integration | 72 | 13 | +59 |
+| Build linkage | 1 | 1 | 0 |
+| Maintained tests and native fixture | 190 | 10 | +180 |
+| **Total** | **324** | **44** | **+280** |
+
+The dominant growth is the maintained native presentation and refusal
+controls. The draft remains subject to source-budget review before merge.
+
+### Scoped closure
+
+The localized admission and regression corrections have **35,793 maintained
+LOC**, up **62** from the reviewed 35,731 and **1,665** over the integrated
+base. Capture admission adds 51 and removes 27 lines, and the existing
+maintained controls add 43 and remove 5. The count excludes documentation
+and one-time research probes. Follow-up implementation estimates are
+proposals. Permanent budget reconciliation remains subject to operator review.
+
+
+The operator approved **35,950 LOC** for acquisition closure, including DSH
+and the final attribution controls. Candidate `4140fb15` reaches that ceiling.
+It adds **197** and removes **40** lines since the reviewed 35,793 census,
+for **157 net**. Capture admission and worker ownership add 124 and remove
+31. DSH routing and configuration add 28 and remove one. Tests add 45 and
+remove eight. The DSH change accounts for 130 net lines, above the 65–110
+estimate. The implementation includes verified display reuse, lease and
+settings cleanup, trusted artifact creation, deadline and digest admission,
+and the tool routing control. Renderer follow-ups are outside this exception.
+
+The operator approved **36,030 LOC** for operational closure. Candidate
+`0a2e58ff` reaches that ceiling, **80 net LOC** over `4140fb15` and **1,902**
+over the integrated base. The display activation path was replaced with
+reuse-only checks and the existing settings helpers. The operational edits
+add five net lines and the maintained lifecycle control adds 75.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Capture worker | 32 | 29 | +3 |
+| Original-process owner | 15 | 13 | +2 |
+| Native window probe | 1 | 1 | 0 |
+| Maintained operational controls | 75 | 0 | +75 |
+| **Total** | **123** | **43** | **+80** |

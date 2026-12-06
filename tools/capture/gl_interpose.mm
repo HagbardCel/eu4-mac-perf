@@ -1,32 +1,27 @@
-/* Original-process interception of one OpenGL draw submission.
- *
- * Policy only: one prepared request, bounded selection, a one-shot claim,
- * exactly-once forwarding and the acquisition report. Observation, resource
- * enumeration and digesting are the shared tools/capture implementation.
- *
- * The operator prepares the request directory and `blobs/`. One transaction
- * opens the directory containing the request, re-reads `request.json` relative
- * to it, and writes every payload and the report through that descriptor with
- * exclusive creation and no symlink following.
- */
+/* Observe a bounded sequence of original GL submissions. The original call
+ * always runs once. Only the acquisition owns files or retains state. */
 #define GL_SILENCE_DEPRECATION
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
+#include <objc/runtime.h>
 
 #include <CoreFoundation/CFNumber.h>
+#include <algorithm>
+#include <atomic>
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <pthread.h>
-#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "capture/gl_observation.h"
@@ -45,24 +40,20 @@
 
 typedef struct {
     int enabled;
+    uint32_t submissions;
+    bool start_clear;
+    bool startup;
+    uint32_t frames;
+    uint32_t max_operations;
+    uint64_t max_bytes;
+    uint32_t duration_ms, skip_presentations;
+    int32_t uniform_probe;
     char directory[EU4_PATH_CAP];
     char request_sha256[65];
     char executable_sha256[65];
     char library_sha256[65];
-    int has_caller;
-    uint64_t caller_rva;
     uint64_t caller_base;
-    char caller_executable[EU4_PATH_CAP];
-    int has_mode;
-    uint32_t mode;
-    int has_first;
-    int32_t first;
-    int has_count;
-    uint32_t count;
-    int has_expected_width;
-    int32_t expected_width;
-    int has_expected_height;
-    int32_t expected_height;
+    NSDictionary<NSString *, NSNumber *> *selectors;
 } CaptureConfig;
 
 typedef struct {
@@ -78,7 +69,7 @@ typedef struct {
 
 static CaptureConfig g_config;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
-static _Atomic int g_claimed;
+static pthread_mutex_t g_transaction_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Thread_local int g_recursing;
 
 static NSString *text(const char *value) {
@@ -165,35 +156,16 @@ static int read_integer(id item, long long low, long long high,
     return 1;
 }
 
-static int read_selector(NSDictionary *selection, NSString *key, long long low,
-                         long long high, int *present, long long *value) {
-    id item = selection[key];
-    *present = item != nil;
-    return item == nil || read_integer(item, low, high, value);
+static bool caller_identity(void *caller, uint64_t base, uint64_t *rva) {
+    Dl_info info;
+    uint64_t address = (uintptr_t)caller;
+    if (!base || address < base || !dladdr(caller, &info) || (uintptr_t)info.dli_fbase != base)
+        return false;
+    *rva = address - base;
+    return true;
 }
 
-/* A caller belongs to the observed process only when dladdr resolves it to the
- * main executable image and the address lies inside that image. */
-static int caller_identity(void *caller, const char *executable, uint64_t base,
-                           uint64_t *rva) {
-    Dl_info info;
-    if (base == 0 || dladdr(caller, &info) == 0 || info.dli_fname == NULL) {
-        return 0;
-    }
-    char resolved[EU4_PATH_CAP];
-    if (realpath(info.dli_fname, resolved) == NULL ||
-        strcmp(resolved, executable) != 0) {
-        return 0;
-    }
-    if (info.dli_fbase == NULL ||
-        (uint64_t)(uintptr_t)info.dli_fbase != base) {
-        return 0;
-    }
-    uint64_t address = (uint64_t)(uintptr_t)caller;
-    if (address < base) return 0;
-    *rva = address - base;
-    return 1;
-}
+static NSData *read_relative(int directory, NSString *name);
 
 static void initialise(void) {
     const char *request_path = getenv("EU4_GL_CAPTURE_REQUEST");
@@ -210,7 +182,10 @@ static void initialise(void) {
                  directory.UTF8String) >= (int)sizeof(g_config.directory)) {
         return;
     }
-    NSData *request = [NSData dataWithContentsOfFile:path];
+    int parent = open(g_config.directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (parent < 0) return;
+    NSData *request = read_relative(parent, @"request.json");
+    close(parent);
     NSDictionary *document = request == nil ? nil :
         [NSJSONSerialization JSONObjectWithData:request options:0 error:NULL];
     if (![document isKindOfClass:NSDictionary.class]) {
@@ -237,85 +212,61 @@ static void initialise(void) {
         fprintf(stderr, "eu4 gl capture: the prepared identity is malformed\n");
         return;
     }
-    static const char *const keys[] = {"caller_rva", "mode", "first", "count",
-                                       "expected_width", "expected_height"};
-    for (NSString *key in selection.allKeys) {
-        BOOL known = NO;
-        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
-            if ([key isEqualToString:@(keys[i])]) known = YES;
-        }
-        if (!known) {
-            fprintf(stderr, "eu4 gl capture: unknown request selector\n");
-            return;
-        }
+    NSDictionary *bounds = @{
+        @"caller_rva": @[@0, @(INT64_MAX)], @"mode": @[@0, @0xffff],
+        @"first": @[@0, @(INT32_MAX)], @"count": @[@1, @(INT32_MAX)],
+        @"expected_width": @[@1, @8192], @"expected_height": @[@1, @8192],
+        @"submissions": @[@1, @100000], @"max_operations": @[@1, @100000],
+        @"max_bytes": @[@1, @(2LL << 30)], @"duration_ms": @[@1, @120000],
+        @"start_clear": @[@1, @1], @"uniform_probe": @[@0, @511],
+        @"frames": @[@1, @16], @"startup": @[@1, @1], @"skip_presentations": @[@1, @100000],
+    };
+    for (NSString *key in selection) {
+        NSArray *range = bounds[key];
+        if (!range || !read_integer(selection[key], [range[0] longLongValue],
+                                    [range[1] longLongValue], &version)) return;
     }
-    snprintf(g_config.executable_sha256, sizeof(g_config.executable_sha256), "%s",
-             executable_sha.UTF8String);
-    snprintf(g_config.library_sha256, sizeof(g_config.library_sha256), "%s",
-             library_sha.UTF8String);
-    long long value = 0;
-    int present = 0;
-    if (!eu4_sha256_bytes(request.bytes, request.length, g_config.request_sha256)) goto invalid;
-    if (!read_selector(selection, @"caller_rva", 0, INT64_MAX, &present, &value)) {
-        goto invalid;
-    }
-    g_config.has_caller = present;
-    g_config.caller_rva = (uint64_t)value;
-    if (!read_selector(selection, @"mode", 0, 0xFFFF, &present, &value)) goto invalid;
-    g_config.has_mode = present;
-    g_config.mode = (uint32_t)value;
-    if (!read_selector(selection, @"first", 0, INT32_MAX, &present, &value)) goto invalid;
-    g_config.has_first = present;
-    g_config.first = (int32_t)value;
-    if (!read_selector(selection, @"count", 1, INT32_MAX, &present, &value)) goto invalid;
-    g_config.has_count = present;
-    g_config.count = (uint32_t)value;
-    if (!read_selector(selection, @"expected_width", 1, 8192, &present, &value)) {
-        goto invalid;
-    }
-    g_config.has_expected_width = present;
-    g_config.expected_width = (int32_t)value;
-    if (!read_selector(selection, @"expected_height", 1, 8192, &present, &value)) {
-        goto invalid;
-    }
-    g_config.has_expected_height = present;
-    g_config.expected_height = (int32_t)value;
-    if (g_config.has_caller) {
-        char executable_path[EU4_PATH_CAP];
-        if (!current_executable(executable_path, sizeof(executable_path)) ||
-            !main_image_base(executable_path, &g_config.caller_base)) {
-            fprintf(stderr, "eu4 gl capture: the main image is unavailable\n");
-            return;
-        }
-        snprintf(g_config.caller_executable, sizeof(g_config.caller_executable),
-                 "%s", executable_path);
-    }
+    snprintf(g_config.executable_sha256, sizeof(g_config.executable_sha256), "%s", executable_sha.UTF8String);
+    snprintf(g_config.library_sha256, sizeof(g_config.library_sha256), "%s", library_sha.UTF8String);
+    if (!eu4_sha256_bytes(request.bytes, request.length, g_config.request_sha256)) return;
+    g_config.selectors = selection;
+    g_config.frames = [selection[@"frames"] unsignedIntValue];
+    g_config.submissions = [selection[@"submissions"] unsignedIntValue] ?: 1;
+    g_config.max_operations = [selection[@"max_operations"] unsignedIntValue] ?:
+        (g_config.frames ? 4096 : g_config.submissions);
+    g_config.max_bytes = [selection[@"max_bytes"] unsignedLongLongValue] ?: 256u << 20;
+    g_config.duration_ms = [selection[@"duration_ms"] unsignedIntValue] ?: 30000;
+    g_config.startup = selection[@"startup"] != nil;
+    g_config.start_clear = selection[@"start_clear"] != nil;
+    g_config.uniform_probe = selection[@"uniform_probe"] ? [selection[@"uniform_probe"] intValue] + 1 : 0;
+    if ((g_config.start_clear || g_config.frames) &&
+        (selection[@"mode"] || selection[@"first"] || selection[@"count"])) return;
+    g_config.skip_presentations = [selection[@"skip_presentations"] unsignedIntValue];
+    if ((g_config.startup && !g_config.frames) ||
+        (g_config.skip_presentations && (!g_config.frames || g_config.startup))) return;
+    if (g_config.frames && (selection[@"submissions"] || selection[@"caller_rva"] ||
+                            g_config.start_clear || selection[@"expected_width"] ||
+                            selection[@"expected_height"])) return;
+    char binary[EU4_PATH_CAP];
+    if (selection[@"caller_rva"] &&
+        (!current_executable(binary, sizeof(binary)) || !main_image_base(binary, &g_config.caller_base))) return;
     g_config.enabled = 1;
-    return;
-invalid:
-    fprintf(stderr, "eu4 gl capture: a request field is outside its supported domain\n");
 }
 
-static int select_draw(GLenum mode, GLint first, GLsizei count, void *caller) {
-    pthread_once(&g_once, initialise);
-    if (!g_config.enabled || g_recursing) return 0;
-    if (g_config.has_mode && (uint32_t)mode != g_config.mode) return 0;
-    if (g_config.has_first && (int32_t)first != g_config.first) return 0;
-    if (g_config.has_count && (uint32_t)count != g_config.count) return 0;
-    if (g_config.has_caller) {
+static int select_submission(const Eu4Draw *draw, bool clear, void *caller) {
+    if (!g_config.enabled || (g_config.start_clear ? !clear : !draw)) return 0;
+    if (g_config.selectors[@"mode"] && draw->mode != [g_config.selectors[@"mode"] unsignedIntValue]) return 0;
+    if (g_config.selectors[@"first"] && (draw->indexed || draw->first != [g_config.selectors[@"first"] intValue])) return 0;
+    if (g_config.selectors[@"count"] && draw->count != [g_config.selectors[@"count"] unsignedIntValue]) return 0;
+    if (g_config.selectors[@"caller_rva"]) {
         uint64_t rva = 0;
-        if (!caller_identity(caller, g_config.caller_executable,
-                             g_config.caller_base, &rva) ||
-            rva != g_config.caller_rva) {
+        if (!caller_identity(caller, g_config.caller_base, &rva) ||
+            rva != [g_config.selectors[@"caller_rva"] unsignedLongLongValue]) {
             return 0;
         }
     }
-    int expected = 0;
-    return atomic_compare_exchange_strong(&g_claimed, &expected, 1);
+    return 1;
 }
-
-static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
-                                           GLsizei count);
 
 static int identity_collect(Identity *identity, NSString **reason) {
     if (!current_executable(identity->executable, sizeof(identity->executable)) ||
@@ -326,7 +277,7 @@ static int identity_collect(Identity *identity, NSString **reason) {
     identity->image_matched = main_image_base(identity->executable,
                                               &identity->image_base);
     Dl_info info;
-    if (dladdr((void *)&eu4_gl_draw_arrays_replacement, &info) == 0 ||
+    if (dladdr((void *)&identity_collect, &info) == 0 ||
         info.dli_fname == NULL) {
         *reason = @"library_identity_unavailable";
         return 0;
@@ -394,7 +345,7 @@ static NSData *read_relative(int directory, NSString *name) {
     int descriptor = openat(directory, name.UTF8String, O_RDONLY | O_NOFOLLOW);
     if (descriptor < 0) return nil;
     struct stat status;
-    if (fstat(descriptor, &status) != 0 || status.st_size <= 0 ||
+    if (fstat(descriptor, &status) != 0 || !S_ISREG(status.st_mode) || status.st_size <= 0 ||
         status.st_size > (1 << 20)) {
         close(descriptor);
         return nil;
@@ -443,171 +394,740 @@ static BOOL write_exclusive(int directory, int blobs, NSString *relative,
     return YES;
 }
 
-static BOOL write_payloads(int directory, const Eu4GlObservation *observation,
-                           NSDictionary *payloads, NSMutableArray *artifacts) {
-    int blobs = openat(directory, "blobs", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-    if (blobs < 0) return NO;
-    BOOL ok = YES;
-    for (NSString *path in payloads) {
-        if (!write_exclusive(directory, blobs, path, payloads[path], nil)) {
-            ok = NO;
-            break;
-        }
-    }
-    close(blobs);
-    NSData *post = [NSData dataWithBytesNoCopy:(void *)observation->image[1]
-                                         length:observation->image_bytes[1]
-                                   freeWhenDone:NO];
-    return ok && write_exclusive(directory, -1, @"observed-0-post.bgra", post, artifacts);
+static NSData *encode(NSDictionary *record) {
+    return [NSJSONSerialization dataWithJSONObject:record
+        options:NSJSONWritingSortedKeys error:NULL];
 }
 
-static void eu4_gl_draw_arrays_replacement(GLenum mode, GLint first,
-                                           GLsizei count) {
-    void *caller = __builtin_return_address(0);
-    if (!select_draw(mode, first, count, caller)) {
-        glDrawArrays(mode, first, count);
+static uint64_t monotonic_ms() {
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000;
+}
+
+struct Transaction {
+    Eu4GlAcquisition acquisition;
+    NSMutableDictionary *report = [NSMutableDictionary dictionary];
+    NSMutableArray *submissions = [NSMutableArray array];
+    NSMutableArray *lifecycle = [NSMutableArray array];
+    NSMutableArray *observations = [NSMutableArray array];
+    NSMutableArray *artifacts = [NSMutableArray array];
+    NSMutableDictionary *images = [NSMutableDictionary dictionary];
+    int directory = -1;
+    const void *context;
+    uint64_t thread = 0;
+    uint64_t start_ms;
+    bool forwarding = false;
+    NSUInteger frames = 0;
+    bool drawable_needs_clear = false;
+    NSString *unrepresented;
+    NSUInteger metadata_bytes = 0;
+    bool projection_valid = true;
+    NSString *failure;
+    NSString *status = @"failed";
+};
+static std::atomic<Transaction *> g_acquisition;
+static bool g_finished;
+static uint32_t g_presentations;
+
+static void start(Transaction &tx, void *caller) {
+    tx.start_ms = monotonic_ms();
+    tx.acquisition.byte_limit = g_config.max_bytes;
+    tx.context = CGLGetCurrentContext();
+    pthread_threadid_np(NULL, &tx.thread);
+    tx.directory = open(g_config.directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    NSData *request = tx.directory < 0 ? nil : read_relative(tx.directory, @"request.json");
+    char digest[65];
+    Identity identity = {};
+    NSString *identity_failure = nil;
+    if (request == nil || !eu4_sha256_bytes(request.bytes, request.length, digest) ||
+        strcmp(digest, g_config.request_sha256) != 0) {
+        tx.failure = @"request_identity_mismatch";
+    } else if (identity_collect(&identity, &identity_failure)) {
+        identity.caller_known = identity.image_matched &&
+            caller_identity(caller, identity.image_base, &identity.caller_rva);
+        tx.report[@"process"] = process_record(&identity);
+        if (strcmp(identity.executable_sha256, g_config.executable_sha256) != 0)
+            tx.failure = @"executable_identity_mismatch";
+        else if (strcmp(identity.library_sha256, g_config.library_sha256) != 0)
+            tx.failure = @"library_identity_mismatch";
+    } else {
+        tx.failure = identity_failure;
+    }
+    tx.report[@"pid"] = @(getpid());
+    tx.report[@"thread"] = @(tx.thread);
+    tx.report[@"request_sha256"] = text(g_config.request_sha256);
+}
+
+static bool retain_metadata(Transaction &tx, NSMutableArray *rows, NSDictionary *record) {
+    NSData *encoded = encode(record);
+    if (!encoded || encoded.length + 1 > (16u << 20) - tx.metadata_bytes) {
+        tx.failure = @"metadata_limit";
+        tx.status = @"incomplete";
+        return false;
+    }
+    tx.metadata_bytes += encoded.length + 1;
+    [rows addObject:record];
+    return true;
+}
+
+static NSString *record_image(Transaction &tx, const Eu4GlObservation &observation,
+                              int phase, bool reference = true) {
+    NSUInteger i = reference ? tx.acquisition.operations.count - (phase == 0 ? 2 : 1) : 0;
+    NSString *file = phase == 0
+        ? [NSString stringWithFormat:@"frame-%lu-pre.bgra", (unsigned long)tx.frames]
+        : [NSString stringWithFormat:@"observed-%lu-post.bgra", (unsigned long)i];
+    NSUInteger size = observation.image_bytes[phase];
+    if (size > tx.acquisition.byte_limit - tx.acquisition.bytes) {
+        tx.failure = @"byte_limit";
+        tx.status = @"incomplete";
+        return nil;
+    }
+    NSData *pixels = [NSData dataWithBytes:observation.image[phase] length:size];
+    char digest[65];
+    if (!eu4_sha256_bytes(pixels.bytes, pixels.length, digest)) {
+        tx.failure = @"image_digest_failed";
+        return nil;
+    }
+    tx.images[file] = pixels;
+    tx.acquisition.bytes += size;
+    if (reference) {
+        NSUInteger target = [tx.acquisition.targets indexOfObjectPassingTest:
+            ^BOOL(NSDictionary *record, NSUInteger, BOOL *) {
+                return [record[@"id"] isEqual:tx.acquisition.output];
+            }];
+        [tx.observations addObject:@{@"operation": @(i), @"target": @(target),
+            @"width": @(observation.continuity[phase].width), @"height": @(observation.continuity[phase].height),
+            @"layout": @"BGRA8", @"origin": @"lower_left", @"sha256": text(digest), @"file": file}];
+    }
+    return file;
+}
+
+static void finish(Transaction &tx) {
+    tx.report[@"duration_ms"] = @(monotonic_ms() - tx.start_ms);
+    if (!tx.failure && monotonic_ms() - tx.start_ms >= g_config.duration_ms) {
+        tx.failure = @"duration_limit";
+        tx.status = @"incomplete";
+    }
+    if (!tx.failure && tx.unrepresented) {
+        tx.failure = tx.unrepresented;
+        tx.status = @"unsupported";
+    }
+    bool observed = g_config.frames ? tx.frames == g_config.frames :
+        tx.submissions.count == g_config.submissions;
+    NSData *manifest = nil, *observations = nil;
+    if (tx.projection_valid && tx.acquisition.operations.count && tx.acquisition.output &&
+        (!tx.failure || [tx.status isEqual:@"unsupported"])) {
+        manifest = encode(eu4_gl_workload(tx.acquisition));
+        char digest[65];
+        if (manifest && eu4_sha256_bytes(manifest.bytes, manifest.length, digest))
+            observations = encode(@{@"format_version": @1, @"execution": @"reference",
+                @"input_sha256": text(digest), @"observations": tx.observations});
+        if (!observations || manifest.length + observations.length >
+                tx.acquisition.byte_limit - tx.acquisition.bytes) {
+            tx.failure = observations ? @"byte_limit" : @"workload_serialization_failed";
+            tx.status = observations ? @"incomplete" : @"failed";
+            manifest = nil;
+        }
+    }
+    BOOL ok = YES;
+    if (manifest) {
+        int blobs = openat(tx.directory, "blobs", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+        ok = blobs >= 0;
+        for (NSString *path in tx.acquisition.payloads)
+            if (ok) ok = write_exclusive(tx.directory, blobs, path, tx.acquisition.payloads[path], nil);
+        if (blobs >= 0) close(blobs);
+    }
+    for (NSString *path in tx.images)
+        if (ok && (manifest || [path hasPrefix:@"frame-"]))
+            ok = write_exclusive(tx.directory, -1, path, tx.images[path], tx.artifacts);
+    if (ok && manifest)
+        ok = write_exclusive(tx.directory, -1, @"observations.json", observations, tx.artifacts) &&
+             write_exclusive(tx.directory, -1, @"workload.json", manifest, tx.artifacts);
+    if (!ok) {
+        tx.failure = @"payload_write_failed";
+        tx.status = @"failed";
+    }
+    tx.report[@"retained_bytes"] = @(tx.acquisition.bytes + (manifest ? manifest.length + observations.length : 0));
+    tx.report[@"frame_count"] = @(tx.frames);
+    tx.report[@"requested_boundary_reached"] = @(observed);
+    tx.report[@"projection"] = !manifest || !ok ? @"unavailable" : tx.failure ? @"prefix" : @"complete";
+    tx.report[@"artifacts"] = tx.artifacts;
+    tx.report[@"submissions"] = tx.submissions;
+    tx.report[@"lifecycle"] = tx.lifecycle;
+    tx.report[@"submission_count"] = @(tx.submissions.count);
+    tx.report[@"operation_count"] = @(tx.acquisition.operations.count);
+    tx.report[@"status"] = tx.failure ? tx.status : @"complete";
+    tx.report[@"reason"] = tx.failure ?: @"";
+    tx.report[@"stop"] = tx.failure ?: (g_config.frames ? @"frame_count" : @"submission_count");
+    if (tx.directory >= 0) {
+        NSData *data = encode(tx.report);
+        if (data) write_exclusive(tx.directory, -1, @"observation.json", data, nil);
+        close(tx.directory);
+    }
+}
+
+static void close_transaction() {
+    finish(*g_acquisition.load());
+    delete g_acquisition.load();
+    g_acquisition = nullptr;
+    g_finished = true;
+}
+
+static void acquisition_deadline(void *) {
+    pthread_mutex_lock(&g_transaction_lock);
+    @autoreleasepool {
+        if (g_acquisition) {
+            Transaction &tx = *g_acquisition.load();
+            if (!tx.failure) {
+                tx.failure = @"duration_limit";
+                tx.status = @"incomplete";
+            }
+            if (!tx.forwarding) close_transaction();
+        }
+    }
+    pthread_mutex_unlock(&g_transaction_lock);
+}
+
+static void begin_transaction(void *caller, NSString *boundary) {
+    g_acquisition = new Transaction{};
+    start(*g_acquisition.load(), caller);
+    g_acquisition.load()->report[@"start"] = boundary;
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)g_config.duration_ms * NSEC_PER_MSEC),
+        dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), nullptr, acquisition_deadline);
+}
+
+/* Only the documented Cocoa message is used as a presentation boundary.
+ * Match the SDL context to the actual current CGL context before reading. */
+using ContextMethod = void (*)(NSOpenGLContext *, SEL);
+static ContextMethod g_flush;
+static ContextMethod g_current;
+
+static void observe_present(NSOpenGLContext *context, SEL selector) {
+    if (g_recursing) {
+        g_flush(context, selector);
         return;
     }
     g_recursing = 1;
+    pthread_once(&g_once, initialise);
     @autoreleasepool {
-        Eu4GlObservation observation = {0};
-        observation.scope = EU4_GL_SCOPE_CAPTURE;
-        Identity identity = {};
-        NSString *failure = nil;
-        NSString *failure_status = @"failed";
-        NSMutableDictionary *payloads = [NSMutableDictionary dictionary];
-        NSMutableArray *artifacts = [NSMutableArray array];
-        NSMutableDictionary *report = [@{
-            @"request_sha256": text(g_config.request_sha256),
-            @"submission_count": @0,
-            @"continuity": @{@"established": @NO, @"reason": @""},
-        } mutableCopy];
-        char reason[512] = {0};
-        int directory = open(g_config.directory,
-                             O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-        NSData *request = directory >= 0 ? read_relative(directory, @"request.json")
-                                         : nil;
-        if (directory < 0 || request == nil) {
-            failure = @"request_unavailable";
+        pthread_mutex_lock(&g_transaction_lock);
+        uint64_t thread = 0;
+        pthread_threadid_np(NULL, &thread);
+        Transaction *tx = g_acquisition.load();
+        bool current = context.CGLContextObj && context.CGLContextObj == CGLGetCurrentContext();
+        bool selected = tx && !tx->failure && g_config.frames && current &&
+            tx->context == context.CGLContextObj && tx->thread == thread;
+        if (tx && !tx->failure && !selected) {
+            tx->failure = @"presentation_continuity_unestablished";
+            tx->status = @"incomplete";
+            if (!tx->forwarding) close_transaction();
+        }
+        if (selected) {
+            Eu4GlObservation observation = {};
+            observation.scope = EU4_GL_SCOPE_CAPTURE;
+            observation.drawable_image = true;
+            // A 1x content view and matching viewport can witness a diagnostic region.
+            NSView *view = NSThread.isMainThread ? context.view : nil;
+            NSWindow *window = view.window;
+            NSSize size = view.bounds.size;
+            GLint viewport[4] = {};
+            if (view && view == window.contentView && window.backingScaleFactor == 1)
+                glGetIntegerv(GL_VIEWPORT, viewport);
+            if (!viewport[0] && !viewport[1] && viewport[2] == size.width &&
+                viewport[3] == size.height && viewport[2] > 0 && viewport[3] > 0) {
+                observation.drawable_view_extent[0] = viewport[2];
+                observation.drawable_view_extent[1] = viewport[3];
+            }
+            char reason[512] = {};
+            Eu4Status status = eu4_gl_observe_present(&observation, reason, sizeof(reason));
+            NSMutableDictionary *event = [@{@"sequence": @(tx->submissions.count),
+                @"kind": @"NSOpenGLContext.flushBuffer", @"thread": @(thread),
+                @"side": @"before_swap", @"frame": @(tx->frames),
+                @"context": [NSString stringWithFormat:@"%p", tx->context],
+                @"first_operation": @(tx->acquisition.operations.count)} mutableCopy];
+            NSDictionary *drawable = tx->acquisition.target_ids[@"drawable"];
+            const Eu4GlContinuity &witness = observation.continuity[0];
+            bool replayable = status == EU4_OK && !observation.drawable_view_extent_used &&
+                !tx->unrepresented && !tx->drawable_needs_clear &&
+                [drawable[@"width"] intValue] == witness.width &&
+                [drawable[@"height"] intValue] == witness.height &&
+                [drawable[@"internal_format"] intValue] == witness.internal_format &&
+                [drawable[@"samples"] intValue] == std::max(witness.samples, 1) &&
+                !witness.depth_type && !witness.stencil_type &&
+                tx->acquisition.operations.count < g_config.max_operations;
+            if (replayable) {
+                tx->acquisition.output = drawable[@"id"];
+                [tx->acquisition.operations addObject:@{@"kind": @"frame"}];
+            }
+            event[@"operation_end"] = @(tx->acquisition.operations.count);
+            if (status == EU4_OK) {
+                event[@"before"] = eu4_gl_continuity_record(&observation, 0);
+                if (observation.drawable_view_extent_used)
+                    event[@"view_region"] = @{@"window": @(window.windowNumber), @"scale": @1,
+                        @"viewport": @[@0, @0, @(viewport[2]), @(viewport[3])]};
+                event[@"image"] = record_image(*tx, observation, 0, replayable);
+            }
+            if (!event[@"image"])
+                event[@"image_failure"] = status == EU4_OK ? tx->failure : text(reason);
+            if (!replayable)
+                event[@"reason"] = status == EU4_OK ? @"drawable_continuity_unrepresented" : text(reason);
+            eu4_gl_observation_release(&observation);
+            tx->forwarding = true;
+            pthread_mutex_unlock(&g_transaction_lock);
+            g_flush(context, selector);
+            pthread_mutex_lock(&g_transaction_lock);
+            tx->forwarding = false;
+            event[@"forwarded"] = @YES;
+            retain_metadata(*tx, tx->submissions, event);
+            tx->frames++;
+            tx->drawable_needs_clear = true;
+            if (!replayable)
+                tx->unrepresented = tx->unrepresented ?: @"drawable_continuity_unrepresented";
+            if (tx->failure || tx->frames == g_config.frames) close_transaction();
         } else {
-            char digest[65];
-            if (!eu4_sha256_bytes(request.bytes, request.length, digest) ||
-                strcmp(digest, g_config.request_sha256) != 0) {
-                failure = @"request_identity_mismatch";
+            pthread_mutex_unlock(&g_transaction_lock);
+            g_flush(context, selector);
+            pthread_mutex_lock(&g_transaction_lock);
+            if (!g_finished && !g_acquisition && g_config.enabled && g_config.frames &&
+                !g_config.startup && current && CGLGetCurrentContext() == context.CGLContextObj &&
+                ++g_presentations == g_config.skip_presentations + 1) {
+                begin_transaction(nullptr, @"after_present");
+                g_acquisition.load()->report[@"start_presentation"] = @(g_presentations);
             }
         }
-        if (failure == nil && !identity_collect(&identity, &failure)) {
-            failure_status = @"failed";
-        } else if (failure == nil) {
-            if (identity.image_matched &&
-                caller_identity(caller, identity.executable, identity.image_base,
-                                &identity.caller_rva)) {
-                identity.caller_known = 1;
-            }
-            report[@"process"] = process_record(&identity);
-            if (strcmp(identity.executable_sha256,
-                       g_config.executable_sha256) != 0) {
-                failure = @"executable_identity_mismatch";
-            } else if (strcmp(identity.library_sha256,
-                              g_config.library_sha256) != 0) {
-                failure = @"library_identity_mismatch";
-            }
-        }
-        NSData *manifest = nil;
-        if (failure == nil) {
-            Eu4Draw draw = {.mode = (uint32_t)mode, .first = (int32_t)first,
-                            .count = (uint32_t)count, .indexed = false,
-                            .index_buffer = EU4_NO_BUFFER, .instance_count = 1};
-            Eu4Status status = eu4_gl_observe_before(&observation, &draw, reason,
-                                                     sizeof(reason));
-            if (status != EU4_OK) {
-                failure = text(reason);
-                failure_status = status == EU4_UNSUPPORTED ? @"unsupported"
-                                                            : @"failed";
-            }
-        }
-        if (failure == nil) {
-            if (g_config.has_expected_width &&
-                observation.continuity[0].width != g_config.expected_width) {
-                failure = @"expected_width_mismatch";
-            } else if (g_config.has_expected_height &&
-                       observation.continuity[0].height !=
-                           g_config.expected_height) {
-                failure = @"expected_height_mismatch";
-            }
-        }
-        if (failure == nil) {
-            Eu4Status status = eu4_workload_validate(&observation.state[0],
-                                                     reason, sizeof(reason));
-            if (status == EU4_OK)
-                status = eu4_gl_capture_domain(&observation.state[0], reason, sizeof(reason));
-            if (status != EU4_OK) {
-                failure = text(reason);
-                failure_status = status == EU4_UNSUPPORTED ? @"unsupported"
-                                                            : @"failed";
-            }
-        }
-        if (failure == nil) {
-            NSDictionary *workload = eu4_gl_rendering_record(&observation, 0, payloads);
-            if (workload == nil) failure = @"workload_projection_failed";
-            else manifest = [NSJSONSerialization dataWithJSONObject:workload
-                                          options:NSJSONWritingSortedKeys error:NULL];
-            if (manifest == nil && failure == nil) failure = @"workload_serialization_failed";
-        }
-
-        /* Exactly one forwarding site, reached on every selected path. */
-        glDrawArrays(mode, first, count);
-        report[@"submission_count"] = @1;
-
-        if (failure == nil) {
-            Eu4Status status = eu4_gl_observe_continuity(&observation, reason,
-                                                         sizeof(reason));
-            if (status != EU4_OK) {
-                failure = text(reason);
-                failure_status = status == EU4_UNSUPPORTED ? @"unsupported"
-                                                            : @"failed";
-            } else {
-                NSString *continuity = continuity_result(&observation);
-                report[@"continuity"] = @{
-                    @"established": @(continuity == nil),
-                    @"reason": continuity ?: @""};
-                if (continuity != nil) {
-                    failure = continuity;
-                } else if (!write_payloads(directory, &observation, payloads, artifacts) ||
-                           !write_exclusive(directory, -1, @"workload.json", manifest, artifacts)) {
-                    failure = @"payload_write_failed";
-                }
-            }
-        }
-
-        report[@"artifacts"] = artifacts;
-        report[@"active_attributes"] = @(observation.active_attributes[0]);
-        report[@"active_uniforms"] = @(observation.active_uniforms[0]);
-        report[@"context"] = eu4_gl_context_record(&observation);
-        report[@"before"] = observation.continuity_present[0]
-            ? eu4_gl_continuity_record(&observation, 0) : [NSNull null];
-        report[@"after"] = observation.continuity_present[1]
-            ? eu4_gl_continuity_record(&observation, 1) : [NSNull null];
-        report[@"status"] = failure == nil ? @"complete" : failure_status;
-        report[@"reason"] = failure ?: @"";
-        NSData *data = [NSJSONSerialization dataWithJSONObject:report
-                                                       options:NSJSONWritingPrettyPrinted |
-                                                               NSJSONWritingSortedKeys
-                                                         error:NULL];
-        if (directory >= 0 && data != nil) {
-            write_exclusive(directory, -1, @"observation.json", data, nil);
-        } else {
-            fprintf(stderr, "eu4 gl capture: cannot write the report\n");
-        }
-        if (directory >= 0) close(directory);
-        eu4_gl_observation_release(&observation);
+        pthread_mutex_unlock(&g_transaction_lock);
     }
     g_recursing = 0;
 }
 
-__attribute__((used)) static struct {
+static void observe_activation(NSOpenGLContext *context, SEL selector) {
+    g_current(context, selector);
+    if (g_recursing || !CGLGetCurrentContext()) return;
+    pthread_once(&g_once, initialise);
+    pthread_mutex_lock(&g_transaction_lock);
+    if (g_config.enabled && g_config.startup && !g_finished && !g_acquisition) {
+        @autoreleasepool {
+            begin_transaction(nullptr, @"context_activation");
+            g_acquisition.load()->report[@"context_class"] = NSStringFromClass(context.class);
+            g_acquisition.load()->report[@"activated_context"] =
+                [NSString stringWithFormat:@"%p", CGLGetCurrentContext()];
+        }
+    }
+    pthread_mutex_unlock(&g_transaction_lock);
+}
+
+__attribute__((constructor)) static void install_cocoa_observation() {
+    if (!getenv("EU4_GL_CAPTURE_REQUEST")) return;
+    Class context = objc_getClass("NSOpenGLContext");
+    Method flush = class_getInstanceMethod(context, @selector(flushBuffer));
+    Method current = class_getInstanceMethod(context, @selector(makeCurrentContext));
+    if (flush) g_flush = (ContextMethod)method_setImplementation(flush, (IMP)observe_present);
+    if (current) g_current = (ContextMethod)method_setImplementation(current, (IMP)observe_activation);
+}
+
+template <class Forward>
+static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *caller,
+                               NSString *kind, Forward forward, NSString *unsupported = nil,
+                               NSDictionary *(^describe)(void) = nil) {
+    if (g_recursing) {
+        forward();
+        return;
+    }
+    pthread_once(&g_once, initialise);
+    pthread_mutex_lock(&g_transaction_lock);
+    if (!g_finished && !g_acquisition && !g_config.frames &&
+        select_submission(draw, [kind isEqualToString:@"glClear"], caller)) {
+        @autoreleasepool { begin_transaction(caller, draw ? @"selected_draw" : @"selected_clear"); }
+    }
+    if (!g_acquisition) {
+        pthread_mutex_unlock(&g_transaction_lock);
+        forward();
+        return;
+    }
+    g_recursing = 1;
+    @autoreleasepool {
+        Transaction &tx = *g_acquisition.load();
+        uint64_t thread = 0;
+        pthread_threadid_np(NULL, &thread);
+        if (thread != tx.thread || CGLGetCurrentContext() != tx.context) {
+            if (!tx.failure) {
+                tx.status = @"incomplete";
+                tx.failure = @"context_or_thread_changed";
+            }
+            pthread_mutex_unlock(&g_transaction_lock);
+            g_recursing = 0;
+            forward();
+            return;
+        }
+        if (tx.failure == nil && monotonic_ms() - tx.start_ms >= g_config.duration_ms) {
+            tx.status = @"incomplete";
+            tx.failure = @"duration_limit";
+        }
+        if (tx.failure == nil && (g_config.frames ? tx.submissions.count : tx.acquisition.operations.count) >=
+            g_config.max_operations) {
+            tx.status = @"incomplete";
+            tx.failure = @"operation_limit";
+        }
+        if (tx.failure == nil && unsupported) {
+            tx.status = @"unsupported";
+            tx.failure = unsupported;
+        }
+        Eu4GlObservation observation = {};
+        observation.scope = EU4_GL_SCOPE_CAPTURE;
+        observation.known_attachment = eu4_gl_known_attachment;
+        observation.target_texture = eu4_gl_target_texture;
+        observation.attachment_owner = &tx.acquisition;
+        observation.uniform_probe = g_config.uniform_probe;
+        observation.skip_post_image = g_config.frames || tx.submissions.count + 1 != g_config.submissions;
+        NSMutableDictionary *event = [@{@"sequence": @(tx.submissions.count),
+            @"kind": kind,
+            @"thread": @(thread), @"first_operation": @(tx.acquisition.operations.count)}
+            mutableCopy];
+        if (describe) event[@"native"] = describe();
+        char reason[512] = {};
+        if (tx.failure == nil) {
+            Eu4Status result = draw
+                ? eu4_gl_observe_before(&observation, draw, reason, sizeof(reason))
+                : eu4_gl_observe_clear(&observation, mask, reason, sizeof(reason));
+            if (draw && observation.native_program[0])
+                event[@"interface"] = eu4_gl_interface_record(&observation, result != EU4_OK || tx.unrepresented);
+            const Eu4GlContinuity &witness = observation.continuity[0];
+            if (result == EU4_OK && tx.submissions.count == 0 &&
+                g_config.selectors[@"expected_width"] && witness.width != [g_config.selectors[@"expected_width"] intValue]) {
+                tx.failure = @"expected_width_mismatch";
+            } else if (result == EU4_OK && tx.submissions.count == 0 &&
+                g_config.selectors[@"expected_height"] && witness.height != [g_config.selectors[@"expected_height"] intValue]) {
+                tx.failure = @"expected_height_mismatch";
+            } else if (result != EU4_OK) {
+                tx.failure = text(reason);
+                tx.status = result == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
+            }
+            if (result == EU4_OK && !witness.draw_framebuffer && tx.drawable_needs_clear) {
+                const Eu4Clear &clear = observation.operation[0].value.clear;
+                bool full = !draw && !clear.state.scissor &&
+                    clear.state.color_mask[0] && clear.state.color_mask[1] &&
+                    clear.state.color_mask[2] && clear.state.color_mask[3];
+                if (full) tx.drawable_needs_clear = false;
+                else {
+                    tx.failure = @"post_swap_drawable_contents_unknown";
+                    tx.status = @"unsupported";
+                }
+            }
+            if (result == EU4_OK) {
+                event[@"before"] = eu4_gl_continuity_record(&observation, 0);
+                event[@"active_attributes"] = @(observation.active_attributes[0]);
+                event[@"active_uniforms"] = @(observation.active_uniforms[0]);
+            }
+        }
+
+        tx.forwarding = true;
+        pthread_mutex_unlock(&g_transaction_lock);
+        forward();
+        pthread_mutex_lock(&g_transaction_lock);
+        tx.forwarding = false;
+        event[@"forwarded"] = @YES;
+
+        if (tx.failure == nil) {
+            Eu4Status result = eu4_gl_observe_continuity(&observation, reason, sizeof(reason));
+            if (result != EU4_OK) {
+                tx.failure = text(reason);
+                tx.status = result == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
+            } else {
+                event[@"after"] = eu4_gl_continuity_record(&observation, 1);
+                tx.failure = continuity_result(&observation);
+                if (!tx.failure && !tx.unrepresented) {
+                    NSUInteger start = tx.acquisition.operations.count;
+                    tx.failure = eu4_gl_append(tx.acquisition, &observation, event);
+                    if (tx.failure) {
+                        tx.projection_valid = false;
+                        tx.status = [tx.failure isEqual:@"byte_limit"] ? @"incomplete" : @"unsupported";
+                    } else {
+                        event[@"updates"] = [tx.acquisition.operations subarrayWithRange:
+                            NSMakeRange(start, tx.acquisition.operations.count - start - 1)];
+                        if (!draw) event[@"mask"] = @(mask);
+                        if (!observation.skip_post_image) record_image(tx, observation, 1);
+                    }
+                }
+            }
+        }
+        if (tx.failure) event[@"reason"] = tx.failure;
+        // A bounded interface probe can outlive replay refusal without resuming projection.
+        if ((g_config.frames || g_config.uniform_probe) && tx.failure &&
+            [tx.status isEqual:@"unsupported"]) {
+            tx.unrepresented = tx.unrepresented ?: tx.failure;
+            tx.failure = nil;
+            tx.status = @"failed";
+        }
+        event[@"operation_end"] = @(tx.acquisition.operations.count);
+        retain_metadata(tx, tx.submissions, event);
+        if (!tx.report[@"context"] && observation.context)
+            tx.report[@"context"] = eu4_gl_context_record(&observation);
+        if (!tx.failure && tx.acquisition.operations.count > g_config.max_operations) {
+            tx.status = @"incomplete";
+            tx.failure = @"operation_limit";
+        }
+        eu4_gl_observation_release(&observation);
+        if (tx.failure || (!g_config.frames && tx.submissions.count == g_config.submissions))
+            close_transaction();
+    }
+    g_recursing = 0;
+    pthread_mutex_unlock(&g_transaction_lock);
+}
+
+static void capture_arrays(GLenum mode, GLint first, GLsizei count) {
+    Eu4Draw draw = {.mode = mode, .first = first, .count = (uint32_t)count,
+                    .index_buffer = EU4_NO_BUFFER, .instance_count = 1};
+    capture_submission(&draw, 0, __builtin_return_address(0), @"glDrawArrays",
+                 [&] { glDrawArrays(mode, first, count); });
+}
+
+static void capture_elements(GLenum mode, GLsizei count, GLenum type,
+                             const void *indices) {
+    uintptr_t offset = (uintptr_t)indices;
+    Eu4Draw draw = {.mode = mode, .count = (uint32_t)count, .indexed = true,
+                    .index_type = type, .index_buffer = EU4_NO_BUFFER,
+                    .index_offset = (uint32_t)offset, .instance_count = 1};
+    capture_submission(&draw, 0, __builtin_return_address(0), @"glDrawElements",
+                 [&] { glDrawElements(mode, count, type, indices); },
+                 offset > UINT32_MAX ? @"index_offset_unsupported" : nil);
+}
+
+static void capture_end() {
+    capture_submission(nullptr, 0, __builtin_return_address(0), @"glEnd",
+                       [] { glEnd(); }, @"immediate_mode_unrepresented");
+}
+
+static void capture_clear(GLbitfield mask) {
+    capture_submission(nullptr, mask, __builtin_return_address(0), @"glClear",
+                       [&] { glClear(mask); });
+}
+
+static GLint binding(GLenum name) {
+    GLint value = 0;
+    glGetIntegerv(name, &value);
+    return value;
+}
+
+static void capture_copy(GLenum target, GLint level, GLint dx, GLint dy, GLint x,
+                         GLint y, GLsizei width, GLsizei height) {
+    capture_submission(nullptr, 0, __builtin_return_address(0), @"glCopyTexSubImage2D",
+        [&] { glCopyTexSubImage2D(target, level, dx, dy, x, y, width, height); },
+        @"framebuffer_copy_unrepresented", ^NSDictionary *{
+            return @{@"read_framebuffer": @(binding(GL_READ_FRAMEBUFFER_BINDING)),
+                @"read_buffer": @(binding(GL_READ_BUFFER)), @"texture_target": @(target),
+                @"destination_texture": target == GL_TEXTURE_2D
+                    ? @(binding(GL_TEXTURE_BINDING_2D)) : (id)[NSNull null],
+                @"level": @(level), @"source_region": @[@(x), @(y), @(width), @(height)],
+                @"destination_offset": @[@(dx), @(dy)]};
+        });
+}
+
+/* Observe only forwarded lifecycle calls. Bytes come from effective GL storage
+ * before consumption; upload pointers and mapped ranges are never dereferenced. */
+static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_storage,
+                      bool resolved = false) {
+    if (g_recursing || !name) return;
+    pthread_mutex_lock(&g_transaction_lock);
+    @autoreleasepool {
+        if (g_acquisition && !g_acquisition.load()->failure) {
+            Transaction &tx = *g_acquisition.load();
+            uint64_t thread = 0;
+            pthread_threadid_np(NULL, &thread);
+            CGLContextObj current = CGLGetCurrentContext();
+            if (thread != tx.thread || current != tx.context) {
+                tx.status = @"incomplete";
+                tx.failure = @"resource_context_or_thread_changed";
+                tx.report[@"resource_conflict"] = @{@"thread": @(thread),
+                    @"context": [NSString stringWithFormat:@"%p", current], @"kind": kind,
+                    @"name": @(name), @"action": action};
+            } else {
+                if ([kind isEqual:@"texture"] && ![action isEqual:@"delete"] &&
+                    eu4_gl_target_texture(&tx.acquisition, name)) {
+                    tx.status = @"unsupported";
+                    tx.failure = @"target_texture_mutation_unrepresented";
+                }
+                NSString *key = [NSString stringWithFormat:@"%@/%u", kind, name];
+                unsigned generation = [tx.acquisition.generations[key] unsignedIntValue];
+                if (new_storage) tx.acquisition.generations[key] = @(++generation);
+                [tx.acquisition.cpu_texture_writes removeObject:key];
+                if ([kind isEqual:@"texture"] && [action isEqual:@"content"])
+                    [tx.acquisition.cpu_texture_writes addObject:key];
+                retain_metadata(tx, tx.lifecycle, @{@"before_submission": @(tx.submissions.count),
+                    @"kind": kind, @"name": @(name), @"generation": @(generation),
+                    @"action": action, @"resolved": @(resolved)});
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_transaction_lock);
+}
+
+static GLuint buffer_binding(GLenum target) {
+    if (g_recursing || !g_acquisition) return 0;
+    if (target == GL_ARRAY_BUFFER) return (GLuint)binding(GL_ARRAY_BUFFER_BINDING);
+    if (target == GL_ELEMENT_ARRAY_BUFFER) return (GLuint)binding(GL_ELEMENT_ARRAY_BUFFER_BINDING);
+    return 0;
+}
+
+static GLuint texture_binding(GLenum target) {
+    return !g_recursing && g_acquisition && target == GL_TEXTURE_2D
+        ? (GLuint)binding(GL_TEXTURE_BINDING_2D) : 0;
+}
+
+using BufferData = void (*)(GLenum, GLsizeiptr, const void *, GLenum);
+using BufferSubData = void (*)(GLenum, GLintptr, GLsizeiptr, const void *);
+using DeleteBuffers = void (*)(GLsizei, const GLuint *);
+static std::atomic<BufferData> g_buffer_data_arb;
+static std::atomic<BufferSubData> g_buffer_sub_data_arb;
+static std::atomic<DeleteBuffers> g_delete_buffers_arb;
+
+template <bool arb>
+static void capture_buffer_data(GLenum target, GLsizeiptr size, const void *data, GLenum usage) {
+    GLuint name = buffer_binding(target);
+    (arb ? g_buffer_data_arb.load() : glBufferData)(target, size, data, usage);
+    lifecycle(@"buffer", name, @"storage", true, arb);
+}
+
+template <bool arb>
+static void capture_buffer_sub_data(GLenum target, GLintptr offset, GLsizeiptr size,
+                                    const void *data) {
+    GLuint name = buffer_binding(target);
+    (arb ? g_buffer_sub_data_arb.load() : glBufferSubData)(target, offset, size, data);
+    lifecycle(@"buffer", name, @"content", false, arb);
+}
+
+template <bool arb>
+static void capture_delete_buffers(GLsizei count, const GLuint *names) {
+    (arb ? g_delete_buffers_arb.load() : glDeleteBuffers)(count, names);
+    if (!g_recursing && g_acquisition && names)
+        for (GLsizei i = 0; i < count; i++)
+            if (!glIsBuffer(names[i])) lifecycle(@"buffer", names[i], @"delete", true, arb);
+}
+
+static void capture_tex_image(GLenum target, GLint level, GLint internal, GLsizei width,
+                              GLsizei height, GLint border, GLenum format, GLenum type,
+                              const void *pixels) {
+    GLuint name = texture_binding(target);
+    glTexImage2D(target, level, internal, width, height, border, format, type, pixels);
+    if (level == 0) lifecycle(@"texture", name, @"storage", true);
+}
+
+static void capture_tex_sub_image(GLenum target, GLint level, GLint x, GLint y,
+                                  GLsizei width, GLsizei height, GLenum format,
+                                  GLenum type, const void *pixels) {
+    GLuint name = texture_binding(target);
+    glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
+    if (name && level == 0)
+        lifecycle(@"texture", name, pixels && !binding(GL_PIXEL_UNPACK_BUFFER_BINDING)
+                  ? @"content" : @"opaque", false);
+}
+
+static void capture_delete_textures(GLsizei count, const GLuint *names) {
+    glDeleteTextures(count, names);
+    if (!g_recursing && g_acquisition && names)
+        for (GLsizei i = 0; i < count; i++)
+            if (!glIsTexture(names[i])) lifecycle(@"texture", names[i], @"delete", true);
+}
+
+using CompressedImage = void (*)(GLenum, GLint, GLenum, GLsizei, GLsizei,
+                                GLint, GLsizei, const void *);
+static std::atomic<CompressedImage> g_compressed_image;
+
+static void capture_compressed_image(GLenum target, GLint level, GLenum format,
+                                     GLsizei width, GLsizei height, GLint border,
+                                     GLsizei size, const void *data) {
+    GLuint name = texture_binding(target);
+    g_compressed_image.load()(target, level, format, width, height, border, size, data);
+    if (level == 0) lifecycle(@"texture", name, @"storage", true, true);
+}
+
+using BaseVertex = void (*)(GLenum, GLsizei, GLenum, const void *, GLint);
+using Instanced = void (*)(GLenum, GLsizei, GLenum, const void *, GLsizei);
+using Blit = void (*)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+static std::atomic<BaseVertex> g_base_vertex;
+static std::atomic<Instanced> g_instanced;
+static std::atomic<Blit> g_blit;
+
+static void capture_base_vertex(GLenum mode, GLsizei count, GLenum type,
+                                const void *indices, GLint base) {
+    uintptr_t offset = (uintptr_t)indices;
+    Eu4Draw draw = {.mode = mode, .count = (uint32_t)count, .indexed = true,
+                    .index_type = type, .index_buffer = EU4_NO_BUFFER,
+                    .index_offset = (uint32_t)offset, .base_vertex = base, .instance_count = 1};
+    capture_submission(&draw, 0, __builtin_return_address(0), @"glDrawElementsBaseVertex",
+        [&] { g_base_vertex.load()(mode, count, type, indices, base); },
+        offset > UINT32_MAX || base != 0 ? @"base_vertex_or_offset_unsupported" : nil);
+}
+
+static void capture_instanced(GLenum mode, GLsizei count, GLenum type,
+                              const void *indices, GLsizei instances) {
+    Eu4Draw draw = {.mode = mode, .count = (uint32_t)count, .indexed = true,
+                    .index_type = type, .instance_count = (uint32_t)instances};
+    capture_submission(&draw, 0, __builtin_return_address(0), @"glDrawElementsInstancedARB",
+        [&] { g_instanced.load()(mode, count, type, indices, instances); },
+        @"instanced_draw_unsupported");
+}
+
+static void capture_blit(GLint sx, GLint sy, GLint ex, GLint ey, GLint dx, GLint dy,
+                         GLint fx, GLint fy, GLbitfield mask, GLenum filter) {
+    capture_submission(nullptr, 0, __builtin_return_address(0), @"glBlitFramebufferEXT",
+        [&] { g_blit.load()(sx, sy, ex, ey, dx, dy, fx, fy, mask, filter); },
+        @"framebuffer_blit_unrepresented", ^NSDictionary *{
+            return @{@"read_framebuffer": @(binding(GL_READ_FRAMEBUFFER_BINDING)),
+                @"draw_framebuffer": @(binding(GL_DRAW_FRAMEBUFFER_BINDING)),
+                @"read_buffer": @(binding(GL_READ_BUFFER)), @"draw_buffer": @(binding(GL_DRAW_BUFFER)),
+                @"source_region": @[@(sx), @(sy), @(ex), @(ey)],
+                @"destination_region": @[@(dx), @(dy), @(fx), @(fy)],
+                @"mask": @(mask), @"filter": @(filter)};
+        });
+}
+
+template <class Function>
+static void *resolve_route(void *handle, const char *name, Function wrapper,
+                           std::atomic<Function> &original) {
+    void *symbol = dlsym(handle, name);
+    if (!symbol || symbol == (void *)wrapper) return symbol;
+    Function expected = nullptr;
+    if (original.compare_exchange_strong(expected, (Function)symbol) || expected == (Function)symbol)
+        return (void *)wrapper;
+    return symbol;
+}
+
+static void *capture_lookup(void *handle, const char *name) {
+    /* Keep relative lookups in the original call frame. Only a concrete GL
+     * handle and a small set of observed engine resolver names are routed. */
+    if ((intptr_t)handle > 0 && name && getenv("EU4_GL_CAPTURE_REQUEST")) {
+        if (strcmp(name, "glDrawElementsBaseVertex") == 0)
+            return resolve_route(handle, name, capture_base_vertex, g_base_vertex);
+        if (strcmp(name, "glDrawElementsInstancedARB") == 0)
+            return resolve_route(handle, name, capture_instanced, g_instanced);
+        if (strcmp(name, "glBufferDataARB") == 0)
+            return resolve_route(handle, name, capture_buffer_data<true>, g_buffer_data_arb);
+        if (strcmp(name, "glBufferSubDataARB") == 0)
+            return resolve_route(handle, name, capture_buffer_sub_data<true>, g_buffer_sub_data_arb);
+        if (strcmp(name, "glDeleteBuffersARB") == 0)
+            return resolve_route(handle, name, capture_delete_buffers<true>, g_delete_buffers_arb);
+        if (strcmp(name, "glCompressedTexImage2D") == 0)
+            return resolve_route(handle, name, capture_compressed_image, g_compressed_image);
+        if (strcmp(name, "glBlitFramebufferEXT") == 0)
+            return resolve_route(handle, name, capture_blit, g_blit);
+    }
+    [[clang::musttail]] return dlsym(handle, name);
+}
+
+__attribute__((used)) static const struct {
     const void *replacement;
     const void *replacee;
-} eu4_gl_arrays_interpose __attribute__((section("__DATA,__interpose"))) = {
-    (const void *)eu4_gl_draw_arrays_replacement, (const void *)glDrawArrays,
+} interpositions[] __attribute__((section("__DATA,__interpose"))) = {
+    {(const void *)capture_arrays, (const void *)glDrawArrays},
+    {(const void *)capture_elements, (const void *)glDrawElements},
+    {(const void *)capture_clear, (const void *)glClear},
+    {(const void *)capture_end, (const void *)glEnd},
+    {(const void *)capture_copy, (const void *)glCopyTexSubImage2D},
+    {(const void *)capture_lookup, (const void *)dlsym},
+    {(const void *)capture_buffer_data<false>, (const void *)glBufferData},
+    {(const void *)capture_buffer_sub_data<false>, (const void *)glBufferSubData},
+    {(const void *)capture_delete_buffers<false>, (const void *)glDeleteBuffers},
+    {(const void *)capture_tex_image, (const void *)glTexImage2D},
+    {(const void *)capture_tex_sub_image, (const void *)glTexSubImage2D},
+    {(const void *)capture_delete_textures, (const void *)glDeleteTextures},
 };

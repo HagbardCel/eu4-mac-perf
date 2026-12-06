@@ -32,7 +32,7 @@ DISABLED = ("schedule", "terminal-controller", "workspace-files", "ui-deliverabl
 
 sys.path.insert(0, str(ROOT))
 from tools import process as bounded_run  # noqa: E402
-from tools.evidence import root as evidence_root  # noqa: E402
+from tools.evidence import root as evidence_root, sha256_file  # noqa: E402
 
 
 def run_once(command: list[str], *, env: dict | None = None, cwd: Path = ROOT,
@@ -232,6 +232,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--live-isolate-lib", help="approved isolation library")
     parser.add_argument("--live-window-probe", help="operator-built placement probe")
     parser.add_argument("--live-timeout", type=float, default=120)
+    parser.add_argument("--live-capture-lib", type=Path, help="approved original rendering interposer")
+    parser.add_argument("--live-display-procedure", type=Path, help="pinned operator procedure checkout")
     args = parser.parse_args(argv)
     if not 1 <= args.minutes <= 120 or not 0 <= args.port <= 65535:
         raise SystemExit("run: --minutes must be 1..120 and --port 0..65535")
@@ -262,6 +264,19 @@ def main(argv: list[str] | None = None) -> int:
             "displayOrigin": "1728,0", "displaySize": "1920x1200",
             "timeout": args.live_timeout,
         }
+    if args.live_capture_lib or args.live_display_procedure:
+        if not (live and args.live_capture_lib and args.live_display_procedure and 15 <= args.live_timeout <= 120):
+            raise SystemExit("run: capture needs the live identities, procedure and a 15..120 second launch limit")
+        procedure = protect(args.live_display_procedure, paths["candidate"], writable_roots(), overlap=True)
+        if (git(procedure, "rev-parse", "HEAD").strip() != "23e8b99c79231fe5b9de7844d152edcbfd51bc9a"
+                or git(procedure, "status", "--porcelain", "--untracked-files=all").strip()):
+            raise SystemExit("run: live display procedure must be the clean pinned revision")
+        files = dict(exe=live["exe"], library=args.live_capture_lib, placement=live["placementLib"],
+                     isolate=live["isolateLib"], window_probe=live["windowProbe"])
+        bound = {key: protect(Path(value), paths["candidate"], writable_roots(), overlap=False)
+                 for key, value in files.items()}
+        live["capture"] = dict(procedure=str(procedure), deadline=deadline, limit=args.live_timeout,
+                               files={key: [str(path), sha256_file(path)] for key, path in bound.items()})
     session = {
         "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,

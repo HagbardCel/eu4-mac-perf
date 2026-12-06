@@ -60,13 +60,16 @@ workload through the derived program index, 16/32-bit indexed draws, GPU-ordered
 buffer updates, render-target sampling with explicit orientation, recorded
 full/partial clears, and bounded depth/stencil.
 
-## Capture one original draw
+## Capture original OpenGL submissions
 
-Capture is an operator-side procedure. `prepare` writes a bounded request,
-`verify` checks a completed acquisition, and `stage` separates a verified
-original acquisition into the protected input/reference layout. Nothing here
-launches EU4: a live acquisition requires explicit operator authorization and
-the historical operator-controlled launch procedure.
+Capture preparation, verification and staging are operator-side operations.
+A draw selector captures one submission by default. To retain an interval,
+add `--submissions N --max-operations M --max-bytes B --duration-ms T`.
+`--start-clear` selects a clear instead of a draw. `--frames N` chooses
+presentation boundaries. `--skip-presentations N` passes over N presentations seen
+through the supported Cocoa interception route before selecting a frame start. `--startup` starts a frame
+request at an observed context activation. `--uniform-probe 22` records GL's location and any
+observed value for element 22 of each enumerated uniform array.
 
 ```
 python3.14 -m tools.capture prepare --out <fresh-dir> \
@@ -80,20 +83,16 @@ python3.14 -m tools.capture stage --input <acquisition-dir> \
   --out <fresh-staging-dir> --name <case> --acquisition-revision <full-commit>
 ```
 
-`verify` is raw-acquisition admission, not qualification: it checks the
-witness, the complete resource graph and native workload validity.
-`stage` additionally requires the `original-eu4` tier and an explicitly
-selected caller, then writes candidate-readable `input/`, validator-only
-`reference/post.bgra` and an import record marked `verified: false`. A raw
-acquisition package retains both candidate input and the protected reference,
-so it must not be passed directly to candidate qualification. Operator review
-and publication into the protected evidence trees are not automated. See
-[docs/evidence.md](docs/evidence.md).
+`verify` binds ordered submissions and reference observations to the canonical
+workload and runs native admission without a GPU context. A diagnostic
+acquisition can retain useful witnesses even when verification refuses
+execution. `stage` requires verified original provenance and writes separate
+candidate input, validator references and an import record marked
+`verified: false`.
 
-An authorized live launch must use the established BetterDisplay background
-isolation procedure described in [AGENTS.md](AGENTS.md); the pinned external
-implementation lives in the historical revision and is not part of the
-maintained build.
+An authentic launch requires explicit operator authorization and the qualified
+BetterDisplay background procedure. [Evidence and staging](docs/evidence.md#raw-acquisition-artifacts)
+and [demonstrated acquisition scope](docs/status.md#continuous-rendering-acquisition-draft).
 
 ## Translate a shader program
 

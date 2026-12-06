@@ -339,6 +339,8 @@ A negative control must demonstrate that the tested failure condition is reachab
 
 Tests and candidate executions never write into protected evidence directories; their output belongs in a directory the test owns.
 
+`workload_view.prepare()` may return the original canonical input path. Before any mutation experiment, create and verify an independent scratch copy of the input and required resources.
+
 ## 12. Agent integration and autonomy
 
 Routine scientific development prioritises authentic observations of the running original EU4 executable. Retained evidence remains available, while static reverse engineering and Ghidra emulation are supplementary.

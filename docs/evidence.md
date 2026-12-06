@@ -63,6 +63,28 @@ such invocations must respect the operator's protected-evidence policy.
 
 No additional sandboxing or authorization machinery is involved.
 
+## Final acquisition receipts
+
+[Final acquisition acceptance](status.md#final-acquisition-acceptance)
+defines the operational and scientific scope. All paths below are relative
+to `$EU4_EVIDENCE_ROOT`. The private raw launch receipt includes window
+probe observations. The worker invocation records the pinned executable,
+capture and isolation libraries, and the final Release probe's SHA-256
+`f43fba2aed268b469e4fb89a82549131bba0cea964ae8f7f0a8dc6f0bcda11f2`.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `research/continuous-acceptance.dTEx6p/receipt-sha256.txt` | `f12984ecff216f3746c6fd12b5699c3852e4557b6ee872f235ba9cd55c65cfba` |
+| `research/continuous-acceptance.dTEx6p/worker-invocation.json` | `db22975fd2686827bef23c79b56e1b772c260e0a93d03c90db44114e38a6792e` |
+| `research/continuous-acceptance.dTEx6p/worker-settlement.json` | `f54aee5f21536ef5ae0a4dda0e2d939bfd5d45b5eed21451c6ee9e1298547ee2` |
+| `research/continuous-acceptance.dTEx6p/fresh-comparison.json` | `01fcc6bce8e33cfc86c2dfbfe13286a36b323364274261a4e807ad8001d1f6d8` |
+| `research/dsh-capture-rp_erqh0/acquisition/launch-receipt.json` | `f43ba6ead39679433a616e4ff6ee7a8182561157166073aac9e03d670469ca75` |
+| `research/dsh-capture-rp_erqh0/display-restoration.json` | `ce6b64278e807b75081c8d8f523aaf9b16cb9d32bf90d6525aa2acf26ed15b43` |
+
+The checksum list includes the prepared request, worker result, workload
+and observation manifests, raw selected pixels, verification and comparison
+reports, protected-inventory snapshots, and independent qualification report.
+
 ## Discovery, inspection and diagnostic access
 
 `tools.evidence.inventory` enumerates the root's existing records: workload
@@ -281,30 +303,38 @@ A native capture writes one raw acquisition directory:
 ```
 <fresh-capture-directory>/
     request.json               bounded selection and executable/library digests
-    observation.json           request and process identities, context, active counts,
-                               attachment continuity, workload and post-image identities
-    workload.json              canonical replay descriptors and resource declarations
-    observed-0-restore.bgra    pre-draw attachment declared as a workload resource
-    observed-0-post.bgra       post-draw observation
-    blobs/<resource-id>.bin    consumed shader, buffer, texture and uniform payloads
+    observation.json           native ordering, provenance, scope and artifact identities
+    workload.json              canonical replay input when the sequence is represented
+    observations.json          selected reference images bound to the workload digest
+    observed-0-restore.bgra    original initial color bytes for the first target, if seeded
+    observed-0-post.bgra       one-draw reference, or a later indexed post image
+    frame-0-pre.bgra           selected back buffer before presentation, when available
+    blobs/<resource-id>.bin    declared immutable workload payloads
+    launch-receipt.json        operational evidence for a new original-process capture
 ```
 
-`tools.capture.verify` verifies the witness, artifact digests and complete
-resource graph. The existing native GL host loads the workload without a
-graphics context and checks that its typed descriptors fit the acquisition
-scope. Active descriptor counts must agree with the native GL queries.
-`--current` also checks the installed executable and interception library.
-Native context, framebuffer and attachment identities establish continuity
-within one process.
+`tools.capture.verify` checks acquisition scope, identities, resource
+provenance and image association. It uses the native GL host's no-context
+admission for represented workloads. `--current` also checks the installed
+executable and library. Diagnostic frame images, when present, are verified
+against their witnesses even if the acquisition cannot be replayed. A raw
+package contains reference images and remains outside candidate qualification.
 
-The same workload can be replayed through the development host. Raw verification
-checks integrity and acquisition scope. A raw acquisition is an acquisition
-package, not admitted evidence: it retains both candidate input and the
-protected post-draw reference, so it must never be passed directly to candidate
-qualification. Independent evidence admission and qualification require their
-own provenance and reference checks. Raw capture outputs stay outside the
-protected evidence trees. Native interception has been
-demonstrated with synthetic workloads and with the pinned original executable.
+The corrected receipt records the requested boundary and the canonical
+projection disposition separately. A verified `prefix` is diagnostic and
+cannot pass complete-workload admission or staging. It carries only reference
+images actually associated with that prefix. An unsupported submission can
+therefore leave a usable canonical prefix with a missing final image.
+Pre-presentation images use the preceding replay operation as their ordered
+comparison position. The launch receipt binds the prepared request and
+records the actual window probe samples and cleanup disposition. While
+the first visible window settles, the probe must establish one window fully
+contained on the qualified display and continued foreground isolation.
+Full geometry is required for launch admission and every subsequent
+sample. A frame request can postpone its start by a bounded count of
+presentations observed through the supported Cocoa route, which the receipt
+records separately from the captured frame count.
+
 On 2026-12-03 one bounded original run produced a complete one-submission
 acquisition at caller `0xed7ba9`: executable `b3d38876…`, x86-64, macOS
 `26A434`, library `33ca4581…`, attachment 447 level 0 RGBA8 864 × 558 without
@@ -319,21 +349,14 @@ is outside the protected trees and is not admitted.
 
 ### Evidence staging and admission
 
-`python3.14 -m tools.capture stage` is the one operation that separates a
-verified raw acquisition into the protected layout. It requires the
-`original-eu4` tier, an explicitly selected caller in the request and a full
-acquisition source revision, and it consumes the same request and observation
-bytes that passed verification. It then copies the canonical `workload.json`,
-every declared resource at its native acquisition path
-(`observed-0-restore.bgra` for the seed and `blobs/<resource-id>.bin`
-otherwise), copies `observed-0-post.bgra` to
-`workloads/<name>/reference/post.bgra`, and writes `import/<name>.json` with
-the request, observation, executable, library, manifest, seed and reference
-identities. Each resource is read through the admitted-file primitive and
-refused if it aliases a control artifact. The record is written with
-`verified: false`; the staging command does not claim operator admission.
-The acquisition source must be quiescent: the original process has exited and
-no acquisition file is still being written.
+`python3.14 -m tools.capture stage` separates verified original acquisitions
+into candidate input and validator references. A submission interval requires
+an explicit caller. A frame interval requires its verified start and end
+boundaries. Both require the full acquisition source revision and a quiescent
+source. The staged import record pins request, witness, workload, payload,
+reference and applicable launch identities, with `verified: false`.
+Frozen single-draw acquisitions retain their original manifest shape and
+`post.bgra` reference convention.
 
 Publication into `workloads/`, `import/` and `original/` remains an
 operator-controlled review outside the candidate: review the acquisition

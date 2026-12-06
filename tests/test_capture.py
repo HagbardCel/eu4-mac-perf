@@ -1,4 +1,4 @@
-"""Native capture controls: Darwin interposition, one-shot selection,
+"""Native capture controls: Darwin interposition, bounded selection,
 exactly-once forwarding, retained effective state, GL-state preservation and
 raw-acquisition verification.
 
@@ -13,13 +13,18 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import struct
 import subprocess
+import sys
+import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 from tests import support
-from tools import capture
+from tools import capture, original_process
+from tools.compare import compare_observations
 from tools.evidence import EvidenceError, sha256_bytes, workload_record
 from tools.replay import replay
 
@@ -36,18 +41,22 @@ class CaptureTests(unittest.TestCase):
         return directory
 
     def render(self, *, depth: bool = False, rgb_texture: bool = False,
-               environment: dict | None = None) -> Path:
+               continuous=False, control=None, environment: dict | None = None) -> Path:
         binary = support.direct(self, "x86_64")
         output = support.scratch(self, prefix="capture-render-")
         command = [str(binary), "--capture", "--input", str(FIXTURE),
                    "--out", str(output)]
+        if continuous:
+            command.append("--continuous")
+        if control:
+            command.append(f"--{control}")
         if depth:
             command.append("--depth")
         if rgb_texture:
             command.append("--rgb-texture")
         completed = subprocess.run(
             command, env=dict(os.environ, **(environment or {})),
-            capture_output=True, text=True)
+            capture_output=True, text=True, timeout=40)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return output
 
@@ -64,6 +73,200 @@ class CaptureTests(unittest.TestCase):
         self._assert_current_verification(directory)
         self._assert_staging(directory)
 
+    def test_continuous_indexed_mutation_and_clear(self):
+        directory = self.prepare(mode=4, count=3, submissions=3, max_operations=5)
+        plain = self.render(continuous=True)
+        injected = self.render(continuous=True, environment=capture.runtime_environment(directory))
+        summary = capture.verify(directory)
+        self.assertTrue(summary["ok"], summary)
+        workload = json.loads((directory / "workload.json").read_text())
+        first, update, indexed, clear = workload["operations"]
+        self.assertTrue(any(event["action"] == "content" and event["resolved"]
+                            for event in self.report(directory)["lifecycle"]))
+        self.assertEqual([row["kind"] for row in workload["operations"]],
+                         ["draw", "buffer_update", "draw", "clear"])
+        vertex = next(a["buffer"] for a in first["attributes"] if a["enabled"])
+        self.assertEqual(vertex, update["buffer"])
+        self.assertEqual({vertex}, {a["buffer"] for a in indexed["attributes"] if a["enabled"]})
+        index = workload_record(workload, indexed["draw"]["index_buffer"])
+        self.assertEqual((directory / index["blob"]).read_bytes(), struct.pack("<3H", 0, 1, 2))
+        self.assertEqual(clear["state"]["color_mask"], [True, False, False, False])
+        self.assertEqual(clear["state"]["scissor"]["box"], [0, 0, 1, 1])
+        selected = (plain / "selected.bgra").read_bytes()
+        after_indices = (plain / "indexed.bgra").read_bytes()
+        self.assertEqual(after_indices[0::4], selected[0::4])
+        self.assertEqual(after_indices[1::4], selected[1::4])
+        self.assertEqual(after_indices[2::4], selected[2::4])
+        self.assertNotEqual(after_indices[3::4], selected[3::4])
+        expected = after_indices[:2] + bytes([255]) + after_indices[3:]
+        self.assertEqual((injected / "final.bgra").read_bytes(), expected)
+        self.assertEqual((directory / "observed-3-post.bgra").read_bytes(), expected)
+        native = support.scratch(self)
+        result = replay("gl", directory, native, observations=[(3, 0)])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((native / "result.bgra").read_bytes(), expected)
+        variant = support.scratch(self) / "missing-update"
+        shutil.copytree(directory, variant)
+        del workload["operations"][1]
+        support.write_workload(variant, workload)
+        output = support.scratch(self)
+        result = replay("gl", variant, output)
+        self.assertTrue(result["ok"], result)
+        self.assertNotEqual((output / "result.bgra").read_bytes(), expected)
+
+        prefix = self.prepare(mode=4, count=3, submissions=4, max_operations=5)
+        self.render(continuous=True, environment=capture.runtime_environment(prefix))
+        verdict = capture.verify(prefix)
+        self.assertTrue(verdict["prefix_admitted"], verdict)
+        self.assertFalse(verdict["ok"])
+
+        for bounds, reason in (({"max_operations": 2}, "operation_limit"),
+                               ({"max_bytes": 100}, "byte_limit")):
+            with self.subTest(reason=reason):
+                limited = self.prepare(mode=4, count=3, submissions=3, **bounds)
+                rendered = self.render(continuous=True, environment=capture.runtime_environment(limited))
+                report = self.report(limited)
+                self.assertEqual((report["status"], report["reason"]), ("incomplete", reason))
+                self.assertEqual((rendered / "final.bgra").read_bytes(), expected)
+                self.assertFalse(capture.verify(limited)["ok"])
+
+    def test_native_texture_upload_and_metadata_refusals(self):
+        for control, status, reason in (
+                ("unpack", "unsupported", "target_texture_mutation_unrepresented"),
+                ("metadata", "incomplete", "metadata_limit")):
+            with self.subTest(control=control):
+                directory = self.prepare(mode=4, count=3, submissions=4, max_operations=5)
+                host = self.render(control=control, environment=capture.runtime_environment(directory))
+                report = self.report(directory)
+                self.assertEqual((report["status"], report["reason"]), (status, reason))
+                self.assertEqual((host / "after-boundary.bgra").read_bytes()[:4], bytes((255, 0, 0, 255)))
+                verdict = capture.verify(directory)
+                self.assertFalse(verdict["ok"], verdict)
+                self.assertEqual(verdict["prefix_admitted"], control == "unpack")
+                if control == "unpack":
+                    for field in ("sequence", "first_operation", "operation_end", "thread"):
+                        boundary = report["submissions"][-1]
+                        boundary[field] += 1
+                        (directory / "observation.json").write_text(json.dumps(report))
+                        self.assertFalse(capture.verify(directory)["prefix_admitted"], field)
+                        boundary[field] -= 1
+                    mutation = report["lifecycle"][-1]
+                    self.assertEqual(mutation["action"], "opaque")
+                    mutation["before_submission"] -= 1
+                    (directory / "observation.json").write_text(json.dumps(report))
+                    self.assertIn("mutation of an established target", " ".join(capture.verify(directory)["problems"]))
+                else:
+                    report["lifecycle"][0]["extra"] = "x" * (16 * 2**20)
+                    (directory / "observation.json").write_text(json.dumps(report))
+                    self.assertIn("metadata exceeds its limit", " ".join(capture.verify(directory)["problems"]))
+
+    def test_native_consecutive_presentations(self):
+        directory = self.prepare(frames=2, skip_presentations=1, max_operations=8)
+        self.render(control="drawable", environment=capture.runtime_environment(directory))
+        verdict = capture.verify(directory)
+        self.assertTrue(verdict["ok"], verdict)
+        self.assertEqual(self.report(directory)["start_presentation"], 2)
+        manifest = json.loads((directory / "observations.json").read_bytes())
+        workload = json.loads((directory / "workload.json").read_bytes())
+        ops = workload["operations"]
+        self.assertEqual([op["kind"] for op in ops], ["clear", "clear", "frame", "clear", "draw", "frame"])
+        offscreen = next(t for t in workload["targets"] if t["id"] == ops[1]["target"])
+        self.assertEqual(ops[4]["texture_bindings"][0]["texture"], offscreen["color_texture"])
+        schedule = [(i["operation"], i["target"]) for i in manifest["observations"]]
+        self.assertEqual(schedule, [(1, 0), (4, 0)])
+        for image, pixel in zip(manifest["observations"], (b"\x00\x00\xff\xff", b"\xff\x00\x00\xff"), strict=True):
+            self.assertEqual((directory / image["file"]).read_bytes(), pixel * 16)
+        output = support.scratch(self)
+        result = replay("gl", directory, output, observations=schedule)
+        self.assertTrue(result["ok"], result)
+        actual = json.loads((output / "observations.json").read_bytes())
+        comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
+        self.assertTrue(comparison["exact"], comparison)
+
+        diagnostic = ("missing_image", "context", "missing_witness", "count",
+                      "missing_context", "submission_thread", "submission_context",
+                      "unexplained_absence", "readback_failure")
+        for variant, reason in (
+                ("draw", "post-swap drawable"), ("scissor", "post-swap drawable"),
+                ("mask", "post-swap drawable"), ("association", "wrong operation or target"),
+                ("offscreen", "presentation witness"), ("ordinal", "starting presentation"),
+                ("drawable_target", "canonical drawable target changed"),
+                ("missing_image", "image attribution"), ("context", "boundary or context"),
+                ("missing_witness", "image attribution"), ("count", "boundary or context"),
+                ("swapped", "image identity"), ("missing_context", "boundary or context"),
+                ("submission_thread", "boundary or context"), ("submission_context", "boundary or context"),
+                ("unexplained_absence", "observation failure"), ("readback_failure", None)):
+            with self.subTest(variant=variant):
+                scratch = support.scratch(self) / "capture"
+                shutil.copytree(directory, scratch)
+                report = self.report(scratch)
+                malformed = json.loads((scratch / "workload.json").read_bytes())
+                second = malformed["operations"][3]
+                if variant == "draw":
+                    malformed["operations"][3] = malformed["operations"][4]
+                    event = report["submissions"][3]
+                    report["submissions"][3] = dict(report["submissions"][4],
+                        **{k: event[k] for k in ("sequence", "first_operation", "operation_end")})
+                elif variant == "scissor":
+                    second["state"]["scissor"].update(enabled=True, box=[0, 0, 1, 1])
+                elif variant == "mask":
+                    second["state"]["color_mask"][3] = 0
+                elif variant == "offscreen":
+                    for i in (3, 4):
+                        malformed["operations"][i] = malformed["operations"][1]
+                        event = report["submissions"][i]
+                        report["submissions"][i] = dict(report["submissions"][1],
+                            **{k: event[k] for k in ("sequence", "first_operation", "operation_end")})
+                elif variant == "drawable_target":
+                    malformed["targets"].append(dict(malformed["targets"][0], id="other-drawable"))
+                    for i in (3, 4):
+                        malformed["operations"][i]["target"] = "other-drawable"
+                        report["submissions"][i]["target"] = "other-drawable"
+                elif variant == "ordinal":
+                    report["start_presentation"] = 1
+                elif variant in ("association", "swapped"):
+                    images = scratch / "observations.json"
+                    document = json.loads(images.read_bytes())
+                    first, last = document["observations"]
+                    if variant == "association":
+                        first["operation"] = 0
+                    else:
+                        for field in ("file", "sha256"):
+                            first[field], last[field] = last[field], first[field]
+                    images.write_text(json.dumps(document))
+                if variant in diagnostic:
+                    report.update(status="unsupported", projection="unavailable")
+                    report["artifacts"] = [r for r in report["artifacts"] if r["path"].startswith("frame-")]
+                    last_event = report["submissions"][-1]
+                    if variant == "context":
+                        last_event["before"]["context"] = "0xabc"
+                    elif variant == "submission_context":
+                        report["submissions"][0]["before"]["context"] = "0xabc"
+                    elif variant == "submission_thread":
+                        report["submissions"][0]["thread"] += 1
+                    elif variant == "count":
+                        report["frame_count"] = 1
+                    else:
+                        report["artifacts"].pop()
+                        if variant != "missing_image":
+                            last_event.pop("image")
+                        if variant in ("missing_context", "unexplained_absence", "readback_failure"):
+                            last_event.pop("before")
+                        if variant == "missing_context":
+                            last_event.pop("context")
+                        if variant in ("missing_context", "readback_failure"):
+                            last_event["image_failure"] = "readback_failed"
+                else:
+                    support.write_workload(scratch, malformed)
+                    self._rebind_workload(scratch, report)
+                (scratch / "observation.json").write_text(json.dumps(report))
+                problems = capture.verify(scratch)["problems"]
+                if reason:
+                    self.assertIn(reason, " ".join(problems))
+                else:
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIn("status is 'unsupported'", problems[0])
+
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         summary = capture.verify(directory)
         self.assertTrue(summary["ok"], summary)
@@ -71,23 +274,24 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(self.report(directory)["process"]["architecture"], "x86_64")
 
         workload = json.loads((directory / "workload.json").read_text())
-        self.assertEqual(workload["state"]["blend"], {
+        operation, = workload["operations"]
+        self.assertEqual(operation["state"]["blend"], {
             "enabled": True, "src_rgb": 1, "dst_rgb": 1, "src_alpha": 1, "dst_alpha": 1,
             "eq_rgb": 0x8006, "eq_alpha": 0x8006})
-        self.assertEqual({a["buffer"] for a in workload["attributes"]
+        self.assertEqual({a["buffer"] for a in operation["attributes"]
                           if a.get("enabled")}, {"buffer-0"})
-        constant, = (a for a in workload["attributes"]
+        constant, = (a for a in operation["attributes"]
                      if not a.get("enabled"))
         self.assertEqual(constant["name"], "in_CONST")
         self.assertNotIn("buffer", constant)
         self.assertEqual(constant["constant_value"], [1.0, 1.0, 1.0, 1.0])
-        texture, = workload["textures"]
+        texture, = (t for t in workload["textures"] if t["levels"])
         # The native texture carries an unused allocated level; acquisition
         # retains the level-zero content only.
         self.assertEqual([level["level"] for level in texture["levels"]], [0])
-        self.assertEqual({b["unit"]: b["texture"] for b in workload["texture_bindings"]},
+        self.assertEqual({b["unit"]: b["texture"] for b in operation["texture_bindings"]},
                          {0: texture["id"], 1: texture["id"]})
-        self.assertEqual({s["name"]: s["unit"] for s in workload["samplers"]},
+        self.assertEqual({s["name"]: s["unit"] for s in operation["samplers"]},
                          {"MapSampler": 0, "OtherSampler": 1})
         payload = workload_record(workload, texture["levels"][0]["data"])["blob"]
         self.assertEqual((directory / payload).read_bytes(),
@@ -99,7 +303,7 @@ class CaptureTests(unittest.TestCase):
         variant = support.scratch(self) / "distinct"
         shutil.copytree(directory, variant)
         workload["textures"].append(dict(texture, id="distinct-image"))
-        next(b for b in workload["texture_bindings"] if b["unit"] == 1)["texture"] = "distinct-image"
+        next(b for b in operation["texture_bindings"] if b["unit"] == 1)["texture"] = "distinct-image"
         support.write_workload(variant, workload)
         for source, resource_count in [(directory, 1), (variant, 2)]:
             output = support.scratch(self)
@@ -203,23 +407,26 @@ class CaptureTests(unittest.TestCase):
             retain(path, path.read_bytes()[:extent].ljust(extent, b"\0"), record)
 
         def drop_uniform(workload, root):
-            record = workload_record(workload, workload["uniforms"].pop()["buffer"])
+            record = workload_record(workload, workload["operations"][0]["uniforms"].pop()["buffer"])
             workload["resources"].remove(record)
             (root / record["blob"]).unlink()
+
+        def extra_resource(workload, root):
+            support.add_resource(root, workload, "extra", b"unconsumed")
 
         for mutate, fragment in [
             (manifest(lambda w, d: resize(w, d, "buffer-0", 20)), "runs past"),
             (manifest(drop_uniform), "active_uniforms disagrees"),
-            (manifest(lambda w, _: w["target"]["color_bits"].__setitem__(3, 4)), "unsupported_captured_color_precision"),
-            (manifest(lambda w, _: w["uniforms"][0].update(type="int")), "unsupported_captured_uniform"),
-            (manifest(lambda w, d: w["state"].pop("gl_state")), "incomplete_captured_gl_state"),
-            (manifest(lambda w, d: w["texture_bindings"][0]["sampler"].pop("gl_sampler")),
+            (manifest(lambda w, _: w["targets"][0]["color_bits"].__setitem__(3, 4)), "unsupported_captured_color_precision"),
+            (manifest(lambda w, _: w["operations"][0]["uniforms"][0].update(type="int")), "unsupported_captured_uniform"),
+            (manifest(lambda w, d: w["operations"][0]["state"].pop("gl_state")), "incomplete_captured_gl_state"),
+            (manifest(lambda w, d: w["operations"][0]["texture_bindings"][0]["sampler"].pop("gl_sampler")),
              "incomplete_captured_sampler_state"),
             (manifest(lambda w, d: resize(w, d, w["textures"][0]["levels"][0]["data"], 17)),
              "captured_texture_payload_extent"),
-            (manifest(lambda w, d: w["resources"].append(dict(w["resources"][0], id="extra"))),
+            (manifest(extra_resource),
              "declarations differ from consumed resources"),
-            (manifest(lambda w, d: w["texture_bindings"].append(dict(w["texture_bindings"][0], unit=2))),
+            (manifest(lambda w, d: w["operations"][0]["texture_bindings"].append(dict(w["operations"][0]["texture_bindings"][0], unit=2))),
              "bindings and sampler units disagree"),
             (lambda r, d: r["context"].update(vendor=""), "invalid legacy GL context"),
             (lambda r, d: artifact(r, d, "observed-0-post.bgra", b"short"), "wrong semantic extent"),
@@ -227,10 +434,23 @@ class CaptureTests(unittest.TestCase):
              "not bound to the retained request"),
             (lambda r, d: r["process"].update(sha256=capture.target()["sha256"]),
              "not the requested executable"),
-            (lambda r, d: r["after"].update(attachment_name=0), "continuity failed"),
-            (lambda r, d: r["continuity"].update(established=1), "did not establish continuity"),
-            (lambda r, d: r.update(continuity=[]), "continuity is missing or malformed"),
-            (lambda r, d: (r["before"].update(samples=True), r["after"].update(samples=True)),
+            (lambda r, d: r["submissions"][0]["after"].update(attachment_name=0), "continuity failed"),
+            (lambda r, d: r["submissions"][0]["interface"].update(vertex_sha256="0" * 64),
+             "shader identities disagree"),
+            (lambda r, d: r["submissions"][0]["interface"].update(native_program=r["submissions"][0]["native_program"] + 1),
+             "shader identities disagree"),
+            (lambda r, d: r["submissions"][0]["interface"]["uniforms"][0].update(extent=22),
+             "active uniform interface disagrees"),
+            (lambda r, d: next(u for u in r["submissions"][0]["interface"]["uniforms"]
+                               if u["name"] == "MapSampler").update(unit=1),
+             "active uniform interface disagrees"),
+            (lambda r, d: next(u for u in r["submissions"][0]["interface"]["uniforms"]
+                               if u["name"] == "MapSampler").pop("unit"),
+             "active uniform interface disagrees"),
+            (lambda r, d: r.update(submissions=[]), "submission sequence"),
+            (lambda r, d: r["submissions"][0]["native_buffers"].__setitem__(0, "buffer/1/9"),
+             "conflicting native allocation"),
+            (lambda r, d: (r["submissions"][0]["before"].update(samples=True), r["submissions"][0]["after"].update(samples=True)),
              "sample count is invalid"),
         ]:
             with self.subTest(problem=fragment):
@@ -274,6 +494,15 @@ class CaptureTests(unittest.TestCase):
         next(item for item in report["artifacts"]
              if item["path"] == "workload.json").update(
             bytes=len(data), sha256=sha256_bytes(data))
+        path = directory / "observations.json"
+        observations = json.loads(path.read_text())
+        observations["input_sha256"] = sha256_bytes(data)
+        path.write_text(json.dumps(observations))
+        body = path.read_bytes()
+        next(item for item in report["artifacts"] if item["path"] == path.name).update(
+            bytes=len(body), sha256=sha256_bytes(body))
+        report["retained_bytes"] = sum(row["bytes"] for row in report["artifacts"]) + sum(
+            row["bytes"] for row in json.loads(data)["resources"])
         return report
 
     def test_authentic_process_predicates(self):
@@ -383,7 +612,7 @@ class CaptureTests(unittest.TestCase):
 
         def seed_alias(document, root):
             seed = next(item for item in document["resources"]
-                        if item["id"] == document["target"]["initial_color"]["blob"])
+                        if item["id"] == document["targets"][0]["initial_color"]["blob"])
             (root / seed["blob"]).unlink()
             os.link(root / "observed-0-post.bgra", root / seed["blob"])
             self.assertTrue(os.path.samefile(root / seed["blob"],
@@ -422,9 +651,90 @@ class CaptureTests(unittest.TestCase):
                          str((directory / "request.json").resolve()))
         self.assertEqual(environment["DYLD_INSERT_LIBRARIES"],
                          str(library.resolve()))
+        self._assert_worker_controls(scratch, directory, request)
+
+        def attempt_launch():
+            original_process.run_capture(
+                {"display": {}}, directory, executable=executable, library=library,
+                duration=20, lease_fds=(), display_env={})
+
+        with self.assertRaisesRegex(original_process.LaunchError, "bounded background"):
+            attempt_launch()
+        (directory / "observation.json").write_text("{}")
+        with self.assertRaisesRegex(original_process.LaunchError, "fresh prepared"):
+            attempt_launch()
         with self.assertRaises(capture.CaptureError):
             capture.prepare(support.scratch(self), executable=executable,
                             library=library, expected_width=0)
         with self.assertRaises(capture.CaptureError):
             capture.prepare(support.scratch(self), executable=executable,
                             library=library, require_target=True)
+
+    def _assert_worker_controls(self, scratch, directory, request):
+        exe, library = (list(request[role].values()) for role in ("executable", "library"))
+        operator = dict(procedure=str(scratch), deadline=time.time() + 100, limit=30,
+                        files=dict(exe=exe, **dict.fromkeys(("library", "placement", "isolate", "window_probe"), library)))
+        target, primary, alternate = (scratch / name for name in ("target", "primary", "alternate"))
+        target.write_text(json.dumps(request["executable"]))
+        display = mock.Mock()
+        display.find_display.return_value = SimpleNamespace(
+            main=False, hidpi=False, width=1920, height=1200, pixel_width=1920, pixel_height=1200,
+            name="EU4 Test", display_id=8, origin_x=1728, origin_y=0)
+        display.launch_environment.return_value = {"SDL_VIDEO_WINDOW_POS": "1755,27", "EU4_DISPLAY_MODE": "background"}
+        display.DisplayError = RuntimeError
+        lease = mock.MagicMock()
+        lease.__enter__.return_value = lease
+        lease.child_fds.return_value = (1,)
+        automation = SimpleNamespace(gfx_display=display, campaign_guard=SimpleNamespace(CampaignRefusal=RuntimeError),
+                                     launch_lease=SimpleNamespace(acquire=mock.Mock(return_value=lease), LeaseError=RuntimeError))
+
+        def settings(_user_data, *, run_dir):
+            alternate.write_bytes(b"modified")
+            return dict(path=str(primary), original_sha256=sha256_bytes(b"settings"))
+
+        owner = original_process.run_capture
+
+        def handoff(*args, **kwargs):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return owner(*args, **kwargs)
+
+        with (mock.patch.object(sys, "path", sys.path.copy()),
+              mock.patch.dict(sys.modules, {"automation": automation}),
+              mock.patch.object(capture, "replay_executable", return_value=Path(exe[0])),
+              mock.patch.object(original_process, "TARGET", target),
+              mock.patch.object(original_process, "DEFAULT_SETTINGS", alternate),
+              mock.patch.object(original_process, "_library_uuid", return_value="qualified"),
+              mock.patch.object(original_process, "run_capture", side_effect=handoff),
+              mock.patch.object(original_process.subprocess, "Popen") as spawn):
+            for bad, refusal in ((dict(operator, deadline=0), "deadline"),
+                                 (dict(operator, files=dict(operator["files"], library=exe)), "operator binding")):
+                with self.assertRaisesRegex(capture.CaptureError, refusal):
+                    capture._acquire(directory, bad)
+            automation.launch_lease.acquire.assert_not_called()
+            display.prepare_windowed_settings.side_effect = settings
+            for phase in ("preparation", "handoff", "restore_failure"):
+                with self.subTest(phase=phase):
+                    owned = scratch / phase
+                    (owned / "research").mkdir(parents=True)
+                    primary.write_bytes(b"settings")
+                    alternate.write_bytes(b"original")
+                    lease.check_manual_game.side_effect = (
+                        lambda: os.kill(os.getpid(), signal.SIGTERM)) if phase == "preparation" else None
+                    display.restore_settings.side_effect = primary.unlink if phase == "restore_failure" else None
+                    display.restore_settings.return_value = {"restored": False, "reason": "unchanged"}
+                    with mock.patch.object(capture, "evidence_root", return_value=owned):
+                        if phase == "preparation":
+                            with self.assertRaisesRegex(capture.CaptureError, "closed before settings"):
+                                capture._acquire(directory, operator)
+                            continue
+                        result = capture._acquire(directory, operator)
+                    self.assertIn("capture cancelled", result["problems"])
+                    raw = Path(result["acquisition"])
+                    launch = json.loads((raw / "launch-receipt.json").read_bytes())
+                    restored = json.loads((raw.parent / "display-restoration.json").read_bytes())
+                    self.assertEqual(launch["cleanup"], dict(started=False, terminated=True, reaped=False))
+                    self.assertEqual(restored["primary"]["restored"], phase == "handoff")
+                    self.assertTrue(restored["alternate"]["restored"])
+                    self.assertEqual(alternate.read_bytes(), b"original")
+            self.assertEqual(lease.__exit__.call_count, 3)
+            spawn.assert_not_called()

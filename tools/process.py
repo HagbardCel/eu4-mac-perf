@@ -19,7 +19,7 @@ INTERVAL = 0.25
 
 
 def run(command, *, timeout: float, cwd=None, env=None,
-        stdin_text: str | None = None) -> subprocess.CompletedProcess:
+        stdin_text: str | None = None, handle_sigterm: bool = True) -> subprocess.CompletedProcess:
     """Run one command in its own process group and always clean it up.
 
     Cancellation or the deadline kills the whole group, so descendants of the
@@ -32,7 +32,7 @@ def run(command, *, timeout: float, cwd=None, env=None,
     command = [str(argument) for argument in command]
     cancelled = False
     previous = None
-    main_thread = threading.current_thread() is threading.main_thread()
+    main_thread = handle_sigterm and threading.current_thread() is threading.main_thread()
     if main_thread:
         previous = signal.getsignal(signal.SIGTERM)
 

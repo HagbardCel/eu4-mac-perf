@@ -62,12 +62,33 @@ typedef enum {
 } Eu4GlScope;
 
 typedef struct {
+    char name[EU4_NAME_CAP];
+    uint32_t type;
+    int32_t extent;
+    int32_t *locations;
+    Eu4Bytes values;
+    uint32_t components;
+    int32_t sampler_unit, probe_location;
+    float probe_value[4];
+} Eu4GlUniformWitness;
+
+typedef struct {
     void **allocations;
     size_t allocation_count;
     size_t allocation_capacity;
 
     Eu4Draw draw;
     Eu4GlScope scope;
+    bool skip_post_image;
+    bool drawable_image, drawable_view_extent_used;
+    int32_t drawable_view_extent[2];
+    bool (*known_attachment)(void *, const Eu4GlContinuity *);
+    bool (*target_texture)(void *, uint32_t);
+    void *attachment_owner;
+    uint32_t native_program[2];
+    int32_t uniform_probe;   /* capture only: 1 + a selected zero-based element */
+    Eu4GlUniformWitness *interface[2];
+    size_t interface_count[2];
 
     const void *context;
     int32_t context_profile;
@@ -109,6 +130,11 @@ typedef struct {
 Eu4Status eu4_gl_observe_before(Eu4GlObservation *observation,
                                 const Eu4Draw *draw, char *reason,
                                 size_t reason_size);
+
+Eu4Status eu4_gl_observe_present(Eu4GlObservation *observation, char *reason, size_t size);
+
+Eu4Status eu4_gl_observe_clear(Eu4GlObservation *observation, uint32_t mask,
+                              char *reason, size_t reason_size);
 
 /* Observe the complete effective input state again (qualification contract). */
 Eu4Status eu4_gl_observe_after(Eu4GlObservation *observation, char *reason,
