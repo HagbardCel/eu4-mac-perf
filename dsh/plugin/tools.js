@@ -216,6 +216,18 @@ const DEFINITIONS = [
     },
   },
   {
+    name: 'eu4_capture',
+    description: 'Acquire a prepared original rendering request using the operator-bound display and launch lease.',
+    parameters: { request: { type: 'string', required: true } },
+    module: 'tools.capture',
+    root: config => config.infra,
+    privileged: true,
+    argv: (args, config) => {
+      if (!config.live?.capture) throw new Error('the operator-bound rendering capture configuration is absent')
+      return ['acquire', candidate(args.request, 'request', config), JSON.stringify(config.live.capture)]
+    },
+  },
+  {
     name: 'eu4_trace',
     description: 'Acquire selected authentic original-function observations within the '
       + 'operator-authorized bounded session. Launch prerequisites and display configuration '

@@ -1,6 +1,6 @@
 """Capture preparation, raw-acquisition verification and evidence staging.
 
-Operator-side only: prepare a bounded request, admit a completed acquisition
+Prepare or acquire an operator-bound request, admit a completed acquisition
 against its retained identities and resources, and stage a verified original
 acquisition into the protected input/reference layout. Verification is
 raw-acquisition admission; neither operation is qualification.
@@ -12,12 +12,14 @@ import argparse
 import json
 from pathlib import Path
 import re
+import signal
 import sys
-from tempfile import TemporaryDirectory
+import time
+from tempfile import TemporaryDirectory, mkdtemp
 
 from tools.evidence import (EvidenceError, admit_output, admitted_output_file, legacy_gl_context, sha256_bytes,
                             root as evidence_root, sha256_file, verified_file)
-from tools.replay import replay
+from tools.replay import executable as replay_executable, replay
 from tools.workload_view import view, _relations
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -771,6 +773,91 @@ def _write_file(path: Path, data: bytes) -> None:
         file.write(data)
 
 
+def _acquire(directory: Path, operator: dict) -> dict:
+    from tools import original_process
+
+    deadline, limit = operator["deadline"], min(120, operator["limit"])
+    paths = {key: Path(pair[0]) for key, pair in operator["files"].items()}
+    request = admitted_output_file(directory / "request.json", directory).read_bytes()
+    prepared = json.loads(request)
+    problems: list[str] = []
+    _verify_request(prepared, problems, current=False)
+    for role, key in (("executable", "exe"), ("library", "library")):
+        path, digest = operator["files"][key]
+        if prepared[role] != {"path": path, "sha256": digest}:
+            problems.append(f"the prepared {role} differs from the operator binding")
+    if not replay_executable("gl").is_file() or min(limit, deadline - time.time()) < 15 or any(
+            sha256_file(path) != operator["files"][key][1] for key, path in paths.items()):
+        problems.append("the trusted GL host, live deadline or approved file identity is unavailable")
+    if problems:
+        raise CaptureError(", ".join(problems))
+
+    sys.path.insert(0, operator["procedure"])
+    from automation import campaign_guard, gfx_display, launch_lease
+    user_data = original_process.DEFAULT_SETTINGS.parent.with_name("Europa Universalis IV")
+    root = Path(mkdtemp(prefix="dsh-capture-", dir=evidence_root() / "research"))
+    raw = root / "acquisition"
+    (raw / "blobs").mkdir(parents=True)
+    (raw / "request.json").write_bytes(request)
+    cancelled = False
+
+    def cancel(_signum, _frame):
+        nonlocal cancelled
+        cancelled = True
+
+    previous = signal.signal(signal.SIGTERM, cancel)
+    try:
+        plan = gfx_display.plan_background(user_data, focus_guard=True)
+        with launch_lease.acquire(paths["exe"], output=root) as lease:
+            physical, screen = gfx_display.main_display(), gfx_display.find_display()
+            if not screen or screen.main or screen.hidpi or not physical.main or (
+                    screen.width, screen.height, screen.pixel_width, screen.pixel_height) != (1920, 1200, 1920, 1200):
+                raise CaptureError("the qualified background display is unavailable")
+            alternate = original_process.DEFAULT_SETTINGS
+            prior = alternate.read_bytes() if alternate.is_file() else None
+            display = gfx_display.activate_background(plan, root)
+            launch = None
+            try:
+                if cancelled or display.record["qualified"]["steps"] != [{"action": "reuse"}] or (
+                        gfx_display.main_display() != physical or gfx_display.find_display() != screen):
+                    raise CaptureError("display identity or cancellation prevents launch")
+                launch_request = original_process.prepare(
+                    **{k: v for k, v in paths.items() if k != "library"},
+                    window_pos=display.env["SDL_VIDEO_WINDOW_POS"], display_name=screen.name,
+                    display_id=str(screen.display_id), window_size="1728x1117", margin="27",
+                    display_origin=f"{int(screen.origin_x)},{int(screen.origin_y)}", display_size="1920x1200")
+                launch_request["settings_path"] = display.settings["path"]
+                if any(launch_request["display"][f"{key}_sha256"] != operator["files"][role][1]
+                       for key, role in (("placement_library", "placement"), ("isolation_library", "isolate"),
+                                         ("window_probe", "window_probe"))):
+                    raise CaptureError("the display launch identities differ from the operator binding")
+                lease.check_manual_game()
+                duration = min(limit, deadline - time.time())
+                if cancelled or duration < 15:
+                    raise CaptureError("the bounded session closed before launch")
+                launch = original_process.run_capture(
+                    launch_request, raw, executable=paths["exe"], library=paths["library"],
+                    duration=duration, lease_fds=lease.child_fds(), display_env=display.env)
+            finally:
+                restored = not (raw / "game.stdout").exists() or (launch and launch["cleanup"]["terminated"])
+                if restored:
+                    display.restore()
+                    restored = sha256_file(Path(display.settings["path"])) == display.settings["original_sha256"]
+                    restored &= original_process._restore_settings(alternate, prior)["restored"]
+                (root / "display-restoration.json").write_text(json.dumps(display.as_dict()))
+    except (gfx_display.DisplayError, launch_lease.LeaseError, campaign_guard.CampaignRefusal,
+            original_process.LaunchError) as error:
+        raise CaptureError(str(error)) from error
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    result = (verify(raw, current=True) if launch["observed"] else
+              {"ok": False, "problems": [launch["failure"] or "the live acquisition did not observe a boundary"]})
+    if not restored or gfx_display.main_display() != physical:
+        result["ok"] = False
+        result["problems"].append("display or settings restoration was not verified")
+    return dict(result, acquisition=str(raw))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -785,6 +872,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             prepare_parser.add_argument(flag, type=(lambda text: int(text, 0)) if key == "caller_rva" else int)
     prepare_parser.add_argument("--require-target", action="store_true")
+    acquire_parser = commands.add_parser("acquire", help="run a prepared request with operator bindings")
+    acquire_parser.add_argument("request", type=Path)
+    acquire_parser.add_argument("operator", type=json.loads)
     verify_parser = commands.add_parser("verify", help="validate a completed capture")
     verify_parser.add_argument("--out", required=True, type=Path)
     verify_parser.add_argument("--current", action="store_true",
@@ -802,6 +892,9 @@ def main(argv: list[str] | None = None) -> int:
                              library=arguments.library, require_target=arguments.require_target,
                              **{key: getattr(arguments, key) for key in SELECTORS})
             accepted = True
+        elif arguments.command == "acquire":
+            result = _acquire(arguments.request, arguments.operator)
+            accepted = result["ok"]
         elif arguments.command == "stage":
             result = stage_evidence(
                 arguments.input, arguments.out, name=arguments.name,
