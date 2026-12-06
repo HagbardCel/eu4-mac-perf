@@ -179,13 +179,19 @@ class CaptureTests(unittest.TestCase):
         comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
         self.assertTrue(comparison["exact"], comparison)
 
+        diagnostic = ("missing_image", "context", "missing_witness", "count",
+                      "missing_context", "submission_thread", "submission_context",
+                      "unexplained_absence", "readback_failure")
         for variant, reason in (
                 ("draw", "post-swap drawable"), ("scissor", "post-swap drawable"),
                 ("mask", "post-swap drawable"), ("association", "wrong operation or target"),
                 ("offscreen", "presentation witness"), ("ordinal", "starting presentation"),
                 ("drawable_target", "canonical drawable target changed"),
                 ("missing_image", "image attribution"), ("context", "boundary or context"),
-                ("missing_witness", "image attribution"), ("count", "boundary or context")):
+                ("missing_witness", "image attribution"), ("count", "boundary or context"),
+                ("swapped", "image identity"), ("missing_context", "boundary or context"),
+                ("submission_thread", "boundary or context"), ("submission_context", "boundary or context"),
+                ("unexplained_absence", "observation failure"), ("readback_failure", None)):
             with self.subTest(variant=variant):
                 scratch = support.scratch(self) / "capture"
                 shutil.copytree(directory, scratch)
@@ -214,27 +220,48 @@ class CaptureTests(unittest.TestCase):
                         report["submissions"][i]["target"] = "other-drawable"
                 elif variant == "ordinal":
                     report["start_presentation"] = 1
-                elif variant == "association":
+                elif variant in ("association", "swapped"):
                     images = scratch / "observations.json"
                     document = json.loads(images.read_bytes())
-                    document["observations"][0]["operation"] = 0
+                    first, last = document["observations"]
+                    if variant == "association":
+                        first["operation"] = 0
+                    else:
+                        for field in ("file", "sha256"):
+                            first[field], last[field] = last[field], first[field]
                     images.write_text(json.dumps(document))
-                if variant in ("missing_image", "context", "missing_witness", "count"):
+                if variant in diagnostic:
                     report.update(status="unsupported", projection="unavailable")
                     report["artifacts"] = [r for r in report["artifacts"] if r["path"].startswith("frame-")]
+                    last_event = report["submissions"][-1]
                     if variant == "context":
-                        report["submissions"][-1]["before"]["context"] = "0xabc"
+                        last_event["before"]["context"] = "0xabc"
+                    elif variant == "submission_context":
+                        report["submissions"][0]["before"]["context"] = "0xabc"
+                    elif variant == "submission_thread":
+                        report["submissions"][0]["thread"] += 1
                     elif variant == "count":
                         report["frame_count"] = 1
                     else:
                         report["artifacts"].pop()
-                        if variant == "missing_witness":
-                            report["submissions"][-1].pop("image")
+                        if variant != "missing_image":
+                            last_event.pop("image")
+                        if variant in ("missing_context", "unexplained_absence", "readback_failure"):
+                            last_event.pop("before")
+                        if variant == "missing_context":
+                            last_event.pop("context")
+                        if variant in ("missing_context", "readback_failure"):
+                            last_event["image_failure"] = "readback_failed"
                 else:
                     support.write_workload(scratch, malformed)
                     self._rebind_workload(scratch, report)
                 (scratch / "observation.json").write_text(json.dumps(report))
-                self.assertIn(reason, " ".join(capture.verify(scratch)["problems"]))
+                problems = capture.verify(scratch)["problems"]
+                if reason:
+                    self.assertIn(reason, " ".join(problems))
+                else:
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIn("status is 'unsupported'", problems[0])
 
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         summary = capture.verify(directory)

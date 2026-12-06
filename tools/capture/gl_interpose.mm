@@ -667,6 +667,8 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
                         @"viewport": @[@0, @0, @(viewport[2]), @(viewport[3])]};
                 event[@"image"] = record_image(*tx, observation, 0, replayable);
             }
+            if (!event[@"image"])
+                event[@"image_failure"] = status == EU4_OK ? tx->failure : text(reason);
             if (!replayable)
                 event[@"reason"] = status == EU4_OK ? @"drawable_continuity_unrepresented" : text(reason);
             eu4_gl_observation_release(&observation);

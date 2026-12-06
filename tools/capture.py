@@ -280,19 +280,25 @@ def _verify_observation(request: dict, observation: dict,
             problems.append("the observed caller does not satisfy the request")
 
     if "frames" in selection:
-        present = [(i, e) for i, e in enumerate(observation["submissions"])
-                   if e["kind"] == "NSOpenGLContext.flushBuffer"]
+        events = observation["submissions"]
+        present = [(i, e) for i, e in enumerate(events) if e["kind"] == "NSOpenGLContext.flushBuffer"]
         count = len(present)
-        contexts = {e.get("context", e.get("before", {}).get("context")) for _, e in present
-                    if "context" in e or "before" in e}
+        thread = observation["thread"]
+        contexts = {w["context"] for e in events for w in (e, e.get("before", {}), e.get("after", {}))
+                    if "context" in w}
         if count > selection["frames"] or observation["frame_count"] != count or \
                 observation["requested_boundary_reached"] is not (count == selection["frames"]) or \
-                len(contexts) > 1 or any(not _address(context) for context in contexts) or any(
-                    e["sequence"] != i or e["frame"] != frame or e["thread"] != observation["thread"]
+                len(contexts) > 1 or any(not _address(context) for context in contexts) or \
+                any(e.get("thread", thread) != thread for e in events) or any(
+                    e["sequence"] != i or e["frame"] != frame or e["thread"] != thread
                     or e["side"] != "before_swap" or e["forwarded"] is not True
-                    or ("context" in e and "before" in e and e["context"] != e["before"]["context"])
+                    or not _address(e.get("context", e.get("before", {}).get("context")))
                     for frame, (i, e) in enumerate(present)):
             problems.append("the observed presentations disagree with the requested boundary or context")
+        if any(e["image"] != f"frame-{frame}-pre.bgra" if "image" in e else
+               not isinstance(e.get("image_failure"), str) or not e["image_failure"]
+               for frame, (_, e) in enumerate(present)):
+            problems.append("the presentation image attribution or observation failure is missing")
         if not selection.get("startup"):
             skipped = selection.get("skip_presentations", 0)
             ordinal = observation.get("start_presentation", None if skipped else 1)
@@ -348,7 +354,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     ops = workload["operations"]
     targets = {row["id"]: (i, row) for i, row in enumerate(workload["targets"])}
     frame_request = selection.get("frames", 0)
-    frame_keys = []
+    expected_images = []
     drawable = None
     needs_clear = False
     relations = _relations(workload)
@@ -453,10 +459,10 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         if op["kind"] == "frame":
             if not frame_request or end != offset + 1 or drawable is None or needs_clear or \
                     event.get("kind") != "NSOpenGLContext.flushBuffer" or \
-                    event.get("side") != "before_swap" or event.get("frame") != len(frame_keys) or \
+                    event.get("side") != "before_swap" or event.get("frame") != len(expected_images) or \
                     any(before.get(key) != drawable[1][key] for key in CONTINUITY_FIELDS):
                 raise EvidenceError("the presentation witness has broken continuity")
-            frame_keys.append((end - 2, drawable[0]))
+            expected_images.append((end - 2, drawable[0], event.get("image")))
             needs_clear, offset = True, end
             continue
         _verify_continuity(event, start_selection, problems)
@@ -552,31 +558,24 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         problems.append("the workload has operations outside the witnessed sequence")
     if not prefix and frame_request:
         start = "context_activation" if selection.get("startup") else "after_present"
-        if len(frame_keys) != frame_request or ops[-1]["kind"] != "frame" or \
+        if len(expected_images) != frame_request or ops[-1]["kind"] != "frame" or \
                 observation.get("start") != start:
             problems.append("the presentation boundaries disagree with the request")
     elif not prefix:
-        frame_keys = [(offset - 1, targets[ops[-1]["target"]][0])]
-    if [(image["operation"], image["target"]) for image in images] != frame_keys:
-        problems.append("the observation has the wrong operation or target association")
+        expected_images = [(offset - 1, targets[ops[-1]["target"]][0], f"observed-{offset - 1}-post.bgra")]
+    if [(image["operation"], image["target"], image["file"]) for image in images] != expected_images:
+        problems.append("the observation has the wrong operation or target association or image identity")
 
 
 def _verify_diagnostic(directory: Path, observation: dict, records: list, limit: int) -> None:
-    events = observation["submissions"]
-    witnessed = [event for event in events if "image" in event]
+    witnessed = [event for event in observation["submissions"] if "image" in event]
     images = {event["image"]: event for event in witnessed}
-    if len(images) != len(witnessed) or images.keys() != {r["path"] for r in records} or (
-            observation["status"] == "unsupported" and any(
-                event["kind"] == "NSOpenGLContext.flushBuffer" and "before" in event and "image" not in event
-                for event in events)):
+    files = {record["path"]: record for record in records}
+    if len(images) != len(witnessed) or len(files) != len(records) or images.keys() != files.keys():
         raise EvidenceError("diagnostic image attribution is missing or duplicated")
-    seen = set()
     retained = 0
-    for record in records:
-        name = record["path"]
-        event = images.get(name)
-        if name in seen or not event or not re.fullmatch(r"frame-[0-9]+-pre\.bgra", name):
-            raise EvidenceError("diagnostic image has no unique presentation witness")
+    for name, record in files.items():
+        event = images[name]
         before = event["before"]
         if event["kind"] != "NSOpenGLContext.flushBuffer" or name != f'frame-{event["frame"]}-pre.bgra' or \
                 event["forwarded"] is not True or event["side"] != "before_swap" or \
@@ -589,8 +588,7 @@ def _verify_diagnostic(directory: Path, observation: dict, records: list, limit:
                 raise EvidenceError("diagnostic view region disagrees with the back-buffer read")
         verified_file(directory, name, record["bytes"], record["sha256"])
         retained += record["bytes"]
-        seen.add(name)
-    controls = seen | {"request.json", "observation.json"}
+    controls = files.keys() | {"request.json", "observation.json"}
     if len(_identities(directory, controls)) != len(controls):
         raise EvidenceError("diagnostic evidence aliases a control artifact")
     if retained > limit:
