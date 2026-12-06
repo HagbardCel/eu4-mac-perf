@@ -82,8 +82,7 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
         "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
         "selection": selection,
     }
-    destination.mkdir(parents=True, exist_ok=True)
-    (destination / "blobs").mkdir()
+    (destination / "blobs").mkdir(parents=True)
     with (destination / "request.json").open("x") as file:
         file.write(json.dumps(request, indent=2, sort_keys=True) + "\n")
     return request
@@ -163,7 +162,8 @@ def _verify(directory: Path | str, *, current: bool = False
                 raise EvidenceError("the acquisition has no canonical projection witness")
             _verify_workload(directory, request, observation, problems, prefix=prefix)
         elif observation.get("artifacts"):
-            _verify_diagnostic(directory, request, observation)
+            _verify_diagnostic(directory, observation, observation["artifacts"],
+                               request["selection"].get("max_bytes", 256 * 2**20))
         process = _mapping(observation.get("process"), "process", problems)
         if process.get("sha256") == target()["sha256"]:
             tier = "original-eu4"
@@ -496,10 +496,9 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         problems.append("the observation has the wrong operation or target association")
 
 
-def _verify_diagnostic(directory: Path, request: dict, observation: dict) -> None:
+def _verify_diagnostic(directory: Path, observation: dict, records: list, limit: int) -> None:
     events = observation["submissions"]
     images = {event["image"]: event for event in events if "image" in event}
-    records = observation["artifacts"]
     seen = set()
     retained = 0
     for record in records:
@@ -517,7 +516,7 @@ def _verify_diagnostic(directory: Path, request: dict, observation: dict) -> Non
     controls = seen | {"request.json", "observation.json"}
     if len(_identities(directory, controls)) != len(controls):
         raise EvidenceError("diagnostic evidence aliases a control artifact")
-    if retained > request["selection"].get("max_bytes", 256 * 2**20):
+    if retained > limit:
         raise EvidenceError("diagnostic evidence exceeds the retained byte limit")
 
 
@@ -543,9 +542,14 @@ def _capture_members(directory: Path, observation: dict) -> tuple[dict, dict, li
                        target=0, width=target["width"], height=target["height"],
                        layout="BGRA8", origin="lower_left")]
     paths = {image["file"] for image in images}
-    if len(paths) != len(images) or paths & {"request.json", "observation.json",
-                                           "workload.json", "observations.json"} or \
-            set(files) != paths | {"workload.json"} | ({"observations.json"} & files.keys()):
+    required = paths | {"workload.json"} | ({"observations.json"} & files.keys())
+    if len(paths) != len(images) or paths & {"request.json", "observation.json", "workload.json", "observations.json"}:
+        raise EvidenceError("capture observation artifacts are aliased")
+    extra = files.keys() - required
+    if extra and observation.get("projection") == "prefix":
+        _verify_diagnostic(directory, observation, [files[name] for name in extra], observation["retained_bytes"])
+        required |= extra
+    if files.keys() != required:
         raise EvidenceError("capture observation artifacts are incomplete or aliased")
     controls = _identities(directory, set(files) | {"request.json", "observation.json"})
     if len(controls) != len(files) + 2:
@@ -637,16 +641,13 @@ def _stage(source: Path, destination: Path, *, name: str,
     manifest_record = files["workload.json"]
     input_dir = destination / "workloads" / name / "input"
     reference_dir = destination / "workloads" / name / "reference"
-    input_dir.mkdir(parents=True)
-    reference_dir.mkdir(parents=True)
     manifest = verified_file(source, "workload.json", manifest_record["bytes"],
                              manifest_record["sha256"])
     _write_file(input_dir / "workload.json", manifest)
     members = []
     for record, data in _resource_members(source, workload, files):
         relative = record["blob"]
-        path = input_dir / relative
-        _write_file(path, data)
+        _write_file(input_dir / relative, data)
         members.append({"id": record["id"], "path": relative,
                         "bytes": record["bytes"], "sha256": record["sha256"]})
     references = []
@@ -655,8 +656,7 @@ def _stage(source: Path, destination: Path, *, name: str,
         name_in_reference = "post.bgra" if len(images) == 1 and not document.get("frame_count") else source_name
         artifact = files[source_name]
         data = verified_file(source, source_name, artifact["bytes"], artifact["sha256"])
-        path = reference_dir / name_in_reference
-        _write_file(path, data)
+        _write_file(reference_dir / name_in_reference, data)
         references.append(dict(image, file=name_in_reference, bytes=len(data)))
     if document.get("frame_count"):
         data = verified_file(source, "observations.json", files["observations.json"]["bytes"],
@@ -682,7 +682,6 @@ def _stage(source: Path, destination: Path, *, name: str,
     if evidence_tier == "original-eu4" and "submissions" in document:
         record["launch_receipt_sha256"] = sha256_file(source / "launch-receipt.json")
     import_dir = destination / "import"
-    import_dir.mkdir(parents=True)
     _write_file(import_dir / f"{name}.json",
                 (json.dumps(record, indent=2, sort_keys=True) + "\n").encode())
     return {"name": name, "source": str(source), "output": str(destination),
