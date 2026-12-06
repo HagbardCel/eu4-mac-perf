@@ -71,6 +71,79 @@ The development reports are under
 | `producer-consumer/association-negative.json` | `c64be135fad04743b49a356a21e2513e4befb44e5f1ff4e8d0090e246bc3dd13` |
 | `process-failure-final/capture/launch-receipt.json` | `1e36755e76eafb0cec3a8df0495d12523b910e62287d123722a29c080076b89d` |
 
+### Corrective review
+
+Reviewed head `5f731a09` matched the remote. The corrected implementation is
+`86945cdce61cfefbacbd7dfea60f608798d7f117`. The independent receipt above
+covers the earlier implementation. Final independent qualification requires
+explicit approval of the corrected candidate and validator.
+
+| Finding | Disposition |
+| --- | --- |
+| R01 | Confirmed. Frame-selected and startup requests permit a first clear. An assembled clear-first frame passed admission, and an explicit clear selector against a draw-first record was refused. |
+| R02 | Confirmed. The native receipt describes the reached boundary and projection separately. Public replay admission requires the existing native loader and acquisition-domain checks, including clear state. |
+| R03 | Confirmed. Verification checks both allocation directions, generation transitions, draw and target correspondence, and inferred updates. Fabricated generations, a split allocation, and a misattributed update were refused. |
+| R04 | Confirmed. A supported contiguous prefix survives a later unsupported submission. The maintained native fixture verifies the prefix without a final reference and refuses completed-workload admission. |
+| R05 | Confirmed. Scope conflicts at presentation fail closed. Applicable drawable state is reconciled, and the pre-swap image is attributed to the preceding replay operation. An inconsistent presentation witness was refused in the assembled control. |
+| R06 | Confirmed. Resource and image retention share one payload budget. Submission and lifecycle metadata have a separate 16 MiB serialized budget. Temporary GL allocations and finalization time remain subject to native limits and the external process deadline. A maintained metadata-exhaustion control remains open. |
+| R07 | Confirmed. Independent texture updates require an observed CPU upload in the current lifetime. A copy, transfer or unexplained change falls outside causal admission. A replay whose upload witness was removed was refused. Coverage beyond intercepted routes remains unestablished. |
+| R08 | Confirmed. Removed the unwitnessed program generation key. Native program name and source digests describe the observed interface, without establishing a link lifetime. |
+| R09 | Confirmed. Cancellation flags preserve direct process ownership. A real synthetic child interrupted after spawn and before handle return was terminated and reaped, and its settings and failure receipt were preserved. |
+| R10 | Confirmed. The launch receipt binds the request digest and executable/library identities, and verification checks placement samples, termination, reaping and restoration. Placement is sampled periodically. |
+| R11 | Capability limit. Current admission remains scoped to single-level RGBA8 and known initialization. Unchanged single-level reuse omits an update. Wider formats await original evidence. |
+| R12 | Coverage limit. The bounded historical acquisition provides evidence for its four witnessed submissions. Dispatch coverage over a whole original frame remains open. |
+| R13 | Retention corrected. Admitted uniform values live in canonical payloads, with separate interface and targeted probe witnesses. Authentic observations of programs 262 and 346 and their link lifetimes remain open. |
+| R14 | Capability limit. The trigger starts at observed context activation. Original startup resource and link evidence remain open. |
+| R15 | Confirmed attribution mismatch corrected. Pre-swap observation uses the existing replay schedule. Additional intermediate selection awaits a concrete divergence. |
+| R16 | Open. The assembled evidence control tests admission and image attribution. A maintained native drawable and two consecutive presentations remain required. |
+| R17 | Partial. The maintained corruption table now includes an unwitnessed generation. Other provenance and presentation controls ran as separately retained diagnostics. |
+
+| Consolidation | Disposition |
+| --- | --- |
+| C01 | One retained-payload total covers resource and image bytes. Metadata has its own explicit bound. |
+| C02 | Domain admission checks resource tables once and validates only relevant state and bindings per draw. |
+| C03 | Snapshot readbacks remain in place. Establish measured original readback cost before adding caching. |
+| C04 | Unchanged single-level textures reuse their allocation. Changed bytes require a witnessed upload on the supported route. |
+| C05 | Ordinary values are retained in canonical payloads. Extra values remain available for unsupported diagnostic observations and explicit probes. |
+| C06 | Complete and diagnostic projections share artifact finalization. A partially mutated projection is discarded when its established prefix cannot be certified. |
+| C07 | Direct cleanup uses the owned process handle, with common settings, deadlines and evidence primitives. The debugger path retains debugger ownership. |
+| C08 | Removed the purported program generation, the duplicate resource scans, and redundant selector and staging bookkeeping. |
+
+The priority three-submission original request is prepared. Launch
+authorization for the corrected scoped experiment is pending. No new
+authentic comparison, full or consecutive frame, startup interval or uniform
+interface has been established in this corrective pass.
+
+Clean arm64 and x86-64 Release builds succeeded. After the evidence
+restoration, all 138 maintained Python tests ran with Ghidra/JDK and passed
+without skips, all nine DSH integration tests passed, and all ten development
+self-test cases were exact. The self-test aggregate remained `fail` with
+`independent: false`.
+
+The corrective receipts are under
+`$EU4_EVIDENCE_ROOT/research/continuous-corrective.rHFRRX/`.
+
+| Corrective artifact | SHA-256 |
+| --- | --- |
+| `restored-self-test/qualification.json` | `73dc988fa75f5f9f3e87f45d878a42e5feb08789c5f31c3b72d64381ea9abc43` |
+| `offscreen-prefix/request.json` | `3177c85dc5eccf74d464a65b73e2b8b64c6f9a9a4f8a457fc3d8019c421553d5` |
+| `provenance-controls/controls.json` | `2df74d49974213172b5406659c56085885a2f8035fd0d42d0cf40b8f22a11683` |
+| `frame-admission-controls.json` | `b6a70d885f030ac273cec4197b5c0a4eacb1043b0af9de3a7466b41973772dc4` |
+| `verified-resource-controls/controls.json` | `b059631f0d506e4d69087eef1fa2cf2577c4289d9492063ffc543c043ff63261` |
+| `cancellation-control/capture/launch-receipt.json` | `78394b920543357eb373c10d4cbd0f8ee2c12ccd3f5e96be694e5faadbce9d43` |
+
+A corrective diagnostic mistakenly wrote a synthetic variant into the
+protected ordered workload after treating canonical workload preparation as
+a copying operation. The original manifest was reproduced in scratch from its
+pinned source revision `1b27ebda`, verified against the protected import
+record, and restored at SHA-256
+`1d4893d2607e1b9c79c2a5d62e04da5cde9bd87a21e3e5281cbb539e51030327`.
+The two added blobs were moved to diagnostic storage. The full 3,816-file
+protected inventory matched the pre-run digest
+`9670d0a5041f6661c6d4e6b39a1c566ebe2163a42eb3514b0a168f89cf332d3e`
+after restoration, and resource controls were rerun with independent scratch
+copies.
+
 ## Phase C incremental execution closure (2026-12-05)
 
 The corrected Phase A–C source closure is frozen at

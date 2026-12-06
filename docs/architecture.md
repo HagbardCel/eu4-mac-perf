@@ -129,6 +129,13 @@ existing native workload loader without opening a graphics context.
 `tools/original_process.py` owns process observation and cleanup under the
 operator-held display lease. [Acquisition evidence](evidence.md#raw-acquisition-artifacts).
 
+An unsupported submission can end the canonical projection while observation
+continues for diagnostic presentation boundaries. Verification admits the
+established prefix through the same loader and keeps its incomplete status.
+The retained payload budget and separate submission/lifecycle metadata budget
+apply to saved evidence. The external process deadline bounds the original
+process across observation and artifact finalization.
+
 The renderer exposes the shared bind-before-submit operation (`gl_bind`) and the
 legacy context helper, so the native capture fixture reuses ordinary prepared
 resources instead of implementing a second renderer.

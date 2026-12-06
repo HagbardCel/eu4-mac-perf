@@ -340,20 +340,20 @@ the accepted 34,449 exception. [Review closure and qualification](status.md#post
 ## Continuous acquisition draft census
 
 The `redevelopment` base `e1970860` reproduces 34,128 LOC and the operator
-approved a cumulative cap of 35,453 LOC for the draft. The implementation
-at `11dede7` has 35,450 maintained LOC, a net increase of 1,322 against the
-1,325 estimate.
+approved a cumulative cap of 35,453 LOC. The reviewed head `5f731a09`
+had 35,450 LOC. The corrected implementation `86945cd` has 35,452
+maintained LOC, two lines above the reviewed head and one below the ceiling.
 
-| Responsibility | Added | Removed | Net |
-| --- | ---: | ---: | ---: |
-| Native acquisition and interception | 711 | 166 | +545 |
-| Shared GL observation and serialization | 499 | 135 | +364 |
-| Python evidence and original-process integration | 427 | 126 | +301 |
-| Qualification caller and build | 2 | 2 | 0 |
-| Tests | 140 | 28 | +112 |
-| **Total** | **1,779** | **457** | **+1,322** |
+| Responsibility | Added since base | Removed since base | Net since base | Net corrective |
+| --- | ---: | ---: | ---: | ---: |
+| Native acquisition and interception | 748 | 262 | +486 | −59 |
+| Shared GL observation and serialization | 554 | 159 | +395 | +31 |
+| Python evidence and original-process integration | 520 | 198 | +322 | +21 |
+| Qualification caller and build | 2 | 2 | 0 | 0 |
+| Tests | 149 | 28 | +121 | +9 |
+| **Total** | **1,973** | **649** | **+1,324** | **+2** |
 
-The added native scope covers dispatch, ordering, native witnesses and resource
-projection. The Python changes reconcile source evidence and use the shared
-process cleanup. The earlier estimate assigned more lines to tests than this
-draft consumed. Several authentic and native acceptance controls remain open.
+The corrective diff adds 433 and removes 431 physical maintained lines.
+Selector and finalization consolidation funds most of the strengthened
+admission, lifecycle and evidence correspondence. Native drawable acceptance
+and some maintained provenance controls remain open.

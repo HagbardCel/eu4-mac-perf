@@ -298,6 +298,15 @@ executable and library. Diagnostic frame images, when present, are verified
 against their witnesses even if the acquisition cannot be replayed. A raw
 package contains reference images and remains outside candidate qualification.
 
+The corrected receipt records the requested boundary and the canonical
+projection disposition separately. A verified `prefix` is diagnostic and
+cannot pass complete-workload admission or staging. It carries only reference
+images actually associated with that prefix. An unsupported submission can
+therefore leave a usable canonical prefix with a missing final image.
+Pre-presentation images use the preceding replay operation as their ordered
+comparison position. The launch receipt binds the prepared request and
+records the actual window probe samples and cleanup disposition.
+
 On 2026-12-03 one bounded original run produced a complete one-submission
 acquisition at caller `0xed7ba9`: executable `b3d38876…`, x86-64, macOS
 `26A434`, library `33ca4581…`, attachment 447 level 0 RGBA8 864 × 558 without
