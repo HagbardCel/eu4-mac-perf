@@ -468,7 +468,7 @@ static bool retain_metadata(Transaction &tx, NSMutableArray *rows, NSDictionary 
 
 static NSString *record_image(Transaction &tx, const Eu4GlObservation &observation,
                               int phase, bool reference = true) {
-    NSUInteger i = tx.acquisition.operations.count - 1;
+    NSUInteger i = reference ? tx.acquisition.operations.count - (phase == 0 ? 2 : 1) : 0;
     NSString *file = phase == 0
         ? [NSString stringWithFormat:@"frame-%lu-pre.bgra", (unsigned long)tx.frames]
         : [NSString stringWithFormat:@"observed-%lu-post.bgra", (unsigned long)i];

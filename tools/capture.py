@@ -416,7 +416,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                     event.get("side") != "before_swap" or event.get("frame") != len(frame_keys) or \
                     any(before.get(key) != drawable[1][key] for key in CONTINUITY_FIELDS):
                 raise EvidenceError("the presentation witness has broken continuity")
-            frame_keys.append((end - 1, drawable[0]))
+            frame_keys.append((end - 2, drawable[0]))
             offset = end
             continue
         _verify_continuity(event, start_selection, problems)
