@@ -90,6 +90,7 @@ Model rounds are DSH rounds; nothing in this directory drives continuation.
 | `eu4_compare` | `tools.compare` | trusted integration checkout |
 | `eu4_translate` | `tools.shader_translate` | candidate worktree |
 | `eu4_inspect` | `tools.workload_view`, `tools.evidence` | trusted integration checkout |
+| `eu4_capture` | `tools.capture acquire` | trusted integration checkout |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout |
 
 Each tool maps model arguments to an argument array and spawns the Python
@@ -133,6 +134,23 @@ the launcher; the result includes the retained `qualification.json` location.
 Its fixed module root and bound environment are not a general privileged
 command interface; if the deployment cannot establish that separation, run
 qualification manually instead.
+
+Rendering acquisition is opt-in. The operator adds `--live-capture-lib` and
+`--live-display-procedure` to the existing live bindings. The procedure takes
+a separate clean checkout at `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`.
+The trusted integration checkout needs the normal arm64 GL host for
+capture admission. The operator approves the capture library, window probe,
+display libraries and executable by digest. `--live-timeout` bounds one launch
+to 15–120 seconds and the DSH session deadline can shorten it.
+
+Prepare the request with `tools.capture prepare` and the operator-bound
+executable and capture library. Call `eu4_capture` with that directory's
+workspace-relative path. The worker snapshots the request into a fresh
+`research/dsh-capture-*/acquisition` directory, acquires the host-wide
+lease, verifies reuse of the qualified BetterDisplay, and invokes the
+existing direct owner. It returns the retained acquisition path and
+verification disposition. Each call obtains the lease within the same
+authorized session.
 
 ## Deadline, cancellation, checkpoints
 

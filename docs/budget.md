@@ -390,3 +390,14 @@ base. Capture admission adds 51 and removes 27 lines, and the existing
 maintained controls add 43 and remove 5. The count excludes documentation
 and one-time research probes. Follow-up implementation estimates are
 proposals. Permanent budget reconciliation remains subject to operator review.
+
+
+The operator approved **35,950 LOC** for acquisition closure, including DSH
+and the final attribution controls. Candidate `4140fb15` reaches that ceiling.
+It adds **197** and removes **40** lines since the reviewed 35,793 census,
+for **157 net**. Capture admission and worker ownership add 124 and remove
+31. DSH routing and configuration add 28 and remove one. Tests add 45 and
+remove eight. The DSH change accounts for 130 net lines, above the 65–110
+estimate. The implementation includes verified display reuse, lease and
+settings cleanup, trusted artifact creation, deadline and digest admission,
+and the tool routing control. Renderer follow-ups are outside this exception.

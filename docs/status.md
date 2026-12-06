@@ -210,9 +210,9 @@ inside its observed interval. It contains no inferred texture update, and
 its exact final comparison leaves intermediate outputs unverified.
 Continuous CPU-upload provenance beyond the intercepted routes, program
 link lifetimes, complete menu-frame dispatch coverage and canonical
-depth/stencil initialization remain open. Native DSH exposure still requires
-an operator-bound launch configuration for its session. These experiments
-used the existing operator-held display lease and direct process owner.
+depth/stencil initialization remain open. These experiments used the
+existing operator-held display lease and direct process owner. Native DSH
+now invokes that owner through [operator-bound capture](../dsh/README.md).
 
 | Review finding | Current disposition |
 | --- | --- |
@@ -276,14 +276,6 @@ retain their existing observation and serialization owners.
 
 #### Follow-up boundaries
 
-- **DSH acquisition.** The current `live` configuration already binds the
-  executable, display and placement libraries, window probe and timeout.
-  Add an operator-selected capture library and a privileged tool accepting
-  an already prepared request directory. Reuse the existing display plan,
-  host-wide lease and `original_process.run_capture`, then invoke the
-  existing verifier. Bound the direct run by the earlier of the session
-  deadline and configured launch limit. Estimated 65–110 net LOC including
-  tests, contingent on an approved handoff for the existing display lease.
 - **Shader translation.** The existing name-only reachability walk expands
   both `ApplyDistanceFog` overloads. Use the existing compiler's linked
   function identities to map live definitions to the already parsed source
@@ -348,6 +340,63 @@ SHA-256 `01eef808d1c22e9c17714ec0bd7bf679b615c4c380a0dcd08e34edc9c120dbf3`.
 The protected inventory matched the prior 3,816-file digest. An
 independent qualification and the proposed separation of renderer
 follow-ups from acquisition closure require operator approval.
+
+### Acquisition review boundary
+
+The operator approved scoped acquisition closure and the **35,950 LOC**
+exception. The frozen development candidate is
+`4140fb15cc83c7384d4531bda52212bbb1ef1e24`.
+
+- **R31.** Canonical frame verification now binds each operation and target
+  to the filename witnessed at the original presentation. The native red/blue
+  control rejects swapped filenames and digests despite unchanged schedule
+  keys. Interval output naming and the frozen single-draw case still verify.
+- **R32.** Presentation scope requires a context witness and reconciles
+  retained submission contexts and threads. A diagnostic presentation
+  without an image requires an explicit observation failure. The extended
+  controls exercise both deliberate absence and witnessed readback failure.
+  Historical reports with missing witnesses retain their original scope.
+- **DSH.** The privileged binding forwards only a candidate-relative prepared
+  request and the session's operator configuration. The trusted worker binds
+  file digests, acquires the pinned procedure's lease, verifies display
+  reuse, runs the existing capture owner and verifies the retained output.
+  The routing control refuses missing authorization and escaping paths.
+  Direct worker controls refused an expired deadline and a substituted
+  library binding. The worker itself was exercised against the original
+  on BetterDisplay through the exact DSH Python invocation. No autonomous
+  DSH session was started.
+
+The retained confirmation passed the final verifier and matched all
+482,112 pixels. A fresh worker acquisition also matched all 482,112
+selected pixels. Its launch receipt establishes the loaded identities,
+window placement and reaping. The first worker run reached complete capture
+but initially treated the procedure's unchanged-settings result as a
+restoration failure. The corrected worker verifies the original settings
+digest and admitted the repeat. The historical first-acquisition receipt
+and all protected paths are unchanged.
+
+| Receipt under `$EU4_EVIDENCE_ROOT/research/` | SHA-256 |
+| --- | --- |
+| `dsh-capture-control.rqqhj2/confirmation-comparison.json` | `5218654d3b74fbeebe44023d5efa78a47db1bb78c628c76cda57df434f75a9d9` |
+| `dsh-capture-control.rqqhj2/final-worker.json` | `0e67047172feaaf48aadbf6053fd18f5f62e4ca8bc52bc79d195ea5c00b0bb64` |
+| `dsh-capture-control.rqqhj2/live-comparison.json` | `0c9e00720d0d8d7e1c90620a9d806ff5f715a78c9c2cd7c1cff188490531204a` |
+| `dsh-capture-bgl3r855/acquisition/observation.json` | `4c93650aa922e734aa1a624659c672c32bdf9b90a72d65ff4a59e120f978c13e` |
+| `dsh-capture-bgl3r855/acquisition/launch-receipt.json` | `c7bf38a7dd4c7a32000080d1ac8946e3f88f58cab08228d2c73f02247f4c6c6e` |
+| `dsh-capture-bgl3r855/display-restoration.json` | `54c9e1fb87a047ef8a7105bdb38c0afe84a459e6386ed0648ad65ec855865cb9` |
+| `continuous-dsh-gate.SNQhnz/self-test/qualification.json` | `5b9da0fec9c48978b1b59b947c0a35366d34d12248efc857caa114b3c218a2a7` |
+
+Clean arm64 and x86-64 Release builds passed. All 140 maintained Python
+tests ran with Ghidra/JDK and passed without skips, as did all ten DSH
+tests. All ten development self-test cases were exact. The development
+aggregate was `fail` with `independent: false`. The 3,816-file inventory
+matched the recorded protected digest before and after the gate.
+
+Executable full-frame and startup replay remain project milestones. Their
+requirements include compiler-backed shader reachability, the witnessed
+whole-level framebuffer copy, authoritative drawable extent, depth/stencil
+initialization and rendering-context ownership. Consecutive original frames
+remain diagnostic. Final independent qualification requires explicit
+approval of the candidate and validator revisions.
 
 ## Phase C incremental execution closure (2026-12-05)
 
