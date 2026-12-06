@@ -266,7 +266,7 @@ def _verify_observation(request: dict, observation: dict,
         if process.get("caller_rva") != f"0x{selection['caller_rva']:x}":
             problems.append("the observed caller does not satisfy the request")
 
-    if observation.get("status") == "complete":
+    if observation.get("status") == "complete" or observation.get("projection") == "prefix":
         legacy_gl_context(observation.get("context"))
 
 
@@ -279,24 +279,23 @@ def _verify_continuity(event: dict, selection: dict, problems: list[str]) -> Non
         elif type(before_continuity[field]) is not type(after[field]) or \
                 before_continuity[field] != after[field]:
             problems.append(f"continuity failed on {field}")
-    view = before_continuity
-    if not _address(view.get("context")):
+    if not _address(before_continuity.get("context")):
         problems.append("the context witness is invalid")
-    drawable = view.get("draw_framebuffer") == 0
+    drawable = before_continuity.get("draw_framebuffer") == 0
     expected = {"attachment_type": 0 if drawable else 0x1702, "draw_buffer": 0x405 if drawable else 0x8CE0,
                 "framebuffer_status": 0x8CD5, "format": 0x8058, "attachment_level": 0,
                 "depth_type": 0, "stencil_type": 0}
-    if any(not _integer(view.get(key)) or view[key] != value for key, value in expected.items()):
+    if any(not _integer(before_continuity.get(key)) or before_continuity[key] != value for key, value in expected.items()):
         problems.append("unsupported observed attachment configuration")
-    if any(not _integer(view.get(key)) or view[key] < 0
+    if any(not _integer(before_continuity.get(key)) or before_continuity[key] < 0
            for key in ("draw_framebuffer", "read_framebuffer", "read_buffer", "attachment_name")) or \
-            view.get("draw_framebuffer") != view.get("read_framebuffer") or \
-            not (0 if drawable else 1) <= view.get("attachment_name", -1) <= 0xFFFFFFFF:
+            before_continuity.get("draw_framebuffer") != before_continuity.get("read_framebuffer") or \
+            not (0 if drawable else 1) <= before_continuity.get("attachment_name", -1) <= 0xFFFFFFFF:
         problems.append("the framebuffer or attachment witness is invalid")
-    if not _integer(view.get("samples")) or view["samples"] not in (0, 1):
+    if not _integer(before_continuity.get("samples")) or before_continuity["samples"] not in (0, 1):
         problems.append("the observed sample count is invalid")
     for field in ("width", "height"):
-        value, key = view.get(field), f"expected_{field}"
+        value, key = before_continuity.get(field), f"expected_{field}"
         if not _integer(value) or not 1 <= value <= 8192 or (key in selection and selection[key] != value):
             problems.append(f"the observed {key} does not satisfy the request")
 
@@ -415,9 +414,9 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             if not frame_request or end != offset + 1 or drawable is None or \
                     event.get("kind") != "NSOpenGLContext.flushBuffer" or \
                     event.get("side") != "before_swap" or event.get("frame") != len(frame_keys) or \
-                    before.get("context") != context or before.get("draw_framebuffer") != 0:
+                    any(before.get(key) != drawable[1][key] for key in CONTINUITY_FIELDS):
                 raise EvidenceError("the presentation witness has broken continuity")
-            frame_keys.append((end - 1, drawable))
+            frame_keys.append((end - 1, drawable[0]))
             offset = end
             continue
         _verify_continuity(event, start_selection, problems)
@@ -427,7 +426,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         target = target_by_id[op["target"]]
         modern = "submissions" in observation
         if before["draw_framebuffer"] == 0:
-            drawable = list(target_by_id).index(op["target"])
+            drawable = (list(target_by_id).index(op["target"]), before)
             if modern and event.get("native_target") != "drawable":
                 raise EvidenceError("contradictory drawable witness")
         elif modern and (allocation("texture", target["color_texture"], event["native_target"])
@@ -437,8 +436,9 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         if op["kind"] != kind or any(row["kind"] not in ("buffer_update", "texture_update")
                                     for row in ops[offset:end - 1]):
             raise EvidenceError("canonical operations disagree with the native submission")
-        if modern and (event["target"] != op["target"] or event["updates"] != ops[offset:end - 1]):
-            raise EvidenceError("canonical updates or target disagree with the native witness")
+        if modern and (event["target"] != op["target"] or event["updates"] != ops[offset:end - 1] or
+                       event.get("program") != op.get("program")):
+            raise EvidenceError("canonical updates, target or program disagree with the native witness")
         offset = end
         for field in ("width", "height"):
             if target[field] != before[field]:
