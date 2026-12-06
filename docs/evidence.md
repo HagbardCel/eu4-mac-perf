@@ -310,8 +310,8 @@ the first visible window settles, the probe must establish one window fully
 contained on the qualified display and continued foreground isolation.
 Full geometry is required for launch admission and every subsequent
 sample. A frame request can postpone its start by a bounded count of
-observed presentations, which the receipt records separately from the
-captured frame count.
+presentations observed through the supported Cocoa route, which the receipt
+records separately from the captured frame count.
 
 On 2026-12-03 one bounded original run produced a complete one-submission
 acquisition at caller `0xed7ba9`: executable `b3d38876…`, x86-64, macOS

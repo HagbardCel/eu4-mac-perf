@@ -66,8 +66,8 @@ Capture preparation, verification and staging are operator-side operations.
 A draw selector captures one submission by default. To retain an interval,
 add `--submissions N --max-operations M --max-bytes B --duration-ms T`.
 `--start-clear` selects a clear instead of a draw. `--frames N` chooses
-presentation boundaries. `--skip-presentations N` passes over N observed
-presentations before selecting a frame start. `--startup` starts a frame
+presentation boundaries. `--skip-presentations N` passes over N presentations seen
+through the supported Cocoa interception route before selecting a frame start. `--startup` starts a frame
 request at an observed context activation. `--uniform-probe 22` records GL's location and any
 observed value for element 22 of each enumerated uniform array.
 

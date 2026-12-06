@@ -381,3 +381,12 @@ above the former 35,453 ceiling.
 
 The dominant growth is the maintained native presentation and refusal
 controls. The draft remains subject to source-budget review before merge.
+
+### Scoped closure
+
+The localized admission and regression corrections have **35,793 maintained
+LOC**, up **62** from the reviewed 35,731 and **1,665** over the integrated
+base. Capture admission adds 51 and removes 27 lines, and the existing
+maintained controls add 43 and remove 5. The count excludes documentation
+and one-time research probes. Follow-up implementation estimates are
+proposals. Permanent budget reconciliation remains subject to operator review.

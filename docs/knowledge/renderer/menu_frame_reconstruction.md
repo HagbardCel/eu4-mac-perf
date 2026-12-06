@@ -137,26 +137,16 @@ original intermediate value. That limitation remains explicit.
 ## Authentic Metal translation inventory
 
 Fifteen programs and 310 of the 317 draw operations of the retained menu frame
-translate. Two programs (`prog-262`, `prog-346`; seven draws) access uniform
-element 22 from a reachable helper against the captured 19-element active
-prefix and are refused. A complete active-interface capture is required before
-the full frame can be replayable.
+translate. The translator refuses seven draws using programs 262 and 346
+because equivalent inactivity of the declared array tail remains unproven
+in the translated path. [Authentic interface evidence and compiler findings](#acquisition-coverage-and-active-interface).
+
 Sampler-typed function parameters carry a propagated orientation argument, so a
 target-backed sampler keeps its orientation through nested calls; explicit
 LOD-only sampling, vertex-stage sampling, cube sampling, fragment derivatives,
 captured active uniform-array prefixes, normalized integer and constant vertex
 attributes, and default attribute components are represented in the derived
 programs.
-
-The uniform-array extent is resolved from the original active interface, not
-from a source-level guess. `glGetActiveUniform` reports 19 active elements for a
-declared 23-element array. That is authoritative: the linked original
-executable does not read the unobserved tail. The derived uniform block keeps
-the declared 23 slots so the source interface is preserved, packs the 19
-captured elements at their offsets and leaves the unobserved tail zero. The
-original executable never reads that tail, so it cannot affect an applicable
-output; this is a scoped assumption, not an observed value. A captured extent
-larger than the declaration is still refused.
 
 Attribute conversion is reconstructed from the captured vertex-pointer width.
 A three-component float pointer feeding a four-component shader input receives
@@ -256,7 +246,13 @@ two-argument `ApplyDistanceFog` overload. The live result establishes that
 the original link exposed only the 19-element active prefix. The current
 translator still refuses each program on a diagnostic input restricted to
 its matching historical draw because it cannot prove the wider source
-accesses inactive. The translator and historical workload are unchanged.
+accesses inactive. The translator and historical workload are unchanged. The existing source
+reachability scan visits all overloads with the same name. The retained
+`glslangValidator -i -l` diagnostics resolve the entry path to
+`ApplyDistanceFog(vec3, vec3)` in both programs. The linked fragment tree
+omits the four-argument overload and `GetFoW`. This establishes a compiler
+route for a follow-up proof. The emitted Metal program still requires
+verification before admission.
 
 | Historical program | Vertex source SHA-256 | Fragment source SHA-256 |
 | --- | --- | --- |

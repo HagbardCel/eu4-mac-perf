@@ -252,6 +252,103 @@ passed. The ten development self-test cases were exact, with aggregate
 Independent qualification still requires review and explicit candidate
 and validator approval.
 
+### Scoped acquisition closure
+
+The development source is `30e5dce7a70938f15c240c59e8a1a0d632f80a5a`.
+The retained confirmation capture passes current admission and still matches
+all 482,112 final pixels. The first historical interval receipt predates the
+mandatory sampler-unit witness. Its recorded verification remains valid
+under that revision. The confirmation contains the required witness.
+The original diagnostic two-frame receipt passes structural checks and still
+returns the explicit unsupported disposition.
+
+| Finding | Disposition |
+| --- | --- |
+| R26 | Presentation requires known drawable contents throughout and keeps one canonical drawable target. Maintained controls reject offscreen-only activity between swaps and a changed drawable target. |
+| R27 | Modern sampler witnesses require an observed integral unit matching the canonical binding. An omitted unit is refused. |
+| R28 | A witnessed mutation of an established target allocation prevents the projection from advancing. The authentic policy is covered by moving the opaque write in the existing synthetic prefix before an admitted operation. The original boundary remains admissible as a diagnostic prefix. |
+| R29 | The shared check binds the starting ordinal for completed and partial frame records. The ordinal counts presentations observed through the supported Cocoa route. |
+| R30 | The verifier reconciles the reported presentation count, event order, context/thread witnesses and images in both directions. It refuses omitted observed images and mismatched context/count. A witnessed readback failure can leave a presentation without an image. |
+
+The corrections extend the existing sequential verifier and native controls.
+The diagnostic and canonical paths share presentation-scope checks and
+retain their existing observation and serialization owners.
+
+#### Follow-up boundaries
+
+- **DSH acquisition.** The current `live` configuration already binds the
+  executable, display and placement libraries, window probe and timeout.
+  Add an operator-selected capture library and a privileged tool accepting
+  an already prepared request directory. Reuse the existing display plan,
+  host-wide lease and `original_process.run_capture`, then invoke the
+  existing verifier. Bound the direct run by the earlier of the session
+  deadline and configured launch limit. Estimated 65–110 net LOC including
+  tests, contingent on an approved handoff for the existing display lease.
+- **Shader translation.** The existing name-only reachability walk expands
+  both `ApplyDistanceFog` overloads. Use the existing compiler's linked
+  function identities to map live definitions to the already parsed source
+  spans when the tail proof fails. Refuse an ambiguous mapping and preserve
+  compiler validation of the transformed source. Estimated 70–130 net LOC
+  including same-arity overload and live-tail refusal controls.
+- **Transfer.** The same-process probe measured an 8/8/8/8 back-buffer
+  source and a 1728 × 1117 RGBA8 destination level. The zero-offset copy
+  overwrote the whole level of texture 442. Two events later program 352
+  sampled 442 while writing 447. The first independently compared
+  downstream point remains the end of the exact offscreen interval.
+  Begin with a typed whole-level single-sample color copy, preserving
+  ordered target-to-texture identity and requiring initialization before
+  reads. Use the actual GL copy path. For Metal, use the existing texture
+  and command ordering with explicit orientation and exact controls before
+  admitting it. Keep blits and partial copies outside the initial domain.
+- **Drawable and attachments.** Static SDL code obtains view bounds and
+  calls `convertRectToBacking:` on its high-DPI path. Compare the original
+  SDL drawable result and active Cocoa view identity against the GL
+  presentation witness before widening canonical admission. The historical
+  trace reports an initial depth/color clear and a later default drawable
+  color/depth/stencil clear. It lacks the effective clear masks and scissor.
+  Observe those properties on the actual attachment and reuse the canonical
+  clear and its write-mask policy. Refuse prior uses with unknown contents.
+- **Startup.** Static Cocoa creates `SDLOpenGLContext` through
+  `initWithFormat:shareContext:` and passes the current context only when SDL
+  requests sharing. Its make-current path can also clear the current context.
+  The original `_GfxGetGraphicsSettings` body contains a distinct capability
+  detection context. The first-presentation probe observed a texture
+  allocation and update, immediate-mode `glEnd` and one pre-swap image in
+  the activated context. In a separate same-process eight-presentation
+  probe, the first observed texture storage and `glEnd` used a second CGL
+  context with a distinct share group on the same thread. That run refused
+  continuity. The groups rule out shared GL objects across that particular
+  transition, while ownership of the early context by the capability check
+  and portable identification of the eventual rendering context remain
+  unproven. A later selector should bind the context associated with
+  the actual rendering window and establish its first required resources.
+
+The following diagnostic receipts are under
+`$EU4_EVIDENCE_ROOT/research/continuous-closure.OaRfzL/`.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `offscreen-comparison.json` | `5218654d3b74fbeebe44023d5efa78a47db1bb78c628c76cda57df434f75a9d9` |
+| `transfer/observation.json` | `00d55fe5edfd39d8fdbbd7767fe5876c8fc6f63657beff9370d547fdce526e38` |
+| `startup-contexts/observation.json` | `3bcc276b228eb1ce523a0d25aca635999ba2f7c8e11b8473e48d216d8d316689` |
+| `sdl-context.txt` | `0a8d8c781830dbd75b2fb81a70950c6c0ab291681c951d2737f005d30b767609` |
+| `ast-summary.json` | `52497bd6f97a5a92bc26affcea8cca2c37e838d1fbc22c1f9655aacd94f8ba74` |
+| `prog-262.linked.ast` | `fa3b5479eb8c71226b12bd57d31734a7d1160a0cc2e0688d946bff67c2c40815` |
+| `prog-346.linked.ast` | `a744d63db83aa25c38adeee7af40bc90a10bf4a4792dc854fb4b1f80886e90a7` |
+
+The repeated startup probe is retained at
+`research/continuous-startup-scope-2cnf56ed/startup-transition/observation.json`,
+SHA-256 `b99f2704c0178432a375f67b6c3f16d3050dbf4fcde866d6f871f5963631eb33`.
+
+The clean arm64 and x86-64 Release builds passed. All 140 Python and 9 DSH
+tests passed without skips. The ten development self-test cases were exact
+with aggregate `fail` and `independent: false`. Its receipt is
+`research/continuous-closure-gate.Xbsf7h/self-test/qualification.json`,
+SHA-256 `01eef808d1c22e9c17714ec0bd7bf679b615c4c380a0dcd08e34edc9c120dbf3`.
+The protected inventory matched the prior 3,816-file digest. An
+independent qualification and the proposed separation of renderer
+follow-ups from acquisition closure require operator approval.
+
 ## Phase C incremental execution closure (2026-12-05)
 
 The corrected Phase A–C source closure is frozen at
@@ -357,10 +454,10 @@ and the decisions required are recorded in the
 | Canonical rendering input | Implemented | One operation-based typed workload and one serialized canonical shape. A single draw is a one-operation workload. |
 | Historical single-draw input | Compatible at the Python boundary | `tools/workload_view.prepare()` converts the frozen record once into a fresh canonical artifact, copies only the declared resources independently and records the source and canonical digests with the converter revision. The observation manifest keeps the source identity and the effective canonical identity separate, so canonical replay and original observation are recognised as the same workload while unrelated workloads remain incompatible. The native loader admits only canonical input and refuses a historical document directly. Bytes, units, mip limits, sampler state and malformed-input refusals are preserved. No protected evidence was rewritten. |
 | OpenGL execution | Implemented and development-verified | Persistent resources, ordered execution, recorded clears, buffer updates, sRGB state, RGB8 terrain attachment and exact readback. Independently qualified in the current ten-case aggregate closure. |
-| Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations, omission control and explicit frame boundaries with persistent resources/targets across ordered command-buffer submissions. The admitted 310 of 317 menu-frame draws execute with translated programs, including RGB8, cube sampling, normalized/constant vertex attributes and captured sampler LOD limits. The remaining seven draws (prog-262, prog-346) are refused because their executable code accesses uniform elements outside the captured active prefix; a complete active-interface capture is required before the full frame is replayable. Framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range and instanced draws remain deliberately unsupported; the development-tested subsets are listed below. |
+| Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations, omission control and explicit frame boundaries with persistent resources/targets across ordered command-buffer submissions. The admitted 310 of 317 menu-frame draws execute with translated programs, including RGB8, cube sampling, normalized/constant vertex attributes and captured sampler LOD limits. The remaining seven draws using programs 262 and 346 are refused because the translator cannot prove the wider source accesses inactive. The original interface has been established. [Shader evidence](knowledge/renderer/menu_frame_reconstruction.md#acquisition-coverage-and-active-interface). Framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range and instanced draws remain deliberately unsupported; the development-tested subsets are listed below. |
 | Ordered observation | Implemented and development-verified | Selected `(operation, target)` boundaries on the same prepared resources. A target with declared initialization is readable before its first operation on both backends. |
 | Incremental execution | Implemented and development-verified; not independently qualified | Seed-based lifecycle on both backends: seed admission through the public preparation interfaces, runtime buffer/texture creation with non-recycled identities, shared per-operation admission, exact single-level uncompressed 2-D sampled-texture creation, Metal required-mip-depth admission before submission, ordinary pre-association sampler/clear refusals that leave the context usable, and terminal first-use native program preparation (some unsupported vertex-binding allocation conditions are discovered during preparation rather than preflight). The common acceptance checks every material observation against independent known pixels and compares the ordered workload only at the final durable targets; intermediate equivalence is not claimed. No incremental clear, no multi-level incremental mip storage and no new draw capability. [Scope](knowledge/renderer/incremental_execution.md) |
-| Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, captured active array prefixes, default attribute components reconstructed from the captured vertex-pointer width, normalized integer and constant vertex attributes, sampler2D and samplerCube (including vertex-stage sampling), sampler-typed parameters with propagated orientation, explicit LOD-only sampling, plain derivatives and target-backed orientation. 15 of 17 authentic menu-frame programs translate; the two refused draws (prog-262, prog-346) require the missing active-interface capture, so 310 of 317 draws are admitted. Biased/gradient/projective sampling and Fine/Coarse derivatives remain refused. |
+| Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, captured active array prefixes, default attribute components reconstructed from the captured vertex-pointer width, normalized integer and constant vertex attributes, sampler2D and samplerCube (including vertex-stage sampling), sampler-typed parameters with propagated orientation, explicit LOD-only sampling, plain derivatives and target-backed orientation. 15 of 17 authentic menu-frame programs translate; the two programs still refused are 262 and 346, so 310 of 317 draws are admitted. Biased/gradient/projective sampling and Fine/Coarse derivatives remain refused. |
 | Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
 | Evidence discovery and inspection | Implemented | One bounded, pageable inventory of declared evidence metadata and canonical inspection of a workload operation, resource or program. Inspection stores direct relationships only (linear in operations and references), derives preceding/following operations for the selection, and distinguishes resource generations and their mutations; payloads are not read. Reference inputs may name `evidence:` diagnostics under `research/` only. Tool-level path admission refuses protected references; the DSH shell/file read boundary is not established. |
 | Original-process capture | Implemented and development-verified | Isolated interception, exactly-once forwarding, executable/library identity, protected output admission and acquisition scope admission. |
@@ -490,14 +587,12 @@ report SHA-256. Historical receipts are provenance, not current authority.
 - Authentic live function observation (Phase B) is implemented through the
   operator-authorized bounded tools: six `_GfxSetConstantBuffer` observations and
   an authentic-original differential are retained. Continuous rendering
-  acquisition (Phase D), live `_Gfx*` integration (Phase E) and the live
-  three-way original/GL/Metal differential (Phase F) are not implemented.
-  Multi-frame execution is development-tested with synthetic two-frame
-  workloads; authentic frame sequences and startup execution are not acquired or
-  replayed.
+  acquisition has an exact authentic offscreen result and diagnostic
+  consecutive-frame evidence. Executable menu-frame and startup acquisition,
+  live `_Gfx*` integration and the live three-way differential remain open.
 - The complete authentic menu frame is not currently replayable: the corrected
-  array-prefix admission refuses seven draws until a complete active-interface
-  capture exists. The historical 25-pixel Metal and 18,603-pixel GL results are
+  array-prefix admission refuses seven draws pending proof of equivalent
+  inactivity of the already observed original interface tail. The historical 25-pixel Metal and 18,603-pixel GL results are
   superseded diagnostics. The GL reconstruction discrepancy remains the next
   localization target, and no result is an independent qualification.
 - Shader translation covers the qualified legacy subset only. Sampler-typed
