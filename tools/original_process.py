@@ -268,9 +268,12 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
                                  handle_sigterm=False)
             sample = json.loads(result.stdout)
             receipt["window_probes"].append(sample)
-            if sample.get("checks", {}).get("foreground") is not True or \
-                    sample.get("checks", {}).get("display") is not True or \
-                    ((placed or sample.get("window_count")) and sample.get("ok") is not True):
+            checks = sample.get("checks", {})
+            # A contained window can still be resizing on its first appearance.
+            if checks.get("foreground") is not True or checks.get("display") is not True or \
+                    (sample.get("window_count") and (checks.get("containment") is not True or
+                                                     checks.get("one_window") is not True)) or \
+                    (placed and sample.get("ok") is not True):
                 raise LaunchError("actual game window isolation failed")
             placed = sample.get("ok") is True
             if placed and not receipt["loaded"]:

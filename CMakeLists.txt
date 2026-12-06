@@ -64,7 +64,7 @@ add_executable(eu4-direct-workload tests/direct_workload.mm renderer/workload.mm
 target_include_directories(eu4-direct-workload PRIVATE renderer)
 target_compile_options(eu4-direct-workload PRIVATE
   -fobjc-arc -Wno-deprecated-declarations -Wall)
-target_link_libraries(eu4-direct-workload PRIVATE "-framework OpenGL" "-framework Metal" "-framework Foundation")
+target_link_libraries(eu4-direct-workload PRIVATE "-framework AppKit" "-framework OpenGL" "-framework Metal" "-framework Foundation")
 
 # Trusted host for one reconstructed engine function.
 add_executable(eu4-function-host

@@ -20,6 +20,7 @@ from unittest import mock
 
 from tests import support
 from tools import capture, original_process
+from tools.compare import compare_observations
 from tools.evidence import EvidenceError, sha256_bytes, workload_record
 from tools.replay import replay
 
@@ -36,20 +37,22 @@ class CaptureTests(unittest.TestCase):
         return directory
 
     def render(self, *, depth: bool = False, rgb_texture: bool = False,
-               continuous=False, environment: dict | None = None) -> Path:
+               continuous=False, control=None, environment: dict | None = None) -> Path:
         binary = support.direct(self, "x86_64")
         output = support.scratch(self, prefix="capture-render-")
         command = [str(binary), "--capture", "--input", str(FIXTURE),
                    "--out", str(output)]
         if continuous:
             command.append("--continuous")
+        if control:
+            command.append(f"--{control}")
         if depth:
             command.append("--depth")
         if rgb_texture:
             command.append("--rgb-texture")
         completed = subprocess.run(
             command, env=dict(os.environ, **(environment or {})),
-            capture_output=True, text=True)
+            capture_output=True, text=True, timeout=40)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return output
 
@@ -122,6 +125,71 @@ class CaptureTests(unittest.TestCase):
                 self.assertEqual((report["status"], report["reason"]), ("incomplete", reason))
                 self.assertEqual((rendered / "final.bgra").read_bytes(), expected)
                 self.assertFalse(capture.verify(limited)["ok"])
+
+    def test_native_texture_upload_and_metadata_refusals(self):
+        for control, status, reason in (
+                ("unpack", "unsupported", "target_texture_mutation_unrepresented"),
+                ("metadata", "incomplete", "metadata_limit")):
+            with self.subTest(control=control):
+                directory = self.prepare(mode=4, count=3, submissions=4, max_operations=5)
+                host = self.render(control=control, environment=capture.runtime_environment(directory))
+                report = self.report(directory)
+                self.assertEqual((report["status"], report["reason"]), (status, reason))
+                self.assertEqual((host / "after-boundary.bgra").read_bytes()[:4], bytes((255, 0, 0, 255)))
+                verdict = capture.verify(directory)
+                self.assertFalse(verdict["ok"], verdict)
+                self.assertEqual(verdict["prefix_admitted"], control == "unpack")
+                if control == "unpack":
+                    for field in ("sequence", "first_operation", "operation_end", "thread"):
+                        boundary = report["submissions"][-1]
+                        boundary[field] += 1
+                        (directory / "observation.json").write_text(json.dumps(report))
+                        self.assertFalse(capture.verify(directory)["prefix_admitted"], field)
+                        boundary[field] -= 1
+
+    def test_native_consecutive_presentations(self):
+        directory = self.prepare(frames=2, skip_presentations=1, max_operations=8)
+        self.render(control="drawable", environment=capture.runtime_environment(directory))
+        verdict = capture.verify(directory)
+        self.assertTrue(verdict["ok"], verdict)
+        self.assertEqual(self.report(directory)["start_presentation"], 2)
+        manifest = json.loads((directory / "observations.json").read_bytes())
+        workload = json.loads((directory / "workload.json").read_bytes())
+        ops = workload["operations"]
+        self.assertEqual([op["kind"] for op in ops], ["clear", "clear", "frame", "clear", "draw", "frame"])
+        offscreen = next(t for t in workload["targets"] if t["id"] == ops[1]["target"])
+        self.assertEqual(ops[4]["texture_bindings"][0]["texture"], offscreen["color_texture"])
+        schedule = [(i["operation"], i["target"]) for i in manifest["observations"]]
+        self.assertEqual(schedule, [(1, 0), (4, 0)])
+        for image, pixel in zip(manifest["observations"], (b"\x00\x00\xff\xff", b"\xff\x00\x00\xff"), strict=True):
+            self.assertEqual((directory / image["file"]).read_bytes(), pixel * 16)
+        output = support.scratch(self)
+        result = replay("gl", directory, output, observations=schedule)
+        self.assertTrue(result["ok"], result)
+        actual = json.loads((output / "observations.json").read_bytes())
+        comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
+        self.assertTrue(comparison["exact"], comparison)
+
+        for variant in ("draw", "scissor", "mask"):
+            with self.subTest(variant=variant):
+                scratch = support.scratch(self) / "capture"
+                shutil.copytree(directory, scratch)
+                report = self.report(scratch)
+                malformed = json.loads((scratch / "workload.json").read_bytes())
+                second = malformed["operations"][3]
+                if variant == "draw":
+                    malformed["operations"][3] = malformed["operations"][4]
+                    event = report["submissions"][3]
+                    report["submissions"][3] = dict(report["submissions"][4],
+                        **{k: event[k] for k in ("sequence", "first_operation", "operation_end")})
+                elif variant == "scissor":
+                    second["state"]["scissor"].update(enabled=True, box=[0, 0, 1, 1])
+                else:
+                    second["state"]["color_mask"][3] = 0
+                support.write_workload(scratch, malformed)
+                self._rebind_workload(scratch, report)
+                (scratch / "observation.json").write_text(json.dumps(report))
+                self.assertIn("post-swap drawable", " ".join(capture.verify(scratch)["problems"]))
 
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         summary = capture.verify(directory)
@@ -291,6 +359,15 @@ class CaptureTests(unittest.TestCase):
             (lambda r, d: r["process"].update(sha256=capture.target()["sha256"]),
              "not the requested executable"),
             (lambda r, d: r["submissions"][0]["after"].update(attachment_name=0), "continuity failed"),
+            (lambda r, d: r["submissions"][0]["interface"].update(vertex_sha256="0" * 64),
+             "shader identities disagree"),
+            (lambda r, d: r["submissions"][0]["interface"].update(native_program=0),
+             "shader identities disagree"),
+            (lambda r, d: r["submissions"][0]["interface"]["uniforms"][0].update(extent=22),
+             "active uniform interface disagrees"),
+            (lambda r, d: next(u for u in r["submissions"][0]["interface"]["uniforms"]
+                               if u["name"] == "MapSampler").update(unit=1),
+             "active uniform interface disagrees"),
             (lambda r, d: r.update(submissions=[]), "submission sequence"),
             (lambda r, d: r["submissions"][0]["native_buffers"].__setitem__(0, "buffer/1/9"),
              "conflicting native allocation"),

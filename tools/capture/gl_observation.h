@@ -68,7 +68,7 @@ typedef struct {
     int32_t *locations;
     Eu4Bytes values;
     uint32_t components;
-    int32_t probe_location;
+    int32_t sampler_unit, probe_location;
     float probe_value[4];
 } Eu4GlUniformWitness;
 

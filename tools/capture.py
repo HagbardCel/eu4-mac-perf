@@ -33,7 +33,8 @@ SELECTORS = {"caller_rva": (0, 2**63 - 1), "mode": (0, 0xFFFF),
              "expected_width": (1, 8192), "expected_height": (1, 8192),
              "submissions": (1, 100000), "max_operations": (1, 100000),
              "max_bytes": (1, 2**31), "duration_ms": (1, 120000), "start_clear": (1, 1),
-             "uniform_probe": (0, 511), "frames": (1, 16), "startup": (1, 1)}
+             "uniform_probe": (0, 511), "frames": (1, 16), "startup": (1, 1),
+             "skip_presentations": (1, 100000)}
 CONTINUITY_FIELDS = (
     "draw_framebuffer", "read_framebuffer", "draw_buffer", "read_buffer",
     "attachment_type", "attachment_level", "attachment_name", "format", "width",
@@ -157,6 +158,9 @@ def _verify(directory: Path | str, *, current: bool = False
     try:
         _verify_request(request, problems, current)
         _verify_observation(request, observation, retained, problems)
+        if sum(len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode()) + 1
+               for field in ("submissions", "lifecycle") for row in observation.get(field, [])) > 16 * 2**20:
+            raise EvidenceError("the retained submission and lifecycle metadata exceeds its limit")
         if status == "complete" or prefix:
             if "submissions" in observation and projection != ("prefix" if prefix else "complete"):
                 raise EvidenceError("the acquisition has no canonical projection witness")
@@ -177,7 +181,10 @@ def _verify(directory: Path | str, *, current: bool = False
                         or launch["loaded"] is not True or launch["observed"] is not True
                         or launch["failure"] is not None or not probes or probes[-1]["ok"] is not True
                         or any(p["pid"] != observation["pid"] or p["checks"]["foreground"] is not True
-                               or p["checks"]["display"] is not True for p in probes)
+                               or p["checks"]["display"] is not True
+                               or (p["window_count"] and (p["checks"]["containment"] is not True
+                                                          or p["checks"]["one_window"] is not True))
+                               for p in probes)
                         or any(launch["cleanup"].get(key) is not True for key in ("terminated", "reaped"))
                         or launch["settings"]["restored"] is not True):
                     problems.append("the acquisition has no matching verified isolation receipt")
@@ -210,6 +217,8 @@ def _verify_original_process(process: dict, problems: list[str]) -> None:
 def _selection_problem(selection: dict) -> str | None:
     if "startup" in selection and "frames" not in selection:
         return "startup needs a frame boundary"
+    if "skip_presentations" in selection and ("frames" not in selection or "startup" in selection):
+        return "skipped presentations need a non-startup frame request"
     if "frames" in selection and selection.keys() & {
             "submissions", "caller_rva", "start_clear", "mode", "first", "count",
             "expected_width", "expected_height"}:
@@ -319,12 +328,14 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     drawable = None
     needs_clear = False
     relations = _relations(workload)
+    digests = {row["id"]: row["sha256"] for row in workload["resources"]}
+    programs = {row["id"]: row for row in workload["programs"]}
     used = set(relations["consumers"])
-    used.update(stage["source"] for program in workload["programs"]
-                for stage in (program["vertex"], program["fragment"]))
+    used.update(program[stage]["source"] for program in programs.values()
+                for stage in ("vertex", "fragment"))
     used.update(t["initial_color"]["blob"] for t in workload["targets"]
                 if "initial_color" in t)
-    if used != {row["id"] for row in workload["resources"]}:
+    if used != digests.keys():
         problems.append("acquired resource declarations differ from consumed resources")
 
     events = observation.get("submissions")
@@ -355,6 +366,10 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         for field in ("pid", "thread"):
             if not _integer(observation.get(field)) or observation[field] <= 0:
                 problems.append(f"invalid acquisition {field}")
+    if frame_request and not selection.get("startup"):
+        skipped = selection.get("skip_presentations", 0)
+        if observation.get("start_presentation", None if skipped else 1) != skipped + 1:
+            problems.append("the observed starting presentation disagrees with the request")
     expected = selection.get("submissions", 1)
     if not isinstance(events, list) or not events or \
             not _integer(observation.get("submission_count")) or \
@@ -475,9 +490,30 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                              ("active_uniforms", len(uniforms) + len(samplers))):
             if not _integer(event.get(field)) or event[field] != count:
                 problems.append(f"{field} disagrees with acquired descriptors")
-        bindings = op["texture_bindings"]
-        if {item["unit"] for item in bindings} != {item["unit"] for item in samplers}:
+        bindings = {item["unit"]: item["texture"] for item in op["texture_bindings"]}
+        if bindings.keys() != {item["unit"] for item in samplers}:
             problems.append("captured texture bindings and sampler units disagree")
+        elif modern:
+            interface = event["interface"]
+            program = programs[op["program"]]
+            if not _integer(interface["native_program"]) or interface["native_program"] <= 0 or \
+                    interface["native_program"] != event["native_program"] or any(
+                        interface[f"{stage}_sha256"] != digests[program[stage]["source"]]
+                        for stage in ("vertex", "fragment")):
+                problems.append("the shader identities disagree with the native interface")
+            float_types = (0x1406, 0x8B50, 0x8B51, 0x8B52)
+            expected = {u["name"]: (float_types[u["rows"] - 1], u["elements"]) for u in uniforms}
+            sampler_types = {0x0DE1: 0x8B5E, 0x8513: 0x8B60}
+            units = {s["name"]: s["unit"] for s in samplers}
+            expected.update({name: (sampler_types[relations["textures"][bindings[unit]]["target"]], 1)
+                             for name, unit in units.items()})
+            active = interface["uniforms"]
+            if len(active) != len(expected) or any(
+                    expected.pop(u["name"], None) != (u["type"], u["extent"]) or
+                    len(u["locations"]) != u["extent"] or
+                    any(not _integer(location) or location < 0 for location in u["locations"]) or
+                    ("unit" in u and u["unit"] != units.get(u["name"])) for u in active):
+                problems.append("the active uniform interface disagrees with acquired descriptors")
         for field in ("mode", "first", "count"):
             if field in start_selection and op["draw"][field] != start_selection[field]:
                 problems.append(f"the observed {field} does not satisfy the request")

@@ -256,19 +256,21 @@ static Eu4Status collect_continuity(Eu4GlObservation *observation, int phase,
     }
     if (observation->scope == EU4_GL_SCOPE_CAPTURE && witness->draw_framebuffer == 0) {
         GLint extent[2] = {0};
-        if (witness->draw_buffer != GL_BACK ||
-            CGLGetParameter((CGLContextObj)observation->context,
-                            kCGLCPSurfaceBackingSize, extent) != kCGLNoError ||
+        CGLError backing = CGLGetParameter((CGLContextObj)observation->context,
+                                            kCGLCPSurfaceBackingSize, extent);
+        witness->samples = query_int(GL_SAMPLES);
+        if (witness->draw_buffer != GL_BACK || backing != kCGLNoError ||
             extent[0] <= 0 || extent[1] <= 0 ||
             extent[0] > EU4_GL_MAX_EXTENT || extent[1] > EU4_GL_MAX_EXTENT ||
-            query_int(GL_SAMPLES) > 1)
-            return unsupported(reason, reason_size, "drawable_back_buffer_unobserved");
+            witness->samples > 1)
+            return unsupported(reason, reason_size,
+                "drawable_back_buffer_unobserved buffer=0x%x extent=%dx%d samples=%d cgl=%d",
+                witness->draw_buffer, extent[0], extent[1], witness->samples, backing);
         witness->width = extent[0];
         witness->height = extent[1];
         witness->framebuffer_status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
         if (witness->framebuffer_status != GL_FRAMEBUFFER_COMPLETE)
             return unsupported(reason, reason_size, "drawable_incomplete");
-        witness->samples = query_int(GL_SAMPLES);
         witness->depth_type = query_int(GL_DEPTH_BITS) ? GL_RENDERBUFFER : GL_NONE;
         witness->stencil_type = query_int(GL_STENCIL_BITS) ? GL_RENDERBUFFER : GL_NONE;
         if (query_int(GL_RED_BITS) == 8 && query_int(GL_GREEN_BITS) == 8 &&
@@ -1022,7 +1024,7 @@ static Eu4Status collect_interface(Eu4GlObservation *observation, GLuint program
         GLsizei length = 0;
         glGetActiveUniform(program, (GLuint)i, sizeof(row->name), &length,
                            &row->extent, &row->type, row->name);
-        row->probe_location = -1;
+        row->sampler_unit = row->probe_location = -1;
         observation->interface_count[phase]++;
         if (row->extent < 1 || row->extent > 512 || length < 1 ||
             length >= (GLsizei)sizeof(row->name) || !simple_uniform_name(row->name))
@@ -1044,6 +1046,9 @@ static Eu4Status collect_interface(Eu4GlObservation *observation, GLuint program
             if (location >= 0 && values)
                 glGetUniformfv(program, location, values + (size_t)element * row->components);
         }
+        if ((row->type == GL_SAMPLER_2D || row->type == GL_SAMPLER_CUBE) &&
+            row->locations[0] >= 0)
+            glGetUniformiv(program, row->locations[0], &row->sampler_unit);
         if (suffix && observation->uniform_probe > 0) {
             row->probe_location = uniform_location(program, row->name, suffix,
                                                     observation->uniform_probe - 1);
@@ -1056,7 +1061,7 @@ static Eu4Status collect_interface(Eu4GlObservation *observation, GLuint program
 
 static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                                   Eu4Workload *workload, Eu4DrawOperation *draw,
-                                  uint32_t program, int phase, GLint count,
+                                  int phase, GLint count,
                                   uint32_t attachment, char *reason,
                                   size_t reason_size) {
     Eu4Uniform *uniforms = take(observation, (size_t)count * sizeof(Eu4Uniform));
@@ -1096,12 +1101,11 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                                    "unsupported_uniform_type %s", name);
             }
             GLint location = active->locations[0];
-            GLint unit = -1;
+            GLint unit = active->sampler_unit;
             if (location < 0) {
                 return unsupported(reason, reason_size,
                                    "uniform_location_missing %s", name);
             }
-            glGetUniformiv(program, location, &unit);
             if (unit < 0 || unit >= max_units) {
                 return unsupported(reason, reason_size,
                                    "sampler_unit_unsupported %d", (int)unit);
@@ -1350,7 +1354,7 @@ static Eu4Status observe_state(Eu4GlObservation *observation, int phase,
         }
         if (status == EU4_OK) {
             status = collect_uniforms(
-                observation, workload, draw, (GLuint)program, phase,
+                observation, workload, draw, phase,
                 uniforms < 0 ? 0 : uniforms,
                 observation->continuity[phase].attachment_name, reason,
                 reason_size);

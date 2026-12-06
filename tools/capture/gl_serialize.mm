@@ -81,6 +81,7 @@ NSDictionary *eu4_gl_interface_record(const Eu4GlObservation *observation, bool 
         }
         NSMutableDictionary *entry = [@{@"name": text(uniform.name), @"type": @(uniform.type),
             @"extent": @(uniform.extent), @"locations": locations} mutableCopy];
+        if (uniform.sampler_unit >= 0) entry[@"unit"] = @(uniform.sampler_unit);
         if (diagnostic) entry[@"values"] = values;
         if (observation->uniform_probe && strstr(uniform.name, "[0]")) {
             NSUInteger bytes = uniform.probe_location < 0 ? 0 : uniform.components * sizeof(float);

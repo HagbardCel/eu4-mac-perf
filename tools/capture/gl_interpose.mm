@@ -46,7 +46,7 @@ typedef struct {
     uint32_t frames;
     uint32_t max_operations;
     uint64_t max_bytes;
-    uint32_t duration_ms;
+    uint32_t duration_ms, skip_presentations;
     int32_t uniform_probe;
     char directory[EU4_PATH_CAP];
     char request_sha256[65];
@@ -219,7 +219,7 @@ static void initialise(void) {
         @"submissions": @[@1, @100000], @"max_operations": @[@1, @100000],
         @"max_bytes": @[@1, @(2LL << 30)], @"duration_ms": @[@1, @120000],
         @"start_clear": @[@1, @1], @"uniform_probe": @[@0, @511],
-        @"frames": @[@1, @16], @"startup": @[@1, @1],
+        @"frames": @[@1, @16], @"startup": @[@1, @1], @"skip_presentations": @[@1, @100000],
     };
     for (NSString *key in selection) {
         NSArray *range = bounds[key];
@@ -241,7 +241,9 @@ static void initialise(void) {
     g_config.uniform_probe = selection[@"uniform_probe"] ? [selection[@"uniform_probe"] intValue] + 1 : 0;
     if ((g_config.start_clear || g_config.frames) &&
         (selection[@"mode"] || selection[@"first"] || selection[@"count"])) return;
-    if (g_config.startup && !g_config.frames) return;
+    g_config.skip_presentations = [selection[@"skip_presentations"] unsignedIntValue];
+    if ((g_config.startup && !g_config.frames) ||
+        (g_config.skip_presentations && (!g_config.frames || g_config.startup))) return;
     if (g_config.frames && (selection[@"submissions"] || selection[@"caller_rva"] ||
                             g_config.start_clear || selection[@"expected_width"] ||
                             selection[@"expected_height"])) return;
@@ -424,6 +426,7 @@ struct Transaction {
 };
 static std::atomic<Transaction *> g_acquisition;
 static bool g_finished;
+static uint32_t g_presentations;
 
 static void start(Transaction &tx, void *caller) {
     tx.start_ms = monotonic_ms();
@@ -667,8 +670,11 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             g_flush(context, selector);
             pthread_mutex_lock(&g_transaction_lock);
             if (!g_finished && !g_acquisition && g_config.enabled && g_config.frames &&
-                !g_config.startup && current && CGLGetCurrentContext() == context.CGLContextObj)
+                !g_config.startup && current && CGLGetCurrentContext() == context.CGLContextObj &&
+                ++g_presentations == g_config.skip_presentations + 1) {
                 begin_transaction(nullptr, @"after_present");
+                g_acquisition.load()->report[@"start_presentation"] = @(g_presentations);
+            }
         }
         pthread_mutex_unlock(&g_transaction_lock);
     }
@@ -684,6 +690,8 @@ static void observe_activation(NSOpenGLContext *context, SEL selector) {
         @autoreleasepool {
             begin_transaction(nullptr, @"context_activation");
             g_acquisition.load()->report[@"context_class"] = NSStringFromClass(context.class);
+            g_acquisition.load()->report[@"activated_context"] =
+                [NSString stringWithFormat:@"%p", CGLGetCurrentContext()];
         }
     }
     pthread_mutex_unlock(&g_transaction_lock);
@@ -824,7 +832,9 @@ static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *calle
             }
         }
         if (tx.failure) event[@"reason"] = tx.failure;
-        if (g_config.frames && tx.failure && [tx.status isEqual:@"unsupported"]) {
+        // A bounded interface probe can outlive replay refusal without resuming projection.
+        if ((g_config.frames || g_config.uniform_probe) && tx.failure &&
+            [tx.status isEqual:@"unsupported"]) {
             tx.unrepresented = tx.unrepresented ?: tx.failure;
             tx.failure = nil;
             tx.status = @"failed";
@@ -904,9 +914,13 @@ static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_st
             Transaction &tx = *g_acquisition.load();
             uint64_t thread = 0;
             pthread_threadid_np(NULL, &thread);
-            if (thread != tx.thread || CGLGetCurrentContext() != tx.context) {
+            CGLContextObj current = CGLGetCurrentContext();
+            if (thread != tx.thread || current != tx.context) {
                 tx.status = @"incomplete";
                 tx.failure = @"resource_context_or_thread_changed";
+                tx.report[@"resource_conflict"] = @{@"thread": @(thread),
+                    @"context": [NSString stringWithFormat:@"%p", current], @"kind": kind,
+                    @"name": @(name), @"action": action};
             } else {
                 if ([kind isEqual:@"texture"] && ![action isEqual:@"delete"] &&
                     eu4_gl_target_texture(&tx.acquisition, name)) {
