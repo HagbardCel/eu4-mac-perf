@@ -313,18 +313,18 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         return
     selection = request["selection"]
     ops = workload["operations"]
-    target_by_id = {row["id"]: row for row in workload["targets"]}
+    targets = {row["id"]: (i, row) for i, row in enumerate(workload["targets"])}
     frame_request = selection.get("frames", 0)
     frame_keys = []
     drawable = None
-    declared = {row["id"] for row in workload["resources"]}
+    needs_clear = False
     relations = _relations(workload)
     used = set(relations["consumers"])
     used.update(stage["source"] for program in workload["programs"]
                 for stage in (program["vertex"], program["fragment"]))
     used.update(t["initial_color"]["blob"] for t in workload["targets"]
                 if "initial_color" in t)
-    if used != declared:
+    if used != {row["id"] for row in workload["resources"]}:
         problems.append("acquired resource declarations differ from consumed resources")
 
     events = observation.get("submissions")
@@ -368,7 +368,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         position = row["before_submission"]
         if not _integer(position) or not edge <= position < len(events) or \
                 row["kind"] not in ("buffer", "texture") or \
-                row["action"] not in ("storage", "content", "delete") or \
+                row["action"] not in ("storage", "content", "opaque", "delete") or \
                 not _integer(row["name"]) or row["name"] <= 0 or not _integer(row["generation"]):
             raise EvidenceError("the resource lifecycle witness is malformed")
         lifecycle.setdefault(position, []).append(row)
@@ -390,23 +390,22 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     for sequence, event in enumerate(events):
         for row in lifecycle.get(sequence, ()):
             key = f'{row["kind"]}/{row["name"]}'
-            generation = generations.get(key, 0) + (row["action"] != "content")
+            generation = generations.get(key, 0) + (row["action"] in ("storage", "delete"))
             if row["generation"] != generation:
                 raise EvidenceError("unwitnessed resource generation transition")
             generations[key] = generation
             uploads.discard(key)
             if row["kind"] == "texture" and row["action"] == "content":
                 uploads.add(key)
-        if prefix and offset == len(ops):
-            if event.get("reason") and event.get("forwarded") is True:
-                break
-            raise EvidenceError("the projected prefix has no witnessed refusal boundary")
         end = event["operation_end"]
         if event["sequence"] != sequence or event["first_operation"] != offset or \
-                event["forwarded"] is not True or not _integer(end) or not offset < end <= len(ops):
+                event["forwarded"] is not True or not _integer(end) or \
+                event.get("thread") != observation.get("thread"):
+            raise EvidenceError("the submission sequence has broken operation or thread continuity")
+        if prefix and offset == len(ops) and end == offset and event.get("reason"):
+            break
+        if not offset < end <= len(ops):
             raise EvidenceError("the submission sequence has broken operation continuity")
-        if event.get("thread") != observation.get("thread"):
-            problems.append("submission thread disagrees with the transaction")
         start_selection = selection if sequence == 0 else {}
         before = event["before"]
         op = ops[end - 1]
@@ -417,16 +416,19 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                     any(before.get(key) != drawable[1][key] for key in CONTINUITY_FIELDS):
                 raise EvidenceError("the presentation witness has broken continuity")
             frame_keys.append((end - 2, drawable[0]))
-            offset = end
+            needs_clear, offset = True, end
             continue
         _verify_continuity(event, start_selection, problems)
         context = before["context"] if context is None else context
         if before["context"] != context:
             problems.append("submission context disagrees with the transaction")
-        target = target_by_id[op["target"]]
+        target_index, target = targets[op["target"]]
         modern = "submissions" in observation
         if before["draw_framebuffer"] == 0:
-            drawable = (list(target_by_id).index(op["target"]), before)
+            if needs_clear and (op["kind"] != "clear" or op["mask"] != 0x4000
+                                or op["state"]["scissor"]["enabled"] or not all(op["state"]["color_mask"])):
+                raise EvidenceError("post-swap drawable contents require a full color clear")
+            needs_clear, drawable = False, (target_index, before)
             if modern and event.get("native_target") != "drawable":
                 raise EvidenceError("contradictory drawable witness")
         elif modern and (allocation("texture", target["color_texture"], event["native_target"])
@@ -481,17 +483,13 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                 problems.append(f"the observed {field} does not satisfy the request")
     if offset != len(ops):
         problems.append("the workload has operations outside the witnessed sequence")
-    if prefix:
-        if [(image["operation"], image["target"]) for image in images] != frame_keys:
-            problems.append("the prefix image has the wrong operation or target association")
-        return
-    if frame_request:
+    if not prefix and frame_request:
         start = "context_activation" if selection.get("startup") else "after_present"
         if len(frame_keys) != frame_request or ops[-1]["kind"] != "frame" or \
                 observation.get("start") != start:
             problems.append("the presentation boundaries disagree with the request")
-    else:
-        frame_keys = [(offset - 1, list(target_by_id).index(ops[-1]["target"]))]
+    elif not prefix:
+        frame_keys = [(offset - 1, targets[ops[-1]["target"]][0])]
     if [(image["operation"], image["target"]) for image in images] != frame_keys:
         problems.append("the observation has the wrong operation or target association")
 

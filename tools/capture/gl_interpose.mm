@@ -627,7 +627,8 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             Eu4Status status = eu4_gl_observe_present(&observation, reason, sizeof(reason));
             NSMutableDictionary *event = [@{@"sequence": @(tx->submissions.count),
                 @"kind": @"NSOpenGLContext.flushBuffer", @"thread": @(thread),
-                @"side": @"before_swap", @"frame": @(tx->frames)} mutableCopy];
+                @"side": @"before_swap", @"frame": @(tx->frames),
+                @"first_operation": @(tx->acquisition.operations.count)} mutableCopy];
             NSDictionary *drawable = tx->acquisition.target_ids[@"drawable"];
             const Eu4GlContinuity &witness = observation.continuity[0];
             bool replayable = status == EU4_OK && !tx->unrepresented && !tx->drawable_needs_clear &&
@@ -638,11 +639,10 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
                 !witness.depth_type && !witness.stencil_type &&
                 tx->acquisition.operations.count < g_config.max_operations;
             if (replayable) {
-                event[@"first_operation"] = @(tx->acquisition.operations.count);
                 tx->acquisition.output = drawable[@"id"];
                 [tx->acquisition.operations addObject:@{@"kind": @"frame"}];
-                event[@"operation_end"] = @(tx->acquisition.operations.count);
             }
+            event[@"operation_end"] = @(tx->acquisition.operations.count);
             if (status == EU4_OK) {
                 event[@"before"] = eu4_gl_continuity_record(&observation, 0);
                 event[@"image"] = record_image(*tx, observation, 0, replayable);
@@ -911,7 +911,7 @@ static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_st
                 if ([kind isEqual:@"texture"] && ![action isEqual:@"delete"] &&
                     eu4_gl_target_texture(&tx.acquisition, name)) {
                     tx.status = @"unsupported";
-                    tx.failure = @"target_texture_cpu_mutation_unrepresented";
+                    tx.failure = @"target_texture_mutation_unrepresented";
                 }
                 NSString *key = [NSString stringWithFormat:@"%@/%u", kind, name];
                 unsigned generation = [tx.acquisition.generations[key] unsignedIntValue];
@@ -983,8 +983,9 @@ static void capture_tex_sub_image(GLenum target, GLint level, GLint x, GLint y,
                                   GLenum type, const void *pixels) {
     GLuint name = texture_binding(target);
     glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
-    if (level == 0 && pixels && (!name || !binding(GL_PIXEL_UNPACK_BUFFER_BINDING)))
-        lifecycle(@"texture", name, @"content", false);
+    if (name && level == 0)
+        lifecycle(@"texture", name, pixels && !binding(GL_PIXEL_UNPACK_BUFFER_BINDING)
+                  ? @"content" : @"opaque", false);
 }
 
 static void capture_delete_textures(GLsizei count, const GLuint *names) {

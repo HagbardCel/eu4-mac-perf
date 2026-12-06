@@ -144,6 +144,29 @@ protected inventory matched the pre-run digest
 after restoration, and resource controls were rerun with independent scratch
 copies.
 
+### Second corrective review
+
+The protected inventory was reproduced at 3,816 files with the restored
+digest above. Binding agent instructions now require an independently owned
+scratch copy before mutating any workload.
+
+| Finding | Disposition |
+| --- | --- |
+| R18 | Offset-zero pixel-unpack uploads reach target continuity checks. An x86-64 variant of the existing fixture demonstrated original forwarding and rejected complete admission while preserving the prefix. The retained previous interposer incorrectly admitted the same experiment. The maintained fixture extension remains open. |
+| R19 | Verification now requires an unscissored color clear with all channels writable on first drawable use after presentation. An assembled two-frame record passed. Draw-first, scissored, and channel-masked variants were rejected. Native presentation remains unverified. |
+| R20 | Native shader and active-interface correspondence controls remain open. |
+| R21 | A witnessed CPU upload supports effective-state reconstruction. Authentic producer coverage remains necessary for stronger causal attribution. |
+| R22 | A partially mutated projection remains ineligible for prefix retention. Where the projection stays intact, an unsupported later operation can leave a diagnostic prefix. |
+| R23 | A refusal must have the expected sequence, operation range and thread. Controls corrupting any one of these fields were refused. |
+| R24 | The 16 MiB bound counts individually serialized submission and lifecycle records plus one byte per record. Independent budget verification and native exhaustion controls remain open. |
+| R25 | A maintained native consecutive-presentation control remains open. |
+
+| Second-review diagnostic | SHA-256 |
+| --- | --- |
+| `research/continuous-pbo-20cmajxe/control.json` | `7d000c7d8f7a763724030067efd926cef5349a2639c316217d51973b30519117` |
+| `research/continuous-review-0wr7g0hz/post-swap-admission.json` | `0c8ec06fd4c9bf51a508311aab74f54ed5db21986b656d387dcbbd6e37e83f0c` |
+| `research/continuous-prefix-421e1qdt/control.json` | `75fb32a56e627df9f1df02ef4c1c946d07e726e650be650f54bd8fc5e4d9e995` |
+
 ## Phase C incremental execution closure (2026-12-05)
 
 The corrected Phase A–C source closure is frozen at

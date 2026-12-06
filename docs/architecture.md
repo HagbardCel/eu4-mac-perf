@@ -116,7 +116,9 @@ projection in `tools/capture/gl_serialize.mm`.
 The original interposer owns one bounded transaction. Its native names and
 observed allocation generations map to canonical resource identities. Shader
 and resource payloads are immutable once declared. Effective buffer and
-sampled texture changes are projected as ordered updates. Target-backed
+sampled texture changes are projected as ordered updates. A witnessed CPU
+upload supports an effective-state projection. Proven causal attribution
+also requires producer-route coverage for the acquisition scope. Target-backed
 textures retain their identity across producing and sampling draws. A
 presentation observation comes from the back buffer before the Cocoa swap.
 The witness tracks presentation separately from the workload projection so an
@@ -132,9 +134,11 @@ operator-held display lease. [Acquisition evidence](evidence.md#raw-acquisition-
 An unsupported submission can end the canonical projection while observation
 continues for diagnostic presentation boundaries. Verification admits the
 established prefix through the same loader and keeps its incomplete status.
-The retained payload budget and separate submission/lifecycle metadata budget
-apply to saved evidence. The external process deadline bounds the original
-process across observation and artifact finalization.
+The 16 MiB metadata budget counts each individually serialized submission
+or lifecycle record plus one byte per record. The full receipt, temporary GL
+allocations and resource payloads are outside that metadata budget. Resource
+and image retention use the payload budget, and the external process deadline
+bounds observation and finalization.
 
 The renderer exposes the shared bind-before-submit operation (`gl_bind`) and the
 legacy context helper, so the native capture fixture reuses ordinary prepared

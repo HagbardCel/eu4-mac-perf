@@ -357,3 +357,8 @@ The corrective diff adds 433 and removes 431 physical maintained lines.
 Selector and finalization consolidation funds most of the strengthened
 admission, lifecycle and evidence correspondence. Native drawable acceptance
 and some maintained provenance controls remain open.
+
+The second corrective pass adds 27 maintained lines and removes 28,
+reducing the draft to **35,451 LOC**, two below the approved ceiling. Native
+interception adds 7 and removes 6. Python evidence admission adds 20 and
+removes 22.
