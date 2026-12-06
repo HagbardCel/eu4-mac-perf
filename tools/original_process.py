@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from tools import process
-from tools.evidence import admit_output, admitted_output_file, sha256_file
+from tools.evidence import admit_output, admitted_output_file, sha256_bytes, sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET = REPO_ROOT / "docs/knowledge/target.json"
@@ -213,7 +213,8 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         raise LaunchError("capture requires a fresh prepared request directory")
     executable = executable.resolve()
     library = library.resolve()
-    prepared = json.loads(admitted_output_file(directory / "request.json", directory).read_bytes())
+    request_bytes = admitted_output_file(directory / "request.json", directory).read_bytes()
+    prepared = json.loads(request_bytes)
     display = request["display"]
     if not lease_fds or not 1 <= duration <= 120 or display_env.get("EU4_DISPLAY_MODE") != "background":
         raise LaunchError("capture requires the bounded background display session")
@@ -240,11 +241,13 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
     settings = Path(request["settings_path"])
     before = settings.read_bytes() if settings.is_file() else None
     deadline = time.monotonic() + duration
-    receipt = {"executable": str(executable), "library": str(library),
-               "library_sha256": prepared["library"]["sha256"], "window_probes": [],
-               "settings": None, "cleanup": None, "observed": False, "loaded": False}
-    def cancel(signum, _frame):
-        raise SystemExit(128 + signum)
+    receipt = dict(prepared, request_sha256=sha256_bytes(request_bytes), window_probes=[],
+                   settings=None, observed=False, loaded=False)
+    cancelled = False
+
+    def cancel(_signum, _frame):
+        nonlocal cancelled
+        cancelled = True
 
     previous = signal.signal(signal.SIGTERM, cancel)
     game = None
@@ -252,14 +255,17 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
     try:
         with (directory / "game.stdout").open("xb") as stdout, \
                 (directory / "game.stderr").open("xb") as stderr:
+            if cancelled:
+                raise LaunchError("capture cancelled before launch")
             game = subprocess.Popen([str(executable)], cwd=executable.parent, env=env,
                                     stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
                                     pass_fds=lease_fds, start_new_session=True)
         receipt["pid"] = game.pid
         observation = directory / "observation.json"
         placed = False
-        while game.poll() is None and (remaining := deadline - time.monotonic()) > 10:
-            result = process.run(command + ["--pid", str(game.pid)], timeout=min(remaining - 10, 2))
+        while not cancelled and game.poll() is None and (remaining := deadline - time.monotonic()) > 10:
+            result = process.run(command + ["--pid", str(game.pid)], timeout=min(remaining - 10, 2),
+                                 handle_sigterm=False)
             sample = json.loads(result.stdout)
             receipt["window_probes"].append(sample)
             if sample.get("checks", {}).get("foreground") is not True or \
@@ -269,7 +275,7 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
             placed = sample.get("ok") is True
             if placed and not receipt["loaded"]:
                 maps = process.run(["/usr/sbin/lsof", "-a", "-p", str(game.pid), "-d", "txt", "-Fn"],
-                                   timeout=min(remaining - 10, 2))
+                                   timeout=min(remaining - 10, 2), handle_sigterm=False)
                 receipt["loaded"] = all("n" + path in maps.stdout.splitlines() for path in
                     (str(library), display["placement_library"], display["isolation_library"]))
             if observation.is_file() and placed and receipt["loaded"]:
@@ -288,18 +294,25 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
     except (OSError, ValueError, TimeoutError, LaunchError) as error:
         failure = str(error)
     finally:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         try:
-            cleanup = _stop_game(game.pid if game else None, owner_exited=False, deadline=deadline)
-            if game and cleanup["terminated"]:
-                game.wait(timeout=max(0.1, deadline - time.monotonic()))
-                cleanup["reaped"] = True
-            receipt["cleanup"] = cleanup
-            if cleanup["terminated"]:
-                receipt["settings"] = _restore_settings(settings, before)
-            receipt["failure"] = failure
-            receipt["ok"] = (receipt["observed"] and cleanup["terminated"] and cleanup["reaped"] and
-                             receipt["settings"]["restored"] and failure is None)
+            cleanup = {"started": game is not None, "terminated": False, "reaped": False}
+            try:
+                if game and game.poll() is None:
+                    game.terminate()
+                    try:
+                        game.wait(timeout=max(0, min(TERMINATION_GRACE, deadline - time.monotonic())))
+                    except subprocess.TimeoutExpired:
+                        game.kill()
+                        game.wait(timeout=max(0, deadline - time.monotonic()))
+                cleanup["terminated"] = game is None or game.poll() is not None
+                cleanup["reaped"] = game is not None and cleanup["terminated"]
+                if cleanup["terminated"]:
+                    receipt["settings"] = _restore_settings(settings, before)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                cleanup["reason"] = str(error)
+            receipt.update(cleanup=cleanup, failure="capture cancelled" if cancelled else failure)
+            receipt["ok"] = (receipt["observed"] and cleanup["reaped"] and
+                             (receipt["settings"] or {}).get("restored") is True and receipt["failure"] is None)
             with (directory / "launch-receipt.json").open("x", encoding="utf-8") as file:
                 json.dump(receipt, file, indent=2, sort_keys=True)
         finally:

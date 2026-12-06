@@ -107,6 +107,12 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertNotEqual((output / "result.bgra").read_bytes(), expected)
 
+        prefix = self.prepare(mode=4, count=3, submissions=4, max_operations=5)
+        self.render(continuous=True, environment=capture.runtime_environment(prefix))
+        verdict = capture.verify(prefix)
+        self.assertTrue(verdict["prefix_admitted"], verdict)
+        self.assertFalse(verdict["ok"])
+
         for bounds, reason in (({"max_operations": 2}, "operation_limit"),
                                ({"max_bytes": 100}, "byte_limit")):
             with self.subTest(reason=reason):
@@ -286,6 +292,8 @@ class CaptureTests(unittest.TestCase):
              "not the requested executable"),
             (lambda r, d: r["submissions"][0]["after"].update(attachment_name=0), "continuity failed"),
             (lambda r, d: r.update(submissions=[]), "submission sequence"),
+            (lambda r, d: r["submissions"][0]["native_buffers"].__setitem__(0, "buffer/1/9"),
+             "conflicting native allocation"),
             (lambda r, d: (r["submissions"][0]["before"].update(samples=True), r["submissions"][0]["after"].update(samples=True)),
              "sample count is invalid"),
         ]:

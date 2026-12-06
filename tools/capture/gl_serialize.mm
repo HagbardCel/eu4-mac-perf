@@ -67,20 +67,21 @@ NSDictionary *eu4_gl_continuity_record(const Eu4GlObservation *observation,
     };
 }
 
-NSDictionary *eu4_gl_interface_record(const Eu4GlObservation *observation) {
+NSDictionary *eu4_gl_interface_record(const Eu4GlObservation *observation, bool diagnostic) {
     NSMutableArray *uniforms = [NSMutableArray array];
     for (size_t i = 0; i < observation->interface_count[0]; i++) {
         const Eu4GlUniformWitness &uniform = observation->interface[0][i];
         NSMutableArray *locations = [NSMutableArray array], *values = [NSMutableArray array];
         for (int32_t j = 0; uniform.locations && j < uniform.extent; j++) {
             [locations addObject:@(uniform.locations[j])];
-            if (uniform.locations[j] < 0 || !uniform.values.data) continue;
+            if (!diagnostic || uniform.locations[j] < 0 || !uniform.values.data) continue;
             const float *data = (const float *)uniform.values.data + j * uniform.components;
             NSData *element = [NSData dataWithBytes:data length:uniform.components * sizeof(float)];
             [values addObject:@{@"index": @(j), @"f32le": [element base64EncodedStringWithOptions:0]}];
         }
         NSMutableDictionary *entry = [@{@"name": text(uniform.name), @"type": @(uniform.type),
-            @"extent": @(uniform.extent), @"locations": locations, @"values": values} mutableCopy];
+            @"extent": @(uniform.extent), @"locations": locations} mutableCopy];
+        if (diagnostic) entry[@"values"] = values;
         if (observation->uniform_probe && strstr(uniform.name, "[0]")) {
             NSUInteger bytes = uniform.probe_location < 0 ? 0 : uniform.components * sizeof(float);
             NSData *value = [NSData dataWithBytes:uniform.probe_value length:bytes];
@@ -97,13 +98,19 @@ NSDictionary *eu4_gl_interface_record(const Eu4GlObservation *observation) {
 
 static BOOL retain_resource(NSMutableArray *table, NSMutableDictionary *payloads,
                             NSString *identity, NSString *path, Eu4Bytes bytes,
-                            NSString *known) {
+                            NSString *known, Eu4GlAcquisition *acquisition = nullptr) {
+    if (acquisition && bytes.size > acquisition->byte_limit - acquisition->bytes) {
+        acquisition->projection_error = @"byte_limit";
+        return NO;
+    }
     char hex[65];
     if (known == nil && !eu4_sha256_bytes(bytes.data, bytes.size, hex)) return NO;
     [table addObject:@{@"id": identity, @"blob": path, @"bytes": @(bytes.size),
                        @"sha256": known ?: text(hex)}];
-    if (payloads != nil)
+    if (acquisition) {
         payloads[path] = [NSData dataWithBytes:bytes.data length:bytes.size];
+        acquisition->bytes += bytes.size;
+    }
     return YES;
 }
 
@@ -191,7 +198,7 @@ static NSString *append_target(Eu4GlAcquisition &a, const Eu4GlObservation *obse
     NSString *identity = numbered(@"target", index);
     NSString *seed = index ? numbered(@"pre-color", index) : @"pre-color";
     NSString *path = index ? resource_path(seed) : @"observed-0-restore.bgra";
-    if (!retain_resource(a.resources, a.payloads, seed, path, target->initial_color, nil))
+    if (!retain_resource(a.resources, a.payloads, seed, path, target->initial_color, nil, &a))
         return nil;
     if (observation->continuity[0].draw_framebuffer) {
         NSString *texture_id = numbered(@"texture", a.textures.count);
@@ -233,8 +240,7 @@ static NSDictionary *rendering_record(const Eu4GlObservation *observation, int p
     NSMutableArray *samplers = [NSMutableArray array];
 
     NSNumber *native_program = @(observation->native_program[phase]);
-    NSString *program_key = acquisition ? [NSString stringWithFormat:@"%@/%@/%s/%s",
-        native_program, acquisition->generations[object_key(@"program", native_program)] ?: @0,
+    NSString *program_key = acquisition ? [NSString stringWithFormat:@"%@/%s/%s", native_program,
         program->vertex_identity, program->fragment_identity] : nil;
     NSString *program_id = acquisition ? acquisition->program_ids[program_key] : nil;
     if (!program_id) {
@@ -242,9 +248,9 @@ static NSDictionary *rendering_record(const Eu4GlObservation *observation, int p
         NSString *vertex = index ? numbered(@"shader-vertex", index) : @"shader-vertex";
         NSString *fragment = index ? numbered(@"shader-fragment", index) : @"shader-fragment";
         if (!retain_resource(table, payloads, vertex, resource_path(vertex),
-                             program->vertex, text(program->vertex_identity)) ||
+                             program->vertex, text(program->vertex_identity), acquisition) ||
             !retain_resource(table, payloads, fragment, resource_path(fragment),
-                             program->fragment, text(program->fragment_identity))) return nil;
+                             program->fragment, text(program->fragment_identity), acquisition)) return nil;
         NSDictionary *description = @{@"vertex": @{@"source": vertex},
                                      @"fragment": @{@"source": fragment}};
         if (acquisition) {
@@ -265,7 +271,7 @@ static NSDictionary *rendering_record(const Eu4GlObservation *observation, int p
         if (!identity) {
             identity = numbered(@"buffer", acquisition ? acquisition->buffers.count : i);
             if (!retain_resource(table, payloads, identity, resource_path(identity),
-                                 bytes, nil)) return nil;
+                                 bytes, nil, acquisition)) return nil;
             if (acquisition) {
                 acquisition->buffers[key] = identity;
                 acquisition->effective[identity] = payloads[resource_path(identity)];
@@ -275,7 +281,7 @@ static NSDictionary *rendering_record(const Eu4GlObservation *observation, int p
             if (previous.length != bytes.size) return nil;
             if (memcmp(previous.bytes, bytes.data, bytes.size) != 0) {
                 NSString *data = numbered(@"buffer-update", acquisition->operations.count);
-                if (!retain_resource(table, payloads, data, resource_path(data), bytes, nil))
+                if (!retain_resource(table, payloads, data, resource_path(data), bytes, nil, acquisition))
                     return nil;
                 acquisition->effective[identity] = payloads[resource_path(data)];
                 [acquisition->operations addObject:@{@"kind": @"buffer_update",
@@ -311,7 +317,7 @@ static NSDictionary *rendering_record(const Eu4GlObservation *observation, int p
                     NSString *data = [NSString stringWithFormat:
                         @"%@-level-%d-face-%u", identity, level->level, face];
                     if (!retain_resource(table, payloads, data,
-                                         resource_path(data), level->faces[face], nil))
+                                         resource_path(data), level->faces[face], nil, acquisition))
                         return nil;
                     [faces addObject:@{@"face": @(face), @"data": data}];
                 }
@@ -321,25 +327,35 @@ static NSDictionary *rendering_record(const Eu4GlObservation *observation, int p
                                   level->level];
                 if (previous) {
                     NSDictionary *old = previous[@"levels"][j];
-                    if (level->compressed || texture->target != 0x0DE1 ||
-                        level->width != [old[@"width"] unsignedIntValue] ||
+                    if (level->width != [old[@"width"] unsignedIntValue] ||
                         level->height != [old[@"height"] unsignedIntValue] ||
                         level->internal_format != [old[@"internal_format"] unsignedIntValue])
                         return nil;
                     NSData *before = acquisition->effective[data];
                     if (before.length != level->data.size) return nil;
                     if (memcmp(before.bytes, level->data.data, before.length) != 0) {
+                        NSString *native = object_key(@"texture", @(observation->native_textures[phase][i]));
+                        if (level->compressed || ![acquisition->cpu_texture_writes containsObject:native]) {
+                            acquisition->projection_error = @"texture_mutation_origin_unestablished";
+                            return nil;
+                        }
                         NSString *update = numbered(@"texture-update", acquisition->operations.count);
                         if (!retain_resource(table, payloads, update, resource_path(update),
-                                             level->data, nil)) return nil;
+                                             level->data, nil, acquisition)) return nil;
                         acquisition->effective[data] = payloads[resource_path(update)];
                         [acquisition->operations addObject:@{@"kind": @"texture_update",
                             @"texture": identity, @"level": @(level->level), @"data": update}];
                     }
+                    [acquisition->cpu_texture_writes removeObject:
+                        object_key(@"texture", @(observation->native_textures[phase][i]))];
                 } else {
                     if (!retain_resource(table, payloads, data, resource_path(data),
-                                         level->data, nil)) return nil;
-                    if (acquisition) acquisition->effective[data] = payloads[resource_path(data)];
+                                         level->data, nil, acquisition)) return nil;
+                    if (acquisition) {
+                        acquisition->effective[data] = payloads[resource_path(data)];
+                        [acquisition->cpu_texture_writes removeObject:
+                            object_key(@"texture", @(observation->native_textures[phase][i]))];
+                    }
                 }
                 entry[@"data"] = data;
             }
@@ -363,7 +379,7 @@ static NSDictionary *rendering_record(const Eu4GlObservation *observation, int p
         if (acquisition && acquisition->operations.count)
             identity = numbered(identity, acquisition->operations.count);
         if (u->scalar != EU4_UNIFORM_FLOAT ||
-            !retain_resource(table, payloads, identity, resource_path(identity), u->data, nil))
+            !retain_resource(table, payloads, identity, resource_path(identity), u->data, nil, acquisition))
             return nil;
         [uniforms addObject:@{@"name": text(u->name), @"type": @"float",
                               @"rows": @(u->rows), @"columns": @(u->columns),
@@ -463,8 +479,11 @@ NSString *eu4_gl_append(Eu4GlAcquisition &acquisition, const Eu4GlObservation *o
     } else {
         operation = rendering_record(observation, 0, &acquisition, mapping);
     }
-    if (!operation) return @"workload_projection_failed";
+    if (!operation) return acquisition.projection_error ?: @"workload_projection_failed";
     acquisition.output = operation[@"target"];
+    const Eu4GlContinuity &witness = observation->continuity[0];
+    mapping[@"native_target"] = witness.draw_framebuffer
+        ? allocation(acquisition, @"texture", witness.attachment_name) : @"drawable";
     [acquisition.operations addObject:operation];
     return nil;
 }

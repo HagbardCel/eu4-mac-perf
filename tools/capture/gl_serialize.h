@@ -13,7 +13,7 @@ extern "C" {
 #endif
 
 NSDictionary *eu4_gl_rendering_record(const Eu4GlObservation *observation, int phase);
-NSDictionary *eu4_gl_interface_record(const Eu4GlObservation *observation);
+NSDictionary *eu4_gl_interface_record(const Eu4GlObservation *observation, bool diagnostic);
 
 NSDictionary *eu4_gl_native_record(const Eu4GlObservation *observation,
                                     int phase);
@@ -38,6 +38,9 @@ struct Eu4GlAcquisition {
     NSMutableDictionary *texture_ids = [NSMutableDictionary dictionary];
     NSMutableDictionary *target_ids = [NSMutableDictionary dictionary];
     NSMutableDictionary *generations = [NSMutableDictionary dictionary];
+    NSMutableSet *cpu_texture_writes = [NSMutableSet set];
+    NSUInteger bytes = 0, byte_limit = 0;
+    NSString *projection_error;
     NSMutableDictionary *effective = [NSMutableDictionary dictionary];
     NSString *output;
 };

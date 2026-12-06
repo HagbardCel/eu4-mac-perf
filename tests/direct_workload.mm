@@ -390,6 +390,7 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
         snapshot_state(before);
         glClear(GL_COLOR_BUFFER_BIT);
         check("final");
+        glClear(0);
     } else {
         establish_scratch(scratch_texture, scratch_buffer, pack_buffer);
         glDrawArrays(GL_TRIANGLES, 0, 3);

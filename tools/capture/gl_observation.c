@@ -431,21 +431,6 @@ static bool capture_texture_levels(uint32_t filter, int32_t base, int32_t max) {
 static Eu4Status capture_draw_domain(const Eu4Workload *workload,
                                       const Eu4DrawOperation *draw, char *reason,
                                       size_t reason_size) {
-    const Eu4Target *target = &workload->targets[draw->target];
-    const Eu4Program *program = &workload->programs[draw->program];
-    for (size_t i = 0; i < 4; i++)
-        if (target->color_bits[i] != 8)
-            return unsupported(reason, reason_size, "unsupported_captured_color_precision");
-    /* GL_SHADER_SOURCE_LENGTH includes the terminator; retained source excludes it. */
-    if (program->vertex.size >= EU4_GL_MAX_SOURCE_BYTES ||
-        program->fragment.size >= EU4_GL_MAX_SOURCE_BYTES)
-        return unsupported(reason, reason_size, "shader_source_unsupported");
-    for (size_t i = 0; i < workload->buffer_count; i++) {
-        if (workload->buffers[i].bytes.size > EU4_GL_MAX_BUFFER_BYTES)
-            return unsupported(reason, reason_size, "buffer_extent_unsupported");
-    }
-    if (program->constant_count != 0)
-        return unsupported(reason, reason_size, "unsupported_captured_constant_binding");
     if (!draw->state.gl_captured || draw->state.cull_effect_unobserved)
         return unsupported(reason, reason_size, "incomplete_captured_gl_state");
     uint32_t mode = draw->draw.mode;
@@ -481,16 +466,6 @@ static Eu4Status capture_draw_domain(const Eu4Workload *workload,
             !simple_uniform_name(u->name) || (u->elements > 1 && !strchr(u->name, '[')))
             return unsupported(reason, reason_size, "unsupported_captured_uniform");
     }
-    for (size_t i = 0; i < workload->texture_count; i++) {
-        const Eu4Texture *t = &workload->textures[i];
-        if (t->level_count == 0) continue; /* target-backed texture */
-        const Eu4TextureLevel *level = t->levels;
-        if (t->level_count != 1 || level->level != 0 || level->layout != EU4_LAYOUT_RGBA8 ||
-            !capture_texture_format(level->internal_format, level->width, level->height))
-            return unsupported(reason, reason_size, "unsupported_captured_texture");
-        if (level->data.size != (size_t)level->row_stride * level->height)
-            return invalid(reason, reason_size, "captured_texture_payload_extent");
-    }
     for (size_t i = 0; i < draw->texture_binding_count; i++) {
         const Eu4TextureBinding *b = &draw->texture_bindings[i];
         const Eu4Texture *t = &workload->textures[b->texture_index];
@@ -504,12 +479,46 @@ static Eu4Status capture_draw_domain(const Eu4Workload *workload,
 
 Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
                                  size_t reason_size) {
+    for (size_t i = 0; i < workload->target_count; i++) {
+        const Eu4Target *target = &workload->targets[i];
+        if (target->internal_format != GL_RGBA8 || target->samples != 1 ||
+            target->depth_bits || target->stencil_bits)
+            return unsupported(reason, reason_size, "unsupported_captured_target");
+        for (size_t c = 0; c < 4; c++)
+            if (target->color_bits[c] != 8)
+                return unsupported(reason, reason_size, "unsupported_captured_color_precision");
+    }
+    for (size_t i = 0; i < workload->program_count; i++) {
+        const Eu4Program *program = &workload->programs[i];
+        if (program->vertex.size >= EU4_GL_MAX_SOURCE_BYTES ||
+            program->fragment.size >= EU4_GL_MAX_SOURCE_BYTES)
+            return unsupported(reason, reason_size, "shader_source_unsupported");
+        if (program->constant_count)
+            return unsupported(reason, reason_size, "unsupported_captured_constant_binding");
+    }
+    for (size_t i = 0; i < workload->buffer_count; i++)
+        if (workload->buffers[i].bytes.size > EU4_GL_MAX_BUFFER_BYTES)
+            return unsupported(reason, reason_size, "buffer_extent_unsupported");
+    for (size_t i = 0; i < workload->texture_count; i++) {
+        const Eu4Texture *t = &workload->textures[i];
+        if (t->level_count == 0) continue; /* target-backed texture */
+        const Eu4TextureLevel *level = t->levels;
+        if (t->level_count != 1 || level->level != 0 || level->layout != EU4_LAYOUT_RGBA8 ||
+            !capture_texture_format(level->internal_format, level->width, level->height))
+            return unsupported(reason, reason_size, "unsupported_captured_texture");
+        if (level->data.size != (size_t)level->row_stride * level->height)
+            return invalid(reason, reason_size, "captured_texture_payload_extent");
+    }
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
         if (operation->kind == EU4_OP_DRAW) {
             Eu4Status status = capture_draw_domain(workload, &operation->value.draw,
                                                    reason, reason_size);
             if (status != EU4_OK) return status;
+        } else if (operation->kind == EU4_OP_CLEAR &&
+                   (operation->value.clear.mask != GL_COLOR_BUFFER_BIT ||
+                    !operation->value.clear.state.gl_captured)) {
+            return unsupported(reason, reason_size, "unsupported_captured_clear");
         }
     }
     return EU4_OK;

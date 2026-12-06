@@ -57,15 +57,8 @@ def _bounded(name: str, value: int, low: int, high: int) -> int:
 
 
 def prepare(out: Path | str, *, executable: Path | str | None = None,
-            library: Path | str | None = None, caller_rva: int | None = None,
-            mode: int | None = None, first: int | None = None,
-            count: int | None = None, expected_width: int | None = None,
-            expected_height: int | None = None,
-            require_target: bool = False, submissions: int | None = None,
-            max_operations: int | None = None, max_bytes: int | None = None,
-            duration_ms: int | None = None, start_clear: int | None = None,
-            uniform_probe: int | None = None, frames: int | None = None,
-            startup: int | None = None) -> dict:
+            library: Path | str | None = None, require_target: bool = False,
+            **selectors: int | None) -> dict:
     destination = admit_output(out)
     pinned = target()
     binary = Path(executable or pinned["default_executable"]).expanduser().resolve()
@@ -77,17 +70,10 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
     executable_digest = sha256_file(binary)
     if require_target and executable_digest != pinned["sha256"]:
         raise CaptureError(f"executable {binary} is not the pinned {pinned['target']}")
-    selection: dict[str, int] = {}
-    for name, value in (("caller_rva", caller_rva), ("mode", mode), ("first", first),
-                        ("count", count), ("expected_width", expected_width),
-                        ("expected_height", expected_height),
-                        ("submissions", submissions), ("max_operations", max_operations),
-                        ("max_bytes", max_bytes), ("duration_ms", duration_ms),
-                        ("start_clear", start_clear), ("uniform_probe", uniform_probe),
-                        ("frames", frames), ("startup", startup)):
-        if value is not None:
-            low, high = SELECTORS[name]
-            selection[name] = _bounded(name, value, low, high)
+    if unknown := selectors.keys() - SELECTORS.keys():
+        raise CaptureError(f"unknown capture selectors: {sorted(unknown)}")
+    selection = {key: _bounded(key, value, *SELECTORS[key])
+                 for key, value in selectors.items() if value is not None}
     if selector_problem := _selection_problem(selection):
         raise CaptureError(selector_problem)
     request = {
@@ -166,11 +152,16 @@ def _verify(directory: Path | str, *, current: bool = False
     if not isinstance(request, dict) or not isinstance(observation, dict):
         raise CaptureError("capture evidence is not an object")
     tier = "synthetic"
+    projection = observation.get("projection")
+    status = observation.get("status")
+    prefix = projection == "prefix" and status == "unsupported"
     try:
         _verify_request(request, problems, current)
         _verify_observation(request, observation, retained, problems)
-        if observation.get("status") == "complete":
-            _verify_workload(directory, request, observation, problems)
+        if status == "complete" or prefix:
+            if "submissions" in observation and projection != ("prefix" if prefix else "complete"):
+                raise EvidenceError("the acquisition has no canonical projection witness")
+            _verify_workload(directory, request, observation, problems, prefix=prefix)
         elif observation.get("artifacts"):
             _verify_diagnostic(directory, request, observation)
         process = _mapping(observation.get("process"), "process", problems)
@@ -180,12 +171,22 @@ def _verify(directory: Path | str, *, current: bool = False
             if "submissions" in observation:
                 launch = json.loads(admitted_output_file(directory / "launch-receipt.json",
                                                          directory).read_bytes())
-                if launch.get("ok") is not True or launch.get("pid") != observation.get("pid") or \
-                        launch.get("library_sha256") != process.get("library_sha256"):
+                probes = launch["window_probes"]
+                if (launch.get("request_sha256") != retained or launch.get("pid") != observation.get("pid")
+                        or any(launch[role] != request[role] for role in ("executable", "library"))
+                        or launch["loaded"] is not True or launch["observed"] is not True
+                        or launch["failure"] is not None or not probes or probes[-1]["ok"] is not True
+                        or any(p["pid"] != observation["pid"] or p["checks"]["foreground"] is not True
+                               or p["checks"]["display"] is not True for p in probes)
+                        or any(launch["cleanup"].get(key) is not True for key in ("terminated", "reaped"))
+                        or launch["settings"]["restored"] is not True):
                     problems.append("the acquisition has no matching verified isolation receipt")
     except (CaptureError, EvidenceError, OSError, TimeoutError, KeyError, TypeError, ValueError) as error:
         problems.append(f"malformed acquisition record: {type(error).__name__}: {error}")
-    summary = {"ok": not problems, "status": observation.get("status"),
+    prefix_admitted = prefix and not problems
+    if status != "complete":
+        problems.append(f"status is {status!r}: {observation.get('reason', '')}")
+    summary = {"ok": not problems, "status": status, "prefix_admitted": prefix_admitted,
                "evidence_tier": tier,
                "artifacts": len(observation.get("artifacts", []))
                if isinstance(observation.get("artifacts"), list) else 0,
@@ -251,9 +252,6 @@ def _verify_observation(request: dict, observation: dict,
                         retained: str, problems: list[str]) -> None:
     if observation.get("request_sha256") != retained:
         problems.append("the observation is not bound to the retained request")
-    if observation.get("status") != "complete":
-        problems.append(f"status is {observation.get('status')!r}: "
-                        f"{observation.get('reason', '')}")
     process = _mapping(observation.get("process"), "process", problems)
     for role, key in (("executable", "sha256"), ("library", "library_sha256")):
         entry = _mapping(request.get(role), f"request {role}", problems)
@@ -281,50 +279,32 @@ def _verify_continuity(event: dict, selection: dict, problems: list[str]) -> Non
         elif type(before_continuity[field]) is not type(after[field]) or \
                 before_continuity[field] != after[field]:
             problems.append(f"continuity failed on {field}")
-    if not _address(before_continuity.get("context")):
+    view = before_continuity
+    if not _address(view.get("context")):
         problems.append("the context witness is invalid")
-    drawable = before_continuity.get("draw_framebuffer") == 0
-    if not _integer(before_continuity.get("attachment_name")) or \
-            not (0 if drawable else 1) <= before_continuity["attachment_name"] <= 0xFFFFFFFF:
-        problems.append("the attachment witness is invalid")
-    for field in ("draw_framebuffer", "read_framebuffer"):
-        if not _integer(before_continuity.get(field)) or \
-                before_continuity[field] < 0:
-            problems.append(f"the continuity witness has no valid {field}")
-    if not _integer(before_continuity.get("read_buffer")):
-        problems.append("the continuity witness has no valid read_buffer")
-    if before_continuity.get("framebuffer_status") != 0x8CD5:
-        problems.append("the observed framebuffer is not complete")
-    if (before_continuity.get("attachment_type"), before_continuity.get("draw_buffer")) != (
-            (0, 0x405) if drawable else (0x1702, 0x8CE0)):
-        problems.append("the observed attachment is not the supported colour target")
-    if before_continuity.get("draw_framebuffer") != \
-            before_continuity.get("read_framebuffer"):
-        problems.append("the observed draw and read framebuffers differ")
-    if before_continuity.get("format") != 0x8058:
-        problems.append("the observed target is not RGBA8")
-    if before_continuity.get("attachment_level") != 0:
-        problems.append("the observed attachment level is not zero")
-    if not _integer(before_continuity.get("samples")) or \
-            before_continuity["samples"] not in (0, 1):
+    drawable = view.get("draw_framebuffer") == 0
+    expected = {"attachment_type": 0 if drawable else 0x1702, "draw_buffer": 0x405 if drawable else 0x8CE0,
+                "framebuffer_status": 0x8CD5, "format": 0x8058, "attachment_level": 0,
+                "depth_type": 0, "stencil_type": 0}
+    if any(not _integer(view.get(key)) or view[key] != value for key, value in expected.items()):
+        problems.append("unsupported observed attachment configuration")
+    if any(not _integer(view.get(key)) or view[key] < 0
+           for key in ("draw_framebuffer", "read_framebuffer", "read_buffer", "attachment_name")) or \
+            view.get("draw_framebuffer") != view.get("read_framebuffer") or \
+            not (0 if drawable else 1) <= view.get("attachment_name", -1) <= 0xFFFFFFFF:
+        problems.append("the framebuffer or attachment witness is invalid")
+    if not _integer(view.get("samples")) or view["samples"] not in (0, 1):
         problems.append("the observed sample count is invalid")
-    if before_continuity.get("depth_type") != 0 or \
-            before_continuity.get("stencil_type") != 0:
-        problems.append("the observed target has a depth or stencil attachment")
-    width = before_continuity.get("width")
-    height = before_continuity.get("height")
-    if not _integer(width) or not _integer(height) or \
-            not 1 <= width <= 8192 or not 1 <= height <= 8192:
-        problems.append("the observed attachment has no usable extent")
-        width = height = 0
-    for key, value in (("expected_width", width), ("expected_height", height)):
-        if key in selection and selection[key] != value:
+    for field in ("width", "height"):
+        value, key = view.get(field), f"expected_{field}"
+        if not _integer(value) or not 1 <= value <= 8192 or (key in selection and selection[key] != value):
             problems.append(f"the observed {key} does not satisfy the request")
 
+
 def _verify_workload(directory: Path, request: dict, observation: dict,
-                     problems: list[str]) -> None:
+                     problems: list[str], *, prefix: bool = False) -> None:
     files, workload, images = _capture_members(directory, observation)
-    for _ in _resource_members(directory, workload, files):
+    for _ in _resource_members(directory, workload, files, read=False):
         pass
     with TemporaryDirectory(prefix="eu4-capture-admission-") as output:
         status = replay("gl", directory, Path(output), timeout=30, capture_admission=True)
@@ -369,9 +349,9 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             row["bytes"] for row in workload["resources"])
         if observation.get("retained_bytes") != retained:
             problems.append("retained byte count disagrees with the artifacts")
-        if observation.get("operation_count") != len(ops) or \
-                observation.get("stop") != ("frame_count" if frame_request else "submission_count") or \
-                observation.get("requested_boundary_reached") is not True:
+        if observation.get("operation_count") != len(ops) or (not prefix and (
+                observation.get("stop") != ("frame_count" if frame_request else "submission_count")
+                or observation.get("requested_boundary_reached") is not True)):
             problems.append("the operation count or stopping boundary disagrees")
         for field in ("pid", "thread"):
             if not _integer(observation.get(field)) or observation[field] <= 0:
@@ -380,21 +360,48 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     if not isinstance(events, list) or not events or \
             not _integer(observation.get("submission_count")) or \
             observation["submission_count"] != len(events) or \
-            (not frame_request and len(events) != expected):
+            (not frame_request and (len(events) > expected or (not prefix and len(events) != expected))):
         raise EvidenceError("the submission sequence does not satisfy the requested boundary")
 
+    lifecycle = {}
+    edge = 0
     for row in observation.get("lifecycle", []):
-        edge = row["before_submission"]
-        if not _integer(edge) or not 0 <= edge < len(events) or \
+        position = row["before_submission"]
+        if not _integer(position) or not edge <= position < len(events) or \
                 row["kind"] not in ("buffer", "texture") or \
                 row["action"] not in ("storage", "content", "delete") or \
-                not _integer(row["name"]) or row["name"] <= 0 or \
-                not _integer(row["generation"]) or row["generation"] < 0:
+                not _integer(row["name"]) or row["name"] <= 0 or not _integer(row["generation"]):
             raise EvidenceError("the resource lifecycle witness is malformed")
-    allocations = {"buffers": {}, "textures": {}}
+        lifecycle.setdefault(position, []).append(row)
+        edge = position
+    generations, allocations, inverse, uploads = {}, {}, {}, set()
+
+    def allocation(kind, identity, witness):
+        if not isinstance(witness, str) or not re.fullmatch(rf"{kind}/[1-9][0-9]*/[0-9]+", witness):
+            raise EvidenceError("malformed native allocation witness")
+        key, generation = witness.rsplit("/", 1)
+        if generations.get(key, 0) != int(generation) or \
+                allocations.setdefault((kind, identity), witness) != witness or \
+                inverse.setdefault(witness, identity) != identity:
+            raise EvidenceError("a resource has conflicting native allocation witnesses")
+        return key
+
     offset = 0
     context = None
     for sequence, event in enumerate(events):
+        for row in lifecycle.get(sequence, ()):
+            key = f'{row["kind"]}/{row["name"]}'
+            generation = generations.get(key, 0) + (row["action"] != "content")
+            if row["generation"] != generation:
+                raise EvidenceError("unwitnessed resource generation transition")
+            generations[key] = generation
+            uploads.discard(key)
+            if row["kind"] == "texture" and row["action"] == "content":
+                uploads.add(key)
+        if prefix and offset == len(ops):
+            if event.get("reason") and event.get("forwarded") is True:
+                break
+            raise EvidenceError("the projected prefix has no witnessed refusal boundary")
         end = event["operation_end"]
         if event["sequence"] != sequence or event["first_operation"] != offset or \
                 event["forwarded"] is not True or not _integer(end) or not offset < end <= len(ops):
@@ -417,35 +424,50 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         context = before["context"] if context is None else context
         if before["context"] != context:
             problems.append("submission context disagrees with the transaction")
+        target = target_by_id[op["target"]]
+        modern = "submissions" in observation
         if before["draw_framebuffer"] == 0:
             drawable = list(target_by_id).index(op["target"])
+            if modern and event.get("native_target") != "drawable":
+                raise EvidenceError("contradictory drawable witness")
+        elif modern and (allocation("texture", target["color_texture"], event["native_target"])
+                         != f'texture/{before["attachment_name"]}'):
+            raise EvidenceError("canonical target disagrees with native attachment")
         kind = "clear" if event.get("kind") == "glClear" else "draw"
         if op["kind"] != kind or any(row["kind"] not in ("buffer_update", "texture_update")
                                     for row in ops[offset:end - 1]):
             raise EvidenceError("canonical operations disagree with the native submission")
+        if modern and (event["target"] != op["target"] or event["updates"] != ops[offset:end - 1]):
+            raise EvidenceError("canonical updates or target disagree with the native witness")
         offset = end
-        target = target_by_id[op["target"]]
         for field in ("width", "height"):
             if target[field] != before[field]:
                 problems.append(f"the target {field} disagrees with the attachment")
         if target["internal_format"] != before["format"] or target["samples"] != 1 or \
                 target["depth_bits"] != 0 or target["stencil_bits"] != 0:
             problems.append("the target format, samples or attachments disagree with continuity")
+        if sequence == 0 and not frame_request and (kind == "clear") != bool(selection.get("start_clear")):
+            problems.append("the observed start does not satisfy the request")
         if kind == "clear":
-            if sequence == 0 and not selection.get("start_clear"):
-                problems.append("the observed start does not satisfy the request")
+            if modern and op["mask"] != event["mask"]:
+                raise EvidenceError("clear mask disagrees with the native submission")
             continue
-        for kind, field in (("buffers", "native_buffers"), ("textures", "native_textures")):
-            if "submissions" not in observation:
-                continue
-            identities = event[kind]
-            native = event[field]
-            if len(identities) != len(native) or len(set(native)) != len(native):
-                raise EvidenceError("native allocations do not match canonical resources")
-            for identity, witness in zip(identities, native, strict=True):
-                if not re.fullmatch(r"(buffer|texture)/[1-9][0-9]*/[0-9]+", witness) or \
-                        allocations[kind].setdefault(identity, witness) != witness:
-                    raise EvidenceError("a resource has conflicting native allocation witnesses")
+        if modern:
+            updated = {u.get("buffer", u.get("texture")) for u in event["updates"]}
+            buffers = {identity for identity, role, _ in relations["references"][end - 1]
+                       if role in ("attribute", "index-buffer")}
+            for kind, consumed in (("buffer", buffers),
+                                   ("texture", {b["texture"] for b in op["texture_bindings"]})):
+                identities, native = event[kind + "s"], event["native_" + kind + "s"]
+                if set(identities) != consumed or len(set(identities)) != len(identities):
+                    raise EvidenceError("native allocations do not match canonical resources")
+                for identity, witness in zip(identities, native, strict=True):
+                    key = allocation(kind, identity, witness)
+                    if kind == "texture" and identity in updated and key not in uploads:
+                        raise EvidenceError("texture update lacks witnessed CPU upload")
+                    uploads.discard(key)
+            if updated - set(event["buffers"] + event["textures"]):
+                raise EvidenceError("inferred update affects an unconsumed allocation")
         attributes, uniforms, samplers = (op[k] for k in ("attributes", "uniforms", "samplers"))
         for field, count in (("active_attributes", len(attributes)),
                              ("active_uniforms", len(uniforms) + len(samplers))):
@@ -459,6 +481,10 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                 problems.append(f"the observed {field} does not satisfy the request")
     if offset != len(ops):
         problems.append("the workload has operations outside the witnessed sequence")
+    if prefix:
+        if [(image["operation"], image["target"]) for image in images] != frame_keys:
+            problems.append("the prefix image has the wrong operation or target association")
+        return
     if frame_request:
         start = "context_activation" if selection.get("startup") else "after_present"
         if len(frame_keys) != frame_request or ops[-1]["kind"] != "frame" or \
@@ -545,7 +571,7 @@ def _identities(directory: Path, paths) -> set:
     return {(status.st_dev, status.st_ino) for status in statuses}
 
 
-def _resource_members(directory: Path, workload: dict, files: dict):
+def _resource_members(directory: Path, workload: dict, files: dict, *, read: bool = True):
     controls = _identities(directory, set(files) | {"observation.json", "request.json"})
     seeds = [row.get("initial_color", {}).get("blob") for row in workload["targets"]]
     seen = set()
@@ -559,7 +585,8 @@ def _resource_members(directory: Path, workload: dict, files: dict):
         seen.add(relative)
         if _identities(directory, (relative,)) & controls:
             raise CaptureError(f"resource {relative} aliases a control artifact")
-        yield record, verified_file(directory, relative, record["bytes"], record["sha256"])
+        if read:
+            yield record, verified_file(directory, relative, record["bytes"], record["sha256"])
 
 
 def stage_evidence(directory: Path | str, out: Path | str, *, name: str,
@@ -615,13 +642,11 @@ def _stage(source: Path, destination: Path, *, name: str,
     manifest = verified_file(source, "workload.json", manifest_record["bytes"],
                              manifest_record["sha256"])
     _write_file(input_dir / "workload.json", manifest)
-    staged = {input_dir / "workload.json": manifest_record["sha256"]}
     members = []
     for record, data in _resource_members(source, workload, files):
         relative = record["blob"]
         path = input_dir / relative
         _write_file(path, data)
-        staged[path] = record["sha256"]
         members.append({"id": record["id"], "path": relative,
                         "bytes": record["bytes"], "sha256": record["sha256"]})
     references = []
@@ -632,15 +657,11 @@ def _stage(source: Path, destination: Path, *, name: str,
         data = verified_file(source, source_name, artifact["bytes"], artifact["sha256"])
         path = reference_dir / name_in_reference
         _write_file(path, data)
-        staged[path] = artifact["sha256"]
         references.append(dict(image, file=name_in_reference, bytes=len(data)))
     if document.get("frame_count"):
         data = verified_file(source, "observations.json", files["observations.json"]["bytes"],
                              files["observations.json"]["sha256"])
         _write_file(reference_dir / "observations.json", data)
-    for path, identity in staged.items():
-        if sha256_file(path) != identity:
-            raise CaptureError(f"staged bytes do not match their identity: {path}")
     process = document.get("process") or {}
     record = {
         "source_revision": acquisition_revision,
@@ -683,16 +704,12 @@ def main(argv: list[str] | None = None) -> int:
     prepare_parser.add_argument("--out", required=True, type=Path)
     prepare_parser.add_argument("--executable", type=Path)
     prepare_parser.add_argument("--library", type=Path)
-    prepare_parser.add_argument("--caller-rva", type=lambda text: int(text, 0))
-    prepare_parser.add_argument("--mode", type=int)
-    prepare_parser.add_argument("--first", type=int)
-    prepare_parser.add_argument("--count", type=int)
-    prepare_parser.add_argument("--expected-width", type=int)
-    prepare_parser.add_argument("--expected-height", type=int)
-    for bound in ("submissions", "max-operations", "max-bytes", "duration-ms", "uniform-probe", "frames"):
-        prepare_parser.add_argument("--" + bound, type=int)
-    prepare_parser.add_argument("--start-clear", action="store_const", const=1)
-    prepare_parser.add_argument("--startup", action="store_const", const=1)
+    for key in SELECTORS:
+        flag = "--" + key.replace("_", "-")
+        if key in ("start_clear", "startup"):
+            prepare_parser.add_argument(flag, action="store_const", const=1)
+        else:
+            prepare_parser.add_argument(flag, type=(lambda text: int(text, 0)) if key == "caller_rva" else int)
     prepare_parser.add_argument("--require-target", action="store_true")
     verify_parser = commands.add_parser("verify", help="validate a completed capture")
     verify_parser.add_argument("--out", required=True, type=Path)
@@ -707,17 +724,9 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         if arguments.command == "prepare":
-            result = prepare(
-                arguments.out, executable=arguments.executable,
-                library=arguments.library, caller_rva=arguments.caller_rva,
-                mode=arguments.mode, first=arguments.first, count=arguments.count,
-                expected_width=arguments.expected_width,
-                expected_height=arguments.expected_height,
-                require_target=arguments.require_target, submissions=arguments.submissions,
-                max_operations=arguments.max_operations, max_bytes=arguments.max_bytes,
-                duration_ms=arguments.duration_ms, start_clear=arguments.start_clear,
-                uniform_probe=arguments.uniform_probe, frames=arguments.frames,
-                startup=arguments.startup)
+            result = prepare(arguments.out, executable=arguments.executable,
+                             library=arguments.library, require_target=arguments.require_target,
+                             **{key: getattr(arguments, key) for key in SELECTORS})
             accepted = True
         elif arguments.command == "stage":
             result = stage_evidence(
