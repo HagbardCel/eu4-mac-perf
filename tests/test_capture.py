@@ -146,6 +146,11 @@ class CaptureTests(unittest.TestCase):
                         (directory / "observation.json").write_text(json.dumps(report))
                         self.assertFalse(capture.verify(directory)["prefix_admitted"], field)
                         boundary[field] -= 1
+                    mutation = report["lifecycle"][-1]
+                    self.assertEqual(mutation["action"], "opaque")
+                    mutation["before_submission"] -= 1
+                    (directory / "observation.json").write_text(json.dumps(report))
+                    self.assertIn("mutation of an established target", " ".join(capture.verify(directory)["problems"]))
                 else:
                     report["lifecycle"][0]["extra"] = "x" * (16 * 2**20)
                     (directory / "observation.json").write_text(json.dumps(report))
@@ -174,7 +179,13 @@ class CaptureTests(unittest.TestCase):
         comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
         self.assertTrue(comparison["exact"], comparison)
 
-        for variant in ("draw", "scissor", "mask", "association"):
+        for variant, reason in (
+                ("draw", "post-swap drawable"), ("scissor", "post-swap drawable"),
+                ("mask", "post-swap drawable"), ("association", "wrong operation or target"),
+                ("offscreen", "presentation witness"), ("ordinal", "starting presentation"),
+                ("drawable_target", "canonical drawable target changed"),
+                ("missing_image", "image attribution"), ("context", "boundary or context"),
+                ("missing_witness", "image attribution"), ("count", "boundary or context")):
             with self.subTest(variant=variant):
                 scratch = support.scratch(self) / "capture"
                 shutil.copytree(directory, scratch)
@@ -190,15 +201,39 @@ class CaptureTests(unittest.TestCase):
                     second["state"]["scissor"].update(enabled=True, box=[0, 0, 1, 1])
                 elif variant == "mask":
                     second["state"]["color_mask"][3] = 0
-                else:
+                elif variant == "offscreen":
+                    for i in (3, 4):
+                        malformed["operations"][i] = malformed["operations"][1]
+                        event = report["submissions"][i]
+                        report["submissions"][i] = dict(report["submissions"][1],
+                            **{k: event[k] for k in ("sequence", "first_operation", "operation_end")})
+                elif variant == "drawable_target":
+                    malformed["targets"].append(dict(malformed["targets"][0], id="other-drawable"))
+                    for i in (3, 4):
+                        malformed["operations"][i]["target"] = "other-drawable"
+                        report["submissions"][i]["target"] = "other-drawable"
+                elif variant == "ordinal":
+                    report["start_presentation"] = 1
+                elif variant == "association":
                     images = scratch / "observations.json"
                     document = json.loads(images.read_bytes())
                     document["observations"][0]["operation"] = 0
                     images.write_text(json.dumps(document))
-                support.write_workload(scratch, malformed)
-                self._rebind_workload(scratch, report)
+                if variant in ("missing_image", "context", "missing_witness", "count"):
+                    report.update(status="unsupported", projection="unavailable")
+                    report["artifacts"] = [r for r in report["artifacts"] if r["path"].startswith("frame-")]
+                    if variant == "context":
+                        report["submissions"][-1]["before"]["context"] = "0xabc"
+                    elif variant == "count":
+                        report["frame_count"] = 1
+                    else:
+                        report["artifacts"].pop()
+                        if variant == "missing_witness":
+                            report["submissions"][-1].pop("image")
+                else:
+                    support.write_workload(scratch, malformed)
+                    self._rebind_workload(scratch, report)
                 (scratch / "observation.json").write_text(json.dumps(report))
-                reason = "wrong operation or target" if variant == "association" else "post-swap drawable"
                 self.assertIn(reason, " ".join(capture.verify(scratch)["problems"]))
 
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
@@ -377,6 +412,9 @@ class CaptureTests(unittest.TestCase):
              "active uniform interface disagrees"),
             (lambda r, d: next(u for u in r["submissions"][0]["interface"]["uniforms"]
                                if u["name"] == "MapSampler").update(unit=1),
+             "active uniform interface disagrees"),
+            (lambda r, d: next(u for u in r["submissions"][0]["interface"]["uniforms"]
+                               if u["name"] == "MapSampler").pop("unit"),
              "active uniform interface disagrees"),
             (lambda r, d: r.update(submissions=[]), "submission sequence"),
             (lambda r, d: r["submissions"][0]["native_buffers"].__setitem__(0, "buffer/1/9"),

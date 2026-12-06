@@ -165,8 +165,8 @@ def _verify(directory: Path | str, *, current: bool = False
             if "submissions" in observation and projection != ("prefix" if prefix else "complete"):
                 raise EvidenceError("the acquisition has no canonical projection witness")
             _verify_workload(directory, request, observation, problems, prefix=prefix)
-        elif observation.get("artifacts"):
-            _verify_diagnostic(directory, observation, observation["artifacts"],
+        elif "frames" in request["selection"] or observation.get("artifacts"):
+            _verify_diagnostic(directory, observation, observation.get("artifacts", []),
                                request["selection"].get("max_bytes", 256 * 2**20))
         process = _mapping(observation.get("process"), "process", problems)
         if process.get("sha256") == target()["sha256"]:
@@ -279,17 +279,24 @@ def _verify_observation(request: dict, observation: dict,
         if process.get("caller_rva") != f"0x{selection['caller_rva']:x}":
             problems.append("the observed caller does not satisfy the request")
 
-    if "frames" in selection and observation.get("requested_boundary_reached") is True:
+    if "frames" in selection:
         present = [(i, e) for i, e in enumerate(observation["submissions"])
                    if e["kind"] == "NSOpenGLContext.flushBuffer"]
-        if len(present) != selection["frames"] or len(present) != observation["frame_count"] or any(
-                e["sequence"] != i or e["frame"] != frame or e["thread"] != observation["thread"]
-                or e["side"] != "before_swap" or e["forwarded"] is not True
-                for frame, (i, e) in enumerate(present)):
-            problems.append("the observed presentations disagree with the requested boundary")
+        count = len(present)
+        contexts = {e.get("context", e.get("before", {}).get("context")) for _, e in present
+                    if "context" in e or "before" in e}
+        if count > selection["frames"] or observation["frame_count"] != count or \
+                observation["requested_boundary_reached"] is not (count == selection["frames"]) or \
+                len(contexts) > 1 or any(not _address(context) for context in contexts) or any(
+                    e["sequence"] != i or e["frame"] != frame or e["thread"] != observation["thread"]
+                    or e["side"] != "before_swap" or e["forwarded"] is not True
+                    or ("context" in e and "before" in e and e["context"] != e["before"]["context"])
+                    for frame, (i, e) in enumerate(present)):
+            problems.append("the observed presentations disagree with the requested boundary or context")
         if not selection.get("startup"):
             skipped = selection.get("skip_presentations", 0)
-            if observation.get("start_presentation", None if skipped else 1) != skipped + 1:
+            ordinal = observation.get("start_presentation", None if skipped else 1)
+            if not _integer(ordinal) or ordinal != skipped + 1:
                 problems.append("the observed starting presentation disagrees with the request")
 
     if observation.get("status") == "complete" or observation.get("projection") == "prefix":
@@ -413,25 +420,30 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             raise EvidenceError("a resource has conflicting native allocation witnesses")
         return key
 
+    target_allocations = set()
     offset = 0
     context = None
     for sequence, event in enumerate(events):
-        for row in lifecycle.get(sequence, ()):
-            key = f'{row["kind"]}/{row["name"]}'
-            generation = generations.get(key, 0) + (row["action"] in ("storage", "delete"))
-            if row["generation"] != generation:
-                raise EvidenceError("unwitnessed resource generation transition")
-            generations[key] = generation
-            uploads.discard(key)
-            if row["kind"] == "texture" and row["action"] == "content":
-                uploads.add(key)
         end = event["operation_end"]
         if not all(_integer(event[k]) for k in ("sequence", "first_operation", "operation_end")) or \
                 event["sequence"] != sequence or event["first_operation"] != offset or \
                 event["forwarded"] is not True or \
                 event.get("thread") != observation.get("thread"):
             raise EvidenceError("the submission sequence has broken operation or thread continuity")
-        if prefix and offset == len(ops) and end == offset and event.get("reason"):
+        refusal = prefix and offset == len(ops) and end == offset and event.get("reason")
+        for row in lifecycle.get(sequence, ()):
+            key = f'{row["kind"]}/{row["name"]}'
+            previous = generations.get(key, 0)
+            if not refusal and row["action"] != "delete" and f"{key}/{previous}" in target_allocations:
+                raise EvidenceError("unrepresented mutation of an established target allocation")
+            generation = previous + (row["action"] in ("storage", "delete"))
+            if row["generation"] != generation:
+                raise EvidenceError("unwitnessed resource generation transition")
+            generations[key] = generation
+            uploads.discard(key)
+            if row["kind"] == "texture" and row["action"] == "content":
+                uploads.add(key)
+        if refusal:
             break
         if not offset < end <= len(ops):
             raise EvidenceError("the submission sequence has broken operation continuity")
@@ -439,7 +451,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         before = event["before"]
         op = ops[end - 1]
         if op["kind"] == "frame":
-            if not frame_request or end != offset + 1 or drawable is None or \
+            if not frame_request or end != offset + 1 or drawable is None or needs_clear or \
                     event.get("kind") != "NSOpenGLContext.flushBuffer" or \
                     event.get("side") != "before_swap" or event.get("frame") != len(frame_keys) or \
                     any(before.get(key) != drawable[1][key] for key in CONTINUITY_FIELDS):
@@ -457,12 +469,16 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             if needs_clear and (op["kind"] != "clear" or op["mask"] != 0x4000
                                 or op["state"]["scissor"]["enabled"] or not all(op["state"]["color_mask"])):
                 raise EvidenceError("post-swap drawable contents require a full color clear")
+            if drawable is not None and drawable[0] != target_index:
+                raise EvidenceError("the canonical drawable target changed")
             needs_clear, drawable = False, (target_index, before)
             if modern and event.get("native_target") != "drawable":
                 raise EvidenceError("contradictory drawable witness")
-        elif modern and (allocation("texture", target["color_texture"], event["native_target"])
-                         != f'texture/{before["attachment_name"]}'):
-            raise EvidenceError("canonical target disagrees with native attachment")
+        elif modern:
+            witness = event["native_target"]
+            if allocation("texture", target["color_texture"], witness) != f'texture/{before["attachment_name"]}':
+                raise EvidenceError("canonical target disagrees with native attachment")
+            target_allocations.add(witness)
         kind = "clear" if event.get("kind") == "glClear" else "draw"
         if op["kind"] != kind or any(row["kind"] not in ("buffer_update", "texture_update")
                                     for row in ops[offset:end - 1]):
@@ -526,7 +542,8 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                     expected.pop(u["name"], None) != (u["type"], u["extent"]) or
                     len(u["locations"]) != u["extent"] or
                     any(not _integer(location) or location < 0 for location in u["locations"]) or
-                    ("unit" in u and u["unit"] != units.get(u["name"])) for u in active):
+                    (u["name"] in units and (not _integer(u.get("unit")) or u["unit"] != units[u["name"]]))
+                    for u in active):
                 problems.append("the active uniform interface disagrees with acquired descriptors")
         for field in ("mode", "first", "count"):
             if field in start_selection and op["draw"][field] != start_selection[field]:
@@ -546,7 +563,13 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
 
 def _verify_diagnostic(directory: Path, observation: dict, records: list, limit: int) -> None:
     events = observation["submissions"]
-    images = {event["image"]: event for event in events if "image" in event}
+    witnessed = [event for event in events if "image" in event]
+    images = {event["image"]: event for event in witnessed}
+    if len(images) != len(witnessed) or images.keys() != {r["path"] for r in records} or (
+            observation["status"] == "unsupported" and any(
+                event["kind"] == "NSOpenGLContext.flushBuffer" and "before" in event and "image" not in event
+                for event in events)):
+        raise EvidenceError("diagnostic image attribution is missing or duplicated")
     seen = set()
     retained = 0
     for record in records:
@@ -599,10 +622,10 @@ def _capture_members(directory: Path, observation: dict) -> tuple[dict, dict, li
     required = paths | {"workload.json"} | ({"observations.json"} & files.keys())
     if len(paths) != len(images) or paths & {"request.json", "observation.json", "workload.json", "observations.json"}:
         raise EvidenceError("capture observation artifacts are aliased")
-    extra = files.keys() - required
-    if extra and observation.get("projection") == "prefix":
-        _verify_diagnostic(directory, observation, [files[name] for name in extra], observation["retained_bytes"])
-        required |= extra
+    if observation.get("projection") == "prefix":
+        frames = {name for name in files if re.fullmatch(r"frame-[0-9]+-pre\.bgra", name)}
+        _verify_diagnostic(directory, observation, [files[name] for name in frames], observation["retained_bytes"])
+        required |= frames
     if files.keys() != required:
         raise EvidenceError("capture observation artifacts are incomplete or aliased")
     controls = _identities(directory, set(files) | {"request.json", "observation.json"})

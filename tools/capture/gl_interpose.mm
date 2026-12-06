@@ -643,6 +643,7 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             NSMutableDictionary *event = [@{@"sequence": @(tx->submissions.count),
                 @"kind": @"NSOpenGLContext.flushBuffer", @"thread": @(thread),
                 @"side": @"before_swap", @"frame": @(tx->frames),
+                @"context": [NSString stringWithFormat:@"%p", tx->context],
                 @"first_operation": @(tx->acquisition.operations.count)} mutableCopy];
             NSDictionary *drawable = tx->acquisition.target_ids[@"drawable"];
             const Eu4GlContinuity &witness = observation.continuity[0];
