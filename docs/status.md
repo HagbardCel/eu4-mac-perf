@@ -7,8 +7,9 @@ section.
 ## Continuous rendering acquisition draft
 
 [Draft PR #340](https://github.com/HagbardCel/eu4-mac-perf/pull/340) extends
-the `e1970860` baseline. The implementation is
-`11dede72cb2f005c820dabb05601f6e1c7475ff2`.
+the `e1970860` baseline. This first set of receipts applies to
+`11dede72cb2f005c820dabb05601f6e1c7475ff2`. The current scientific result is
+in [Authorized original experiments](#authorized-original-experiments).
 
 | Record | Result |
 | --- | --- |
@@ -178,6 +179,78 @@ Its aggregate was `fail`, with `independent: false`. The protected inventory
 matched before and after the development gate. The original three-submission
 request and its frozen interposer were reverified. A new original launch
 remains pending operator authorization.
+
+### Authorized original experiments
+
+The operator authorized the remaining bounded launches and temporary source
+growth for the required corrections. The current implementation is
+`a7740806fbd3c0d60355622a145c4ba36e1fb907`.
+
+| Experiment | Established result |
+| --- | --- |
+| Three offscreen submissions | The prepared request ran for 182 ms from caller `0xed7ba9`. Two 864 × 558 RGBA8 targets share one context and thread. The first draw produced texture 447, the original clear targeted texture 443, and the final draw sampled the persistent canonical texture for 447 while drawing into 443. Verification admitted the workload as original EU4. Reconstructed GL matched all 482,112 pixels of the selected final image. Earlier positions were unsampled. |
+| Offscreen confirmation and control | A separate launch with the revised interface observer was also exact. Omitting the producer draw from an independently copied input changed all 482,112 output pixels. Staging separated the unchanged candidate input and validator reference in research storage, with `verified: false`. |
+| Previously refused programs | The matching original programs 262 and 346 report 19 active `GL_FLOAT_VEC4` elements of `UNIFORM0[0]`. Locations are 2–20 and 1–19, respectively. GL returned `-1` for element 22 in both. The current translator still refuses both source-matched diagnostic inputs. [Interface analysis](knowledge/renderer/menu_frame_reconstruction.md#acquisition-coverage-and-active-interface). |
+| Later original frame | After presentation 301 the interposer retained 308 events through the next `SDLOpenGLContext.flushBuffer` path. It observed 251 indexed draws, 46 array draws, nine clears, one copy and one presentation. The historical research target has 326 original events and 331 normalized operations. The two captures have different coverage and frames. |
+| Consecutive original frames | Two consecutive boundaries in the same context and thread retained 618 events over 318 ms and two 1728 × 1117 BGRA8 observations. CGL returned a zero backing size. The current Cocoa content view, matching GL viewport and launch window identity establish the diagnostic region read from `GL_BACK` before each swap. Native targets 447 and 443 recur across the boundary. Depth/stencil state and framebuffer copy prevent an executable causal projection for this interval. |
+| Transfer and historical comparison | Both frames include a `glCopyTexSubImage2D` from framebuffer 0 / `GL_BACK` at (0,0), size 1728 × 1117, to texture 442 level zero at (0,0). The first fresh pre-swap image differs from the historical pre-swap image in 1,926,988 of 1,930,176 pixels. The two original runs are a cross-run diagnostic and do not establish renderer divergence. No canonical menu-frame replay was admitted. |
+| Bounded startup | The early `SDLOpenGLContext` activation is witnessed. A texture allocation reached a different CGL context on that same thread before the first captured submission. The 40-second request remained incomplete with no frame boundary. Context creation, program links, initialization across the context transition and the first rendered frame remain unestablished. |
+
+The initial frame attempts selected an early context that changed before
+rendering. The bounded presentation skip selected the later stable
+interval. Two launches also refused a visible window whose initial
+geometry had not settled. The revised launch gate still requires observed
+containment and foreground isolation throughout. Completion additionally
+requires the qualified geometry, loaded libraries, owned-process termination
+and reaping, and settings restoration. The successful captures fulfilled
+those checks.
+
+The offscreen workload establishes a causal producer-to-sampler dependency
+inside its observed interval. It contains no inferred texture update, and
+its exact final comparison leaves intermediate outputs unverified.
+Continuous CPU-upload provenance beyond the intercepted routes, program
+link lifetimes, complete menu-frame dispatch coverage and canonical
+depth/stencil initialization remain open. Native DSH exposure still requires
+an operator-bound launch configuration for its session. These experiments
+used the existing operator-held display lease and direct process owner.
+
+| Review finding | Current disposition |
+| --- | --- |
+| R18, R19, R23 | Maintained x86-64 controls verify offset-zero forwarding and refusal, post-swap initialization, prefix-boundary continuity, and incorrect observation attribution. |
+| R20 | Verification reconciles the native program, shader digests, uniform names, types, active extents, element locations and observed sampler units with the canonical draw. The corruption table covers shader identity, program identity, extent and sampler unit. |
+| R21, R22 | Texture snapshots retain their effective-state interpretation. The authentic copy stays an unsupported transfer. A partially mutated projection remains ineligible for prefix retention. |
+| R24 | Maintained native exhaustion and forged metadata are refused. The native bound covers separately encoded submission and lifecycle records, not the full receipt. |
+| R25 | A maintained native drawable control proves two presentations, full second-frame initialization, persistent offscreen sampling and exact selected images. |
+
+The following paths are relative to `$EU4_EVIDENCE_ROOT/research/`.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| `continuous-corrective.rHFRRX/offscreen-prefix/observation.json` | `18bfa1a1c6d5371a5188308fc9bc240c6b034555b176f1451e096cf9d1f10874` |
+| `continuous-corrective.rHFRRX/offscreen-prefix/workload.json` | `7e7116c1d87ceb47cb6c808c4eaa6dd8cb27c73f8225b708d19b6ddb36cd1938` |
+| `continuous-corrective.rHFRRX/offscreen-prefix/launch-receipt.json` | `d71a768536f8a9ef56e558940b92520b0a7319b16be9d151eba3f4f7dc52bdc8` |
+| `continuous-corrective.rHFRRX/offscreen-comparison.json` | `ab49b7ab803cf1f6ded04ecf6fde7ab1bee29f2d5059cea5065b48589966a53c` |
+| `continuous-offscreen-controls.MyXwE3/omission-comparison.json` | `6be9083927b27023190d74491508f8347d47cd5522ffb7620bc31c4370938da8` |
+| `continuous-authorized-eiifi8es/uniform-connected/observation.json` | `071d312f74a9a12c73c392e3368391e9254a71deba8d303b156632c39b78b384` |
+| `continuous-authorized-eiifi8es/uniform-connected/launch-receipt.json` | `3cab5df092c5f2a7ab9be30266010390ef61b522d726066bf5995eff7e8c076b` |
+| `continuous-uniform-translation-slors1k3/translation.json` | `108718169b4868ae448cb163cd366a9c9c044bebb76733c9362f508b58e9f86b` |
+| `continuous-frame-runs-7k8xaw0f/startup/observation.json` | `32948862bb53b0abcb682fcf70d4b37a942574b8e36e6545d2ca3462efa849de` |
+| `continuous-frame-runs-7k8xaw0f/startup/launch-receipt.json` | `9da568749c768f63de74d2109303aec822a0f04be755a5479b4b6ff887b1f2b3` |
+| `continuous-menu-readback-uwdo2rkj/menu-consecutive/observation.json` | `767354ade6d405f7944e7b22eb32a92ad58b9461a456bc2389ebb7036a830a74` |
+| `continuous-menu-readback-uwdo2rkj/menu-consecutive/launch-receipt.json` | `3cacce6f69245f821e1c5dff3770cabc063b9b1d64cf7c90ab2e6e4edce27d0e` |
+| `continuous-menu-readback-uwdo2rkj/menu-consecutive/frame-0-pre.bgra` | `bbeae3c8ed82fef5452e4eab5e9d19578b149a71e1a66692c28955c80ff7f757` |
+| `continuous-menu-readback-uwdo2rkj/menu-consecutive/frame-1-pre.bgra` | `42b1046bcd21c901c7787e9b0ac5446477c55361d87094b2e1be15a723cb6cae` |
+| `continuous-menu-readback-uwdo2rkj/continuous-menu-negatives-f_99gfjw/controls.json` | `e39c98ba20cd3bcba12f1592d946e180acb49ebb3dd9beadff5990ae1eced488` |
+| `continuous-menu-readback-uwdo2rkj/historical-image-comparison.json` | `26decf7b5e89f4afc6c6237ae0023aaae6df34d3d47d1e01579f05ebd5e6cf70` |
+| `continuous-final-gate.iDUCyB/self-test/qualification.json` | `7aa159ee5c5da7ce1ed4c4aeb519ea62d62a2d26cb29710936afca6f468ca9df` |
+
+Clean arm64 and x86-64 Release builds passed. All 140 maintained Python
+tests ran with Ghidra/JDK and passed without skips. All nine DSH tests
+passed. The ten development self-test cases were exact, with aggregate
+`fail` and `independent: false`. Before and after the development gate the
+3,816-file protected inventory matched the previously restored digest.
+Independent qualification still requires review and explicit candidate
+and validator approval.
 
 ## Phase C incremental execution closure (2026-12-05)
 

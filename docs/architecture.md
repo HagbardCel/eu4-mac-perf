@@ -122,7 +122,10 @@ also requires producer-route coverage for the acquisition scope. Target-backed
 textures retain their identity across producing and sampling draws. A
 presentation observation comes from the back buffer before the Cocoa swap.
 The witness tracks presentation separately from the workload projection so an
-unsupported operation can leave usable diagnostic evidence.
+unsupported operation can leave usable diagnostic evidence. When CGL reports
+no backing extent, a matching 1x Cocoa content view and viewport can bound a
+diagnostic pre-swap readback. The capture records this region and window
+identity separately from canonical drawable admission.
 
 The acquisition verifies the executable and loaded interposer identities
 against the request and creates artifacts exclusively through the admitted

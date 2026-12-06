@@ -233,18 +233,30 @@ identifies acquisition boundaries. `_GfxInitializeTexture` references
 initialization, with no direct engine reference found in the static scan.
 Indirect calls through other paths remain unresolved.
 
-The retained trace contains 271 indexed draws, 46 array draws and nine
+The historical trace contains 271 indexed draws, 46 array draws and nine
 clears. The six draws using native program 262 and the single draw using
-346 all record 19 elements of `UNIFORM0[0]`. At historical revision
+346 record 19 elements of `UNIFORM0[0]`. At historical revision
 `23e8b99c`, the recorder enumerated the extent through `glGetActiveUniform`
 and derived element locations from the base location. Its artifact does not
-contain GL's element locations. Exact new shader identities and explicit
-location queries are required to decide whether element 22 is accessible.
-The active-interface proof in the translator remains unchanged. The retained
-canonical operations 273–278 use `prog-262`, including a triangle draw with
-3,960 unsigned-short indices. Operation 279 uses `prog-346` in a three-vertex
-triangle draw. Draw counts can guide selection. Authentic attribution requires
-matching the captured shader sources and retaining the observed interface.
+contain GL's element locations.
+
+A bounded live interval matched both vertex/fragment digest pairs and
+observed the six indexed submissions for program 262 followed by the array
+submission for 346. GL reported `GL_FLOAT_VEC4` and 19 active elements for
+`UNIFORM0[0]` on every one of these submissions. Locations 2–20 were reported
+for program 262. Directly querying element 22 returned `-1` for both
+programs. The receipt retains actual locations and values for all active
+elements, including the four active `UNIFORM1[0]` values for program 262.
+The same native program names and exact shader sources establish per-draw
+identity in that process. Link lifetime was outside the observed interval.
+
+The source declares 23 elements and expands element 22 in shared
+fog-of-war and snow helpers. Both fragment entry paths reference the
+two-argument `ApplyDistanceFog` overload. The live result establishes that
+the original link exposed only the 19-element active prefix. The current
+translator still refuses each program on a diagnostic input restricted to
+its matching historical draw because it cannot prove the wider source
+accesses inactive. The translator and historical workload are unchanged.
 
 | Historical program | Vertex source SHA-256 | Fragment source SHA-256 |
 | --- | --- | --- |

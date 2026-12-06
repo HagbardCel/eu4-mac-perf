@@ -305,7 +305,13 @@ images actually associated with that prefix. An unsupported submission can
 therefore leave a usable canonical prefix with a missing final image.
 Pre-presentation images use the preceding replay operation as their ordered
 comparison position. The launch receipt binds the prepared request and
-records the actual window probe samples and cleanup disposition.
+records the actual window probe samples and cleanup disposition. While
+the first visible window settles, the probe must establish one window fully
+contained on the qualified display and continued foreground isolation.
+Full geometry is required for launch admission and every subsequent
+sample. A frame request can postpone its start by a bounded count of
+observed presentations, which the receipt records separately from the
+captured frame count.
 
 On 2026-12-03 one bounded original run produced a complete one-submission
 acquisition at caller `0xed7ba9`: executable `b3d38876…`, x86-64, macOS

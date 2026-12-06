@@ -362,3 +362,22 @@ The second corrective pass adds 27 maintained lines and removes 28,
 reducing the draft to **35,451 LOC**, two below the approved ceiling. Native
 interception adds 7 and removes 6. Python evidence admission adds 20 and
 removes 22.
+
+### Authorized acquisition and maintained controls
+
+Temporary operator approval covers this corrective growth. The current
+source closure has **35,731 maintained LOC**, up **280** from the second
+corrective pass and **1,603** over the integrated base. It uses 278 lines
+above the former 35,453 ceiling.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Native interception and capture boundaries | 37 | 7 | +30 |
+| Shared GL observation and serialization | 24 | 13 | +11 |
+| Python evidence and original-process integration | 72 | 13 | +59 |
+| Build linkage | 1 | 1 | 0 |
+| Maintained tests and native fixture | 190 | 10 | +180 |
+| **Total** | **324** | **44** | **+280** |
+
+The dominant growth is the maintained native presentation and refusal
+controls. The draft remains subject to source-budget review before merge.
