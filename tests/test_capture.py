@@ -13,8 +13,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import struct
 import subprocess
+import sys
+import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -647,6 +651,8 @@ class CaptureTests(unittest.TestCase):
                          str((directory / "request.json").resolve()))
         self.assertEqual(environment["DYLD_INSERT_LIBRARIES"],
                          str(library.resolve()))
+        self._assert_worker_controls(scratch, directory, request)
+
         def attempt_launch():
             original_process.run_capture(
                 {"display": {}}, directory, executable=executable, library=library,
@@ -663,3 +669,72 @@ class CaptureTests(unittest.TestCase):
         with self.assertRaises(capture.CaptureError):
             capture.prepare(support.scratch(self), executable=executable,
                             library=library, require_target=True)
+
+    def _assert_worker_controls(self, scratch, directory, request):
+        exe, library = (list(request[role].values()) for role in ("executable", "library"))
+        operator = dict(procedure=str(scratch), deadline=time.time() + 100, limit=30,
+                        files=dict(exe=exe, **dict.fromkeys(("library", "placement", "isolate", "window_probe"), library)))
+        target, primary, alternate = (scratch / name for name in ("target", "primary", "alternate"))
+        target.write_text(json.dumps(request["executable"]))
+        display = mock.Mock()
+        display.find_display.return_value = SimpleNamespace(
+            main=False, hidpi=False, width=1920, height=1200, pixel_width=1920, pixel_height=1200,
+            name="EU4 Test", display_id=8, origin_x=1728, origin_y=0)
+        display.launch_environment.return_value = {"SDL_VIDEO_WINDOW_POS": "1755,27", "EU4_DISPLAY_MODE": "background"}
+        display.DisplayError = RuntimeError
+        lease = mock.MagicMock()
+        lease.__enter__.return_value = lease
+        lease.child_fds.return_value = (1,)
+        automation = SimpleNamespace(gfx_display=display, campaign_guard=SimpleNamespace(CampaignRefusal=RuntimeError),
+                                     launch_lease=SimpleNamespace(acquire=mock.Mock(return_value=lease), LeaseError=RuntimeError))
+
+        def settings(_user_data, *, run_dir):
+            alternate.write_bytes(b"modified")
+            return dict(path=str(primary), original_sha256=sha256_bytes(b"settings"))
+
+        owner = original_process.run_capture
+
+        def handoff(*args, **kwargs):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return owner(*args, **kwargs)
+
+        with (mock.patch.object(sys, "path", sys.path.copy()),
+              mock.patch.dict(sys.modules, {"automation": automation}),
+              mock.patch.object(capture, "replay_executable", return_value=Path(exe[0])),
+              mock.patch.object(original_process, "TARGET", target),
+              mock.patch.object(original_process, "DEFAULT_SETTINGS", alternate),
+              mock.patch.object(original_process, "_library_uuid", return_value="qualified"),
+              mock.patch.object(original_process, "run_capture", side_effect=handoff),
+              mock.patch.object(original_process.subprocess, "Popen") as spawn):
+            for bad, refusal in ((dict(operator, deadline=0), "deadline"),
+                                 (dict(operator, files=dict(operator["files"], library=exe)), "operator binding")):
+                with self.assertRaisesRegex(capture.CaptureError, refusal):
+                    capture._acquire(directory, bad)
+            automation.launch_lease.acquire.assert_not_called()
+            display.prepare_windowed_settings.side_effect = settings
+            for phase in ("preparation", "handoff", "restore_failure"):
+                with self.subTest(phase=phase):
+                    owned = scratch / phase
+                    (owned / "research").mkdir(parents=True)
+                    primary.write_bytes(b"settings")
+                    alternate.write_bytes(b"original")
+                    lease.check_manual_game.side_effect = (
+                        lambda: os.kill(os.getpid(), signal.SIGTERM)) if phase == "preparation" else None
+                    display.restore_settings.side_effect = primary.unlink if phase == "restore_failure" else None
+                    display.restore_settings.return_value = {"restored": False, "reason": "unchanged"}
+                    with mock.patch.object(capture, "evidence_root", return_value=owned):
+                        if phase == "preparation":
+                            with self.assertRaisesRegex(capture.CaptureError, "closed before settings"):
+                                capture._acquire(directory, operator)
+                            continue
+                        result = capture._acquire(directory, operator)
+                    self.assertIn("capture cancelled", result["problems"])
+                    raw = Path(result["acquisition"])
+                    launch = json.loads((raw / "launch-receipt.json").read_bytes())
+                    restored = json.loads((raw.parent / "display-restoration.json").read_bytes())
+                    self.assertEqual(launch["cleanup"], dict(started=False, terminated=True, reaped=False))
+                    self.assertEqual(restored["primary"]["restored"], phase == "handoff")
+                    self.assertTrue(restored["alternate"]["restored"])
+                    self.assertEqual(alternate.read_bytes(), b"original")
+            self.assertEqual(lease.__exit__.call_count, 3)
+            spawn.assert_not_called()

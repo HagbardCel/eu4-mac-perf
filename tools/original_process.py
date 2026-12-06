@@ -203,8 +203,9 @@ def _restore_settings(path: Path, before: bytes | None) -> dict:
 
 
 def run_capture(request: dict, directory: Path, *, executable: Path, library: Path,
-                duration: float, lease_fds: tuple[int, ...], display_env: dict) -> dict:
+                duration: float, lease_fds: tuple[int, ...], display_env: dict, cancelled=None) -> dict:
     """Run one prepared rendering acquisition inside an operator-held display lease."""
+    deadline = time.monotonic() + duration
     directory = Path(directory).resolve(strict=True)
     admit_output(directory / "launch-receipt.json")
     blobs = directory / "blobs"
@@ -240,30 +241,30 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
     env["EU4_GL_CAPTURE_REQUEST"] = str(directory / "request.json")
     settings = Path(request["settings_path"])
     before = settings.read_bytes() if settings.is_file() else None
-    deadline = time.monotonic() + duration
     receipt = dict(prepared, request_sha256=sha256_bytes(request_bytes), window_probes=[],
                    settings=None, observed=False, loaded=False)
-    cancelled = False
+    stopping = False
 
     def cancel(_signum, _frame):
-        nonlocal cancelled
-        cancelled = True
+        nonlocal stopping
+        stopping = True
 
-    previous = signal.signal(signal.SIGTERM, cancel)
+    previous = signal.signal(signal.SIGTERM, cancel) if cancelled is None else None
+    stopped = cancelled if cancelled is not None else lambda: stopping
     game = None
     failure = None
     try:
         with (directory / "game.stdout").open("xb") as stdout, \
                 (directory / "game.stderr").open("xb") as stderr:
-            if cancelled:
-                raise LaunchError("capture cancelled before launch")
+            if stopped() or deadline - time.monotonic() <= 10:
+                raise LaunchError("capture cancelled or expired before launch")
             game = subprocess.Popen([str(executable)], cwd=executable.parent, env=env,
                                     stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
                                     pass_fds=lease_fds, start_new_session=True)
         receipt["pid"] = game.pid
         observation = directory / "observation.json"
         placed = False
-        while not cancelled and game.poll() is None and (remaining := deadline - time.monotonic()) > 10:
+        while not stopped() and game.poll() is None and (remaining := deadline - time.monotonic()) > 10:
             result = process.run(command + ["--pid", str(game.pid)], timeout=min(remaining - 10, 2),
                                  handle_sigterm=False)
             sample = json.loads(result.stdout)
@@ -276,7 +277,7 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
                     (placed and sample.get("ok") is not True):
                 raise LaunchError("actual game window isolation failed")
             placed = sample.get("ok") is True
-            if placed and not receipt["loaded"]:
+            if placed and not receipt["loaded"] and not stopped() and (remaining := deadline - time.monotonic()) > 10:
                 maps = process.run(["/usr/sbin/lsof", "-a", "-p", str(game.pid), "-d", "txt", "-Fn"],
                                    timeout=min(remaining - 10, 2), handle_sigterm=False)
                 receipt["loaded"] = all("n" + path in maps.stdout.splitlines() for path in
@@ -306,20 +307,21 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
                         game.wait(timeout=max(0, min(TERMINATION_GRACE, deadline - time.monotonic())))
                     except subprocess.TimeoutExpired:
                         game.kill()
-                        game.wait(timeout=max(0, deadline - time.monotonic()))
+                        game.wait(timeout=max(0, min(2, deadline - time.monotonic())))
                 cleanup["terminated"] = game is None or game.poll() is not None
                 cleanup["reaped"] = game is not None and cleanup["terminated"]
                 if cleanup["terminated"]:
                     receipt["settings"] = _restore_settings(settings, before)
             except (OSError, subprocess.TimeoutExpired) as error:
                 cleanup["reason"] = str(error)
-            receipt.update(cleanup=cleanup, failure="capture cancelled" if cancelled else failure)
+            receipt.update(cleanup=cleanup, failure="capture cancelled" if stopped() else failure)
             receipt["ok"] = (receipt["observed"] and cleanup["reaped"] and
                              (receipt["settings"] or {}).get("restored") is True and receipt["failure"] is None)
             with (directory / "launch-receipt.json").open("x", encoding="utf-8") as file:
                 json.dump(receipt, file, indent=2, sort_keys=True)
         finally:
-            signal.signal(signal.SIGTERM, previous)
+            if previous is not None:
+                signal.signal(signal.SIGTERM, previous)
     return receipt
 
 

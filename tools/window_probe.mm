@@ -75,7 +75,7 @@ int main(int argc, char **argv) {
         CGRect actual = CGDisplayBounds(display_id);
         BOOL display_valid = CGDisplayIsActive(display_id) != 0 &&
                              CGDisplayIsOnline(display_id) != 0 &&
-                             CGDisplayIsAsleep(display_id) == 0;
+                             CGDisplayIsAsleep(display_id) == 0 && CGDisplayIsMain(display_id) == 0;
         BOOL display_matches = fabs(actual.origin.x - dx) < 0.5 &&
                                fabs(actual.origin.y - dy) < 0.5 &&
                                fabs(actual.size.width - dw) < 0.5 &&

@@ -807,44 +807,47 @@ def _acquire(directory: Path, operator: dict) -> dict:
 
     previous = signal.signal(signal.SIGTERM, cancel)
     try:
-        plan = gfx_display.plan_background(user_data, focus_guard=True)
         with launch_lease.acquire(paths["exe"], output=root) as lease:
-            physical, screen = gfx_display.main_display(), gfx_display.find_display()
-            if not screen or screen.main or screen.hidpi or not physical.main or (
+            screen = gfx_display.find_display()
+            if not screen or screen.main or screen.hidpi or (
                     screen.width, screen.height, screen.pixel_width, screen.pixel_height) != (1920, 1200, 1920, 1200):
                 raise CaptureError("the qualified background display is unavailable")
+            env = gfx_display.launch_environment(screen)
+            launch_request = original_process.prepare(
+                **{k: v for k, v in paths.items() if k != "library"},
+                window_pos=env["SDL_VIDEO_WINDOW_POS"], display_name=screen.name,
+                display_id=str(screen.display_id), window_size="1728x1117", margin="27",
+                display_origin=f"{int(screen.origin_x)},{int(screen.origin_y)}", display_size="1920x1200")
+            if any(launch_request["display"][f"{key}_sha256"] != operator["files"][role][1]
+                   for key, role in (("placement_library", "placement"), ("isolation_library", "isolate"),
+                                     ("window_probe", "window_probe"))):
+                raise CaptureError("the display launch identities differ from the operator binding")
+            lease.check_manual_game()
             alternate = original_process.DEFAULT_SETTINGS
             prior = alternate.read_bytes() if alternate.is_file() else None
-            display = gfx_display.activate_background(plan, root)
+            if cancelled or min(limit, deadline - time.time()) < 15:
+                raise CaptureError("the bounded session closed before settings preparation")
+            settings = gfx_display.prepare_windowed_settings(user_data, run_dir=root)
+            launch_request["settings_path"] = settings["path"]
             launch = None
             try:
-                if cancelled or display.record["qualified"]["steps"] != [{"action": "reuse"}] or (
-                        gfx_display.main_display() != physical or gfx_display.find_display() != screen):
-                    raise CaptureError("display identity or cancellation prevents launch")
-                launch_request = original_process.prepare(
-                    **{k: v for k, v in paths.items() if k != "library"},
-                    window_pos=display.env["SDL_VIDEO_WINDOW_POS"], display_name=screen.name,
-                    display_id=str(screen.display_id), window_size="1728x1117", margin="27",
-                    display_origin=f"{int(screen.origin_x)},{int(screen.origin_y)}", display_size="1920x1200")
-                launch_request["settings_path"] = display.settings["path"]
-                if any(launch_request["display"][f"{key}_sha256"] != operator["files"][role][1]
-                       for key, role in (("placement_library", "placement"), ("isolation_library", "isolate"),
-                                         ("window_probe", "window_probe"))):
-                    raise CaptureError("the display launch identities differ from the operator binding")
-                lease.check_manual_game()
-                duration = min(limit, deadline - time.time())
-                if cancelled or duration < 15:
-                    raise CaptureError("the bounded session closed before launch")
                 launch = original_process.run_capture(
                     launch_request, raw, executable=paths["exe"], library=paths["library"],
-                    duration=duration, lease_fds=lease.child_fds(), display_env=display.env)
+                    duration=min(limit, deadline - time.time()), lease_fds=lease.child_fds(),
+                    display_env=env, cancelled=lambda: cancelled)
             finally:
-                restored = not (raw / "game.stdout").exists() or (launch and launch["cleanup"]["terminated"])
-                if restored:
-                    display.restore()
-                    restored = sha256_file(Path(display.settings["path"])) == display.settings["original_sha256"]
-                    restored &= original_process._restore_settings(alternate, prior)["restored"]
-                (root / "display-restoration.json").write_text(json.dumps(display.as_dict()))
+                safe = not (raw / "game.stdout").exists() or (launch and launch["cleanup"]["terminated"])
+                primary = secondary = {"restored": False, "reason": "termination unestablished"}
+                if safe:
+                    try:
+                        primary = gfx_display.restore_settings(settings)
+                        primary["restored"] = sha256_file(Path(settings["path"])) == settings["original_sha256"]
+                    except (OSError, gfx_display.DisplayError) as error:
+                        primary = {"restored": False, "error": str(error)}
+                    secondary = original_process._restore_settings(alternate, prior)
+                restored = primary["restored"] and secondary["restored"]
+                (root / "display-restoration.json").write_text(json.dumps(
+                    dict(restored=restored, primary=primary, alternate=secondary)))
     except (gfx_display.DisplayError, launch_lease.LeaseError, campaign_guard.CampaignRefusal,
             original_process.LaunchError) as error:
         raise CaptureError(str(error)) from error
@@ -852,7 +855,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
         signal.signal(signal.SIGTERM, previous)
     result = (verify(raw, current=True) if launch["observed"] else
               {"ok": False, "problems": [launch["failure"] or "the live acquisition did not observe a boundary"]})
-    if not restored or gfx_display.main_display() != physical:
+    if not restored:
         result["ok"] = False
         result["problems"].append("display or settings restoration was not verified")
     return dict(result, acquisition=str(raw))
