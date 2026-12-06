@@ -4,9 +4,11 @@ Functional status of the current repository. Evidence tiers, qualification
 scope and limitations are stated once here; other documents link to this
 section.
 
-## Continuous rendering acquisition draft
+<a id="continuous-rendering-acquisition-draft"></a>
 
-[Draft PR #340](https://github.com/HagbardCel/eu4-mac-perf/pull/340) extends
+## Continuous rendering acquisition
+
+[PR #340](https://github.com/HagbardCel/eu4-mac-perf/pull/340) extends
 the `e1970860` baseline. This first set of receipts applies to
 `11dede72cb2f005c820dabb05601f6e1c7475ff2`. The original experiments are
 recorded in [Authorized original experiments](#authorized-original-experiments).
@@ -428,6 +430,15 @@ after at `9670d0a5041f6661c6d4e6b39a1c566ebe2163a42eb3514b0a168f89cf332d3e`.
 | `self-test/qualification.json` | `1cc1bb5f23fbc6844c41f1996b162269f004cf05b8898542f333a68fcc96d862` |
 
 ### Final acquisition acceptance
+
+PR #340 merged into `redevelopment` on 2026-12-06 as
+`9c64b57767f637a490ba6082475277b5a015fb09`. Its parents are the reviewed
+base `e1970860a4ae2f79bff85e7e7ef0a37f63f15fbb` and approved PR head
+`c23eafd84d06b9c6aaf7655749f282b1a756e1d8`. The merge preserves the
+qualified candidate and approved validator in branch history. The
+qualification report and protected evidence inventory matched their
+recorded hashes at integration. The integrated tree remains at
+**36,030 maintained LOC**.
 
 The scoped acquisition candidate `0a2e58fff27bc9f55c54e6465fb7218c8e6db779`
 passed independent qualification with approved validator
