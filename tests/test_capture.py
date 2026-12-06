@@ -146,6 +146,10 @@ class CaptureTests(unittest.TestCase):
                         (directory / "observation.json").write_text(json.dumps(report))
                         self.assertFalse(capture.verify(directory)["prefix_admitted"], field)
                         boundary[field] -= 1
+                else:
+                    report["lifecycle"][0]["extra"] = "x" * (16 * 2**20)
+                    (directory / "observation.json").write_text(json.dumps(report))
+                    self.assertIn("metadata exceeds its limit", " ".join(capture.verify(directory)["problems"]))
 
     def test_native_consecutive_presentations(self):
         directory = self.prepare(frames=2, skip_presentations=1, max_operations=8)
@@ -170,7 +174,7 @@ class CaptureTests(unittest.TestCase):
         comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
         self.assertTrue(comparison["exact"], comparison)
 
-        for variant in ("draw", "scissor", "mask"):
+        for variant in ("draw", "scissor", "mask", "association"):
             with self.subTest(variant=variant):
                 scratch = support.scratch(self) / "capture"
                 shutil.copytree(directory, scratch)
@@ -184,12 +188,18 @@ class CaptureTests(unittest.TestCase):
                         **{k: event[k] for k in ("sequence", "first_operation", "operation_end")})
                 elif variant == "scissor":
                     second["state"]["scissor"].update(enabled=True, box=[0, 0, 1, 1])
-                else:
+                elif variant == "mask":
                     second["state"]["color_mask"][3] = 0
+                else:
+                    images = scratch / "observations.json"
+                    document = json.loads(images.read_bytes())
+                    document["observations"][0]["operation"] = 0
+                    images.write_text(json.dumps(document))
                 support.write_workload(scratch, malformed)
                 self._rebind_workload(scratch, report)
                 (scratch / "observation.json").write_text(json.dumps(report))
-                self.assertIn("post-swap drawable", " ".join(capture.verify(scratch)["problems"]))
+                reason = "wrong operation or target" if variant == "association" else "post-swap drawable"
+                self.assertIn(reason, " ".join(capture.verify(scratch)["problems"]))
 
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         summary = capture.verify(directory)
@@ -361,7 +371,7 @@ class CaptureTests(unittest.TestCase):
             (lambda r, d: r["submissions"][0]["after"].update(attachment_name=0), "continuity failed"),
             (lambda r, d: r["submissions"][0]["interface"].update(vertex_sha256="0" * 64),
              "shader identities disagree"),
-            (lambda r, d: r["submissions"][0]["interface"].update(native_program=0),
+            (lambda r, d: r["submissions"][0]["interface"].update(native_program=r["submissions"][0]["native_program"] + 1),
              "shader identities disagree"),
             (lambda r, d: r["submissions"][0]["interface"]["uniforms"][0].update(extent=22),
              "active uniform interface disagrees"),

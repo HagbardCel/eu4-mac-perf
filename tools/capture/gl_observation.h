@@ -80,7 +80,8 @@ typedef struct {
     Eu4Draw draw;
     Eu4GlScope scope;
     bool skip_post_image;
-    bool drawable_image;
+    bool drawable_image, drawable_view_extent_used;
+    int32_t drawable_view_extent[2];
     bool (*known_attachment)(void *, const Eu4GlContinuity *);
     bool (*target_texture)(void *, uint32_t);
     void *attachment_owner;

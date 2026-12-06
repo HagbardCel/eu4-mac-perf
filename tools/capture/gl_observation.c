@@ -259,6 +259,11 @@ static Eu4Status collect_continuity(Eu4GlObservation *observation, int phase,
         CGLError backing = CGLGetParameter((CGLContextObj)observation->context,
                                             kCGLCPSurfaceBackingSize, extent);
         witness->samples = query_int(GL_SAMPLES);
+        if (observation->drawable_image && backing == kCGLNoError &&
+            extent[0] == 0 && extent[1] == 0 && observation->drawable_view_extent[0] > 0) {
+            memcpy(extent, observation->drawable_view_extent, sizeof(extent));
+            observation->drawable_view_extent_used = true;
+        }
         if (witness->draw_buffer != GL_BACK || backing != kCGLNoError ||
             extent[0] <= 0 || extent[1] <= 0 ||
             extent[0] > EU4_GL_MAX_EXTENT || extent[1] > EU4_GL_MAX_EXTENT ||

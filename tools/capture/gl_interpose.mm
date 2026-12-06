@@ -626,6 +626,18 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             Eu4GlObservation observation = {};
             observation.scope = EU4_GL_SCOPE_CAPTURE;
             observation.drawable_image = true;
+            // A 1x content view and matching viewport can witness a diagnostic region.
+            NSView *view = NSThread.isMainThread ? context.view : nil;
+            NSWindow *window = view.window;
+            NSSize size = view.bounds.size;
+            GLint viewport[4] = {};
+            if (view && view == window.contentView && window.backingScaleFactor == 1)
+                glGetIntegerv(GL_VIEWPORT, viewport);
+            if (!viewport[0] && !viewport[1] && viewport[2] == size.width &&
+                viewport[3] == size.height && viewport[2] > 0 && viewport[3] > 0) {
+                observation.drawable_view_extent[0] = viewport[2];
+                observation.drawable_view_extent[1] = viewport[3];
+            }
             char reason[512] = {};
             Eu4Status status = eu4_gl_observe_present(&observation, reason, sizeof(reason));
             NSMutableDictionary *event = [@{@"sequence": @(tx->submissions.count),
@@ -634,7 +646,8 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
                 @"first_operation": @(tx->acquisition.operations.count)} mutableCopy];
             NSDictionary *drawable = tx->acquisition.target_ids[@"drawable"];
             const Eu4GlContinuity &witness = observation.continuity[0];
-            bool replayable = status == EU4_OK && !tx->unrepresented && !tx->drawable_needs_clear &&
+            bool replayable = status == EU4_OK && !observation.drawable_view_extent_used &&
+                !tx->unrepresented && !tx->drawable_needs_clear &&
                 [drawable[@"width"] intValue] == witness.width &&
                 [drawable[@"height"] intValue] == witness.height &&
                 [drawable[@"internal_format"] intValue] == witness.internal_format &&
@@ -648,6 +661,9 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             event[@"operation_end"] = @(tx->acquisition.operations.count);
             if (status == EU4_OK) {
                 event[@"before"] = eu4_gl_continuity_record(&observation, 0);
+                if (observation.drawable_view_extent_used)
+                    event[@"view_region"] = @{@"window": @(window.windowNumber), @"scale": @1,
+                        @"viewport": @[@0, @0, @(viewport[2]), @(viewport[3])]};
                 event[@"image"] = record_image(*tx, observation, 0, replayable);
             }
             if (!replayable)

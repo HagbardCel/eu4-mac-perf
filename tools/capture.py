@@ -188,6 +188,10 @@ def _verify(directory: Path | str, *, current: bool = False
                         or any(launch["cleanup"].get(key) is not True for key in ("terminated", "reaped"))
                         or launch["settings"]["restored"] is not True):
                     problems.append("the acquisition has no matching verified isolation receipt")
+                windows = {p["game_window"]["window_id"] for p in probes if p.get("ok") is True}
+                if any(event["view_region"]["window"] not in windows for event in observation["submissions"]
+                       if "view_region" in event):
+                    problems.append("the diagnostic drawable was outside the verified window")
     except (CaptureError, EvidenceError, OSError, TimeoutError, KeyError, TypeError, ValueError) as error:
         problems.append(f"malformed acquisition record: {type(error).__name__}: {error}")
     prefix_admitted = prefix and not problems
@@ -274,6 +278,19 @@ def _verify_observation(request: dict, observation: dict,
     if "caller_rva" in selection and _integer(selection["caller_rva"]):
         if process.get("caller_rva") != f"0x{selection['caller_rva']:x}":
             problems.append("the observed caller does not satisfy the request")
+
+    if "frames" in selection and observation.get("requested_boundary_reached") is True:
+        present = [(i, e) for i, e in enumerate(observation["submissions"])
+                   if e["kind"] == "NSOpenGLContext.flushBuffer"]
+        if len(present) != selection["frames"] or len(present) != observation["frame_count"] or any(
+                e["sequence"] != i or e["frame"] != frame or e["thread"] != observation["thread"]
+                or e["side"] != "before_swap" or e["forwarded"] is not True
+                for frame, (i, e) in enumerate(present)):
+            problems.append("the observed presentations disagree with the requested boundary")
+        if not selection.get("startup"):
+            skipped = selection.get("skip_presentations", 0)
+            if observation.get("start_presentation", None if skipped else 1) != skipped + 1:
+                problems.append("the observed starting presentation disagrees with the request")
 
     if observation.get("status") == "complete" or observation.get("projection") == "prefix":
         legacy_gl_context(observation.get("context"))
@@ -366,10 +383,6 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         for field in ("pid", "thread"):
             if not _integer(observation.get(field)) or observation[field] <= 0:
                 problems.append(f"invalid acquisition {field}")
-    if frame_request and not selection.get("startup"):
-        skipped = selection.get("skip_presentations", 0)
-        if observation.get("start_presentation", None if skipped else 1) != skipped + 1:
-            problems.append("the observed starting presentation disagrees with the request")
     expected = selection.get("submissions", 1)
     if not isinstance(events, list) or not events or \
             not _integer(observation.get("submission_count")) or \
@@ -413,8 +426,9 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             if row["kind"] == "texture" and row["action"] == "content":
                 uploads.add(key)
         end = event["operation_end"]
-        if event["sequence"] != sequence or event["first_operation"] != offset or \
-                event["forwarded"] is not True or not _integer(end) or \
+        if not all(_integer(event[k]) for k in ("sequence", "first_operation", "operation_end")) or \
+                event["sequence"] != sequence or event["first_operation"] != offset or \
+                event["forwarded"] is not True or \
                 event.get("thread") != observation.get("thread"):
             raise EvidenceError("the submission sequence has broken operation or thread continuity")
         if prefix and offset == len(ops) and end == offset and event.get("reason"):
@@ -541,9 +555,15 @@ def _verify_diagnostic(directory: Path, observation: dict, records: list, limit:
         if name in seen or not event or not re.fullmatch(r"frame-[0-9]+-pre\.bgra", name):
             raise EvidenceError("diagnostic image has no unique presentation witness")
         before = event["before"]
-        if event["forwarded"] is not True or event["side"] != "before_swap" or \
+        if event["kind"] != "NSOpenGLContext.flushBuffer" or name != f'frame-{event["frame"]}-pre.bgra' or \
+                event["forwarded"] is not True or event["side"] != "before_swap" or \
                 record["bytes"] != before["width"] * before["height"] * 4:
             raise EvidenceError("diagnostic presentation witness disagrees with the image")
+        if "view_region" in event:
+            view = event["view_region"]
+            if view["viewport"] != [0, 0, before["width"], before["height"]] or view["scale"] != 1 or \
+                    before["draw_framebuffer"] != 0 or before["draw_buffer"] != 0x405:
+                raise EvidenceError("diagnostic view region disagrees with the back-buffer read")
         verified_file(directory, name, record["bytes"], record["sha256"])
         retained += record["bytes"]
         seen.add(name)
