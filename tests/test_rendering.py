@@ -2242,3 +2242,10 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
         self.assertEqual((refused["execution"], refused["exit_code"]),
                          ("unsupported", 3), refused)
         self.assertIn("disabled without a generic value", refused["reason"].lower())
+
+    def test_gfx_draw_and_incremental_replay_controls(self):
+        completed = subprocess.run(
+            [str(support.direct(self, "arm64")), "--engine-draw-unit",
+             "--out", str(support.scratch(self))],
+            capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)

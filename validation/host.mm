@@ -8,9 +8,15 @@
  */
 #import <Foundation/Foundation.h>
 
+#include <initializer_list>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef EU4_HOST_METAL
+#include "metal/backend.h"
+#include "lifecycle_fixture.h"
+#endif
 
 #include "adapter.h"
 #include "sha256.h"
@@ -18,13 +24,6 @@
 
 #if defined(EU4_HOST_GL) == defined(EU4_HOST_METAL)
 #error "define exactly one of EU4_HOST_GL or EU4_HOST_METAL"
-#endif
-
-#ifdef EU4_HOST_GL
-#include "../tools/capture/gl_observation.h"
-extern "C" void eu4_observer_configure(const char *output_dir, int omit,
-                                       const Eu4Observation *observations,
-                                       size_t count);
 #endif
 
 static NSString *status_name(Eu4Status status) {
@@ -56,6 +55,438 @@ static int finish(NSString *directory, Eu4Status status, NSDictionary *detail,
     }
     return status_code(status);
 }
+
+#ifdef EU4_HOST_GL
+#include "../tools/capture/gl_observation.h"
+extern "C" void eu4_observer_configure(const char *output_dir, int omit,
+                                       const Eu4Observation *observations,
+                                       size_t count);
+#else
+static NSDictionary *gpu_detail(NSString *mode, Eu4Status status,
+                                const char *device_name, uint32_t submissions,
+                                uint32_t encoded_draws, bool include_controls) {
+    NSMutableDictionary *gpu = [@{
+        @"mode": mode, @"prepared": @(status == EU4_OK),
+        @"completed": @(status == EU4_OK), @"device": @(device_name ?: ""),
+        @"submissions": @(submissions), @"encoded_draws": @(encoded_draws)
+    } mutableCopy];
+    if (include_controls) gpu[@"controls_passed"] = @(status == EU4_OK);
+    return @{@"gpu": gpu};
+}
+
+static int run_lifecycle_mode(NSString *output, NSString *mode, bool omit_update) {
+    char reason[512] = {0};
+    Eu4MetalIdentity identity = {};
+    id<MTLDevice> device = nil;
+    id<MTLCommandQueue> queue = nil;
+    Eu4Status status = eu4_metal_open_queue(&identity, &device, &queue, reason, sizeof(reason));
+    uint32_t submissions = 0, encoded_draws = 0;
+    Eu4MetalResources *resources = NULL;
+
+    if (status == EU4_OK) {
+        uint8_t black_seed[64];
+        eu4_lifecycle_fill_opaque_black(black_seed);
+        Eu4LifecycleFixture fixture;
+        eu4_lifecycle_fixture_init(&fixture, black_seed);
+        const Eu4MetalProgram *table[1] = {&fixture.program};
+        Eu4Workload seed = {.targets = fixture.targets, .target_count = 2,
+                            .programs = &fixture.source, .program_count = 1};
+        status = metal_prepare_incremental(device, &seed, table, 1, &resources, reason, sizeof(reason));
+
+        uint32_t vb = EU4_NO_BUFFER, ib = EU4_NO_BUFFER, tex = EU4_NO_TEXTURE_INDEX;
+        auto require_index = [&](bool cond, const char *msg) {
+            if (status == EU4_OK && !cond) {
+                snprintf(reason, sizeof(reason), "%s", msg);
+                status = EU4_EXECUTION_ERROR;
+            }
+        };
+        if (status == EU4_OK) {
+            status = metal_incremental_create_buffer(resources, {fixture.small, sizeof(fixture.small)},
+                                                     false, &vb, reason, sizeof(reason));
+            require_index(vb == 0u, "initial vertex buffer index mismatch");
+        }
+        if (status == EU4_OK) {
+            status = metal_incremental_create_texture(resources, &fixture.blue_texture,
+                                                      &tex, reason, sizeof(reason));
+            require_index(tex == 0u, "initial sampled texture index mismatch");
+        }
+
+        auto run_phase = [&](uint32_t target, const char *filename,
+                             std::initializer_list<Eu4Operation> ops) {
+            if (status != EU4_OK) return;
+            id<MTLCommandBuffer> cmd = [queue commandBuffer];
+            if (cmd == nil) {
+                snprintf(reason, sizeof(reason), "missing command buffer");
+                status = EU4_EXECUTION_ERROR;
+                return;
+            }
+            for (const Eu4Operation &op : ops) {
+                status = metal_incremental_execute(resources, &op, cmd, reason, sizeof(reason));
+                if (status != EU4_OK) return;
+                if (op.kind == EU4_OP_DRAW) encoded_draws++;
+            }
+            status = eu4_metal_submit_and_read(resources, cmd, target, 4, 4,
+                                               output.UTF8String, filename,
+                                               &submissions, reason, sizeof(reason));
+        };
+
+        auto op_buf_up = [](uint32_t b, const uint8_t *p, size_t n) {
+            return Eu4Operation{.kind = EU4_OP_BUFFER_UPDATE,
+                                .value = {.buffer_update = {b, 0, {p, n}}}};
+        };
+        auto op_tex_up = [](uint32_t t, const uint8_t *p) {
+            return Eu4Operation{.kind = EU4_OP_TEXTURE_UPDATE,
+                                .value = {.texture_update = {t, 0, {p, 16}}}};
+        };
+
+        Eu4Attribute live_attr = {};
+        Eu4TextureBinding live_binding = {};
+        auto make_draw = [&](uint32_t target, uint32_t v, uint32_t t, bool idx, uint32_t i) {
+            return eu4_lifecycle_make_draw(&fixture, &live_attr, v, &live_binding, t, target, idx, i);
+        };
+
+        run_phase(0, "centre-blue.bgra",
+                  {make_draw(0, vb, tex, false, 0)});
+        run_phase(0, "full-blue.bgra",
+                  {op_buf_up(vb, fixture.full, sizeof(fixture.full)),
+                   make_draw(0, vb, tex, false, 0)});
+        if (omit_update) {
+            run_phase(0, "texture-updated.bgra",
+                      {make_draw(0, vb, tex, false, 0)});
+        } else {
+            run_phase(0, "texture-updated.bgra",
+                      {op_tex_up(tex, fixture.green_rgba),
+                       make_draw(0, vb, tex, false, 0)});
+        }
+        if (status == EU4_OK) {
+            status = metal_incremental_create_buffer(
+                resources, {fixture.degenerate_indices, sizeof(fixture.degenerate_indices)},
+                true, &ib, reason, sizeof(reason));
+            require_index(ib == 1u, "index buffer index mismatch");
+        }
+        run_phase(1, "index-before.bgra",
+                  {make_draw(1, vb, tex, true, ib)});
+        run_phase(1, "index-after.bgra",
+                  {op_buf_up(ib, fixture.full_indices, sizeof(fixture.full_indices)),
+                   make_draw(1, vb, tex, true, ib)});
+
+        if (status == EU4_OK) {
+            id<MTLCommandBuffer> cmd = [queue commandBuffer];
+            Eu4Operation destroy_vb = {.kind = EU4_OP_BUFFER_DESTROY,
+                                       .value = {.buffer_destroy = {vb}}};
+            Eu4Operation destroy_tex = {.kind = EU4_OP_TEXTURE_DESTROY,
+                                        .value = {.texture_destroy = {tex}}};
+            status = cmd == nil ? EU4_EXECUTION_ERROR : EU4_OK;
+            if (status == EU4_OK) {
+                status = metal_incremental_execute(resources, &destroy_vb, cmd, reason, sizeof(reason));
+            }
+            if (status == EU4_OK) {
+                status = metal_incremental_execute(resources, &destroy_tex, cmd, reason, sizeof(reason));
+            }
+            uint32_t repl_vb = EU4_NO_BUFFER, repl_tex = EU4_NO_TEXTURE_INDEX;
+            if (status == EU4_OK) {
+                status = metal_incremental_create_buffer(
+                    resources, {fixture.full, sizeof(fixture.full)}, false,
+                    &repl_vb, reason, sizeof(reason));
+                require_index(repl_vb == 2u, "replacement vertex buffer index mismatch");
+            }
+            Eu4TextureLevel red_level = fixture.blue_level;
+            red_level.data = {fixture.red_rgba, sizeof(fixture.red_rgba)};
+            Eu4Texture red_texture = fixture.blue_texture;
+            red_texture.levels = &red_level;
+            if (status == EU4_OK) {
+                status = metal_incremental_create_texture(resources, &red_texture,
+                                                          &repl_tex, reason, sizeof(reason));
+                require_index(repl_tex == 1u, "replacement sampled texture index mismatch");
+            }
+            if (status == EU4_OK) {
+                Eu4Operation bad_vb = make_draw(0, vb, repl_tex, false, 0);
+                require_index(metal_incremental_execute(resources, &bad_vb, cmd, reason, sizeof(reason)) ==
+                                  EU4_INVALID_INPUT,
+                              "retired vertex buffer was admitted");
+            }
+            if (status == EU4_OK) {
+                Eu4Operation bad_tex = make_draw(0, repl_vb, tex, false, 0);
+                require_index(metal_incremental_execute(resources, &bad_tex, cmd, reason, sizeof(reason)) ==
+                                  EU4_INVALID_INPUT,
+                              "retired sampled texture was admitted");
+            }
+            if (status == EU4_OK) {
+                reason[0] = '\0';
+                Eu4Operation final_draw = make_draw(0, repl_vb, repl_tex, false, 0);
+                status = metal_incremental_execute(resources, &final_draw, cmd, reason, sizeof(reason));
+                if (status == EU4_OK) {
+                    if (final_draw.kind == EU4_OP_DRAW) encoded_draws++;
+                    status = eu4_metal_submit_and_read(resources, cmd, 0, 4, 4,
+                                                       output.UTF8String, "result.bgra",
+                                                       &submissions, reason, sizeof(reason));
+                }
+            }
+        }
+        metal_release(resources);
+    }
+    return finish(output, status,
+                  gpu_detail(mode, status, identity.device, submissions, encoded_draws, true),
+                  @(reason));
+}
+
+static int run_engine_draw_mode(NSString *program_path, NSString *output) {
+    using namespace eu4::re::gfx;
+    struct CanaryScratch {
+        uint64_t head;
+        GfxDrawScratch scratch;
+        uint64_t tail;
+    };
+
+    char reason[512] = {0};
+    Eu4MetalIdentity identity = {};
+    id<MTLDevice> device = nil;
+    id<MTLCommandQueue> queue = nil;
+    Eu4Status status = eu4_metal_open_queue(&identity, &device, &queue, reason, sizeof(reason));
+    uint32_t submissions = 0, encoded_draws = 0;
+
+    Eu4EngineFixture f;
+    eu4_engine_fixture_init(&f, 0u);
+
+    Eu4MetalProgramTable *prog_table = NULL;
+    const Eu4MetalProgram *const *programs = NULL;
+    size_t program_count = 0;
+    if (status == EU4_OK) {
+        status = eu4_metal_load_programs(program_path.UTF8String, 1, 1, &prog_table,
+                                         &programs, &program_count, reason, sizeof(reason));
+    }
+
+    Eu4MetalResources *resources = NULL;
+    Eu4Workload seed = {.targets = &f.target, .target_count = 1,
+                        .programs = &f.prog, .program_count = 1};
+    if (status == EU4_OK) {
+        status = metal_prepare_incremental(device, &seed, programs, program_count,
+                                           &resources, reason, sizeof(reason));
+    }
+    uint32_t vb_index = EU4_NO_BUFFER;
+    if (status == EU4_OK) {
+        status = metal_incremental_create_buffer(resources, {f.vb, sizeof(f.vb)},
+                                                 false, &vb_index, reason, sizeof(reason));
+        if (status == EU4_OK && vb_index != 0u) {
+            snprintf(reason, sizeof(reason), "unexpected vertex buffer index %u", vb_index);
+            status = EU4_EXECUTION_ERROR;
+        }
+    }
+
+    auto require_ctrl = [&](bool cond, const char *msg) {
+        if (status == EU4_OK && !cond) {
+            snprintf(reason, sizeof(reason), "%s", msg);
+            status = EU4_EXECUTION_ERROR;
+        }
+    };
+
+    if (status == EU4_OK) {
+        const uint64_t kCanary = 0xCAFEBABEDEADBEEFull;
+        CanaryScratch guarded = {kCanary, {}, kCanary};
+        auto read_byte = [&](size_t off) {
+            return reinterpret_cast<const uint8_t *>(&f.master)[off];
+        };
+
+        /* Coherent 10-vec4 over-capacity control (E1-S01): setter writes word_count=10,
+           header declares 40 dwords over a readable 160-byte payload, while scratch caps at 144. */
+        uint8_t m_snap[sizeof(f.master)], r_snap[sizeof(f.retained)];
+        auto snap_state = [&]() {
+            memcpy(m_snap, &f.master, sizeof(m_snap));
+            memcpy(r_snap, &f.retained, sizeof(r_snap));
+        };
+        auto state_unchanged = [&]() {
+            return memcmp(&f.master, m_snap, sizeof(m_snap)) == 0 &&
+                   memcmp(&f.retained, r_snap, sizeof(r_snap)) == 0;
+        };
+
+        uint8_t over_payload[160] = {};
+        Eu4EngineFixture::CbHeader over_hdr = {40u, 0u, over_payload};
+        gfx_set_constant_buffer(&f.cb_handle, &over_hdr, 1u, kSelectorReadFromBuffer);
+        snap_state();
+        GfxDrawInputs over = f.inputs;
+        over.uniform = {.location = 7, .vec4_count = 10u,
+                        .cb_header = &over_hdr, .cb_header_size = sizeof(over_hdr),
+                        .cb_payload = over_payload, .cb_payload_size = sizeof(over_payload)};
+        require_ctrl(gfx_draw_prepare(&f.master_handle, 0, 0, &over, &f.retained,
+                                      &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
+                             EU4_UNSUPPORTED &&
+                         !f.prepared.has_operation && guarded.head == kCanary &&
+                         guarded.tail == kCanary && state_unchanged(),
+                     "10-vec4 canary control failed");
+        gfx_set_constant_buffer(&f.cb_handle, &f.cb_hdr, 1u, kSelectorReadFromBuffer);
+
+        if (status == EU4_OK) {
+            snap_state();
+            require_ctrl(gfx_draw_prepare(&f.master_handle, 3, 0, &f.inputs, &f.retained,
+                                          &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
+                                 EU4_OK &&
+                             f.prepared.has_operation && f.prepared.operation.value.draw.draw.count == 3u &&
+                             state_unchanged(),
+                         "explicit count override failed");
+        }
+
+        if (status == EU4_OK) {
+            Eu4EngineFixture::Master null_m = f.master;
+            memset(reinterpret_cast<uint8_t *>(&null_m) + kGfxDrawShaderOffset, 0, sizeof(const void *));
+            uint8_t null_snap[sizeof(null_m)];
+            memcpy(null_snap, &null_m, sizeof(null_snap));
+            memcpy(r_snap, &f.retained, sizeof(r_snap));
+            GfxDrawInputs null_in = f.inputs;
+            null_in.master = &null_m;
+            void *null_h = &null_m;
+            require_ctrl(gfx_draw_prepare(&null_h, 0, 0, &null_in, &f.retained, &guarded.scratch,
+                                          &f.prepared, reason, sizeof(reason)) == EU4_OK &&
+                             !f.prepared.has_operation &&
+                             memcmp(&null_m, null_snap, sizeof(null_snap)) == 0 &&
+                             memcmp(&f.retained, r_snap, sizeof(r_snap)) == 0,
+                         "null-shader snapshot control failed");
+        }
+
+        /* Complete sampler preparation-only control (E1-S04), never encoded against engine shader. */
+        if (status == EU4_OK) {
+            Eu4SamplerBinding syn_s = {.name = "MapSampler", .unit = 0};
+            Eu4TextureBinding syn_t = {.unit = 0, .texture_index = 3u,
+                                       .sampler = eu4_lifecycle_nearest_sampler()};
+            GfxDrawInputs samp_in = f.inputs;
+            samp_in.samplers = &syn_s;
+            samp_in.sampler_count = 1;
+            samp_in.texture_bindings = &syn_t;
+            samp_in.texture_binding_count = 1;
+            snap_state();
+            const Eu4DrawOperation &samp_draw = f.prepared.operation.value.draw;
+            require_ctrl(gfx_draw_prepare(&f.master_handle, 0, 0, &samp_in, &f.retained,
+                                          &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
+                                 EU4_OK &&
+                             samp_draw.sampler_count == 1 && samp_draw.samplers == &guarded.scratch.sampler &&
+                             samp_draw.texture_binding_count == 1 &&
+                             samp_draw.texture_bindings == &guarded.scratch.texture_binding &&
+                             strcmp(samp_draw.samplers[0].name, syn_s.name) == 0 &&
+                             samp_draw.samplers[0].unit == 0 && samp_draw.texture_bindings[0].unit == 0 &&
+                             samp_draw.texture_bindings[0].texture_index == 3u &&
+                             memcmp(&samp_draw.texture_bindings[0].sampler, &syn_t.sampler,
+                                    sizeof(syn_t.sampler)) == 0 &&
+                             state_unchanged(),
+                         "synthetic sampler prepare check failed");
+        }
+
+        auto verify_prepared = [&](const uint8_t *expected_uniform) {
+            const Eu4DrawOperation &d = f.prepared.operation.value.draw;
+            return f.prepared.has_operation && d.draw.mode == 5u && d.draw.first == 0 &&
+                   d.draw.count == 4u && d.attribute_count == 1 &&
+                   d.attributes[0].offset == 20 && d.attributes[0].stride == 32 &&
+                   d.attributes[0].buffer_index == vb_index && d.samplers == nullptr &&
+                   d.sampler_count == 0 && d.texture_bindings == nullptr &&
+                   d.texture_binding_count == 0 && d.uniform_count == 1 &&
+                   strcmp(d.uniforms[0].name, "UNIFORM1[0]") == 0 &&
+                   d.uniforms[0].data.data == guarded.scratch.uniform_bytes.data() &&
+                   d.uniforms[0].data.size == 144u &&
+                   guarded.scratch.uniform_used_bytes == 144u &&
+                   memcmp(d.uniforms[0].data.data, expected_uniform, 144u) == 0;
+        };
+
+        auto run_region = [&](id<MTLCommandBuffer> cmd, int32_t vx, int32_t vy,
+                              const uint8_t *exp_prep, const uint8_t *exp_ret,
+                              uint8_t exp_cb_dirty, uint8_t exp_vb_dirty, bool mutate_cpu) {
+            if (status != EU4_OK) return;
+            require_ctrl(read_byte(kDirtyOffset) == exp_cb_dirty &&
+                             read_byte(kGfxDrawVertexDirtyOffset) == exp_vb_dirty,
+                         "unexpected dirty state before draw");
+            f.inputs.state.viewport[0] = vx;
+            f.inputs.state.viewport[1] = vy;
+            snap_state();
+            if (status == EU4_OK) {
+                status = gfx_draw_prepare(&f.master_handle, 0, 0, &f.inputs, &f.retained,
+                                          &guarded.scratch, &f.prepared, reason, sizeof(reason));
+            }
+            require_ctrl(verify_prepared(exp_prep) &&
+                             read_byte(kDirtyOffset) == exp_cb_dirty &&
+                             read_byte(kGfxDrawVertexDirtyOffset) == exp_vb_dirty &&
+                             state_unchanged(),
+                         "prepare verification failed");
+            if (mutate_cpu) {
+                memset(f.mutable_payload, 0, 144);
+                require_ctrl(memcmp(guarded.scratch.uniform_bytes.data(), exp_prep, 144) == 0,
+                             "CPU mutation altered prepared bytes");
+                memcpy(f.mutable_payload, exp_prep, 144);
+            }
+            if (status == EU4_OK) {
+                status = metal_incremental_execute(resources, &f.prepared.operation,
+                                                   cmd, reason, sizeof(reason));
+            }
+            if (status == EU4_OK) {
+                encoded_draws++;
+                gfx_draw_commit_state(&f.master_handle, &f.retained, &f.prepared);
+            }
+            memset(guarded.scratch.uniform_bytes.data(), 0x5A, 144);
+            require_ctrl(f.retained.initialized && f.retained.shader == f.shader &&
+                             f.retained.program_index == 0u && f.retained.byte_count == 144 &&
+                             memcmp(f.retained.bytes.data(), exp_ret, 144) == 0 &&
+                             read_byte(kDirtyOffset) == 0 &&
+                             read_byte(kGfxDrawVertexDirtyOffset) == 0,
+                         "post-commit state verification failed");
+        };
+
+        id<MTLCommandBuffer> cmd1 = status == EU4_OK ? [queue commandBuffer] : nil;
+        require_ctrl(cmd1 != nil, "missing command buffer 1");
+        f.inputs.state.viewport[2] = 2;
+        f.inputs.state.viewport[3] = 2;
+
+        run_region(cmd1, 0, 2, f.payload_a, f.payload_a, 1, 1, true);
+        memcpy(f.mutable_payload, f.payload_b, 144);
+        run_region(cmd1, 2, 2, f.payload_a, f.payload_a, 0, 0, false);
+
+        /* Rebind B and verify invalid program is refused without GPU side effect. */
+        if (status == EU4_OK) {
+            gfx_set_constant_buffer(&f.cb_handle, &f.cb_hdr, 1u, kSelectorReadFromBuffer);
+            f.inputs.state.viewport[0] = 0;
+            f.inputs.state.viewport[1] = 0;
+            snap_state();
+            status = gfx_draw_prepare(&f.master_handle, 0, 0, &f.inputs, &f.retained,
+                                      &guarded.scratch, &f.prepared, reason, sizeof(reason));
+            require_ctrl(verify_prepared(f.payload_b) &&
+                             read_byte(kDirtyOffset) == 1 &&
+                             read_byte(kGfxDrawVertexDirtyOffset) == 0 &&
+                             state_unchanged(),
+                         "pending B prepare mismatch");
+        }
+        if (status == EU4_OK) {
+            snap_state();
+            Eu4Operation bad_op = f.prepared.operation;
+            bad_op.value.draw.program = 99u;
+            if (metal_incremental_execute(resources, &bad_op, cmd1, reason, sizeof(reason)) !=
+                EU4_INVALID_INPUT) {
+                snprintf(reason, sizeof(reason), "out-of-range program was admitted");
+                status = EU4_EXECUTION_ERROR;
+            } else {
+                reason[0] = '\0';
+                require_ctrl(state_unchanged(),
+                             "failed execution altered master or retained state");
+            }
+        }
+        if (status == EU4_OK) {
+            status = eu4_metal_submit_and_read(resources, cmd1, 0, 4, 4, output.UTF8String,
+                                               "after-refusal.bgra", &submissions,
+                                               reason, sizeof(reason));
+        }
+
+        id<MTLCommandBuffer> cmd2 = status == EU4_OK ? [queue commandBuffer] : nil;
+        require_ctrl(cmd2 != nil, "missing command buffer 2");
+        run_region(cmd2, 0, 0, f.payload_b, f.payload_b, 1, 0, false);
+        memcpy(f.mutable_payload, f.payload_a, 144);
+        run_region(cmd2, 2, 0, f.payload_b, f.payload_b, 0, 0, false);
+        if (status == EU4_OK) {
+            status = eu4_metal_submit_and_read(resources, cmd2, 0, 4, 4, output.UTF8String,
+                                               "result.bgra", &submissions, reason, sizeof(reason));
+        }
+    }
+
+    metal_release(resources);
+    eu4_metal_release_programs(prog_table);
+    return finish(output, status,
+                  gpu_detail(@"engine-draw", status, identity.device, submissions, encoded_draws, true),
+                  @(reason));
+}
+#endif
 
 static bool parse_observation_identity(const char *text, uint32_t *operation,
                                       uint32_t *target) {
@@ -105,18 +536,12 @@ int main(int argc, char **argv) {
                 return 2;
             }
         }
-        if (input == nil || output == nil) {
 #ifdef EU4_HOST_GL
+        if (input == nil || output == nil) {
             fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit|validate-capture "
                     "[--observe <operation>:<target> ...]\n", argv[0]);
-#else
-            fprintf(stderr, "usage: %s --input <dir> --out <dir> [--program <artifact>] "
-                    "--mode draw|omit [--observe <operation>:<target> ...]\n",
-                    argv[0]);
-#endif
             return 2;
         }
-#ifdef EU4_HOST_GL
         if (program != nil) {
             fprintf(stderr, "a derived program artifact applies to the Metal backend only\n");
             return 2;
@@ -127,11 +552,52 @@ int main(int argc, char **argv) {
             fprintf(stderr, "unknown mode\n");
             return 2;
         }
+#else
+        bool is_lifecycle = [mode isEqualToString:@"incremental-lifecycle"];
+        bool is_lifecycle_omit =
+            [mode isEqualToString:@"incremental-lifecycle-omit-update"];
+        bool is_engine = [mode isEqualToString:@"engine-draw"];
+        bool is_inc_replay = [mode isEqualToString:@"incremental-draw"] ||
+                             [mode isEqualToString:@"incremental-omit"];
+        if (!is_lifecycle && !is_lifecycle_omit && !is_engine &&
+            !is_inc_replay && ![mode isEqualToString:@"draw"] &&
+            ![mode isEqualToString:@"omit"]) {
+            fprintf(stderr, "unknown mode\n");
+            return 2;
+        }
+        if ((is_lifecycle || is_lifecycle_omit || is_engine || is_inc_replay) &&
+            observe_arguments.count > 0) {
+            fprintf(stderr, "this mode does not accept --observe\n");
+            return 2;
+        }
+        bool needs_input = [mode isEqualToString:@"draw"] ||
+                           [mode isEqualToString:@"omit"] || is_inc_replay;
+        bool needs_program = is_engine || is_inc_replay;
+        if (output == nil || (needs_input && input == nil) ||
+            (!needs_input && input != nil) ||
+            ((is_lifecycle || is_lifecycle_omit) && program != nil) ||
+            (needs_program && program == nil)) {
+            fprintf(stderr,
+                    "usage: %s --out <dir> [--input <dir>] [--program <artifact>] "
+                    "--mode draw|omit|incremental-draw|incremental-omit|"
+                    "incremental-lifecycle|incremental-lifecycle-omit-update|engine-draw "
+                    "[--observe <operation>:<target> ...]\n",
+                    argv[0]);
+            return 2;
+        }
 #endif
         [[NSFileManager defaultManager] createDirectoryAtPath:output
                                   withIntermediateDirectories:YES
                                                    attributes:nil
                                                         error:NULL];
+#ifdef EU4_HOST_METAL
+        if (is_lifecycle || is_lifecycle_omit) {
+            return run_lifecycle_mode(output, mode, is_lifecycle_omit);
+        }
+        if (is_engine) {
+            return run_engine_draw_mode(program, output);
+        }
+#endif
         char reason[512] = {0};
         Eu4Workload workload;
         Eu4Status status = eu4_workload_load(input.UTF8String, &workload, reason,
@@ -180,21 +646,29 @@ int main(int argc, char **argv) {
                                 @"renderer": @(identity.renderer),
                                 @"version": @(identity.version)}};
 #else
-        if (![mode isEqualToString:@"draw"] && ![mode isEqualToString:@"omit"]) {
-            fprintf(stderr, "unknown mode\n");
-            return 2;
+        if (is_inc_replay) {
+            bool omit = [mode isEqualToString:@"incremental-omit"];
+            Eu4MetalIdentity identity = {};
+            uint32_t encoded_draws = 0;
+            status = eu4_replay_metal_incremental(
+                &workload, program != nil ? program.UTF8String : NULL,
+                omit ? 0u : UINT32_MAX, output.UTF8String, &identity,
+                &encoded_draws, reason, sizeof(reason));
+            detail = gpu_detail(mode, status, identity.device,
+                                identity.submissions, encoded_draws, false);
+        } else {
+            bool omit = [mode isEqualToString:@"omit"];
+            Eu4MetalIdentity identity = {};
+            status = eu4_replay_metal(&workload,
+                                      program != nil ? program.UTF8String : NULL,
+                                      omit, output.UTF8String, &schedule, &identity,
+                                      reason, sizeof(reason));
+            detail = @{@"gpu": @{@"mode": omit ? @"omit" : @"draw",
+                                 @"prepared": @(status == EU4_OK),
+                                 @"completed": @(!omit && status == EU4_OK),
+                                 @"device": @(identity.device),
+                                 @"submissions": @(identity.submissions)}};
         }
-        bool omit = [mode isEqualToString:@"omit"];
-        Eu4MetalIdentity identity = {};
-        status = eu4_replay_metal(&workload,
-                                  program != nil ? program.UTF8String : NULL,
-                                  omit, output.UTF8String, &schedule, &identity,
-                                  reason, sizeof(reason));
-        detail = @{@"gpu": @{@"mode": omit ? @"omit" : @"draw",
-                             @"prepared": @(status == EU4_OK),
-                             @"completed": @(!omit && status == EU4_OK),
-                             @"device": @(identity.device),
-                             @"submissions": @(identity.submissions)}};
 #endif
         /* Bind the retained observation manifest to the workload it describes.
            The comparison can then reject or classify incomparable scopes. */

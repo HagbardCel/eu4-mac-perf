@@ -1,10 +1,15 @@
 # Incremental execution
 
 Established by candidate execution in the reconstructed OpenGL and Metal
-backends with synthetic fixtures. This is development acceptance evidence. The
-ten mandatory independent-qualification cases are ordered workloads; no
-mandatory case exercises the incremental entry points, so incremental execution
-is **not independently qualified**. This note is not original-EU4 evidence.
+backends. The Stage E.1 qualification suite extends the 10-case ordered corpus
+to 14 mandatory cases by adding isolated single-draw incremental Metal replay
+(`incremental-metal-draw-{x86_64,arm64}` on authentic
+`offscreen-isolated-capture`) and two synthetic typed-fixture cases
+(`incremental-metal-lifecycle` and `engine-seam-gfx-draw`). Independently
+qualified (14/14 cases `exact`, aggregate verdict `pass`) at candidate and
+approved validator revision `0032129b` (receipt
+`$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`,
+SHA-256 `afbaa0f1…`). The synthetic cases are not original-EU4 evidence.
 
 The same typed workload contract and the same per-operation admission serve the
 ordered and incremental forms. An incremental context does not carry a future
@@ -60,6 +65,19 @@ tables, and each newly supplied operation is admitted against those tables.
   uses distinct, newly created indices. A `frame` operation is a no-op on this
   path; incremental presentation and frame semantics remain adapter concerns and
   are not established here.
+- **Single-draw incremental replay admission (`eu4_replay_metal_incremental`).**
+  Restricted to the isolated capture contract: preserves the original draw,
+  state and resource payloads while projecting `texture.max_level = 0` after
+  pre-projection `eu4_gfx_mip_chain` validation. Admits only one non-indexed,
+  non-instanced draw to a single seeded single-sample linear `RGBA8` (`0x8058`)
+  output target with no depth/stencil and `color_texture < 0`, one buffer, one
+  single-level uncompressed 2D `GL_NEAREST` `RGBA8` texture bound at unit 0
+  (refusing target-backed aliasing), one enabled non-integer divisor-0 slot-0
+  vertex attribute with positive stride, and one ordinary float vector uniform. Non-seeded
+  targets, `draw_limit` values outside `{0, UINT32_MAX}` and non-matching
+  filters/targets are refused explicitly. See
+  [E0a draw ABI](../gfx/e0a-draw-abi.md) for the pure C++20 `_GfxDraw`
+  preparation/commit seam.
 - The admitted draw domain is the ordered draw domain: single-sample RGBA8/RGB8
   colour targets where the backend admits them, no instancing, no nonzero base
   vertex, and the backend's captured-state requirements. No new capability is
@@ -93,10 +111,11 @@ allocations and create replacement identities.
 
 ## Not established
 
-- Incremental execution is development-verified only; it is not part of the
-  independent qualification corpus.
+- Authentic live `_GfxDraw` interception, general engine layout/shader
+  coverage, complete authentic frame replay through the engine seam, and live
+  Metal performance gains remain unestablished here.
 - No incremental clear, no multi-level or mipmapped incremental sampled texture,
   no mipmapped target-backed sampling, no incremental frame/presentation
-  semantics and no new draw capability.
+  semantics and no general multi-draw incremental capture/replay.
 - The ordered comparison covers the final durable targets, not every intermediate
   operation.

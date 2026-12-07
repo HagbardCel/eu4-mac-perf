@@ -42,7 +42,9 @@ add_executable(eu4-gl-host validation/host.mm renderer/workload.mm
   $<TARGET_OBJECTS:eu4-gl-observer>)
 target_compile_definitions(eu4-gl-host PRIVATE EU4_HOST_GL)
 add_executable(eu4-metal-host validation/host.mm renderer/workload.mm
-  renderer/adapter_metal.mm renderer/metal/backend.mm)
+  renderer/adapter_metal.mm renderer/metal/backend.mm
+  renderer/engine/gfx_set_constant_buffer.cpp
+  renderer/engine/gfx_draw.cpp)
 target_compile_definitions(eu4-metal-host PRIVATE EU4_HOST_METAL)
 foreach(target eu4-gl-host eu4-metal-host)
   target_include_directories(${target} PRIVATE renderer)
@@ -59,8 +61,9 @@ add_executable(eu4-window-probe tools/window_probe.mm)
 target_link_libraries(eu4-window-probe PRIVATE "-framework AppKit" "-framework CoreGraphics" "-framework Foundation")
 
 add_executable(eu4-direct-workload tests/direct_workload.mm renderer/workload.mm
-  renderer/adapter_gl.mm renderer/gl/backend.c renderer/metal/backend.mm
-  $<TARGET_OBJECTS:eu4-gl-observer>)
+  renderer/adapter_gl.mm renderer/adapter_metal.mm renderer/gl/backend.c
+  renderer/metal/backend.mm renderer/engine/gfx_set_constant_buffer.cpp
+  renderer/engine/gfx_draw.cpp $<TARGET_OBJECTS:eu4-gl-observer>)
 target_include_directories(eu4-direct-workload PRIVATE renderer)
 target_compile_options(eu4-direct-workload PRIVATE
   -fobjc-arc -Wno-deprecated-declarations -Wall)

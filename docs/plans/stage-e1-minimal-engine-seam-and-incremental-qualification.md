@@ -1,6 +1,7 @@
 # Stage E.1 — Minimal Host-Callable Engine Seam and Independent Incremental Qualification
 
-**Status:** E.0a discovery is complete. Implementation requires operator approval of the LOC envelope, `ALLOWLIST`, `TRUSTED_ABI`, and validator `compile_metal` build closure.
+**Status:** Implementation complete and independently qualified (`14/14` mandatory cases `exact`, aggregate verdict `pass` at candidate and approved validator commit `0032129b06c2414661ab9f1dbdb38989f95559b3`; receipt `$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`, SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`) under the operator-approved `+2,079` LOC exception (`docs/budget.md`).  
+*(Planning history: preceded by E.0a discovery; prior to execution, required operator approval of the LOC envelope, `ALLOWLIST`, `TRUSTED_ABI`, and validator `compile_metal` build closure.)*
 
 **Discovery:** [Selected draw, field provenance and finalized E.1 seam](../knowledge/gfx/e0a-draw-abi.md).
 
@@ -164,7 +165,7 @@ here are proposed.
 | `incremental-metal-draw-x86_64` · x86-64 Rosetta | Pinned `offscreen-isolated-capture` input, seed, original reference and import digest. Existing candidate translator and trusted program-index loader, using the full workload. | `--mode incremental-draw --input <canonical-dir> --program <index>` twice and `--mode incremental-omit` with the same arguments once. Compare both ordinary result images exactly to the original and to each other. Compare all restoration images and omitted result to the seed. Require 1/1/0 encoded draws, successful submission/completion on all paths and 482,112 changed pixels in the ordinary result versus the omitted result. |
 | `incremental-metal-draw-arm64` · arm64 | Same pinned artifacts and program path as the x86-64 case. | Same three independent executions and observations with the arm64 build. |
 | `incremental-metal-lifecycle` · x86-64 Rosetta | Trusted typed lifecycle fixture, reusing the existing sampled program and descriptor data (§4.3). Pin the fixture source closure and independently derived checkpoints. | `--mode incremental-lifecycle` twice, then `--mode incremental-lifecycle-omit-update` once. The trusted host instantiates typed inputs without `--input` or `--program`. Require exact intermediate/final observations including the omitted-update checkpoint, exact repeats, dead-resource refusals and distinct replacement indices. |
-| `engine-seam-gfx-draw` · x86-64 Rosetta | Trusted typed engine fixture and one newly scoped synthetic ordinary-uniform artifact (§4.3). Pin the fixture source closure, translation input identity and independent A/A/B/B reference. | `--mode engine-draw --program <index>` twice. Without `--input`, the host builds its typed seed and master fixture, calls setter, prepare, incremental encode and commit, and checks the direct assertions and real final attachment. Require exact repeats, pinned pixels, successful completion and all direct controls. |
+| `engine-seam-gfx-draw` · x86-64 Rosetta | Trusted typed engine fixture and one newly scoped synthetic ordinary-uniform artifact (§4.3). Pin the fixture source closure, translation input identity and independent intermediate (`after-refusal.bgra`) plus A/A/B/B (`result.bgra`) references. | `--mode engine-draw --program <index>` twice. Without `--input`, the host builds its typed seed and master fixture, calls setter, prepare, incremental encode and commit, submits `cmd1` immediately after the refused `program = 99` operation to observe `after-refusal.bgra`, and draws Regions 3–4 on `cmd2` (`submissions = 2`, `encoded_draws = 4`). Require exact repeats, pinned pixels, successful completion and all direct controls. |
 
 ### 4.1 Trusted preparation and compilation
 
@@ -300,11 +301,20 @@ opaque green.
 | Lifecycle full black before index update | `20e65596fe7c15642996b35ef3054f8c93a772fc0e91f66b3174ae8ff26a2921` |
 | Lifecycle central 2 × 2 blue on opaque black before vertex update | `c933ff337c06696e4dbac8e14600be87d7d8afec7f60faf4b2d7aad4cb846805` |
 | Lifecycle final full red | `40ec232d5d5d799b4ef08c2459b1109491948123c89ebf704636d85aede601d6` |
-| Engine A/A/B/B | `c95f07c8991217a06951d6dcaeeb9630197fad59401f549b6e7f857b80567507` |
+| Engine after refused draw (`after-refusal.bgra`, A/A top, opaque-black bottom) | `2239f51eab1f6aaa7bc49be4f1c8367d60f7e1fb140d9bededd1dfdf0b9eaa5a` |
+| Engine A/A/B/B (`result.bgra`) | `c95f07c8991217a06951d6dcaeeb9630197fad59401f549b6e7f857b80567507` |
 
 ---
 
 ## 5. LOC and retirement accounting
+
+> **Executed closure note:** The `+410–575` LOC planning estimate below is
+> preserved as historical planning context and was **superseded for Stage E.1
+> execution** by the operator-approved exception of **`+2,079` net LOC**
+> (`38,109` maintained total; `+401` scientific candidate closure; `+1,401`
+> enabling; `+277` tests) at qualified revision
+> `0032129b06c2414661ab9f1dbdb38989f95559b3`. See
+> [`docs/budget.md`](../budget.md#stage-e1-approved-census-and-budget-exception).
 
 The proposed +410–575 LOC envelope describes the maximum anticipated scope
 and requires separate operator approval. Implement the smallest complete

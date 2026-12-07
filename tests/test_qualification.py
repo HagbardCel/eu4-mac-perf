@@ -26,10 +26,12 @@ from validation import qualify
 from validation import function_compare as fc
 from validation import worker
 
-MANDATORY_IDS = ("constant-buffer", "offscreen", "offscreen-isolated-capture",
-                 "offscreen-metal-translated", "ordered-gl", "ordered-metal",
-                 "sprite", "synthetic-gl", "translated-bindings",
-                 "translated-geometry")
+MANDATORY_IDS = ("constant-buffer", "engine-seam-gfx-draw",
+                 "incremental-metal-draw-arm64", "incremental-metal-draw-x86_64",
+                 "incremental-metal-lifecycle", "offscreen",
+                 "offscreen-isolated-capture", "offscreen-metal-translated",
+                 "ordered-gl", "ordered-metal", "sprite", "synthetic-gl",
+                 "translated-bindings", "translated-geometry")
 
 
 class QualificationTests(unittest.TestCase):
@@ -361,20 +363,25 @@ except PermissionError: print('child-denied')
         self.assertGreaterEqual(report["total"], 1)
 
     def test_trusted_interfaces_cannot_be_redefined(self):
-        interfaces = ("renderer/engine/gfx_set_constant_buffer.hpp",
+        interfaces = ("renderer/engine/gfx_draw.hpp",
+                      "renderer/engine/gfx_set_constant_buffer.hpp",
                       "renderer/gl/backend.h", "renderer/metal/backend.h")
         self.assertTrue(set(interfaces) <= set(qualify.TRUSTED_ABI))
         candidate = self.worktree()
-        header = interfaces[0]
-        path = candidate / header
-        path.write_text(path.read_text() + "\n/* candidate redefinition */\n")
-        qualify.git(candidate, "add", "-A")
-        qualify.git(candidate, "-c", "user.email=test@example.invalid",
-                    "-c", "user.name=test", "commit", "-qm", f"redefine {header}")
-        commit = qualify.git(candidate, "rev-parse", "HEAD").strip()
-        with self.assertRaises(qualify.QualificationProblem) as refused:
-            qualify.materialise(candidate, commit, support.scratch(self))
-        self.assertIn("trusted interface", str(refused.exception))
+        for header in interfaces[:2]:
+            with self.subTest(header=header):
+                path = candidate / header
+                original = path.read_text()
+                path.write_text(original + "\n/* candidate redefinition */\n")
+                qualify.git(candidate, "add", "-A")
+                qualify.git(candidate, "-c", "user.email=test@example.invalid",
+                            "-c", "user.name=test", "commit", "-qm",
+                            f"redefine {header}")
+                commit = qualify.git(candidate, "rev-parse", "HEAD").strip()
+                with self.assertRaises(qualify.QualificationProblem) as refused:
+                    qualify.materialise(candidate, commit, support.scratch(self))
+                self.assertIn("trusted interface", str(refused.exception))
+                path.write_text(original)
 
     def test_json_summary_cli_contract(self):
         output = support.scratch(self)
@@ -466,3 +473,91 @@ except PermissionError: print('child-denied')
         with self.assertRaises(qualify.QualificationProblem) as refused:
             qualify.admit_qualification_output(root_link)
         self.assertIn("symlink", str(refused.exception))
+
+    def test_synthetic_typed_fixture_provenance_and_controls(self):
+        self.assertEqual(set(MANDATORY_IDS), set(qualify.MANDATORY))
+        for case_id in ("incremental-metal-lifecycle", "engine-seam-gfx-draw"):
+            imp, prep = qualify.case_evidence(qualify.CASES[case_id])
+            self.assertIsNone(imp)
+            canonical = json.dumps(prep["references"], sort_keys=True,
+                                   separators=(",", ":")).encode()
+            self.assertEqual(prep["reference_sha256"], sha256_bytes(canonical))
+            self.assertIn("sources", prep["digests"])
+            self.assertIn("shaders", prep["digests"])
+        self.assertEqual(
+            {ref["phase"] for ref in qualify.case_evidence(
+                qualify.CASES["engine-seam-gfx-draw"])[1]["references"]},
+            {"after-refusal.bgra", "result.bgra"})
+
+        # Malformed shader declarations fail with invalid_provenance (E1-R13, E1-S07).
+        for snippet in (
+            "static const char eu4_lifecycle_vertex_glsl[] = unquoted;",
+            "static const char eu4_lifecycle_vertex_glsl[] = 123;\n\n",
+            'static const char eu4_lifecycle_vertex_msl[] = R"MSL(unterminated;',
+        ):
+            with self.assertRaises(qualify.QualificationProblem) as malformed:
+                qualify._extract_c_shader(
+                    snippet, snippet.split("char ")[1].split("[")[0])
+            self.assertEqual(malformed.exception.status, "invalid_provenance")
+
+        # Tampered fixture source triggers invalid_provenance before compilation.
+        tampered = self.worktree()
+        (tampered / "validation/lifecycle_fixture.h").write_text("// tampered\n")
+        candidate = self.worktree()
+        commit = qualify.git(candidate, "rev-parse", "HEAD").strip()
+        with mock.patch.object(qualify, "REPO_ROOT", tampered), \
+                mock.patch.object(qualify, "toolchain",
+                                  side_effect=AssertionError("built despite tampered fixture")):
+            report = qualify.qualify(candidate, commit, support.scratch(self),
+                                     "incremental-metal-lifecycle", self_test=True)
+        self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
+
+        # Synthetic host must match expected submission and encoded draw counts (E1-R12).
+        _, engine_prep = qualify.case_evidence(qualify.CASES["engine-seam-gfx-draw"])
+        fake_program = support.scratch(self) / "program.metallib"
+        fake_program.write_bytes(b"MTLB")
+        with mock.patch.object(qualify, "translate_case",
+                               return_value=(fake_program, {"mock": True})), \
+                mock.patch.object(worker, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                mock.patch.object(qualify, "native_status", return_value={
+                    "execution": "completed",
+                    "gpu": {"mode": "engine-draw", "prepared": True,
+                            "completed": True, "controls_passed": True,
+                            "submissions": 1, "encoded_draws": 4}}):
+            with self.assertRaises(qualify.QualificationProblem) as bad_counts:
+                qualify.run_metal_typed(qualify.CASES["engine-seam-gfx-draw"],
+                                        Path("/bin/true"), support.scratch(self),
+                                        {"translator": None}, engine_prep)
+        self.assertIn("submissions or draw counts", str(bad_counts.exception))
+
+        # Incremental replay modes require a derived program artifact (E1-R14).
+        metal_host = support.host(self, "metal")
+        tiny_dir = support.prepared(self, support.FIXTURES / "tiny-gl")
+        for mode in ("incremental-draw", "incremental-omit"):
+            refused = subprocess.run(
+                [str(metal_host), "--input", str(tiny_dir),
+                 "--out", str(support.scratch(self)), "--mode", mode],
+                capture_output=True, text=True)
+            self.assertEqual(refused.returncode, 2, refused.stderr)
+
+        # Incremental omit rejects uncompleted buffer or nonzero draw count.
+        out = support.scratch(self)
+        input_dir = qualify.canonical_input(
+            support.FIXTURES / "tiny-gl", out,
+            qualify.sha256_file(support.FIXTURES / "tiny-gl/workload.json"))
+        for bad_gpu in (
+            {"mode": "incremental-omit", "prepared": True,
+             "completed": False, "submissions": 1, "encoded_draws": 0},
+            {"mode": "incremental-omit", "prepared": True,
+             "completed": True, "submissions": 1, "encoded_draws": 1},
+        ):
+            with mock.patch.object(worker, "run",
+                                   return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                    mock.patch.object(qualify, "native_status", return_value={
+                        "execution": "completed", "gpu": bad_gpu}):
+                with self.assertRaises(qualify.QualificationProblem):
+                    qualify.execute_metal(
+                        {"architecture": "arm64"}, Path("/bin/true"),
+                        support.scratch(self), {}, support.FIXTURES / "tiny-gl",
+                        ["incremental-omit"], input_dir)
