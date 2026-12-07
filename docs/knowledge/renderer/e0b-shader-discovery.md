@@ -25,8 +25,8 @@ Across these inputs there are 20 workload-local program entries and 17
 distinct original-stage digest pairs. The isolated program repeats
 `prog-352`, and the two confirmation programs repeat `prog-352` and
 `prog-349` in the historical menu input. Each digest pair has one observed
-orientation vector and one consistent captured interface across its retained
-uses. Fifteen distinct digest-pair variants translated. The retained inputs
+orientation vector and consistent canonical attribute, sampler and ordinary
+uniform metadata across its retained uses. Fifteen distinct digest-pair variants translated. The retained inputs
 carry no stable cross-capture engine pointer or link generation, so they
 cannot establish a count of actual engine shader lifetimes.
 
@@ -60,28 +60,62 @@ Both original `_GfxAddVertexShader` (`0x15eafae`) and
 `_GfxAddPixelShader` (`0x15eb425`) take the shader pointer in `rsi`
 and a source pointer in `rdx`. Their source calls at `0x15eb015` and
 `0x15eb48c` pass one string with a null lengths pointer. The live seam
-should consume the final NUL-terminated source at that boundary, copy the
-bounded bytes excluding the NUL into storage owned by the shader record,
-and hash those bytes before committing the linked record. It must keep the
-bytes alive for canonical program admission and use. Builder inputs and
-paths are insufficient to establish the original source identity. The
-canonical validator already checks the bytes against `Eu4Program` identities.
+owns the final source bytes at this boundary. The build-and-add wrappers
+forward the result after releasing any temporary source storage
+(`0x15eb3e0`, `0x15eb83f`). The original add functions return 1 in
+`al` after compilation and 0 on failure (`0x15eb057`, `0x15eb1be`,
+`0x15eb4ce`, `0x15eb757`). `CreateEffectFromFileNew` tests the wrapper
+results in `al` at `0x1511eba` and `0x1511f1d`.
+
+The Metal shader-create replacement makes one owned unlinked record.
+During stage add the engine seam checks the registered object and the
+source's readable, bounded extent before looking for its NUL. The initial
+admitted lengths are in the table below. The adapter copies the complete
+stage before the caller can release it, hashes exactly the copied bytes
+excluding the NUL, and publishes readiness only for an admitted stage
+digest. The wrapper returns 1 for that success and 0 on failure. Link
+requires both ready stages and a unique verified interface. It commits
+the owned registration only after canonical program and artifact
+admission. Refuse repeated stage adds, replacements, relinks and
+destruction before mutation or original GL dispatch. The bounded adapter
+shutdown releases the remaining records and source buffers once. The
+canonical validator already checks the bytes against `Eu4Program`
+identities.
 
 | Confirmation entry | Original stage bytes and SHA-256 | Existing artifact under `prepared_program_dir` |
 | --- | --- | --- |
-| Producer, GL 352, unit 0 uploaded | Vertex 18,623 bytes `daa5cc914bf99d3d648b406df66944008f094d039f29352302344a871f95e7c2` and fragment 18,226 bytes `4b21816285bcd71041a2c52b8e9b2cc86db71947e6201d455a54b38863c6d4eb` | `program-0/program.json`, SHA-256 `749cf09877faf3932cd6324add1bab1884956f01801cb035e6680778665c631a` |
-| Consumer, GL 349, unit 0 target-backed | Vertex 20,130 bytes `50eeb829570a0562ae64aed98479e9125bcbb58c10c28c7f5fc5916bd9d539fc` and fragment 19,128 bytes `28961ed049562b4726a2b5f46a17e328d32cc0f243e33edf11ec6b8229742c8f` | `program-1/program.json`, SHA-256 `bc860d749d7df7304d4b029e1718b3c7876f61c463e5c9600503fe6f3cdfd21c` |
+| `program-0`, index 0, `submissions[0].interface`, GL 352, unit 0 uploaded | Vertex 18,623 bytes `daa5cc914bf99d3d648b406df66944008f094d039f29352302344a871f95e7c2` and fragment 18,226 bytes `4b21816285bcd71041a2c52b8e9b2cc86db71947e6201d455a54b38863c6d4eb` | `program-0/program.json`, SHA-256 `749cf09877faf3932cd6324add1bab1884956f01801cb035e6680778665c631a` |
+| `program-1`, index 1, `submissions[2].interface`, GL 349, unit 0 target-backed | Vertex 20,130 bytes `50eeb829570a0562ae64aed98479e9125bcbb58c10c28c7f5fc5916bd9d539fc` and fragment 19,128 bytes `28961ed049562b4726a2b5f46a17e328d32cc0f243e33edf11ec6b8229742c8f` | `program-1/program.json`, SHA-256 `bc860d749d7df7304d4b029e1718b3c7876f61c463e5c9600503fe6f3cdfd21c` |
 
-The existing root `program.json` is a version-1 index of
-`{program, artifact}` entries. Use its confined paths to locate the
-version-2 documents. The offline numeric index is local to that workload.
-Live link lookup must match the stage `original_sha256` pair and observed
-engine attribute-link inputs against a unique admitted interface. Bind the
-lookup to the retained original interface witness and translator options
-and tool identities. The translated document supplies executable attributes,
-sampler names, units and stages, ordinary-uniform layout, and stage artifact
-paths and digests. The original witness supplies original GL locations and
-observed extents. A translated document alone cannot authenticate them.
+Both rows use the confirmation workload and observation digests above.
+Join by the observed submission's workload-local program identity and
+operation range (producer `[0,1)`, consumer `[2,3)`). The workload
+program-table position selects the artifact in the existing version-1
+root index (SHA-256
+`15e0e0745b7b37928bb40dc84d91847a3c901115ce86727892f28a082a8547f7`).
+Verify both original stage digests across the workload's byte records,
+the submission interface and the version-2 artifact. The hashed
+artifacts also bind their recorded translation options and toolchain.
+Both record glslang 16.7.0 (binary SHA-256
+`dad48eafa1d4f62334a7c6e7a1aabad00a65dbd3d207ca177b98173299bb2173`)
+and SPIRV-Cross (binary SHA-256
+`d9dc197f061b42a575d589fefc9dc236cad78bb0a0db307f007fe4389050a4f4`),
+generated by `tools/shader_translate.py` at `9aa31e18`.
+
+For E.3b, prepare only the bounded retained workload and observation
+metadata needed for those two joins, plus the existing artifact directory.
+Use the existing workload program and draw attribute records and the
+existing submission interface records. Validate the original documents and
+their association during preparation and admit the selected records with
+the prepared inputs. The adapter uses the admitted in-memory association
+and confined artifact paths. The original interface supplies observed
+uniform locations, type, extent and sampler unit. The translated document
+supplies executable attributes, sampler stages and orientation, the
+Metal uniform layout and generated stage paths and digests. Reference
+images and expected outputs stay outside the prepared live inputs. The
+live join uses the owned source pair and validated engine attribute-link
+inputs to select a unique admitted association. Numeric GL program names
+and workload indices are provenance and offline lookup keys only.
 
 Both programs have active `in_POSITION` at location 0 (the retained
 attribute binding supplies four shorts, the artifact consumes two
@@ -89,17 +123,20 @@ components), `tex0` at GL location and unit 0, and a single ordinary
 vertex-stage `UNIFORM1[0]` vec4 array of extent 9 (GL locations 1–9).
 The Metal artifact uses ordinary-uniform binding 30 and 144 payload bytes.
 It has no native constant block. This gives
-`load_program_document(..., uniform_bound = 1, ...)` for the scoped live
-consumer. The loader bounds the count of ordinary members. The one member
-still needs its exact verified array extent and payload through draw
-admission. Samplers do not add ordinary uniform members.
+`load_program_document(..., uniform_bound = 1, ...)` for each of the two
+admitted programs. This is a per-interface ordinary member count. Exact
+array extent and payload validation still apply. Engine CB slot count
+and native constant blocks are separate quantities. Derive the bound
+for any newly admitted program from its demonstrated interface and
+reuse the existing loader validation.
 
-The producer and consumer use different digest pairs. The consumer's
-target-backed sampler therefore does not demonstrate a switch for one
-linked shader. One variant per admitted `(engine_shader_ptr, link_generation)`
-suffices for the retained scope. Derive the orientation from actual
-draw-time bound resource origins and refuse a mismatch with the admitted
-artifact. A later observed switch would justify multiple variants.
+The producer and consumer use different digest pairs. One variant per
+admitted shader pointer and link generation suffices for this scope.
+During draw preflight, resolve that identity, obtain the actual textures
+bound to its active sampler units, and derive the orientation vector
+from their canonical resource origins. Compare it with the admitted
+artifact. An incompatible orientation returns `EU4_UNSUPPORTED` before
+encoding, committing effective uniforms or changing engine state.
 
 ## Original link postconditions
 
@@ -119,16 +156,27 @@ Missing stages or GL link failure return false. Success calls
 | Sixteen signed `tex0`–`tex15` locations at `+0x34` through `+0x70`, store at `0x15eda79`. | `SShaderOpenGL::SetAll` reads these at `0x15ebc71` and assigns the matching units. |
 | Signed location of `vertextex0` at `+0x74`, store at `0x15edaac`. | `SetAll` reads it at `0x15ebc86` and assigns unit 15. |
 
-In the Metal seam, success must mean both source stages, the admitted
-interface and owned registration are available. The retained link inputs
-and active/inactive uniform distinctions are load-bearing. Replace consumers
-of GL program names and numeric GL locations, including original
-`SetAll`, rather than calling through. Retained capture witnesses establish
-GL locations for the observed active interface. They do not establish that
-an arbitrary in-memory shader object carries the same link inputs or
-that a still-unmigrated reader can consume its fields. Refuse an unseen
-source pair, ambiguous interface, unsupported attribute input, relink or
-shader destruction in the initial scope.
+### Live shader header and retained readers
+
+The [shader object layout](../gfx/types.md#other-objects) remains the layout
+authority. The initial live path uses these field dispositions.
+
+| Fields | E.3b disposition |
+| --- | --- |
+| `+0x00` GL program and `+0x04/+0x08` GL stages | Replace with admitted program identity and owned stage readiness for replacement readers. Guard original GL consumers before access. If a reader of those names remains reachable, its admission is unresolved and the path stops. |
+| `+0x10/+0x18` attribute pointer and count | Preserve engine ownership and the verified record extent for the retained layout writer and checked typed inputs. `CreateEffectFromFileNew` calls `_GfxAddVertexLayout` at `0x1511f65` before link. The exact observed layout-to-link correspondence must pass the E.3b gate. |
+| `+0x1c–+0x30` ordinary uniform locations | Use admitted activity, slot and exact extent for replacement draw readers. For this pair slot 1 is active. Preserve the effective value and commit semantics in the first-draw contract. |
+| `+0x34–+0x70` fragment locations and `+0x74` vertex location | Use canonical sampler metadata. Replace or guard `SetAll` and other GL consumers. Preserve the original unit-15 rule for any later admitted `vertextex0` interface. This pair uses `tex0` at unit 0. |
+
+The [E.0a draw seam](../gfx/e0a-draw-abi.md#e1-host-interface-and-acceptance)
+and [E.1 plan](../../plans/stage-e1-minimal-engine-seam-and-incremental-qualification.md)
+verify stage flags and locations in an original-layout fixture. E.3b
+must keep that fixture admission and feed the same draw preparation
+semantics from typed live registration. If necessary, move raw fixture
+field checks to the fixture boundary when adding live input. Keep one
+implementation of effective uniform selection and commit. Live readiness
+comes from registered stages. Fabricated GL names would leave retained
+original readers unsafe.
 
 ## Verification and remaining boundary
 
@@ -139,15 +187,30 @@ the normal translator CLI and the native offline Metal loader. Both arm64
 and x86-64 Metal replay compiled and executed the two artifacts, with
 zero pixel differences at the retained observation (operation 2, target 1,
 482,112 pixels after interpreting the declared row origins). The prior
-operations lack selected comparison images in that manifest. The broader
-menu results establish only offline translation. Live link matching,
-startup reachability, and independent qualification of the interval
-remain open.
+operations lack selected comparison images in that manifest. The retained reference payload at that position has SHA-256
+`840fdc490be591911b9c90bac04992207c91b16a78ee4d00de18b0136278eb06`.
+The two development comparison receipts have SHA-256
+`f4f90f44dfed58485596c85484832766cd716225ec06ec22064fc01901852377`.
+
+| Evidence scope | Translation | Structural admission | Native Metal execution | Independently qualified |
+| --- | --- | --- | --- | --- |
+| 15 supported source pairs | Yes | Not established for all | Not established for all | Not established by this study |
+| Programs 262 and 346 | Refused | No new evidence | No new evidence | No new evidence |
+| Confirmation producer and consumer | Yes | Yes, existing loader | Both arm64 and Rosetta x86-64, exact at the selected final observation | Not established for this interval |
+
+Live link matching and startup reachability remain open.
 
 The full inventory, tool and artifact identities, and native comparisons
 are retained under
 `$EU4_EVIDENCE_ROOT/research/live-metal-feasibility.hGpWSu/shader/`.
-The inventory text digest is
+`review/observed-programs.tsv` (SHA-256
+`f18da9847d087962649db24f534cd425375ab51ab8a76a9b27f93e94fbf3e5fc`)
+maps each of the 20 workload-local entries to the workload path and digest,
+program ID, stage pair, canonical observed attribute/sampler/uniform metadata,
+orientation vector and original translation outcome. The mapping reuses
+the existing workload and interface readers with the retained results.
+Only the modern confirmation's submission witness supplies the original
+locations cited for this pair. The original inventory text digest is
 `6bec163b1690273455a3c56b42490ebf7b989b6fcbc8389afb7153d133ad82a5`.
 If E.3 bring-up reaches an earlier shader-dependent call outside this
 inventory, stop on its first missing input. That specific source or
