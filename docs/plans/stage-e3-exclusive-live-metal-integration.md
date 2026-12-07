@@ -1,0 +1,333 @@
+# Stage E.3 — Exclusive Live Metal Integration (E.3a / E.3b / E.3c)
+
+**Status:** Proposed stage plan; requires explicit operator authorization for implementation and for a bounded live EU4 session under `AGENTS.md` §12 (autonomous experiments permitted within an authorized session and scope; no automatic extension).  
+**Depends on:** E.3a depends on **E.0d** (static live ABI & patching verification) + **E.2a-seed** (empty live seed) — **not** E.0b or E.2a-dyn (S04, T18). E.3b depends on **E.0b** (for its first checkpoint shader) + **E.2a-dyn** + **E.2b** if its first op is a clear. Any E.4 capability required by the first live frame is pulled forward on demand (R22).
+
+---
+
+## 1. Objective and Evidence Milestones
+
+- **E.3a — Exclusive Ownership and Initialization (Tightly Scoped — U10):** Prove [docs/knowledge/gfx/metal-init-interface.md](../knowledge/gfx/metal-init-interface.md) postconditions (device, queue, empty context, default states, fallback texture, minimal init pointer mapping), child-view `CAMetalLayer` handoff, verified dispatch-classified GL fail-stop guards, generalized `tools/original_process.py` live launch, and verified engine `_GfxShutdown` vs. external termination (U11). Defers program loading and dynamic target/shader registries to E.3b.
+- **E.3b — First Engine-Driven Live GPU Checkpoint:** Execute a real engine-originated clear or draw through the patched `_Gfx*` seam into `metal_incremental_execute` (adding `adapter_metal_common` extraction, lazy default-target resolution if targeting back buffer, unified texture/target registry, and provisional E.0b shader loading), retain a boundary-selected checkpoint + payload-verified witness, and fail-stop on unsupported calls. Distinguishes **integration checkpoint** (e.g., full clear of undefined storage, where omission leaves undefined storage and needs no omission image) from **causally qualified rendering checkpoint** (defined pre-op storage with valid pixel-differing omission — U13).
+- **E.3c — First Complete Live Presentation & Multi-Frame Transition:** Present complete frames via `_GfxPresent` using an ARC-retained callback-owned `Eu4PresentRecord` (safe even on bounded wait timeout — U12), explicit `metal_incremental_complete` per frame boundary, and verified consecutive `(frame N, frame N+1)` presentation with a retained-resource dependency.
+
+---
+
+## 2. Architectural Design
+
+### 2.1 Dispatch-Classified Exclusive GL Fail-Stop Boundary (Resolves S15 & T12)
+Darwin `__DATA,__interpose` intercepts imported symbol stubs, **not** already-resolved or indirect function pointers. Do **not** trap all `dlsym` calls indiscriminately (which risks breaking unrelated host runtime lookups), and do **not** claim that replacing `_GfxInit` + trapping `SDL_GL_GetProcAddress` proves exclusion of every indirect pointer. Instead, maintain bounded dispatch-specific controls verified in E.0d:
+
+| Dispatch Form | Enforcement Mechanism | Claim Scope |
+| --- | --- | --- |
+| Known direct GL & SDL-GL imports (`glDrawArrays`, `glClear`, `SDL_GL_CreateContext`, etc.) | Verified `__DATA,__interpose` fail-stop trap | Verified per trapped import |
+| Known GL resolver routes (`_glewInit`, `SDL_GL_GetProcAddress`) | Verified elimination/interception | Verified for audited resolver routes only |
+| Already-populated GL function pointers | Demonstrate via E.0d audit that reached paths cannot dispatch through them; where coverage is unestablished, guard the enclosing engine entry | Bounded to audited dispatch routes |
+| Unreplaced consequential `_Gfx*` entries (`inventory.md`) | Targeted entry-level fail-stop guards on reached unreplaced `_Gfx*` RVAs before side effects occur | Explicitly scoped to guarded RVAs + observed interval |
+
+Zero observed trapped calls is reported distinctly from proven exclusion over reached dispatch routes.
+
+### 2.2 Historical Bootstrap Reuse & Exclusive-Metal Launch Integration (Resolves R17 & T14)
+Extract only the minimal verified behavior into maintained code; never depend on the historical checkout at runtime:
+
+| Historical / Existing Mechanism | Treatment in E.3 |
+| --- | --- |
+| `SDL_GetWindowWMInfo` window lookup & child `NSView`/`CAMetalLayer` attachment | Reuse minimal maintained implementation |
+| `SDL_GL_SetSwapInterval` bypass (`0x13cc1e4`) | Preserve where required |
+| Historical synthetic clear (`a1`) & terminating `_glewInit` hook (`0x15e91fd`) | **Do not retain** |
+| Separate bootstrap `g_queue` | **Remove or transfer** ownership into the one backend queue |
+| Existing process owner (`tools/original_process.py:run_capture` — GL-specific: requires `request.json`+`blobs/`, sets `EU4_GL_CAPTURE_REQUEST`, waits for `observation.json`) | **Minimal protocol generalization of `tools/original_process.py` (U11):** extract reusable lifecycle (launch lease, pinned executable + library SHA-256 verification, BetterDisplay placement/isolation, deadline, termination/reaping, cancellation, settings restoration) and accept a small protocol-specific completion predicate + Metal config handoff (`EU4_METAL_LIVE_CONFIG`) / milestone report path. **Never** conflate external process termination/reaping with verified in-process `_GfxShutdown` execution (report engine shutdown, external termination, and failure cleanup as distinct outcomes). |
+
+### 2.3 Named Shared Extractions & Build-Closure Integration (Deferred to E.3b — Resolves S19, T13, U09 & U10)
+Do **not** transfer ownership of existing shared helpers (`eu4_io_read_file` stays in `renderer/workload_io.h`; `metal_prepare_readback` stays in `renderer/metal/backend.mm`; `eu4_workload_load` stays in `renderer/workload.mm`), and **defer** extracting shader-artifact loading until **E.3b** (first shader-dependent operation — U10):
+
+| Responsibility | Treatment & Owner |
+| --- | --- |
+| Program document & MSL artifact parsing (`load_program_document`, `read_document`) | Extract from `renderer/adapter_metal.mm` into `renderer/adapter_metal_common.{h,mm}` in **E.3b**; pass an explicit E.0b-established `uniform_bound` (replacing offline future-op `uniform_bound(workload)` — U09) |
+| File & digest validation (`eu4_io_read_file`, `sha256.h`) | Reuse existing `renderer/workload_io.h` & `renderer/sha256.h` unchanged |
+| Native target initialization & readback preparation (`metal_prepare_readback`) | Keep in `renderer/metal/backend.mm` |
+| Common Metal readback extraction & command-buffer submit/wait helper | Reuse any helper already extracted in E.1 (`U02`) / move shared orchestration into `renderer/adapter_metal_common.{h,mm}` |
+| Finite replay (`eu4_replay_metal`, `load_program_index`, `uniform_bound`) | Keep strictly offline in `renderer/adapter_metal.mm` (never linked into live dylib) |
+| Workload-file loader (`eu4_workload_load`) | Stays in `renderer/workload.mm`; measure actual linked object closure via linker map |
+
+**Required build-closure updates (T13):** When `renderer/adapter_metal_common.mm` is introduced in E.3b, add it to both `CMakeLists.txt` and `compile_metal` in `validation/qualify.py` (trusted validator update).
+
+### 2.4 Ordinary Reserve-Before-Allocate Registry, Unified Texture/Target Records & Provisional Shader Interface (Resolves U07, U08 & U09)
+Expose **ordinary direct C functions** on `Eu4LiveMetalAdapter *` (no vtable — T11) with leak-free ordering and unified alias ownership:
+1. **Reserve-before-allocate creation (eliminates nonexistent standalone destroy rollback — U07):** Because `renderer/metal/backend.h` has **no** standalone `metal_incremental_destroy_buffer` / `metal_incremental_destroy_texture` functions (buffer/texture destruction happens via `EU4_OP_BUFFER_DESTROY` / `EU4_OP_TEXTURE_DESTROY` on `metal_incremental_execute`), creation functions:
+   - Step 1: Validate `engine_ptr` is not already live and **pre-reserve** the registry slot (failing cleanly before any GPU allocation if duplicate/OOM).
+   - Step 2: Allocate GPU resource (`metal_incremental_create_*`).
+   - Step 3: Fill the pre-reserved slot with the canonical index(es) (infallible publish; on Step 2 failure, simply discard the reserved empty slot).
+2. **Normal destruction via existing typed lifecycle ops (U07, V01):** `eu4_live_metal_destroy_buffer` emits `EU4_OP_BUFFER_DESTROY`, and `eu4_live_metal_destroy_texture_or_target` emits `EU4_OP_TEXTURE_DESTROY` (for non-target textures) or calls `metal_incremental_destroy_target` (for target/aliased headers) through `metal_incremental_execute` on the adapter's current command buffer, removing the registry entry only after backend retirement succeeds (`EU4_OK`).
+3. **Unified `0x44`-byte texture/target registry record (U08):** Because EU4 uses a single `0x44`-byte header for both textures and render targets (`docs/knowledge/gfx/types.md`) and `_GfxDestroyTexture` delegates to `_GfxClearTexture`, store **one** registry record per engine texture/target pointer containing both `target_index` (or `UINT32_MAX`) and `texture_index` (or `UINT32_MAX`). For a sampleable target: `resolve_target` returns `target_index`, `lookup_texture` returns `texture_index`, and unified destruction retires **both** aliases atomically (exact `_GfxDestroyTexture`/`_GfxClearTexture` original dispatch route recovered before replacing it).
+4. **Provisional live shader registration pending E.0b (U09):** `eu4_live_metal_register_linked_shader` and `eu4_live_metal_resolve_program_variant` are **Provisional pending E.0b**, which must establish: (a) original GLSL source-byte ownership (since `Eu4Program` requires source bytes for `eu4_workload_admit_program`, not just SHA-256 strings), (b) linked-interface metadata & `_GfxLinkShader` postconditions, (c) offline artifact lookup inside `prepared_program_dir`, and (d) explicit live `uniform_bound`. Initial scope refuses shader destroy/relink and orientation switches (`EU4_UNSUPPORTED`).
+
+### 2.5 Authoritative Init Contract, Seed Lifetime & Lazy Default Back-Buffer (Resolves S18, T08 & U10)
+- **[docs/knowledge/gfx/metal-init-interface.md](../knowledge/gfx/metal-init-interface.md) is authoritative** for `_GfxGetGraphicsSettings`, `_GfxInit`, `_GfxSet*State`, `_GfxShutdown`, `_GfxReset`, and `_GfxOnResetMasterContext`.
+- **Persistent empty seed ownership (T08):** `Eu4LiveMetalAdapter` owns the empty seed `Eu4Workload` struct until `metal_release()` inside `eu4_live_metal_shutdown()`.
+- **Lazy default back-buffer resolution (S18, U10):** Not created in `_GfxInit` and not recreated in `_GfxReset`; implemented as soon as the first default-target clear/draw is reached (potentially **E.3b**, not deferred solely to E.3c). `nullptr` target resolves to the lazily materialized canonical default target, distinguishing window size (`+0xa0/+0xa4`), `CAMetalLayer.drawableSize`, target dimensions, and real resize events.
+
+### 2.6 Explicit Checkpoint Execution Sequence, Failure Outcomes, Safe Async Presentation & Multi-Frame Submission (Resolves T15, U12, U13 & V03)
+- **Narrow checkpoint execution & commit sequence (V03):** Every engine-originated live operation follows one strict five-step sequence so engine state never advances ahead of backend execution and `eu4_live_metal_submit_op` never assumes premature state commit:
+  1. *Prepare canonical operation* (read-only engine preparation: `gfx_draw_prepare` / clear translation).
+  2. *Evaluate diagnostic boundary* (before encoding; `omit_selected_op` suppresses encoding only in an authorized isolated causal control).
+  3. *Admit and encode* via the existing incremental backend (`metal_incremental_execute`).
+  4. *Commit engine state on `EU4_OK` only* (`gfx_draw_commit_state` — never after failed admission or encoding).
+  5. *Observe selected checkpoint* (when boundary matched: `metal_prepare_readback`, commit, verify `MTLCommandBufferStatusCompleted`, write image + witness, `metal_incremental_complete`, clean exit via process owner).
+- **Three failure/stop outcomes (V03):**
+  1. *Planned stop after successful commit:* Complete and retain verified checkpoint + witness, then exit cleanly.
+  2. *Nonterminal preflight refusal before contamination:* Log exact op/RVA/reason; retain an *already-completed* prior observation only if uncontaminated; terminate cleanly.
+  3. *Terminal/sticky failure:* Log exact error/RVA and terminate cleanly—**never** claim a newly recovered retrospective checkpoint.
+- **Undefined-target omission distinction (U13):**
+  - *Integration checkpoint:* If the selected op establishes previously `EU4_ATTACHMENT_UNDEFINED` contents (e.g., first full clear of a newly allocated target), omitting it leaves undefined storage which must refuse readback; the milestone validly proves integration without demanding an impossible omission image.
+  - *Causally qualified checkpoint:* Selects an operation whose relevant pre-op attachments (color, and depth/stencil if consumed) are already defined and corresponding, so `omit_selected_op == true` reaches the same boundary, suppresses only that op, and produces a valid pixel-differing readback.
+- **Safe async `addPresentedHandler:` ownership & multi-frame lifecycle (U12, V04):**
+  - *Transfer contract:* Refuse presenting any target whose color attachment is still `EU4_ATTACHMENT_UNDEFINED` (V04). `CAMetalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm` (matching target format/color-space with zero silent sRGB conversion), top-left row origin, exact back-buffer vs. `drawable.texture` dimension match (fail-stop or explicit resize on mismatch), and `framebufferOnly = NO` only when blit/readback requires it. `nextDrawable == nil` is a fail-stop in accepted runs.
+  - *Callback-owned lifetime (fixes U12 use-after-free):* Do **not** rely on a bounded shutdown timeout alone to prevent use-after-free. Allocate a small Objective-C / ARC-retained `Eu4PresentRecord` object (holding a lock and bounded array of `(frame_id, presented_time, status)` records) retained independently by both the adapter and each `addPresentedHandler:` block. After a bounded verification wait in shutdown, verification fails or reports incomplete if callbacks have not arrived, while any late callback writes safely into the retained `Eu4PresentRecord` and **never** touches destroyed adapter or engine memory.
+  - *Explicit multi-frame submission sequence (U12):* Each frame strictly follows: encode frame ops → encode drawable transfer → `presentDrawable:` + `addPresentedHandler:` → `commit` → verify `MTLCommandBufferStatusCompleted` → **`metal_incremental_complete`** (releasing submission association before obtaining the next frame's command buffer). E.3c verifies concrete consecutive `(frame_id = N, frame_id = N+1)` presented records plus a retained-resource dependency on frame `N+1`.
+
+---
+
+## 3. Function Classification & Established-Boundary Headers
+
+| Function / Component | Classification | Owner / Location |
+| --- | --- | --- |
+| `load_program_document`, `read_document`, common Metal readback/submit orchestration | **Existing requiring extension** (extracted in **E.3b** + `CMakeLists.txt` & `qualify.py` update; explicit `uniform_bound` — U09, U10) | `renderer/adapter_metal.mm` → `renderer/adapter_metal_common.{h,mm}` |
+| `eu4_io_read_file`, `metal_prepare_readback`, `metal_incremental_*` | **Existing verified** (+ E.2 extensions) | `renderer/workload_io.h`, `renderer/metal/backend.{h,mm}` |
+| `Eu4LiveMetalConfig`, `Eu4LiveMetalReport`, `tools/original_process.py:run_capture` Metal protocol & `CMakeLists.txt` x86-64 live dylib target | **Provisional / E.3a Finalization Gate (U11, V06)** — finalize native dylib target & framework closure, pure-C++ header boundary, `EU4_METAL_LIVE_CONFIG` request/report format, process-identity binding, completion predicate, and `_GfxShutdown` vs. external termination reporting before E.3a coding | `CMakeLists.txt`, `tools/original_process.py`, `renderer/live/metal_live_adapter.h` |
+| `eu4_live_metal_{adopt,shutdown,create_*,destroy_*,resolve_target,submit_op,checkpoint_readback,present}` | **Proposed** (split across E.3a / E.3b / E.3c per U10; reserve-before-allocate + unified texture/target record + ARC `Eu4PresentRecord`) | `renderer/live/metal_live_adapter.{h,mm}` |
+| `eu4_live_metal_register_linked_shader`, `eu4_live_metal_resolve_program_variant` | **Evidence-dependent / Provisional** (finalized by E.0b source bytes, metadata, artifact lookup, `uniform_bound` — U09) | `renderer/live/metal_live_adapter.{h,mm}` |
+| Thin x86-64 ABI wrappers & RVA patch/trap shim | **Evidence-dependent** (finalized by E.0d) | `renderer/live/eu4_metal_live.mm` |
+
+```c
+/* renderer/live/metal_live_adapter.h */
+#ifndef EU4_METAL_LIVE_ADAPTER_H
+#define EU4_METAL_LIVE_ADAPTER_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+
+#include "../metal/backend.h"
+#include "../workload.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct Eu4LiveMetalAdapter Eu4LiveMetalAdapter;
+
+typedef enum {
+    EU4_LIVE_TARGET_ANY = 0,
+    EU4_LIVE_TARGET_DEFAULT_BACKBUFFER,
+    EU4_LIVE_TARGET_OFFSCREEN
+} Eu4LiveTargetRole;
+
+/* Scientific E.3b observation selector (T15): matches the REACHED engine
+ * operation (independent of whether `omit_selected_op` suppresses encoding). */
+typedef struct {
+    bool enabled;
+    Eu4OperationKind op_kind;             /* EU4_OP_CLEAR or EU4_OP_DRAW */
+    Eu4LiveTargetRole target_role;        /* default back buffer vs offscreen */
+    uint32_t match_ordinal;               /* 1-based ordinal among matching ops */
+    bool omit_selected_op;                /* paired causal omission control */
+} Eu4LiveCheckpointSelector;
+
+typedef struct {
+    const char *prepared_program_dir;
+    const char *checkpoint_out_dir;       /* optional E.3b image + witness dir */
+    Eu4LiveCheckpointSelector checkpoint;
+    uint32_t present_drain_timeout_ms;    /* bounded shutdown wait for async handlers */
+} Eu4LiveMetalConfig;
+
+typedef struct {
+    uint64_t ops_executed;
+    uint64_t frames_committed;
+    uint64_t frames_gpu_completed;
+    uint64_t frames_presented;            /* synced via lock in addPresentedHandler: */
+    double last_presented_time;           /* <0 if not yet presented */
+    bool checkpoint_reached;
+    bool stopped_on_unsupported;
+    bool terminal_failure;
+    char stop_reason[512];
+} Eu4LiveMetalReport;
+
+/* Lifecycle (owns persistent empty seed Eu4Workload until shutdown — T08). */
+Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
+                               const Eu4LiveMetalConfig *config,
+                               Eu4LiveMetalAdapter **out, char *reason,
+                               size_t reason_size);
+void eu4_live_metal_shutdown(Eu4LiveMetalAdapter *adapter);
+
+/* Reserve-before-allocate resource/registry API — no vtable (T11) and no
+ * nonexistent standalone buffer/texture destroy functions (U07).
+ * - E.3a implements only adopt/shutdown + fallback-texture create/destroy.
+ * - E.3b adds remaining buffer/texture/target/shader helpers as demanded.
+ * - Create reserves registry slot BEFORE backend allocation (eliminating
+ *   compensating rollback destruction).
+ * - Destroy buffers/textures via EU4_OP_{BUFFER,TEXTURE}_DESTROY through
+ *   metal_incremental_execute.
+ * - One unified registry record per 0x44 engine texture/target header stores
+ *   both target_index and texture_index and retires both aliases (U08). */
+Eu4Status eu4_live_metal_create_buffer(Eu4LiveMetalAdapter *adapter,
+                                       const void *engine_ptr, Eu4Bytes payload,
+                                       bool index_buffer, uint32_t *out_index,
+                                       char *reason, size_t reason_size);
+Eu4Status eu4_live_metal_destroy_buffer(Eu4LiveMetalAdapter *adapter,
+                                        const void *engine_ptr, char *reason,
+                                        size_t reason_size);
+uint32_t  eu4_live_metal_lookup_buffer(const Eu4LiveMetalAdapter *adapter,
+                                       const void *engine_ptr);
+
+Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
+                                        const void *engine_ptr,
+                                        const Eu4Texture *texture,
+                                        uint32_t *out_index, char *reason,
+                                        size_t reason_size);
+/* Unified retirement for a 0x44 texture OR sampleable target header (U08):
+ * retires both target_index (via metal_incremental_destroy_target) and
+ * texture_index (via EU4_OP_TEXTURE_DESTROY if non-target) atomically. */
+Eu4Status eu4_live_metal_destroy_texture_or_target(Eu4LiveMetalAdapter *adapter,
+                                                   const void *engine_ptr,
+                                                   char *reason,
+                                                   size_t reason_size);
+uint32_t  eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
+                                        const void *engine_ptr);
+
+Eu4Status eu4_live_metal_create_target(Eu4LiveMetalAdapter *adapter,
+                                       const void *engine_ptr,
+                                       const Eu4Target *target, bool sampleable,
+                                       uint32_t *out_target_index,
+                                       int32_t *out_color_texture_index,
+                                       char *reason, size_t reason_size);
+/* `engine_ptr == NULL` lazily materializes/resolves the default back buffer
+ * (implemented at first default-target op, potentially E.3b — U10). */
+Eu4Status eu4_live_metal_resolve_target(Eu4LiveMetalAdapter *adapter,
+                                        const void *engine_ptr,
+                                        uint32_t *out_target_index,
+                                        char *reason, size_t reason_size);
+
+/* PROVISIONAL PENDING E.0b (U09): exact source-byte input, linked-interface
+ * metadata, artifact inventory lookup, and admitted uniform_bound finalized by
+ * E.0b. Relinking & shader destruction return EU4_UNSUPPORTED initially. */
+Eu4Status eu4_live_metal_register_linked_shader(
+    Eu4LiveMetalAdapter *adapter, const void *shader_ptr,
+    const Eu4Program *program_desc, char *reason, size_t reason_size);
+Eu4Status eu4_live_metal_resolve_program_variant(
+    Eu4LiveMetalAdapter *adapter, const void *shader_ptr, uint32_t flip_v_mask,
+    uint32_t *out_program_index, char *reason, size_t reason_size);
+
+/* Execution, planned checkpoint + witness, presentation, diagnostics. */
+Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
+                                   const Eu4Operation *op, char *reason,
+                                   size_t reason_size);
+Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,
+                                             uint32_t target_index,
+                                             const char *label, char *reason,
+                                             size_t reason_size);
+Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
+                                 size_t reason_size);
+void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
+                               Eu4LiveMetalReport *out);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+```
+
+---
+
+## 4. Verification, Negative Controls, and LOC Accounting (Reconciled, T14, T16 & T18)
+
+1. **Host controls (V01):** `adopt(nil)` refuses cleanly; partial init cleans up once; **reserve-before-allocate controls** (registry reservation failure performs zero backend allocations; native allocation failure discards the reserved entry; successful creation publishes exactly one live mapping; normal destruction retires the backend allocation via typed lifecycle ops before removing the mapping); unified pointer-reuse control (`ptr -> id1`, `eu4_live_metal_destroy_texture_or_target(ptr)`, create `ptr -> id2 != id1`, verify `id1` dead); checkpoint boundary + `omit_selected_op` on defined storage reaches and stops at identical boundary; terminal failure refuses retrospective `checkpoint_readback`; presentation refuses `EU4_ATTACHMENT_UNDEFINED` color target (V04) and `nextDrawable == nil`; late presentation callback after timeout writes safely to ARC-retained `Eu4PresentRecord`.
+2. **E.3a live control:** Zero trapped GL calls across verified dispatch forms, complete `metal-init-interface.md` postconditions, distinct `_GfxShutdown` vs. external termination reporting, clean teardown via `tools/original_process.py`.
+3. **E.3b live control (V02):** Planned checkpoint after commit + single shared payload-verified correspondence witness (reused by Phase F — T16). Report integration vs. causally qualified checkpoint honestly: require a pixel-changing paired `omit_selected_op` readback **only** when the selected operation's pre-operation attachment contents are already defined (never demanding an omission image from `EU4_ATTACHMENT_UNDEFINED` storage).
+4. **E.3c live control:** At least two consecutive frames (`frame N` and `frame N+1`) with `frames_presented >= 2` (`last_presented_time > 0`) and persistent resources surviving frame transition. Note: live presentation proves integration viability, not yet Phase F pixel-exact equivalence.
+
+**LOC & deployment-closure accounting (`AGENTS.md` §8 — tightened E.3a scope, exact arithmetic, U10 & U15):**
+- **E.3a (init-only scope — U10):** `renderer/live/metal_live_adapter.{h,mm}` (adopt, queue, persistent empty seed, fallback-texture registry: `140–190`); `renderer/engine/gfx_init_metal.{hpp,cpp}` (`180–250`); `renderer/live/eu4_metal_live.mm` init RVA patches + GL guards (`120–180`); `tools/original_process.py` minimal Metal protocol generalization (`70–110` — U11); host/live E.3a tests (`100–140`). **E.3a Repo Net:** `+610` to `+870` LOC.
+- **E.3b (first engine checkpoint, shared extraction, lazy default target, witness):** `renderer/adapter_metal_common.{h,mm}` extraction wrapper overhead (`30–50` repo LOC; moved code is `0` net repo LOC, adding existing artifact parsing/readback to live linker closure); `renderer/live/` draw/clear wiring + unified target/texture registry + provisional shader loading + lazy default target + boundary checkpoint + single shared witness (`230–330`); host/live E.3b tests (`70–100`). **E.3b Repo Net:** `+330` to `+480` LOC.
+- **E.3c (presentation + ARC `Eu4PresentRecord` + multi-frame):** `renderer/live/` drawable transfer, `Eu4PresentRecord` callback-owned lifetime, `metal_incremental_complete` multi-frame loop + tests (`140–210`). **E.3c Repo Net:** `+140` to `+210` LOC.
+- **Removed:** `0` LOC.
+- **Live deployment closure impact:** Measured via linker map at E.3a and E.3b (separating newly authored live code from existing shared units linked into the dylib).
+
+---
+
+## 5. Compact 5-Field Work Orders (E.3a, E.3b, E.3c)
+
+### E.3a — Exclusive Init, Fallback Texture, GL Guards & Generalized Live Launch *(Tightened Scope — U10, U11)*
+```text
+Base and objective:
+  Accepted E.2a-seed commit + E.0d static ABI/patching note. Implement ONLY the
+  E.3a initialization seam per metal-init-interface.md (adopt, queue, empty
+  seed, default states, fallback texture, minimal init registry), GL fail-stop
+  guards, and minimal Metal protocol support in tools/original_process.py.
+Scope and owner:
+  CMakeLists.txt (x86-64 libeu4-metal-live.dylib target & source/framework
+  closure — V06), renderer/live/{metal_live_adapter,eu4_metal_live}.{h,mm},
+  renderer/engine/gfx_init_metal.{hpp,cpp} (pure C++, no ObjC headers),
+  tools/original_process.py (finalized Metal config/report/completion protocol),
+  and host tests. Defer adapter_metal_common shader loader & dynamic target/
+  shader registries to E.3b; no back-buffer creation in _GfxInit.
+Evidence and resources:
+  E.0d patching/ABI note, metal-init-interface.md, authorized bounded live
+  session under AGENTS.md §12. Requires operator approval (+610-870 net LOC).
+Verification:
+  Host nil-layer, partial-init cleanup, reserve-before-allocate, and GL-guard
+  tests; authorized live E.3a run confirming full init postconditions, zero
+  trapped GL calls, distinct engine _GfxShutdown vs external termination
+  reporting, clean teardown, and measured linker deployment closure.
+Stop/report:
+  Stop at first unverified indirect call or trapped GL path; report RVA/symbol,
+  SHAs, exact added/removed/net LOC, and measured linker deployment closure.
+```
+
+### E.3b — First Engine-Driven Live GPU Checkpoint & Witness *(Finalized by E.0b, E.2a-dyn & E.3a)*
+```text
+Base and objective:
+  Accepted E.3a + E.2a-dyn commits + E.0b shader/loader note (+ E.2b if first
+  op is _GfxClear). Extract renderer/adapter_metal_common.{h,mm} (with explicit
+  live uniform_bound), add unified texture/target registry, lazy default target
+  (if targeting back buffer), provisional shader loading, boundary checkpoint,
+  and payload-verified witness; fail-stop on unsupported calls.
+Scope and owner:
+  renderer/adapter_metal_common.{h,mm} (plus CMakeLists.txt & validation/qualify.py
+  compile_metal update), renderer/live/, renderer/engine/, host/live tests.
+Evidence and resources:
+  E.0b shader source-byte, artifact-inventory & uniform_bound deliverables;
+  authorized bounded live session; operator approval (+330-480 net LOC &
+  validator compile_metal update).
+Verification:
+  Unified target/texture lookup + retirement + pointer-reuse host tests; live
+  boundary checkpoint + witness (reporting integration vs causal checkpoint
+  honestly — U13; paired omit_selected_op only when pre-op storage is defined).
+Stop/report:
+  Stop at first unsupported call prior to checkpoint; report exact op/RVA,
+  checkpoint & witness hashes, SHAs, and added/removed/net LOC.
+```
+
+### E.3c — First Complete Live Presentation & Multi-Frame Transition *(Finalized by E.3b)*
+```text
+Base and objective:
+  Accepted E.3b commit (+ any E.4 capability pulled forward for frame 1).
+  Implement _GfxPresent drawable transfer, ARC-retained callback-owned
+  Eu4PresentRecord (safe on timeout), metal_incremental_complete per frame,
+  and sustained frame N -> N+1 transition with retained resource dependency.
+Scope and owner:
+  renderer/live/metal_live_adapter.mm, renderer/live/eu4_metal_live.mm, and
+  host/live tests. Fail-stop on nil drawable, resize mismatch, or unsupported op.
+Evidence and resources:
+  E.3b observed default-target and frame-1 call sequence; authorized bounded
+  live session; operator approval (+140-210 net LOC).
+Verification:
+  Host nil-drawable failure & late-callback-after-timeout safety tests; live
+  E.3c run verifying consecutive presented frame IDs (N, N+1), completed
+  submissions, retained-resource use on frame N+1, and zero skipped ops.
+Stop/report:
+  Stop at first unsupported frame-1/frame-2 op or resize mismatch; report
+  exact gap, frame presentation records, SHAs, and added/removed/net LOC.
+```
