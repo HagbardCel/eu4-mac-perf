@@ -2577,41 +2577,36 @@ static Eu4Status prepare_updates(Eu4MetalResources *resources, char *reason,
 /* ------------------------------------------------------------------------- */
 /* Execution                                                                  */
 
-/* The one command-buffer association rule for execution and readback. */
-static Eu4Status bind_command_buffer(Eu4MetalResources *resources,
-                                     id<MTLCommandBuffer> command, char *reason,
-                                     size_t reason_size) {
+/* The one command-buffer eligibility rule for execution and readback. */
+static Eu4Status check_command_buffer(const Eu4MetalResources *resources,
+                                      id<MTLCommandBuffer> command, char *reason,
+                                      size_t reason_size) {
     if (resources->incremental && !command.retainedReferences) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "incremental commands must retain resource references");
     }
-    if (resources->command == nil) {
-        /* Only the initial association of a submission is implicit. After a
-           completed submission the cursor is advanced and the successor must be
-           associated through metal_frame_transition, never by an ordinary
-           operation or readback. */
-        if (resources->next_operation != 0) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "a new command buffer requires the frame transition");
-        }
-        if (command.status != MTLCommandBufferStatusNotEnqueued) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the new command buffer is not encodable");
-        }
-        resources->command = command;
-        return EU4_OK;
+    if (resources->command != nil && resources->command != command) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "a prepared execution is bound to one command buffer");
     }
-    if (resources->command == command) {
-        /* A submitted or completed command can no longer encode operations or
-           readbacks, even though it remains the associated buffer. */
-        if (command.status != MTLCommandBufferStatusNotEnqueued) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "the associated command buffer is no longer encodable");
-        }
-        return EU4_OK;
+    /* After an ordered frame completes, only frame transition can bind the successor. */
+    if (resources->command == nil && resources->next_operation != 0) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "a new command buffer requires the frame transition");
     }
-    return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                      "a prepared execution is bound to one command buffer");
+    if (command.status != MTLCommandBufferStatusNotEnqueued) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the command buffer is not encodable");
+    }
+    return EU4_OK;
+}
+
+static Eu4Status bind_command_buffer(Eu4MetalResources *resources,
+                                     id<MTLCommandBuffer> command, char *reason,
+                                     size_t reason_size) {
+    Eu4Status status = check_command_buffer(resources, command, reason, reason_size);
+    if (status == EU4_OK && resources->command == nil) resources->command = command;
+    return status;
 }
 
 Eu4Status metal_complete_submission(Eu4MetalResources *resources,
@@ -3879,6 +3874,8 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, status,
                           "incremental admission: %s", detail);
     }
+    status = check_command_buffer(resources, command, reason, reason_size);
+    if (status != EU4_OK) return status;
     Eu4MetalClearRecord clear_record;
     if (operation->kind == EU4_OP_CLEAR) {
         status = prepare_clear_op(resources, &operation->value.clear, clear_record,

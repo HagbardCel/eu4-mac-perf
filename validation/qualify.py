@@ -63,8 +63,9 @@ TRUSTED_ABI = (
 )
 
 SYNTHETIC_REF_HASHES = {
+    "blue_black": "71efa0ff50b5d7aa5c0bdfeb2fab0d4ec8b5996778d47d7c02f5cdd87a3fe96f",
+    "magenta_red": "594eac79dde205454e8753fad56be61b747ab2e2898dcf2fec7a4e2ab44b7026",
     "full_blue": "fec0f57de0b19bc7dacb5b0fc3de7b56fc68dfdbeeebc8f9f4c506bf6e821c77",
-    "full_magenta": "708fc95346abfeb684225977f3f2bb0b6012fdeb47c80a884f7b46094c176768",
     "full_green": "83fd42e005dae0b86d822aca42841f845589041c4031397f06f631b814991e1e",
     "full_black": "20e65596fe7c15642996b35ef3054f8c93a772fc0e91f66b3174ae8ff26a2921",
     "centre_blue": "c933ff337c06696e4dbac8e14600be87d7d8afec7f60faf4b2d7aad4cb846805",
@@ -90,7 +91,7 @@ TYPED_FIXTURE_SOURCES = {
         "1c8a277bfc4b2a183718e1476d0b946f5c4ffffc0c73e6a1efdd7179d6966822"
     ),
     "validation/host.mm": (
-        "790c1857a7ce388e0eefc92f763fe6bbfd79025b7a0951deee3ba0b2deb22bd6"
+        "91c6ccde62324ef857924a2ef7380154a1cd8bb42fd840eba23d96b084f69fc6"
     ),
 }
 
@@ -285,9 +286,9 @@ CASES["incremental-metal-lifecycle"] = {
         "eu4_lifecycle_vertex_msl": "e4732020b8852a8655051a36c2fded4660f5ba7992588d81c9d53663ad0576c1",
         "eu4_lifecycle_fragment_msl": "a6d87d0c1a09a6c81dbc32570a948c6471fcb47fbfbcf9e60459105bba216966",
     },
-    "runs": (("incremental-lifecycle", "run-0", 9, 9),
-             ("incremental-lifecycle", "run-1", 9, 9),
-             ("incremental-lifecycle-omit-update", "omit", 9, 9)),
+    "runs": (("incremental-lifecycle", "run-0", 10, 11),
+             ("incremental-lifecycle", "run-1", 10, 11),
+             ("incremental-lifecycle-omit-update", "omit", 10, 11)),
     "phase_patterns": (
         ("incremental-lifecycle", "centre-blue.bgra", "centre_blue"),
         ("incremental-lifecycle", "full-blue.bgra", "full_blue"),
@@ -295,16 +296,18 @@ CASES["incremental-metal-lifecycle"] = {
         ("incremental-lifecycle", "index-before.bgra", "full_black"),
         ("incremental-lifecycle", "index-after.bgra", "full_green"),
         ("incremental-lifecycle", "result.bgra", "full_red"),
-        ("incremental-lifecycle", "dynamic-target.bgra", "full_blue"),
-        ("incremental-lifecycle", "dynamic-alias.bgra", "full_magenta"),
+        ("incremental-lifecycle", "dynamic-target.bgra", "blue_black"),
+        ("incremental-lifecycle", "dynamic-alias.bgra", "magenta_red"),
+        ("incremental-lifecycle", "defined-fast.bgra", "full_black"),
         ("incremental-lifecycle-omit-update", "centre-blue.bgra", "centre_blue"),
         ("incremental-lifecycle-omit-update", "full-blue.bgra", "full_blue"),
         ("incremental-lifecycle-omit-update", "texture-updated.bgra", "full_blue"),
         ("incremental-lifecycle-omit-update", "index-before.bgra", "full_black"),
         ("incremental-lifecycle-omit-update", "index-after.bgra", "full_blue"),
         ("incremental-lifecycle-omit-update", "result.bgra", "full_red"),
-        ("incremental-lifecycle-omit-update", "dynamic-target.bgra", "full_blue"),
-        ("incremental-lifecycle-omit-update", "dynamic-alias.bgra", "full_blue"),
+        ("incremental-lifecycle-omit-update", "dynamic-target.bgra", "blue_black"),
+        ("incremental-lifecycle-omit-update", "dynamic-alias.bgra", "blue_black"),
+        ("incremental-lifecycle-omit-update", "defined-fast.bgra", "full_black"),
     ),
 }
 
@@ -664,8 +667,9 @@ def _synthetic_reference_bytes(pattern: str) -> bytes:
             for y in range(4) for x in range(4)
         )
     row = {
+        "blue_black": lambda y: b"\xff\x00\x00\xff" if y < 2 else b"\x00\x00\x00\xff",
+        "magenta_red": lambda y: b"\xff\x00\xff\xff" if y < 2 else b"\x00\x00\xff\xff",
         "full_blue": lambda y: b"\xff\x00\x00\xff",
-        "full_magenta": lambda y: b"\xff\x00\xff\xff",
         "full_green": lambda y: b"\x00\xff\x00\xff",
         "full_black": lambda y: b"\x00\x00\x00\xff",
         "full_red": lambda y: b"\x00\x00\xff\xff",
