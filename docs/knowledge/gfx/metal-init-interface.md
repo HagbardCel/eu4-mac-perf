@@ -2,7 +2,7 @@
 
 This is the contract a Metal `_GfxInit` implements. [Decision 0001](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/docs/decisions/0001-semantic-gfx-then-metal.md) stays in force. This file does not implement that function, authorize a live process change, or add a startup checkpoint.
 
-The reading is [architecture.md](architecture.md), [types.md](types.md), and [unknowns.md](unknowns.md). Field displacements below are the ones that reading already records. The B0/B1 record is [gfx-init-handoff](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/metal-census/v1/gfx-init-handoff.md). A1 attached the layer; that result is recorded in [status.md](../../../../docs/status.md).
+The reading is [architecture.md](architecture.md), [types.md](types.md), and [unknowns.md](unknowns.md). Field displacements below are the ones that reading already records. The B0/B1 record is [gfx-init-handoff](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/metal-census/v1/gfx-init-handoff.md). A1 attached the layer; that result is recorded in [status.md](../../status.md).
 
 ```mermaid
 flowchart TD
@@ -48,7 +48,15 @@ A1 gets the `NSWindow` with `SDL_GetWindowWMInfo`, inserts a child `NSView` in `
 
 This probe may run before the primary window and the A1 layer exist. It creates no window, no GL context, and no long-lived backend. It obtains a temporary device with `MTLCreateSystemDefaultDevice()`, queries that owned reference, and releases it before return. It does not read another object's `device` property.
 
-Writes on the caller object stay the ones in [types.md](types.md): byte `+0x10` is 1, and the immediates are `0x30000000300` and `0x400`. What those immediates mean stays unknown. Anisotropy at `+0x14` is 0. Metal has no device query that replaces the old GL anisotropy probe. The `0xc`-byte sample-record stride stays. Which fields sit inside a record stays unresolved. Supported sample counts come from `supportsTextureSampleCount:` on the temporary device. A record is emitted only for a count that device accepts. Implementation reads the sealed settings body to place that count.
+Preserve the caller-owned settings object and sample array described in
+[types](types.md#settings-object-written-by-_gfxgetgraphicssettings). The
+[static record loop](init/_GfxGetGraphicsSettings.md#fields) uses the signed
+third argument as the count. Walk the same records in place and preserve
+their order, count and other bytes. Keep the original sample-count
+eligibility walk and use the temporary device's
+`supportsTextureSampleCount:` for the supported-count check. Write support
+as 0 or 1 to each visited record. Update the documented settings scalars and
+write anisotropy as 0. The Metal device has no equivalent anisotropy query.
 
 ## Capability span
 
@@ -68,7 +76,7 @@ Engine headers keep the sizes and description offsets in [types.md](types.md). `
 
 `GetDefault*` descriptions, the objects `SOpenGL*::Init` used to build, and the snapshots at `+0xc`, `+0x30`, and `+0x54` are related and are not assumed byte-identical. `state.apply(force)` writes the logical state and those snapshots in the representation their surviving consumers already read. It derives that representation from the engine description. Force skips the redundant-state check. It does not copy a description onto a snapshot. Implementation fills only the snapshot fields a consumer of the defaults actually reads. Remaining blend and rasterizer fields stay unknown until a caller uses them. GPU encoder state and pipelines are configured later from that logical state.
 
-Do not call `GfxCreateTexture` for the fallback. That helper calls `_GfxCreateTexture`, which uploads through GL. Init stores a `0x44`-byte header at `+0x98`. It is the texture `_GfxSetTextures` substitutes for a null bind: one mip, not a render target, sampleable as that substitute. The numeric format argument is unresolved. Implementation confirms the operand in the sealed init body before choosing an `MTLPixelFormat`.
+Do not call `GfxCreateTexture` for the fallback. That helper calls `_GfxCreateTexture`, which uploads through GL. Init stores a `0x44`-byte header at `+0x98`. It is the texture `_GfxSetTextures` substitutes for a null bind: one mip, not a render target, sampleable as that substitute. The [startup audit](e0d-live-patching-abi.md#image-and-entry-contracts) gives the original dimensions, pixel bytes, format and type ordinals. The Metal format mapping still requires evidence.
 
 The backend owns GPU references. The master owns the engine headers init creates: the three default-state headers and the fallback header. Shutdown releases each of those headers with the engine allocator and releases the associated backend resource exactly once. After a header is freed it is not registered in backend metadata.
 
@@ -78,20 +86,30 @@ Init calls `backend.adopt` with the handed-off child-view layer; `state.create` 
 
 ## What is replaced with init
 
-These six entries are the engine patch set, because init calls them or they own `+0x180`. They are not the whole startup path. PR3 keeps A1's child view and its layer, and it keeps the bypass of `SDL_GL_SetSwapInterval` at `0x13cc1e4` (`eu4_metal_boot_on_swap` returns 0). It does not keep the terminating `_glewInit` hook at `0x15e91fd`. `a1` exits after the synthetic clear. `bootstrap` exits at that hook. Neither is the continued run. The original `_GfxInit` body is replaced, so it does not create a GL context. This adds no checkpoint.
+The initialization set replaces `_GfxGetGraphicsSettings`, `_GfxInit`,
+`_GfxSetBlendState`, `_GfxSetDepthStencilState`, `_GfxSetRasterizerState`,
+`_GfxShutdown`, `_GfxReset` and `_GfxOnResetMasterContext`. The child-layer
+handoff and swap-interval bypass remain part of the startup boundary.
+Omit the historical terminating `_glewInit` checkpoint and retain the
+ordinary window return.
 
-- `_GfxGetGraphicsSettings`
-- `_GfxInit`
-- `_GfxSetBlendState`, `_GfxSetDepthStencilState`, `_GfxSetRasterizerState`
-- `_GfxShutdown`
+The reset replacements address the historical live `glGetIntegerv` stop
+at RVA `0x15e9e20`. Reset returns 1 and leaves the master unchanged.
+OnReset force-applies the objects at `+0x80`, `+0x88` and `+0x90`
+without querying OpenGL. [Historical reset observation](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/metal-init/pr4/note.md)
 
-PR4, from the live `glGetIntegerv` stop at RVA `0x15e9e20`, also replaces `_GfxReset` and `_GfxOnResetMasterContext`. The record is [pr4/note.md](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/analysis/metal-init/pr4/note.md). Reset returns 1 and leaves the master unchanged. OnReset force-applies the objects at `+0x80`, `+0x88`, and `+0x90` and does not query OpenGL. The six entries above stay the init contract.
+The [startup patch and dispatch audit](e0d-live-patching-abi.md#dispatch-and-fail-stop-coverage)
+defines the pre-continuation guards beyond these replacements. Preserve
+the original `_GfxBeginScene` only on its admitted null-current-shader
+path with the remaining calls audited. An entry guard suffices when
+startup has no use for BeginScene. See the [function dossier](init/_GfxBeginScene.md).
 
-`_GfxBeginScene` stays `replace-metal`, as in its [dossier](init/_GfxBeginScene.md). It is not in this set. Its indirect call at `0x15ea71f` disables vertex-attrib arrays when a shader is current, and that branch is GL-dependent. Successful init leaves `+0x70` null, so a call before `_GfxSetShader` does not take the branch. It still calls `_GfxSetBlendState`. Replace `_GfxBeginScene` when execution reaches the shader-current branch.
-
-Specified now, patched when a run reaches them: `_GfxPresent`, drawable acquisition, the `_GfxCreate*` state wrappers, texture upload, draws, and shaders. The six functions above are the initial scope. They are not a proof that startup finishes with only those six.
-
-Every other current entry stays original across this milestone, including `_GfxGetMasterContext`, `_GfxGetImmediateContext`, `_GfxGetCaps`, `_GfxGetViewPort`, `_GfxForceWireframe`, the constant-buffer functions, and header destroys that only call `operator.delete`. A retained function that still contains GL fails at its own first call.
+Presentation, drawable acquisition, state creation, uploads, draws and
+shaders are admitted on demand once their live semantics are established.
+The initialization patch set does not establish full startup reachability.
+Retained helpers such as the master, capability and viewport getters can
+remain original when their reachable effects are admitted. A consequential
+unsupported entry must stop before side effects.
 
 ## Not settled here
 
@@ -99,7 +117,7 @@ These are not prerequisites for this contract, and they are not declared irrelev
 
 - The fourteen indirect calls inside `_GfxInit`. Implementation inspects any one whose side effect the postconditions require.
 - The wireframe pointer alias.
-- The meaning of the settings immediates, and the fields inside a `0xc`-byte sample record.
+- The meaning of the settings immediates and the unknown sample record bytes identified in [types](types.md#settings-object-written-by-_gfxgetgraphicssettings).
 - Blend and rasterizer enum tables beyond `GetDefault*`.
 - The fallback texture's format operand.
 - Whether any non-`_Gfx*` caller reads `+0x180` as GL.
