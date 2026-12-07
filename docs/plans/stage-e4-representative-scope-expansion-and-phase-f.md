@@ -1,149 +1,80 @@
-# Stage E.4 & Phase F — Representative Scope Expansion and Correspondence-Verified Acceptance
+# Stage E.4 & Phase F — Demand-Driven Scope Expansion and Evidence-Based Acceptance
 
-**Status:** Proposed stage plan; requires operator approval for each demand-driven E.4 slice and for any Phase F scoped-equivalence claim.  
-**Depends on:** Stage E.3c (first complete live Metal presentation) and, when menu coverage requires them, the parallel P1 investigation of programs `262`/`346`.  
-**Unblocks:** Step 2 (measurement-driven Metal optimization on pinned faithful workloads).
+**Status:** Proposed stage plan; requires operator approval for each demand-driven E.4 slice and for any Phase F acceptance claim.  
+**Depends on:** Stage E.3 (with capabilities required by E.3c pulled forward on demand) and parallel P1 `262`/`346` only when a claimed menu scope requires them.  
+**Unblocks:** Step 2 (measurement-driven Metal optimization on pinned faithful scopes).
 
 ---
 
-## 1. Objective and Scope
+## 1. Objective and Capability Gap Register (Resolves R23 & R24)
 
-Stage E.4 expands live Metal coverage from the first complete bounded frame (E.3c) to **representative EU4 scopes** (title/main menu, representative map scene, resource creation/update/destruction lifecycles, and representative settings), driven strictly by gaps observed on original-GL runs.
+Stage E.4 closes real gaps observed on original-GL runs until representative EU4 scopes execute faithfully on exclusive Metal. This register reflects the **actual** `dd523c37` baseline so execution agents never assume unsupported capabilities already exist:
 
-**Phase F** is not a separate code framework or deferred afterthought—it is the **correspondence-verified scientific acceptance milestone** applied to each claimed E.4 scope:
-1. Establish **input, state, resource-lifetime, operation-sequence, and observation-boundary correspondence** *before* interpreting pixel metrics.
-2. Classify every comparison strictly under the **four-state verdict taxonomy** (`Exact`, `Diagnostic divergent`, `Incomparable/incomplete`, `Approved scoped equivalence`).
-3. Maintain original authentic EU4 as the primary authority; include reconstructed GL wherever its qualified scope covers the path, and report documented reconstructed-GL gaps honestly rather than inventing a three-way pass or building unnecessary offline GL scaffolding.
+| Capability | Status at `dd523c37` | Required Extension When Load-Bearing |
+| --- | --- | --- |
+| Non-indexed draws | Admitted within qualified scope | Engine seam (E.1) |
+| Indexed draws | Admitted domain only; **no nonzero base vertex** | Engine translation + base-vertex admission if observed |
+| Dynamic sampled textures | **Single-level, uncompressed 2D only** | Extend `eu4_workload_admit_texture` & Metal/GL creation when mipmapped/compressed dynamic textures are observed |
+| Whole-level texture update | Supported (`Eu4TextureUpdate`) | Engine translation |
+| **Rectangular texture update (`_GfxUpdateTextureRectangle`)** | **Not supported** (`Eu4TextureUpdate` has no `x, y, w, h`) | Minimally extend `Eu4TextureUpdate` with optional subregion `(x, y, width, height)` when load-bearing; negative control must verify untouched outer pixels (never shadow-copy all textures on CPU) |
+| Dynamic target-backed sampling | Requires E.2 aliasing & liveness | Stage E.2 |
+| Framebuffer resolve / blit (`_GfxResolve`) | Not supported | Extend `Eu4OperationKind` & `eu4_workload_admit_operation` when load-bearing |
 
 ### Parallel P1 Track — Programs `262` and `346`
-- Remains non-blocking until a claimed menu scope requires their 7 currently refused draws (`docs/knowledge/renderer/menu_frame_reconstruction.md`).
-- A GL uniform location of `-1` for element 22 alone is **not** proof of translated-read semantics. Resolution requires reconciling the linked original interface, effective source, and reachability/indexing proof—or retaining explicit refusal. No silent zero-filling and no program-ID branching.
-
-### Dynamic Shader Preparation Decision (Informed by E.0)
-- If E.0/E.4 shows a finite set of startup/menu/map variants, extend the offline-prepared translated corpus using `tools/shader_translate.py` and load by full interface+orientation key at `_GfxLinkShader`.
-- Only if ongoing dynamic variants cannot be prepared ahead of time, submit a separate operator proposal comparing on-demand external preparation vs. an embedded `glslang`/`spirv-cross` dependency against correctness, latency, and LOC.
+Remains non-blocking until a claimed menu scope needs the 7 currently refused draws (`docs/knowledge/renderer/menu_frame_reconstruction.md`). A GL uniform location of `-1` alone does not prove translated-read semantics; resolution requires reconciling linked interface, effective source, and reachability/indexing proof—or retaining explicit refusal with no silent zero-filling and no program-ID branching.
 
 ---
 
-## 2. Architectural Design
+## 2. Phase F — Evidence-Derived Correspondence and Verdicts (Resolves R25, R26, R27)
 
-```mermaid
-flowchart TD
-  orig["Original EU4 (Authorized GL Run)\nReference frames + call/shader/state inventory"]
-  glref["Reconstructed GL Reference\n(qualified scopes only; gaps documented)"]
-  metal["Exclusive Live Metal Execution\n(one renderer, zero GL fallback)"]
+Phase F is an **evidence-based scientific acceptance process**, not a new Python correspondence framework or generalized tolerance-policy engine:
 
-  corr["Correspondence Gate (Phase F)\n1. Same input/state/settings/geometry\n2. Same resource lifetime & producer chain\n3. Complete operation sequence (no skipped work)\n4. Matched observation boundary & origin/layout"]
+1. **No caller-asserted boolean flags (`tools/correspondence.py` removed):** Correspondence is **never** accepted from caller-supplied booleans (`input_correspondence_verified = True`). Instead, the trusted acceptance consumer verifies correspondence directly from **admitted provenance artifacts** (reusing existing acquisition witnesses, `tools/evidence.py`, `tools/compare.py`, and `validation/qualify.py`):
+   - Distinct reference and candidate executable SHA-256 identities.
+   - Distinct original and candidate settings digests and display geometry.
+   - Verified producer-chain / resource-payload identities and observation ordinal.
+   - Confirmed zero omitted or unsupported consequential operations within the claimed boundary.
+   - Direct binding between the verified execution witness and the supplied image bytes/hashes.
+2. **Reuse existing `tools/compare.py` verbatim (Resolves R27):** Call the real signature `compare_pixels(reference: bytes, actual: bytes, *, width, height, reference_layout, reference_origin, actual_layout, actual_origin)` and retain its existing result fields (`mismatched_pixels`, `max_channel_error`, `alpha_mismatches`, `exact`) without inventing a parallel wrapper schema.
+3. **Exactness is the sole automatic default (Resolves R26):** Do **not** prebuild a generalized `ScopedEquivalencePolicy` class. The four-state taxonomy (`Exact`, `Diagnostic divergent`, `Incomparable/incomplete`, `Approved scoped equivalence`) governs reporting; `Approved scoped equivalence` is added only if a specific numerical mechanism is proven, bound to a named scope/domain/reference/negative-control, and explicitly approved by the operator.
+4. **Independent three-way pairwise reporting (Resolves R27):** Report each relationship independently—never collapse a missing or invalid reconstructed-GL run into a pass or a false "not applicable":
 
-  cmp["Existing Comparison Primitives\ntools/compare.py (compare_pixels,\ncompare_observations — ZERO duplication)"]
+| Pairwise Relationship | Allowed Outcomes |
+| --- | --- |
+| **Original EU4 ↔ Metal** | `Exact`, `Diagnostic divergent`, `Incomparable/incomplete`, `Approved scoped equivalence` |
+| **Original EU4 ↔ Reconstructed GL** | `Exact`, `Diagnostic divergent`, `Incomparable/incomplete`, or `Documented scope gap` |
+| **Reconstructed GL ↔ Metal** | `Exact`, `Diagnostic divergent`, `Incomparable/incomplete`, or `Documented scope gap` |
 
-  v1["Exact\n(0 mismatched pixels; default acceptance)"]
-  v2["Diagnostic divergent\n(comparable scope; nonzero residual;\nnot accepted)"]
-  v3["Incomparable / incomplete\n(missing ops, skipped draws, mismatched inputs)"]
-  v4["Approved scoped equivalence\n(explicit mechanism + operator sign-off +\nmaterial-error negative control)"]
-
-  orig --> corr
-  glref -.->|"where qualified"| corr
-  metal --> corr
-  corr -->|"correspondence failed"| v3
-  corr -->|"correspondence established"| cmp
-  cmp --> v1
-  cmp --> v2
-  cmp --> v4
-```
-
-### Zero-Duplication Rules
-- **Reuse `tools/compare.py`:** Pixel comparison (`compare_pixels`) and scheduled observation comparison (`compare_observations`) remain the single comparison authority. Do not add a second comparison engine or embed verdict enums into `renderer/metal/backend.h`.
-- **Reuse existing `validation/qualify.py`:** Independent qualification stays strictly `Exact` (`0` mismatched pixels) unless the operator explicitly approves a scoped equivalence rule with a proven numerical mechanism and a negative control demonstrating that material errors still fail.
+An exact Original EU4 ↔ Metal result is valid even where reconstructed GL has a documented scope gap (with explicit operator review of the two-way claim); conversely, GL ↔ Metal agreement never overrides disagreement with authentic EU4.
 
 ---
 
-## 3. Complete Function Headers and Expected Outputs
+## 3. Representative Live Coverage Matrix (Resolves R28)
 
-### 3.1 Phase F Correspondence and Verdict Evaluator (`tools/correspondence.py` — thin extension over `tools/compare.py`)
+A single static frame does not establish mature live rendering, nor must every engine configuration be covered before narrowly scoped optimization begins. Representative live maturity is tracked against this explicit matrix:
 
-```python
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Literal
-
-ComparisonVerdict = Literal[
-    "exact",
-    "diagnostic_divergent",
-    "incomparable_incomplete",
-    "approved_scoped_equivalence",
-]
-
-@dataclass(frozen=True)
-class ObservationCorrespondence:
-    """Explicit provenance and boundary check required before pixel metrics."""
-    scope_name: str                       # e.g. "menu-steady-frame-1"
-    original_executable_sha256: str
-    settings_sha256: str
-    display_geometry: tuple[int, int]
-    input_correspondence_verified: bool
-    resource_lifetime_complete: bool
-    omitted_or_unsupported_ops: int       # MUST be 0 for comparable full-frame claim
-    observation_boundary: str             # e.g. "pre-present-color-target"
-    reconstructed_gl_applicable: bool
-    reconstructed_gl_gap_reason: str | None
-
-@dataclass(frozen=True)
-class ScopedEquivalencePolicy:
-    """Operator-approved nonzero tolerance policy (None by default -> exact only)."""
-    policy_id: str
-    mechanism_doc_ref: str                # link to proven numerical mechanism
-    max_channel_delta: int
-    max_mismatched_pixels: int
-    negative_control_verified: bool       # proves material errors still fail
-
-@dataclass(frozen=True)
-class PhaseFVerdict:
-    verdict: ComparisonVerdict
-    scope_name: str
-    correspondence_established: bool
-    mismatched_pixels: int | None         # None if incomparable_incomplete
-    max_channel_delta: int | None         # None if incomparable_incomplete
-    exact_metrics_retained: bool          # always True when comparable
-    reconstructed_gl_status: Literal["matched", "divergent", "not_applicable_gap"]
-    reasons: tuple[str, ...]
-
-def evaluate_phase_f_correspondence(
-    correspondence: ObservationCorrespondence,
-    reference_image: Path,
-    candidate_image: Path,
-    reconstructed_gl_image: Path | None = None,
-    equivalence_policy: ScopedEquivalencePolicy | None = None,
-) -> PhaseFVerdict:
-    ...
-```
-
-**Expected output and postconditions of `evaluate_phase_f_correspondence`:**
-- **Correspondence gate first:** If `not correspondence.input_correspondence_verified`, `not correspondence.resource_lifetime_complete`, or `correspondence.omitted_or_unsupported_ops > 0`, returns `verdict = "incomparable_incomplete"`, `correspondence_established = False`, `mismatched_pixels = None`, and names the exact gap in `reasons`. **Never** emits a low-error `"diagnostic_divergent"` or `"exact"` verdict when operations were skipped or unsupported.
-- **Exact comparison (default):** Invokes existing `tools.compare.compare_pixels(reference_image, candidate_image)`. If `mismatched_pixels == 0`, returns `verdict = "exact"`, `correspondence_established = True`, `exact_metrics_retained = True`.
-- **Nonzero residual without approved policy:** Returns `verdict = "diagnostic_divergent"`, preserving exact `mismatched_pixels` and `max_channel_delta`. Never normalizes away discrepancies.
-- **Approved scoped equivalence:** Returned *only* when `equivalence_policy is not None`, `equivalence_policy.negative_control_verified is True`, and observed metrics fall strictly within the approved bounds—while retaining the raw exact metrics (`exact_metrics_retained = True`).
-- **Reconstructed GL honesty:** If `reconstructed_gl_applicable` is `False`, sets `reconstructed_gl_status = "not_applicable_gap"` and requires a non-empty `reconstructed_gl_gap_reason` (never fabricates a three-way pass).
-
-### 3.2 Demand-Driven E.4 Backend Extensions (Added Only When Observed on Original GL)
-
-Each E.4 slice extends the existing incremental contract (`renderer/workload.h`, `renderer/metal/backend.h`) only for capabilities proven necessary by original-GL gap inventory—for example:
-- **Indexed draws (`_GfxDrawIndexed`, RVA `0x15eaa1b`):** Reuses existing `EU4_OP_DRAW` indexed fields (`indexed = true`, `index_buffer`, `index_type`) already supported by `metal_incremental_execute` and `metal_incremental_create_buffer(..., index_buffer=true)`. Only the engine translation helper `gfx_draw_indexed_translate` in `renderer/engine/gfx_draw.hpp` is needed.
-- **Partial texture / buffer updates (`_GfxUpdateTextureRectangle`, `_GfxUpdateVertexBuffer`):** Reuses `EU4_OP_TEXTURE_UPDATE` / `EU4_OP_BUFFER_UPDATE` already in `renderer/workload.h`.
-- **Framebuffer resolve / blit (`_GfxResolve` / `_GfxResolveTexture`):** Added to `Eu4OperationKind` and `eu4_workload_admit_operation` *only* when an authentic E.4 scope demonstrates a load-bearing resolve dependency; refused until admitted.
+| Scope | Required Scientific Evidence |
+| --- | --- |
+| Initialization & shutdown | Exclusive ownership, zero trapped GL calls, full `metal-init-interface.md` postconditions |
+| First engine-driven GPU checkpoint | Authentic engine operation with causal correspondence and omission control |
+| Complete bounded frame | Exact (or approved) final attachment and clean presentation boundary |
+| Sustained menu rendering | Multi-frame persistence (`frame N -> N+k`) with stable resources and state |
+| Representative map rendering | Authentic game-world rendering workload |
+| Resource mutation & recreation | Whole/rectangular updates, destruction, and reused-address identity controls |
+| Representative settings change | Verified reset/resize/resource lifecycle behavior |
 
 ---
 
-## 4. Verification, Retirement Accounting, and Negative Controls
+## 4. Verification, Negative Controls, and LOC Accounting
 
-1. **Per-scope correspondence verification:** For each claimed E.4 scope (e.g., title screen, representative map view), retain original-GL reference, exclusive Metal output, correspondence manifest, and (where qualified) reconstructed-GL output.
-2. **Negative controls:**
-   - **Incompleteness guard:** Passing `omitted_or_unsupported_ops = 1` with identical images MUST still return `"incomparable_incomplete"`.
-   - **Draw-omission causality:** Suppressing a load-bearing pass in the claimed scope must change the output pixels and fail acceptance.
-   - **Program `262`/`346` control (when addressed):** Mutating the proven reachability/interface precondition must restore refusal.
-3. **Deployment-closure census update:** Measure the actual native live deployment closure (`renderer/engine/`, `renderer/workload.{h,mm}`, `renderer/metal/`, `renderer/live/`, and any required runtime shader loader) separately from offline workbench/tests in `docs/budget.md` without double-counting. Record any genuinely superseded files eligible for a bounded post-E retirement PR with their preserved invariants.
+1. **Correspondence provenance check:** Unbound images or witnesses with `omitted_or_unsupported_ops > 0` are classified `Incomparable/incomplete` even if pixel arrays are identical.
+2. **Rectangular texture update negative control (when added):** Updating an interior rectangle must change only pixels affected by that rectangle and leave outside pixels untouched.
+3. **Draw-omission causality & program `262`/`346` controls:** Suppressing a load-bearing pass changes output pixels; mutating a proven reachability precondition restores refusal.
 
-**Estimated bottom-up LOC envelope:** Per-slice bounded envelopes (typically `150–400` net LOC per demand-driven E.4 slice; `~120–180` LOC for `tools/correspondence.py` + tests). Each slice requires prior operator review under `AGENTS.md` §8 before implementation.
+**LOC & retirement accounting (`AGENTS.md` §8):**
+- **Added:** `0` LOC for Phase F framework (reuses existing `tools/compare.py`, `tools/evidence.py`, and `validation/qualify.py`); demand-driven E.4 slices budgeted individually per observed gap (typically `120–350` net LOC each).
+- **Removed (opportunistic in-slice retirement):** Retire superseded single-purpose test helpers or redundant adapter branches as each E.4 slice lands, naming exact files and preserved invariants.
+- **Deployment closure:** Measure and report updated native live deployment closure (`renderer/engine/`, `renderer/workload.{h,mm}`, `renderer/metal/`, `renderer/live/`) in `docs/budget.md` at each milestone without double-counting.
 
 ---
 
@@ -152,21 +83,21 @@ Each E.4 slice extends the existing incremental contract (`renderer/workload.h`,
 ```text
 Base and objective:
   Accepted E.3c (or prior E.4 slice) commit. Close the next original-GL-observed
-  capability gap for <named representative scope> and record its Phase F
-  correspondence verdict.
+  capability gap for <named scope from coverage matrix> and record its
+  evidence-derived Phase F pairwise verdicts.
 Scope and owner:
   Existing renderer/engine/, renderer/workload.{h,mm}, renderer/metal/backend.{h,mm},
-  renderer/live/, and tools/correspondence.py. No speculative features outside
-  observed gaps; no blanket tolerances; no runtime compiler without approval.
+  renderer/live/, and existing tools/compare.py / validation/qualify.py. No new
+  correspondence framework or generalized tolerance engine.
 Evidence and resources:
-  Original-GL gap inventory for <named scope>, matched authorized live
-  capture/settings, and exact per-slice LOC envelope approved before coding.
+  Original-GL gap inventory, matched authorized bounded-session capture, and
+  per-slice added/removed/net LOC envelope approved under AGENTS.md §8.
 Verification:
-  Phase F correspondence check + exact (or explicitly approved scoped) pixel
-  comparison; incompleteness negative control; load-bearing omission control;
-  independent qualification at frozen milestone boundary.
+  Provenance-bound correspondence check + compare_pixels() exact verdict;
+  incompleteness negative control; load-bearing omission control; independent
+  qualification at frozen milestone boundary.
 Stop/report:
-  Stop if scope hits an unverified ABI or unapproved dependency (e.g. prog
-  262/346 tail proof or runtime compiler); report commit SHA, Phase F verdict,
-  exact metrics, LOC delta, and measured deployment closure.
+  Stop if scope hits an unverified ABI, unapproved runtime compiler need, or
+  unproven prog 262/346 tail; report SHAs, pairwise verdicts, added/removed/net
+  LOC, and measured deployment closure.
 ```

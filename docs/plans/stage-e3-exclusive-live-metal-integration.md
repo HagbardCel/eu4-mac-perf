@@ -1,75 +1,91 @@
 # Stage E.3 — Exclusive Live Metal Integration (E.3a / E.3b / E.3c)
 
-**Status:** Proposed stage plan; requires explicit operator authorization for both implementation and every live EU4 launch under BetterDisplay background isolation.  
-**Depends on:** Stage E.0 (ABI/trampoline verification, scoped `BuildGLSL` corpus), Stage E.1 (qualified incremental seam), Stage E.2 (incremental clear + dynamic target/program creation).  
-**Unblocks:** Stage E.4 & Phase F (representative scope expansion and correspondence-verified acceptance).
+**Status:** Proposed stage plan; requires explicit operator authorization for implementation and for a bounded live EU4 session under `AGENTS.md` §12 (autonomous experiments permitted within an authorized session and scope; no automatic extension).  
+**Depends on:** Stage E.0b (scoped `BuildGLSL` discovery), Stage E.1, Stage E.2 (empty live seed + dynamic program/target tables).  
+**Unblocks:** Stage E.4 & Phase F.
 
 ---
 
-## 1. Objective and Scope
+## 1. Objective and Evidence Milestones
 
-Stage E.3 achieves the first exclusive, in-process Metal execution inside the real x86-64 EU4 binary under Rosetta—**with zero OpenGL/Metal interoperability and zero silent skipping of consequential unsupported calls**.
+Stage E.3 achieves exclusive in-process Metal execution inside x86-64 EU4 under Rosetta—**zero OpenGL/Metal interop, zero silent skipping of consequential unsupported calls**.
 
-To avoid an all-or-nothing cliff on the first live frame without corrupting CPU/GPU state, E.3 is divided into three observable **evidence milestones** (not separate runtime flags or separate renderers):
+E.3a, E.3b, and E.3c are **evidence milestones within a demand-driven integration loop** (not rigid feature buckets or runtime modes). If the first real frame requires a capability listed under E.4 (e.g., indexed draw, texture update, resolve), that capability is pulled forward on demand rather than blocked by stage numbering (Resolves R22):
 
-- **E.3a — Ownership and Initialization:** Prove the exclusive initialization seam (`_GfxGetGraphicsSettings`, `_GfxInit`, `_GfxSetBlendState`, `_GfxSetDepthStencilState`, `_GfxSetRasterizerState`, `_GfxShutdown`, plus `_GfxReset` / `_GfxOnResetMasterContext` if reached), `CAMetalLayer` child-view handoff, master-context postconditions (`0x198` bytes, `+0x180` backend context, default headers `+0x80/+0x88/+0x90`, fallback texture `+0x98`), and clean shutdown/failure cleanup.
-- **E.3b — First Engine-Driven Live GPU Checkpoint:** Execute at least one real engine-originated clear or draw through the patched `_GfxClear`/`_GfxDraw` seam into the shared `metal_incremental_execute` backend against a real Metal target, retain the completed readback and input correspondence, and stop cleanly at the first consequential unsupported operation.
-- **E.3c — First Complete Live Presentation:** Execute a selected bounded frame through actual engine `_GfxPresent` (`CAMetalLayer.nextDrawable`, command-buffer commit, `presentDrawable:`, completion observation, and `metal_incremental_complete`) with zero omitted required operations and zero GL fallback.
-
-### Non-Negotiable Safety Policy for Unsupported Live Calls
-- **Reject blanket skip-and-continue (`--diagnostic-refuse-unsupported`)**: Returning invented error codes or skipping draws/creates/resolves after exclusive Metal takeover corrupts downstream engine pointers and sampled textures.
-- **Two-source gap discovery**: Enumerate missing calls, states, formats, and shaders on **separate authorized original-GL observation runs** (where original GL keeps downstream state valid), reproduce isolated gaps in host fixtures, and keep exclusive Metal runs strictly fail-stop at the first consequential unsupported call.
+- **E.3a — Exclusive Ownership and Initialization:** Prove the complete initialization contract in [docs/knowledge/gfx/metal-init-interface.md](../knowledge/gfx/metal-init-interface.md), `CAMetalLayer` child-view handoff, enforceable zero-GL boundary, and clean failure/shutdown cleanup.
+- **E.3b — First Engine-Driven Live GPU Checkpoint:** Execute a real engine-originated clear or draw through the patched `_Gfx*` seam into `metal_incremental_execute`, retain a pre-planned checkpoint readback and input correspondence, and fail-stop at any consequential unsupported operation.
+- **E.3c — First Complete Live Presentation (Plus Multi-Frame Transition):** Present a complete bounded frame via `_GfxPresent` (`CAMetalLayer.nextDrawable`, transfer/present, completion, `metal_incremental_complete`) **and** verify at least one subsequent frame transition (`frame N -> N+1`) to expose retained-state, reinitialization, or submission-association defects.
 
 ---
 
 ## 2. Architectural Design
 
-```mermaid
-flowchart TD
-  eu4["EU4 x86-64 Process (Rosetta)\nAuthorized BetterDisplay Isolation"]
-  patch["Thin Live Interpose / Patch Shim\nrenderer/live/eu4_metal_live.mm\n(patches verified RVAs only)"]
-  init["Exclusive Init & Ownership\n_GfxGetGraphicsSettings, _GfxInit,\n_GfxShutdown, CAMetalLayer handoff"]
-  eng["Recovered Engine Semantics (SHARED)\nrenderer/engine/gfx_*.{hpp,cpp}"]
-  reg["Live Pointer -> Canonical Index Registry\n(owned by live adapter; never in GL-name fields)"]
-  mtl["Shared Metal Incremental Backend (ONE IMPL)\nrenderer/metal/backend.{h,mm}\nmetal_prepare_incremental / metal_incremental_*"]
-  pres["Adapter-Owned Presentation\n_GfxPresent -> nextDrawable,\ncommit, presentDrawable:, complete"]
+### 2.1 Enforceable Exclusive Metal / Zero-GL Boundary (Resolves R16)
+Patching a handful of `_Gfx*` entry points does not by itself prove zero OpenGL calls: an unreplaced `_Gfx*` body, an indirect call site, or a non-`_Gfx*` caller could still invoke GL or SDL-GL.
+- **Enforcement mechanism:** Using the existing 92-function static census (`docs/knowledge/gfx/inventory.md`) and Darwin `__DATA,__interpose` (already proven in `tools/capture/`), install a minimal **fail-stop trap** on consequential GL/SDL-GL entry points (`SDL_GL_CreateContext`, `SDL_GL_MakeCurrent`, `SDL_GL_SwapWindow`, `glDrawArrays`, `glDrawElements`, `glClear`, `glTexImage2D`, `glBufferData`, `glUseProgram`, etc.) active during exclusive Metal runs.
+- **Indirect calls:** Because indirect calls inside unreplaced engine bodies still land on imported OpenGL/SDL symbols, the symbol-level trap catches them before they can silently execute GL or produce a false success, logs the exact symbol + return address, and terminates cleanly.
+- **Honest claim scoping:** Any "zero-GL" claim is scoped explicitly to the trapped symbol set and observed execution interval, alongside loaded-library and zero-GL-context checks.
 
-  eu4 --> patch
-  patch --> init
-  patch --> eng
-  init --> mtl
-  eng --> reg
-  reg -->|"canonical Eu4Operation"| mtl
-  patch --> pres
-  pres -->|"metal_incremental_complete"| mtl
-```
+### 2.2 Historical Bootstrap Reuse Inventory (Resolves R17)
+Extract only the minimal verified behavior from historical knowledge (`metal-init-interface.md`); never introduce a runtime dependency on the historical checkout:
 
-### Alignment With `docs/knowledge/gfx/metal-init-interface.md`
-- **No GL calls after takeover:** `_GfxInit` never calls `SDL_GL_*`, `_glewInit`, `glGet*`, `InitOpenGLConversionTables`, or `GetOpenGLContext*`.
-- **Single layer and queue:** The bootstrap child-view `CAMetalLayer` is handed off once to the live adapter (`adopt`); init never creates a second layer, second hosting view, or second live `MTLCommandQueue`.
-- **GPU ownership stays in Metal:** Engine headers (`0x44` texture, `0x78` shader, `0x0c` VB, `0x08` IB, `0x48`/`0x4c`/`0x2c` states) stay engine-allocator owned; Metal object references are **never** stuffed into 32-bit GL-name fields. They live in the adapter's pointer-keyed metadata table mapping engine pointers to canonical incremental backend indices.
-- **No disk serialization in the live loop:** Live `_GfxDraw` / `_GfxClear` emit in-memory `Eu4Operation` structs directly into `metal_incremental_execute`.
+| Historical Mechanism | Treatment in E.3a |
+| --- | --- |
+| SDL window identification (`SDL_GetWindowWMInfo`) | Reuse verified behavior |
+| Child `NSView` + `CAMetalLayer` attachment | Reuse minimal maintained implementation |
+| `SDL_GL_SetSwapInterval` bypass (`0x13cc1e4`) | Preserve where required |
+| Historical synthetic clear (`a1`) | **Do not retain** as production behavior |
+| Terminating `_glewInit` hook (`0x15e91fd`) | **Do not retain** |
+| Separate bootstrap `g_queue` | **Remove or transfer** ownership into the one backend queue |
+| Historical launch scripts | Reuse existing maintained BetterDisplay launch mechanism |
+
+### 2.3 Shared vs. Live-Only Adapter Split (Resolves R18)
+Avoid duplicating device/queue setup, derived shader loading/digest verification, submission, completion, or readback between `renderer/adapter_metal.mm` and `renderer/live/`:
+
+| Responsibility | Canonical Owner |
+| --- | --- |
+| Engine ABI & semantic state | `renderer/engine/` |
+| Resource & operation admission | `renderer/workload.{h,mm}` |
+| GPU preparation & rendering | `renderer/metal/backend.{h,mm}` (one implementation) |
+| Common Metal submission, completion, readback, and derived-program loading primitives | `renderer/adapter_metal.mm` (extracted as ordinary shared C functions) |
+| Live `CAMetalLayer` adoption, back-buffer/drawable presentation, and engine-pointer registry | Thin `renderer/live/metal_live_adapter.{h,mm}` |
+| Original x86-64 RVA patching & fail-stop GL trap | Thin `renderer/live/eu4_metal_live.mm` |
+
+The live deployment closure **never** links offline workload serialization (`eu4_workload_load`) or `validation/`.
+
+### 2.4 Authoritative Initialization Contract (Resolves R19)
+[docs/knowledge/gfx/metal-init-interface.md](../knowledge/gfx/metal-init-interface.md) is the **sole authoritative specification** for `_GfxGetGraphicsSettings`, `_GfxInit`, `_GfxSet*State`, `_GfxShutdown`, `_GfxReset`, and `_GfxOnResetMasterContext`—including `+0xa8`, capability span `+0x188..+0x192`, engine allocator ownership (`operator.new`/`operator.delete`), original `GetDefault*` helpers, forced state application, fallback texture format verification, and sample-record placement.
+- **ABI wrapper vs. internal implementation:** Thin System V x86-64 ABI entry wrappers preserve the exact original calling conventions (`_GfxInit` does **not** take an `adopted_layer` parameter); the wrapper reads the internal bootstrap layer handoff and calls the internal C++ init helper.
+- **Success-byte postcondition:** `*success_byte == 1` is set only when every postcondition in `metal-init-interface.md` holds.
+
+### 2.5 Checkpoint and Failure Semantics (Resolves R20)
+Because terminal native preparation/execution failures put the Metal backend into a sticky-failure state where `metal_prepare_readback` refuses to run (`renderer/metal/backend.mm`), checkpoints are **never** recovered retrospectively after a failure:
+
+| Outcome | Required Action |
+| --- | --- |
+| **Planned stop after a successful operation** (E.3b target boundary) | Execute `metal_prepare_readback` on active command buffer, commit, wait for completion, write checkpoint, call `metal_incremental_complete`, exit cleanly. |
+| **Nonterminal preflight refusal before state contamination** | Record exact unsupported op/reason; retain an *already-valid* prior prefix only if completion remains valid; terminate cleanly. |
+| **Terminal preparation, encoding, or GPU execution failure** | Record exact error/RVA and terminate cleanly. **Do not** claim a newly recovered trustworthy checkpoint. |
+
+For causal negative controls, a separately authorized run may suppress one isolated operation and stop immediately afterward; no skip-and-continue mode exists.
+
+### 2.6 Presentation and Multi-Frame Lifecycle (Resolves R21)
+Before E.3c implementation, the following presentation contract governs `_GfxPresent`:
+- **Back-buffer identity & sizing:** Track the engine's default/back-buffer render target (created at `_GfxInit` using the verified `+0xa0`/`+0xa4` window dimensions, resized on `_GfxReset` / drawable-size change). If `layer.drawableSize` diverges from the back-buffer target dimensions, handle via explicit resize or fail-stop—never silent mismatched blit.
+- **Format, color space, and `framebufferOnly`:** Configure `CAMetalLayer.pixelFormat = MTLPixelFormatBGRA8Unorm` (matching the admitted color attachment format, or verified sRGB/non-sRGB policy without silent conversion) and `framebufferOnly = NO` only if blit/readback requires it (otherwise render/blit via compatible texture usage).
+- **`nextDrawable == nil`:** Treat as a bounded frame-presentation failure/skip diagnostic—never dereference nil or hang indefinitely.
+- **Completion and state distinction:** Initial conservative baseline uses one in-flight command buffer with synchronous completion (`waitUntilCompleted`, checking `status == MTLCommandBufferStatusCompleted`) before `metal_incremental_complete`. Record **committed**, **GPU-completed**, and **presented** separately.
+- **Multi-frame persistence (`frame N -> N+1`):** Persistent engine resources (buffers, textures, shaders, render targets) remain alive across `metal_incremental_complete`; only the per-frame `MTLCommandBuffer` and `CAMetalDrawable` are released. E.3c must verify at least two consecutive frames (`frame N` and `frame N+1`).
 
 ---
 
-## 3. Complete Function Headers and Expected Outputs
+## 3. Established-Boundary Function Headers and Expected Outputs
 
-### 3.1 Live Metal Adapter Context (`renderer/live/metal_live_adapter.h`)
+### 3.1 Thin Live Adapter (`renderer/live/metal_live_adapter.h`)
 
 ```c
 #ifndef EU4_METAL_LIVE_ADAPTER_H
 #define EU4_METAL_LIVE_ADAPTER_H
-
-/* Exclusive live adapter for in-process EU4 Metal execution.
- *
- * Owns the CAMetalLayer handoff, MTLDevice, MTLCommandQueue, active frame
- * command buffer, drawable presentation, engine-pointer -> canonical-index
- * metadata table, and pre-warmed translated program lookup.
- *
- * Delegates all rendering semantics and GPU resource preparation to the single
- * shared Metal incremental backend (renderer/metal/backend.h). Never calls
- * OpenGL and never falls back to original GL.
- */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -88,67 +104,57 @@ extern "C" {
 typedef struct Eu4LiveMetalAdapter Eu4LiveMetalAdapter;
 
 typedef struct {
-    const char *prepared_program_dir; /* E.0 offline-prepared translated corpus */
-    const char *checkpoint_out_dir;   /* optional E.3b readback output directory */
-    uint32_t max_supported_ops;       /* 0 = unbounded; >0 = explicit E.3b stop boundary */
+    const char *prepared_program_dir; /* offline-prepared translated artifacts */
+    const char *checkpoint_out_dir;   /* optional planned E.3b readback dir */
+    uint32_t planned_stop_after_ops;  /* 0 = unbounded; >0 = planned E.3b stop */
 } Eu4LiveMetalConfig;
 
 typedef struct {
     uint64_t ops_executed;
+    uint64_t frames_committed;
+    uint64_t frames_gpu_completed;
     uint64_t frames_presented;
-    uint32_t last_supported_target;
     bool stopped_on_unsupported;
+    bool terminal_failure;
     char stop_reason[512];
 } Eu4LiveMetalReport;
 
-/* E.3a: Adopt the existing child-view CAMetalLayer (never creates a second
- * layer or view), ensure layer.device is populated, create the single
- * MTLCommandQueue, prepare the empty incremental Metal backend seed, and
- * initialize the engine-pointer registry.
- *
- * Returns EU4_INVALID_INPUT if `layer == nil` or `out == NULL`.
- * On failure, releases every Metal object created before failure exactly once
- * and leaves `*out == NULL`. */
+/* E.3a: Adopt child-view CAMetalLayer (never creates a second layer/view),
+ * bind layer.device, create the single MTLCommandQueue, prepare an empty
+ * incremental Metal backend (E.2), and initialize the engine-pointer registry.
+ * Returns EU4_INVALID_INPUT on nil layer; releases all partial resources once
+ * on failure. */
 Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
                                const Eu4LiveMetalConfig *config,
                                Eu4LiveMetalAdapter **out, char *reason,
                                size_t reason_size);
 
-/* E.3b: Execute one engine-translated Eu4Operation against the shared
- * incremental backend, lazily acquiring the current frame's MTLCommandBuffer
- * on the first admitted operation of a frame.
- *
- * On any consequential unsupported operation: records `stop_reason` in the
- * adapter report, flushes/retains the last trustworthy pre-contamination
- * checkpoint if requested, and returns EU4_UNSUPPORTED so the caller stops
- * cleanly at the nearest safe ownership boundary. */
+/* E.3b: Execute one engine-prepared Eu4Operation against the shared incremental
+ * backend (lazily creating the frame MTLCommandBuffer on first admitted op).
+ * Preflight refusals set `stopped_on_unsupported = true`; terminal failures set
+ * `terminal_failure = true`. Never continues after consequential refusal. */
 Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
                                    const Eu4Operation *op, char *reason,
                                    size_t reason_size);
 
-/* E.3b: Optional checkpoint readback of `target_index` before stopping or
- * before presentation. Uses metal_prepare_readback on the active command
- * buffer, commits, waits for completion, writes top-left BGRA8 to
- * `checkpoint_out_dir`, and calls metal_incremental_complete. */
+/* E.3b: Planned checkpoint readback at a known valid boundary (reusing shared
+ * readback primitive in renderer/adapter_metal.mm). Refuses if terminal_failure
+ * is already set. */
 Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,
                                              uint32_t target_index,
                                              const char *label, char *reason,
                                              size_t reason_size);
 
-/* E.3c: Adapter-owned presentation boundary corresponding to _GfxPresent.
- * Acquires the next CAMetalDrawable, blits/presents the bound back-buffer
- * target into the drawable, commits the active command buffer, observes
- * completion (safe initial one-command-buffer baseline), and releases it via
- * metal_incremental_complete. Does NOT fabricate an ordered EU4_OP_FRAME. */
-Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
+/* E.3c: Present the current back-buffer target to `layer.nextDrawable`,
+ * commit, observe MTLCommandBufferStatusCompleted, and release via
+ * metal_incremental_complete without fabricating an ordered EU4_OP_FRAME. */
+Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter,
+                                 uint32_t backbuffer_target, char *reason,
                                  size_t reason_size);
 
-/* Query cumulative execution/stop diagnostics. */
 void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
                                Eu4LiveMetalReport *out);
 
-/* E.3a: Release the incremental Metal backend, all pointer-registry metadata,
- * the single MTLCommandQueue, and the adapter handle. Safe after partial init. */
 void eu4_live_metal_shutdown(Eu4LiveMetalAdapter *adapter);
 
 #ifdef __cplusplus
@@ -157,92 +163,44 @@ void eu4_live_metal_shutdown(Eu4LiveMetalAdapter *adapter);
 #endif
 ```
 
-### 3.2 Exclusive Engine Init & Lifecycle Entry Points (`renderer/engine/gfx_init_metal.hpp`)
+---
 
-```cpp
-#ifndef EU4_RE_RECONSTRUCTION_GFX_INIT_METAL_HPP
-#define EU4_RE_RECONSTRUCTION_GFX_INIT_METAL_HPP
+## 4. Verification, Negative Controls, and LOC Accounting
 
-#include <cstdint>
+1. **Host controls (before live runs):** `eu4_live_metal_adopt(nil)` refuses with zero leaks; partial init failure cleans up once; terminal failure refuses retrospective `checkpoint_readback`; trapped GL call triggers fail-stop.
+2. **E.3a live control:** Zero trapped GL calls, complete `metal-init-interface.md` postconditions, clean teardown, unchanged host display/settings.
+3. **E.3b live control:** Planned checkpoint readback + correspondence witness; isolated single-op omission run stops immediately and changes checkpoint pixels.
+4. **E.3c live control:** At least two consecutive frames (`frame N` and `frame N+1`) presented with `MTLCommandBufferStatusCompleted` and zero skipped required ops.
 
-namespace eu4::re::gfx {
-
-// Implements the metal-init-interface.md contract for _GfxGetGraphicsSettings.
-// Uses a temporary MTLCreateSystemDefaultDevice() (released before return),
-// writes byte +0x10 = 1, anisotropy +0x14 = 0, immediates +0x18/+0x20, and
-// emits 0xc-byte sample records only for counts accepted by
-// supportsTextureSampleCount:.
-void gfx_get_graphics_settings_metal(void *settings_out) noexcept;
-
-// Implements the metal-init-interface.md contract for _GfxInit.
-// Allocates/initializes the 0x198-byte master block (stored at offset 0 and
-// gMasterContext), installs Eu4LiveMetalAdapter* at +0x180, populates window
-// (+0x178), size (+0xa0/+0xa4), viewport (+0xac), default state headers
-// (+0x80/+0x88/+0x90), fallback texture (+0x98), clears dirty/wireframe bytes
-// (+0x128/+0x170/+0x194) and current shader (+0x70 = nullptr).
-//
-// Postcondition:
-//   On success: *success_byte = 1, returns master pointer.
-//   On failure: *success_byte = 0, frees any unattached engine headers and
-//   calls eu4_live_metal_shutdown once; returned block is safe for caller
-//   cleanup.
-void *gfx_init_metal(void *sdl_window, const void *init_desc,
-                     void *adopted_layer, uint8_t *success_byte) noexcept;
-
-// Releases default state headers, fallback header, and +0x180 adapter once.
-void gfx_shutdown_metal(void *master) noexcept;
-
-}  // namespace eu4::re::gfx
-
-#endif  // EU4_RE_RECONSTRUCTION_GFX_INIT_METAL_HPP
-```
-
-**Expected outputs and postconditions:**
-- **E.3a (`gfx_init_metal` / `gfx_shutdown_metal`):** Returns non-null `0x198`-byte master with `*success_byte == 1`, zero GL calls invoked, `+0x180` holding `Eu4LiveMetalAdapter *`, `+0x70 == nullptr`. On failure (e.g., `adopted_layer == nil`), `*success_byte == 0`, zero leaked Metal objects, zero dangling engine headers.
-- **E.3b (`eu4_live_metal_submit_op` + `eu4_live_metal_checkpoint_readback`):** Executes real engine-originated operations through `metal_incremental_execute`, writes verifiable top-left BGRA8 readback + `Eu4LiveMetalReport` JSON before stopping cleanly on the first consequential unsupported call or `max_supported_ops` boundary.
-- **E.3c (`eu4_live_metal_present`):** Presents one complete bounded frame to the `CAMetalLayer` drawable on the isolated BetterDisplay screen, increments `frames_presented`, observes command-buffer completion (`MTLCommandBufferStatusCompleted`), and releases the command buffer via `metal_incremental_complete`.
+**LOC & retirement accounting (`AGENTS.md` §8 — split into separately approved E.3a, E.3b, E.3c slices):**
+- **Added:** Shared primitive extraction in `renderer/adapter_metal.mm` (~40–60 LOC); `renderer/live/metal_live_adapter.{h,mm}` + thin RVA/trap shim (~280–420 LOC); `renderer/engine/gfx_init_metal.{hpp,cpp}` (~180–260 LOC); host/live tests (~150–210 LOC).
+- **Removed:** Deduplicate shared Metal readback/program-loading helpers in `renderer/adapter_metal.mm` (est. `−40` to `−70` LOC); no historical bootstrap scripts copied.
+- **Net:** ~610–880 LOC total across E.3a + E.3b + E.3c (each slice approved separately under `AGENTS.md` §8).
+- **Deployment closure impact:** ~460–680 LOC (excluding offline loader and `validation/`).
 
 ---
 
-## 4. Verification and Negative Controls
-
-1. **Host-side unit/integration controls (before any live launch):**
-   - `eu4_live_metal_adopt(nil, ...)` returns `EU4_INVALID_INPUT` and leaks zero Metal objects.
-   - `gfx_init_metal` failure path sets `*success_byte = 0` and cleans up partial allocations.
-   - Submitting an unsupported operation sets `stopped_on_unsupported = true`, populates `stop_reason`, and refuses subsequent operations rather than continuing with corrupted state.
-2. **E.3a live verification (authorized BetterDisplay run):** Verify loaded libraries, zero GL context creation, master postconditions, clean termination, and restored display/settings.
-3. **E.3b live verification:** Retain pre-contamination readback image, input/resource correspondence witness, and exact stop location; verify omission control (suppressing the engine draw changes the checkpoint pixels).
-4. **E.3c live verification:** Complete bounded frame presented with `MTLCommandBufferStatusCompleted`, zero skipped required draws, and clean process teardown.
-
-**Estimated bottom-up LOC envelope (new live adapter subsystem — requires explicit `AGENTS.md` §8 approval before coding):**
-- `renderer/live/metal_live_adapter.{h,mm}` + thin RVA patch shim: ~350–500 LOC (scientific + enabling)
-- `renderer/engine/gfx_init_metal.{hpp,cpp}`: ~200–300 LOC (scientific)
-- Host tests & BetterDisplay live verification controls: ~180–250 LOC (tests)
-- **Estimated total net:** ~730–1,050 LOC (must be split into separately approved E.3a, E.3b, E.3c work orders, each reconciled against the aggregate census and deployment-closure view).
-
----
-
-## 5. Compact 5-Field Work Order (Template for E.3a First Slice)
+## 5. Compact 5-Field Work Order (E.3a First Slice)
 
 ```text
 Base and objective:
-  Accepted E.2 commit. Implement E.3a exclusive Metal initialization seam
-  (_GfxGetGraphicsSettings, _GfxInit, default state/fallback headers,
-  _GfxShutdown, CAMetalLayer handoff) with zero GL context creation.
+  Accepted E.2 commit. Implement E.3a exclusive Metal initialization seam per
+  docs/knowledge/gfx/metal-init-interface.md, child-view CAMetalLayer handoff,
+  and fail-stop GL symbol trap.
 Scope and owner:
-  renderer/live/metal_live_adapter.{h,mm}, renderer/engine/gfx_init_metal.{hpp,cpp},
-  thin RVA init patch shim, and host failure/postcondition tests. No draw
-  skipping, no GL fallback, no E.3c presentation yet.
+  renderer/live/metal_live_adapter.{h,mm}, renderer/live/eu4_metal_live.mm,
+  renderer/engine/gfx_init_metal.{hpp,cpp}, shared helpers in
+  renderer/adapter_metal.mm, and host/live E.3a tests. No draw skipping.
 Evidence and resources:
-  docs/knowledge/gfx/metal-init-interface.md, E.0 ABI verification note,
-  authorized BetterDisplay background launch lease (separate approval).
-  Requires operator approval for new live adapter and LOC envelope.
+  docs/knowledge/gfx/metal-init-interface.md, E.0b shader note, authorized
+  bounded live session under AGENTS.md §12. Requires operator approval for
+  new live adapter and slice LOC envelope.
 Verification:
-  Host tests for nil-layer refusal, partial-init cleanup, and master offsets;
-  authorized live E.3a run confirming zero GL init calls, master postconditions,
-  clean process exit, and unchanged host display/settings.
+  Host nil-layer, partial-init cleanup, and GL-trap fail-stop tests; authorized
+  live E.3a run verifying zero trapped GL calls, full init postconditions,
+  clean teardown, and unchanged host settings.
 Stop/report:
-  Stop at first unverified indirect call inside _GfxInit or unexpected caller
-  reading +0x180 as GL; report exact RVA, commit SHA, LOC delta, and deployment
+  Stop at first unverified indirect call inside _GfxInit or trapped GL call;
+  report exact RVA/symbol, commit SHA, added/removed/net LOC, and deployment
   closure measurement.
 ```
