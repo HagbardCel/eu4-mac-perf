@@ -20,6 +20,18 @@ report at `e2-final-a8cce65c` records exact x86-64 OpenGL and arm64 Metal draw
 replays of this input. The retained Metal replay used ordered execution.
 [Evidence and report identities](../../evidence.md#offscreen-isolated-capture-authentic-eu4-betterdisplay)
 
+The captured sampled texture has base/max levels 0/1000 and one
+uncompressed level zero. Its minification filter is `GL_NEAREST`. The
+shared `eu4_gfx_mip_chain` semantics give required depth zero, and the
+admitted shader uses implicit 2D sampling. Thus the original maximum
+level does not affect the selected draw. The proposed incremental
+adapter preserves the original draw, shader inputs, sampled image and
+attachment seed. It projects only the allocation descriptor's maximum
+level to zero for the existing incremental admission rule. The retained
+descriptor still records 1000. Qualification of this projection would
+cover the effective rendering inputs for this draw.
+[Projection and refusal conditions](../../plans/stage-e1-minimal-engine-seam-and-incremental-qualification.md#31-narrow-metal-incremental-replay-driver)
+
 ## Vertex layout and effective buffer
 
 The caller obtains the fullscreen vertex buffer at `0xed78c9`, saves it at
@@ -165,9 +177,25 @@ void gfx_draw_commit_state(
 | `GfxDrawScratch` | Caller-owned writable storage for one attribute, one ordinary uniform, one sampler, one texture binding and 144 bytes of uniform storage with a used extent. |
 | `GfxDrawPrepared` | Caller-owned operation-presence bit, the typed operation borrowing scratch, and the pending clears for `+0x128` and `+0x170`. A dirty upload also carries the program identity and effective extent for committing the scratch snapshot. |
 
-**Storage and admission.** The fixture supplies a valid pointer-to-pointer
-handle to at least `0x171` readable bytes of an enclosing master object.
-Commit requires writable storage through that same extent. Place a live
+**Storage and admission.** The caller owns live, readable and writable
+storage as required by the argument types and views. The seam checks null
+arguments, identity and declared extents. It performs no process-memory
+probe. In order, prepare:
+
+1. Reset any supplied output to no operation and scratch to zero used
+   bytes. Return `EU4_INVALID_INPUT` for null `out`, `scratch`,
+   `handle` or `inputs`. Diagnostic storage is optional.
+2. Require nonnull `*handle`, identical to the base of the declared master
+   view, with at least `0x171` readable bytes. A null, short or contradictory
+   view is `EU4_INVALID_INPUT`. Commit uses the same master with writable
+   bytes at the eligible dirty offsets.
+3. Read the shader pointer. A null shader returns `EU4_OK` without pending
+   writes and without inspecting retained storage or shader-specific
+   metadata. For a nonnull shader, require `retained` or return
+   `EU4_INVALID_INPUT`, then validate the applicable fixture bindings.
+
+Every failed prepare leaves no usable operation and preserves the master
+and retained state. Place a live
 [setter `Context`](../../../renderer/engine/gfx_set_constant_buffer.hpp)
 first in a standard-layout fixture object with tail storage. Assert its
 offset is zero and the enclosing extent covers the draw fields. Give the
@@ -198,20 +226,17 @@ layouts outside the scoped domain and over-capacity inputs return
 `EU4_UNSUPPORTED`. Malformed views, contradictory fixture pointer
 bindings and negative effective first/count return `EU4_INVALID_INPUT`.
 
-**Operation construction.** Reset the scratch extent and initialize the
-result to no operation on entry whenever the respective pointers are valid.
-A null output is invalid. With a valid master and null shader, return
-`EU4_OK` with no operation and no pending writes. The original log-once
-effect is outside the seam. The selected caller does not read the return
-register. For a draw, populate `kind = EU4_OP_DRAW` and initialize unused
+**Operation construction.** The original null-shader log-once effect is
+outside the seam. The selected caller does not read the return register.
+For a draw, populate `kind = EU4_OP_DRAW` and initialize unused
 fields deterministically, using the canonical nonindexed values in the
 [field table](#draw-field-provenance) and null/zero pairs for absent arrays.
 Check bound byte offset, effective stride and the sum of bound and element
 offset in a wider type before storing signed `int32_t` stride and offset.
 Use positive explicit count or the signed master fallback for nonpositive
 arguments. A zero effective count follows the fallback rule and canonical
-admission rejects the resulting zero-count operation. Every prepared
-uniform byte view points inside scratch. The caller keeps scratch and
+admission rejects the resulting zero-count operation with
+`EU4_INVALID_INPUT`. Every prepared uniform byte view points inside scratch. The caller keeps scratch and
 input storage live through admission and encoding.
 
 **Clean vertex state.** The original helper runs only with `+0x170` set.
@@ -244,9 +269,12 @@ CB flag clean and draw A again, rebind B through the existing setter and
 draw B, then draw B with the flag clean. Vary only the fixture viewport for
 each region. Reuse scratch between draws and overwrite its uniform bytes
 after commit to check that retained bytes and a later clean draw survive.
-On both paths inspect the prepared uniform pointer and extent against
-scratch, and check that modifying the CPU payload after dirty preparation
-leaves the prepared A snapshot intact before encoding. Restore the desired
+Use nine vec4s for A and B. Give the first eight vectors distinct
+finite fixture values in each array and use the ninth for red or green
+output. Inspect the prepared pointer, extent and all 144 bytes on the
+dirty and clean paths, and all 144 committed bytes after commit and
+scratch reuse. Verify that changing CPU bytes after dirty preparation
+leaves the prepared bytes intact before encoding. Restore the desired
 CPU value at each sequence boundary.
 
 Use nonzero distinct bound offset 16, element offset 4 and stride 32 on
@@ -256,10 +284,19 @@ prepared offset, stride and buffer index. The first draw uses count
 argument zero with master count four. In a separate host-side preparation
 assert that positive explicit count three overrides four. Inspect the
 null-shader result and check that master and retained bytes are unchanged.
-For failed admission, start from a valid dirty preparation, substitute an
-out-of-range canonical program index in the operation passed to
-`metal_incremental_execute`, require `EU4_INVALID_INPUT` and check master
-and retained bytes without committing. A ten-vec4 fixture input must
+Check that the rendering fixture emits null/zero sampler and texture
+arrays. A host-only preparation assertion can supply one consistent
+synthetic linked sampler and texture binding for unit 0 and check both
+records, counts and resource index. Do not encode it with the no-sampler
+artifact.
+
+After A is committed and B is rebound with the dirty byte set, prepare
+the pending B and substitute an out-of-range program index in a copy
+of its operation. Require `EU4_INVALID_INPUT` from
+`metal_incremental_execute` before encoding and skip commit. Compare
+master and retained snapshots. The dirty byte stays set, A remains
+committed and the refused call contributes no draw. Prepare B again
+with the correct index for the third region. A ten-vec4 fixture input must
 return `EU4_UNSUPPORTED` before writing outside scratch. Check adjacent
 canaries and that the returned result carries no operation. These
 assertions and the exact A/A/B/B image are required by the same case.
