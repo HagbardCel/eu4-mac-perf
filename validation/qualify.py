@@ -11,6 +11,7 @@ self-test never produces an aggregate pass.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 from pathlib import Path
@@ -33,6 +34,8 @@ from validation import worker
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ALLOWLIST = (
     "renderer/engine/function_adapters.hpp",
+    "renderer/engine/gfx_draw.cpp",
+    "renderer/engine/gfx_draw.hpp",
     "renderer/engine/gfx_force_wireframe.cpp",
     "renderer/engine/gfx_force_wireframe.hpp",
     "renderer/engine/gfx_set_constant_buffer.cpp",
@@ -51,12 +54,43 @@ ALLOWLIST = (
 # not redefine it without review.
 TRUSTED_ABI = (
     "renderer/engine/function_adapters.hpp",
+    "renderer/engine/gfx_draw.hpp",
     "renderer/engine/gfx_force_wireframe.hpp",
     "renderer/engine/gfx_set_constant_buffer.hpp",
     "renderer/gl/backend.h",
     "renderer/metal/backend.h",
     "tools/workload_view.py",
 )
+
+SYNTHETIC_REF_HASHES = {
+    "full_blue": "fec0f57de0b19bc7dacb5b0fc3de7b56fc68dfdbeeebc8f9f4c506bf6e821c77",
+    "full_green": "83fd42e005dae0b86d822aca42841f845589041c4031397f06f631b814991e1e",
+    "full_black": "20e65596fe7c15642996b35ef3054f8c93a772fc0e91f66b3174ae8ff26a2921",
+    "centre_blue": "c933ff337c06696e4dbac8e14600be87d7d8afec7f60faf4b2d7aad4cb846805",
+    "full_red": "40ec232d5d5d799b4ef08c2459b1109491948123c89ebf704636d85aede601d6",
+    "aabb": "c95f07c8991217a06951d6dcaeeb9630197fad59401f549b6e7f857b80567507",
+}
+
+ENGINE_VERTEX_GLSL = (
+    b"#version 120\nattribute vec2 in_POSITION;\n"
+    b"void main(){ gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n"
+)
+ENGINE_FRAGMENT_GLSL = (
+    b"#version 120\nuniform vec4 UNIFORM1[9];\n"
+    b"void main(){ gl_FragColor = UNIFORM1[8]; }\n"
+)
+ENGINE_TRANSLATION_INPUT_SHA256 = (
+    "87607e7b680f83916025a0421e29a4014f6610e2cc4371d47a95578d9f449a59"
+)
+
+TYPED_FIXTURE_SOURCES = {
+    "validation/lifecycle_fixture.h": (
+        "92a38eec9d9c6d874fc15da0ff1a73c45ae6ef1173c494ba2f0d5686a48fdd8f"
+    ),
+    "validation/host.mm": (
+        "16fb9bc587c0a48f0d4a2bf8741622a895451974db91caf062bbeeb5d4020589"
+    ),
+}
 
 CASES = {
     "synthetic-gl": {
@@ -231,6 +265,85 @@ CASES["offscreen-metal-translated"] = {
     "architecture": "arm64",
 }
 
+for _arch in ("x86_64", "arm64"):
+    CASES[f"incremental-metal-draw-{_arch}"] = {
+        **{key: CASES["offscreen-isolated-capture"][key] for key in (
+            "evidence_tier", "workload", "input_sha256", "import_sha256",
+            "reference", "seed", "pixels", "contribution", "macos_build")},
+        "kind": "incremental-metal-draw",
+        "translated": True,
+        "architecture": _arch,
+    }
+
+CASES["incremental-metal-lifecycle"] = {
+    "kind": "incremental-lifecycle",
+    "evidence_tier": "synthetic",
+    "architecture": "x86_64",
+    "fixture_sources": TYPED_FIXTURE_SOURCES,
+    "shader_identities": {
+        "eu4_lifecycle_vertex_glsl": "b77043118fdf511883b67f9a31bcf2a583330ab804bf25c35f6c21fd7439609f",
+        "eu4_lifecycle_fragment_glsl": "03e703479230ceb9e2f32ab1bab2ed6765db912f001cc5b94a19d00ea1f3accc",
+        "eu4_lifecycle_vertex_msl": "e4732020b8852a8655051a36c2fded4660f5ba7992588d81c9d53663ad0576c1",
+        "eu4_lifecycle_fragment_msl": "21201aba74ce1a84fafeb6e69e221c32f4350d9172814e1123c0da269ae39567",
+    },
+    "references": tuple(
+        {"mode": mode, "phase": phase, "layout": "BGRA8", "origin": "top_left",
+         "dimensions": [4, 4], "sha256": SYNTHETIC_REF_HASHES[pattern]}
+        for mode, pairs in (
+            ("incremental-lifecycle", (
+                ("centre-blue.bgra", "centre_blue"),
+                ("full-blue.bgra", "full_blue"),
+                ("texture-updated.bgra", "full_green"),
+                ("index-before.bgra", "full_black"),
+                ("index-after.bgra", "full_green"),
+                ("result.bgra", "full_red"),
+            )),
+            ("incremental-lifecycle-omit-update", (
+                ("centre-blue.bgra", "centre_blue"),
+                ("full-blue.bgra", "full_blue"),
+                ("texture-updated.bgra", "full_blue"),
+                ("index-before.bgra", "full_black"),
+                ("index-after.bgra", "full_blue"),
+                ("result.bgra", "full_red"),
+            )),
+        )
+        for phase, pattern in pairs
+    ),
+    "patterns": {
+        ("incremental-lifecycle", "centre-blue.bgra"): "centre_blue",
+        ("incremental-lifecycle", "full-blue.bgra"): "full_blue",
+        ("incremental-lifecycle", "texture-updated.bgra"): "full_green",
+        ("incremental-lifecycle", "index-before.bgra"): "full_black",
+        ("incremental-lifecycle", "index-after.bgra"): "full_green",
+        ("incremental-lifecycle", "result.bgra"): "full_red",
+        ("incremental-lifecycle-omit-update", "centre-blue.bgra"): "centre_blue",
+        ("incremental-lifecycle-omit-update", "full-blue.bgra"): "full_blue",
+        ("incremental-lifecycle-omit-update", "texture-updated.bgra"): "full_blue",
+        ("incremental-lifecycle-omit-update", "index-before.bgra"): "full_black",
+        ("incremental-lifecycle-omit-update", "index-after.bgra"): "full_blue",
+        ("incremental-lifecycle-omit-update", "result.bgra"): "full_red",
+    },
+}
+
+CASES["engine-seam-gfx-draw"] = {
+    "kind": "engine-seam-gfx-draw",
+    "evidence_tier": "synthetic",
+    "translated": True,
+    "architecture": "x86_64",
+    "fixture_sources": TYPED_FIXTURE_SOURCES,
+    "shader_identities": {
+        "vertex_sha256": "01bd2cae438e9615694305566f6280780638bdfee01f28054a84fe491de62601",
+        "fragment_sha256": "3cb88d0307a3fb94bf130279d44ac9d0d3a91e808c622b70cf780a061236f9fa",
+        "translation_input_sha256": ENGINE_TRANSLATION_INPUT_SHA256,
+    },
+    "references": (
+        {"mode": "engine-draw", "phase": "result.bgra", "layout": "BGRA8",
+         "origin": "top_left", "dimensions": [4, 4],
+         "sha256": SYNTHETIC_REF_HASHES["aabb"]},
+    ),
+    "patterns": {("engine-draw", "result.bgra"): "aabb"},
+}
+
 MANDATORY = tuple(CASES)
 
 class QualificationProblem(RuntimeError):
@@ -348,12 +461,12 @@ def build(command: list[str], *, directory: Path, readable=(), linker: Path) -> 
 
 def compile_host(candidate_sources: Path, build_dir: Path, architecture: str,
                  tools: dict, name: str, define: str, sources: list[str],
-                 framework: str) -> tuple:
+                 framework: str, extra_flags: tuple[str, ...] = ()) -> tuple:
     """Link the trusted host/loader/adapter with backend-specific inputs."""
     readable = compiler_inputs(candidate_sources, tools)
     executable = build_dir / name
     recipe = build([tools["clangxx"], *compiler_flags(tools, architecture)[1:],
-                    "-fobjc-arc",
+                    *extra_flags, "-fobjc-arc",
                     "-I", str(REPO_ROOT / "renderer"),
                     "-I", str(candidate_sources / "renderer"),
                     *sources, "-D" + define,
@@ -404,7 +517,10 @@ def compile_metal(candidate_sources: Path, build_dir: Path, architecture: str,
         [str(REPO_ROOT / "validation/host.mm"),
          str(REPO_ROOT / "renderer/adapter_metal.mm"),
          str(candidate_sources / "renderer/metal/backend.mm"),
-         str(REPO_ROOT / "renderer/workload.mm")], "Metal")
+         str(candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"),
+         str(candidate_sources / "renderer/engine/gfx_draw.cpp"),
+         str(REPO_ROOT / "renderer/workload.mm")],
+        "Metal", extra_flags=("-std=c++20",))
     return executable, [recipe]
 
 def compile_function(candidate_sources: Path, build_dir: Path,
@@ -557,6 +673,166 @@ def verified_ordered_inputs(case: dict) -> dict:
     return {"workload": workload, "directory": directory, "identity": identity,
             "draws": draws, "pinned": True, "reference": reference,
             "omission": omission, "images": images}
+
+def _synthetic_reference_bytes(pattern: str) -> bytes:
+    if pattern == "full_blue":
+        return bytes([255, 0, 0, 255]) * 16
+    if pattern == "full_green":
+        return bytes([0, 255, 0, 255]) * 16
+    if pattern == "full_black":
+        return bytes([0, 0, 0, 255]) * 16
+    if pattern == "full_red":
+        return bytes([0, 0, 255, 255]) * 16
+    if pattern == "centre_blue":
+        return b"".join(
+            bytes([255, 0, 0, 255] if (1 <= x <= 2 and 1 <= y <= 2) else [0, 0, 0, 255])
+            for y in range(4) for x in range(4)
+        )
+    if pattern == "aabb":
+        return bytes([0, 0, 255, 255]) * 8 + bytes([0, 255, 0, 255]) * 8
+    raise QualificationProblem("execution_error", f"unknown synthetic pattern {pattern}")
+
+def _extract_c_shader(text: str, name: str) -> bytes:
+    body = text.split(f"{name}[] =", 1)[1].lstrip()
+    if body.startswith('R"MSL('):
+        return body.split('R"MSL(', 1)[1].split(')MSL";', 1)[0].encode()
+    lines = [line.strip() for line in body.split(";\n\n", 1)[0].splitlines() if line.strip()]
+    return "".join(ast.literal_eval(line) for line in lines).encode()
+
+def _engine_translation_input(destination: Path | None = None) -> bytes:
+    seed_bytes = b"\x00\x00\x00\xff" * 16
+    vb_bytes = b"\x00" * 148
+    doc = {
+        "format_version": 1,
+        "program": {"vertex": {"source": "shader-vertex"},
+                    "fragment": {"source": "shader-pixel"}},
+        "resources": [
+            {"id": "pre-color", "blob": "blobs/seed.bgra",
+             "bytes": len(seed_bytes), "sha256": sha256_bytes(seed_bytes)},
+            {"id": "vertex-buffer", "blob": "blobs/vertex.bin",
+             "bytes": len(vb_bytes), "sha256": sha256_bytes(vb_bytes)},
+            {"id": "shader-vertex", "blob": "blobs/shader.vert",
+             "bytes": len(ENGINE_VERTEX_GLSL),
+             "sha256": sha256_bytes(ENGINE_VERTEX_GLSL)},
+            {"id": "shader-pixel", "blob": "blobs/shader.frag",
+             "bytes": len(ENGINE_FRAGMENT_GLSL),
+             "sha256": sha256_bytes(ENGINE_FRAGMENT_GLSL)},
+        ],
+        "attributes": [
+            {"buffer": "vertex-buffer", "components": 2, "divisor": 0,
+             "enabled": True, "gl_type": 5126, "integer": False, "location": 0,
+             "name": "in_POSITION", "normalized": False, "offset": 20, "stride": 32}
+        ],
+        "uniforms": [
+            {"name": "UNIFORM1[0]", "type": "float", "components": 4, "elements": 9}
+        ],
+        "samplers": [],
+        "textures": [],
+        "draw": {"mode": 5, "first": 0, "count": 4, "indexed": False,
+                 "instance_count": 1, "base_vertex": 0},
+        "state": {
+            "blend": {"enabled": False, "src_rgb": 1, "dst_rgb": 0,
+                      "src_alpha": 1, "dst_alpha": 0,
+                      "eq_rgb": 32774, "eq_alpha": 32774},
+            "color_mask": [1, 1, 1, 1],
+            "cull": {"enabled": False},
+            "depth": {"test": False, "func": 515, "write": False},
+            "stencil": {"test": False},
+            "scissor": {"enabled": False, "box": [0, 0, 4, 4]},
+            "viewport": [0, 0, 4, 4],
+            "gl_state": {
+                "alpha_test": {"enabled": False, "func": 518, "ref": 1.0},
+                "cull": {"front": 2305, "mode": 1029},
+                "depth": {"near": 0.0, "far": 1.0},
+                "dither": False, "framebuffer_srgb": False, "multisample": False,
+                "logic_op": {"enabled": False, "mode": 0},
+                "polygon": {"mode": [6914, 6914], "offset_factor": 0.0,
+                            "offset_fill": False, "offset_units": 0.0},
+                "stencil": {"fail": 7680, "func": 519, "ref": 0,
+                            "value_mask": 4294967295, "write_mask": 4294967295,
+                            "zfail": 7680, "zpass": 7680},
+            },
+        },
+        "target": {
+            "width": 4, "height": 4, "internal_format": 32856, "samples": 1,
+            "color_bits": [8, 8, 8, 8], "depth_bits": 0, "stencil_bits": 0,
+            "srgb": False,
+            "initial_color": {"blob": "pre-color", "layout": "BGRA8",
+                              "origin": "lower_left"},
+        },
+    }
+    raw = (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode()
+    if destination is not None:
+        blobs = destination / "blobs"
+        blobs.mkdir(parents=True, exist_ok=True)
+        (blobs / "seed.bgra").write_bytes(seed_bytes)
+        (blobs / "vertex.bin").write_bytes(vb_bytes)
+        (blobs / "shader.vert").write_bytes(ENGINE_VERTEX_GLSL)
+        (blobs / "shader.frag").write_bytes(ENGINE_FRAGMENT_GLSL)
+        (destination / "workload.json").write_bytes(raw)
+    return raw
+
+def verified_typed_fixture(case: dict) -> dict:
+    """Verify synthetic typed-fixture source, shader and reference identities."""
+    source_digests = {}
+    for relative, expected in case["fixture_sources"].items():
+        path = REPO_ROOT / relative
+        if not path.is_file():
+            raise QualificationProblem(
+                "missing_evidence", f"trusted fixture source {relative} is absent")
+        actual = sha256_bytes(path.read_bytes())
+        if actual != expected:
+            raise QualificationProblem(
+                "invalid_provenance",
+                f"trusted fixture source {relative} does not match pinned identity")
+        source_digests[relative] = actual
+
+    shader_digests = {}
+    if case["kind"] == "incremental-lifecycle":
+        header_text = (REPO_ROOT / "validation/lifecycle_fixture.h").read_text()
+        for name, expected in case["shader_identities"].items():
+            actual = sha256_bytes(_extract_c_shader(header_text, name))
+            if actual != expected:
+                raise QualificationProblem(
+                    "invalid_provenance",
+                    f"lifecycle shader source {name} does not match pinned identity")
+            shader_digests[name] = actual
+    else:
+        raw_input = _engine_translation_input()
+        computed = {
+            "vertex_sha256": sha256_bytes(ENGINE_VERTEX_GLSL),
+            "fragment_sha256": sha256_bytes(ENGINE_FRAGMENT_GLSL),
+            "translation_input_sha256": sha256_bytes(raw_input),
+        }
+        for name, expected in case["shader_identities"].items():
+            if computed.get(name) != expected:
+                raise QualificationProblem(
+                    "invalid_provenance",
+                    f"engine fixture {name} does not match pinned identity")
+            shader_digests[name] = computed[name]
+
+    canonical_refs = sorted(
+        case["references"], key=lambda item: (item["mode"], item["phase"]))
+    reference_sha256 = sha256_bytes(
+        json.dumps(canonical_refs, sort_keys=True, separators=(",", ":")).encode())
+    expected_images = {}
+    for item in canonical_refs:
+        key = (item["mode"], item["phase"])
+        data = _synthetic_reference_bytes(case["patterns"][key])
+        if sha256_bytes(data) != item["sha256"]:
+            raise QualificationProblem(
+                "invalid_provenance",
+                f"derived reference bytes for {key} do not match pinned digest")
+        width, height = item["dimensions"]
+        expected_images[key] = (
+            data, item["layout"], item["origin"], width, height)
+
+    digests = {"sources": source_digests, "shaders": shader_digests}
+    identity = sha256_bytes(
+        json.dumps(digests, sort_keys=True, separators=(",", ":")).encode())
+    return {"identity": identity, "digests": digests,
+            "references": canonical_refs, "reference_sha256": reference_sha256,
+            "images": expected_images}
 
 def verified_draw_inputs(case: dict) -> dict:
     """Pin every image expected at a draw boundary, for one or many draws."""
@@ -1117,8 +1393,10 @@ def execute_metal(case: dict, executable: Path, workdir: Path,
     environment = {}
     draw_index = 0
     for mode in modes:
-        name = "omit" if mode == "omit" else f"run-{draw_index}"
-        if mode == "draw":
+        is_omit = mode in ("omit", "incremental-omit")
+        is_inc = mode in ("incremental-draw", "incremental-omit")
+        name = "omit" if is_omit else f"run-{draw_index}"
+        if not is_omit:
             draw_index += 1
         run_dir = workdir / name
         run_dir.mkdir()
@@ -1126,22 +1404,26 @@ def execute_metal(case: dict, executable: Path, workdir: Path,
                    "--out", str(run_dir)]
         if program is not None:
             command += ["--program", str(program)]
-        if mode == "omit":
-            command += ["--mode", "omit"]
+        if mode != "draw":
+            command += ["--mode", mode]
         if mode == "draw":
             for operation, target in observations or ():
                 command += ["--observe", f"{operation}:{target}"]
         completed = worker.run(command, writable=run_dir, readable=readable,
-                               graphics="metal")
+                               graphics="metal",
+                               translated=case.get("architecture") == "x86_64")
         status = native_status(run_dir, completed, f"Metal {mode}", jsonl=False)
         gpu = status.get("gpu", {})
+        expected_completed = True if is_inc else (mode == "draw")
         if (gpu.get("mode") != mode or gpu.get("prepared") is not True or
-                gpu.get("completed") is not (mode == "draw")):
+                gpu.get("completed") is not expected_completed or
+                (is_inc and (gpu.get("submissions") != 1 or
+                             gpu.get("encoded_draws") != (0 if is_omit else 1)))):
             raise QualificationProblem(
                 "execution_error",
                 f"the Metal {mode} execution did not report the expected "
                 "preparation and completion states")
-        if mode == "draw" and not environment:
+        if mode in ("draw", "incremental-draw") and not environment:
             environment = gpu
         manifest = None
         if mode == "draw" and observations:
@@ -1507,11 +1789,15 @@ def run_metal_draws(case: dict, executable: Path, workdir: Path,
     output = workload_output_target(workload)
     width, height = output["width"], output["height"]
     pinned = prepared["pinned"]
-    modes = ["draw", "draw"] + ([] if pinned else ["omit"])
+    incremental = case["kind"] == "incremental-metal-draw"
+    modes = (["incremental-draw", "incremental-draw", "incremental-omit"]
+             if incremental else
+             (["draw", "draw"] + ([] if pinned else ["omit"])))
     translation, executed, environment = execute_metal(
         case, executable, workdir, constants, directory, modes,
         canonical_input(directory, workdir, case["input_sha256"]),
-        observations=ordered_observation_schedule(workload) if pinned else None)
+        observations=(ordered_observation_schedule(workload)
+                      if (pinned and not incremental) else None))
     results = [item[0] for item in executed]
     problems = []
     if results[0] != results[1]:
@@ -1548,6 +1834,17 @@ def run_metal_draws(case: dict, executable: Path, workdir: Path,
         "omitted_post_vs_seed": compare_seed(omission),
         "omitted_post_vs_reference": compare_native(
             reference, omission, case, width, height, "top_left")}
+    if incremental:
+        restores = [read_observation(item[3], "restore.bgra") for item in executed]
+        restoration_stats = [compare_seed(restore) for restore in restores]
+        statistics["restorations_vs_seed"] = restoration_stats
+        for idx, stat in enumerate(restoration_stats):
+            require_exact(
+                problems,
+                f"incremental restoration {idx} did not preserve the seed image",
+                stat)
+        if restores[0] != restores[1]:
+            problems.append("two incremental restorations differed")
     require_exact(problems, "the rendered attachment differs from the original "
                   "observation", statistics["post_vs_reference"])
     statistics["contribution"] = compare_seed(results[0])["mismatched_pixels"]
@@ -1557,6 +1854,71 @@ def run_metal_draws(case: dict, executable: Path, workdir: Path,
     require_exact(problems, "the omission control did not preserve the seed image",
                   statistics["omitted_post_vs_seed"])
     require_extent(problems, statistics, case)
+    return outcome(problems, statistics, environment, translation)
+
+def run_metal_typed(case: dict, executable: Path, workdir: Path,
+                    constants: dict, prepared: dict) -> dict:
+    """Execute synthetic typed-fixture Metal cases without a workload archive."""
+    program = None
+    translation = None
+    if case.get("translated", False):
+        trans_input = workdir / "translation-input"
+        _engine_translation_input(trans_input)
+        program, translation = translate_case(
+            trans_input, workdir, constants["translator"])
+    if case["kind"] == "incremental-lifecycle":
+        runs = (("incremental-lifecycle", "run-0"),
+                ("incremental-lifecycle", "run-1"),
+                ("incremental-lifecycle-omit-update", "omit"))
+    else:
+        runs = (("engine-draw", "run-0"), ("engine-draw", "run-1"))
+
+    readable = (program.parent,) if program is not None else ()
+    translated = case.get("architecture") == "x86_64"
+    phase_stats: dict[str, dict] = {}
+    problems: list[str] = []
+    environment: dict = {}
+    first_by_mode: dict[str, dict[str, bytes]] = {}
+    for mode, dirname in runs:
+        run_dir = workdir / dirname
+        run_dir.mkdir()
+        command = [str(executable), "--out", str(run_dir), "--mode", mode]
+        if program is not None:
+            command += ["--program", str(program)]
+        completed = worker.run(command, writable=run_dir, readable=readable,
+                               graphics="metal", translated=translated)
+        status = native_status(run_dir, completed, f"Metal {mode}", jsonl=False)
+        gpu = status.get("gpu", {})
+        if (gpu.get("mode") != mode or gpu.get("prepared") is not True or
+                gpu.get("completed") is not True or
+                gpu.get("controls_passed") is not True or
+                gpu.get("submissions", 0) < 1 or
+                gpu.get("encoded_draws", 0) < 1):
+            raise QualificationProblem(
+                "execution_error",
+                f"the Metal {mode} execution failed host controls or completion")
+        if not environment:
+            environment = gpu
+        mode_refs = [ref for ref in prepared["references"] if ref["mode"] == mode]
+        mode_bytes = {}
+        for ref in mode_refs:
+            phase = ref["phase"]
+            actual = read_observation(run_dir, phase)
+            mode_bytes[phase] = actual
+            stat = compare_image(prepared["images"][(mode, phase)], actual, "top_left")
+            phase_stats[f"{dirname}/{phase}"] = stat
+            require_exact(problems, f"{dirname}/{phase} differs from pinned reference", stat)
+        if mode not in first_by_mode:
+            first_by_mode[mode] = mode_bytes
+        else:
+            for phase, actual in mode_bytes.items():
+                if actual != first_by_mode[mode][phase]:
+                    problems.append(
+                        f"two independent {mode} executions differed on {phase}")
+    statistics = {
+        "phases": phase_stats,
+        "post_vs_reference": phase_stats["run-0/result.bgra"],
+    }
     return outcome(problems, statistics, environment, translation)
 
 def run_function(case: dict, executable: Path, workdir: Path, constants: dict,
@@ -1619,15 +1981,23 @@ def collect_observations(workdir: Path, output: Path) -> dict:
     return dict(sorted(observations.items()))
 
 RUNNERS = {"gl-draw": run_gl_draws, "metal-draw": run_metal_draws,
+           "incremental-metal-draw": run_metal_draws,
+           "incremental-lifecycle": run_metal_typed,
+           "engine-seam-gfx-draw": run_metal_typed,
            "ordered-gl": run_gl_draws, "ordered-metal": run_metal_draws,
            "function": run_function}
 COMPILERS = {"gl-draw": compile_gl, "metal-draw": compile_metal,
+             "incremental-metal-draw": compile_metal,
+             "incremental-lifecycle": compile_metal,
+             "engine-seam-gfx-draw": compile_metal,
              "ordered-gl": compile_gl, "ordered-metal": compile_metal,
              "function": compile_function}
 
-def case_evidence(case: dict) -> tuple[dict, dict | None]:
+def case_evidence(case: dict) -> tuple[dict | None, dict | None]:
     """Bind one case's import record and pin its inputs before compilation."""
     kind = case["kind"]
+    if kind in ("incremental-lifecycle", "engine-seam-gfx-draw"):
+        return None, verified_typed_fixture(case)
     if kind == "function":
         required = {case["scenarios_sha256"], case["reference_sha256"]}
         prepared = None
@@ -1734,7 +2104,9 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                 workdir = output / name
                 try:
                     # Evidence identities and applicability precede compiler work.
-                    entry["import_record"], prepared = case_evidence(case)
+                    import_record, prepared = case_evidence(case)
+                    if import_record is not None:
+                        entry["import_record"] = import_record
                     require_applicable(case)
                     if tools is None:
                         tools = toolchain()
@@ -1758,9 +2130,15 @@ def qualify(candidate: Path, commit: str, output: Path, selected: str | None,
                     entry["evidence_sha256"] = (
                         prepared["identity"] if prepared is not None
                         else case["scenarios_sha256"])
-                    entry["reference_sha256"] = (case["reference"]["sha256"]
-                                                 if "reference" in case else
-                                                 case["reference_sha256"])
+                    if prepared is not None and "digests" in prepared:
+                        entry["input_digests"] = prepared["digests"]
+                    if prepared is not None and "reference_sha256" in prepared:
+                        entry["reference_sha256"] = prepared["reference_sha256"]
+                        entry["references"] = prepared["references"]
+                    else:
+                        entry["reference_sha256"] = (case["reference"]["sha256"]
+                                                     if "reference" in case else
+                                                     case["reference_sha256"])
                     workdir.mkdir(parents=True, exist_ok=True)
                     if case.get("translated") and translator is None:
                         # The translator package and its runtime closure are

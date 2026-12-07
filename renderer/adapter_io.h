@@ -17,7 +17,7 @@
 #include "sha256.h"
 #include "workload.h"
 
-static Eu4Status write_named(const char *out_dir, const char *name,
+static inline Eu4Status write_named(const char *out_dir, const char *name,
                              const void *bytes, size_t size, char *reason,
                              size_t reason_size) {
     NSString *directory = [NSString stringWithUTF8String:out_dir];
@@ -33,7 +33,7 @@ static Eu4Status write_named(const char *out_dir, const char *name,
     return EU4_OK;
 }
 
-static Eu4Status write_result(const char *out_dir, const void *bytes, size_t size,
+static inline Eu4Status write_result(const char *out_dir, const void *bytes, size_t size,
                               char *reason, size_t reason_size) {
     return write_named(out_dir, "result.bgra", bytes, size, reason, reason_size);
 }
@@ -91,7 +91,7 @@ static inline Eu4Status write_observation_manifest(const char *out_dir,
  * only the native read; context creation, submission and release stay in the
  * adapter. */
 template <class Read>
-static Eu4Status readback_result(size_t width, size_t height, const char *out_dir,
+static inline Eu4Status readback_result(size_t width, size_t height, const char *out_dir,
                                  Read read, char *reason, size_t reason_size) {
     size_t bytes = width * height * 4u;
     uint8_t *pixels = (uint8_t *)calloc(bytes, 1);

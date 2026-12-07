@@ -10,11 +10,18 @@
 
 #include <vector>
 
+#include "draw_semantics.h"
+#include "metal/backend.h"
 #include "adapter.h"
 #include "adapter_io.h"
-#include "metal/backend.h"
 #include "sha256.h"
 #include "workload_io.h"
+
+struct Eu4MetalProgramTable {
+    __strong NSMutableArray *retained = nil;
+    std::vector<Eu4MetalProgram> storage;
+    std::vector<const Eu4MetalProgram *> ptrs;
+};
 
 static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
                             const char *format, ...) {
@@ -406,20 +413,10 @@ static Eu4Status submit_command(id<MTLCommandBuffer> command, char *reason,
     return EU4_OK;
 }
 
-static Eu4Status replay(const Eu4Workload *workload,
-                        const Eu4MetalProgram *const *programs,
-                        size_t program_count, bool omit, const char *out_dir,
-                        const Eu4ObservationSchedule *observations,
-                        Eu4MetalIdentity *identity, char *reason,
-                        size_t reason_size) {
-    Eu4Status status = eu4_observation_schedule_check(workload, observations,
-                                                      reason, reason_size);
-    if (status != EU4_OK) return status;
-    if (omit && observations != NULL && observations->count > 0) {
-        snprintf(reason, reason_size,
-                 "omission and observation cannot be combined");
-        return EU4_INVALID_INPUT;
-    }
+static Eu4Status create_device_and_queue(Eu4MetalIdentity *identity,
+                                         id<MTLDevice> *device_out,
+                                         id<MTLCommandQueue> *queue_out,
+                                         char *reason, size_t reason_size) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (device == nil) {
         snprintf(reason, reason_size, "no Metal device is available");
@@ -434,6 +431,95 @@ static Eu4Status replay(const Eu4Workload *workload,
         snprintf(reason, reason_size, "no Metal command queue is available");
         return EU4_EXECUTION_ERROR;
     }
+    *device_out = device;
+    *queue_out = queue;
+    return EU4_OK;
+}
+
+static Eu4Status encode_target_blit(id<MTLDevice> device,
+                                    id<MTLCommandBuffer> command,
+                                    id<MTLTexture> texture, uint32_t width,
+                                    uint32_t height, id<MTLBuffer> *buffer_out,
+                                    char *reason, size_t reason_size) {
+    if (texture == nil || texture.textureType != MTLTextureType2D ||
+        texture.pixelFormat != MTLPixelFormatBGRA8Unorm ||
+        texture.sampleCount != 1 || texture.width != width ||
+        texture.height != height) {
+        snprintf(reason, reason_size,
+                 "the selected observation target is not a readable "
+                 "single-sample BGRA8 2D attachment");
+        return EU4_UNSUPPORTED;
+    }
+    NSUInteger row_bytes = (NSUInteger)width * 4u;
+    NSUInteger length = row_bytes * height;
+    id<MTLBuffer> buffer = [device newBufferWithLength:length
+                                               options:MTLResourceStorageModeShared];
+    if (buffer == nil) {
+        snprintf(reason, reason_size, "out of memory for an observation buffer");
+        return EU4_EXECUTION_ERROR;
+    }
+    id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
+    if (blit == nil) {
+        snprintf(reason, reason_size, "cannot encode an observation blit");
+        return EU4_EXECUTION_ERROR;
+    }
+    [blit copyFromTexture:texture
+               sourceSlice:0
+               sourceLevel:0
+              sourceOrigin:MTLOriginMake(0, 0, 0)
+                sourceSize:MTLSizeMake(width, height, 1)
+                  toBuffer:buffer
+         destinationOffset:0
+    destinationBytesPerRow:row_bytes
+   destinationBytesPerImage:length];
+    [blit endEncoding];
+    *buffer_out = buffer;
+    return EU4_OK;
+}
+
+static Eu4Status readback_shared_target(id<MTLTexture> output_texture,
+                                        const Eu4Target *output,
+                                        const char *out_dir, char *reason,
+                                        size_t reason_size) {
+    return readback_result(
+        output->width, output->height, out_dir,
+        [&](uint8_t *pixels) {
+            /* Read the actual declared output target, never a copy. */
+            if (output_texture == nil ||
+                output_texture.storageMode != MTLStorageModeShared) {
+                snprintf(reason, reason_size,
+                         "the colour target is not directly readable");
+                return EU4_UNSUPPORTED;
+            }
+            [output_texture getBytes:pixels
+                         bytesPerRow:(NSUInteger)output->width * 4u
+                          fromRegion:MTLRegionMake2D(0, 0, output->width,
+                                                     output->height)
+                         mipmapLevel:0];
+            return EU4_OK;
+        },
+        reason, reason_size);
+}
+
+static Eu4Status replay(const Eu4Workload *workload,
+                        const Eu4MetalProgram *const *programs,
+                        size_t program_count, bool omit, const char *out_dir,
+                        const Eu4ObservationSchedule *observations,
+                        Eu4MetalIdentity *identity, char *reason,
+                        size_t reason_size) {
+    Eu4Status status = eu4_observation_schedule_check(workload, observations,
+                                                      reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (omit && observations != NULL && observations->count > 0) {
+        snprintf(reason, reason_size,
+                 "omission and observation cannot be combined");
+        return EU4_INVALID_INPUT;
+    }
+    id<MTLDevice> device = nil;
+    id<MTLCommandQueue> queue = nil;
+    status = create_device_and_queue(identity, &device, &queue, reason,
+                                     reason_size);
+    if (status != EU4_OK) return status;
     Eu4MetalResources *resources = NULL;
     status = metal_prepare(device, workload, programs, program_count,
                            &resources, reason, reason_size);
@@ -499,45 +585,11 @@ static Eu4Status replay(const Eu4Workload *workload,
                                                 command, &texture, reason,
                                                 reason_size);
                 if (status != EU4_OK) break;
-                if (texture == nil ||
-                    texture.textureType != MTLTextureType2D ||
-                    texture.pixelFormat != MTLPixelFormatBGRA8Unorm ||
-                    texture.sampleCount != 1 ||
-                    texture.width != target->width ||
-                    texture.height != target->height) {
-                    snprintf(reason, reason_size,
-                             "the selected observation target is not a readable "
-                             "single-sample BGRA8 2D attachment");
-                    status = EU4_UNSUPPORTED;
-                    break;
-                }
-                NSUInteger row_bytes = (NSUInteger)target->width * 4u;
-                NSUInteger length = row_bytes * target->height;
-                id<MTLBuffer> buffer = [device newBufferWithLength:length
-                                                           options:MTLResourceStorageModeShared];
-                if (buffer == nil) {
-                    snprintf(reason, reason_size,
-                             "out of memory for an observation buffer");
-                    status = EU4_EXECUTION_ERROR;
-                    break;
-                }
-                id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
-                if (blit == nil) {
-                    snprintf(reason, reason_size,
-                             "cannot encode an observation blit");
-                    status = EU4_EXECUTION_ERROR;
-                    break;
-                }
-                [blit copyFromTexture:texture
-                           sourceSlice:0
-                           sourceLevel:0
-                          sourceOrigin:MTLOriginMake(0, 0, 0)
-                            sourceSize:MTLSizeMake(target->width, target->height, 1)
-                              toBuffer:buffer
-                     destinationOffset:0
-                destinationBytesPerRow:row_bytes
-               destinationBytesPerImage:length];
-                [blit endEncoding];
+                id<MTLBuffer> buffer = nil;
+                status = encode_target_blit(device, command, texture,
+                                            target->width, target->height,
+                                            &buffer, reason, reason_size);
+                if (status != EU4_OK) break;
                 [retained addObject:@{@"buffer": buffer,
                                       @"operation": @(request->operation),
                                       @"target": @(request->target),
@@ -560,25 +612,8 @@ static Eu4Status replay(const Eu4Workload *workload,
         }
     }
     if (status == EU4_OK) {
-        status = readback_result(
-            output->width, output->height, out_dir,
-            [&](uint8_t *pixels) {
-                /* Read the actual declared output target, never a copy. */
-                id<MTLTexture> target = output_texture;
-                if (target == nil ||
-                    target.storageMode != MTLStorageModeShared) {
-                    snprintf(reason, reason_size,
-                             "the colour target is not directly readable");
-                    return EU4_UNSUPPORTED;
-                }
-                [target getBytes:pixels
-                     bytesPerRow:(NSUInteger)output->width * 4u
-                      fromRegion:MTLRegionMake2D(0, 0, output->width,
-                                                 output->height)
-                     mipmapLevel:0];
-                return EU4_OK;
-            },
-            reason, reason_size);
+        status = readback_shared_target(output_texture, output, out_dir, reason,
+                                        reason_size);
     }
     if (observations != NULL && observations->count > 0) {
         NSMutableArray *records = [NSMutableArray array];
@@ -609,11 +644,63 @@ static Eu4Status replay(const Eu4Workload *workload,
     return status;
 }
 
+Eu4Status eu4_metal_load_programs(const char *program_path,
+                                  size_t program_count, size_t uniform_bound,
+                                  Eu4MetalProgramTable **out,
+                                  const Eu4MetalProgram *const **table,
+                                  size_t *table_count, char *reason,
+                                  size_t reason_size) {
+    if (out != NULL) *out = NULL;
+    if (table != NULL) *table = NULL;
+    if (table_count != NULL) *table_count = 0;
+    if (out == NULL || table == NULL || table_count == NULL) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "missing program loader output pointer");
+    }
+    Eu4MetalProgramTable *holder = new Eu4MetalProgramTable();
+    holder->retained = [NSMutableArray array];
+    holder->storage.resize(program_count);
+    holder->ptrs.assign(program_count, nullptr);
+    if (holder->retained == nil) {
+        delete holder;
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "out of memory for the program table");
+    }
+    for (size_t i = 0; i < program_count; i++) {
+        memset(&holder->storage[i], 0, sizeof(holder->storage[i]));
+        holder->storage[i].constants_binding = EU4_METAL_NO_BINDING;
+        holder->storage[i].uniform_binding = EU4_METAL_NO_BINDING;
+    }
+    if (program_path != NULL && program_path[0] != 0) {
+        Eu4Status status = load_program_index(
+            absolute_path(program_path), program_count, uniform_bound,
+            holder->storage.data(), holder->retained, reason, reason_size);
+        if (status != EU4_OK) {
+            delete holder;
+            return status;
+        }
+        for (size_t i = 0; i < program_count; i++) {
+            if (holder->storage[i].vertex.data != NULL) {
+                holder->ptrs[i] = &holder->storage[i];
+            }
+        }
+    }
+    *out = holder;
+    *table = holder->ptrs.data();
+    *table_count = holder->ptrs.size();
+    return EU4_OK;
+}
+
+void eu4_metal_release_programs(Eu4MetalProgramTable *table) {
+    delete table;
+}
+
 Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path,
                            bool omit, const char *out_dir,
                            const Eu4ObservationSchedule *observations,
                            Eu4MetalIdentity *identity, char *reason,
                            size_t reason_size) {
+    if (identity != NULL) memset(identity, 0, sizeof(*identity));
     if (workload == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no workload was supplied");
@@ -631,35 +718,181 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path
                               "output target");
         }
     }
-    const size_t program_count = workload->program_count;
-    __attribute__((objc_precise_lifetime)) NSMutableArray *retained =
-        [NSMutableArray array];
-    __attribute__((objc_precise_lifetime)) NSMutableData *storage =
-        [NSMutableData dataWithLength:program_count * sizeof(Eu4MetalProgram)];
-    if (retained == nil || storage == nil) {
-        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                          "out of memory for the program table");
+    Eu4MetalProgramTable *holder = NULL;
+    const Eu4MetalProgram *const *table = NULL;
+    size_t program_count = 0;
+    Eu4Status status = eu4_metal_load_programs(
+        program_path, workload->program_count, uniform_bound(workload), &holder,
+        &table, &program_count, reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = replay(workload, table, program_count, omit, out_dir, observations,
+                    identity, reason, reason_size);
+    eu4_metal_release_programs(holder);
+    return status;
+}
+
+Eu4Status eu4_replay_metal_incremental(
+    const Eu4Workload *workload, const char *program_path, uint32_t draw_limit,
+    const char *out_dir, Eu4MetalIdentity *identity, uint32_t *encoded_draws,
+    char *reason, size_t reason_size) {
+    if (identity != NULL) memset(identity, 0, sizeof(*identity));
+    if (encoded_draws != NULL) *encoded_draws = 0;
+    if (workload == NULL || out_dir == NULL ||
+        (draw_limit != 0u && draw_limit != UINT32_MAX)) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "invalid incremental replay argument");
     }
-    Eu4MetalProgram *programs = (Eu4MetalProgram *)storage.mutableBytes;
-    memset(programs, 0, storage.length);
-    for (size_t i = 0; i < program_count; i++) {
-        programs[i].constants_binding = EU4_METAL_NO_BINDING;
-        programs[i].uniform_binding = EU4_METAL_NO_BINDING;
+    Eu4Status status = eu4_workload_validate(workload, reason, reason_size);
+    if (status != EU4_OK) return status;
+
+    if (workload->operation_count != 1 || workload->operations == NULL ||
+        workload->operations[0].kind != EU4_OP_DRAW) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "incremental Metal replay expects one draw operation");
     }
-    if (program_path != NULL && program_path[0] != 0) {
-        Eu4Status status = load_program_index(
-            absolute_path(program_path), program_count, uniform_bound(workload),
-            programs, retained, reason, reason_size);
-        if (status != EU4_OK) return status;
+    const Eu4DrawOperation *draw = &workload->operations[0].value.draw;
+    if (workload->output_target != 0 || draw->target != 0 ||
+        draw->program != 0 || draw->draw.indexed ||
+        workload->target_count != 1 || workload->program_count != 1 ||
+        workload->buffer_count != 1 || workload->texture_count != 1 ||
+        draw->attribute_count != 1 || draw->attributes == NULL ||
+        !draw->attributes[0].enabled || draw->attributes[0].constant ||
+        draw->attributes[0].buffer_index != 0 ||
+        draw->uniform_count != 1 || draw->uniforms == NULL ||
+        draw->sampler_count != 1 || draw->samplers == NULL ||
+        draw->samplers[0].unit != 0 ||
+        draw->texture_binding_count != 1 || draw->texture_bindings == NULL ||
+        draw->texture_bindings[0].unit != 0 ||
+        draw->texture_bindings[0].texture_index != 0) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "draw outside narrow incremental replay scope");
     }
-    std::vector<const Eu4MetalProgram *> table(program_count, nullptr);
-    for (size_t i = 0; i < program_count; i++) {
-        if (programs[i].vertex.data != NULL) table[i] = &programs[i];
+    const Eu4Target *target0 = &workload->targets[0];
+    if (target0->color_texture >= 0) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "render-target texture aliases are outside narrow "
+                          "incremental scope");
     }
-    /* `programs` and every retained source must outlive execution. */
-    Eu4Status status = replay(workload, table.data(), program_count, omit,
-                              out_dir, observations, identity, reason,
-                              reason_size);
-    (void)retained;
+
+    const Eu4Texture *tex0 = &workload->textures[0];
+    if (tex0->target != 0x0DE1u || tex0->base_level != 0 ||
+        tex0->max_level < tex0->base_level || tex0->level_count != 1 ||
+        tex0->levels == NULL || tex0->levels[0].level != 0 ||
+        tex0->levels[0].compressed ||
+        draw->texture_bindings[0].sampler.min_filter != 0x2600u) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "sampled texture outside narrow incremental scope");
+    }
+    const Eu4TextureLevel *base_level = NULL;
+    int32_t required_depth = -1;
+    int32_t failed_level = 0;
+    if (eu4_gfx_mip_chain(tex0, draw->texture_bindings[0].sampler.min_filter,
+                          &base_level, &required_depth, &failed_level) !=
+            EU4_MIP_CHAIN_OK ||
+        required_depth != 0) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "sampled texture mip chain is incompatible");
+    }
+    Eu4Texture projected_texture = *tex0;
+    projected_texture.max_level = 0;
+
+    Eu4Workload seed = {};
+    seed.targets = workload->targets;
+    seed.target_count = workload->target_count;
+    seed.programs = workload->programs;
+    seed.program_count = workload->program_count;
+    seed.output_target = 0;
+
+    Eu4MetalProgramTable *holder = NULL;
+    const Eu4MetalProgram *const *table = NULL;
+    size_t program_count = 0;
+    status = eu4_metal_load_programs(
+        program_path, workload->program_count, uniform_bound(workload), &holder,
+        &table, &program_count, reason, reason_size);
+    if (status != EU4_OK) return status;
+
+    id<MTLDevice> device = nil;
+    id<MTLCommandQueue> queue = nil;
+    status = create_device_and_queue(identity, &device, &queue, reason,
+                                     reason_size);
+    if (status != EU4_OK) {
+        eu4_metal_release_programs(holder);
+        return status;
+    }
+
+    Eu4MetalResources *resources = NULL;
+    status = metal_prepare_incremental(device, &seed, table, program_count,
+                                       &resources, reason, reason_size);
+    uint32_t vb_index = EU4_NO_BUFFER;
+    uint32_t tex_index = EU4_NO_TEXTURE_INDEX;
+    if (status == EU4_OK) {
+        status = metal_incremental_create_buffer(
+            resources, workload->buffers[0].bytes, false, &vb_index, reason,
+            reason_size);
+    }
+    if (status == EU4_OK && vb_index != 0) {
+        status = set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                            "unexpected vertex buffer index %u", vb_index);
+    }
+    if (status == EU4_OK) {
+        status = metal_incremental_create_texture(
+            resources, &projected_texture, &tex_index, reason, reason_size);
+    }
+    if (status == EU4_OK && tex_index != 0) {
+        status = set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                            "unexpected sampled texture index %u", tex_index);
+    }
+
+    id<MTLCommandBuffer> command = nil;
+    id<MTLBuffer> restore_buffer = nil;
+    id<MTLTexture> output_texture = nil;
+    uint32_t local_draws = 0;
+    if (status == EU4_OK) {
+        command = [queue commandBuffer];
+        if (command == nil) {
+            status = set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                                "no Metal command buffer is available");
+        }
+    }
+    if (status == EU4_OK) {
+        id<MTLTexture> restore_texture = nil;
+        status = metal_prepare_readback(resources, 0, command, &restore_texture,
+                                        reason, reason_size);
+        if (status == EU4_OK) {
+            status = encode_target_blit(device, command, restore_texture,
+                                        target0->width, target0->height,
+                                        &restore_buffer, reason, reason_size);
+        }
+    }
+    if (status == EU4_OK && draw_limit != 0u) {
+        status = metal_incremental_execute(resources, &workload->operations[0],
+                                           command, reason, reason_size);
+        if (status == EU4_OK) local_draws = 1;
+    }
+    if (status == EU4_OK) {
+        status = metal_prepare_readback(resources, 0, command, &output_texture,
+                                        reason, reason_size);
+    }
+    if (status == EU4_OK) {
+        status = submit_command(command, reason, reason_size);
+    }
+    if (status == EU4_OK) {
+        if (identity != NULL) identity->submissions = 1;
+        status = metal_incremental_complete(resources, command, reason,
+                                            reason_size);
+    }
+    if (status == EU4_OK) {
+        status = write_named(out_dir, "restore.bgra", restore_buffer.contents,
+                             restore_buffer.length, reason, reason_size);
+    }
+    if (status == EU4_OK) {
+        status = readback_shared_target(output_texture, target0, out_dir,
+                                        reason, reason_size);
+    }
+    if (status == EU4_OK && encoded_draws != NULL) {
+        *encoded_draws = local_draws;
+    }
+    metal_release(resources);
+    eu4_metal_release_programs(holder);
     return status;
 }

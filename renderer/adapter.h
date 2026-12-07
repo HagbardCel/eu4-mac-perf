@@ -108,6 +108,26 @@ Eu4Status eu4_replay_metal(const Eu4Workload *workload, const char *program_path
                            Eu4MetalIdentity *identity, char *reason,
                            size_t reason_size);
 
+/* Narrow incremental Metal replay of a single nonindexed draw (draw_limit ==
+ * UINT32_MAX executes it; draw_limit == 0 omits only the draw after target,
+ * program, buffer, texture and restoration preparation). */
+Eu4Status eu4_replay_metal_incremental(
+    const Eu4Workload *workload, const char *program_path, uint32_t draw_limit,
+    const char *out_dir, Eu4MetalIdentity *identity, uint32_t *encoded_draws,
+    char *reason, size_t reason_size);
+
+#ifdef EU4_METAL_BACKEND_H
+typedef struct Eu4MetalProgramTable Eu4MetalProgramTable;
+
+Eu4Status eu4_metal_load_programs(const char *program_path,
+                                  size_t program_count, size_t uniform_bound,
+                                  Eu4MetalProgramTable **out,
+                                  const Eu4MetalProgram *const **table,
+                                  size_t *table_count, char *reason,
+                                  size_t reason_size);
+void eu4_metal_release_programs(Eu4MetalProgramTable *table);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

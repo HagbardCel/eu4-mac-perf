@@ -29,6 +29,9 @@ extern "C" void eu4_observed_draw_arrays(GLenum mode, GLint first,
 #include "gl/backend.h"
 #include "metal/backend.h"
 #include "workload.h"
+#include "engine/gfx_draw.hpp"
+#include "engine/gfx_set_constant_buffer.hpp"
+#include "../validation/lifecycle_fixture.h"
 
 static Eu4Bytes borrowed(NSData *data) {
     Eu4Bytes bytes = {(const uint8_t *)data.bytes, data.length};
@@ -592,36 +595,6 @@ static int run_cube_observation_control(NSString *output, bool inject_error) {
     return 5;
 }
 
-static const char incremental_sample_vertex_glsl[] =
-    "#version 120\nattribute vec2 in_POSITION;\nvarying vec2 v_uv;\n"
-    "void main() { v_uv = (in_POSITION + 1.0) * 0.5; "
-    "gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
-static const char incremental_sample_fragment_glsl[] =
-    "#version 120\nuniform sampler2D MapSampler;\nvarying vec2 v_uv;\n"
-    "void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n";
-static const char incremental_sample_vertex_msl[] = R"MSL(
-#include <metal_stdlib>
-using namespace metal;
-struct Vin { float2 position [[attribute(0)]]; };
-struct VOut { float4 position [[position]]; float2 uv; };
-vertex VOut vmain(Vin in [[stage_in]]) {
-    VOut out;
-    out.position = float4(in.position, 0.0, 1.0);
-    out.uv = (in.position + 1.0) * 0.5;
-    return out;
-}
-)MSL";
-static const char incremental_sample_fragment_msl[] = R"MSL(
-#include <metal_stdlib>
-using namespace metal;
-struct VOut { float4 position [[position]]; float2 uv; };
-fragment float4 fmain(VOut in [[stage_in]],
-                      texture2d<float> MapSampler [[texture(0)]],
-                      sampler MapSamplerSampler [[sampler(0)]]) {
-    return float4(MapSampler.sample(MapSamplerSampler, in.uv).rgb, 1.0);
-}
-)MSL";
-
 static int read_metal_pixels(id<MTLTexture> texture, uint8_t *pixels) {
     if (texture == nil) return 0;
     [texture getBytes:pixels bytesPerRow:16
@@ -914,32 +887,6 @@ static void scenario_known_full(uint8_t *pixels, const uint8_t colour[4]) {
     for (size_t i = 0; i < 16; i++) memcpy(pixels + i * 4, colour, 4);
 }
 
-static Eu4Operation scenario_buffer_update(uint32_t buffer, const uint8_t *data,
-                                           size_t size) {
-    Eu4Operation op = {.kind = EU4_OP_BUFFER_UPDATE};
-    op.value.buffer_update.buffer = buffer;
-    op.value.buffer_update.offset = 0;
-    op.value.buffer_update.data = {data, size};
-    return op;
-}
-static Eu4Operation scenario_texture_update(uint32_t texture,
-                                            const uint8_t *data) {
-    Eu4Operation op = {.kind = EU4_OP_TEXTURE_UPDATE};
-    op.value.texture_update.texture = texture;
-    op.value.texture_update.level = 0;
-    op.value.texture_update.data = {data, 16};
-    return op;
-}
-static Eu4Operation scenario_buffer_destroy(uint32_t buffer) {
-    Eu4Operation op = {.kind = EU4_OP_BUFFER_DESTROY};
-    op.value.buffer_destroy.buffer = buffer;
-    return op;
-}
-static Eu4Operation scenario_texture_destroy(uint32_t texture) {
-    Eu4Operation op = {.kind = EU4_OP_TEXTURE_DESTROY};
-    op.value.texture_destroy.texture = texture;
-    return op;
-}
 static Eu4Operation scenario_buffer_recreate(uint32_t buffer,
                                              const uint8_t *data,
                                              size_t size) {
@@ -972,148 +919,58 @@ static int run_incremental_scenario(NSString *input, NSString *output,
         fprintf(stderr, "%s: %s\n", adapter->label, message);
         failures++;
     };
-    /* The original shader pair and the translated Metal program. */
-    Eu4Program source = {
-        .vertex = {(const uint8_t *)incremental_sample_vertex_glsl,
-                   sizeof(incremental_sample_vertex_glsl) - 1},
-        .fragment = {(const uint8_t *)incremental_sample_fragment_glsl,
-                     sizeof(incremental_sample_fragment_glsl) - 1}};
-    eu4_workload_set_shader_identities(&source);
-    Eu4MetalProgram program = {};
-    program.vertex = {(const uint8_t *)incremental_sample_vertex_msl,
-                      sizeof(incremental_sample_vertex_msl) - 1};
-    program.fragment = {(const uint8_t *)incremental_sample_fragment_msl,
-                        sizeof(incremental_sample_fragment_msl) - 1};
-    strcpy(program.vertex_entry, "vmain");
-    strcpy(program.fragment_entry, "fmain");
-    memcpy(program.vertex_identity, source.vertex_identity, EU4_HASH_CAP);
-    memcpy(program.fragment_identity, source.fragment_identity, EU4_HASH_CAP);
-    strcpy(program.attributes[0].name, "in_POSITION");
-    program.attributes[0].components = 2;
-    strcpy(program.samplers[0].name, "MapSampler");
-    program.samplers[0].stages = 0x2u;
-    program.constants_binding = EU4_METAL_NO_BINDING;
-    program.uniform_binding = EU4_METAL_NO_BINDING;
-    const Eu4MetalProgram *table[1] = {&program};
-    /* Targets: a seeded black 4x4 and a second identical attachment. */
-    Eu4SamplerState nearest = {
-        .min_filter = 0x2600u, .mag_filter = 0x2600u, .wrap_s = 0x812Fu,
-        .wrap_t = 0x812Fu, .wrap_r = 0x812Fu, .min_lod = -1000.0f,
-        .max_lod = 1000.0f, .lod_bias = 0.0f, .compare_mode = 0,
-        .compare_func = 0x0203u, .anisotropy = 1.0f,
-        .gl_sampler_captured = true};
-    Eu4State render_state = {
-        .blend_src_rgb = 1, .blend_dst_rgb = 0, .blend_src_alpha = 1,
-        .blend_dst_alpha = 0, .blend_eq_rgb = 0x8006u, .blend_eq_alpha = 0x8006u,
-        .color_mask = {1, 1, 1, 1}, .depth_func = 0x0203u,
-        .depth_range = {0.0f, 1.0f}, .stencil_func = 0x0207u,
-        .stencil_value_mask = 0xFFFFFFFFu, .stencil_fail = 0x1E00u,
-        .stencil_zfail = 0x1E00u, .stencil_zpass = 0x1E00u,
-        .stencil_write_mask = 0xFFFFFFFFu, .cull_mode = 0x0405u,
-        .front_face = 0x0901u, .polygon_mode_front = 0x1B02u,
-        .polygon_mode_back = 0x1B02u, .alpha_func = 0x0206u, .alpha_ref = 1.0f,
-        .scissor_box = {0, 0, 4, 4}, .viewport = {0, 0, 4, 4},
-        .multisample = false, .gl_captured = true};
-    Eu4Target target = {
-        .width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
-        .color_bits = {8, 8, 8, 8}, .color_texture = -1,
-        .initialization = EU4_ATTACHMENT_SEED,
-        .initial_layout = EU4_LAYOUT_BGRA8,
-        .initial_origin = EU4_ORIGIN_LOWER_LEFT,
-        .initial_color = {(const uint8_t *)seed_data.bytes, 64}};
-    Eu4Target targets[2] = {target, target};
-    /* The quad: first the centre half, then the full viewport. */
-    static uint8_t small[120] = {};
-    const float corners[6][2] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {-0.5f, 0.5f},
-                                 {-0.5f, 0.5f},  {0.5f, -0.5f}, {0.5f, 0.5f}};
-    for (size_t i = 0; i < 6; i++) {
-        memcpy(small + i * 20, corners[i], sizeof(corners[i]));
-        float tint[3] = {1.0f, 1.0f, 1.0f};
-        memcpy(small + i * 20 + 8, tint, sizeof(tint));
-    }
-    /* The initial index contents draw no coverage; the update selects the
-       real vertex sequence, so the observed image proves the effective bytes
-       rather than the non-indexed order. */
-    uint8_t degenerate_indices[12] = {0};
-    uint8_t full_indices[12] = {0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0};
-    uint8_t blue_rgba[16] = {0, 0, 255, 255, 0, 0, 255, 255,
-                             0, 0, 255, 255, 0, 0, 255, 255};
-    uint8_t green_rgba[16] = {0, 255, 0, 255, 0, 255, 0, 255,
-                              0, 255, 0, 255, 0, 255, 0, 255};
+    Eu4LifecycleFixture fixture;
+    eu4_lifecycle_fixture_init(&fixture, (const uint8_t *)seed_data.bytes);
+    Eu4Program &source = fixture.source;
+    const Eu4MetalProgram *table[1] = {&fixture.program};
+    const Eu4SamplerState &nearest = fixture.nearest;
+    const Eu4State &render_state = fixture.render_state;
+    Eu4Target &target = fixture.targets[0];
+    auto &targets = fixture.targets;
+    auto &small = fixture.small;
+    auto &degenerate_indices = fixture.degenerate_indices;
+    auto &full_indices = fixture.full_indices;
+    auto &blue_rgba = fixture.blue_rgba;
+    auto &green_rgba = fixture.green_rgba;
     const uint8_t blue_bgra[4] = {255, 0, 0, 255};
     const uint8_t green_bgra[4] = {0, 255, 0, 255};
-    Eu4TextureLevel blue_level = {
-        .level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
-        .layout = EU4_LAYOUT_RGBA8, .compressed = false, .row_stride = 8,
-        .data = {blue_rgba, sizeof(blue_rgba)}};
-    Eu4Texture blue_texture = {.target = 0x0DE1u, .base_level = 0,
-                               .max_level = 0, .levels = &blue_level,
-                               .level_count = 1};
-    Eu4TextureLevel green_level = blue_level;
-    green_level.data = {green_rgba, sizeof(green_rgba)};
-    /* The admitted interface: one attribute per buffer, one sampler per unit. */
-    Eu4Attribute attributes[3] = {
-        {.location = 0, .name = "in_POSITION", .enabled = true, .components = 2,
-         .gl_type = 0x1406u, .stride = 20, .buffer_index = 0},
-        {.location = 0, .name = "in_POSITION", .enabled = true, .components = 2,
-         .gl_type = 0x1406u, .stride = 20, .buffer_index = 1},
-        {.location = 0, .name = "in_POSITION", .enabled = true, .components = 2,
-         .gl_type = 0x1406u, .stride = 20, .buffer_index = 2}};
-    Eu4TextureBinding bindings[2] = {
-        {.unit = 0, .texture_index = 0, .sampler = nearest},
-        {.unit = 0, .texture_index = 1, .sampler = nearest}};
-    Eu4SamplerBinding samplers[1] = {{.name = "MapSampler", .unit = 0}};
+    Eu4TextureLevel &blue_level = fixture.blue_level;
+    Eu4Texture &blue_texture = fixture.blue_texture;
+    auto &attributes = fixture.attributes;
+    auto &bindings = fixture.bindings;
+    auto &samplers = fixture.samplers;
     auto make_draw = [&](uint32_t target_index, uint32_t buffer,
                          uint32_t texture, bool indexed,
                          uint32_t index_buffer) -> Eu4Operation {
-        Eu4DrawOperation draw = {};
-        draw.draw = (Eu4Draw){.mode = 4, .count = 6,
-                              .index_buffer = EU4_NO_BUFFER,
-                              .instance_count = 1};
-        if (indexed) {
-            draw.draw.indexed = true;
-            draw.draw.index_type = 0x1403u;
-            draw.draw.index_buffer = index_buffer;
-        }
-        draw.state = render_state;
-        draw.program = 0;
-        draw.target = target_index;
-        draw.attributes = &attributes[buffer];
-        draw.attribute_count = 1;
-        draw.texture_bindings = &bindings[texture];
-        draw.texture_binding_count = 1;
-        draw.samplers = samplers;
-        draw.sampler_count = 1;
-        Eu4Operation op = {.kind = EU4_OP_DRAW};
-        op.value.draw = draw;
-        return op;
+        return eu4_lifecycle_make_draw(&fixture, target_index, buffer, texture,
+                                       indexed, index_buffer);
     };
     /* The equivalent ordered workload: the same resources and operations. */
     Eu4Buffer immutable_buffers[2] = {
-        {.bytes = {small, sizeof(small)}},
-        {.bytes = {degenerate_indices, sizeof(degenerate_indices)}}};
+        {.bytes = {small, sizeof(fixture.small)}},
+        {.bytes = {degenerate_indices, sizeof(fixture.degenerate_indices)}}};
     Eu4Texture immutable_textures[1] = {blue_texture};
     Eu4Operation immutable_ops[16] = {};
     size_t immutable_count = 0;
     immutable_ops[immutable_count++] = make_draw(0, 0, 0, false, 0);
-    immutable_ops[immutable_count++] = scenario_buffer_update(
+    immutable_ops[immutable_count++] = eu4_lifecycle_buffer_update(
         0, (const uint8_t *)vertices.bytes, (size_t)vertices.length);
     immutable_ops[immutable_count++] = make_draw(0, 0, 0, false, 0);
-    immutable_ops[immutable_count++] = scenario_texture_update(0, green_rgba);
+    immutable_ops[immutable_count++] = eu4_lifecycle_texture_update(0, green_rgba);
     immutable_ops[immutable_count++] = make_draw(0, 0, 0, false, 0);
-    immutable_ops[immutable_count++] = scenario_buffer_update(0, small,
-                                                              sizeof(small));
+    immutable_ops[immutable_count++] = eu4_lifecycle_buffer_update(
+        0, small, sizeof(fixture.small));
     immutable_ops[immutable_count++] = make_draw(1, 0, 0, false, 0);
-    immutable_ops[immutable_count++] = scenario_buffer_update(
+    immutable_ops[immutable_count++] = eu4_lifecycle_buffer_update(
         0, (const uint8_t *)vertices.bytes, (size_t)vertices.length);
     immutable_ops[immutable_count++] = make_draw(1, 0, 0, true, 1);
-    immutable_ops[immutable_count++] =
-        scenario_buffer_update(1, full_indices, sizeof(full_indices));
+    immutable_ops[immutable_count++] = eu4_lifecycle_buffer_update(
+        1, full_indices, sizeof(fixture.full_indices));
     immutable_ops[immutable_count++] = make_draw(1, 0, 0, true, 1);
-    immutable_ops[immutable_count++] = scenario_buffer_destroy(0);
+    immutable_ops[immutable_count++] = eu4_lifecycle_buffer_destroy(0);
     immutable_ops[immutable_count++] = scenario_buffer_recreate(
         0, (const uint8_t *)vertices.bytes, (size_t)vertices.length);
-    immutable_ops[immutable_count++] = scenario_texture_destroy(0);
+    immutable_ops[immutable_count++] = eu4_lifecycle_texture_destroy(0);
     immutable_ops[immutable_count++] = scenario_texture_recreate(0, blue_rgba);
     immutable_ops[immutable_count++] = make_draw(0, 0, 0, false, 0);
     Eu4Workload immutable = {
@@ -1208,7 +1065,7 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     scenario_known_centre(known_centre_green, (const uint8_t *)seed_data.bytes,
                           green_bgra);
     uint32_t buffer = 0, created = 0;
-    if (adapter->create_buffer(incremental, {small, sizeof(small)}, false,
+    if (adapter->create_buffer(incremental, {small, sizeof(fixture.small)}, false,
                                &buffer, reason, sizeof(reason)) != EU4_OK) {
         fail("incremental buffer creation failed");
     }
@@ -1246,7 +1103,7 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     }
     observe(0, known_centre_blue, "initial sample");
     /* 2. Buffer mutation producing a distinguishable geometry change. */
-    Eu4Operation update_full = scenario_buffer_update(
+    Eu4Operation update_full = eu4_lifecycle_buffer_update(
         0, (const uint8_t *)vertices.bytes, (size_t)vertices.length);
     Eu4Operation draw_full_blue = make_draw(0, 0, 0, false, 0);
     if (adapter->execute(incremental, &update_full, reason, sizeof(reason)) !=
@@ -1257,7 +1114,7 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     }
     observe(0, known_full_blue, "geometry change");
     /* 3. Texture mutation producing a distinguishable sampled colour. */
-    Eu4Operation update_green = scenario_texture_update(0, green_rgba);
+    Eu4Operation update_green = eu4_lifecycle_texture_update(0, green_rgba);
     Eu4Operation draw_full_green = make_draw(0, 0, 0, false, 0);
     if (adapter->execute(incremental, &update_green, reason, sizeof(reason)) !=
             EU4_OK ||
@@ -1267,8 +1124,8 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     }
     observe(0, known_full_green, "texture change");
     /* 4. A later buffer update after the texture update. */
-    Eu4Operation update_small = scenario_buffer_update(0, small,
-                                                       sizeof(small));
+    Eu4Operation update_small = eu4_lifecycle_buffer_update(
+        0, small, sizeof(fixture.small));
     Eu4Operation draw_centre_green = make_draw(1, 0, 0, false, 0);
     if (adapter->execute(incremental, &update_small, reason, sizeof(reason)) !=
             EU4_OK ||
@@ -1280,12 +1137,12 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     /* 5. Indexed drawing with effective index contents. */
     uint32_t index_buffer = 0;
     if (adapter->create_buffer(incremental,
-                               {degenerate_indices, sizeof(degenerate_indices)},
+                               {degenerate_indices, sizeof(fixture.degenerate_indices)},
                                true, &index_buffer, reason,
                                sizeof(reason)) != EU4_OK) {
         fail("index buffer creation failed");
     }
-    Eu4Operation update_full_again = scenario_buffer_update(
+    Eu4Operation update_full_again = eu4_lifecycle_buffer_update(
         0, (const uint8_t *)vertices.bytes, (size_t)vertices.length);
     Eu4Operation draw_indexed_green = make_draw(1, 0, 0, true, index_buffer);
     if (adapter->execute(incremental, &update_full_again, reason,
@@ -1295,8 +1152,8 @@ static int run_incremental_scenario(NSString *input, NSString *output,
         fail("degenerate indexed draw failed");
     }
     observe(1, known_centre_green, "indexed contents");
-    Eu4Operation update_indices = scenario_buffer_update(
-        index_buffer, full_indices, sizeof(full_indices));
+    Eu4Operation update_indices = eu4_lifecycle_buffer_update(
+        index_buffer, full_indices, sizeof(fixture.full_indices));
     if (adapter->execute(incremental, &update_indices, reason,
                          sizeof(reason)) != EU4_OK ||
         adapter->execute(incremental, &draw_indexed_green, reason,
@@ -1307,17 +1164,17 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     /* 6. Attachment persistence across submissions. */
     observe(1, known_full_green, "attachment persistence");
     /* 7. Destruction and retired-identity refusal. */
-    Eu4Operation destroy_buffer = scenario_buffer_destroy(0);
-    Eu4Operation destroy_texture = scenario_texture_destroy(0);
+    Eu4Operation destroy_buffer = eu4_lifecycle_buffer_destroy(0);
+    Eu4Operation destroy_texture = eu4_lifecycle_texture_destroy(0);
     if (adapter->execute(incremental, &destroy_buffer, reason,
                          sizeof(reason)) != EU4_OK ||
         adapter->execute(incremental, &destroy_texture, reason,
                          sizeof(reason)) != EU4_OK) {
         fail("destruction failed");
     }
-    Eu4Operation retired_buffer = scenario_buffer_update(0, small,
-                                                         sizeof(small));
-    Eu4Operation retired_texture = scenario_texture_update(0, green_rgba);
+    Eu4Operation retired_buffer = eu4_lifecycle_buffer_update(
+        0, small, sizeof(fixture.small));
+    Eu4Operation retired_texture = eu4_lifecycle_texture_update(0, green_rgba);
     if (adapter->execute(incremental, &retired_buffer, reason,
                          sizeof(reason)) != EU4_INVALID_INPUT) {
         fail("a retired buffer was admitted");
@@ -1420,8 +1277,8 @@ static int run_incremental_scenario(NSString *input, NSString *output,
             fail("instancing was admitted");
         }
         uint8_t two_bytes[2] = {0, 0};
-        Eu4Operation bad_blit = scenario_buffer_update(0, two_bytes,
-                                                       sizeof(two_bytes));
+        Eu4Operation bad_blit = eu4_lifecycle_buffer_update(0, two_bytes,
+                                                            sizeof(two_bytes));
         bad_blit.value.buffer_update.buffer = replacement_buffer;
         bad_blit.value.buffer_update.offset = 2;
         if (adapter->execute(incremental, &bad_blit, reason,
@@ -1441,7 +1298,7 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     }
     uint32_t plain_buffer = 0;
     if (adapter->create_buffer(incremental,
-                               {full_indices, sizeof(full_indices)}, false,
+                               {full_indices, sizeof(fixture.full_indices)}, false,
                                &plain_buffer, reason,
                                sizeof(reason)) != EU4_OK) {
         fail("plain buffer creation failed");
@@ -1611,6 +1468,161 @@ static int run_incremental_metal(NSString *input, NSString *output) {
     return run_incremental_scenario(input, output, &adapter);
 }
 
+static int run_engine_draw_unit(NSString *output) {
+    using namespace eu4::re::gfx;
+    char reason[256] = {0};
+    int failures = 0;
+    auto check = [&](bool cond, const char *label) {
+        if (!cond) {
+            fprintf(stderr, "engine_draw_unit failed: %s (%s)\n", label, reason);
+            failures++;
+        }
+    };
+
+    struct Master { Context cb; uint8_t tail[kGfxDrawMasterMinSize - sizeof(Context)]; };
+    struct CbHdr { uint32_t dwords; uint32_t pad; const void *payload; };
+    uint8_t shader[kGfxDrawShaderMinSize] = {};
+    const uint32_t magic = 1u;
+    const int32_t locs[6] = {-1, 7, -1, -1, -1, -1};
+    memcpy(shader + kGfxDrawShaderMagic1Offset, &magic, 4);
+    memcpy(shader + kGfxDrawShaderMagic2Offset, &magic, 4);
+    memcpy(shader + kGfxDrawShaderSlotLocationsOffset, locs, sizeof(locs));
+
+    uint8_t vb[160] = {};
+    uint8_t cb_data[144] = {};
+    CbHdr cb_hdr = {36u, 0u, cb_data};
+    Eu4Target target = {.width = 4, .height = 4, .internal_format = 0x8058u,
+                        .samples = 1, .color_bits = {8, 8, 8, 8},
+                        .color_texture = -1, .initialization = EU4_ATTACHMENT_CLEAR,
+                        .initial_color_clear_present = true};
+    Eu4Program prog = {};
+    prog.vertex = {(const uint8_t *)eu4_lifecycle_vertex_glsl, 10};
+    prog.fragment = {(const uint8_t *)eu4_lifecycle_fragment_glsl, 10};
+    Master master = {};
+    const uint32_t mode = 5u, off = 16u, stride = 32u;
+    const int32_t cnt = 4;
+    const void *sh_p = shader, *tg_p = &target, *vb_p = vb;
+    auto set_m = [&](size_t o, const void *p, size_t n) {
+        memcpy(reinterpret_cast<uint8_t *>(&master) + o, p, n);
+    };
+    set_m(kGfxDrawModeOffset, &mode, 4);
+    set_m(kGfxDrawCountOffset, &cnt, 4);
+    set_m(kGfxDrawShaderOffset, &sh_p, sizeof(sh_p));
+    set_m(kGfxDrawTargetOffset, &tg_p, sizeof(tg_p));
+    set_m(kGfxDrawVertexBuffer0Offset, &vb_p, sizeof(vb_p));
+    set_m(kGfxDrawVertexOffset0Offset, &off, 4);
+    set_m(kGfxDrawVertexStride0Offset, &stride, 4);
+    reinterpret_cast<uint8_t *>(&master)[kGfxDrawVertexDirtyOffset] = 1;
+    void *cb_h = &master.cb;
+    gfx_set_constant_buffer(&cb_h, &cb_hdr, 1u, kSelectorReadFromBuffer);
+
+    GfxVertexLayout layout = {.location = 0, .name = "in_POSITION", .components = 2,
+                              .gl_type = 0x1406u, .element_offset = 4};
+    GfxDrawInputs inputs = {.master = &master, .master_size = sizeof(master),
+                            .shader = shader, .shader_size = sizeof(shader),
+                            .program_index = 0, .program = &prog, .target = &target,
+                            .target_index = 0, .vertex_buffer = vb,
+                            .vertex_buffer_index = 0, .layouts = &layout, .layout_count = 1,
+                            .uniform = {.location = 7, .name = "UNIFORM1[0]", .vec4_count = 9,
+                                        .cb_header = &cb_hdr, .cb_header_size = sizeof(cb_hdr),
+                                        .cb_payload = cb_data, .cb_payload_size = sizeof(cb_data)},
+                            .state = eu4_lifecycle_default_state(4, 4)};
+    GfxRetainedUniforms retained = {};
+    GfxDrawScratch scratch = {};
+    GfxDrawPrepared prep = {};
+    void *mh = &master;
+
+    /* Null args, short master, contradictory pointers. */
+    check(gfx_draw_prepare(nullptr, 0, 0, &inputs, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_INVALID_INPUT, "null handle");
+    GfxDrawInputs short_in = inputs; short_in.master_size = kGfxDrawMasterMinSize - 1;
+    check(gfx_draw_prepare(&mh, 0, 0, &short_in, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_INVALID_INPUT, "short master");
+    /* Active shader requires retained; null shader ignores retained. */
+    check(gfx_draw_prepare(&mh, 0, 0, &inputs, nullptr, &scratch, &prep, reason, sizeof(reason)) == EU4_INVALID_INPUT, "missing retained");
+    Master null_m = master;
+    memset(reinterpret_cast<uint8_t *>(&null_m) + kGfxDrawShaderOffset, 0, sizeof(sh_p));
+    void *nmh = &null_m; GfxDrawInputs nm_in = inputs; nm_in.master = &null_m;
+    check(gfx_draw_prepare(&nmh, 0, 0, &nm_in, nullptr, &scratch, &prep, reason, sizeof(reason)) == EU4_OK && !prep.has_operation, "null shader ignores retained");
+
+    /* Constant block, extra slot, multi-slot / divisor / integer layout. */
+    Eu4ConstantBinding dummy_cb = {};
+    Eu4Program cb_prog = prog; cb_prog.constants = &dummy_cb; cb_prog.constant_count = 1;
+    GfxDrawInputs bad_in = inputs; bad_in.program = &cb_prog;
+    check(gfx_draw_prepare(&mh, 0, 0, &bad_in, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_UNSUPPORTED, "program constants");
+    int32_t bad_locs[6] = {2, 7, -1, -1, -1, -1};
+    uint8_t bad_shader[kGfxDrawShaderMinSize]; memcpy(bad_shader, shader, sizeof(shader));
+    memcpy(bad_shader + kGfxDrawShaderSlotLocationsOffset, bad_locs, sizeof(bad_locs));
+    bad_in = inputs; bad_in.shader = bad_shader;
+    Master m2 = master; const void *bs_p = bad_shader;
+    memcpy(reinterpret_cast<uint8_t *>(&m2) + kGfxDrawShaderOffset, &bs_p, sizeof(bs_p));
+    void *m2h = &m2; bad_in.master = &m2;
+    check(gfx_draw_prepare(&m2h, 0, 0, &bad_in, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_UNSUPPORTED, "extra active slot");
+    bad_in = inputs; bad_in.layout_count = 2;
+    GfxVertexLayout two[2] = {layout, layout}; bad_in.layouts = two;
+    check(gfx_draw_prepare(&mh, 0, 0, &bad_in, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_UNSUPPORTED, "multi layout");
+    GfxVertexLayout div_l = layout; div_l.divisor = 1; bad_in = inputs; bad_in.layouts = &div_l;
+    check(gfx_draw_prepare(&mh, 0, 0, &bad_in, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_UNSUPPORTED, "instanced divisor");
+    div_l = layout; div_l.integer = true; bad_in.layouts = &div_l;
+    check(gfx_draw_prepare(&mh, 0, 0, &bad_in, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_UNSUPPORTED, "integer attr");
+
+    /* Offset overflow, negative first, zero count canonical rejection, partial upload, clean unretained. */
+    div_l = layout; div_l.element_offset = INT32_MAX; bad_in = inputs; bad_in.layouts = &div_l;
+    check(gfx_draw_prepare(&mh, 0, 0, &bad_in, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_INVALID_INPUT, "offset overflow");
+    check(gfx_draw_prepare(&mh, 0, -1, &inputs, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_INVALID_INPUT, "negative first");
+    Master zero_m = master; int32_t zcnt = 0;
+    memcpy(reinterpret_cast<uint8_t *>(&zero_m) + kGfxDrawCountOffset, &zcnt, 4);
+    void *zmh = &zero_m; GfxDrawInputs z_in = inputs; z_in.master = &zero_m;
+    check(gfx_draw_prepare(&zmh, 0, 0, &z_in, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_OK &&
+          prep.operation.value.draw.draw.count == 0, "zero count prepare");
+    Eu4Buffer b0 = {{vb, sizeof(vb)}}; Eu4Liveness bal = 1;
+    Eu4Workload zw = {.buffers = &b0, .buffer_count = 1, .targets = &target, .target_count = 1, .programs = &prog, .program_count = 1};
+    Eu4AdmissionState zas = {.buffers = &b0, .buffer_alive = &bal, .buffer_count = 1};
+    check(eu4_workload_admit_operation(&zw, &zas, &prep.operation, 0, NULL, 0, reason, sizeof(reason)) == EU4_INVALID_INPUT, "zero count canonical reject");
+
+    Master partial_m = master; void *pmh = &partial_m;
+    partial_m.cb.slots[1].word_count = 4u;
+    GfxDrawInputs p_in = inputs; p_in.master = &partial_m;
+    check(gfx_draw_prepare(&pmh, 0, 0, &p_in, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_UNSUPPORTED, "partial upload");
+    Master clean_m = master; clean_m.cb.dirty = 0; void *cmh = &clean_m;
+    GfxDrawInputs c_in = inputs; c_in.master = &clean_m;
+    check(gfx_draw_prepare(&cmh, 0, 0, &c_in, &retained, &scratch, &prep, reason, sizeof(reason)) == EU4_UNSUPPORTED, "clean without retained");
+
+    /* eu4_replay_metal_incremental scope & pre-projection refusals. */
+    uint8_t rgba_seed[64] = {};
+    Eu4LifecycleFixture lf; eu4_lifecycle_fixture_init(&lf, rgba_seed);
+    Eu4Buffer lb = {{lf.full, sizeof(lf.full)}};
+    Eu4Operation lop = eu4_lifecycle_make_draw(&lf, 0, 0, 0, false, 0);
+    float dummy_u[4] = {1, 0, 0, 1};
+    Eu4Uniform l_u = {.name = "UNIFORM1[0]", .scalar = EU4_UNIFORM_FLOAT, .rows = 4,
+                      .columns = 1, .elements = 1, .data = {(const uint8_t *)dummy_u, 16}};
+    lop.value.draw.uniforms = &l_u;
+    lop.value.draw.uniform_count = 1;
+    Eu4Workload lw = {.buffers = &lb, .buffer_count = 1, .textures = &lf.blue_texture,
+                      .texture_count = 1, .targets = lf.targets, .target_count = 1,
+                      .programs = &lf.source, .program_count = 1, .operations = &lop,
+                      .operation_count = 1, .output_target = 0};
+    Eu4MetalIdentity id = {}; uint32_t ed = 99u;
+    check(eu4_replay_metal_incremental(&lw, NULL, 1u, output.UTF8String, &id, &ed, reason, sizeof(reason)) == EU4_INVALID_INPUT && ed == 0, "invalid draw_limit");
+    Eu4Texture two_tex[2] = {lf.blue_texture, {.target = 0x0DE1u}};
+    lw.textures = two_tex;
+    lw.texture_count = 2;
+    lw.targets[0].color_texture = 1;
+    check(eu4_replay_metal_incremental(&lw, NULL, UINT32_MAX, output.UTF8String, &id, &ed, reason, sizeof(reason)) == EU4_UNSUPPORTED, "aliased target refused");
+    lw.textures = &lf.blue_texture;
+    lw.texture_count = 1;
+    lw.targets[0].color_texture = -1;
+    lf.bindings[0].sampler.min_filter = 0x2700u; /* GL_NEAREST_MIPMAP_NEAREST with max_level=0 */
+    check(eu4_replay_metal_incremental(&lw, NULL, UINT32_MAX, output.UTF8String, &id, &ed, reason, sizeof(reason)) == EU4_UNSUPPORTED, "mipmapped filter refused even at max_level=0");
+    lf.bindings[0].sampler.min_filter = 0x2600u;
+    Eu4TextureLevel cube_lvl = {.level = 0, .width = 2, .height = 2, .internal_format = 0x8058u,
+                                .layout = EU4_LAYOUT_RGBA8, .row_stride = 8};
+    for (int f = 0; f < 6; f++) cube_lvl.faces[f] = {lf.blue_rgba, 16};
+    Eu4Texture cube_tex = {.target = 0x8513u, .base_level = 0, .max_level = 0,
+                           .levels = &cube_lvl, .level_count = 1};
+    lw.textures = &cube_tex;
+    check(eu4_replay_metal_incremental(&lw, NULL, UINT32_MAX, output.UTF8String, &id, &ed, reason, sizeof(reason)) == EU4_UNSUPPORTED, "cube target refused");
+    return failures ? 4 : 0;
+}
+
 
 int main(int argc, char **argv) {
     @autoreleasepool {
@@ -1618,11 +1630,13 @@ int main(int argc, char **argv) {
         NSString *output = nil;
         bool capture = false, depth = false, rgb_texture = false, drawable = false;
         CaptureControl control = CaptureControl::Single;
-        bool incremental = false;
+        bool incremental = false, engine_draw_unit = false;
         bool cube_observation = false, preexisting_error = false;
         for (int i = 1; i < argc; i++) {
             NSString *flag = [NSString stringWithUTF8String:argv[i]];
             if ([flag isEqualToString:@"--incremental"]) incremental = true;
+            else if ([flag isEqualToString:@"--engine-draw-unit"])
+                engine_draw_unit = true;
             else if ([flag isEqualToString:@"--capture"]) capture = true;
             else if ([flag isEqualToString:@"--continuous"]) control = CaptureControl::Continuous;
             else if ([flag isEqualToString:@"--unpack"]) control = CaptureControl::Unpack;
@@ -1641,7 +1655,7 @@ int main(int argc, char **argv) {
                 return 2;
             }
         }
-        if (input == nil || output == nil) {
+        if (output == nil || (!engine_draw_unit && input == nil)) {
             fprintf(stderr,
                     "usage: %s --input <fixture-dir> --out <dir>\n"
                     "       %s --capture [--depth] [--rgb-texture] "
@@ -1653,6 +1667,9 @@ int main(int argc, char **argv) {
                                   withIntermediateDirectories:YES
                                                    attributes:nil
                                                         error:NULL];
+        if (engine_draw_unit) {
+            return run_engine_draw_unit(output);
+        }
         if (incremental) {
             int gl = run_incremental_control(input, output);
             int metal = run_incremental_metal(input, output);
