@@ -1,8 +1,16 @@
 # Stage E.0 — Decoupled Feasibility and Discovery
 
-**Status:** [E.0a complete](../knowledge/gfx/e0a-draw-abi.md). E.0b–E.0d retain their separate scopes. Bounded live-session authorization under `AGENTS.md` §12 applies to any original-EU4 observation run.
+**Status:** E.0a–E.0d research complete within the scopes below. Downstream implementation and live execution require their existing approvals.
 
-**Base:** `origin/redevelopment` at `dd523c37`.
+- [E.0a](../knowledge/gfx/e0a-draw-abi.md) establishes the retained first-draw ABI and scoped offline draw-seam contract for E.1.
+- [E.0b](../knowledge/renderer/e0b-shader-discovery.md) establishes the initial shader admission design for the retained interfaces, artifact joins and per-program loader bound. E.3b still verifies the first live shader path and header readers.
+- [E.0c](../knowledge/renderer/e0c-profiler-availability.md) verifies Rosetta profiler and timestamp signal. Representative performance measurements, timing coverage and observer overhead remain Step 2 work.
+- [E.0d](../knowledge/gfx/e0d-live-patching-abi.md) establishes static patching and dispatch feasibility for the pinned startup scope. E.3a still verifies runtime Rosetta enforcement and operational teardown.
+
+**Roadmap base:** `dd523c37`. PR #341 accepted the roadmap at merge
+`8110e76b`. PR #342 accepted E.0a at merge `9aa31e18`, the shared E.0b–E.0d research code baseline. The diff between the roadmap base and the research baseline changes documentation only.
+
+Bounded live-session authorization under `AGENTS.md` §12 applies to any original-EU4 observation run.
 
 ---
 
@@ -51,7 +59,6 @@ Because `tools/shader_translate.py:_program_interface` derives `flip_v` sampler 
 | --- | --- | --- |
 | `tools/shader_translate.py` (`_program_interface`) | **Existing verified** | `tools/shader_translate.py` (reused verbatim; no new dataclasses) |
 | Static dossiers & contracts | **Existing verified** | `docs/knowledge/gfx/*`, `docs/knowledge/functions/*` |
-| E.0a–E.0d findings | **Evidence-dependent** | Knowledge-base Markdown notes in `docs/knowledge/` |
 
 **LOC & retirement accounting (`AGENTS.md` §8):**
 - **Added:** `0` production, enabling, or test source LOC (Markdown knowledge notes only; no permanent Python research schemas).
@@ -59,7 +66,7 @@ Because `tools/shader_translate.py:_program_interface` derives `flip_v` sampler 
 
 ---
 
-## 4. Compact 5-Field Work Orders (E.0a, E.0b, E.0c, E.0d)
+## 4. Original discovery work orders
 
 ### E.0a — First Draw & `_GfxDraw` ABI (Complete)
 ```text
