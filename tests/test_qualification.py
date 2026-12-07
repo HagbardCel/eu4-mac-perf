@@ -489,12 +489,16 @@ except PermissionError: print('child-denied')
                 qualify.CASES["engine-seam-gfx-draw"])[1]["references"]},
             {"after-refusal.bgra", "result.bgra"})
 
-        # Malformed shader declarations fail with invalid_provenance (E1-R13).
-        with self.assertRaises(qualify.QualificationProblem) as malformed:
-            qualify._extract_c_shader(
-                "static const char eu4_lifecycle_vertex_glsl[] = unquoted;",
-                "eu4_lifecycle_vertex_glsl")
-        self.assertEqual(malformed.exception.status, "invalid_provenance")
+        # Malformed shader declarations fail with invalid_provenance (E1-R13, E1-S07).
+        for snippet in (
+            "static const char eu4_lifecycle_vertex_glsl[] = unquoted;",
+            "static const char eu4_lifecycle_vertex_glsl[] = 123;\n\n",
+            'static const char eu4_lifecycle_vertex_msl[] = R"MSL(unterminated;',
+        ):
+            with self.assertRaises(qualify.QualificationProblem) as malformed:
+                qualify._extract_c_shader(
+                    snippet, snippet.split("char ")[1].split("[")[0])
+            self.assertEqual(malformed.exception.status, "invalid_provenance")
 
         # Tampered fixture source triggers invalid_provenance before compilation.
         tampered = self.worktree()

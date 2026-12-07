@@ -123,8 +123,8 @@ static int run_lifecycle_mode(NSString *output, NSString *mode, bool omit_update
             for (const Eu4Operation &op : ops) {
                 status = metal_incremental_execute(resources, &op, cmd, reason, sizeof(reason));
                 if (status != EU4_OK) return;
+                if (op.kind == EU4_OP_DRAW) encoded_draws++;
             }
-            encoded_draws++;
             status = eu4_metal_submit_and_read(resources, cmd, target, 4, 4,
                                                output.UTF8String, filename,
                                                &submissions, reason, sizeof(reason));
@@ -139,18 +139,24 @@ static int run_lifecycle_mode(NSString *output, NSString *mode, bool omit_update
                                 .value = {.texture_update = {t, 0, {p, 16}}}};
         };
 
+        Eu4Attribute live_attr = {};
+        Eu4TextureBinding live_binding = {};
+        auto make_draw = [&](uint32_t target, uint32_t v, uint32_t t, bool idx, uint32_t i) {
+            return eu4_lifecycle_make_draw(&fixture, &live_attr, v, &live_binding, t, target, idx, i);
+        };
+
         run_phase(0, "centre-blue.bgra",
-                  {eu4_lifecycle_make_draw(&fixture, 0, vb, tex, false, 0)});
+                  {make_draw(0, vb, tex, false, 0)});
         run_phase(0, "full-blue.bgra",
                   {op_buf_up(vb, fixture.full, sizeof(fixture.full)),
-                   eu4_lifecycle_make_draw(&fixture, 0, vb, tex, false, 0)});
+                   make_draw(0, vb, tex, false, 0)});
         if (omit_update) {
             run_phase(0, "texture-updated.bgra",
-                      {eu4_lifecycle_make_draw(&fixture, 0, vb, tex, false, 0)});
+                      {make_draw(0, vb, tex, false, 0)});
         } else {
             run_phase(0, "texture-updated.bgra",
                       {op_tex_up(tex, fixture.green_rgba),
-                       eu4_lifecycle_make_draw(&fixture, 0, vb, tex, false, 0)});
+                       make_draw(0, vb, tex, false, 0)});
         }
         if (status == EU4_OK) {
             status = metal_incremental_create_buffer(
@@ -159,10 +165,10 @@ static int run_lifecycle_mode(NSString *output, NSString *mode, bool omit_update
             require_index(ib == 1u, "index buffer index mismatch");
         }
         run_phase(1, "index-before.bgra",
-                  {eu4_lifecycle_make_draw(&fixture, 1, vb, tex, true, ib)});
+                  {make_draw(1, vb, tex, true, ib)});
         run_phase(1, "index-after.bgra",
                   {op_buf_up(ib, fixture.full_indices, sizeof(fixture.full_indices)),
-                   eu4_lifecycle_make_draw(&fixture, 1, vb, tex, true, ib)});
+                   make_draw(1, vb, tex, true, ib)});
 
         if (status == EU4_OK) {
             id<MTLCommandBuffer> cmd = [queue commandBuffer];
@@ -194,23 +200,23 @@ static int run_lifecycle_mode(NSString *output, NSString *mode, bool omit_update
                 require_index(repl_tex == 1u, "replacement sampled texture index mismatch");
             }
             if (status == EU4_OK) {
-                Eu4Operation bad_vb = eu4_lifecycle_make_draw(&fixture, 0, vb, repl_tex, false, 0);
+                Eu4Operation bad_vb = make_draw(0, vb, repl_tex, false, 0);
                 require_index(metal_incremental_execute(resources, &bad_vb, cmd, reason, sizeof(reason)) ==
                                   EU4_INVALID_INPUT,
                               "retired vertex buffer was admitted");
             }
             if (status == EU4_OK) {
-                Eu4Operation bad_tex = eu4_lifecycle_make_draw(&fixture, 0, repl_vb, tex, false, 0);
+                Eu4Operation bad_tex = make_draw(0, repl_vb, tex, false, 0);
                 require_index(metal_incremental_execute(resources, &bad_tex, cmd, reason, sizeof(reason)) ==
                                   EU4_INVALID_INPUT,
                               "retired sampled texture was admitted");
             }
             if (status == EU4_OK) {
                 reason[0] = '\0';
-                Eu4Operation final_draw = eu4_lifecycle_make_draw(&fixture, 0, repl_vb, repl_tex, false, 0);
+                Eu4Operation final_draw = make_draw(0, repl_vb, repl_tex, false, 0);
                 status = metal_incremental_execute(resources, &final_draw, cmd, reason, sizeof(reason));
                 if (status == EU4_OK) {
-                    encoded_draws++;
+                    if (final_draw.kind == EU4_OP_DRAW) encoded_draws++;
                     status = eu4_metal_submit_and_read(resources, cmd, 0, 4, 4,
                                                        output.UTF8String, "result.bgra",
                                                        &submissions, reason, sizeof(reason));
@@ -281,49 +287,82 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
             return reinterpret_cast<const uint8_t *>(&f.master)[off];
         };
 
+        /* Coherent 10-vec4 over-capacity control (E1-S01): setter writes word_count=10,
+           header declares 40 dwords over a readable 160-byte payload, while scratch caps at 144. */
+        uint8_t over_payload[160] = {};
+        Eu4EngineFixture::CbHeader over_hdr = {40u, 0u, over_payload};
+        gfx_set_constant_buffer(&f.cb_handle, &over_hdr, 1u, kSelectorReadFromBuffer);
+        Eu4EngineFixture::Master m_snap = f.master;
+        GfxRetainedUniforms r_snap = f.retained;
         GfxDrawInputs over = f.inputs;
-        over.uniform.vec4_count = 10;
+        over.uniform = {.location = 7, .vec4_count = 10u,
+                        .cb_header = &over_hdr, .cb_header_size = sizeof(over_hdr),
+                        .cb_payload = over_payload, .cb_payload_size = sizeof(over_payload)};
         require_ctrl(gfx_draw_prepare(&f.master_handle, 0, 0, &over, &f.retained,
                                       &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
                              EU4_UNSUPPORTED &&
                          !f.prepared.has_operation && guarded.head == kCanary &&
-                         guarded.tail == kCanary,
+                         guarded.tail == kCanary &&
+                         memcmp(&f.master, &m_snap, sizeof(f.master)) == 0 &&
+                         memcmp(&f.retained, &r_snap, sizeof(f.retained)) == 0,
                      "10-vec4 canary control failed");
+        gfx_set_constant_buffer(&f.cb_handle, &f.cb_hdr, 1u, kSelectorReadFromBuffer);
 
-        require_ctrl(gfx_draw_prepare(&f.master_handle, 3, 0, &f.inputs, &f.retained,
-                                      &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
-                             EU4_OK &&
-                         f.prepared.has_operation && f.prepared.operation.value.draw.draw.count == 3u,
-                     "explicit count override failed");
+        if (status == EU4_OK) {
+            m_snap = f.master;
+            r_snap = f.retained;
+            require_ctrl(gfx_draw_prepare(&f.master_handle, 3, 0, &f.inputs, &f.retained,
+                                          &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
+                                 EU4_OK &&
+                             f.prepared.has_operation && f.prepared.operation.value.draw.draw.count == 3u &&
+                             memcmp(&f.master, &m_snap, sizeof(f.master)) == 0 &&
+                             memcmp(&f.retained, &r_snap, sizeof(f.retained)) == 0,
+                         "explicit count override failed");
+        }
 
-        Eu4EngineFixture::Master null_m = f.master;
-        memset(reinterpret_cast<uint8_t *>(&null_m) + kGfxDrawShaderOffset, 0, sizeof(const void *));
-        Eu4EngineFixture::Master null_snap = null_m;
-        GfxRetainedUniforms ret_snap = f.retained;
-        GfxDrawInputs null_in = f.inputs;
-        null_in.master = &null_m;
-        void *null_h = &null_m;
-        require_ctrl(gfx_draw_prepare(&null_h, 0, 0, &null_in, &f.retained, &guarded.scratch,
-                                      &f.prepared, reason, sizeof(reason)) == EU4_OK &&
-                         !f.prepared.has_operation && memcmp(&null_m, &null_snap, sizeof(null_m)) == 0 &&
-                         memcmp(&f.retained, &ret_snap, sizeof(f.retained)) == 0,
-                     "null-shader snapshot control failed");
+        if (status == EU4_OK) {
+            Eu4EngineFixture::Master null_m = f.master;
+            memset(reinterpret_cast<uint8_t *>(&null_m) + kGfxDrawShaderOffset, 0, sizeof(const void *));
+            Eu4EngineFixture::Master null_snap = null_m;
+            GfxRetainedUniforms ret_snap = f.retained;
+            GfxDrawInputs null_in = f.inputs;
+            null_in.master = &null_m;
+            void *null_h = &null_m;
+            require_ctrl(gfx_draw_prepare(&null_h, 0, 0, &null_in, &f.retained, &guarded.scratch,
+                                          &f.prepared, reason, sizeof(reason)) == EU4_OK &&
+                             !f.prepared.has_operation && memcmp(&null_m, &null_snap, sizeof(null_m)) == 0 &&
+                             memcmp(&f.retained, &ret_snap, sizeof(f.retained)) == 0,
+                         "null-shader snapshot control failed");
+        }
 
-        Eu4SamplerBinding syn_s = {.name = "tex0", .unit = 0};
-        Eu4TextureBinding syn_t = {.unit = 0, .texture_index = 0};
-        GfxDrawInputs samp_in = f.inputs;
-        samp_in.samplers = &syn_s;
-        samp_in.sampler_count = 1;
-        samp_in.texture_bindings = &syn_t;
-        samp_in.texture_binding_count = 1;
-        require_ctrl(gfx_draw_prepare(&f.master_handle, 0, 0, &samp_in, &f.retained,
-                                      &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
-                             EU4_OK &&
-                         f.prepared.operation.value.draw.sampler_count == 1 &&
-                         f.prepared.operation.value.draw.texture_binding_count == 1 &&
-                         f.prepared.operation.value.draw.samplers[0].unit == 0 &&
-                         f.prepared.operation.value.draw.texture_bindings[0].texture_index == 0,
-                     "synthetic sampler prepare check failed");
+        /* Complete sampler preparation-only control (E1-S04), never encoded against engine shader. */
+        if (status == EU4_OK) {
+            Eu4SamplerBinding syn_s = {.name = "MapSampler", .unit = 0};
+            Eu4TextureBinding syn_t = {.unit = 0, .texture_index = 3u,
+                                       .sampler = eu4_lifecycle_nearest_sampler()};
+            GfxDrawInputs samp_in = f.inputs;
+            samp_in.samplers = &syn_s;
+            samp_in.sampler_count = 1;
+            samp_in.texture_bindings = &syn_t;
+            samp_in.texture_binding_count = 1;
+            m_snap = f.master;
+            r_snap = f.retained;
+            const Eu4DrawOperation &samp_draw = f.prepared.operation.value.draw;
+            require_ctrl(gfx_draw_prepare(&f.master_handle, 0, 0, &samp_in, &f.retained,
+                                          &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
+                                 EU4_OK &&
+                             samp_draw.sampler_count == 1 && samp_draw.samplers == &guarded.scratch.sampler &&
+                             samp_draw.texture_binding_count == 1 &&
+                             samp_draw.texture_bindings == &guarded.scratch.texture_binding &&
+                             strcmp(samp_draw.samplers[0].name, syn_s.name) == 0 &&
+                             samp_draw.samplers[0].unit == 0 && samp_draw.texture_bindings[0].unit == 0 &&
+                             samp_draw.texture_bindings[0].texture_index == 3u &&
+                             memcmp(&samp_draw.texture_bindings[0].sampler, &syn_t.sampler,
+                                    sizeof(syn_t.sampler)) == 0 &&
+                             memcmp(&f.master, &m_snap, sizeof(f.master)) == 0 &&
+                             memcmp(&f.retained, &r_snap, sizeof(f.retained)) == 0,
+                         "synthetic sampler prepare check failed");
+        }
 
         auto verify_prepared = [&](const uint8_t *expected_uniform) {
             const Eu4DrawOperation &d = f.prepared.operation.value.draw;
@@ -333,6 +372,7 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
                    d.attributes[0].buffer_index == vb_index && d.samplers == nullptr &&
                    d.sampler_count == 0 && d.texture_bindings == nullptr &&
                    d.texture_binding_count == 0 && d.uniform_count == 1 &&
+                   strcmp(d.uniforms[0].name, "UNIFORM1[0]") == 0 &&
                    d.uniforms[0].data.data == guarded.scratch.uniform_bytes.data() &&
                    d.uniforms[0].data.size == 144u &&
                    guarded.scratch.uniform_used_bytes == 144u &&
@@ -342,18 +382,23 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
         auto run_region = [&](id<MTLCommandBuffer> cmd, int32_t vx, int32_t vy,
                               const uint8_t *exp_prep, const uint8_t *exp_ret,
                               uint8_t exp_cb_dirty, uint8_t exp_vb_dirty, bool mutate_cpu) {
+            if (status != EU4_OK) return;
             require_ctrl(read_byte(kDirtyOffset) == exp_cb_dirty &&
                              read_byte(kGfxDrawVertexDirtyOffset) == exp_vb_dirty,
                          "unexpected dirty state before draw");
             f.inputs.state.viewport[0] = vx;
             f.inputs.state.viewport[1] = vy;
+            m_snap = f.master;
+            r_snap = f.retained;
             if (status == EU4_OK) {
                 status = gfx_draw_prepare(&f.master_handle, 0, 0, &f.inputs, &f.retained,
                                           &guarded.scratch, &f.prepared, reason, sizeof(reason));
             }
             require_ctrl(verify_prepared(exp_prep) &&
                              read_byte(kDirtyOffset) == exp_cb_dirty &&
-                             read_byte(kGfxDrawVertexDirtyOffset) == exp_vb_dirty,
+                             read_byte(kGfxDrawVertexDirtyOffset) == exp_vb_dirty &&
+                             memcmp(&f.master, &m_snap, sizeof(f.master)) == 0 &&
+                             memcmp(&f.retained, &r_snap, sizeof(f.retained)) == 0,
                          "prepare verification failed");
             if (mutate_cpu) {
                 memset(f.mutable_payload, 0, 144);
@@ -370,14 +415,15 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
                 gfx_draw_commit_state(&f.master_handle, &f.retained, &f.prepared);
             }
             memset(guarded.scratch.uniform_bytes.data(), 0x5A, 144);
-            require_ctrl(f.retained.initialized && f.retained.byte_count == 144 &&
+            require_ctrl(f.retained.initialized && f.retained.shader == f.shader &&
+                             f.retained.program_index == 0u && f.retained.byte_count == 144 &&
                              memcmp(f.retained.bytes.data(), exp_ret, 144) == 0 &&
                              read_byte(kDirtyOffset) == 0 &&
                              read_byte(kGfxDrawVertexDirtyOffset) == 0,
                          "post-commit state verification failed");
         };
 
-        id<MTLCommandBuffer> cmd1 = [queue commandBuffer];
+        id<MTLCommandBuffer> cmd1 = status == EU4_OK ? [queue commandBuffer] : nil;
         require_ctrl(cmd1 != nil, "missing command buffer 1");
         f.inputs.state.viewport[2] = 2;
         f.inputs.state.viewport[3] = 2;
@@ -387,17 +433,21 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
         run_region(cmd1, 2, 2, f.payload_a, f.payload_a, 0, 0, false);
 
         /* Rebind B and verify invalid program is refused without GPU side effect. */
-        gfx_set_constant_buffer(&f.cb_handle, &f.cb_hdr, 1u, kSelectorReadFromBuffer);
-        f.inputs.state.viewport[0] = 0;
-        f.inputs.state.viewport[1] = 0;
         if (status == EU4_OK) {
+            gfx_set_constant_buffer(&f.cb_handle, &f.cb_hdr, 1u, kSelectorReadFromBuffer);
+            f.inputs.state.viewport[0] = 0;
+            f.inputs.state.viewport[1] = 0;
+            m_snap = f.master;
+            r_snap = f.retained;
             status = gfx_draw_prepare(&f.master_handle, 0, 0, &f.inputs, &f.retained,
                                       &guarded.scratch, &f.prepared, reason, sizeof(reason));
+            require_ctrl(verify_prepared(f.payload_b) &&
+                             read_byte(kDirtyOffset) == 1 &&
+                             read_byte(kGfxDrawVertexDirtyOffset) == 0 &&
+                             memcmp(&f.master, &m_snap, sizeof(f.master)) == 0 &&
+                             memcmp(&f.retained, &r_snap, sizeof(f.retained)) == 0,
+                         "pending B prepare mismatch");
         }
-        require_ctrl(verify_prepared(f.payload_b) &&
-                         read_byte(kDirtyOffset) == 1 &&
-                         read_byte(kGfxDrawVertexDirtyOffset) == 0,
-                     "pending B prepare mismatch");
         if (status == EU4_OK) {
             Eu4EngineFixture::Master m_snap = f.master;
             GfxRetainedUniforms r_snap = f.retained;
@@ -420,7 +470,7 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
                                                reason, sizeof(reason));
         }
 
-        id<MTLCommandBuffer> cmd2 = [queue commandBuffer];
+        id<MTLCommandBuffer> cmd2 = status == EU4_OK ? [queue commandBuffer] : nil;
         require_ctrl(cmd2 != nil, "missing command buffer 2");
         run_region(cmd2, 0, 0, f.payload_b, f.payload_b, 1, 0, false);
         memcpy(f.mutable_payload, f.payload_a, 144);

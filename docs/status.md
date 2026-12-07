@@ -13,12 +13,12 @@ qualification cases alongside the ten existing ordered/function cases.
 
 | Record | Result |
 | --- | --- |
-| Authentic incremental replay scope | Replays only the isolated single-draw `offscreen-isolated-capture` (`original-eu4`) workload unchanged via `incremental-metal-draw-{x86_64,arm64}` through `eu4_replay_metal_incremental` (with strict seeded linear RGBA8 target, non-aliased single-level `GL_NEAREST` texture, pre-projection mip-chain, non-indexed draw and omission controls). Does not establish multi-draw or live engine execution. |
-| Synthetic lifecycle fixture | `incremental-metal-lifecycle` verifies incremental resource creation (exact append indices `vb=0, tex=0, ib=1, repl_vb=2, repl_tex=1`), buffer/texture/index updates, omitted-update negative control, destruction, retired-identity refusal and `6/6` submission/draw counts across six pinned phases. Synthetic evidence only. |
-| Synthetic `_GfxDraw` seam fixture | `engine-seam-gfx-draw` exercises `gfx_draw_prepare`/`gfx_draw_commit_state` across a 4-region dirty/clean/retain/CPU-mutation control, explicit count override, 10-vec4 canary guard, null-shader no-op, refused `program=99` intermediate readback `after-refusal.bgra` (red A/A top, black bottom) on `cmd1`, and final `result.bgra` A/A/B/B on `cmd2` (`submissions=2, encoded_draws=4`). Synthetic evidence only. |
-| Fault-injection & unit controls | Intentionally encoding the refused draw into `cmd1` failed `after-refusal.bgra` (`4` green pixels in bottom-left) while leaving `result.bgra` exact (`0` mismatched pixels). Native `--engine-draw-unit` checks pass on both `arm64` and `x86_64` (including `EU4_ATTACHMENT_CLEAR`, aliasing, filter/cube, retention-identity and no-mutation commit/prepare controls). |
+| Authentic incremental replay scope | Replays the isolated single-draw `offscreen-isolated-capture` (`original-eu4`) draw, state and resource payloads unchanged via `incremental-metal-draw-{x86_64,arm64}` while applying the approved `max_level = 0` texture-descriptor projection after pre-projection `eu4_gfx_mip_chain` validation (non-indexed draw, seeded single-sample linear RGBA8 target, non-aliased single-level `GL_NEAREST` texture, omission control). Does not establish multi-draw or live engine execution. |
+| Synthetic lifecycle fixture | `incremental-metal-lifecycle` verifies incremental resource creation (exact append indices `vb=0, tex=0, ib=1, repl_vb=2, repl_tex=1`), buffer/texture/index updates, omitted-update negative control, destruction, retired-identity refusal and `6/6` submission/draw counts (counted per executed `EU4_OP_DRAW`) across six pinned phases. Synthetic evidence only. |
+| Synthetic `_GfxDraw` seam fixture | `engine-seam-gfx-draw` exercises `gfx_draw_prepare`/`gfx_draw_commit_state` across a 4-region dirty/clean/retain/CPU-mutation control with pre/post-prepare non-mutation snapshots, explicit count override, coherent 10-vec4 canary guard, null-shader no-op, complete unit-0 sampler prepare check, refused `program=99` intermediate readback `after-refusal.bgra` (red A/A top, black bottom) on `cmd1`, and final `result.bgra` A/A/B/B on `cmd2` (`submissions=2, encoded_draws=4`). Synthetic evidence only. |
+| Fault-injection & unit controls | Intentionally encoding the refused draw into `cmd1` failed `after-refusal.bgra` (`4` green pixels in bottom-left) while leaving `result.bgra` exact (`0` mismatched pixels). Bypassing the 9-vec4 capacity check triggered ASan `heap-buffer-overflow` (160B write on 496B `GfxDrawScratch`), failed canary controls on host/unit (`"10-vec4 canary control failed"` / `"coherent over-capacity canary intact"`). Restoring the old fall-through `gfx_draw_commit_state` bug failed the repaired E1-S02 regression control (`"invalid commit leaves dirty flags and retained untouched"`). Native `--engine-draw-unit` checks pass on both `arm64` and `x86_64`. |
 | Development qualification (`--self-test`) | 14/14 mandatory cases `exact`; aggregate verdict `fail` with `independent: false` by design. |
-| Independent qualification & budget | **Pending.** Independent aggregate `pass` requires an approved clean validator revision containing the Stage E.1 `validation/` suite and explicit operator approval of the consolidated complexity envelope (`+2,017` net LOC over `f473d4ed`, down `-142` from reviewed PR #346 head `8d513918`; [budget.md](budget.md#stage-e1-corrective-census)). |
+| Independent qualification & budget | **Pending.** Independent aggregate `pass` requires an approved clean validator revision containing the Stage E.1 `validation/` suite and explicit operator approval of the consolidated complexity envelope (`+2,075` net LOC over `f473d4ed`, down `−84` from `8d513918`; [budget.md](budget.md#stage-e1-corrective-census)). |
 
 <a id="continuous-rendering-acquisition-draft"></a>
 
@@ -686,20 +686,22 @@ The authentic inventory result is a translation-coverage result. It does not
 establish that every translated program renders correctly, and the remaining
 evidence contradiction is not resolved by tooling.
 
-## Authoritative independent qualification
+## Authoritative independent qualification (historical 10-case receipts)
 
 The [final acquisition acceptance](#final-acquisition-acceptance) records
-the latest receipt for PR #340. The integrated Phase C closure
+the latest receipt for PR #340 (`11dede72`), and the integrated Phase C closure
 qualification used `59db65bd` as candidate and validator in distinct clean checkouts,
 report SHA-256 `6826f6f130ce6d7751783172fd9c486ded3eadfba4117a894c65647ef4dfba07`.
-The `62294822` consolidated redevelopment receipt and the G2 infrastructure
-receipt are historical. The mandatory corpus establishes ordered rendering
-regression acceptance; incremental execution remains development-verified.
+Both historical receipts cover only the prior ten-case mandatory corpus and do
+not qualify the fourteen-case Stage E.1 implementation; incremental execution and
+the E.1 engine seam remain development-verified (`--self-test`) pending an
+approved clean validator revision.
 
-The ten mandatory cases all returned `exact` with `independent: true`,
-`focused: false` and aggregate verdict `pass`. The retained report records the
-candidate and validator commits, both clean checkout identities, the compiler
-and SDK identities, the evidence root and the per-case observations.
+In those historical ten-case receipts, those ten mandatory cases returned `exact`
+with `independent: true`, `focused: false` and aggregate verdict `pass`. Each
+retained report records the candidate and validator commits, both clean checkout
+identities, the compiler and SDK identities, the evidence root and the per-case
+observations.
 
 ## Historical receipt index
 

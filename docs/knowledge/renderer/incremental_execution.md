@@ -65,13 +65,14 @@ tables, and each newly supplied operation is admitted against those tables.
   path; incremental presentation and frame semantics remain adapter concerns and
   are not established here.
 - **Single-draw incremental replay admission (`eu4_replay_metal_incremental`).**
-  Restricted to the isolated capture contract: one non-indexed, non-instanced
-  draw to a single seeded single-sample linear `RGBA8` (`0x8058`) output target
-  with no depth/stencil and `color_texture < 0`, one buffer, one single-level
-  uncompressed 2D `GL_NEAREST` `RGBA8` texture bound at unit 0 (refusing
-  target-backed aliasing and validating pre-projection mip chains via
-  `eu4_gfx_mip_chain`), one enabled non-integer divisor-0 slot-0 vertex attribute
-  with positive stride, and one ordinary float vector uniform. Non-seeded
+  Restricted to the isolated capture contract: preserves the original draw,
+  state and resource payloads while projecting `texture.max_level = 0` after
+  pre-projection `eu4_gfx_mip_chain` validation. Admits only one non-indexed,
+  non-instanced draw to a single seeded single-sample linear `RGBA8` (`0x8058`)
+  output target with no depth/stencil and `color_texture < 0`, one buffer, one
+  single-level uncompressed 2D `GL_NEAREST` `RGBA8` texture bound at unit 0
+  (refusing target-backed aliasing), one enabled non-integer divisor-0 slot-0
+  vertex attribute with positive stride, and one ordinary float vector uniform. Non-seeded
   targets, `draw_limit` values outside `{0, UINT32_MAX}` and non-matching
   filters/targets are refused explicitly. See
   [E0a draw ABI](../gfx/e0a-draw-abi.md) for the pure C++20 `_GfxDraw`

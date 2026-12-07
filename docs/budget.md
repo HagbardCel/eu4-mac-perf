@@ -419,32 +419,42 @@ add five net lines and the maintained lifecycle control adds 75.
 ## Stage E.1 corrective census
 
 Measured on `feat/stage-e1` against redevelopment base `f473d4ed` (`36,030`
-maintained LOC) and reviewed PR #346 head `8d513918` (`38,189` LOC, `+2,159`).
-Consolidating duplicated queue/submit helpers, host fixture setup and
-synthetic reference metadata reduced enabling growth by `232` lines (`−72`
-in `gfx_draw` and `−282` in `validation/`) relative to `8d513918`, while adding
-all requested correctness controls (`after-refusal.bgra`, exact creation
-indices, non-seed/filter/cube admission checks, submission/draw-count gating,
-`invalid_provenance` guard and expanded unit/qualification regression tests)
-yielded `+162` test lines and `+50` adapter/replay scope checks:
+maintained LOC) and the previously reviewed revisions (`8d513918`: `38,189`
+LOC, `+2,159`; `a94d6d98`: `38,047` LOC, `+2,017`). Separately accounting
+for each domain category relative to `8d513918`:
 
-| Responsibility | Files | vs `f473d4ed` | vs `8d513918` | Classification |
-| --- | --- | ---: | ---: | --- |
-| Engine draw seam | `renderer/engine/gfx_draw.{hpp,cpp}` | +401 | −72 | Scientific (`engine`) |
-| Incremental Metal replay & queue/submit helpers | `renderer/adapter{.h,_io.h,_metal.mm}` | +303 | +50 | Enabling (`acquisition`) |
-| Trusted host & typed fixture consolidation | `validation/{host.mm,lifecycle_fixture.h}` | +711 | −268 | Enabling (`qualification`) |
-| Synthetic provenance, runners & 4 cases | `validation/qualify.py` | +364 | −14 | Enabling (`qualification`) |
-| Build target wiring | `CMakeLists.txt` | +3 | 0 | Enabling (`build`) |
-| Unit & qualification regression controls | `tests/{direct_workload.mm,test_qualification.py,test_rendering.py}` | +235 | +162 | Tests (`tests`) |
-| **Maintained total** | **12 files** | **+2,017** | **−142** | **38,047 LOC** |
+- **Scientific production (`engine`):** reduced by `72` lines (`473 -> 401`)
+  by tightening `gfx_draw.{hpp,cpp}` while deriving `UNIFORM1[0]` internally
+  and validating commit snapshots before clearing dirty flags.
+- **Enabling infrastructure (`acquisition`, `qualification`, `build`):**
+  reduced by `211` net lines (`1,613 -> 1,402`): consolidating queue/submit
+  helpers (`adapter{.h,_io.h,_metal.mm}` `+303` vs base), simplifying the
+  translation-only input in `validation/qualify.py` (`+324` vs base, `−54` vs
+  `8d513918`), and unifying lifecycle fixture setup (`−268` vs `8d513918` in
+  `validation/{host.mm,lifecycle_fixture.h}`, net `+711 -> +772` after adding
+  S01/S03/S04/S06 coherent checks and non-mutating snapshot guards).
+- **Tests (`tests/`):** increased by `199` lines (`73 -> 272`) across
+  `tests/{direct_workload.mm,test_qualification.py,test_rendering.py}` to
+  cover all E.1 negative, admission-order, capacity, malformed-commit, and
+  provenance regression controls.
+
+| Responsibility | Files | vs `f473d4ed` | vs `8d513918` | vs `a94d6d98` | Classification |
+| --- | --- | ---: | ---: | ---: | --- |
+| Engine draw seam | `renderer/engine/gfx_draw.{hpp,cpp}` | +401 | −72 | 0 | Scientific (`engine`) |
+| Incremental Metal replay & queue/submit helpers | `renderer/adapter{.h,_io.h,_metal.mm}` | +303 | +50 | 0 | Enabling (`acquisition`) |
+| Trusted host & typed fixture consolidation | `validation/{host.mm,lifecycle_fixture.h}` | +772 | −207 | +61 | Enabling (`qualification`) |
+| Synthetic provenance, minimal translation input & 4 cases | `validation/qualify.py` | +324 | −54 | −40 | Enabling (`qualification`) |
+| Build target wiring | `CMakeLists.txt` | +3 | 0 | 0 | Enabling (`build`) |
+| Unit & qualification regression controls | `tests/{direct_workload.mm,test_qualification.py,test_rendering.py}` | +272 | +199 | +37 | Tests (`tests`) |
+| **Maintained total** | **12 files** | **+2,075** | **−84** | **+58** | **38,105 LOC** |
 
 - **Candidate deployment/qualification closure (`compile_metal`):** `+401` LOC
   (`renderer/engine/gfx_draw.{hpp,cpp}` only; `metal/backend.mm` and
   `gfx_set_constant_buffer.{hpp,cpp}` are unchanged).
 - **Deviation vs plan (`+575` upper estimate):** Remaining enabling growth
-  (`+1,381` total: `+303` adapter scope/queue helpers, `+711` native typed
-  fixtures/controls in `validation/{host.mm,lifecycle_fixture.h}`, `+364`
+  (`+1,402` total: `+303` adapter scope/queue helpers, `+772` native typed
+  fixtures/controls in `validation/{host.mm,lifecycle_fixture.h}`, `+324`
   provenance verification and canonical translation input in `qualify.py`, `+3`
-  build) reflects concrete mandatory Stage E.1 deliverables (E1-R02..R14) rather
-  than speculative abstraction and awaits explicit operator approval before
-  merge.
+  build) reflects concrete mandatory Stage E.1 deliverables (E1-R02..R14 and
+  E1-S01..S08) rather than speculative abstraction and awaits explicit operator
+  approval before merge.

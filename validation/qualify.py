@@ -81,15 +81,15 @@ ENGINE_FRAGMENT_GLSL = (
     b"void main(){ gl_FragColor = UNIFORM1[8]; }\n"
 )
 ENGINE_TRANSLATION_INPUT_SHA256 = (
-    "87607e7b680f83916025a0421e29a4014f6610e2cc4371d47a95578d9f449a59"
+    "da1f8ef12b8ed7c69296bd3111cb5169e77ecf1de853dfa952cb4866859b164b"
 )
 
 TYPED_FIXTURE_SOURCES = {
     "validation/lifecycle_fixture.h": (
-        "3bfbfa07ae4a13e5f4bfd7e53d973208fa76e8fc730eed34db34cd48ecda67bf"
+        "a81592b2dbeed2714db36d4f2198dab3ab1a1e5cfe30c3b216a75f1db7b1377e"
     ),
     "validation/host.mm": (
-        "76b7a8d58bbe9e35a94dad65edb0028705f87e3626ba9fbec0831b85eb485b61"
+        "5aecabd499d8bc6c5f524e2c80d59b4983f2f2c9cc95951797be0ad2e768c94e"
     ),
 }
 
@@ -675,28 +675,26 @@ def _extract_c_shader(text: str, name: str) -> bytes:
     try:
         body = text.split(f"{name}[] =", 1)[1].lstrip()
         if body.startswith('R"MSL('):
-            return body.split('R"MSL(', 1)[1].split(')MSL";', 1)[0].encode()
+            inner, _ = body.split('R"MSL(', 1)[1].split(')MSL";', 1)
+            return inner.encode()
         lines = [line.strip() for line in body.split(";\n\n", 1)[0].splitlines() if line.strip()]
         if not lines:
             raise ValueError("empty shader literal declaration")
-        return "".join(ast.literal_eval(line) for line in lines).encode()
-    except (IndexError, SyntaxError, ValueError) as error:
+        parts = [ast.literal_eval(line) for line in lines]
+        if not all(isinstance(part, str) for part in parts):
+            raise TypeError("non-string shader literal fragment")
+        return "".join(parts).encode()
+    except (IndexError, SyntaxError, TypeError, ValueError) as error:
         raise QualificationProblem(
             "invalid_provenance",
             f"malformed lifecycle shader declaration {name}: {error}") from error
 
 def _engine_translation_input(destination: Path | None = None) -> bytes:
-    seed_bytes = b"\x00\x00\x00\xff" * 16
-    vb_bytes = b"\x00" * 148
     doc = {
         "format_version": 1,
-        "program": {"vertex": {"source": "shader-vertex"},
-                    "fragment": {"source": "shader-pixel"}},
+        "programs": [{"id": "p", "vertex": {"source": "shader-vertex"},
+                      "fragment": {"source": "shader-pixel"}}],
         "resources": [
-            {"id": "pre-color", "blob": "blobs/seed.bgra",
-             "bytes": len(seed_bytes), "sha256": sha256_bytes(seed_bytes)},
-            {"id": "vertex-buffer", "blob": "blobs/vertex.bin",
-             "bytes": len(vb_bytes), "sha256": sha256_bytes(vb_bytes)},
             {"id": "shader-vertex", "blob": "blobs/shader.vert",
              "bytes": len(ENGINE_VERTEX_GLSL),
              "sha256": sha256_bytes(ENGINE_VERTEX_GLSL)},
@@ -704,55 +702,17 @@ def _engine_translation_input(destination: Path | None = None) -> bytes:
              "bytes": len(ENGINE_FRAGMENT_GLSL),
              "sha256": sha256_bytes(ENGINE_FRAGMENT_GLSL)},
         ],
-        "attributes": [
-            {"buffer": "vertex-buffer", "components": 2, "divisor": 0,
-             "enabled": True, "gl_type": 5126, "integer": False, "location": 0,
-             "name": "in_POSITION", "normalized": False, "offset": 20, "stride": 32}
-        ],
-        "uniforms": [
-            {"name": "UNIFORM1[0]", "type": "float", "components": 4, "elements": 9}
-        ],
-        "samplers": [],
-        "textures": [],
-        "draw": {"mode": 5, "first": 0, "count": 4, "indexed": False,
-                 "instance_count": 1, "base_vertex": 0},
-        "state": {
-            "blend": {"enabled": False, "src_rgb": 1, "dst_rgb": 0,
-                      "src_alpha": 1, "dst_alpha": 0,
-                      "eq_rgb": 32774, "eq_alpha": 32774},
-            "color_mask": [1, 1, 1, 1],
-            "cull": {"enabled": False},
-            "depth": {"test": False, "func": 515, "write": False},
-            "stencil": {"test": False},
-            "scissor": {"enabled": False, "box": [0, 0, 4, 4]},
-            "viewport": [0, 0, 4, 4],
-            "gl_state": {
-                "alpha_test": {"enabled": False, "func": 518, "ref": 1.0},
-                "cull": {"front": 2305, "mode": 1029},
-                "depth": {"near": 0.0, "far": 1.0},
-                "dither": False, "framebuffer_srgb": False, "multisample": False,
-                "logic_op": {"enabled": False, "mode": 0},
-                "polygon": {"mode": [6914, 6914], "offset_factor": 0.0,
-                            "offset_fill": False, "offset_units": 0.0},
-                "stencil": {"fail": 7680, "func": 519, "ref": 0,
-                            "value_mask": 4294967295, "write_mask": 4294967295,
-                            "zfail": 7680, "zpass": 7680},
-            },
-        },
-        "target": {
-            "width": 4, "height": 4, "internal_format": 32856, "samples": 1,
-            "color_bits": [8, 8, 8, 8], "depth_bits": 0, "stencil_bits": 0,
-            "srgb": False,
-            "initial_color": {"blob": "pre-color", "layout": "BGRA8",
-                              "origin": "lower_left"},
-        },
+        "operations": [{
+            "kind": "draw", "program": "p",
+            "attributes": [{"location": 0, "name": "in_POSITION", "components": 2}],
+            "uniforms": [{"name": "UNIFORM1[0]", "type": "float",
+                          "components": 4, "elements": 9}],
+        }],
     }
     raw = (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode()
     if destination is not None:
         blobs = destination / "blobs"
         blobs.mkdir(parents=True, exist_ok=True)
-        (blobs / "seed.bgra").write_bytes(seed_bytes)
-        (blobs / "vertex.bin").write_bytes(vb_bytes)
         (blobs / "shader.vert").write_bytes(ENGINE_VERTEX_GLSL)
         (blobs / "shader.frag").write_bytes(ENGINE_FRAGMENT_GLSL)
         (destination / "workload.json").write_bytes(raw)

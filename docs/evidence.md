@@ -262,14 +262,16 @@ Stage E.1 adds four mandatory Metal cases in `validation/qualify.py` without
 adding external captured payloads:
 
 - `incremental-metal-draw-x86_64` and `incremental-metal-draw-arm64` reuse the
-  existing external `offscreen-isolated-capture` (`original-eu4`) package and
-  replay its single draw unchanged through `eu4_replay_metal_incremental`.
+  existing external `offscreen-isolated-capture` (`original-eu4`) package:
+  draw, state, and resource payloads stay unchanged while
+  `eu4_replay_metal_incremental` validates `eu4_gfx_mip_chain` pre-projection
+  and applies the approved `max_level = 0` texture-descriptor projection.
 - `incremental-metal-lifecycle` and `engine-seam-gfx-draw` execute synthetic
   typed fixtures defined in `validation/lifecycle_fixture.h` and
   `validation/host.mm`. Before compilation, `validation/qualify.py` verifies the
   pinned SHA-256 digests of those source files, embedded shader sources, the
-  canonical translation input (`_engine_translation_input`), and the
-  analytically derived canonical `BGRA8` `top_left` 4×4 reference bytes
+  canonical translation-only input (`_engine_translation_input`, `da1f8ef1…`),
+  and the analytically derived canonical `BGRA8` `top_left` 4×4 reference bytes
   (`SYNTHETIC_REF_HASHES`, including intermediate `after-refusal.bgra`
   `2239f51e…` and final `result.bgra` `c95f07c8…`).
 

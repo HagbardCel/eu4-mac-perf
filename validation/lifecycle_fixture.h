@@ -81,6 +81,14 @@ static inline void eu4_lifecycle_fill_quad(uint8_t out[120], float scale,
     }
 }
 
+static inline Eu4SamplerState eu4_lifecycle_nearest_sampler() {
+    return Eu4SamplerState{.min_filter = 0x2600u, .mag_filter = 0x2600u,
+                           .wrap_s = 0x812Fu, .wrap_t = 0x812Fu, .wrap_r = 0x812Fu,
+                           .min_lod = -1000.0f, .max_lod = 1000.0f,
+                           .compare_func = 0x0203u, .anisotropy = 1.0f,
+                           .gl_sampler_captured = true};
+}
+
 static inline Eu4State eu4_lifecycle_default_state(int32_t width, int32_t height) {
     return Eu4State{
         .blend_src_rgb = 1, .blend_dst_rgb = 0,
@@ -121,10 +129,7 @@ static inline void eu4_lifecycle_fixture_init(Eu4LifecycleFixture *f,
     f->program.constants_binding = EU4_METAL_NO_BINDING;
     f->program.uniform_binding = EU4_METAL_NO_BINDING;
 
-    f->nearest = {.min_filter = 0x2600u, .mag_filter = 0x2600u,
-                  .wrap_s = 0x812Fu, .wrap_t = 0x812Fu, .wrap_r = 0x812Fu,
-                  .min_lod = -1000.0f, .max_lod = 1000.0f, .compare_func = 0x0203u,
-                  .anisotropy = 1.0f, .gl_sampler_captured = true};
+    f->nearest = eu4_lifecycle_nearest_sampler();
     f->render_state = eu4_lifecycle_default_state(4, 4);
     Eu4Target t = {.width = 4, .height = 4, .internal_format = 0x8058u, .samples = 1,
                    .color_bits = {8, 8, 8, 8}, .color_texture = -1,
@@ -157,11 +162,17 @@ static inline void eu4_lifecycle_fixture_init(Eu4LifecycleFixture *f,
     f->sampler = {.name = "MapSampler", .unit = 0};
 }
 
+/* Construct a canonical draw operation borrowing caller-owned `attr` and
+ * `binding` storage (plus `f->sampler`). Callers needing distinct coexisting
+ * draws supply separate descriptor storage rather than aliasing one pair. */
 static inline Eu4Operation eu4_lifecycle_make_draw(
-    Eu4LifecycleFixture *f, uint32_t target_index, uint32_t vb_index,
-    uint32_t tex_index, bool indexed, uint32_t index_buffer) {
-    f->attribute.buffer_index = vb_index;
-    f->binding.texture_index = tex_index;
+    Eu4LifecycleFixture *f, Eu4Attribute *attr, uint32_t vb_index,
+    Eu4TextureBinding *binding, uint32_t tex_index, uint32_t target_index,
+    bool indexed, uint32_t index_buffer) {
+    *attr = f->attribute;
+    attr->buffer_index = vb_index;
+    *binding = f->binding;
+    binding->texture_index = tex_index;
     Eu4DrawOperation draw = {};
     draw.draw = {.mode = 4, .count = 6, .indexed = indexed,
                  .index_type = indexed ? 0x1403u : 0u,
@@ -169,9 +180,9 @@ static inline Eu4Operation eu4_lifecycle_make_draw(
                  .instance_count = 1};
     draw.state = f->render_state;
     draw.target = target_index;
-    draw.attributes = &f->attribute;
+    draw.attributes = attr;
     draw.attribute_count = 1;
-    draw.texture_bindings = &f->binding;
+    draw.texture_bindings = binding;
     draw.texture_binding_count = 1;
     draw.samplers = &f->sampler;
     draw.sampler_count = 1;
