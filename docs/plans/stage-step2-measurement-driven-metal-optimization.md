@@ -1,7 +1,7 @@
 # Step 2 — Measurement-Driven Metal Optimization (Loop B)
 
 **Status:** Proposed stage plan; begins only after a pinned faithful Metal workload exists and E.0c confirms host profiling availability on x86-64 under Rosetta.  
-**Depends on:** Stage E.0c (Rosetta profiler availability) and Stage E.4 / Phase F (pinned faithful Metal baseline; a tightly scoped fixed-workload optimization may run earlier by explicit operator approval without delaying live integration).
+**Depends on:** [Stage E.0c (Rosetta profiler availability)](../knowledge/renderer/e0c-profiler-availability.md) and Stage E.4 / Phase F (pinned faithful Metal baseline; a tightly scoped fixed-workload optimization may run earlier by explicit operator approval without delaying live integration).
 
 ---
 
