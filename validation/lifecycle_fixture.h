@@ -45,6 +45,12 @@ fragment float4 fmain(VOut in [[stage_in]],
                       sampler MapSamplerSampler [[sampler(0)]]) {
     return float4(MapSampler.sample(MapSamplerSampler, in.uv).rgb, 1.0);
 }
+fragment float4 fmain_target(VOut in [[stage_in]],
+                             texture2d<float> MapSampler [[texture(0)]],
+                             sampler MapSamplerSampler [[sampler(0)]]) {
+    const float2 uv = float2(in.uv.x, 1.0 - in.uv.y);
+    return float4(MapSampler.sample(MapSamplerSampler, uv).rgb, 1.0);
+}
 )MSL";
 
 struct Eu4LifecycleFixture {

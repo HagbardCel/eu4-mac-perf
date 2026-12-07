@@ -168,6 +168,24 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
                                            const Eu4Texture *texture,
                                            uint32_t *index, char *reason,
                                            size_t reason_size);
+/* Dynamic programs copy their complete source and executable descriptors.
+ * Their indices remain live until metal_release (no destruction or relink). */
+Eu4Status metal_incremental_create_program(
+    Eu4MetalResources *resources, const Eu4Program *program,
+    const Eu4MetalProgram *metal_program, uint32_t *index, char *reason,
+    size_t reason_size);
+
+/* Input color_texture must be -1. A sampleable target exposes one texture
+ * index for the same storage. Destroy the target to retire both indices. */
+Eu4Status metal_incremental_create_target(
+    Eu4MetalResources *resources, const Eu4Target *target, bool sampleable,
+    uint32_t *target_index, int32_t *color_texture_index, char *reason,
+    size_t reason_size);
+Eu4Status metal_incremental_destroy_target(Eu4MetalResources *resources,
+                                           uint32_t target_index, char *reason,
+                                           size_t reason_size);
+
+/* Commands must retain references to resources used by encoded operations. */
 Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
                                     const Eu4Operation *operation,
                                     id<MTLCommandBuffer> command, char *reason,

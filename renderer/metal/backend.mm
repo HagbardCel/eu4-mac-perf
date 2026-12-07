@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <new>
+#include <exception>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -63,6 +65,9 @@ struct Eu4MetalTargetEntry {
     bool depth_present = false;
     bool stencil_present = false;
     bool initialized = false;
+    bool color_defined = true;
+    bool depth_defined = true;
+    bool stencil_defined = true;
 };
 
 struct Eu4MetalProgramState {
@@ -199,6 +204,19 @@ struct Eu4MetalUpdateRecord {
     size_t height = 0;
 };
 
+struct Eu4MetalOwnedProgram {
+    Eu4MetalProgram metal;
+    std::vector<Eu4MetalUniform> uniforms;
+    std::vector<Eu4ConstantBinding> constants;
+    std::vector<std::vector<uint8_t>> payloads;
+
+    Eu4Bytes copy(Eu4Bytes bytes) {
+        if (bytes.size == 0) return {};
+        const auto &payload = payloads.emplace_back(bytes.data, bytes.data + bytes.size);
+        return {payload.data(), payload.size()};
+    }
+};
+
 struct Eu4MetalResources {
     const Eu4Workload *workload = nullptr;
     __strong id<MTLDevice> device = nil;
@@ -223,11 +241,25 @@ struct Eu4MetalResources {
     std::vector<Eu4Liveness> buffer_alive;
     std::vector<Eu4Texture> texture_descriptors;
     std::vector<Eu4Liveness> texture_alive;
+    std::vector<Eu4Target> target_descriptors;
+    std::vector<Eu4Liveness> target_alive;
+    std::vector<Eu4Program> program_descriptors;
+    std::vector<std::unique_ptr<Eu4MetalOwnedProgram>> owned_programs;
     std::vector<const Eu4MetalProgram *> supplied_programs;
     size_t seed_buffer_count = 0;
     size_t seed_texture_count = 0;
     bool incremental = false;   /* immutable execution mode fixed at preparation */
 };
+
+static Eu4Program *current_programs(Eu4MetalResources *resources) {
+    return resources->incremental ? resources->program_descriptors.data()
+                                  : resources->workload->programs;
+}
+
+static Eu4Target *current_targets(Eu4MetalResources *resources) {
+    return resources->incremental ? resources->target_descriptors.data()
+                                  : resources->workload->targets;
+}
 
 static Eu4Status set_reason(char *reason, size_t size, Eu4Status status,
                             const char *format, ...) {
@@ -524,13 +556,6 @@ static const Eu4Uniform *uniform_named(const Eu4DrawOperation *draw,
     return count == 1 ? found : NULL;
 }
 
-static bool all_color_channels_writable(const Eu4State *state) {
-    for (int i = 0; i < 4; i++) {
-        if (!state->color_mask[i]) return false;
-    }
-    return true;
-}
-
 /* Conservative scissor admission shared by draws and clears. */
 static Eu4Status check_scissor_rectangle(const int32_t box[4],
                                          const Eu4Target *target, char *reason,
@@ -723,7 +748,7 @@ static Eu4Status check_target_supported(const Eu4Target *target, size_t index,
 
 static Eu4Status validate_program_metadata(const Eu4MetalProgram *program,
                                            char *reason, size_t reason_size);
-static Eu4Status check_clear_supported(const Eu4Workload *workload,
+static Eu4Status check_clear_supported(const Eu4Target *target,
                                        const Eu4Clear *clear, char *reason,
                                        size_t reason_size);
 
@@ -1426,7 +1451,7 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
 /* ------------------------------------------------------------------------- */
 /* Persistent resource preparation                                            */
 
-static __strong id<MTLBuffer> make_buffer(Eu4MetalResources *resources,
+static id<MTLBuffer> make_buffer(Eu4MetalResources *resources,
                                           Eu4Bytes payload, char *reason,
                                           size_t reason_size) {
     if (payload.size > resources->device.maxBufferLength) {
@@ -1472,7 +1497,7 @@ static Eu4Status prepare_texture_ownership(Eu4MetalResources *resources,
     const Eu4Workload *workload = resources->workload;
     resources->textures.resize(workload->texture_count);
     for (uint32_t target = 0; target < workload->target_count; target++) {
-        const int32_t index = workload->targets[target].color_texture;
+        const int32_t index = current_targets(resources)[target].color_texture;
         if (index < 0) continue;
         if ((size_t)index >= workload->texture_count ||
             resources->textures[index].owner_target >= 0) {
@@ -1484,83 +1509,91 @@ static Eu4Status prepare_texture_ownership(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
-static Eu4Status prepare_targets(Eu4MetalResources *resources, char *reason,
+static Eu4Status allocate_target(Eu4MetalResources *resources,
+                                 const Eu4Target *definition, size_t i,
+                                 Eu4MetalTargetEntry &target, char *reason,
                                  size_t reason_size) {
-    const Eu4Workload *workload = resources->workload;
-    const size_t target_count = workload->target_count;
-    resources->targets.resize(target_count);
-    for (size_t i = 0; i < target_count; i++) {
-        const Eu4Target *definition = &workload->targets[(uint32_t)i];
-        Eu4MetalTargetEntry &target = resources->targets[i];
-        MTLTextureDescriptor *descriptor = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                     width:definition->width
+                                    height:definition->height
+                                 mipmapped:NO];
+    descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    descriptor.storageMode = MTLStorageModeShared;
+    target.color = [resources->device newTextureWithDescriptor:descriptor];
+    if (target.color == nil) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "target %zu has no shared-storage colour texture", i);
+    }
+    target.color_format = MTLPixelFormatBGRA8Unorm;
+    target.color_alpha_absent = definition->internal_format == 0x8051u;
+    if (definition->initialization == EU4_ATTACHMENT_SEED &&
+        upload_target_image(target.color, definition) == NO) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "target %zu seed image could not be uploaded", i);
+    }
+    const bool depth = definition->depth_bits > 0;
+    const bool stencil = definition->stencil_bits > 0;
+    target.depth_present = depth;
+    target.stencil_present = stencil;
+    if (depth && stencil) {
+        MTLTextureDescriptor *combined = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float_Stencil8
                                          width:definition->width
                                         height:definition->height
                                      mipmapped:NO];
-        descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-        descriptor.storageMode = MTLStorageModeShared;
-        target.color = [resources->device newTextureWithDescriptor:descriptor];
-        if (target.color == nil) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "target %zu has no shared-storage colour texture", i);
-        }
-        target.color_format = MTLPixelFormatBGRA8Unorm;
-        target.color_alpha_absent = definition->internal_format == 0x8051u;
-        if (definition->color_texture >= 0) {
-            resources->textures[(size_t)definition->color_texture].texture =
-                target.color;
-        }
-        if (definition->initialization == EU4_ATTACHMENT_SEED &&
-            upload_target_image(target.color, definition) == NO) {
-            return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                              "target %zu seed image could not be uploaded", i);
-        }
-        const bool depth = definition->depth_bits > 0;
-        const bool stencil = definition->stencil_bits > 0;
-        target.depth_present = depth;
-        target.stencil_present = stencil;
-        if (depth && stencil) {
-            MTLTextureDescriptor *combined = [MTLTextureDescriptor
-                texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float_Stencil8
-                                             width:definition->width
-                                            height:definition->height
-                                         mipmapped:NO];
-            combined.usage = MTLTextureUsageRenderTarget;
-            combined.storageMode = MTLStorageModePrivate;
-            target.depth = [resources->device newTextureWithDescriptor:combined];
-            target.stencil = target.depth;
-            target.depth_format = MTLPixelFormatDepth32Float_Stencil8;
-            target.stencil_format = MTLPixelFormatDepth32Float_Stencil8;
-        } else if (depth) {
-            MTLTextureDescriptor *depth_descriptor = [MTLTextureDescriptor
-                texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
-                                             width:definition->width
-                                            height:definition->height
-                                         mipmapped:NO];
-            depth_descriptor.usage = MTLTextureUsageRenderTarget;
-            depth_descriptor.storageMode = MTLStorageModePrivate;
-            target.depth = [resources->device newTextureWithDescriptor:depth_descriptor];
-            target.depth_format = MTLPixelFormatDepth32Float;
-        } else if (stencil) {
-            MTLTextureDescriptor *stencil_descriptor = [MTLTextureDescriptor
-                texture2DDescriptorWithPixelFormat:MTLPixelFormatStencil8
-                                             width:definition->width
-                                            height:definition->height
-                                         mipmapped:NO];
-            stencil_descriptor.usage = MTLTextureUsageRenderTarget;
-            stencil_descriptor.storageMode = MTLStorageModePrivate;
-            target.stencil = [resources->device newTextureWithDescriptor:stencil_descriptor];
-            target.stencil_format = MTLPixelFormatStencil8;
-        }
-        if ((depth && target.depth == nil) || (stencil && target.stencil == nil)) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "target %zu has no supported depth/stencil storage", i);
-        }
+        combined.usage = MTLTextureUsageRenderTarget;
+        combined.storageMode = MTLStorageModePrivate;
+        target.depth = [resources->device newTextureWithDescriptor:combined];
+        target.stencil = target.depth;
+        target.depth_format = MTLPixelFormatDepth32Float_Stencil8;
+        target.stencil_format = MTLPixelFormatDepth32Float_Stencil8;
+    } else if (depth) {
+        MTLTextureDescriptor *depth_descriptor = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                         width:definition->width
+                                        height:definition->height
+                                     mipmapped:NO];
+        depth_descriptor.usage = MTLTextureUsageRenderTarget;
+        depth_descriptor.storageMode = MTLStorageModePrivate;
+        target.depth = [resources->device newTextureWithDescriptor:depth_descriptor];
+        target.depth_format = MTLPixelFormatDepth32Float;
+    } else if (stencil) {
+        MTLTextureDescriptor *stencil_descriptor = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatStencil8
+                                         width:definition->width
+                                        height:definition->height
+                                     mipmapped:NO];
+        stencil_descriptor.usage = MTLTextureUsageRenderTarget;
+        stencil_descriptor.storageMode = MTLStorageModePrivate;
+        target.stencil = [resources->device newTextureWithDescriptor:stencil_descriptor];
+        target.stencil_format = MTLPixelFormatStencil8;
+    }
+    if ((depth && target.depth == nil) || (stencil && target.stencil == nil)) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "target %zu has no supported depth/stencil storage", i);
+    }
+    if (definition->initialization == EU4_ATTACHMENT_UNDEFINED) {
+        target.initialized = true;
+        target.color_defined = target.depth_defined = target.stencil_defined = false;
     }
     return EU4_OK;
 }
 
-
+static Eu4Status prepare_targets(Eu4MetalResources *resources, char *reason,
+                                 size_t reason_size) {
+    for (size_t i = 0; i < resources->targets.size(); i++) {
+        const Eu4Target *definition = &current_targets(resources)[i];
+        auto &target = resources->targets[i];
+        Eu4Status status = allocate_target(resources, definition, i, target,
+                                           reason, reason_size);
+        if (status != EU4_OK) return status;
+        if (definition->color_texture >= 0) {
+            resources->textures[definition->color_texture].texture = target.color;
+        }
+    }
+    return EU4_OK;
+}
 
 /* Required mip depth and chain at canonical absolute levels. */
 static Eu4Status required_mip_depth(const Eu4Texture *texture, size_t index,
@@ -1824,7 +1857,6 @@ static Eu4Status prepare_textures(Eu4MetalResources *resources, char *reason,
  * lifetime of the prepared workload. */
 static Eu4Status prepare_program_at(Eu4MetalResources *resources, size_t i,
                                     char *reason, size_t reason_size) {
-    const Eu4Workload *workload = resources->workload;
     Eu4MetalProgramState &state = resources->programs[i];
     if (state.description == nullptr) return EU4_OK;
     const Eu4MetalProgram *description = state.description;
@@ -1845,7 +1877,7 @@ static Eu4Status prepare_program_at(Eu4MetalResources *resources, size_t i,
             (size_t)((uint64_t)last->offset + uniform_member_extent(last));
     }
     if (description->constants_binding != EU4_METAL_NO_BINDING) {
-        const Eu4Program *source = &workload->programs[(uint32_t)i];
+        const Eu4Program *source = &current_programs(resources)[i];
         const Eu4ConstantBinding *constants = &source->constants[0];
         state.constants =
             [resources->device newBufferWithBytes:constants->data.data
@@ -2402,48 +2434,55 @@ static Eu4Status prepare_draws(Eu4MetalResources *resources, char *reason,
     return EU4_OK;
 }
 
+static Eu4Status prepare_clear_op(Eu4MetalResources *resources,
+                                   const Eu4Clear *clear, Eu4MetalClearRecord &record,
+                                   char *reason, size_t reason_size) {
+    const Eu4Target *target = &current_targets(resources)[clear->target];
+    const auto &entry = resources->targets[clear->target];
+    const uint32_t channels = entry.color_alpha_absent
+        ? MTLColorWriteMaskAll & ~MTLColorWriteMaskAlpha : MTLColorWriteMaskAll;
+    const auto mask = (MTLColorWriteMask)(
+        eu4_gfx_color_write_mask(clear->state.color_mask) & channels);
+    const bool zero_area = clear->state.scissor &&
+        (clear->state.scissor_box[2] <= 0 || clear->state.scissor_box[3] <= 0);
+    if ((clear->mask & EU4_CLEAR_COLOR) != 0 && mask != MTLColorWriteMaskNone && !zero_area) {
+        const bool full = !clear->state.scissor ||
+                          scissor_full(clear->state.scissor_box,
+                                       target->width, target->height);
+        record.color = (mask == channels && full)
+                           ? EU4_METAL_CLEAR_FAST
+                           : EU4_METAL_CLEAR_DRAW;
+        if (record.color == EU4_METAL_CLEAR_DRAW) {
+            if (!entry.color_defined) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "partial clear requires defined colour contents");
+            }
+            Eu4Status status = ensure_clear_pipeline(
+                resources, entry.color_format, mask, &record.clear_pipeline,
+                reason, reason_size);
+            if (status != EU4_OK) return status;
+        }
+    }
+    if (clear->mask & EU4_CLEAR_DEPTH) {
+        record.clear_depth = clear->state.depth_write;
+    }
+    if (clear->mask & EU4_CLEAR_STENCIL) {
+        record.clear_stencil = true;
+    }
+    return EU4_OK;
+}
+
 static Eu4Status prepare_clears(Eu4MetalResources *resources, char *reason,
                                 size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
-    const size_t operations = workload->operation_count;
-    resources->clear_records.resize(operations);
-    for (size_t i = 0; i < operations; i++) {
+    resources->clear_records.resize(workload->operation_count);
+    for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
         if (operation->kind != EU4_OP_CLEAR) continue;
-        const Eu4Clear *clear = &operation->value.clear;
-        const Eu4Target *target = &workload->targets[clear->target];
-        Eu4MetalClearRecord &record = resources->clear_records[i];
-        bool any_color = false;
-        for (int channel = 0; channel < 4; channel++) {
-            if (clear->state.color_mask[channel]) any_color = true;
-        }
-        const bool zero_area = clear->state.scissor &&
-            (clear->state.scissor_box[2] <= 0 || clear->state.scissor_box[3] <= 0);
-        if ((clear->mask & EU4_CLEAR_COLOR) != 0 && any_color && !zero_area) {
-            const bool full = !clear->state.scissor ||
-                              scissor_full(clear->state.scissor_box,
-                                           target->width, target->height);
-            record.color = (all_color_channels_writable(&clear->state) && full)
-                               ? EU4_METAL_CLEAR_FAST
-                               : EU4_METAL_CLEAR_DRAW;
-            if (record.color == EU4_METAL_CLEAR_DRAW) {
-                Eu4Status status = ensure_clear_pipeline(
-                    resources, resources->targets[clear->target].color_format,
-                    (MTLColorWriteMask)(eu4_gfx_color_write_mask(
-                        clear->state.color_mask) &
-                        (resources->targets[clear->target].color_alpha_absent
-                             ? ~(uint32_t)MTLColorWriteMaskAlpha
-                             : ~0u)),
-                    &record.clear_pipeline, reason, reason_size);
-                if (status != EU4_OK) return status;
-            }
-        }
-        if (clear->mask & EU4_CLEAR_DEPTH) {
-            record.clear_depth = clear->state.depth_write;
-        }
-        if (clear->mask & EU4_CLEAR_STENCIL) {
-            record.clear_stencil = true;
-        }
+        Eu4Status status = prepare_clear_op(resources, &operation->value.clear,
+                                            resources->clear_records[i], reason,
+                                            reason_size);
+        if (status != EU4_OK) return status;
     }
     return EU4_OK;
 }
@@ -2542,6 +2581,10 @@ static Eu4Status prepare_updates(Eu4MetalResources *resources, char *reason,
 static Eu4Status bind_command_buffer(Eu4MetalResources *resources,
                                      id<MTLCommandBuffer> command, char *reason,
                                      size_t reason_size) {
+    if (resources->incremental && !command.retainedReferences) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "incremental commands must retain resource references");
+    }
     if (resources->command == nil) {
         /* Only the initial association of a submission is implicit. After a
            completed submission the cursor is advanced and the successor must be
@@ -2654,7 +2697,7 @@ static Eu4Status ensure_target_initialized(Eu4MetalResources *resources,
     Eu4MetalTargetEntry &target = resources->targets[target_index];
     if (target.initialized) return EU4_OK;
     const Eu4Target *definition =
-        &resources->workload->targets[target_index];
+        &current_targets(resources)[target_index];
     /* A seeded colour attachment was uploaded during preparation; only the
        depth/stencil attachments still need explicit initialization. */
     const bool needs_pass =
@@ -2725,10 +2768,10 @@ static Eu4Status ensure_referenced_targets(Eu4MetalResources *resources,
 }
 
 static void apply_attachment(MTLRenderPassAttachmentDescriptor *attachment,
-                             id<MTLTexture> texture) {
+                             id<MTLTexture> texture, bool defined) {
     attachment.texture = texture;
-    attachment.loadAction = MTLLoadActionLoad;
-    attachment.storeAction = MTLStoreActionStore;
+    attachment.loadAction = defined ? MTLLoadActionLoad : MTLLoadActionDontCare;
+    attachment.storeAction = defined ? MTLStoreActionStore : MTLStoreActionDontCare;
 }
 
 static Eu4Status execute_draw(Eu4MetalResources *resources,
@@ -2748,15 +2791,15 @@ static Eu4Status execute_draw(Eu4MetalResources *resources,
          (state->scissor_box[2] <= 0 || state->scissor_box[3] <= 0))) {
         return EU4_OK;
     }
-    const Eu4Target *target = &resources->workload->targets[draw->target];
+    const Eu4Target *target = &current_targets(resources)[draw->target];
     const Eu4MetalTargetEntry &target_entry = resources->targets[draw->target];
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    apply_attachment(pass.colorAttachments[0], target_entry.color);
+    apply_attachment(pass.colorAttachments[0], target_entry.color, target_entry.color_defined);
     if (target_entry.depth_present) {
-        apply_attachment(pass.depthAttachment, target_entry.depth);
+        apply_attachment(pass.depthAttachment, target_entry.depth, target_entry.depth_defined);
     }
     if (target_entry.stencil_present) {
-        apply_attachment(pass.stencilAttachment, target_entry.stencil);
+        apply_attachment(pass.stencilAttachment, target_entry.stencil, target_entry.stencil_defined);
     }
     id<MTLRenderCommandEncoder> encoder =
         [command renderCommandEncoderWithDescriptor:pass];
@@ -2887,41 +2930,41 @@ static Eu4Status execute_draw(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
-static Eu4Status execute_clear(Eu4MetalResources *resources, size_t index,
-                               id<MTLCommandBuffer> command, char *reason,
-                               size_t reason_size) {
-    const Eu4MetalClearRecord &record = resources->clear_records[index];
-    const Eu4Clear *clear = &resources->workload->operations[index].value.clear;
+static Eu4Status execute_clear_op(Eu4MetalResources *resources, const Eu4Clear *clear,
+                                  const Eu4MetalClearRecord &record,
+                                  id<MTLCommandBuffer> command, char *reason,
+                                  size_t reason_size) {
     Eu4Status status = ensure_target_initialized(resources, clear->target,
                                                  command, reason, reason_size);
     if (status != EU4_OK) return status;
     const Eu4Target *target =
-        &resources->workload->targets[clear->target];
-    const Eu4MetalTargetEntry &target_entry = resources->targets[clear->target];
+        &current_targets(resources)[clear->target];
+    Eu4MetalTargetEntry &target_entry = resources->targets[clear->target];
     if (record.clear_depth || record.clear_stencil) {
         MTLRenderPassDescriptor *pass =
             [MTLRenderPassDescriptor renderPassDescriptor];
         if (target_entry.depth_present) {
-            pass.depthAttachment.texture = target_entry.depth;
             if (record.clear_depth) {
+                pass.depthAttachment.texture = target_entry.depth;
+                pass.depthAttachment.storeAction = MTLStoreActionStore;
                 pass.depthAttachment.loadAction = MTLLoadActionClear;
                 pass.depthAttachment.clearDepth = clear->depth;
             } else {
-                /* A combined attachment's untouched aspect must survive. */
-                pass.depthAttachment.loadAction = MTLLoadActionLoad;
+                apply_attachment(pass.depthAttachment, target_entry.depth,
+                                 target_entry.depth_defined);
             }
-            pass.depthAttachment.storeAction = MTLStoreActionStore;
         }
         if (target_entry.stencil_present) {
-            pass.stencilAttachment.texture = target_entry.stencil;
             if (record.clear_stencil) {
+                pass.stencilAttachment.texture = target_entry.stencil;
+                pass.stencilAttachment.storeAction = MTLStoreActionStore;
                 pass.stencilAttachment.loadAction = MTLLoadActionClear;
                 pass.stencilAttachment.clearStencil =
                     (uint32_t)(clear->stencil & 0xFF);
             } else {
-                pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+                apply_attachment(pass.stencilAttachment, target_entry.stencil,
+                                 target_entry.stencil_defined);
             }
-            pass.stencilAttachment.storeAction = MTLStoreActionStore;
         }
         id<MTLRenderCommandEncoder> encoder =
             [command renderCommandEncoderWithDescriptor:pass];
@@ -2930,6 +2973,8 @@ static Eu4Status execute_clear(Eu4MetalResources *resources, size_t index,
                               "the depth/stencil clear encoder could not be created");
         }
         [encoder endEncoding];
+        target_entry.depth_defined |= record.clear_depth;
+        target_entry.stencil_defined |= record.clear_stencil;
     }
     if (record.color == EU4_METAL_CLEAR_NONE) return EU4_OK;
     if (record.color == EU4_METAL_CLEAR_FAST) {
@@ -2949,6 +2994,7 @@ static Eu4Status execute_clear(Eu4MetalResources *resources, size_t index,
                               "the colour clear encoder could not be created");
         }
         [encoder endEncoding];
+        target_entry.color_defined = true;
         return EU4_OK;
     }
     if (record.color != EU4_METAL_CLEAR_DRAW) {
@@ -2956,7 +3002,7 @@ static Eu4Status execute_clear(Eu4MetalResources *resources, size_t index,
                           "a recorded clear has no executable colour path");
     }
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-    apply_attachment(pass.colorAttachments[0], target_entry.color);
+    apply_attachment(pass.colorAttachments[0], target_entry.color, target_entry.color_defined);
     id<MTLRenderCommandEncoder> encoder =
         [command renderCommandEncoderWithDescriptor:pass];
     if (encoder == nil) {
@@ -3027,10 +3073,9 @@ static Eu4Status execute_update(Eu4MetalResources *resources,
 /* Admission and lifecycle                                                    */
 
 /* Descriptor-based recorded-clear admission, shared with preparation. */
-static Eu4Status check_clear_supported(const Eu4Workload *workload,
+static Eu4Status check_clear_supported(const Eu4Target *target,
                                        const Eu4Clear *clear, char *reason,
                                        size_t reason_size) {
-    const Eu4Target *target = &workload->targets[clear->target];
     if (clear->state.gl_captured == false) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "a recorded clear does not carry captured GL render state");
@@ -3098,10 +3143,15 @@ static Eu4Status check_operation(Eu4MetalResources *resources,
                 return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                                   "operation %zu draws with a missing program", i);
             }
-            const Eu4Target *target =
-                &workload->targets[draw->target];
-            const Eu4Program *source =
-                &workload->programs[draw->program];
+            const Eu4Target *target = &current_targets(resources)[draw->target];
+            const Eu4Program *source = &current_programs(resources)[draw->program];
+            const auto &entry = resources->targets[draw->target];
+            if ((draw->state.blend && !entry.color_defined) ||
+                (draw->state.depth_test && entry.depth_present && !entry.depth_defined) ||
+                (draw->state.stencil_test && entry.stencil_present && !entry.stencil_defined)) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "draw requires defined target attachments");
+            }
             const Eu4MetalProgramState &program = resources->programs[draw->program];
             Eu4Status status = check_supported_state(draw, target,
                                                      program.reconstructed, reason,
@@ -3109,6 +3159,11 @@ static Eu4Status check_operation(Eu4MetalResources *resources,
             if (status != EU4_OK) return status;
             for (size_t j = 0; j < draw->texture_binding_count; j++) {
                 const Eu4TextureBinding *binding = &draw->texture_bindings[j];
+                const int32_t owner = resources->textures[binding->texture_index].owner_target;
+                if (owner >= 0 && !resources->targets[owner].color_defined) {
+                    return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                      "sampling requires defined target colour contents");
+                }
                 const Eu4Texture *texture =
                     &workload->textures[binding->texture_index];
                 const bool cube =
@@ -3157,8 +3212,8 @@ static Eu4Status check_operation(Eu4MetalResources *resources,
                 return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                                   "operation %zu clears a missing target", i);
             }
-            Eu4Status status = check_clear_supported(workload, clear, reason,
-                                                     reason_size);
+            Eu4Status status = check_clear_supported(
+                &current_targets(resources)[clear->target], clear, reason, reason_size);
             if (status != EU4_OK) return status;
         } else if (operation->kind == EU4_OP_FRAME) {
             /* A frame boundary is submitted by the adapter; it carries no
@@ -3269,7 +3324,7 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
         if (!used_programs[i]) continue;
         const Eu4MetalProgram *supplied =
             programs != NULL ? programs[i] : NULL;
-        const Eu4Program *source = &workload->programs[(uint32_t)i];
+        const Eu4Program *source = &current_programs(resources)[i];
         const Eu4MetalProgram *resolved = NULL;
         bool reconstructed = false;
         Eu4Status status = resolve_program(source, supplied, &resolved,
@@ -3284,7 +3339,7 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     for (size_t i = 0; status == EU4_OK &&
                        i < resources->targets.size(); i++) {
         status = check_target_supported(
-            &workload->targets[(uint32_t)i], i, reason, reason_size);
+            &current_targets(resources)[i], i, reason, reason_size);
     }
     if (status == EU4_OK) status = check_operations(resources, reason, reason_size);
     if (status == EU4_OK) status = check_texture_capabilities(resources, reason, reason_size);
@@ -3306,11 +3361,15 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     }
     resources->seed_buffer_count = workload->buffer_count;
     resources->seed_texture_count = workload->texture_count;
-    resources->buffer_descriptors.assign(workload->buffers,
-                                         workload->buffers + workload->buffer_count);
+    if (workload->buffer_count != 0) {
+        resources->buffer_descriptors.assign(workload->buffers,
+                                             workload->buffers + workload->buffer_count);
+    }
     resources->buffer_alive.assign(workload->buffer_count, 1);
-    resources->texture_descriptors.assign(workload->textures,
-                                          workload->textures + workload->texture_count);
+    if (workload->texture_count != 0) {
+        resources->texture_descriptors.assign(workload->textures,
+                                              workload->textures + workload->texture_count);
+    }
     resources->texture_alive.assign(workload->texture_count, 1);
     *out = resources;
     return EU4_OK;
@@ -3380,8 +3439,26 @@ Eu4Status metal_prepare_incremental(id<MTLDevice> device,
         status = metal_prepare(device, workload, programs, program_count, out,
                                reason, reason_size);
     }
-    if (status == EU4_OK) (*out)->incremental = true;
-    return status;
+    if (status != EU4_OK) return status;
+    auto *resources = *out;
+    try {
+        if (workload->target_count != 0) {
+            resources->target_descriptors.assign(
+                workload->targets, workload->targets + workload->target_count);
+            resources->target_alive.assign(workload->target_count, 1);
+        }
+        if (workload->program_count != 0) {
+            resources->program_descriptors.assign(
+                workload->programs, workload->programs + workload->program_count);
+        }
+    } catch (const std::exception &) {
+        metal_release(resources);
+        *out = nullptr;
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "could not allocate the incremental descriptor tables");
+    }
+    resources->incremental = true;
+    return EU4_OK;
 }
 
 Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
@@ -3418,7 +3495,9 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
         status = execute_draw(resources, &resources->draw_records[index], command,
                               detail, sizeof(detail));
     } else if (operation->kind == EU4_OP_CLEAR) {
-        status = execute_clear(resources, index, command, detail, sizeof(detail));
+        status = execute_clear_op(resources, &operation->value.clear,
+                                  resources->clear_records[index], command, detail,
+                                  sizeof(detail));
     } else if (operation->kind == EU4_OP_BUFFER_UPDATE ||
                operation->kind == EU4_OP_TEXTURE_UPDATE) {
         status = execute_update(resources, operation,
@@ -3447,25 +3526,54 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
     return EU4_OK;
 }
 
+static Eu4Status check_incremental_context(const Eu4MetalResources *resources,
+                                          char *reason, size_t reason_size) {
+    if (resources == nullptr || !resources->incremental || resources->execution_failed) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "a usable incremental context is required");
+    }
+    return EU4_OK;
+}
+
+template <typename Table>
+static void reserve_slot(Table &table) {
+    if (table.size() == table.capacity()) {
+        table.reserve(table.size() + std::max<size_t>(1, table.size() / 2));
+    }
+}
+
+template <typename... Tables>
+static bool reserve_incremental_slots(Tables &...tables) {
+    try {
+        (reserve_slot(tables), ...);
+        return true;
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+
+static Eu4Status incremental_allocation_failed(char *reason, size_t reason_size) {
+    return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                      "could not allocate incremental resource storage");
+}
+
 Eu4Status metal_incremental_create_buffer(Eu4MetalResources *resources,
                                           Eu4Bytes payload, bool index_buffer,
                                           uint32_t *index, char *reason,
                                           size_t reason_size) {
-    if (resources == NULL || index == NULL) {
+    Eu4Status status = check_incremental_context(resources, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (index == nullptr || (payload.size != 0 && payload.data == nullptr)) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "no incremental context or index was supplied");
-    }
-    if (!resources->incremental) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the context was prepared for ordered execution");
-    }
-    if (payload.size != 0 && payload.data == NULL) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the buffer payload is malformed");
+                          "the buffer payload or output index is invalid");
     }
     if (resources->buffers.size() >= UINT32_MAX) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the buffer table is full");
+    }
+    if (!reserve_incremental_slots(resources->buffers, resources->buffer_descriptors,
+                                   resources->buffer_alive)) {
+        return incremental_allocation_failed(reason, reason_size);
     }
     uint8_t *effective = NULL;
     if (index_buffer && payload.size > 0) {
@@ -3497,23 +3605,25 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
                                            const Eu4Texture *texture,
                                            uint32_t *index, char *reason,
                                            size_t reason_size) {
-    if (resources == NULL || texture == NULL || index == NULL) {
+    Eu4Status status = check_incremental_context(resources, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (index == nullptr) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "no incremental context, texture or index was supplied");
+                          "no texture output index was supplied");
     }
-    if (!resources->incremental) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the context was prepared for ordered execution");
-    }
-    Eu4Status admitted = eu4_workload_admit_texture(texture, reason, reason_size);
-    if (admitted != EU4_OK) return admitted;
+    status = eu4_workload_admit_texture(texture, reason, reason_size);
+    if (status != EU4_OK) return status;
     const Eu4TextureLevel *base = eu4_gfx_texture_level(texture, 0);
     MTLPixelFormat format = MTLPixelFormatInvalid;
-    Eu4Status status = texture_pixel_format(base, &format, reason, reason_size);
+    status = texture_pixel_format(base, &format, reason, reason_size);
     if (status != EU4_OK) return status;
     if (resources->textures.size() >= UINT32_MAX) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the texture table is full");
+    }
+    if (!reserve_incremental_slots(resources->textures, resources->texture_depths,
+                                   resources->texture_descriptors, resources->texture_alive)) {
+        return incremental_allocation_failed(reason, reason_size);
     }
     Eu4Texture copy = *texture;
     copy.levels = (Eu4TextureLevel *)malloc(texture->level_count *
@@ -3548,28 +3658,159 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
+Eu4Status metal_incremental_create_program(
+    Eu4MetalResources *resources, const Eu4Program *program,
+    const Eu4MetalProgram *metal_program, uint32_t *index, char *reason,
+    size_t reason_size) {
+    Eu4Status status = check_incremental_context(resources, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (index == nullptr) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "no program output index was supplied");
+    }
+    status = eu4_workload_admit_program(program, reason, reason_size);
+    if (status != EU4_OK) return status;
+    Eu4MetalProgramState state;
+    status = resolve_program(program, metal_program, &state.description,
+                             &state.reconstructed, reason, reason_size);
+    if (status != EU4_OK) return status;
+    const size_t next = resources->programs.size();
+    if (next >= UINT32_MAX) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED, "the program table is full");
+    }
+    if (!reserve_incremental_slots(resources->programs, resources->program_descriptors,
+                                   resources->owned_programs)) {
+        return incremental_allocation_failed(reason, reason_size);
+    }
+    try {
+        auto owned = std::make_unique<Eu4MetalOwnedProgram>();
+        Eu4Program descriptor = *program;
+        descriptor.vertex = owned->copy(program->vertex);
+        descriptor.fragment = owned->copy(program->fragment);
+        if (program->constant_count != 0) {
+            owned->constants.assign(program->constants,
+                                    program->constants + program->constant_count);
+            for (auto &constant : owned->constants) constant.data = owned->copy(constant.data);
+        }
+        descriptor.constants = owned->constants.data();
+        if (metal_program != nullptr) {
+            owned->metal = *metal_program;
+            owned->metal.vertex = owned->copy(metal_program->vertex);
+            owned->metal.fragment =
+                metal_program->fragment.data == metal_program->vertex.data &&
+                metal_program->fragment.size == metal_program->vertex.size
+                    ? owned->metal.vertex : owned->copy(metal_program->fragment);
+            if (metal_program->uniform_count != 0) {
+                owned->uniforms.assign(metal_program->uniforms,
+                                       metal_program->uniforms + metal_program->uniform_count);
+            }
+            owned->metal.uniforms = owned->uniforms.data();
+            state.description = &owned->metal;
+        }
+        resources->owned_programs.push_back(std::move(owned));
+        resources->program_descriptors.push_back(descriptor);
+        resources->programs.push_back(std::move(state));
+    } catch (const std::exception &) {
+        return incremental_allocation_failed(reason, reason_size);
+    }
+    *index = (uint32_t)next;
+    return EU4_OK;
+}
+
+Eu4Status metal_incremental_create_target(
+    Eu4MetalResources *resources, const Eu4Target *target, bool sampleable,
+    uint32_t *target_index, int32_t *color_texture_index, char *reason,
+    size_t reason_size) {
+    Eu4Status status = check_incremental_context(resources, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (target_index == nullptr || color_texture_index == nullptr) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "target and colour output indices are required");
+    }
+    status = eu4_workload_admit_target(target, true, reason, reason_size);
+    if (status != EU4_OK) return status;
+    const size_t next = resources->targets.size();
+    const size_t texture = resources->textures.size();
+    if (next >= UINT32_MAX || (sampleable && (next > INT32_MAX || texture > INT32_MAX))) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the target or colour texture table is full");
+    }
+    status = check_target_supported(target, next, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (!reserve_incremental_slots(resources->targets, resources->target_descriptors,
+                                   resources->target_alive) ||
+        (sampleable && !reserve_incremental_slots(
+             resources->textures, resources->texture_depths,
+             resources->texture_descriptors, resources->texture_alive))) {
+        return incremental_allocation_failed(reason, reason_size);
+    }
+    Eu4MetalTargetEntry entry;
+    status = allocate_target(resources, target, next, entry, reason, reason_size);
+    if (status != EU4_OK) return status;
+
+    Eu4Target descriptor = *target;
+    descriptor.initial_color = {};  /* a seed image was uploaded synchronously */
+    if (sampleable) {
+        descriptor.color_texture = (int32_t)texture;
+        resources->textures.push_back({entry.color, entry.color_format, (int32_t)next});
+        resources->texture_depths.push_back(0);
+        resources->texture_descriptors.push_back({.target = GL_TEXTURE_2D});
+        resources->texture_alive.push_back(1);
+    }
+    resources->targets.push_back(std::move(entry));
+    resources->target_descriptors.push_back(descriptor);
+    resources->target_alive.push_back(1);
+    *target_index = (uint32_t)next;
+    *color_texture_index = descriptor.color_texture;
+    return EU4_OK;
+}
+
+static bool target_available(Eu4MetalResources *resources, uint32_t index) {
+    if (index >= resources->targets.size()) return false;
+    if (!resources->incremental) return true;
+    const int32_t texture = current_targets(resources)[index].color_texture;
+    return resources->target_alive[index] &&
+           (texture < 0 || resources->texture_alive[texture]);
+}
+
+Eu4Status metal_incremental_destroy_target(Eu4MetalResources *resources,
+                                           uint32_t target_index, char *reason,
+                                           size_t reason_size) {
+    Eu4Status status = check_incremental_context(resources, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (!target_available(resources, target_index)) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "cannot destroy a missing or retired target");
+    }
+    const int32_t texture = current_targets(resources)[target_index].color_texture;
+    if (texture >= 0) {
+        resources->texture_alive[texture] = 0;
+        resources->textures[texture].texture = nil;
+    }
+    resources->target_alive[target_index] = 0;
+    resources->targets[target_index] = {};
+    return EU4_OK;
+}
+
 Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
                                     const Eu4Operation *operation,
                                     id<MTLCommandBuffer> command, char *reason,
                                     size_t reason_size) {
-    if (resources == NULL || operation == NULL || command == nil) {
+    Eu4Status status = check_incremental_context(resources, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (operation == nullptr || command == nil) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "no incremental context, operation or command buffer");
-    }
-    if (!resources->incremental) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the context was prepared for ordered execution");
-    }
-    if (resources->execution_failed) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "execution already failed; no later operation is admitted");
+                          "no incremental operation or command buffer was supplied");
     }
     Eu4Workload synthetic = *resources->workload;
+    synthetic.targets = current_targets(resources);
+    synthetic.target_count = resources->target_descriptors.size();
+    synthetic.programs = current_programs(resources);
+    synthetic.program_count = resources->program_descriptors.size();
     synthetic.buffers = resources->buffer_descriptors.data();
     synthetic.buffer_count = resources->buffer_descriptors.size();
     synthetic.textures = resources->texture_descriptors.data();
     synthetic.texture_count = resources->texture_descriptors.size();
-    Eu4Status status = EU4_OK;
     const bool draw_operation = operation->kind == EU4_OP_DRAW;
     const bool update_operation = operation->kind == EU4_OP_BUFFER_UPDATE ||
                                   operation->kind == EU4_OP_TEXTURE_UPDATE;
@@ -3580,7 +3821,7 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
         resources->texture_alive.data(),
         resources->buffer_descriptors.size(),
         resources->texture_descriptors.size(),
-        false, false};
+        false, false, nullptr, resources->target_alive.data()};
     status = eu4_workload_admit_operation(&synthetic, &state, operation, 0,
                                           nullptr, 0, reason, reason_size);
     if (status != EU4_OK) return status;
@@ -3599,7 +3840,7 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
                     ? resources->supplied_programs[draw->program] : nullptr;
             const Eu4MetalProgram *resolved = nullptr;
             bool reconstructed = false;
-            status = resolve_program(&resources->workload->programs[draw->program],
+            status = resolve_program(&current_programs(resources)[draw->program],
                                      supplied, &resolved, &reconstructed, reason,
                                      reason_size);
             if (status != EU4_OK) return status;
@@ -3638,11 +3879,11 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, status,
                           "incremental admission: %s", detail);
     }
-    /* An unsupported clear is an ordinary refusal: it must not associate or
-       fail an otherwise usable incremental context. */
+    Eu4MetalClearRecord clear_record;
     if (operation->kind == EU4_OP_CLEAR) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "incremental clears are not supported");
+        status = prepare_clear_op(resources, &operation->value.clear, clear_record,
+                                  reason, reason_size);
+        if (status != EU4_OK) return status;
     }
     if (draw_operation) {
         Eu4MetalProgramState &program =
@@ -3680,6 +3921,9 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
                                         detail, sizeof(detail));
             }
         }
+    } else if (operation->kind == EU4_OP_CLEAR) {
+        status = execute_clear_op(resources, &operation->value.clear, clear_record,
+                                  command, detail, sizeof(detail));
     } else {
         status = execute_lifecycle(resources, operation,
                                    resources->texture_descriptors.data(),
@@ -3726,6 +3970,11 @@ Eu4Status metal_incremental_complete(Eu4MetalResources *resources,
                           "the command buffer is not the one associated with this "
                           "execution");
     }
+    if (command.status == MTLCommandBufferStatusError) {
+        resources->execution_failed = true;
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the associated GPU submission failed");
+    }
     if (command.status != MTLCommandBufferStatusCompleted) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "the associated submission has not completed");
@@ -3736,8 +3985,15 @@ Eu4Status metal_incremental_complete(Eu4MetalResources *resources,
 
 id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,
                                     uint32_t target_index) {
-    if (resources == NULL || target_index >= resources->targets.size()) return nil;
-    return resources->targets[target_index].color;
+    if (resources == nullptr || resources->execution_failed ||
+        !target_available(resources, target_index)) return nil;
+    const auto &target = resources->targets[target_index];
+    if (resources->incremental && (!target.color_defined ||
+        (!target.initialized &&
+         current_targets(resources)[target_index].initialization != EU4_ATTACHMENT_SEED))) {
+        return nil;
+    }
+    return target.color;
 }
 
 Eu4Status metal_prepare_readback(Eu4MetalResources *resources,
@@ -3755,9 +4011,10 @@ Eu4Status metal_prepare_readback(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "execution already failed; readback is not admitted");
     }
-    if (target_index >= resources->targets.size()) {
+    if (!target_available(resources, target_index) ||
+        !resources->targets[target_index].color_defined) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "the requested readback target is not prepared");
+                          "readback requires a live target with defined colour contents");
     }
     Eu4Status status = bind_command_buffer(resources, command, reason,
                                            reason_size);

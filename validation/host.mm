@@ -9,9 +9,12 @@
 #import <Foundation/Foundation.h>
 
 #include <initializer_list>
+#include <memory>
+#include <vector>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 
 #ifdef EU4_HOST_METAL
 #include "metal/backend.h"
@@ -72,6 +75,222 @@ static NSDictionary *gpu_detail(NSString *mode, Eu4Status status,
     } mutableCopy];
     if (include_controls) gpu[@"controls_passed"] = @(status == EU4_OK);
     return @{@"gpu": gpu};
+}
+
+static Eu4Status run_dynamic_lifecycle(
+    id<MTLDevice> device, id<MTLCommandQueue> queue, Eu4LifecycleFixture &fixture,
+    NSString *output, bool omit_update, uint32_t &submissions, uint32_t &draws,
+    char *reason, size_t reason_size) {
+    Eu4Workload empty = {.output_target = UINT32_MAX};
+    Eu4MetalResources *prepared = nullptr;
+    auto expect = [&](Eu4Status actual, Eu4Status wanted, const char *label) {
+        if (actual == wanted) return true;
+        const std::string detail(reason);
+        snprintf(reason, reason_size, "%s returned %d, expected %d (%s)",
+                 label, actual, wanted, detail.c_str());
+        return false;
+    };
+    if (!expect(eu4_workload_validate(&empty, reason, reason_size), EU4_INVALID_INPUT,
+                "ordered empty workload")) return EU4_EXECUTION_ERROR;
+    Eu4Status status = metal_prepare_incremental(device, &empty, nullptr, 0,
+                                                 &prepared, reason, reason_size);
+    if (status != EU4_OK) return status;
+    const std::unique_ptr<Eu4MetalResources, decltype(&metal_release)>
+        resources(prepared, metal_release);
+    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+    auto execute = [&](const Eu4Operation &op) {
+        Eu4Status result = metal_incremental_execute(prepared, &op, cmd, reason, reason_size);
+        if (result == EU4_OK && op.kind == EU4_OP_DRAW) draws++;
+        return result;
+    };
+    auto read = [&](uint32_t target) {
+        id<MTLTexture> texture = nil;
+        return metal_prepare_readback(prepared, target, cmd, &texture, reason, reason_size);
+    };
+    auto clear = [&](uint32_t target, uint32_t mask) {
+        return Eu4Operation{.kind = EU4_OP_CLEAR, .value = {.clear = {
+            .target = target, .mask = mask, .color = {0, 0, 0, 1},
+            .depth = 1, .stencil = 7, .state = fixture.render_state}}};
+    };
+    auto create_texture = [&](uint32_t &index) {
+        return metal_incremental_create_texture(prepared, &fixture.blue_texture,
+                                                &index, reason, reason_size);
+    };
+    auto create_program = [&](const Eu4Program &source, const Eu4MetalProgram &metal,
+                              uint32_t &index) {
+        return metal_incremental_create_program(prepared, &source, &metal, &index,
+                                                reason, reason_size);
+    };
+    uint32_t retired = UINT32_MAX;
+    const Eu4Operation missing_draw = {.kind = EU4_OP_DRAW};
+    if (!expect(execute(missing_draw), EU4_INVALID_INPUT, "empty draw") ||
+        !expect(execute(clear(0, EU4_CLEAR_COLOR)), EU4_INVALID_INPUT, "empty clear") ||
+        !expect(read(0), EU4_INVALID_INPUT, "empty readback") ||
+        !expect(create_texture(retired), EU4_OK, "fallback texture creation"))
+        return EU4_EXECUTION_ERROR;
+    const Eu4Operation retire = {.kind = EU4_OP_TEXTURE_DESTROY,
+                                 .value = {.texture_destroy = {retired}}};
+    cmd = [queue commandBufferWithUnretainedReferences];
+    if (!expect(execute(retire), EU4_INVALID_INPUT, "unretained command buffer"))
+        return EU4_EXECUTION_ERROR;
+    cmd = [queue commandBuffer];
+    if (!expect(execute(retire), EU4_OK, "fallback texture retirement") ||
+        !expect(execute(retire), EU4_INVALID_INPUT, "double fallback retirement"))
+        return EU4_EXECUTION_ERROR;
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    status = metal_incremental_complete(prepared, cmd, reason, reason_size);
+    if (status != EU4_OK) return status;
+    submissions++;
+
+    uint32_t color_depth = UINT32_MAX, destination = UINT32_MAX;
+    int32_t alias = -1, private_texture = -2;
+    Eu4Target target = fixture.targets[0];
+    target.initial_color = {};
+    target.initialization = EU4_ATTACHMENT_UNDEFINED;
+    target.depth_bits = 32;
+    target.stencil_bits = 8;
+    auto create_target = [&](const Eu4Target &input, bool sampleable,
+                             uint32_t &index, int32_t &texture) {
+        return metal_incremental_create_target(prepared, &input, sampleable,
+                                                &index, &texture, reason, reason_size);
+    };
+    Eu4Operation ordered_clear = clear(0, EU4_CLEAR_COLOR);
+    Eu4Workload ordered = {.targets = &target, .target_count = 1,
+                           .programs = &fixture.source, .program_count = 1,
+                           .operations = &ordered_clear, .operation_count = 1};
+    if (!expect(eu4_workload_validate(&ordered, reason, reason_size), EU4_INVALID_INPUT,
+                "ordered undefined target")) return EU4_EXECUTION_ERROR;
+    Eu4Target bad_target = target;
+    bad_target.samples = 2;
+    if (!expect(create_target(bad_target, true, color_depth, alias),
+                EU4_UNSUPPORTED, "multisampled dynamic target")) return EU4_EXECUTION_ERROR;
+    bad_target = target;
+    bad_target.color_texture = 0;
+    if (!expect(create_target(bad_target, true, color_depth, alias), EU4_INVALID_INPUT,
+                "preset texture alias") ||
+        !expect(create_target(target, true, color_depth, alias), EU4_OK,
+                "sampleable target creation") ||
+        !expect(create_target(fixture.targets[1], false, destination, private_texture),
+                EU4_OK, "seeded private target creation")) return EU4_EXECUTION_ERROR;
+    if (color_depth != 0 || destination != 1 || alias != 1 || private_texture != -1) {
+        snprintf(reason, reason_size, "dynamic target indices diverged");
+        return EU4_EXECUTION_ERROR;
+    }
+
+    uint32_t program = UINT32_MAX, next_program = UINT32_MAX, vertex = UINT32_MAX;
+    {
+        Eu4MetalProgram temporary = fixture.program;
+        std::vector<uint8_t> vertex_source(temporary.vertex.data,
+                                           temporary.vertex.data + temporary.vertex.size);
+        temporary.vertex.data = vertex_source.data();
+        if (!expect(create_program(fixture.source, temporary, program), EU4_OK,
+                    "program creation")) return EU4_EXECUTION_ERROR;
+        memset(vertex_source.data(), 0, vertex_source.size());
+    }
+    Eu4MetalProgram alias_program = fixture.program;
+    strcpy(alias_program.fragment_entry, "fmain_target");
+    alias_program.samplers[0].flip_v = true;
+    uint32_t alias_program_index = UINT32_MAX;
+    if (!expect(create_program(fixture.source, alias_program, alias_program_index),
+                EU4_OK, "target-oriented program creation")) return EU4_EXECUTION_ERROR;
+    for (uint32_t i = 2; i <= 8; i++) {
+        if (!expect(create_program(fixture.source, fixture.program, next_program), EU4_OK,
+                    "program table growth") || next_program != i) return EU4_EXECUTION_ERROR;
+    }
+    uint32_t sampled = UINT32_MAX;
+    auto create_vertex = [&] {
+        return metal_incremental_create_buffer(prepared, {fixture.full, sizeof(fixture.full)},
+                                               false, &vertex, reason, reason_size);
+    };
+    if (!expect(create_vertex(), EU4_OK, "vertex creation") ||
+        !expect(create_texture(sampled), EU4_OK, "replacement sampled texture"))
+        return EU4_EXECUTION_ERROR;
+    Eu4Attribute attr[2];
+    Eu4TextureBinding binding[2];
+    auto draw = eu4_lifecycle_make_draw(&fixture, &attr[0], vertex, &binding[0],
+                                       sampled, color_depth, false, 0);
+    auto sample = eu4_lifecycle_make_draw(&fixture, &attr[1], vertex, &binding[1],
+                                         (uint32_t)alias, destination, false, 0);
+    draw.value.draw.program = program;
+    sample.value.draw.program = alias_program_index;
+    auto color = clear(color_depth, EU4_CLEAR_COLOR);
+    auto depth = clear(color_depth, EU4_CLEAR_DEPTH);
+    cmd = [queue commandBuffer];
+    auto refuse = [&](const Eu4Operation &op, const char *label) {
+        return expect(execute(op), EU4_INVALID_INPUT, label);
+    };
+    auto encode = [&](const Eu4Operation &op, const char *label) {
+        return expect(execute(op), EU4_OK, label);
+    };
+    draw.value.draw.state.blend = true;
+    if (!refuse(draw, "blend onto undefined colour")) return EU4_EXECUTION_ERROR;
+    draw.value.draw.state.blend = false;
+    auto partial = color;
+    partial.value.clear.state.color_mask[0] = 0;
+    if (!refuse(partial, "masked clear onto undefined colour")) return EU4_EXECUTION_ERROR;
+    partial = color;
+    partial.value.clear.state.scissor = true;
+    partial.value.clear.state.scissor_box[2] = 2;
+    if (!refuse(partial, "scissored clear onto undefined colour")) return EU4_EXECUTION_ERROR;
+    partial.value.clear.state.scissor_box[2] = 0;
+    if (!encode(partial, "zero-area clear") ||
+        !encode(draw, "ordinary draw onto undefined colour") ||
+        !refuse(sample, "sampling undefined colour") ||
+        !expect(read(color_depth), EU4_INVALID_INPUT, "undefined readback") ||
+        metal_target_texture(prepared, color_depth) != nil) return EU4_EXECUTION_ERROR;
+    draw.value.draw.state.depth_test = true;
+    if (!encode(color, "full colour clear") ||
+        !expect(read(color_depth), EU4_OK, "readback with only colour defined") ||
+        !encode(depth, "depth clear with writes disabled") ||
+        !refuse(draw, "undefined depth after ineffective clear")) return EU4_EXECUTION_ERROR;
+    depth.value.clear.state.depth_write = true;
+    draw.value.draw.state.stencil_test = true;
+    draw.value.draw.state.stencil_func = 0x0202u;  /* GL_EQUAL */
+    draw.value.draw.state.stencil_ref = 7;
+    if (!encode(depth, "effective depth clear") ||
+        !refuse(draw, "undefined stencil after depth clear") ||
+        !encode(clear(color_depth, EU4_CLEAR_STENCIL), "effective stencil clear") ||
+        !encode(draw, "depth/stencil-tested draw")) return EU4_EXECUTION_ERROR;
+    status = eu4_metal_submit_and_read(prepared, cmd, color_depth, 4, 4, output.UTF8String,
+                                      "dynamic-target.bgra", &submissions, reason, reason_size);
+    if (status != EU4_OK) return status;
+
+    cmd = [queue commandBuffer];
+    auto masked = clear(destination, EU4_CLEAR_COLOR);
+    masked.value.clear.color[0] = 1;
+    masked.value.clear.state.color_mask[1] = masked.value.clear.state.color_mask[2] = 0;
+    if (!encode(sample, "sampling the target alias") ||
+        (!omit_update && !encode(masked, "masked clear over sampling result")) ||
+        !expect(metal_incremental_destroy_target(prepared, color_depth, reason, reason_size),
+                EU4_OK, "retiring the target behind encoded sampling")) return EU4_EXECUTION_ERROR;
+    status = eu4_metal_submit_and_read(prepared, cmd, destination, 4, 4, output.UTF8String,
+                                      "dynamic-alias.bgra", &submissions, reason, reason_size);
+    if (status != EU4_OK) return status;
+    cmd = [queue commandBuffer];
+    if (metal_target_texture(prepared, color_depth) != nil ||
+        !expect(read(color_depth), EU4_INVALID_INPUT, "retired readback") ||
+        !refuse(sample, "retired texture alias") || !refuse(draw, "retired draw target") ||
+        !refuse(color, "retired clear target") ||
+        !expect(metal_incremental_destroy_target(prepared, color_depth, reason, reason_size),
+                EU4_INVALID_INPUT, "double target retirement")) return EU4_EXECUTION_ERROR;
+
+    Eu4MetalProgram bad_program = fixture.program;
+    strcpy(bad_program.vertex_entry, "missing");
+    if (!expect(create_program(fixture.source, bad_program, next_program), EU4_OK,
+                "registration before lazy function resolution")) return EU4_EXECUTION_ERROR;
+    draw.value.draw.target = destination;
+    draw.value.draw.program = next_program;
+    draw.value.draw.state = fixture.render_state;
+    if (!expect(execute(draw), EU4_EXECUTION_ERROR, "missing native entry point") ||
+        !expect(create_vertex(), EU4_INVALID_INPUT, "buffer creation after sticky failure") ||
+        !expect(create_texture(sampled), EU4_INVALID_INPUT, "texture creation after sticky failure") ||
+        !expect(create_program(fixture.source, fixture.program, next_program), EU4_INVALID_INPUT,
+                "program creation after sticky failure") ||
+        !expect(create_target(target, true, color_depth, alias), EU4_INVALID_INPUT,
+                "target creation after sticky failure")) return EU4_EXECUTION_ERROR;
+    reason[0] = 0;
+    return EU4_OK;
 }
 
 static int run_lifecycle_mode(NSString *output, NSString *mode, bool omit_update) {
@@ -224,6 +443,10 @@ static int run_lifecycle_mode(NSString *output, NSString *mode, bool omit_update
             }
         }
         metal_release(resources);
+        if (status == EU4_OK) {
+            status = run_dynamic_lifecycle(device, queue, fixture, output, omit_update,
+                                           submissions, encoded_draws, reason, sizeof(reason));
+        }
     }
     return finish(output, status,
                   gpu_detail(mode, status, identity.device, submissions, encoded_draws, true),

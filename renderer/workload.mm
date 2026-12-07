@@ -1112,11 +1112,16 @@ static uint32_t uniform_scalar_size(Eu4UniformScalar scalar) {
     return 4; /* every represented scalar family occupies one 4-byte unit */
 }
 
-static Eu4Status validate_target_descriptor(const Eu4Target *target, char *reason,
-                                            size_t reason_size) {
+Eu4Status eu4_workload_admit_target(const Eu4Target *target, bool incremental,
+                                    char *reason, size_t reason_size) {
+    if (target == NULL || (incremental && target->color_texture != -1)) {
+        return fail(reason, reason_size, @"creation needs a target without a texture index");
+    }
+    const bool undefined = incremental &&
+                           target->initialization == EU4_ATTACHMENT_UNDEFINED;
     if (target->initialization != EU4_ATTACHMENT_SEED &&
         target->initialization != EU4_ATTACHMENT_CLEAR &&
-        target->initialization != EU4_ATTACHMENT_EXISTING) {
+        target->initialization != EU4_ATTACHMENT_EXISTING && !undefined) {
         return fail(reason, reason_size, @"target initialization is not a known mode");
     }
     if (target->width == 0 || target->height == 0) {
@@ -1209,10 +1214,10 @@ static Eu4Status validate_target_descriptor(const Eu4Target *target, char *reaso
         if (has_seed || has_clear || target->initial_depth_present ||
             target->initial_stencil_present) {
             return fail(reason, reason_size,
-                        @"an existing attachment cannot carry CPU initialization");
+                        @"an existing or undefined attachment cannot carry CPU initialization");
         }
     }
-    if (target->initialization != EU4_ATTACHMENT_EXISTING) {
+    if (target->initialization != EU4_ATTACHMENT_EXISTING && !undefined) {
         if (target->depth_bits > 0 &&
             (target->initial_depth_present == false ||
              !(target->initial_depth >= 0.0f && target->initial_depth <= 1.0f))) {
@@ -1226,8 +1231,9 @@ static Eu4Status validate_target_descriptor(const Eu4Target *target, char *reaso
     return EU4_OK;
 }
 
-static Eu4Status validate_program_descriptor(const Eu4Program *program, char *reason,
-                                             size_t reason_size) {
+Eu4Status eu4_workload_admit_program(const Eu4Program *program, char *reason,
+                                     size_t reason_size) {
+    if (program == NULL) return fail(reason, reason_size, @"no program was supplied");
     if (program->constant_count > INT32_MAX ||
         (program->constant_count > 0 && program->constants == NULL)) {
         return fail(reason, reason_size,
@@ -1793,11 +1799,13 @@ Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
     }
     if (operation->kind == EU4_OP_DRAW) {
         const Eu4DrawOperation *draw = &operation->value.draw;
-        if (draw->target >= workload->target_count) {
+        if (draw->target >= workload->target_count ||
+            (state->target_alive && !state->target_alive[draw->target])) {
             return fail(reason, reason_size,
                         @"operation %zu draws to a missing target", ordinal);
         }
-        if (draw->program >= workload->program_count) {
+        if (draw->program >= workload->program_count ||
+            (state->program_alive && !state->program_alive[draw->program])) {
             return fail(reason, reason_size,
                         @"operation %zu draws with a missing program", ordinal);
         }
@@ -1856,7 +1864,8 @@ Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
     }
     if (operation->kind == EU4_OP_CLEAR) {
         const Eu4Clear *clear = &operation->value.clear;
-        if (clear->target >= workload->target_count) {
+        if (clear->target >= workload->target_count ||
+            (state->target_alive && !state->target_alive[clear->target])) {
             return fail(reason, reason_size,
                         @"operation %zu clears a missing target", ordinal);
         }
@@ -2035,22 +2044,25 @@ Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
  * admitted incremental seed: targets, programs, output target, resource tables,
  * program descriptors and target-owned storage. Operations are admitted
  * separately by the caller. */
-static Eu4Status validate_initial(const Eu4Workload *workload, char *reason,
-                                  size_t reason_size) {
-    if (workload->target_count == 0 || workload->targets == NULL) {
+static Eu4Status validate_initial(const Eu4Workload *workload, bool seed,
+                                  char *reason, size_t reason_size) {
+    const bool empty = seed && workload->target_count == 0 &&
+                       workload->program_count == 0 &&
+                       workload->output_target == UINT32_MAX;
+    if (!empty && (workload->target_count == 0 || workload->targets == NULL)) {
         return fail(reason, reason_size, @"ordered workload declares no targets");
     }
-    if (workload->program_count == 0 || workload->programs == NULL) {
+    if (!empty && (workload->program_count == 0 || workload->programs == NULL)) {
         return fail(reason, reason_size, @"ordered workload declares no programs");
     }
-    if (workload->output_target >= workload->target_count) {
+    if (!empty && workload->output_target >= workload->target_count) {
         return fail(reason, reason_size, @"ordered workload output is not a target");
     }
     Eu4Status status = validate_resource_tables(workload, reason,
                                                 reason_size);
     if (status != EU4_OK) return status;
     for (size_t i = 0; i < workload->program_count; i++) {
-        status = validate_program_descriptor(&workload->programs[i], reason,
+        status = eu4_workload_admit_program(&workload->programs[i], reason,
                                               reason_size);
         if (status != EU4_OK) return status;
     }
@@ -2069,7 +2081,7 @@ static Eu4Status validate_initial(const Eu4Workload *workload, char *reason,
     }
     for (size_t i = 0; i < workload->target_count; i++) {
         const Eu4Target *target = &workload->targets[i];
-        status = validate_target_descriptor(target, reason, reason_size);
+        status = eu4_workload_admit_target(target, false, reason, reason_size);
         if (status != EU4_OK) return status;
         if (target->color_texture < 0) continue;
         if ((size_t)target->color_texture >= workload->texture_count ||
@@ -2086,7 +2098,7 @@ static Eu4Status validate_initial(const Eu4Workload *workload, char *reason,
 
 static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                                   size_t reason_size) {
-    Eu4Status status = validate_initial(workload, reason, reason_size);
+    Eu4Status status = validate_initial(workload, false, reason, reason_size);
     if (status != EU4_OK) return status;
     if (workload->operation_count == 0 || workload->operations == NULL) {
         return fail(reason, reason_size, @"ordered workload declares no operations");
@@ -2131,7 +2143,7 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     Eu4Status result = EU4_OK;
     Eu4AdmissionState state = {
         current, alive, workload->textures, texture_alive,
-        workload->buffer_count, workload->texture_count, true, true};
+        workload->buffer_count, workload->texture_count, true, true, nullptr, nullptr};
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
         const uint8_t *index_bytes = NULL;
@@ -2208,7 +2220,7 @@ Eu4Status eu4_workload_admit_seed(const Eu4Workload *workload, char *reason,
     if (workload == NULL) {
         return fail(reason, reason_size, @"no seed workload was supplied");
     }
-    Eu4Status status = validate_initial(workload, reason, reason_size);
+    Eu4Status status = validate_initial(workload, true, reason, reason_size);
     if (status != EU4_OK) return status;
     if (workload->operation_count != 0 || workload->operations != NULL) {
         return fail(reason, reason_size,

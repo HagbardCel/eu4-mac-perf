@@ -1320,9 +1320,10 @@ static int run_incremental_scenario(NSString *input, NSString *output,
     incremental_clear.value.clear = (Eu4Clear){
         .target = 0, .mask = EU4_CLEAR_COLOR, .color = {0, 0, 0, 1},
         .state = render_state};
+    incremental_clear.value.clear.state.gl_captured = false;
     if (adapter->execute(incremental, &incremental_clear, reason,
                          sizeof(reason)) != EU4_UNSUPPORTED) {
-        fail("an incremental clear was admitted");
+        fail("a clear without captured state was admitted");
     }
     uint32_t plain_buffer = 0;
     if (adapter->create_buffer(incremental,
