@@ -289,11 +289,20 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
 
         /* Coherent 10-vec4 over-capacity control (E1-S01): setter writes word_count=10,
            header declares 40 dwords over a readable 160-byte payload, while scratch caps at 144. */
+        uint8_t m_snap[sizeof(f.master)], r_snap[sizeof(f.retained)];
+        auto snap_state = [&]() {
+            memcpy(m_snap, &f.master, sizeof(m_snap));
+            memcpy(r_snap, &f.retained, sizeof(r_snap));
+        };
+        auto state_unchanged = [&]() {
+            return memcmp(&f.master, m_snap, sizeof(m_snap)) == 0 &&
+                   memcmp(&f.retained, r_snap, sizeof(r_snap)) == 0;
+        };
+
         uint8_t over_payload[160] = {};
         Eu4EngineFixture::CbHeader over_hdr = {40u, 0u, over_payload};
         gfx_set_constant_buffer(&f.cb_handle, &over_hdr, 1u, kSelectorReadFromBuffer);
-        Eu4EngineFixture::Master m_snap = f.master;
-        GfxRetainedUniforms r_snap = f.retained;
+        snap_state();
         GfxDrawInputs over = f.inputs;
         over.uniform = {.location = 7, .vec4_count = 10u,
                         .cb_header = &over_hdr, .cb_header_size = sizeof(over_hdr),
@@ -302,36 +311,34 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
                                       &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
                              EU4_UNSUPPORTED &&
                          !f.prepared.has_operation && guarded.head == kCanary &&
-                         guarded.tail == kCanary &&
-                         memcmp(&f.master, &m_snap, sizeof(f.master)) == 0 &&
-                         memcmp(&f.retained, &r_snap, sizeof(f.retained)) == 0,
+                         guarded.tail == kCanary && state_unchanged(),
                      "10-vec4 canary control failed");
         gfx_set_constant_buffer(&f.cb_handle, &f.cb_hdr, 1u, kSelectorReadFromBuffer);
 
         if (status == EU4_OK) {
-            m_snap = f.master;
-            r_snap = f.retained;
+            snap_state();
             require_ctrl(gfx_draw_prepare(&f.master_handle, 3, 0, &f.inputs, &f.retained,
                                           &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
                                  EU4_OK &&
                              f.prepared.has_operation && f.prepared.operation.value.draw.draw.count == 3u &&
-                             memcmp(&f.master, &m_snap, sizeof(f.master)) == 0 &&
-                             memcmp(&f.retained, &r_snap, sizeof(f.retained)) == 0,
+                             state_unchanged(),
                          "explicit count override failed");
         }
 
         if (status == EU4_OK) {
             Eu4EngineFixture::Master null_m = f.master;
             memset(reinterpret_cast<uint8_t *>(&null_m) + kGfxDrawShaderOffset, 0, sizeof(const void *));
-            Eu4EngineFixture::Master null_snap = null_m;
-            GfxRetainedUniforms ret_snap = f.retained;
+            uint8_t null_snap[sizeof(null_m)];
+            memcpy(null_snap, &null_m, sizeof(null_snap));
+            memcpy(r_snap, &f.retained, sizeof(r_snap));
             GfxDrawInputs null_in = f.inputs;
             null_in.master = &null_m;
             void *null_h = &null_m;
             require_ctrl(gfx_draw_prepare(&null_h, 0, 0, &null_in, &f.retained, &guarded.scratch,
                                           &f.prepared, reason, sizeof(reason)) == EU4_OK &&
-                             !f.prepared.has_operation && memcmp(&null_m, &null_snap, sizeof(null_m)) == 0 &&
-                             memcmp(&f.retained, &ret_snap, sizeof(f.retained)) == 0,
+                             !f.prepared.has_operation &&
+                             memcmp(&null_m, null_snap, sizeof(null_snap)) == 0 &&
+                             memcmp(&f.retained, r_snap, sizeof(r_snap)) == 0,
                          "null-shader snapshot control failed");
         }
 
@@ -345,8 +352,7 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
             samp_in.sampler_count = 1;
             samp_in.texture_bindings = &syn_t;
             samp_in.texture_binding_count = 1;
-            m_snap = f.master;
-            r_snap = f.retained;
+            snap_state();
             const Eu4DrawOperation &samp_draw = f.prepared.operation.value.draw;
             require_ctrl(gfx_draw_prepare(&f.master_handle, 0, 0, &samp_in, &f.retained,
                                           &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
@@ -359,8 +365,7 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
                              samp_draw.texture_bindings[0].texture_index == 3u &&
                              memcmp(&samp_draw.texture_bindings[0].sampler, &syn_t.sampler,
                                     sizeof(syn_t.sampler)) == 0 &&
-                             memcmp(&f.master, &m_snap, sizeof(f.master)) == 0 &&
-                             memcmp(&f.retained, &r_snap, sizeof(f.retained)) == 0,
+                             state_unchanged(),
                          "synthetic sampler prepare check failed");
         }
 
@@ -388,8 +393,7 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
                          "unexpected dirty state before draw");
             f.inputs.state.viewport[0] = vx;
             f.inputs.state.viewport[1] = vy;
-            m_snap = f.master;
-            r_snap = f.retained;
+            snap_state();
             if (status == EU4_OK) {
                 status = gfx_draw_prepare(&f.master_handle, 0, 0, &f.inputs, &f.retained,
                                           &guarded.scratch, &f.prepared, reason, sizeof(reason));
@@ -397,8 +401,7 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
             require_ctrl(verify_prepared(exp_prep) &&
                              read_byte(kDirtyOffset) == exp_cb_dirty &&
                              read_byte(kGfxDrawVertexDirtyOffset) == exp_vb_dirty &&
-                             memcmp(&f.master, &m_snap, sizeof(f.master)) == 0 &&
-                             memcmp(&f.retained, &r_snap, sizeof(f.retained)) == 0,
+                             state_unchanged(),
                          "prepare verification failed");
             if (mutate_cpu) {
                 memset(f.mutable_payload, 0, 144);
@@ -437,20 +440,17 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
             gfx_set_constant_buffer(&f.cb_handle, &f.cb_hdr, 1u, kSelectorReadFromBuffer);
             f.inputs.state.viewport[0] = 0;
             f.inputs.state.viewport[1] = 0;
-            m_snap = f.master;
-            r_snap = f.retained;
+            snap_state();
             status = gfx_draw_prepare(&f.master_handle, 0, 0, &f.inputs, &f.retained,
                                       &guarded.scratch, &f.prepared, reason, sizeof(reason));
             require_ctrl(verify_prepared(f.payload_b) &&
                              read_byte(kDirtyOffset) == 1 &&
                              read_byte(kGfxDrawVertexDirtyOffset) == 0 &&
-                             memcmp(&f.master, &m_snap, sizeof(f.master)) == 0 &&
-                             memcmp(&f.retained, &r_snap, sizeof(f.retained)) == 0,
+                             state_unchanged(),
                          "pending B prepare mismatch");
         }
         if (status == EU4_OK) {
-            Eu4EngineFixture::Master m_snap = f.master;
-            GfxRetainedUniforms r_snap = f.retained;
+            snap_state();
             Eu4Operation bad_op = f.prepared.operation;
             bad_op.value.draw.program = 99u;
             if (metal_incremental_execute(resources, &bad_op, cmd1, reason, sizeof(reason)) !=
@@ -459,8 +459,7 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
                 status = EU4_EXECUTION_ERROR;
             } else {
                 reason[0] = '\0';
-                require_ctrl(memcmp(&f.master, &m_snap, sizeof(f.master)) == 0 &&
-                                 memcmp(&f.retained, &r_snap, sizeof(f.retained)) == 0,
+                require_ctrl(state_unchanged(),
                              "failed execution altered master or retained state");
             }
         }

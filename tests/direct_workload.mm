@@ -1528,63 +1528,67 @@ static int run_engine_draw_unit(NSString *output) {
         return gfx_draw_prepare(h, c, first, in, ret, &guarded.scratch,
                                 &f.prepared, reason, sizeof(reason));
     };
-    auto check_refusal = [&](Eu4Status expected, const void *const *h, int32_t c,
-                             int32_t first, const GfxDrawInputs *in,
-                             const GfxRetainedUniforms *ret, const char *label,
-                             const char *substr = nullptr) {
-        const bool snap_m = in != nullptr && in->master != nullptr &&
-                            in->master_size >= kGfxDrawMasterMinSize;
-        Eu4EngineFixture::Master m_snap = {};
-        if (snap_m) memcpy(&m_snap, in->master, sizeof(m_snap));
-        GfxRetainedUniforms r_snap = {};
-        if (ret != nullptr) r_snap = *ret;
+    auto check_refusal = [&](Eu4Status expected, const Eu4EngineFixture::Master *backing,
+                             const void *const *h, int32_t c, int32_t first,
+                             const GfxDrawInputs *in, const GfxRetainedUniforms *ret,
+                             const char *label, const char *substr = nullptr,
+                             const Eu4EngineFixture::Master *alt_backing = nullptr) {
+        uint8_t m_snap[sizeof(Eu4EngineFixture::Master)] = {};
+        if (backing != nullptr) memcpy(m_snap, backing, sizeof(m_snap));
+        uint8_t alt_snap[sizeof(Eu4EngineFixture::Master)] = {};
+        if (alt_backing != nullptr) memcpy(alt_snap, alt_backing, sizeof(alt_snap));
+        uint8_t r_snap[sizeof(GfxRetainedUniforms)] = {};
+        if (ret != nullptr) memcpy(r_snap, ret, sizeof(r_snap));
         reason[0] = '\0';
         const Eu4Status actual = prep(h, c, first, in, ret);
         check(actual == expected && !f.prepared.has_operation &&
                   guarded.scratch.uniform_used_bytes == 0 && canaries_intact() &&
                   (!substr || strstr(reason, substr) != NULL) &&
-                  (!snap_m || memcmp(in->master, &m_snap, sizeof(m_snap)) == 0) &&
-                  (ret == nullptr || memcmp(ret, &r_snap, sizeof(r_snap)) == 0),
+                  (backing == nullptr || memcmp(backing, m_snap, sizeof(m_snap)) == 0) &&
+                  (alt_backing == nullptr || memcmp(alt_backing, alt_snap, sizeof(alt_snap)) == 0) &&
+                  (ret == nullptr || memcmp(ret, r_snap, sizeof(r_snap)) == 0),
               label);
     };
 
     /* Null args, short structs, and retained-parameter contract on null vs active shader. */
-    check_refusal(EU4_INVALID_INPUT, nullptr, 0, 0, &f.inputs, &f.retained, "null handle");
+    check_refusal(EU4_INVALID_INPUT, &f.master, nullptr, 0, 0, &f.inputs, &f.retained, "null handle");
     GfxDrawInputs bad_in = f.inputs;
     bad_in.master_size = kGfxDrawMasterMinSize - 1;
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, 0, &bad_in, &f.retained, "short master");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "short master");
     bad_in = f.inputs;
     bad_in.shader_size = kGfxDrawShaderMinSize - 1;
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, 0, &bad_in, &f.retained, "short shader");
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, 0, &f.inputs, nullptr, "missing retained");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "short shader");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &f.inputs, nullptr, "missing retained");
     Eu4EngineFixture::Master null_m = f.master;
     memset(reinterpret_cast<uint8_t *>(&null_m) + kGfxDrawShaderOffset, 0, sizeof(void *));
-    Eu4EngineFixture::Master null_m_snap = null_m;
+    uint8_t null_m_snap[sizeof(null_m)];
+    memcpy(null_m_snap, &null_m, sizeof(null_m_snap));
     const void *nmh = &null_m;
     bad_in = f.inputs;
     bad_in.master = &null_m;
     check(prep(&nmh, 0, 0, &bad_in, nullptr) == EU4_OK && !f.prepared.has_operation &&
-              memcmp(&null_m, &null_m_snap, sizeof(null_m)) == 0,
+              memcmp(&null_m, null_m_snap, sizeof(null_m_snap)) == 0,
           "null shader ignores retained");
 
     /* Contradictory master-vs-input pointers. */
     uint8_t other_byte = 0;
     bad_in = f.inputs; bad_in.master = &null_m;
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, 0, &bad_in, &f.retained, "master mismatch");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "master mismatch",
+                  nullptr, &null_m);
     bad_in = f.inputs; bad_in.shader = &other_byte;
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, 0, &bad_in, &f.retained, "shader mismatch");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "shader mismatch");
     bad_in = f.inputs; bad_in.target = &other_byte;
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, 0, &bad_in, &f.retained, "target mismatch");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "target mismatch");
     bad_in = f.inputs; bad_in.vertex_buffer = &other_byte;
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, 0, &bad_in, &f.retained, "vb mismatch");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "vb mismatch");
 
     /* Undersized constant-buffer header/payload views. */
     bad_in = f.inputs; bad_in.uniform.cb_header_size = 8;
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, 0, &bad_in, &f.retained, "short cb_header");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "short cb_header");
     bad_in = f.inputs; bad_in.uniform.cb_payload_size = 16;
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, 0, &bad_in, &f.retained, "short cb_payload");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "short cb_payload");
     f.cb_hdr.dwords = 35u;
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, 0, &f.inputs, &f.retained, "short cb header dwords");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &f.inputs, &f.retained, "short cb header dwords");
     f.cb_hdr.dwords = 36u;
 
     /* Unsupported interfaces: program constants, extra shader slot, multi/divisor/integer layout. */
@@ -1593,7 +1597,7 @@ static int run_engine_draw_unit(NSString *output) {
     cb_prog.constants = &dummy_cb;
     cb_prog.constant_count = 1;
     bad_in = f.inputs; bad_in.program = &cb_prog;
-    check_refusal(EU4_UNSUPPORTED, &mh, 0, 0, &bad_in, &f.retained, "program constants");
+    check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &bad_in, &f.retained, "program constants");
     int32_t bad_locs[6] = {2, 7, -1, -1, -1, -1};
     uint8_t bad_shader[kGfxDrawShaderMinSize];
     memcpy(bad_shader, f.shader, sizeof(bad_shader));
@@ -1603,27 +1607,27 @@ static int run_engine_draw_unit(NSString *output) {
     memcpy(reinterpret_cast<uint8_t *>(&m2) + kGfxDrawShaderOffset, &bs_p, sizeof(bs_p));
     const void *m2h = &m2;
     bad_in = f.inputs; bad_in.master = &m2; bad_in.shader = bad_shader;
-    check_refusal(EU4_UNSUPPORTED, &m2h, 0, 0, &bad_in, &f.retained, "extra active slot");
+    check_refusal(EU4_UNSUPPORTED, &m2, &m2h, 0, 0, &bad_in, &f.retained, "extra active slot");
     bad_in = f.inputs; bad_in.layout_count = 2;
     GfxVertexLayout two[2] = {f.layout, f.layout};
     bad_in.layouts = two;
-    check_refusal(EU4_UNSUPPORTED, &mh, 0, 0, &bad_in, &f.retained, "multi layout");
+    check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &bad_in, &f.retained, "multi layout");
     GfxVertexLayout bad_l = f.layout; bad_l.divisor = 1;
     bad_in = f.inputs; bad_in.layouts = &bad_l;
-    check_refusal(EU4_UNSUPPORTED, &mh, 0, 0, &bad_in, &f.retained, "instanced divisor");
+    check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &bad_in, &f.retained, "instanced divisor");
     bad_l = f.layout; bad_l.integer = true;
-    check_refusal(EU4_UNSUPPORTED, &mh, 0, 0, &bad_in, &f.retained, "integer attr");
+    check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &bad_in, &f.retained, "integer attr");
 
     /* Offset overflow, negative first, negative count, and zero count canonical rejection. */
     bad_l = f.layout; bad_l.element_offset = INT32_MAX;
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, 0, &bad_in, &f.retained, "offset overflow");
-    check_refusal(EU4_INVALID_INPUT, &mh, 0, -1, &f.inputs, &f.retained, "negative first");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "offset overflow");
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, -1, &f.inputs, &f.retained, "negative first");
     Eu4EngineFixture::Master count_m = f.master;
     const int32_t neg_cnt = -2, zero_cnt = 0;
     const void *cmh = &count_m;
     bad_in = f.inputs; bad_in.master = &count_m;
     memcpy(reinterpret_cast<uint8_t *>(&count_m) + kGfxDrawCountOffset, &neg_cnt, 4);
-    check_refusal(EU4_INVALID_INPUT, &cmh, 0, 0, &bad_in, &f.retained, "negative effective count");
+    check_refusal(EU4_INVALID_INPUT, &count_m, &cmh, 0, 0, &bad_in, &f.retained, "negative effective count");
     memcpy(reinterpret_cast<uint8_t *>(&count_m) + kGfxDrawCountOffset, &zero_cnt, 4);
     check(prep(&cmh, 0, 0, &bad_in, &f.retained) == EU4_OK && f.prepared.has_operation &&
           f.prepared.operation.value.draw.draw.count == 0, "zero count prepare");
@@ -1641,7 +1645,7 @@ static int run_engine_draw_unit(NSString *output) {
     partial_m.cb.slots[1].word_count = 4u;
     const void *pmh = &partial_m;
     bad_in = f.inputs; bad_in.master = &partial_m;
-    check_refusal(EU4_UNSUPPORTED, &pmh, 0, 0, &bad_in, &f.retained, "partial upload");
+    check_refusal(EU4_UNSUPPORTED, &partial_m, &pmh, 0, 0, &bad_in, &f.retained, "partial upload");
     uint8_t over_payload[160] = {};
     Eu4EngineFixture::CbHeader over_hdr = {40u, 0u, over_payload};
     gfx_set_constant_buffer(&f.cb_handle, &over_hdr, 1u, kSelectorReadFromBuffer);
@@ -1649,7 +1653,7 @@ static int run_engine_draw_unit(NSString *output) {
     bad_in.uniform = {.location = 7, .vec4_count = kGfxDrawMaxUniformVec4s + 1,
                       .cb_header = &over_hdr, .cb_header_size = sizeof(over_hdr),
                       .cb_payload = over_payload, .cb_payload_size = sizeof(over_payload)};
-    check_refusal(EU4_UNSUPPORTED, &mh, 0, 0, &bad_in, &f.retained,
+    check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &bad_in, &f.retained,
                   "coherent over-capacity canary intact", "capacity");
     gfx_set_constant_buffer(&f.cb_handle, &f.cb_hdr, 1u, kSelectorReadFromBuffer);
 
@@ -1657,14 +1661,15 @@ static int run_engine_draw_unit(NSString *output) {
     clean_m.cb.dirty = 0;
     const void *clmh = &clean_m;
     bad_in = f.inputs; bad_in.master = &clean_m;
-    check_refusal(EU4_UNSUPPORTED, &clmh, 0, 0, &bad_in, &f.retained, "clean without retained");
+    check_refusal(EU4_UNSUPPORTED, &clean_m, &clmh, 0, 0, &bad_in, &f.retained, "clean without retained");
 
     /* Non-mutating prepare, commit state snapshots, retention mismatch, and clean absent-CB reuse. */
-    Eu4EngineFixture::Master m_snap = f.master;
-    GfxRetainedUniforms r_snap = f.retained;
+    uint8_t m_snap[sizeof(f.master)], r_snap[sizeof(f.retained)];
+    memcpy(m_snap, &f.master, sizeof(m_snap));
+    memcpy(r_snap, &f.retained, sizeof(r_snap));
     check(prep(&mh, 0, 0, &f.inputs, &f.retained) == EU4_OK && f.prepared.has_operation &&
-          memcmp(&f.master, &m_snap, sizeof(m_snap)) == 0 &&
-          memcmp(&f.retained, &r_snap, sizeof(r_snap)) == 0,
+          memcmp(&f.master, m_snap, sizeof(m_snap)) == 0 &&
+          memcmp(&f.retained, r_snap, sizeof(r_snap)) == 0,
           "valid dirty prepare preserves state");
     gfx_draw_commit_state(&f.master_handle, &f.retained, &f.prepared);
     check(f.master.cb.dirty == 0 &&
@@ -1676,26 +1681,26 @@ static int run_engine_draw_unit(NSString *output) {
     bad_in = f.inputs;
     bad_in.uniform.cb_header = nullptr; bad_in.uniform.cb_header_size = 0;
     bad_in.uniform.cb_payload = nullptr; bad_in.uniform.cb_payload_size = 0;
-    m_snap = f.master;
-    r_snap = f.retained;
+    memcpy(m_snap, &f.master, sizeof(m_snap));
+    memcpy(r_snap, &f.retained, sizeof(r_snap));
     check(prep(&mh, 0, 0, &bad_in, &f.retained) == EU4_OK && f.prepared.has_operation &&
-          memcmp(&f.master, &m_snap, sizeof(m_snap)) == 0 &&
-          memcmp(&f.retained, &r_snap, sizeof(r_snap)) == 0 &&
+          memcmp(&f.master, m_snap, sizeof(m_snap)) == 0 &&
+          memcmp(&f.retained, r_snap, sizeof(r_snap)) == 0 &&
           memcmp(guarded.scratch.uniform_bytes.data(), f.payload_a, 144u) == 0,
           "clean uniform draw with absent CPU view reuses retained without mutating state");
 
-    r_snap = f.retained;
+    const GfxRetainedUniforms saved_retained = f.retained;
     for (uint8_t dirty : {uint8_t{0}, uint8_t{1}}) {
         f.master.cb.dirty = dirty;
-        GfxRetainedUniforms bad_ret = r_snap;
+        GfxRetainedUniforms bad_ret = saved_retained;
         bad_ret.shader = &other_byte;
-        check_refusal(EU4_UNSUPPORTED, &mh, 0, 0, &f.inputs, &bad_ret, "retained shader mismatch");
-        bad_ret = r_snap;
+        check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &f.inputs, &bad_ret, "retained shader mismatch");
+        bad_ret = saved_retained;
         bad_ret.program_index = 1u;
-        check_refusal(EU4_UNSUPPORTED, &mh, 0, 0, &f.inputs, &bad_ret, "retained program mismatch");
-        bad_ret = r_snap;
+        check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &f.inputs, &bad_ret, "retained program mismatch");
+        bad_ret = saved_retained;
         bad_ret.byte_count = 64u;
-        check_refusal(EU4_UNSUPPORTED, &mh, 0, 0, &f.inputs, &bad_ret, "retained byte_count mismatch");
+        check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &f.inputs, &bad_ret, "retained byte_count mismatch");
     }
 
     /* E1-S02: prepare a valid dirty B draw immediately before testing invalid commit rollback. */
@@ -1706,13 +1711,13 @@ static int run_engine_draw_unit(NSString *output) {
           f.prepared.has_operation && f.prepared.commit_uniform &&
           f.prepared.clear_cb_dirty && f.prepared.clear_vertex_dirty,
           "valid dirty prepare before invalid commit");
-    m_snap = f.master;
-    r_snap = f.retained;
+    memcpy(m_snap, &f.master, sizeof(m_snap));
+    memcpy(r_snap, &f.retained, sizeof(r_snap));
     GfxDrawPrepared bad_prep = f.prepared;
     bad_prep.uniform_byte_count = kGfxDrawMaxUniformBytes + 16u;
     gfx_draw_commit_state(&f.master_handle, &f.retained, &bad_prep);
-    check(memcmp(&f.master, &m_snap, sizeof(m_snap)) == 0 &&
-          memcmp(&f.retained, &r_snap, sizeof(r_snap)) == 0,
+    check(memcmp(&f.master, m_snap, sizeof(m_snap)) == 0 &&
+          memcmp(&f.retained, r_snap, sizeof(r_snap)) == 0,
           "invalid commit leaves dirty flags and retained untouched");
 
     /* eu4_replay_metal_incremental scope & pre-projection refusals. */

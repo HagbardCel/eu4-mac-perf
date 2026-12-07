@@ -89,7 +89,7 @@ TYPED_FIXTURE_SOURCES = {
         "a81592b2dbeed2714db36d4f2198dab3ab1a1e5cfe30c3b216a75f1db7b1377e"
     ),
     "validation/host.mm": (
-        "5aecabd499d8bc6c5f524e2c80d59b4983f2f2c9cc95951797be0ad2e768c94e"
+        "f6cc0471ab9f67c288bac38842a5c3c65eccf1f9f564877c8872d232804623e1"
     ),
 }
 
