@@ -15,11 +15,14 @@ submission, and sticky failure. The alias observation is magenta after a masked
 red clear over sampled blue and blue when that clear is omitted. Each run expects
 eight exact observations, nine submissions and nine draws.
 
-This lifecycle extension is candidate evidence. Independent qualification
-requires approval of the [updated trusted validator](plans/stage-e2-incremental-clear-and-demand-driven-resources.md)
-and the full gate in separate clean checkouts. The E.1 receipt below applies to
-its recorded source revision. The engine `_GfxClear` seam is conditional on
-an engine caller requiring it and verification of the original ABI.
+Independent qualification passed with all 14 mandatory cases exact at candidate
+and approved validator `c67d8c49849f9c1a72d8ce362cefdc3c9b38c988`, built
+and run from distinct clean checkouts. The lifecycle extension is synthetic
+evidence. Receipt
+`$EU4_EVIDENCE_ROOT/qualification/stage-e2a-c67d8c49/qualification.json`,
+SHA-256 `7e0cfda648432086959d58e425b4643278c223270ac050e026e82226c2dbc7d9`.
+The engine `_GfxClear` seam is conditional on an engine caller requiring it
+and verification of the original ABI.
 
 ## Stage E.1 minimal engine seam and incremental qualification
 
@@ -621,7 +624,7 @@ and the decisions required are recorded in the
 | Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
 | Evidence discovery and inspection | Implemented | One bounded, pageable inventory of declared evidence metadata and canonical inspection of a workload operation, resource or program. Inspection stores direct relationships only (linear in operations and references), derives preceding/following operations for the selection, and distinguishes resource generations and their mutations; payloads are not read. Reference inputs may name `evidence:` diagnostics under `research/` only. Tool-level path admission refuses protected references; the DSH shell/file read boundary is not established. |
 | Original-process capture | Implemented and development-verified | Isolated interception, exactly-once forwarding, executable/library identity, protected output admission and acquisition scope admission. |
-| Independent qualification | Current: Stage E.1 fourteen-case aggregate `pass` | `0032129b` candidate and approved validator, clean distinct checkouts; all fourteen mandatory cases `exact`; Stage E.1 receipt above. The Phase C `59db65bd` and PR #340 `11dede72` ten-case receipts remain historical baselines. |
+| Independent qualification | Current: Stage E.2a fourteen-case aggregate `pass` | `c67d8c49` candidate and approved validator, clean distinct checkouts, all fourteen mandatory cases `exact`. See the [E.2a receipt](#stage-e2a-incremental-metal-lifecycle-and-clear). E.1, Phase C and PR #340 remain historical baselines. |
 | Static reverse engineering | Implemented | Ghidra query interface through `tools/research.py`; findings in `docs/knowledge/functions/`. |
 | Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. |
 | Original-function differential | Implemented for two functions | One experiment declares the candidate function, resolved original function identity and comparison scope. An admitted authentic observation is the primary original reference and does not invoke Ghidra; supplementary emulation is used only when no authentic observation is supplied. Both normalize to one result shape before candidate execution. `validation/function_compare.py` owns the one host-input serializer, observation parser and effect comparator; `renderer/engine/function_experiments.py` is reduced to function-specific role adapters. The trusted qualification adapter is compiled from the validator. The Ghidra controls are two positive whole-function original/candidate comparisons (`_GfxSetConstantBuffer`, `_GfxForceWireframe`) and one original-identity refusal integration; offset-`0x20`, uncompared-region, missing-register and identity/scope violations are falsified. See [function-differential.md](knowledge/functions/function-differential.md). |
