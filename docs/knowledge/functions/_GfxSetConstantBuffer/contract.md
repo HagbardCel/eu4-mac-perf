@@ -100,6 +100,11 @@ Writes are relative to `ctx = *RDI`, with a 16-byte stride indexed by `slot`:
 
 The two slot arrays are adjacent (stride 16 with an 8-byte field at `+0` and an 8-byte
 pointer at `+8`), consistent with `struct { uint32 word_count; uint32 pad; void *buffer; }`.
+`Slot::word_count` and `words_from_buffer` keep their historical setter
+names for the stored result and its calculation. The
+[draw upload](../../gfx/e0a-draw-abi.md#constant-data-and-retention) consumes
+that result as a vec4 count. The buffer header's first dword counts CPU
+storage in dwords.
 The pad is not written. The field *names* are hypotheses; the offsets, widths and the
 16-byte stride are directly evidenced.
 

@@ -69,7 +69,7 @@ correspondence or effective state that the seam does not reconstruct.
 | `draw.indexed`, `index_type`, `index_buffer`, `index_offset`, `base_vertex`, `instance_count` | Nonindexed, 0, `EU4_NO_BUFFER`, 0, 0, 1. | Canonical representation of `glDrawArrays`. The draw path has no index operands. |
 | `state` | Captured viewport and scissor; blend equations, factors and enable; color mask; depth test, function, mask and range; stencil test, function, reference, masks and ops; cull enable, mode and winding; polygon modes and offset; alpha test, dither, multisample, framebuffer sRGB and logic op. `gl_captured=true`, `cull_effect_unobserved=false`. | Supply complete typed `Eu4State`. The original shader, rasterizer, depth/stencil and blend object internals are outside this seam. |
 | `attributes`, `attribute_count` | One enabled, nonconstant `in_POSITION` at location 0, four `GL_SHORT` components, false normalized/integer, divisor 0. The shader consumes two components. `constant_value` is inapplicable. The observer derives the ordinary, per-vertex representation for this noninstanced draw. | Supply typed layout fields (including location, name, components, type and normalized) and the element offset for slot 0. Match the buffer pointer read at `+0x130` to the fixture's index. Read slot stride at `+0x160` and add slot offset at `+0x150` to the element offset, checking representability before storing. Derive the remaining array flags and the count from the admitted layout. |
-| `uniforms`, `uniform_count` | One ordinary float record `UNIFORM1[0]`, rows 4, columns 1, 9 elements, 144 bytes from GL uniform readback. | Fixture supplies the linked interface (slot 1, active name and extent) and readable CPU storage. Prepare copies the effective bytes from the bound slot on dirty draws and from committed retained bytes on clean draws. |
+| `uniforms`, `uniform_count` | One ordinary float record `UNIFORM1[0]`, rows 4, columns 1, 9 elements, 144 bytes from GL uniform readback. | The shader’s six locations establish slot activity. The fixture supplies the linked name, extent and readable CPU storage. Prepare copies the effective bytes from the bound slot on dirty draws and from committed retained bytes on clean draws. |
 | `samplers`, `sampler_count` | One linked sampler, `tex0` → unit 0, from the GL program's active sampler value. | Fixture supplies the typed shader-to-unit mapping. The original setter path initializes `tex%d` sampler uniforms to their matching unit. |
 | `texture_bindings`, `texture_binding_count` | One binding on unit 0 for canonical texture 0. Captured texture is a 1728 × 1117 RGBA8 level 0 image. Effective sampler uses nearest min/mag, clamp-to-edge S/T and captured wrap R, LOD, compare and anisotropy fields. | Fixture supplies the typed unit-to-resource binding and full applicable sampler descriptor. Texture image and mip bounds belong to the texture table. The texture and sampler objects and their original lifetimes remain outside this seam. |
 
@@ -106,73 +106,164 @@ program and no intervening uniform writer, a CPU-only mutation with
 from the pinned instructions and the GL contract. The retained capture
 observes a single draw. [OpenGL 2.0 §2.15, Uniform Variables](https://registry.khronos.org/OpenGL/specs/gl/glspec20.pdf#page=93)
 
+## Reproducing the static evidence
+
+Use the executable with the SHA-256 above. To inspect any instruction range
+below, run `xcrun llvm-objdump -d --start-address=<start-VA> --stop-address=<end-VA> "$EU4_BINARY"`
+with `0x100000000` added to each RVA and the stop address placed after
+the last instruction. The retained static dossiers reference
+`gfx-batch-00043.zip` and `gfx-batch-00044.zip` under the
+[frozen renderer snapshot](README.md#provenance).
+
+| Finding | Static evidence in the pinned binary |
+| --- | --- |
+| Caller inputs | `0xed78c6–0xed78ce` obtains and saves the fullscreen buffer. `0xed7b77–0xed7b8b` binds it with one buffer starting at slot 0 and null offset/stride arrays. `0xed7b93–0xed7b98` supplies primitive selector 4. `0xed7ba0–0xed7ba4` zeros `esi` and `edx` before calling `_GfxDraw`. `0x15ea79d–0x15ea7aa` saves first and applies the count fallback, and `0x15ea928–0x15ea944` sets up and jumps to the draw stub. |
+| Fullscreen payload | `0xed7eb8–0xed7f19` loads the literals, conditionally changes the third short of each vertex and supplies count 4 and stride 8 to the constructor. `0x15ea464` returns render type 2, selecting the transformation at `0xed7edd–0xed7ef4`. `0x15ebce1–0x15ebce5` stores count at buffer header `+4` and stride at `+0`. |
+| Attribute binding | `0x15ec0b5–0x15ec103` includes the bound offset and stride stores and sets the dirty byte. `0x15ea8f7–0x15ea91f` skips the helper when clean. In the helper, `0x15ea997–0x15eaa62` maps slot, layout and buffer fields into the GL calls, including the `0x28`-byte record step. |
+| CPU constant-buffer lifecycle | `0xed78d2–0xed78e9` creates the 144-byte buffer if absent. `0xed7a18–0xed7a4c` updates it and binds slot 1 with selector `-1`. The update body at `0x15ec3b5–0x15ec3dc` is catalogued in [the batch 44 dossier](shaders/_GfxUpdateConstantBuffer.md). The body reads the length from header `+0` for `-1`, loads the destination from header `+8`, multiplies the dword count by four and tail-jumps to `memcpy` at `0x15ec3d7`. That path does not dereference the master handle in `rdi` before replacing it with the destination pointer. |
+| Ordinary uniform interface | `0x15eda1e–0x15eda4d` queries locations using six pointers at `0x1d8dab0` and writes the results at shader `+0x1c`. The first pointer targets the `UNIFORM0` string at `0x1bb6ec6`, followed by `UNIFORM1` through `UNIFORM5`. `0x15ea7b9–0x15ea7d6` tests the dirty byte and dwords at shader `+4` and `+8`. `0x15ea7e5–0x15ea819` consumes those locations and six slot records through `___glewUniform4fvARB`, then clears the dirty byte. |
+
+For the pinned image, `otool -l "$EU4_BINARY"` shows the literals in
+`__TEXT` with file offset 0 at VA `0x100000000`. Read 32 bytes starting at
+file offset `0x1a4e5e0` and interpret them as 16 little-endian signed shorts.
+Replace elements 2, 6, 10 and 14 (zero-based) with `3 - value` and encode
+in the same order. The expected hex is
+`ffff0100000000000100010001000000ffffffff020000000100ffff03000000`.
+Compare those bytes to
+`$EU4_EVIDENCE_ROOT/workloads/offscreen-isolated-capture/input/blobs/buffer-0.bin`.
+
+The instruction-level claims are static-verified. The GL payloads are runtime
+observations, and the slot-to-attribute assignment is static and runtime
+correlation. Original object pointer identities remain unknown. Repeated-draw
+uniform retention follows from the static clean path and the GL contract.
+The selected original capture supplies one draw. The E.1 fixture supplies
+its own object bytes, identities and state.
+
 ## E.1 host interface and acceptance
 
-E.1 can use the selected capture for incremental replay and a separate
-synthetic fixture for the engine seam. The replay starts from the verified
-typed resource seed and submits the captured operation unchanged through
-incremental Metal. The engine seam is pure C++ and owns the only translation
-from master state and typed input into that same operation type.
+The authentic case replays the admitted draw unchanged through incremental
+Metal using the [E.1 replay procedure](../../plans/stage-e1-minimal-engine-seam-and-incremental-qualification.md#31-narrow-metal-incremental-replay-driver).
+The engine case uses an explicit synthetic fixture. These pure-C++ interfaces
+are proposed for E.1:
 
-- `gfx_draw_prepare(handle, count_arg, first_arg, inputs, retained, scratch,
-  out, reason, reason_size) -> Eu4Status` takes the pointer-to-master handle,
-  signed 32-bit arguments, immutable `GfxDrawInputs` and retained state, and
-  caller-owned writable `GfxDrawScratch` and `GfxDrawPrepared`. Preparation
-  reads the shader, target, slot-0 vertex binding and the slot-1 CB record
-  described above. Inputs carry pointer/index pairs, typed slot-0 layout,
-  full `Eu4State`, optional sampler/texture bindings (zero or one of each),
-  and the linked uniform name, shape and a readable CPU payload view. The
-  host owns the readable master (at least `0x171` bytes) and fixture
-  storage through preparation and keeps pointer identities and bound state
-  stable through commit. The derived operation borrows scratch through
-  admission and encoding.
-- Admit one enabled, noninstanced slot-0 attribute and one active ordinary
-  float vec4 uniform record sourced from slot 1 (1–9 vec4s). Require a
-  complete upload matching the declared extent, both shader stage handles,
-  a matching slot header/payload and enough readable bytes. Refuse active
-  extra slots, partial uploads, program constant blocks, unsupported
-  layouts, and uninitialized clean draws with `EU4_UNSUPPORTED`. Invalid
-  inputs, contradictory identity bindings and negative draw arguments after
-  applying the count fallback return `EU4_INVALID_INPUT`. A live link
-  lifecycle, other
-  shader identities within one fixture session, and partial slot retention
-  are outside this scope. The one fixture-linked program owns the retained
-  value, keyed by its shader identity and canonical program index. Initialize
-  retention as empty and require a first successful dirty draw.
-- Scratch needs one attribute, one uniform, one sampler, one texture binding
-  and 144 uniform bytes. Every uniform payload view points inside scratch on
-  both dirty and clean paths. Initialize the output as no operation, reset
-  the scratch extent on entry, and bounds-check counts, extents and signed
-  arithmetic before writes. Null output is invalid. A valid handle with
-  null shader returns `EU4_OK` with no operation and no pending state changes.
-  The original's log-once side effect and return-register behavior are
-  outside the host seam. The selected caller does not read the return register.
-- `gfx_draw_commit_state(handle, retained, prepared)` consumes the prepared
-  result only after successful admission and backend execution
-  (`EU4_OK`). The result carries the eligible dirty-byte clears and the
-  pending uniform snapshot in scratch. Commit copies dirty uniform bytes
-  into owned retention before scratch can be reused. It clears only observed
-  dirty flags at `+0x128` and `+0x170` and performs no writes for a no-op.
-  Errors and omitted submissions do not invoke commit. The original clears
-  these flags before its tail submission. This is a host prepare/commit
-  contract, with asynchronous command completion verified separately.
+```cpp
+Eu4Status gfx_draw_prepare(
+    const void *const *handle, int32_t count_arg, int32_t first_arg,
+    const GfxDrawInputs *inputs, const GfxRetainedUniforms *retained,
+    GfxDrawScratch *scratch, GfxDrawPrepared *out, char *reason,
+    size_t reason_size) noexcept;
 
-The replay cases on x86-64 and arm64 compare exact final pixels to the pinned
-original image and compare seed restoration separately. Targeted omission
-must execute zero draws and leave the seed image, differing from the original
-post-draw reference. The separate x86-64 lifecycle case retains its typed
-create/update/destroy sequence and pinned intermediate/final observations.
-The x86-64 engine case uses an independently pinned four-region synthetic
-reference: dirty A, clean after changing the CPU bytes to B, dirty after
-rebinding B, and clean B. In particular, the second region must still show A
-and the last two must show B. The second draw folds the mutable-source
-retention control into the four-region sequence. Test null shader, failed
-admission with an unchanged master and retained snapshot, and scratch
-overflow refusal. Report which inputs the engine fixture supplied.
-[Stage E.1 qualification plan](../../plans/stage-e1-minimal-engine-seam-and-incremental-qualification.md)
+void gfx_draw_commit_state(
+    void *const *handle, GfxRetainedUniforms *retained,
+    const GfxDrawPrepared *prepared) noexcept;
+```
 
-The E.1 scope is ready for its separate operator and validator-closure review.
-The authentic case qualifies replay of one observed transaction through the
-planned incremental path. The synthetic case exercises reconstruction,
-state commit and retention. Authentic engine-entry state and program lifetime
-coverage would require observations beyond this capture.
+| Type | Contents and owner |
+| --- | --- |
+| `GfxDrawInputs` | Read-only caller-owned view of the complete master and readable shader range, explicit shader/program, target/index and slot-0 buffer/index pairs, the canonical `Eu4Program` descriptor for that program index, typed slot-0 attribute layout and element offset, full `Eu4State`, optional sampler and texture binding (zero or one of each), and slot-1 linked metadata (location, `UNIFORM1[0]`, float vec4 extent) with expected CB header and CPU payload views. |
+| `GfxRetainedUniforms` | Caller-owned, initially empty. Holds initialized state, the fixture shader pointer and program index, effective byte extent and owned bytes up to 144. An initialized record with another identity or incompatible extent is refused with `EU4_UNSUPPORTED` on either path. |
+| `GfxDrawScratch` | Caller-owned writable storage for one attribute, one ordinary uniform, one sampler, one texture binding and 144 bytes of uniform storage with a used extent. |
+| `GfxDrawPrepared` | Caller-owned operation-presence bit, the typed operation borrowing scratch, and the pending clears for `+0x128` and `+0x170`. A dirty upload also carries the program identity and effective extent for committing the scratch snapshot. |
+
+**Storage and admission.** The fixture supplies a valid pointer-to-pointer
+handle to at least `0x171` readable bytes of an enclosing master object.
+Commit requires writable storage through that same extent. Place a live
+[setter `Context`](../../../renderer/engine/gfx_set_constant_buffer.hpp)
+first in a standard-layout fixture object with tail storage. Assert its
+offset is zero and the enclosing extent covers the draw fields. Give the
+setter a handle to the actual `Context` subobject and give the seam a handle
+to the enclosing object's byte representation. This preserves the setter’s
+object lifetime and confines its accesses to its `0x130`-byte subobject.
+Use its existing CB slot offsets, stride and setter arithmetic.
+
+For a nonnull shader, match the observed pointer to the supplied shader
+view before reading through byte `+0x33`. Shader dwords `+4` and `+8` must
+be nonzero. Read all six signed locations at `+0x1c`. Slot 1 must be the
+sole nonnegative location and must match the typed linked-interface
+location. The typed program descriptor must have zero constant blocks.
+The engine compares vertex and target pointers with fixture identity pairs
+and treats those two objects as opaque. It obtains native-resource validity
+from canonical admission and engine identity consistency from its fixture
+bindings.
+
+For a dirty uniform upload, require the slot's nonnull pointer to match a
+readable `0x10`-byte CB header. Match the payload pointer at header `+8`
+to the supplied readable payload view. The header's dword count and view
+must cover the request and the slot upload count must equal the linked
+extent of 1–9 vec4s. Check counts and extents before copying. A clean uniform
+draw reads only an initialized matching retained value and copies it into
+scratch. It leaves mutable CPU payload storage unread. Missing clean
+retention, extra active slots, partial uploads, program constant blocks,
+layouts outside the scoped domain and over-capacity inputs return
+`EU4_UNSUPPORTED`. Malformed views, contradictory fixture pointer
+bindings and negative effective first/count return `EU4_INVALID_INPUT`.
+
+**Operation construction.** Reset the scratch extent and initialize the
+result to no operation on entry whenever the respective pointers are valid.
+A null output is invalid. With a valid master and null shader, return
+`EU4_OK` with no operation and no pending writes. The original log-once
+effect is outside the seam. The selected caller does not read the return
+register. For a draw, populate `kind = EU4_OP_DRAW` and initialize unused
+fields deterministically, using the canonical nonindexed values in the
+[field table](#draw-field-provenance) and null/zero pairs for absent arrays.
+Check bound byte offset, effective stride and the sum of bound and element
+offset in a wider type before storing signed `int32_t` stride and offset.
+Use positive explicit count or the signed master fallback for nonpositive
+arguments. A zero effective count follows the fallback rule and canonical
+admission rejects the resulting zero-count operation. Every prepared
+uniform byte view points inside scratch. The caller keeps scratch and
+input storage live through admission and encoding.
+
+**Clean vertex state.** The original helper runs only with `+0x170` set.
+The fixture binds the slot-0 buffer, writes its offset and stride, and sets
+the byte to 1 before the first draw. For the one linked program, keep the
+layout, slot binding, offset and stride stable across clean vertex draws.
+The seam can then construct the same effective binding each time from the
+master and fixture. Bypassing the dirty-state protocol to change this
+configuration is outside E.1. Updating the contents of the same bound
+buffer through the backend lifecycle leaves its attribute binding intact.
+
+**Encoding, commit and completion.** Prepare leaves master and retained
+state untouched. On `EU4_OK` from `metal_incremental_execute`, admission
+and encoding have succeeded. The caller consumes the prepared draw once
+by calling commit before scratch reuse, while the master pointer and
+relevant inputs remain stable. Commit copies a pending dirty uniform
+snapshot into owned retention before clearing eligible dirty bytes. A
+no-op, refusal or omitted draw has no commit. The adapter or trusted host
+then submits and checks asynchronous completion. A completion error
+invalidates execution and its qualification result. Discard that execution
+state and any outputs. The seam provides no rollback or resumption of that
+state.
+
+### Four-region engine control
+
+The [E.1 engine qualification case](../../plans/stage-e1-minimal-engine-seam-and-incremental-qualification.md#43-typed-qualification-fixtures)
+uses four separate regions and direct trusted host assertions. Draw red A
+with dirty CB and vertex flags, mutate the CPU bytes to green B with the
+CB flag clean and draw A again, rebind B through the existing setter and
+draw B, then draw B with the flag clean. Vary only the fixture viewport for
+each region. Reuse scratch between draws and overwrite its uniform bytes
+after commit to check that retained bytes and a later clean draw survive.
+On both paths inspect the prepared uniform pointer and extent against
+scratch, and check that modifying the CPU payload after dirty preparation
+leaves the prepared A snapshot intact before encoding. Restore the desired
+CPU value at each sequence boundary.
+
+Use nonzero distinct bound offset 16, element offset 4 and stride 32 on
+the fixture's single position attribute. Make the backing buffer large
+enough for all four vertices at offset 20 and stride 32, and assert the
+prepared offset, stride and buffer index. The first draw uses count
+argument zero with master count four. In a separate host-side preparation
+assert that positive explicit count three overrides four. Inspect the
+null-shader result and check that master and retained bytes are unchanged.
+For failed admission, start from a valid dirty preparation, substitute an
+out-of-range canonical program index in the operation passed to
+`metal_incremental_execute`, require `EU4_INVALID_INPUT` and check master
+and retained bytes without committing. A ten-vec4 fixture input must
+return `EU4_UNSUPPORTED` before writing outside scratch. Check adjacent
+canaries and that the returned result carries no operation. These
+assertions and the exact A/A/B/B image are required by the same case.
+
+The scoped seam and fixture are ready for separate E.1 operator and
+validator-closure review. Authentic engine-entry state and program
+lifetime coverage would require further evidence for live integration.

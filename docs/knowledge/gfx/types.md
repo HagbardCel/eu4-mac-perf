@@ -13,7 +13,7 @@ Binary and batch identity are in [README.md](README.md).
 | `0` | Stores the allocation pointer | inferred from the decompilation of the store; size `0x198` is the allocation argument | `_GfxInit`, `gfx-batch-00043.zip` |
 | `+0x8` | Primitive token written by `_GfxSetPrimitiveType` and read by the draw calls | inferred | [set primitive](buffers/_GfxSetPrimitiveType.md), [draw indexed](draw/_GfxDrawIndexed.md) |
 | `+0xc`, `+0x30`, `+0x54` | Embedded blend, depth-stencil, and rasterizer snapshots filled by `GetOpenGLContext*` | inferred | [reset](init/_GfxReset.md) |
-| `+0x64`, `+0x6c` | Vertex count and a stride word, written for slot 0 | inferred | [set vertex buffers](buffers/_GfxSetVertexBuffers.md) |
+| `+0x64`, `+0x6c` | Vertex count and stride, written for slot 0 | static-verified | [set vertex buffers](buffers/_GfxSetVertexBuffers.md) |
 | `+0x68` | Index count | inferred | [set index buffer](buffers/_GfxSetIndexBuffer.md) |
 | `+0x70` | Current shader pointer | inferred | [set shader](shaders/_GfxSetShader.md) |
 | `+0x78` | Current render-target pointer | inferred | [set render target](textures/_GfxSetRenderTarget.md) |
@@ -40,15 +40,15 @@ These are separate allocations. They are not views of the master.
 | Object | Size | Contents that are supported | Source |
 | --- | --- | --- | --- |
 | Texture or render-target header | `0x44` | Zeroed on create. Name at `+4`. Description fields from `+0x28`. Framebuffer and renderbuffer names at `+8`, `+0xc`, `+0x10`, `+0x14` | [create texture](textures/_GfxCreateTexture.md), [clear texture](textures/_GfxClearTexture.md) |
-| Shader object | `0x78` | Program name in the first dword. Further fields are not mapped | [create shader](shaders/_GfxCreateShader.md) |
-| Vertex-buffer header | `0xc` | Size, stride, and a GL buffer name at `+8` | [create vertex buffer](buffers/_GfxCreateVertexBuffer.md) |
+| Shader object | `0x78` | Program name at `+0`, stage handles at `+4`/`+8`, draw layout pointer/count at `+0x10`/`+0x18`, and six upload locations from `+0x1c` | [draw helper](e0a-draw-abi.md#vertex-layout-and-effective-buffer), [uniform interface](e0a-draw-abi.md#constant-data-and-retention) |
+| Vertex-buffer header | `0xc` | Stride at `+0`, vertex count at `+4` and GL buffer name at `+8` | [create vertex buffer](buffers/_GfxCreateVertexBuffer.md) |
 | Index-buffer header | `8` | Count, and a GL buffer name at `+4` | [create index buffer](buffers/_GfxCreateIndexBuffer.md) |
 | Constant-buffer header | `0x10` | Dword count, and a CPU pointer at `+8`. No GL name | [create constant buffer](buffers/_GfxCreateConstantBuffer.md) |
 | Blend state | `0x48` | Description copied from `+0x24` | [create blend](state/_GfxCreateBlendState.md) |
 | Depth-stencil state | `0x4c` | Description copied from `+0x24` | [create depth](state/_GfxCreateDepthStencilState.md) |
 | Rasterizer state | `0x2c` | Description copied from `+0x10` | [create rasterizer](state/_GfxCreateRasterizerState.md) |
 | Sampler | `0x2c` | Translated wrap and filter fields. No GL sampler name | [create sampler](textures/_GfxCreateSampler.md) |
-| Vertex-layout element | `0x28` | Allocated as an array. Fields inside the record are not mapped | [add vertex layout](buffers/_GfxAddVertexLayout.md) |
+| Vertex-layout element | `0x28` | Array element consumed by the draw helper with slot, location, shape/type, element offset, divisor and normalization fields | [draw helper](e0a-draw-abi.md#vertex-layout-and-effective-buffer) |
 
 Buffer caches (`g_IndexBufferCache`, `g_ConstantBufferCache`) and the counters `nGLVBCount`, `nGLIBCount`, and `nGLCBCount` are process globals. Ownership is a free-list of headers, not a reference count.
 
