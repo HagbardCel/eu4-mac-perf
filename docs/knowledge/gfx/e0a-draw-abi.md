@@ -323,8 +323,11 @@ return `EU4_UNSUPPORTED` before writing outside scratch. Check adjacent
 canaries and that the returned result carries no operation. These assertions, `after-refusal.bgra` and the exact `result.bgra` A/A/B/B image
 are required by the same case.
 
-Implemented and development-verified through the Stage E.1 corrective pass
-(`--self-test`, 14/14 cases `exact`); independent aggregate qualification and
-operator approval of the revised complexity envelope remain pending. Authentic
-engine-entry state and program lifetime coverage would require further
-evidence for live integration.
+Implemented and independently qualified (`14/14` mandatory cases `exact`,
+aggregate `pass`) at candidate and approved validator revision `0032129b`
+(receipt `$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`,
+SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`)
+under the operator-approved Stage E.1 budget exception (`docs/budget.md`).
+Authentic live `_GfxDraw` interception, authentic engine-object lifetime
+management, general shader/layout support, and complete frame execution remain
+open for later stages.

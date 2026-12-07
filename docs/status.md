@@ -4,7 +4,7 @@ Functional status of the current repository. Evidence tiers, qualification
 scope and limitations are stated once here; other documents link to this
 section.
 
-## Stage E.1 minimal engine seam and incremental qualification (development)
+## Stage E.1 minimal engine seam and incremental qualification
 
 Stage E.1 adds the pure C++20 `_GfxDraw` preparation/commit seam
 (`renderer/engine/gfx_draw.{hpp,cpp}`), narrow incremental Metal replay
@@ -13,12 +13,12 @@ qualification cases alongside the ten existing ordered/function cases.
 
 | Record | Result |
 | --- | --- |
-| Authentic incremental replay scope | Replays the isolated single-draw `offscreen-isolated-capture` (`original-eu4`) draw, state and resource payloads unchanged via `incremental-metal-draw-{x86_64,arm64}` while applying the approved `max_level = 0` texture-descriptor projection after pre-projection `eu4_gfx_mip_chain` validation (non-indexed draw, seeded single-sample linear RGBA8 target, non-aliased single-level `GL_NEAREST` texture, omission control). Does not establish multi-draw or live engine execution. |
-| Synthetic lifecycle fixture | `incremental-metal-lifecycle` verifies incremental resource creation (exact append indices `vb=0, tex=0, ib=1, repl_vb=2, repl_tex=1`), buffer/texture/index updates, omitted-update negative control, destruction, retired-identity refusal and `6/6` submission/draw counts (counted per executed `EU4_OP_DRAW`) across six pinned phases. Synthetic evidence only. |
-| Synthetic `_GfxDraw` seam fixture | `engine-seam-gfx-draw` exercises `gfx_draw_prepare`/`gfx_draw_commit_state` across a 4-region dirty/clean/retain/CPU-mutation control with pre/post-prepare non-mutation snapshots, explicit count override, coherent 10-vec4 canary guard, null-shader no-op, complete unit-0 sampler prepare check, refused `program=99` intermediate readback `after-refusal.bgra` (red A/A top, black bottom) on `cmd1`, and final `result.bgra` A/A/B/B on `cmd2` (`submissions=2, encoded_draws=4`). Synthetic evidence only. |
-| Fault-injection & unit controls | Intentionally encoding the refused draw into `cmd1` failed `after-refusal.bgra` (`4` green pixels in bottom-left) while leaving `result.bgra` exact (`0` mismatched pixels). Bypassing the 9-vec4 capacity check triggered ASan `heap-buffer-overflow` (160B write on 496B `GfxDrawScratch`), failed canary controls on host/unit (`"10-vec4 canary control failed"` / `"coherent over-capacity canary intact"`). Restoring the old fall-through `gfx_draw_commit_state` bug failed the repaired E1-S02 regression control (`"invalid commit leaves dirty flags and retained untouched"`). Native `--engine-draw-unit` checks pass on both `arm64` and `x86_64`. |
-| Development qualification (`--self-test`) | 14/14 mandatory cases `exact`; aggregate verdict `fail` with `independent: false` by design. |
-| Independent qualification & budget | **Pending.** Independent aggregate `pass` requires an approved clean validator revision containing the Stage E.1 `validation/` suite and explicit operator approval of the consolidated complexity envelope (`+2,075` net LOC over `f473d4ed`, down `−84` from `8d513918`; [budget.md](budget.md#stage-e1-corrective-census)). |
+| Authentic incremental replay scope | Replays the isolated single-draw `offscreen-isolated-capture` (`original-eu4`) draw, state and resource payloads unchanged via `incremental-metal-draw-{x86_64,arm64}` while applying the approved `max_level = 0` texture-descriptor projection after pre-projection `eu4_gfx_mip_chain` validation (`restorations` exact, `post_vs_reference` exact, `omitted_post_vs_seed` exact, `contribution = 482,112` pixels, `submissions = 1`, `encoded_draws = 1`). Does not establish multi-draw or live engine execution. |
+| Synthetic lifecycle fixture | `incremental-metal-lifecycle` verifies incremental resource creation (exact append indices `vb=0, tex=0, ib=1, repl_vb=2, repl_tex=1`), buffer/texture/index updates, omitted-update negative control, destruction, retired-identity refusal and `6/6` submission/draw counts (counted per executed `EU4_OP_DRAW`) across all 18 phases (`run-0`, `run-1`, `omit`). Synthetic evidence only. |
+| Synthetic `_GfxDraw` seam fixture | `engine-seam-gfx-draw` exercises `gfx_draw_prepare`/`gfx_draw_commit_state` across a 4-region dirty/clean/retain/CPU-mutation control with pre/post-prepare byte-exact non-mutation snapshots, explicit count override, coherent 10-vec4 canary guard, null-shader no-op, complete unit-0 `MapSampler` prepare check, refused `program=99` intermediate readback `after-refusal.bgra` (red A/A top, black bottom) on `cmd1`, and final `result.bgra` A/A/B/B on `cmd2` (`submissions=2, encoded_draws=4`). Synthetic evidence only. |
+| Fault-injection & unit controls | Temporary fault injections (reverted cleanly) demonstrated that encoding the refused draw into `cmd1` fails `after-refusal.bgra` (`4` green pixels in bottom-left) while leaving `result.bgra` exact; bypassing the 9-vec4 capacity limit triggers ASan `heap-buffer-overflow` and fails host/unit canary checks (`"10-vec4 canary control failed"`); and restoring fall-through dirty clearing fails `"invalid commit leaves dirty flags and retained untouched"`. All `arm64`/`x86_64` Release builds, `--engine-draw-unit` on both archs, `10/10` DSH tests, and `142` Python tests (`138` passed, `4` unprovisioned Ghidra/Java skips) pass on the qualified revision. |
+| Independent qualification | Aggregate **`pass`**, all **14 of 14** mandatory cases `exact`, `independent: true`, `focused: false`. Candidate and approved clean validator both at `0032129b06c2414661ab9f1dbdb38989f95559b3` in distinct clean checkouts (`/private/tmp/eu4-e1-cand-0032129b` and `/private/tmp/eu4-e1-val-0032129b`). Receipt: `$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`, SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`. |
+| Approved source-budget exception | Operator-approved Stage E.1 exception: **`+2,079` net LOC** over `f473d4ed` (`38,109` maintained LOC; `+401` scientific candidate closure in `gfx_draw.{hpp,cpp}`; [budget.md](budget.md#stage-e1-corrective-census)). Follow-up commit on `feat/stage-e1` is documentation-only; PR #346 remains open pending merge authorization. |
 
 <a id="continuous-rendering-acquisition-draft"></a>
 
@@ -598,13 +598,13 @@ and the decisions required are recorded in the
 | OpenGL execution | Implemented and development-verified | Persistent resources, ordered execution, recorded clears, buffer updates, sRGB state, RGB8 terrain attachment and exact readback. Independently qualified in the current ten-case aggregate closure. |
 | Metal execution | Implemented and development-verified | Ordered persistent execution, translated indexed programs, reconstructed Sprite, ordered observations, omission control and explicit frame boundaries with persistent resources/targets across ordered command-buffer submissions. The admitted 310 of 317 menu-frame draws execute with translated programs, including RGB8, cube sampling, normalized/constant vertex attributes and captured sampler LOD limits. The remaining seven draws using programs 262 and 346 are refused because the translator cannot prove the wider source accesses inactive. The original interface has been established. [Shader evidence](knowledge/renderer/menu_frame_reconstruction.md#acquisition-coverage-and-active-interface). Framebuffer sRGB conversion, alpha test, logic operations, polygon offset, non-default depth range and instanced draws remain deliberately unsupported; the development-tested subsets are listed below. |
 | Ordered observation | Implemented and development-verified | Selected `(operation, target)` boundaries on the same prepared resources. A target with declared initialization is readable before its first operation on both backends. |
-| Incremental execution | Implemented and development-verified; pending independent qualification | Seed-based lifecycle on both backends, plus E.1 `eu4_replay_metal_incremental` narrow isolated single-draw Metal replay (`offscreen-isolated-capture`) and six-phase synthetic Metal lifecycle qualification case. No incremental clear, no multi-level incremental mip storage and no general multi-draw incremental replay. [Scope](knowledge/renderer/incremental_execution.md) |
-| Engine draw seam (`_GfxDraw`) | Implemented and development-verified; synthetic only | Pure C++20 `gfx_draw_prepare` / `gfx_draw_commit_state` seam translating master/shader/slot-1 CB/slot-0 vertex views to one canonical draw with post-encode uniform retention and dirty-byte clearing (`e0a-draw-abi.md`). |
+| Incremental execution | Implemented and independently qualified (14-case closure) | Seed-based lifecycle on both backends, plus E.1 `eu4_replay_metal_incremental` narrow isolated single-draw Metal replay (`offscreen-isolated-capture`: `incremental-metal-draw-{x86_64,arm64}`) and six-phase synthetic Metal lifecycle qualification case (`incremental-metal-lifecycle`). No incremental clear, no multi-level incremental mip storage and no general multi-draw incremental replay. [Scope](knowledge/renderer/incremental_execution.md) |
+| Engine draw seam (`_GfxDraw`) | Implemented and qualified on synthetic fixture | Pure C++20 `gfx_draw_prepare` / `gfx_draw_commit_state` seam translating master/shader/slot-1 CB/slot-0 vertex views to one canonical draw with post-encode uniform retention and dirty-byte clearing (`e0a-draw-abi.md`, qualified in synthetic `engine-seam-gfx-draw`). Authentic live `_GfxDraw` interception, object lifetime and general layout/shader coverage remain open. |
 | Shader translation | Implemented for the bounded GLSL subset | One program-preparation path; every used program is translated once; always an indexed artifact. GLSL 1.20, float scalar/vector uniforms, captured active array prefixes, default attribute components reconstructed from the captured vertex-pointer width, normalized integer and constant vertex attributes, sampler2D and samplerCube (including vertex-stage sampling), sampler-typed parameters with propagated orientation, explicit LOD-only sampling, plain derivatives and target-backed orientation. 15 of 17 authentic menu-frame programs translate; the two programs still refused are 262 and 346, so 310 of 317 draws are admitted. Biased/gradient/projective sampling and Fine/Coarse derivatives remain refused. |
 | Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
 | Evidence discovery and inspection | Implemented | One bounded, pageable inventory of declared evidence metadata and canonical inspection of a workload operation, resource or program. Inspection stores direct relationships only (linear in operations and references), derives preceding/following operations for the selection, and distinguishes resource generations and their mutations; payloads are not read. Reference inputs may name `evidence:` diagnostics under `research/` only. Tool-level path admission refuses protected references; the DSH shell/file read boundary is not established. |
 | Original-process capture | Implemented and development-verified | Isolated interception, exactly-once forwarding, executable/library identity, protected output admission and acquisition scope admission. |
-| Independent qualification | Current: Phase C ten-case aggregate `pass` | `59db65bd` candidate and validator, clean distinct checkouts; all ten mandatory cases `exact`; Phase C receipt above. The `62294822` consolidated receipt is historical. |
+| Independent qualification | Current: Stage E.1 fourteen-case aggregate `pass` | `0032129b` candidate and approved validator, clean distinct checkouts; all fourteen mandatory cases `exact`; Stage E.1 receipt above. The Phase C `59db65bd` and PR #340 `11dede72` ten-case receipts remain historical baselines. |
 | Static reverse engineering | Implemented | Ghidra query interface through `tools/research.py`; findings in `docs/knowledge/functions/`. |
 | Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. |
 | Original-function differential | Implemented for two functions | One experiment declares the candidate function, resolved original function identity and comparison scope. An admitted authentic observation is the primary original reference and does not invoke Ghidra; supplementary emulation is used only when no authentic observation is supplied. Both normalize to one result shape before candidate execution. `validation/function_compare.py` owns the one host-input serializer, observation parser and effect comparator; `renderer/engine/function_experiments.py` is reduced to function-specific role adapters. The trusted qualification adapter is compiled from the validator. The Ghidra controls are two positive whole-function original/candidate comparisons (`_GfxSetConstantBuffer`, `_GfxForceWireframe`) and one original-identity refusal integration; offset-`0x20`, uncompared-region, missing-register and identity/scope violations are falsified. See [function-differential.md](knowledge/functions/function-differential.md). |
@@ -686,19 +686,23 @@ The authentic inventory result is a translation-coverage result. It does not
 establish that every translated program renders correctly, and the remaining
 evidence contradiction is not resolved by tooling.
 
-## Authoritative independent qualification (historical 10-case receipts)
+## Authoritative independent qualification
 
-The [final acquisition acceptance](#final-acquisition-acceptance) records
-the latest receipt for PR #340 (`11dede72`), and the integrated Phase C closure
-qualification used `59db65bd` as candidate and validator in distinct clean checkouts,
-report SHA-256 `6826f6f130ce6d7751783172fd9c486ded3eadfba4117a894c65647ef4dfba07`.
-Both historical receipts cover only the prior ten-case mandatory corpus and do
-not qualify the fourteen-case Stage E.1 implementation; incremental execution and
-the E.1 engine seam remain development-verified (`--self-test`) pending an
-approved clean validator revision.
+Stage E.1 fourteen-case aggregate qualification uses
+`0032129b06c2414661ab9f1dbdb38989f95559b3` as both candidate and approved clean
+validator in distinct clean checkouts (`/private/tmp/eu4-e1-cand-0032129b` and
+`/private/tmp/eu4-e1-val-0032129b`), returning aggregate `pass` with all fourteen
+mandatory cases `exact`, `independent: true`, `focused: false` (receipt
+`$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`,
+SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`).
 
-In those historical ten-case receipts, those ten mandatory cases returned `exact`
-with `independent: true`, `focused: false` and aggregate verdict `pass`. Each
+The earlier [final acquisition acceptance](#final-acquisition-acceptance)
+(`11dede72`, PR #340) and Phase C closure (`59db65bd`, SHA-256
+`6826f6f130ce6d7751783172fd9c486ded3eadfba4117a894c65647ef4dfba07`) remain the
+historical ten-case independent receipts for their prior revisions.
+
+In all independent receipts, every declared mandatory case returned `exact` with
+`independent: true`, `focused: false` and aggregate verdict `pass`. Each
 retained report records the candidate and validator commits, both clean checkout
 identities, the compiler and SDK identities, the evidence root and the per-case
 observations.
@@ -747,21 +751,25 @@ report SHA-256. Historical receipts are provenance, not current authority.
   are translated; biased/gradient/projective sampling and Fine/Coarse
   derivatives are refused with the construct named. The unobserved tail of a
   captured array prefix is zero and is never read by the original executable.
-- The Phase C 10-case closure is independently qualified at `59db65bd`, and
-  continuous rendering acquisition at `11dede72`; Stage E.1 expands the
-  mandatory suite in `validation/qualify.py` to 14 cases, which are currently
-  development-verified (`--self-test`) pending a reviewed clean validator
-  revision and operator envelope approval.
+- Stage E.1 (`0032129b`, 14-case aggregate `pass`) establishes isolated
+  single-draw incremental replay of `offscreen-isolated-capture`, synthetic
+  lifecycle resource transitions, and synthetic `_GfxDraw` seam preparation/
+  commit behavior. Authentic live `_GfxDraw` interception/replacement, authentic
+  engine-object lifetime management, general engine layout and shader coverage,
+  complete authentic frame execution through the seam, and live Metal
+  performance measurements remain open for subsequent stages.
+- Any source change beyond the qualified `0032129b` revision (except
+  documentation-only closure updates) requires a new reviewed validator
+  revision and aggregate qualification run.
 
-### Retained Phase C limitations
+### Open workbench and live integration boundaries
 
-- Incremental execution is development-verified through synthetic native
-  acceptance, not independently qualified; the ten mandatory cases are ordered
-  workloads.
+- Generic multi-operation GL/Metal incremental capture/replay across full
+  menu frames remains open.
 - No incremental clear and no general dynamic program or target creation.
-- No authentic continuous rendering acquisition.
-- No live `_Gfx*` integration.
-- No live three-way original/OpenGL/Metal differential.
+- No authentic continuous menu-frame or startup acquisition.
+- No live `_Gfx*` hook integration or live three-way original/OpenGL/Metal
+  differential.
 - No autonomous migration session occurred, and no new development package is
   authorized.
 - Ordinary common/backend preflight refusals are nonterminal and leave a valid

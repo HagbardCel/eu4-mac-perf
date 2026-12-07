@@ -307,6 +307,14 @@ opaque green.
 
 ## 5. LOC and retirement accounting
 
+> **Executed closure note:** The `+410–575` LOC planning estimate below is
+> preserved as historical planning context and was **superseded for Stage E.1
+> execution** by the operator-approved exception of **`+2,079` net LOC**
+> (`38,109` maintained total; `+401` scientific candidate closure; `+1,401`
+> enabling; `+277` tests) at qualified revision
+> `0032129b06c2414661ab9f1dbdb38989f95559b3`. See
+> [`docs/budget.md`](../budget.md#stage-e1-approved-census-and-budget-exception).
+
 The proposed +410–575 LOC envelope describes the maximum anticipated scope
 and requires separate operator approval. Implement the smallest complete
 change. Reconcile this estimate against the reviewed adapter extraction,

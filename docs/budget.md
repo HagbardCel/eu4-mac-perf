@@ -416,45 +416,50 @@ add five net lines and the maintained lifecycle control adds 75.
 | Maintained operational controls | 75 | 0 | +75 |
 | **Total** | **123** | **43** | **+80** |
 
-## Stage E.1 corrective census
+## Stage E.1 approved census and budget exception
 
 Measured on `feat/stage-e1` against redevelopment base `f473d4ed` (`36,030`
-maintained LOC) and the previously reviewed revisions (`8d513918`: `38,189`
-LOC, `+2,159`; `a94d6d98`: `38,047` LOC, `+2,017`). Separately accounting
-for each domain category relative to `8d513918`:
+maintained LOC) through reviewed intermediate heads (`8d513918`: `38,189`,
+`+2,159`; `a94d6d98`: `38,047`, `+2,017`; `ea769fcf`: `38,105`, `+2,075`)
+to the qualified implementation and approved validator revision **`0032129b`**
+(`0032129b06c2414661ab9f1dbdb38989f95559b3`: **`38,109` maintained LOC**,
+**`+2,079` net LOC**). Relative to the first reviewed PR #346 submission
+(`8d513918`), separate domain accounting shows:
 
 - **Scientific production (`engine`):** reduced by `72` lines (`473 -> 401`)
   by tightening `gfx_draw.{hpp,cpp}` while deriving `UNIFORM1[0]` internally
-  and validating commit snapshots before clearing dirty flags.
+  and validating commit snapshots before clearing dirty flags (`0` lines
+  changed in `renderer/` during subsequent review passes).
 - **Enabling infrastructure (`acquisition`, `qualification`, `build`):**
-  reduced by `211` net lines (`1,613 -> 1,402`): consolidating queue/submit
+  reduced by `212` net lines (`1,613 -> 1,401`): consolidating queue/submit
   helpers (`adapter{.h,_io.h,_metal.mm}` `+303` vs base), simplifying the
-  translation-only input in `validation/qualify.py` (`+324` vs base, `−54` vs
-  `8d513918`), and unifying lifecycle fixture setup (`−268` vs `8d513918` in
-  `validation/{host.mm,lifecycle_fixture.h}`, net `+711 -> +772` after adding
-  S01/S03/S04/S06 coherent checks and non-mutating snapshot guards).
-- **Tests (`tests/`):** increased by `199` lines (`73 -> 272`) across
+  translation-only input in `validation/qualify.py` (`+323` vs base, `−55` vs
+  `8d513918`), and unifying lifecycle fixture setup (`−207` vs `8d513918` in
+  `validation/{host.mm,lifecycle_fixture.h}`, net `+772` after S01/S03/S04/S06
+  coherent checks and byte-exact snapshot helpers).
+- **Tests (`tests/`):** increased by `204` lines (`73 -> 277`) across
   `tests/{direct_workload.mm,test_qualification.py,test_rendering.py}` to
-  cover all E.1 negative, admission-order, capacity, malformed-commit, and
-  provenance regression controls.
+  cover all E.1 negative, admission-order, capacity, malformed-commit,
+  explicit refusal-backing, and provenance regression controls.
 
-| Responsibility | Files | vs `f473d4ed` | vs `8d513918` | vs `a94d6d98` | Classification |
+| Responsibility | Files | vs `f473d4ed` | vs `8d513918` | vs `ea769fcf` | Classification |
 | --- | --- | ---: | ---: | ---: | --- |
 | Engine draw seam | `renderer/engine/gfx_draw.{hpp,cpp}` | +401 | −72 | 0 | Scientific (`engine`) |
 | Incremental Metal replay & queue/submit helpers | `renderer/adapter{.h,_io.h,_metal.mm}` | +303 | +50 | 0 | Enabling (`acquisition`) |
-| Trusted host & typed fixture consolidation | `validation/{host.mm,lifecycle_fixture.h}` | +772 | −207 | +61 | Enabling (`qualification`) |
-| Synthetic provenance, minimal translation input & 4 cases | `validation/qualify.py` | +324 | −54 | −40 | Enabling (`qualification`) |
+| Trusted host & typed fixture consolidation | `validation/{host.mm,lifecycle_fixture.h}` | +772 | −207 | 0 | Enabling (`qualification`) |
+| Synthetic provenance, minimal translation input & 4 cases | `validation/qualify.py` | +323 | −55 | −1 | Enabling (`qualification`) |
 | Build target wiring | `CMakeLists.txt` | +3 | 0 | 0 | Enabling (`build`) |
-| Unit & qualification regression controls | `tests/{direct_workload.mm,test_qualification.py,test_rendering.py}` | +272 | +199 | +37 | Tests (`tests`) |
-| **Maintained total** | **12 files** | **+2,075** | **−84** | **+58** | **38,105 LOC** |
+| Unit & qualification regression controls | `tests/{direct_workload.mm,test_qualification.py,test_rendering.py}` | +277 | +204 | +5 | Tests (`tests`) |
+| **Maintained total (`0032129b`)** | **12 files** | **+2,079** | **−80** | **+4** | **38,109 LOC** |
 
 - **Candidate deployment/qualification closure (`compile_metal`):** `+401` LOC
   (`renderer/engine/gfx_draw.{hpp,cpp}` only; `metal/backend.mm` and
   `gfx_set_constant_buffer.{hpp,cpp}` are unchanged).
-- **Deviation vs plan (`+575` upper estimate):** Remaining enabling growth
-  (`+1,402` total: `+303` adapter scope/queue helpers, `+772` native typed
-  fixtures/controls in `validation/{host.mm,lifecycle_fixture.h}`, `+324`
-  provenance verification and canonical translation input in `qualify.py`, `+3`
-  build) reflects concrete mandatory Stage E.1 deliverables (E1-R02..R14 and
-  E1-S01..S08) rather than speculative abstraction and awaits explicit operator
-  approval before merge.
+- **Approved budget exception (`AGENTS.md` §8):** The initial `+410–575`
+  plan estimate is preserved as historical planning record and superseded for
+  Stage E.1 execution by operator approval (`+2,079` net LOC, `38,109`
+  maintained total at qualified revision `0032129b`; independent receipt
+  `$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`,
+  SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`).
+  This stage-specific exception does not relax `AGENTS.md` §8 for subsequent
+  stages.

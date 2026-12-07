@@ -259,7 +259,11 @@ qualification pathway; it is not authentic frame evidence.
 ## Stage E.1 typed qualification cases
 
 Stage E.1 adds four mandatory Metal cases in `validation/qualify.py` without
-adding external captured payloads:
+adding external captured payloads, independently qualified alongside the ten
+existing mandatory cases at candidate/validator revision
+`0032129b06c2414661ab9f1dbdb38989f95559b3` (receipt
+`$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`,
+SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`):
 
 - `incremental-metal-draw-x86_64` and `incremental-metal-draw-arm64` reuse the
   existing external `offscreen-isolated-capture` (`original-eu4`) package:
@@ -269,11 +273,12 @@ adding external captured payloads:
 - `incremental-metal-lifecycle` and `engine-seam-gfx-draw` execute synthetic
   typed fixtures defined in `validation/lifecycle_fixture.h` and
   `validation/host.mm`. Before compilation, `validation/qualify.py` verifies the
-  pinned SHA-256 digests of those source files, embedded shader sources, the
-  canonical translation-only input (`_engine_translation_input`, `da1f8ef1…`),
-  and the analytically derived canonical `BGRA8` `top_left` 4×4 reference bytes
-  (`SYNTHETIC_REF_HASHES`, including intermediate `after-refusal.bgra`
-  `2239f51e…` and final `result.bgra` `c95f07c8…`).
+  pinned SHA-256 digests of those source files (`a81592b2…` and `f6cc0471…`),
+  embedded shader sources, the canonical translation-only input
+  (`_engine_translation_input`, `da1f8ef1…`), and the analytically derived
+  canonical `BGRA8` `top_left` 4×4 reference bytes (`SYNTHETIC_REF_HASHES`,
+  including intermediate `after-refusal.bgra` `2239f51e…` and final
+  `result.bgra` `c95f07c8…`).
 
 ## Static-research provenance
 

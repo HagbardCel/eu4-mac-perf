@@ -5,10 +5,11 @@ backends. The Stage E.1 qualification suite extends the 10-case ordered corpus
 to 14 mandatory cases by adding isolated single-draw incremental Metal replay
 (`incremental-metal-draw-{x86_64,arm64}` on authentic
 `offscreen-isolated-capture`) and two synthetic typed-fixture cases
-(`incremental-metal-lifecycle` and `engine-seam-gfx-draw`). Currently
-development-verified via `--self-test`; independent aggregate qualification
-awaits an approved clean validator revision incorporating the E.1 `validation/`
-changes. The synthetic cases are not original-EU4 evidence.
+(`incremental-metal-lifecycle` and `engine-seam-gfx-draw`). Independently
+qualified (14/14 cases `exact`, aggregate verdict `pass`) at candidate and
+approved validator revision `0032129b` (receipt
+`$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`,
+SHA-256 `afbaa0f1…`). The synthetic cases are not original-EU4 evidence.
 
 The same typed workload contract and the same per-operation admission serve the
 ordered and incremental forms. An incremental context does not carry a future
@@ -110,11 +111,11 @@ allocations and create replacement identities.
 
 ## Not established
 
-- Incremental execution and the E.1 engine draw seam remain development-verified
-  (`--self-test`) pending independent aggregate qualification on an approved
-  clean validator checkout.
+- Authentic live `_GfxDraw` interception, general engine layout/shader
+  coverage, complete authentic frame replay through the engine seam, and live
+  Metal performance gains remain unestablished here.
 - No incremental clear, no multi-level or mipmapped incremental sampled texture,
   no mipmapped target-backed sampling, no incremental frame/presentation
-  semantics and no new draw capability.
+  semantics and no general multi-draw incremental capture/replay.
 - The ordered comparison covers the final durable targets, not every intermediate
   operation.
