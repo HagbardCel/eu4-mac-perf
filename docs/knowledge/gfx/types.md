@@ -54,4 +54,9 @@ Buffer caches (`g_IndexBufferCache`, `g_ConstantBufferCache`) and the counters `
 
 ## Settings object written by `_GfxGetGraphicsSettings`
 
-This is the caller's fourth argument, not the master. Supported writes: dword `+0x14` (anisotropy, or 0), byte `+0x10` set to 1, qword `+0x18` set to `0x30000000300`, dword `+0x20` set to `0x400`. A pointer at `+8` is walked as an array of `0xc`-byte sample records. What those constants mean to the caller is `unknown`.
+This is the caller's fourth argument, not the master. Supported writes: dword `+0x14` (anisotropy, or 0), byte `+0x10` set to 1, qword `+0x18` set to `0x30000000300`, dword `+0x20` set to `0x400`. At `+8` the caller supplies a pointer to its sample records. Each record
+has stride `0xc`, a signed 32-bit sample count at `+0` and a support byte
+at `+4`. Bytes `+5` through `+0xb` remain unknown. The
+[function dossier](init/_GfxGetGraphicsSettings.md#fields) records the
+signed count argument and in-place update. The meaning of the settings
+immediates remains unknown.

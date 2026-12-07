@@ -26,6 +26,14 @@ Darwin `__DATA,__interpose` intercepts imported symbol stubs, **not** already-re
 | Already-populated GL function pointers | Verify exclusion on admitted paths using the E.0d audit. Guard the enclosing engine entry when coverage is unestablished | Bounded to audited dispatch routes |
 | Unreplaced consequential `_Gfx*` entries (`inventory.md`) | Targeted entry-level fail-stop guards on reached unreplaced `_Gfx*` RVAs before side effects occur | Explicitly scoped to guarded RVAs + observed interval |
 
+Before continuing the engine, install the eight initialization replacements
+and preflight the window handoff, swap bypass and mandatory
+`_GfxCreateVertexBuffer` guard from the static audit. Establish interception
+or verified elimination for scoped GL import, SDL and resolver routes.
+Admit retained consequential engine paths only when their reachable effects
+are established. Refuse other paths before side effects. This gate covers
+the bounded startup scope.
+
 Zero observed trapped calls is reported distinctly from proven exclusion over reached dispatch routes.
 
 ### 2.2 Historical Bootstrap Reuse & Exclusive-Metal Launch Integration (Resolves R17 & T14)
@@ -245,7 +253,7 @@ void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
 ## 4. Verification, Negative Controls, and LOC Accounting (Reconciled, T14, T16 & T18)
 
 1. **Host controls (V01):** `adopt(nil)` refuses cleanly; partial init cleans up once; **reserve-before-allocate controls** (registry reservation failure performs zero backend allocations; native allocation failure discards the reserved entry; successful creation publishes exactly one live mapping; normal destruction retires the backend allocation via typed lifecycle ops before removing the mapping); unified pointer-reuse control (`ptr -> id1`, `eu4_live_metal_destroy_texture_or_target(ptr)`, create `ptr -> id2 != id1`, verify `id1` dead); checkpoint boundary + `omit_selected_op` on defined storage reaches and stops at identical boundary; terminal failure refuses retrospective `checkpoint_readback`; presentation refuses `EU4_ATTACHMENT_UNDEFINED` color target (V04) and `nextDrawable == nil`; late presentation callback after timeout writes safely to ARC-retained `Eu4PresentRecord`.
-2. **E.3a live control:** Zero trapped GL calls across verified dispatch forms, complete `metal-init-interface.md` postconditions, distinct `_GfxShutdown` vs. external termination reporting, clean teardown via `tools/original_process.py`.
+2. **E.3a live control:** Verify deliberate fail-stop controls before normal continuation, including the vertex-buffer guard. Report whether the admitted path reached a guard, complete `metal-init-interface.md` postconditions, distinct `_GfxShutdown` vs. external termination reporting, clean teardown via `tools/original_process.py`.
 3. **E.3b live control (V02):** Planned checkpoint after commit + single shared payload-verified correspondence witness (reused by Phase F — T16). Report integration vs. causally qualified checkpoint honestly: require a pixel-changing paired `omit_selected_op` readback **only** when the selected operation's pre-operation attachment contents are already defined (never demanding an omission image from `EU4_ATTACHMENT_UNDEFINED` storage).
 4. **E.3c live control:** At least two consecutive frames (`frame N` and `frame N+1`) with `frames_presented >= 2` (`last_presented_time > 0`) and persistent resources surviving frame transition. Note: live presentation proves integration viability, not yet Phase F pixel-exact equivalence.
 
@@ -278,9 +286,12 @@ Evidence and resources:
   E.0d patching/ABI note, metal-init-interface.md, authorized bounded live
   session under AGENTS.md §12. Requires operator approval (+610-870 net LOC).
 Verification:
+  Before engine continuation, install the eight replacements and window/swap
+  hooks. Verify the scoped import, SDL and resolver controls, arm the vertex-
+  buffer guard, and admit only audited retained paths before side effects.
   Host nil-layer, partial-init cleanup, reserve-before-allocate, and GL-guard
-  tests; authorized live E.3a run confirming full init postconditions, zero
-  trapped GL calls, distinct engine _GfxShutdown vs external termination
+  tests; authorized live E.3a run checking full init postconditions and the
+  first guard outcome, distinct engine _GfxShutdown vs external termination
   reporting, clean teardown, and measured linker deployment closure.
 Stop/report:
   Stop at first unverified indirect call or trapped GL path; report RVA/symbol,
