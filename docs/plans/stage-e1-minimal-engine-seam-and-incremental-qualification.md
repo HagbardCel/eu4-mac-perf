@@ -1,6 +1,7 @@
 # Stage E.1 — Minimal Host-Callable Engine Seam and Independent Incremental Qualification
 
-**Status:** E.0a discovery is complete. Implementation requires operator approval of the LOC envelope, `ALLOWLIST`, `TRUSTED_ABI`, and validator `compile_metal` build closure.
+**Status:** Implementation complete and independently qualified (`14/14` mandatory cases `exact`, aggregate verdict `pass` at candidate and approved validator commit `0032129b06c2414661ab9f1dbdb38989f95559b3`; receipt `$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`, SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`) under the operator-approved `+2,079` LOC exception (`docs/budget.md`).  
+*(Planning history: preceded by E.0a discovery; prior to execution, required operator approval of the LOC envelope, `ALLOWLIST`, `TRUSTED_ABI`, and validator `compile_metal` build closure.)*
 
 **Discovery:** [Selected draw, field provenance and finalized E.1 seam](../knowledge/gfx/e0a-draw-abi.md).
 
