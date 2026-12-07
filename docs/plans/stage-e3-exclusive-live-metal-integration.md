@@ -16,13 +16,14 @@
 ## 2. Architectural Design
 
 ### 2.1 Dispatch-Classified Exclusive GL Fail-Stop Boundary (Resolves S15 & T12)
-Darwin `__DATA,__interpose` intercepts imported symbol stubs, **not** already-resolved or indirect function pointers. Do **not** trap all `dlsym` calls indiscriminately (which risks breaking unrelated host runtime lookups), and do **not** claim that replacing `_GfxInit` + trapping `SDL_GL_GetProcAddress` proves exclusion of every indirect pointer. Instead, maintain bounded dispatch-specific controls verified in E.0d:
+Darwin `__DATA,__interpose` intercepts imported symbol stubs, **not** already-resolved or indirect function pointers. Do **not** trap all `dlsym` calls indiscriminately (which risks breaking unrelated host runtime lookups), and do **not** claim that replacing `_GfxInit` + trapping `SDL_GL_GetProcAddress` proves exclusion of every indirect pointer. The [E.0d dispatch audit](../knowledge/gfx/e0d-live-patching-abi.md) identifies distinct imported and in-image routes. E.3a verifies the corresponding bounded controls.
 
 | Dispatch Form | Enforcement Mechanism | Claim Scope |
 | --- | --- | --- |
-| Known direct GL & SDL-GL imports (`glDrawArrays`, `glClear`, `SDL_GL_CreateContext`, etc.) | Verified `__DATA,__interpose` fail-stop trap | Verified per trapped import |
+| Imported GL stubs (`glDrawArrays`, `glClear`) | Verified `__DATA,__interpose` fail-stop trap | Verified per trapped import |
+| In-image SDL GL entries (`SDL_GL_CreateContext`, `SDL_GL_SwapWindow`) | Guard the pinned entry or a verified enclosing path | Verified per guarded entry or call path |
 | Known GL resolver routes (`_glewInit`, `SDL_GL_GetProcAddress`) | Verified elimination/interception | Verified for audited resolver routes only |
-| Already-populated GL function pointers | Demonstrate via E.0d audit that reached paths cannot dispatch through them; where coverage is unestablished, guard the enclosing engine entry | Bounded to audited dispatch routes |
+| Already-populated GL function pointers | Verify exclusion on admitted paths using the E.0d audit. Guard the enclosing engine entry when coverage is unestablished | Bounded to audited dispatch routes |
 | Unreplaced consequential `_Gfx*` entries (`inventory.md`) | Targeted entry-level fail-stop guards on reached unreplaced `_Gfx*` RVAs before side effects occur | Explicitly scoped to guarded RVAs + observed interval |
 
 Zero observed trapped calls is reported distinctly from proven exclusion over reached dispatch routes.
