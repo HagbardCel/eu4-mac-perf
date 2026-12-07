@@ -1,15 +1,11 @@
 # Incremental execution
 
-Established by candidate execution in the reconstructed OpenGL and Metal
-backends. The Stage E.1 qualification suite extends the 10-case ordered corpus
-to 14 mandatory cases by adding isolated single-draw incremental Metal replay
-(`incremental-metal-draw-{x86_64,arm64}` on authentic
-`offscreen-isolated-capture`) and two synthetic typed-fixture cases
-(`incremental-metal-lifecycle` and `engine-seam-gfx-draw`). Independently
-qualified (14/14 cases `exact`, aggregate verdict `pass`) at candidate and
-approved validator revision `0032129b` (receipt
-`$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`,
-SHA-256 `afbaa0f1…`). The synthetic cases are not original-EU4 evidence.
+[E.1 qualification](../../status.md#stage-e1-minimal-engine-seam-and-incremental-qualification)
+covers authentic isolated single-draw Metal replay and separate synthetic
+resource-lifecycle and engine-seam cases.
+[E.2a qualification](../../status.md#stage-e2a-incremental-metal-lifecycle-and-clear)
+extends the synthetic lifecycle case to dynamic resources and incremental
+clears.
 
 The same typed workload contract and the same per-operation admission serve the
 ordered and incremental forms. An incremental context does not carry a future
@@ -22,7 +18,9 @@ tables, and each newly supplied operation is admitted against those tables.
   `eu4_workload_admit_seed` before native preparation. The seed declares only
   valid programs, targets and target-owned attachment storage. It declares no
   operations, no initial buffer payloads and no independently owned initial
-  sampled textures. A refused seed leaves the output handle null.
+  sampled textures. Metal also accepts an empty seed with no targets or
+  programs and an output index of `UINT32_MAX`. Keep the seed alive until
+  release. A refused seed leaves the output handle null.
 - After preparation the caller creates buffers and sampled textures, executes
   typed operations and reads one target. Allocations earn distinct, non-recycled
   indices; a destroyed index stays dead and a recreate of a retired identity is
@@ -32,12 +30,14 @@ tables, and each newly supplied operation is admitted against those tables.
   allocates native resources for a refused operation.
 - The execution mode is fixed at preparation. An incremental context refuses
   the ordered entry and an ordered context refuses the incremental entry.
-- A failed first-use native program preparation is terminal for the execution,
-  matching Metal. A partial native program is never reused by a later
-  operation.
-- On Metal, sampler capability admission and the required mip depth are
-  established before the submission is associated. An unsupported incremental
-  clear is refused before association as an ordinary refusal.
+- Failed first-use native preparation or a failed submission makes the Metal
+  incremental execution unusable. Subsequent resource creation and readback
+  are refused after terminal failure.
+- On Metal, sampler capability admission, required mip depth and clear
+  admission precede command association. Incremental command buffers retain
+  references to resources used by encoded commands, including retired storage.
+  Command eligibility is checked before first-use native preparation. The
+  caller owns submission, completion and synchronization.
 - Ordinary common and backend preflight refusals are nonterminal and leave an
   otherwise valid context usable. Failures during native preparation may be
   terminal: some unsupported vertex-binding allocation conditions are discovered
@@ -58,13 +58,29 @@ tables, and each newly supplied operation is admitted against those tables.
 - **Metal sampling.** Every incremental sampled binding reuses the ordered
   `required_mip_depth` check: the prepared allocation must support the sampler's
   required depth. Mipmapped target-backed sampling remains refused.
-- **Operations.** Draw, buffer update, buffer destroy, texture update and
-  texture destroy, plus the ordinary lifecycle refusals. Incremental clears are
-  refused. Same-slot recreation of a live allocation is not exercised by the
-  incremental acceptance and is not part of the demonstrated domain; replacement
-  uses distinct, newly created indices. A `frame` operation is a no-op on this
-  path; incremental presentation and frame semantics remain adapter concerns and
-  are not established here.
+- **Metal targets and programs.** Runtime target creation reuses ordered
+  attachment allocation and native format limits. A sampleable target exposes
+  its own colour attachment at one texture index. Destroying the target retires
+  both identities. Seed images are uploaded during creation. Registered
+  programs own their source bytes, constant payloads and derived executable
+  metadata. Program destruction and relinking are unsupported.
+- **Metal clears.** Ordered and incremental clears use the same encoder paths.
+  Dynamic targets can begin with undefined colour, depth and stencil. Successfully
+  encoding a full effective clear makes that aspect logically defined for
+  subsequent admitted operations. CPU observation requires successful GPU
+  completion and appropriate synchronization. A returned native texture
+  identifies storage and carries no completion guarantee. Disabled depth writes
+  and zero-area clears establish no defined contents. Sampling, colour readback,
+  presentation, blending and depth/stencil tests require the aspects they use
+  to be defined. A masked or partial colour clear requires defined colour.
+  Ordinary draws do not establish defined contents for the whole attachment.
+  RGB8 uses its effective RGB
+  channels for full-clear selection in both execution modes. An RGB-only full
+  clear writes the logical channels and opaque backing alpha. An alpha-only
+  mask has no effect on RGB8 storage.
+- **Operations.** Both backends admit draws and applicable buffer/texture updates
+  and destruction. Metal admits canonical clears. Replacements use distinct
+  allocated indices. A `frame` operation is a no-op in incremental execution.
 - **Single-draw incremental replay admission (`eu4_replay_metal_incremental`).**
   Restricted to the isolated capture contract: preserves the original draw,
   state and resource payloads while projecting `texture.max_level = 0` after
@@ -80,8 +96,7 @@ tables, and each newly supplied operation is admitted against those tables.
   preparation/commit seam.
 - The admitted draw domain is the ordered draw domain: single-sample RGBA8/RGB8
   colour targets where the backend admits them, no instancing, no nonzero base
-  vertex, and the backend's captured-state requirements. No new capability is
-  opened by the incremental form.
+  vertex, and the backend's captured-state requirements.
 
 ## Acceptance scope
 
@@ -114,8 +129,9 @@ allocations and create replacement identities.
 - Authentic live `_GfxDraw` interception, general engine layout/shader
   coverage, complete authentic frame replay through the engine seam, and live
   Metal performance gains remain unestablished here.
-- No incremental clear, no multi-level or mipmapped incremental sampled texture,
-  no mipmapped target-backed sampling, no incremental frame/presentation
-  semantics and no general multi-draw incremental capture/replay.
+- OpenGL incremental clear, multi-level or mipmapped incremental sampled
+  texture creation, mipmapped target-backed sampling, live frame/presentation
+  integration and general multi-draw incremental capture/replay remain outside
+  the demonstrated scope.
 - The ordered comparison covers the final durable targets, not every intermediate
   operation.

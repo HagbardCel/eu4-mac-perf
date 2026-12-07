@@ -463,3 +463,28 @@ to the qualified implementation and approved validator revision **`0032129b`**
   SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`).
   This stage-specific exception does not relax `AGENTS.md` §8 for subsequent
   stages.
+
+
+## Stage E.2a census
+
+Measured against accepted E.1 merge `6a8b0784` (38,109 maintained LOC).
+Corrected implementation `b7d1ade` adds **610 net LOC**, for **38,719**
+maintained LOC under the operator-approved +650 exception. Attachment
+allocation and clear encoding share the existing backend. The corrective
+pass extends the existing native cases and reuses command-buffer eligibility
+across preparation, execution and readback.
+
+| Responsibility | Added vs E.1 | Removed vs E.1 | Net vs E.1 | Added in correction | Removed in correction |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shared workload admission | 45 | 23 | +22 | 0 | 0 |
+| Metal backend and ABI | 503 | 227 | +276 | 33 | 32 |
+| OpenGL admission compatibility | 4 | 1 | +3 | 0 | 0 |
+| Trusted qualification host, fixture and case | 314 | 10 | +304 | 93 | 24 |
+| Rendering tests | 8 | 3 | +5 | 6 | 2 |
+| **Total** | **874** | **264** | **+610** | **132** | **58** |
+
+The corrective pass adds 74 net lines over `1f78e479`. The amount includes
+one net production line and 73 net lines of scientific controls and their
+trusted declarations. The E.2a Metal build includes 254 net candidate
+implementation lines and 44 net lines in the reviewed Metal header and trusted
+workload admission. The scratch diagnostics are outside the maintained tree.

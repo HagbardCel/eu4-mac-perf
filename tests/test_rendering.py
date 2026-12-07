@@ -720,9 +720,13 @@ class RenderingTests(unittest.TestCase):
         document["operations"] = [
             {"kind": "clear", "target": "scene", "mask": 0x4000,
              "color": [1.0, 0.0, 0.0, 0.25], "depth": 1.0, "stencil": 0,
-             "state": support.render_state()},
+             "state": support.render_state(color_mask=[1, 1, 1, 0])},
+            {"kind": "clear", "target": "scene", "mask": 0x4000,
+             "color": [0.0, 0.0, 1.0, 0.0], "depth": 1.0, "stencil": 0,
+             "state": support.render_state(color_mask=[0, 0, 0, 1])},
             support.draw_operation(
                 "scene", "fill", attributes=[attribute],
+                state=support.render_state(scissor=[0, 2, 4, 2]),
                 uniforms=[{"name": "u_Color", "type": "float",
                            "components": 4, "elements": 1,
                            "buffer": "u-green"}]),
@@ -735,7 +739,7 @@ class RenderingTests(unittest.TestCase):
         support.write_workload(directory, document)
         program = support.translate(self, directory)
         self.assert_backend_exact(
-            directory, program, bytes([0, 255, 0, 255]) * 16)
+            directory, program, bytes([0, 255, 0, 255]) * 8 + bytes([255, 0, 0, 255]) * 8)
 
     def attribute_workload(self, vertex: bytes, fragment: bytes, attributes,
                            resources, uniforms=()):

@@ -1621,7 +1621,7 @@ Eu4Status gl_incremental_execute(Eu4GlResources *resources,
         resources->texture_alive,
         resources->buffer_capacity,
         resources->texture_capacity,
-        false, false};
+        false, false, NULL, NULL};
     status = eu4_workload_admit_operation(&synthetic, &state, operation, 0,
                                           NULL, 0, reason, reason_size);
     if (status != EU4_OK) return status;
@@ -1688,6 +1688,9 @@ Eu4Status gl_prepare_incremental(const Eu4Workload *workload,
                                  size_t reason_size) {
     if (out != NULL) *out = NULL;
     Eu4Status status = eu4_workload_admit_seed(workload, reason, reason_size);
+    if (status == EU4_OK && workload->target_count == 0) {
+        return fail(reason, reason_size, "OpenGL incremental execution needs a seeded target");
+    }
     if (status == EU4_OK) {
         status = gl_prepare(workload, out, reason, reason_size);
     }

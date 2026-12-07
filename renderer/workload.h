@@ -71,7 +71,8 @@ typedef enum {
 typedef enum {
     EU4_ATTACHMENT_SEED = 0,   /* explicitly supplied pre-draw image */
     EU4_ATTACHMENT_CLEAR,      /* explicit clear values */
-    EU4_ATTACHMENT_EXISTING    /* contents retained in a backend resource */
+    EU4_ATTACHMENT_EXISTING,   /* contents retained in a backend resource */
+    EU4_ATTACHMENT_UNDEFINED   /* newly allocated incremental storage */
 } Eu4AttachmentInit;
 
 #define EU4_NAME_CAP 64
@@ -96,7 +97,7 @@ typedef struct {
     Eu4Bytes initial_color;     /* SEED: required target-sized image */
     bool initial_color_clear_present; /* CLEAR: explicit colour clear values */
     float initial_color_clear[4];
-    bool initial_depth_present; /* required for depth when not EXISTING */
+    bool initial_depth_present; /* required for a depth seed or clear */
     float initial_depth;
     bool initial_stencil_present;
     uint8_t initial_stencil;
@@ -452,9 +453,16 @@ Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
 
 /* Admit an incremental seed: valid admitted programs, targets and target-owned
  * storage only, with no future operations and no borrowed initial buffer or
- * sampled-texture payloads. Incremental allocations create those later. */
+ * sampled-texture payloads. An empty seed has no targets or programs and
+ * uses UINT32_MAX as its output target. */
 Eu4Status eu4_workload_admit_seed(const Eu4Workload *workload, char *reason,
                                   size_t reason_size);
+
+/* Dynamic target creation alone admits undefined initial contents. */
+Eu4Status eu4_workload_admit_target(const Eu4Target *target, bool incremental,
+                                    char *reason, size_t reason_size);
+Eu4Status eu4_workload_admit_program(const Eu4Program *program, char *reason,
+                                     size_t reason_size);
 
 /* Admit one draw against the supplied effective buffer views and resource
  * tables. The offline validator uses the complete workload; an incremental
@@ -476,6 +484,8 @@ typedef struct {
     size_t texture_count;
     bool allow_recreation;        /* ordered temporal slots only */
     bool require_cpu_storage;     /* ordered declared payloads only */
+    const Eu4Liveness *program_alive; /* NULL when programs cannot retire */
+    const Eu4Liveness *target_alive;  /* NULL when targets cannot retire */
 } Eu4AdmissionState;
 
 /* Admit one operation against the applicable current resources. The draw is

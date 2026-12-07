@@ -120,7 +120,9 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
                         size_t program_count, Eu4MetalResources **out,
                         char *reason, size_t reason_size);
 
-/* Prepare an incremental Metal execution context; the mode is fixed here. */
+/* An empty incremental seed declares zero targets and programs and uses
+ * UINT32_MAX as its output index. Keep the seed and its borrowed data alive
+ * and immutable until metal_release(). */
 Eu4Status metal_prepare_incremental(id<MTLDevice> device,
                                    const Eu4Workload *workload,
                                    const Eu4MetalProgram *const *programs,
@@ -168,6 +170,25 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
                                            const Eu4Texture *texture,
                                            uint32_t *index, char *reason,
                                            size_t reason_size);
+/* Dynamic programs copy their complete source and executable descriptors.
+ * Their indices remain live until metal_release (no destruction or relink). */
+Eu4Status metal_incremental_create_program(
+    Eu4MetalResources *resources, const Eu4Program *program,
+    const Eu4MetalProgram *metal_program, uint32_t *index, char *reason,
+    size_t reason_size);
+
+/* Input color_texture must be -1. A sampleable target exposes one texture
+ * index for the same storage. Destroy the target to retire both indices. */
+Eu4Status metal_incremental_create_target(
+    Eu4MetalResources *resources, const Eu4Target *target, bool sampleable,
+    uint32_t *target_index, int32_t *color_texture_index, char *reason,
+    size_t reason_size);
+Eu4Status metal_incremental_destroy_target(Eu4MetalResources *resources,
+                                           uint32_t target_index, char *reason,
+                                           size_t reason_size);
+
+/* Commands must retain encoded resource references. The caller owns submission,
+ * completion and synchronization before external consumption of the contents. */
 Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
                                     const Eu4Operation *operation,
                                     id<MTLCommandBuffer> command, char *reason,
@@ -179,7 +200,8 @@ Eu4Status metal_incremental_complete(Eu4MetalResources *resources,
                                      size_t reason_size);
 
 /* The actual render target, so the calling adapter reads what was rendered
- * instead of trusting a backend-provided copy. Rows are top-left. */
+ * instead of trusting a backend-provided copy. Rows are top-left. A returned
+ * texture conveys storage availability; the caller checks GPU completion. */
 id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,
                                     uint32_t target_index);
 

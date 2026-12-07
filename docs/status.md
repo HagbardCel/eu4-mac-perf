@@ -4,6 +4,55 @@ Functional status of the current repository. Evidence tiers, qualification
 scope and limitations are stated once here; other documents link to this
 section.
 
+## Stage E.2a incremental Metal lifecycle and clear
+
+The [incremental backend](knowledge/renderer/incremental_execution.md) admits
+empty Metal seeds, dynamic targets and programs, and canonical clear operations.
+The synthetic `incremental-metal-lifecycle` case retains the E.1 sequence and
+covers empty-context texture retirement, attachment definedness, target alias
+sampling and retirement during a queued submission, replacement identities and
+sticky failure. Each run compares nine images over ten submissions and eleven
+draws. The RGB8 source has blue upper rows and black lower rows, both opaque.
+The alias preserves that orientation. A masked red clear changes its upper rows
+to magenta and its lower rows to red. Clearing the defined destination in a
+separate submission produces opaque black.
+
+Scratch fault builds used the retained image comparisons with the same expected
+bytes. The injected edits were discarded.
+
+| Injected fault | Detected by |
+| --- | --- |
+| Fast colour clear reported success without encoding | `defined-fast.bgra`, 16 mismatched pixels |
+| Depth clear encoded zero instead of one | `dynamic-target.bgra`, 8 mismatched pixels |
+| Stencil comparison forced to pass | `dynamic-target.bgra`, 8 mismatched pixels |
+| Target sampling omitted its vertical conversion | `dynamic-alias.bgra`, 16 mismatched pixels |
+| Command eligibility checked after native program preparation | Ineligible-command control returned terminal preparation failure |
+
+The lifecycle fixture releases both stages' caller storage before the first
+native draw and exercises program-table growth. The engine fixture releases
+temporary uniform members before the translated program consumes them. Scratch
+arm64 ASan runs reproduced the synthetic images and the retained original Sprite
+image with dynamically copied constant descriptors and payloads. Borrowing
+either MSL stage, the constant descriptor, the constant payload or
+a uniform member in separate scratch builds caused an ASan heap-use-after-free.
+The Sprite diagnostic is candidate execution over retained input. It does not
+extend the mandatory lifecycle case to authentic EU4 engine execution. The
+original GLSL byte copies have no post-registration consumer and their ownership
+is established by implementation inspection. The Sprite result, ASan logs and
+reproduction instructions are retained under
+`$EU4_EVIDENCE_ROOT/research/stage-e2a-sprite-constant-ownership-b7d1ade3/`.
+
+Independent qualification passed at candidate and approved validator
+`b7d1ade3c37f4659967551be7e460864bbddd9d8` in distinct clean checkouts.
+All 14 mandatory cases and 27 lifecycle image comparisons were exact. Receipt
+`$EU4_EVIDENCE_ROOT/qualification/stage-e2a-b7d1ade3/qualification.json`,
+SHA-256 `3c24837025ba368ee884f5302ad92b14a8bb1e0d1715fb052b9353d893b695de`.
+The pre-review receipt at `c67d8c49` is retained at
+`$EU4_EVIDENCE_ROOT/qualification/stage-e2a-c67d8c49/qualification.json`
+(SHA-256 `7e0cfda648432086959d58e425b4643278c223270ac050e026e82226c2dbc7d9`).
+The engine `_GfxClear` seam is conditional on an engine caller requiring it
+and verification of the original ABI.
+
 ## Stage E.1 minimal engine seam and incremental qualification
 
 Stage E.1 adds the pure C++20 `_GfxDraw` preparation/commit seam
@@ -18,7 +67,7 @@ qualification cases alongside the ten existing ordered/function cases.
 | Synthetic `_GfxDraw` seam fixture | `engine-seam-gfx-draw` exercises `gfx_draw_prepare`/`gfx_draw_commit_state` across a 4-region dirty/clean/retain/CPU-mutation control with pre/post-prepare byte-exact non-mutation snapshots, explicit count override, coherent 10-vec4 canary guard, null-shader no-op, complete unit-0 `MapSampler` prepare check, refused `program=99` intermediate readback `after-refusal.bgra` (red A/A top, black bottom) on `cmd1`, and final `result.bgra` A/A/B/B on `cmd2` (`submissions=2, encoded_draws=4`). Synthetic evidence only. |
 | Fault-injection & unit controls | Temporary fault injections (reverted cleanly) demonstrated that encoding the refused draw into `cmd1` fails `after-refusal.bgra` (`4` green pixels in bottom-left) while leaving `result.bgra` exact; bypassing the 9-vec4 capacity limit triggers ASan `heap-buffer-overflow` and fails host/unit canary checks (`"10-vec4 canary control failed"`); and restoring fall-through dirty clearing fails `"invalid commit leaves dirty flags and retained untouched"`. All `arm64`/`x86_64` Release builds, `--engine-draw-unit` on both archs, `10/10` DSH tests, and `142` Python tests (`138` passed, `4` unprovisioned Ghidra/Java skips) pass on the qualified revision. |
 | Independent qualification | Aggregate **`pass`**, all **14 of 14** mandatory cases `exact`, `independent: true`, `focused: false`. Candidate and approved clean validator both at `0032129b06c2414661ab9f1dbdb38989f95559b3` in distinct clean checkouts (`/private/tmp/eu4-e1-cand-0032129b` and `/private/tmp/eu4-e1-val-0032129b`). Receipt: `$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`, SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`. |
-| Approved source-budget exception | Operator-approved Stage E.1 exception: **`+2,079` net LOC** over `f473d4ed` (`38,109` maintained LOC; `+401` scientific candidate closure in `gfx_draw.{hpp,cpp}`; [budget.md](budget.md#stage-e1-approved-census-and-budget-exception)). Follow-up commits on `feat/stage-e1` are documentation-only; PR #346 remains open pending explicit merge authorization. |
+| Approved source-budget exception | Operator-approved Stage E.1 exception: **`+2,079` net LOC** over `f473d4ed` (`38,109` maintained LOC; `+401` scientific candidate closure in `gfx_draw.{hpp,cpp}`; [budget.md](budget.md#stage-e1-approved-census-and-budget-exception)). The documentation-only follow-ups were included in PR #346, merged at `6a8b0784`. |
 
 <a id="continuous-rendering-acquisition-draft"></a>
 
@@ -604,7 +653,7 @@ and the decisions required are recorded in the
 | Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
 | Evidence discovery and inspection | Implemented | One bounded, pageable inventory of declared evidence metadata and canonical inspection of a workload operation, resource or program. Inspection stores direct relationships only (linear in operations and references), derives preceding/following operations for the selection, and distinguishes resource generations and their mutations; payloads are not read. Reference inputs may name `evidence:` diagnostics under `research/` only. Tool-level path admission refuses protected references; the DSH shell/file read boundary is not established. |
 | Original-process capture | Implemented and development-verified | Isolated interception, exactly-once forwarding, executable/library identity, protected output admission and acquisition scope admission. |
-| Independent qualification | Current: Stage E.1 fourteen-case aggregate `pass` | `0032129b` candidate and approved validator, clean distinct checkouts; all fourteen mandatory cases `exact`; Stage E.1 receipt above. The Phase C `59db65bd` and PR #340 `11dede72` ten-case receipts remain historical baselines. |
+| Independent qualification | Stage E.2a at `b7d1ade` | All fourteen mandatory cases were exact. See the [E.2a receipt](#stage-e2a-incremental-metal-lifecycle-and-clear). |
 | Static reverse engineering | Implemented | Ghidra query interface through `tools/research.py`; findings in `docs/knowledge/functions/`. |
 | Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. |
 | Original-function differential | Implemented for two functions | One experiment declares the candidate function, resolved original function identity and comparison scope. An admitted authentic observation is the primary original reference and does not invoke Ghidra; supplementary emulation is used only when no authentic observation is supplied. Both normalize to one result shape before candidate execution. `validation/function_compare.py` owns the one host-input serializer, observation parser and effect comparator; `renderer/engine/function_experiments.py` is reduced to function-specific role adapters. The trusted qualification adapter is compiled from the validator. The Ghidra controls are two positive whole-function original/candidate comparisons (`_GfxSetConstantBuffer`, `_GfxForceWireframe`) and one original-identity refusal integration; offset-`0x20`, uncompared-region, missing-register and identity/scope violations are falsified. See [function-differential.md](knowledge/functions/function-differential.md). |
