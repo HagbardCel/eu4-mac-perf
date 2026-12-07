@@ -1,40 +1,33 @@
-# PR #341 Architectural Review Reconciliation (R01–R34, S01–S27, T01–T18, U01–U15)
+# PR #341 Architectural Review Reconciliation (R01–R34, S01–S27, T01–T18, U01–U15, V01–V07)
 
 **Base revision:** `origin/redevelopment` at `dd523c37` (`36,030` maintained LOC; historical architectural complexity target `29,500` LOC retained for visibility alongside operator-approved scientific exceptions)  
-**Review history:** `661b6836` (`R01–R34`) → `267a35a6` (`S01–S27`) → `8749b52f` (`T01–T18`) → `a51083ca` (`U01–U15`)
+**Review history:** `661b6836` (`R01–R34`) → `267a35a6` (`S01–S27`) → `8749b52f` (`T01–T18`) → `a51083ca` (`U01–U15`) → `9043b4b7` (`V01–V07`)
 
-## Convergence Status: Full Agreement Reached — Ready for Approval & E.0 Execution
+## Convergence Status: Architecturally Approved & Ready to Merge
 
-- **Overall architecture, scientific philosophy, E.0 discovery tracks, E.4/F architecture, Step 2 architecture, and earlier rationales (`R31`, `R34`):** Approved.
-- **Fourth review findings (`U01–U15`):** **All 15 of 15 findings verified against `dd523c37` and incorporated locally.** No unresolved disagreements remain.
-
----
-
-## 1. Fourth Review Reconciliation Table (U01–U15)
-
-| ID | Stage | Disposition | Exact Corrected Location | Implementation Owner | Affected Milestone | Remaining Evidence Dependency |
-| --- | --- | --- | --- | --- | --- | --- |
-| **U01** | E.1 | **Agreed** | `stage-e1` §4 & §6 (`CMakeLists.txt` `eu4-metal-host`, `COMPILERS` + `RUNNERS`, pinned expected images) | `CMakeLists.txt`, `validation/qualify.py` | Stage E.1 | Operator approval of validator revision |
-| **U02** | E.1 | **Agreed** | `stage-e1` §3.2 (reuse `adapter_metal.mm` helpers; single-draw incremental replay scope) | `renderer/adapter_metal.mm` | Stage E.1 | None |
-| **U03** | E.2 | **Agreed** | `stage-e2` §1, §2.1, §4, §5 (audit `metal_prepare` null/0 ranges; verify empty-context sampled-texture create/retire) | `renderer/workload.{h,mm}`, `renderer/metal/backend.mm` | Stage E.2a-seed | Operator approval of validator revision |
-| **U04** | E.2 | **Agreed** | `README.md`, `stage-e2` §1, §2.3, §4, §5 (moved native canonical incremental clear `prepare_clear_op`/`execute_clear_op` into **E.2a-dyn**; kept sealed `_GfxClear` ABI in **E.2b**) | `renderer/metal/backend.mm` | Stage E.2a-dyn / E.2b | Sealed `_GfxClear` ABI only gates E.2b |
-| **U05** | E.2 | **Agreed** | `stage-e2` §2.1 & §4 (authoritative runtime descriptor accessors across all consumers + pointer-stable owned program records) | `renderer/metal/backend.mm` | Stage E.2a-dyn | None |
-| **U06** | E.2 | **Agreed** | `stage-e2` §2.2 & §3 (exposed shared `eu4_workload_admit_{program,target}`; `EU4_ATTACHMENT_UNDEFINED` incremental-only; creation vs. post-upload runtime metadata) | `renderer/workload.{h,mm}`, `renderer/metal/backend.mm` | Stage E.2a-dyn | Operator approval of validator revision |
-| **U07** | E.2/E.3 | **Agreed** | `stage-e2` §2.2, `stage-e3` §2.4 & §3 (reserve-before-allocate registry; normal destroy via `EU4_OP_{BUFFER,TEXTURE}_DESTROY`; sticky-failure on `create_{buffer,texture}`; pre-`reserve` atomic publish) | `renderer/metal/backend.mm`, `renderer/live/metal_live_adapter.mm` | Stage E.2a-dyn / E.3a / E.3b | None |
-| **U08** | E.3 | **Agreed** | `stage-e3` §2.4 & §3 (single unified registry record for `0x44` texture/target header retiring both aliases) | `renderer/live/metal_live_adapter.{h,mm}` | Stage E.3b | Recover original `_GfxDestroyTexture`/`_GfxClearTexture` route before replacing |
-| **U09** | E.0/E.3 | **Agreed** | `stage-e0` §1 & §4 (E.0b), `stage-e3` §2.3, §2.4, §3 (marked shader registration/resolution **Provisional pending E.0b**: GLSL bytes, linked metadata, artifact inventory, live `uniform_bound`) | `renderer/adapter_metal_common.{h,mm}`, `renderer/live/` | Stage E.3b | **E.0b** delivers all four prerequisites |
-| **U10** | E.3 | **Agreed** | `stage-e3` §1, §2.3, §2.5, §4, §5 (E.3a limited strictly to init + fallback texture + GL guards + launch; shader loader & full registry deferred to E.3b; lazy default target at first default-target op) | `renderer/live/` | Stage E.3a / E.3b | None |
-| **U11** | E.3 | **Agreed** | `stage-e3` §2.2, §3, §4, §5 (generalized `tools/original_process.py:run_capture` with protocol predicate + Metal config/report; distinct `_GfxShutdown` vs. external termination reporting) | `tools/original_process.py` | Stage E.3a | None |
-| **U12** | E.3 | **Agreed** | `stage-e3` §1, §2.6, §4, §5 (ARC-retained callback-owned `Eu4PresentRecord`; explicit `metal_incremental_complete` per frame; consecutive `frame_id` N/N+1 + retained-resource verification) | `renderer/live/metal_live_adapter.mm` | Stage E.3c | None |
-| **U13** | E.3/F | **Agreed** | `stage-e3` §1, §2.6, §5; `stage-e4` §2.1 (integration vs. causally qualified checkpoint for undefined targets; prior depth/stencil correspondence; 4-tier milestone evidence table) | `renderer/live/`, Phase F acceptance | Stage E.3b / Phase F | None |
-| **U14** | Step 2 | **Agreed** | `stage-step2` §2.1, §2.2, §4, §5 (`verdict == "pass"` + all mandatory rendering & function cases `status == "exact"`; explicit tail-regression policy choice before first experiment) | Step 2 experimental contract | Step 2 | Predeclared before first Step 2 trial |
-| **U15** | Overall | **Agreed** | `README.md`, `stage-e2` §4, `stage-e3` §4, §2 below (reconciled exact aggregate LOC arithmetic across all stages) | Planning ledger (`docs/plans/`) | All stages | Each stage approved individually under `AGENTS.md` §8 |
+- **Overall architecture, scientific methodology, demand-driven sequencing, leanness, E.0 discovery plans, and earlier rationales (`R31`, `R34`):** Approved.
+- **Final pre-merge consistency findings (`V01–V07`) + minor terminology cleanups:** **All 7 of 7 findings verified and resolved in place.** No disagreements or open architectural blockers remain; PR #341 is ready for merge so read-only E.0 discovery can begin.
 
 ---
 
-## 2. Verified Aggregate LOC Arithmetic (Resolves U15)
+## 1. Fifth Review Final Consistency Table (V01–V07)
 
-All stage ranges below are exact sums of their component estimates (planning estimates only, not approved ceilings; excludes unestimated E.4 capability gaps and individual Step 2 optimization PRs):
+| ID | Stage | Disposition | Exact Corrected Location | Notes |
+| --- | --- | --- | --- | --- |
+| **V01** | E.3 | **Agreed** | `stage-e3` §2.4 & §4 (replaced stale post-alloc mapping-fail rollback test with reserve-before-allocate controls; replaced `eu4_live_metal_destroy_texture` with `eu4_live_metal_destroy_texture_or_target`) | Matches reserve-before-allocate design cleanly. |
+| **V02** | E.3/F | **Agreed** | `stage-e3` §4, `stage-e4` §3 (made E.3b omission verification conditional on defined pre-op storage; renamed Phase F matrix row to *First causally qualified rendering checkpoint*) | Matches E.3b work order & undefined-target semantics. |
+| **V03** | E.3 | **Agreed** | `stage-e3` §2.6 (restored 5-step prepare → boundary check → encode → post-`EU4_OK` commit → observe sequence and explicit 3-outcome planned/preflight/terminal contract) | Prevents premature commit assumptions. |
+| **V04** | E.2/E.3 | **Agreed** | `stage-e2` §2.2 & §5, `stage-e3` §2.6 & §4 (preserved `check_target_supported` native checks on dynamic targets; defined flags driven strictly by effective encoded clears incl. masks/`depth_write`/scissor; presentation refuses undefined color) | Zero new architecture; exact acceptance rules. |
+| **V05** | E.1/E.2 | **Agreed** | `stage-e1` §4, `stage-e2` §4 & §5 (explicit runner extension for omission on pinned incremental workloads in `run_metal_draws`; progressive expansion of trusted `incremental-metal-lifecycle` across E.1 → E.2a-seed → E.2a-dyn) | Independently qualifies newly added dynamic capabilities. |
+| **V06** | E.3 | **Agreed** | `stage-e3` §3 & §5 (added `CMakeLists.txt` x86-64 `libeu4-metal-live.dylib` target & framework closure to E.3a; marked `Eu4LiveMetalConfig`/`Eu4LiveMetalReport` & Metal launch protocol as E.3a finalization gate) | Complete E.3a build & launch prerequisite gate. |
+| **V07** | Step 2 | **Agreed** | `stage-step2` §5 (Stop/report now references predeclared §2.2 acceptance rule directly; removed contradictory `CI spans zero/noise` clause) | Consistent acceptance wording. |
+| **Cleanup** | E.1/E.4 | **Agreed** | `stage-e1` header/§2.1/§3.2 (`GfxUniformState` → `GfxRetainedUniforms`, removed stale `compile_gl` refs, clarified extracting internal `replay` orchestration in `adapter_metal.mm`); `stage-e4` §1 (`E.2a` → `E.2a-dyn`) | Eliminated all stale cross-references. |
+
+---
+
+## 2. Verified Aggregate LOC Arithmetic (Unchanged)
+
+Planning envelopes only (not approved implementation budgets; excludes unestimated E.4 capability slices and individual Step 2 optimization PRs):
 
 | Stage | Added LOC | Removed LOC | Net LOC | Projected Census (from `36,030`) |
 | --- | ---: | ---: | ---: | ---: |
@@ -52,6 +45,10 @@ All stage ranges below are exact sums of their component estimates (planning est
 
 ---
 
-## 3. Ready-to-Execute Discovery Gates (`0` Source LOC)
+## 3. Governance Boundary & Recommended Next Steps After Merge
 
-All four read-only/host discovery tracks in [stage-e0-feasibility-and-discovery.md](stage-e0-feasibility-and-discovery.md) are approved in design and ready for immediate execution upon operator sign-off: **E.0a** (finalizes E.1), **E.0b** (retained-evidence shader & loader inputs for E.3b), **E.0c** (Rosetta host profiler check for Step 2), and **E.0d** (static ABI & patching design for E.3a).
+Merging PR #341 accepts the architectural roadmap only—it does **not** implicitly authorize projected LOC growth, future trusted-validator revisions, or live EU4 launches. Next actions after merge:
+1. Execute read-only **E.0a** (produces finalized E.1 interface & acceptance scope).
+2. Execute read-only **E.0b** (retained evidence) and **E.0d** (static ABI & patching) in parallel.
+3. Execute **E.0c** (Rosetta host profiler check) opportunistically.
+4. Review and approve **E.1** against actual E.0a discovery results.

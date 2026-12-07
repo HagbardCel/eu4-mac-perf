@@ -1,6 +1,6 @@
 # Stage E.1 — Minimal Host-Callable Engine Seam and Independent Incremental Qualification
 
-**Status:** Proposed stage plan; requires E.0a completion and operator approval (LOC envelope, `ALLOWLIST`, `TRUSTED_ABI`, and validator `compile_metal`/`compile_gl` build-closure review) before implementation.  
+**Status:** Proposed stage plan; requires E.0a completion and operator approval (LOC envelope, `ALLOWLIST`, `TRUSTED_ABI`, and validator `compile_metal` build-closure review) before implementation.  
 **Depends on:** Stage E.0a (selected authentic draw, complete `Eu4DrawOperation` field provenance, constant-buffer vs. uniform semantics).  
 **Unblocks:** Stage E.2.
 
@@ -20,7 +20,7 @@ Stage E.1 delivers two distinct, independently qualified outcomes without live p
 ```mermaid
 flowchart TD
   subgraph Trusted["Trusted Validator Boundary (validation/)"]
-    qual["validation/qualify.py\n(ALLOWLIST, TRUSTED_ABI,\nupdated compile_metal / compile_gl,\nx86_64 + arm64 mandatory cases)"]
+    qual["validation/qualify.py\n(ALLOWLIST, TRUSTED_ABI,\nupdated compile_metal,\nx86_64 + arm64 mandatory cases)"]
     host["validation/host.mm\n(EXISTING host extended with\n3 distinct input drivers)"]
   end
 
@@ -56,7 +56,7 @@ Instead of delegating state construction to an unrestricted `populate_bound_stat
 - **Vertex-layout-to-engine-slot mapping (T02):** Because `Eu4Attribute` does not carry an original engine vertex-buffer slot, E.0a must establish for the selected draw: `(shader_location, engine_vb_slot, element_offset, bound_buffer_offset, effective_stride, canonical_buffer_index)`. If the selected draw uses only slot `0`, E.1 restricts the admitted domain to slot `0` (computing `canonical_offset = bound_buffer_offset + element_offset` with overflow check) and explicitly refuses multi-slot layouts (`EU4_UNSUPPORTED`) rather than building a speculative layout subsystem.
 - **Constant-buffer, uniform, and retained-state ownership (S06, T03, T04):**
   - `renderer/metal/backend.mm` (`:1847–1858`) allocates `Eu4Program.constants` once at program preparation; updating `Eu4DrawOperation.uniforms` does **not** mutate a program-level constant block. E.1 therefore selects an ordinary-uniform workload/fixture (`Eu4DrawOperation.uniforms`) for mutable-constant verification rather than claiming mutable `Eu4Program.constants` support (T04).
-  - If E.0a establishes that original EU4 retains uploaded uniform values independently of mutated CPU source bytes when `+0x128 == 0`, E.1 adds an explicit, engine-owned `GfxUniformState *retained_uniforms` record updated **only** inside `gfx_draw_commit_state` after `EU4_OK` (and read by `gfx_draw_prepare` when `+0x128 == 0`), plus a 5-step mutable-source/unchanged-effective-state negative control. Because E.0a must settle slot and uniform retention semantics first, the `gfx_draw.hpp` signatures below are explicitly **Provisional pending E.0a** (T03).
+  - If E.0a establishes that original EU4 retains uploaded uniform values independently of mutated CPU source bytes when `+0x128 == 0`, E.1 adds an explicit, engine-owned `GfxRetainedUniforms *retained_uniforms` record updated **only** inside `gfx_draw_commit_state` after `EU4_OK` (and read by `gfx_draw_prepare` when `+0x128 == 0`), plus a 5-step mutable-source/unchanged-effective-state negative control. Because E.0a must settle slot and uniform retention semantics first, the `gfx_draw.hpp` signatures below are explicitly **Provisional pending E.0a** (T03).
 
 ### 2.2 State-Commit and Scratch-Storage Contract (Resolves S07)
 - **Read-only prepare + post-`EU4_OK` commit:** `gfx_draw_prepare` never mutates `master`. Only after `metal_incremental_execute` (or `gl_incremental_execute`) returns `EU4_OK` does the caller invoke `gfx_draw_commit_state` to clear `+0x128` / `+0x170`.
@@ -179,7 +179,7 @@ void gfx_draw_commit_state(void *const *handle,
 
 Used **only** for the selected single-draw authentic workload within the admitted incremental domain (`eu4_replay_gl_incremental` is deferred until consumed; no general observation-schedule converter — U02; dynamic create/update/destroy lifecycle uses a separate typed sequence directly in `validation/host.mm` — S09).
 
-**Zero-duplication orchestration reuse (U02):** `eu4_replay_metal_incremental` **must not copy** `eu4_replay_metal`'s boilerplate. It directly reuses `renderer/adapter_metal.mm`'s existing internal helpers for device/queue creation, derived program loading (`load_program_document` / `load_program_index`), command-buffer submission, target readback, and manifest output (and any helper extracted here is later reused directly in E.3b rather than extracted twice):
+**Zero-duplication orchestration reuse (U02):** `eu4_replay_metal_incremental` **must not copy** `eu4_replay_metal`'s boilerplate. It extracts and shares the existing internal `replay` orchestration inside `renderer/adapter_metal.mm` (device/queue creation, derived program loading, command-buffer submission, target readback, and manifest output — reusing that same shared code later in E.3b rather than extracting twice):
 
 ```c
 /* Replay one validated single-draw workload strictly within the admitted
@@ -212,7 +212,7 @@ All 10 existing mandatory cases in `validation/qualify.py` remain untouched. Bec
   - `ALLOWLIST`: add `renderer/engine/gfx_draw.hpp`, `renderer/engine/gfx_draw.cpp`.
   - `TRUSTED_ABI`: add `renderer/engine/gfx_draw.hpp`.
   - `compile_metal`: compile and link `candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"` and `candidate_sources / "renderer/engine/gfx_draw.cpp"` with trusted `validation/host.mm`, `renderer/adapter_metal.mm`, and `renderer/workload.mm`.
-  - **`COMPILERS` and `RUNNERS`:** Register `metal-incremental-draw`, `metal-incremental-lifecycle`, and `metal-engine-draw` in **both** `COMPILERS` (pointing to `compile_metal`) and `RUNNERS` (reusing existing `run_metal_draws` / `compare_pixels` / observation verification helpers with explicit host mode flags `--incremental`, `--incremental-lifecycle`, `--engine-draw`).
+  - **`COMPILERS` and `RUNNERS` (V05):** Register `metal-incremental-draw`, `metal-incremental-lifecycle`, and `metal-engine-draw` in **both** `COMPILERS` (pointing to `compile_metal`) and `RUNNERS` (reusing existing `run_metal_draws` / `compare_pixels` / observation verification helpers with explicit host mode flags `--incremental`, `--incremental-lifecycle`, `--engine-draw`). Because `run_metal_draws` (`validation/qualify.py:1499–1537`) currently skips `"omit"` on pinned workloads (`modes = ["draw", "draw"] + ([] if pinned else ["omit"])`), explicitly extend the runner for incremental authentic cases so the targeted `omit_operation` control always executes.
 
 ### Distinct-Region Repeated-Draw Control (S08, T04)
 The 4-draw dirty-flag test renders into **four non-overlapping quadrants** of one target using **ordinary uniforms** (`Eu4DrawOperation.uniforms`, not `Eu4Program.constants`):

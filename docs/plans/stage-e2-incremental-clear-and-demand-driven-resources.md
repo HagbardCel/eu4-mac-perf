@@ -27,11 +27,11 @@
   - Add **only** `const Eu4Liveness *program_alive` and `const Eu4Liveness *target_alive` to `Eu4AdmissionState` (one authoritative descriptor view, zero duplicated counts).
 
 ### 2.2 Shared Descriptor Admission, Undefined Targets, and Transactional Lifecycle (Resolves S12, S14, T07–T10, U06 & U07)
-1. **Shared descriptor admission — zero duplicated validation (U06):** Expose the existing private `validate_program_descriptor` and `validate_target_descriptor` in `renderer/workload.mm` as shared helpers (`eu4_workload_admit_program`, `eu4_workload_admit_target`) and call them plus backend `resolve_program` inside `metal_incremental_create_program` / `metal_incremental_create_target`.
+1. **Shared descriptor admission + preserved native capability checks — zero duplicated validation (U06, V04):** Expose the existing private `validate_program_descriptor` and `validate_target_descriptor` in `renderer/workload.mm` as shared helpers (`eu4_workload_admit_program`, `eu4_workload_admit_target`) and call them alongside **existing native Metal capability checks** (`check_target_supported` at `renderer/metal/backend.mm:670–718` — single-sample only, non-sRGB, admitted RGB8/RGBA8 color domain, 32-bit depth / 8-bit stencil — and `resolve_program`) inside `metal_incremental_create_program` / `metal_incremental_create_target`. Dynamically created targets must never bypass native Metal restrictions.
    - `EU4_ATTACHMENT_UNDEFINED` is admitted **only** by `eu4_workload_admit_target` for incremental dynamic targets; ordered `eu4_workload_load` and `eu4_workload_validate` continue refusing it.
    - Distinguish initial creation admission from stored runtime metadata: after `metal_incremental_create_target` immediately uploads a `SEED` image and clears the borrowed `initial_color.data` pointer, the stored runtime metadata is marked `color_defined = true` and is never re-passed to creation admission.
 2. **Unambiguous creation-only `sampleable` parameter (T09):** Require `target->color_texture == -1` on creation input (any other value returns `EU4_INVALID_INPUT`), and pass explicit `bool sampleable` (`false` → private target; `true` → one shared native `id<MTLTexture>` reusing an extracted allocation helper from `prepare_targets`, storing the assigned index in runtime `target.color_texture` and checking both `INT32_MAX` and `uint32_t` bounds).
-3. **Explicit `EU4_ATTACHMENT_UNDEFINED` independent tracking (T07):** `ensure_target_initialized` performs **no** implicit clear on `EU4_ATTACHMENT_UNDEFINED`. Track `color_defined`, `depth_defined`, and `stencil_defined` independently: before an attachment becomes defined via an explicit full-attachment `EU4_OP_CLEAR` (supported natively in E.2a-dyn — U04), refuse any operation depending on its prior contents (sampling, readback, blending, partial/scissored clear, depth/stencil test). Ordinary draws never implicitly mark an attachment defined.
+3. **Explicit `EU4_ATTACHMENT_UNDEFINED` effective-clear tracking (T07, V04):** `ensure_target_initialized` performs **no** implicit clear on `EU4_ATTACHMENT_UNDEFINED`. Track `color_defined`, `depth_defined`, and `stencil_defined` independently, where **defined-state transitions derive strictly from the admitted and successfully encoded effective clear operation** (preserving existing masks, `clear->state.depth_write`, and scissor restrictions from `prepare_clears` — e.g., a depth clear with `depth_write == false` or a partial/masked color clear does **not** establish defined contents). Before an attachment becomes defined, refuse any operation depending on its prior contents (sampling, readback, **presentation**, blending, partial/scissored clear, depth/stencil test). Ordinary draws never implicitly mark an attachment defined.
 4. **Dead-target refusal everywhere (S12C):** Refuse `target_alive[i] == 0` / `texture_alive[i] == 0` in `metal_target_texture`, `metal_prepare_readback`, `eu4_workload_admit_operation`, and `metal_incremental_destroy_target`.
 5. **Complete nested lifetimes & program retirement scope (T08, T10):** `metal_incremental_create_program` deep-copies GLSL bytes, `Eu4Program.constants` + payloads, MSL bytes, and `Eu4MetalProgram.uniforms` into stable backend-owned storage. Program destruction/relinking remains explicitly unsupported (`EU4_UNSUPPORTED`) in the initial live scope until demanded.
 6. **Reconciled sticky-failure & atomic vector publication (S14, U07):**
@@ -85,7 +85,8 @@ Eu4Status metal_incremental_destroy_target(Eu4MetalResources *resources,
 1. **E.2a-seed usable empty context control (U03):** Prepare `0`-target / `0`-program seed → verify missing-resource draw/clear/readback return `EU4_INVALID_INPUT` → create a supported sampled texture (`metal_incremental_create_texture`) → retire it (`EU4_OP_TEXTURE_DESTROY`) → `metal_release()` cleanly; verify ordered `0`-target/`0`-program workloads stay rejected.
 2. **E.2a-dyn undefined-target + native clear control (T07, U04):** Create `EU4_ATTACHMENT_UNDEFINED` color+depth target → verify sampling/readback/depth-tested draw refused → execute full color `EU4_OP_CLEAR` (color defined, depth still undefined & depth-tested draw still refused) → execute full depth `EU4_OP_CLEAR` (depth defined) → draw & read back exact image; test clear-omission causality on a defined target.
 3. **E.2a-dyn aliased target + vector-growth stability + dead-target controls (U05, U06):** Create `sampleable = true` target `(T1, Tex1)`, create multiple dynamic programs forcing vector reallocation (verifying stable `description` pointers), draw into `T1`, sample `Tex1` into `T2`, destroy `T1`, verify `metal_target_texture(T1) == nil`, `metal_prepare_readback(T1)` fails, sampling `Tex1` fails, and sticky-failure refuses `create_buffer`/`create_texture`/`create_program`/`create_target`.
-4. **E.2b sealed-ABI `_GfxClear` control:** Verify recovered `_GfxClear` flag/mask/scissor translation and mask-preservation over non-trivial prior draw.
+4. **Independent qualification progression (V05):** Rather than adding a new mandatory case per API or relying on an unchanged aggregate qualification pass, progressively extend the single trusted `incremental-metal-lifecycle` case (with independently pinned expected results while retaining all prior coverage): **E.2a-seed** adds empty-context texture create/retire; **E.2a-dyn** adds dynamic program/target creation, sampleable alias lifetime, undefined-attachment effective-clear transitions, and incremental clear execution.
+5. **E.2b sealed-ABI `_GfxClear` control:** Verify recovered `_GfxClear` flag/mask/scissor translation and mask-preservation over non-trivial prior draw.
 
 **LOC & retirement accounting (`AGENTS.md` §8 — exact arithmetic, U15):**
 - **E.2a-seed (E.3a prereq):** `renderer/workload.{h,mm}` (`30–50`) + `renderer/metal/backend.mm` null-range audit (`10–20`) + usable empty-context/texture lifecycle test (`30–40`). **Net:** `+70` to `+110` LOC (`+40–70` deployment closure).
@@ -110,8 +111,9 @@ Evidence and resources:
   Requires operator approval (+70-110 net LOC) and trusted validator revision.
 Verification:
   Empty seed prepares cleanly (seed owned until metal_release); missing-resource
-  ops return EU4_INVALID_INPUT; sampled texture create+retire+release succeeds;
-  ordered 0-target/0-program workloads remain rejected; qualification passes.
+  ops return EU4_INVALID_INPUT; sampled texture create+retire+release succeeds
+  (added to trusted incremental-metal-lifecycle — V05); ordered 0-target/0-program
+  workloads remain rejected; full independent qualification passes.
 Stop/report:
   Stop if any ordered case changes; report SHAs, validator revision, receipt,
   and exact added/removed/net LOC.
@@ -134,9 +136,12 @@ Evidence and resources:
   prepare_targets, ensure_target_initialized, execute_draw, prepare_clears).
   Requires operator approval (+375-540 net LOC) & trusted validator revision.
 Verification:
-  Undefined-target refusal + native full-clear color/depth independence; vector
-  reallocation stability; sampleable alias + dead-target refusal everywhere;
-  sticky-failure refusal on all 4 create_* APIs; independent qualification.
+  Undefined-target refusal + effective-clear color/depth independence (incl.
+  depth_write=false and masked/scissored clear non-definition — V04); vector
+  reallocation stability; native check_target_supported preservation; sampleable
+  alias + dead-target refusal everywhere; sticky-failure refusal on all 4
+  create_* APIs; extended trusted incremental-metal-lifecycle case (V05) + full
+  independent qualification.
 Stop/report:
   Stop if any ordered case regresses; report SHAs, validator revision, receipt,
   exact added/removed/net LOC, and deployment closure delta.

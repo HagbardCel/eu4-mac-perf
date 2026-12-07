@@ -155,6 +155,7 @@ Verification:
   max(min_practical_gain, aa_noise_floor) derived from A/A receipts, ci_low > 0,
   and predeclared P95 tail-latency bound satisfied.
 Stop/report:
-  Revert if exactness regresses or CI spans zero/noise; report SHAs, binary
-  digests, A/B/A receipts, CI bounds, exactness receipts, and added/removed/net LOC.
+  Revert if exactness regresses or the predeclared experimental acceptance rule
+  (§2.2) is not satisfied; report SHAs, binary digests, A/B/A receipts, CI
+  bounds, exactness receipts, and added/removed/net LOC.
 ```

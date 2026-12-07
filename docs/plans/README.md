@@ -1,6 +1,6 @@
 # Next-Stage Architecture and Implementation Plans
 
-**Status:** Reconciled technical plans for operator review (revised per PR #341 reviews R01–R34, S01–S27, T01–T18, and final localized corrections U01–U15); not an implementation authorization, budget approval, live-session authorization, or validator-revision approval.  
+**Status:** Reconciled technical plans ready for roadmap merge (revised per PR #341 reviews R01–R34, S01–S27, T01–T18, U01–U15, and final consistency closure V01–V07); merging accepts the architectural roadmap only and is not an implementation authorization, budget approval, live-session authorization, or validator-revision approval.  
 **Base revision:** `origin/redevelopment` at `dd523c37` (PR `#340` acquisition merge, `9c64b577`; prior PR `#339` consolidation base `e1970860`).  
 **Maintained census at base:** `36,030` LOC (approved operational closure ceiling in [docs/budget.md](../budget.md); historical architectural complexity target remains `29,500` LOC as complexity visibility alongside operator-approved scientific expansion exceptions).
 
@@ -59,4 +59,4 @@ flowchart LR
 | **E.3** | [stage-e3-exclusive-live-metal-integration.md](stage-e3-exclusive-live-metal-integration.md) | Scoped **E.3a** (init, fallback texture, GL guards, generalized `original_process.py` launch), **E.3b** (shader/artifact extraction, unified texture/target registry, lazy default target, reserve-before-allocate, checkpoint + witness), and **E.3c** (`Eu4PresentRecord` safe async lifetime + `metal_incremental_complete` multi-frame). |
 | **E.4 / F** | [stage-e4-representative-scope-expansion-and-phase-f.md](stage-e4-representative-scope-expansion-and-phase-f.md) | Capability gap register, payload-level input equivalence (including prior depth/stencil), integration vs. causal omission distinction, canonical operation-sequence comparison, 3-way verdicts, and 8-row coverage matrix. |
 | **Step 2** | [stage-step2-measurement-driven-metal-optimization.md](stage-step2-measurement-driven-metal-optimization.md) | Measurement-driven Loop B optimization with split provenance (`verdict: "pass"` + all cases `"exact"`), receipt-derived A/A calibration, explicit tail-regression policy, GPU span vs. sum distinction, and conditional instrumentation. |
-| **Review** | [review-reconciliation-pr341.md](review-reconciliation-pr341.md) | Complete reconciliation tables for Reviews 1–4 (`R01–R34`, `S01–S27`, `T01–T18`, `U01–U15`) and verified aggregate LOC arithmetic. |
+| **Review** | [review-reconciliation-pr341.md](review-reconciliation-pr341.md) | Complete reconciliation tables for Reviews 1–5 (`R01–R34`, `S01–S27`, `T01–T18`, `U01–U15`, `V01–V07`) and verified aggregate LOC arithmetic. |

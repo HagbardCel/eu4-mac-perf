@@ -17,7 +17,7 @@ Stage E.4 closes concrete capability gaps observed on original-GL runs until rep
 | Dynamic sampled textures | **Single-level, uncompressed 2D only** | Extend `eu4_workload_admit_texture` & Metal creation when mipmapped/compressed dynamic textures are observed |
 | Whole-level texture update | Supported (`Eu4TextureUpdate`) | Engine translation |
 | Rectangular texture update (`_GfxUpdateTextureRectangle`) | **Not supported** (`Eu4TextureUpdate` is whole-level only) | Extend `Eu4TextureUpdate` with optional subregion `(x, y, w, h)` **only if** a representative scene requires it; verify untouched outer pixels (never shadow-copy all textures on CPU) |
-| Dynamic target-backed sampling | Stage E.2a aliasing & liveness | Stage E.2a |
+| Dynamic target-backed sampling | Stage E.2a-dyn aliasing & liveness | Stage E.2a-dyn |
 | Framebuffer resolve / blit (`_GfxResolve`) | Not supported | Extend `Eu4OperationKind` & `eu4_workload_admit_operation` when observed |
 
 ### Parallel P1 Track — Programs `262` and `346`
@@ -74,7 +74,7 @@ Exact scenes and settings are operator-approved when reachable; rectangular upda
 | Scope | Objective Minimum Acceptance Criterion |
 | --- | --- |
 | Initialization | Successful exclusive initialization, zero trapped GL calls, clean shutdown |
-| First checkpoint | Correspondence-established `Exact` result with load-bearing omission control |
+| First causally qualified rendering checkpoint | Correspondence-established `Exact` result with load-bearing omission control on defined pre-operation storage (distinct from E.3b integration-only checkpoint — V02) |
 | Complete presentation | Complete frame with zero omitted required ops and verified `addPresentedHandler:` |
 | Multi-frame continuity | At least 2 consecutive frames (`N -> N+1`) with a meaningful retained-resource dependency |
 | Representative menu | Named bounded menu scene with canonical sequence correspondence and `Exact` (or approved) pixels |
