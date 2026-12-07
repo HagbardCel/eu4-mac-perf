@@ -30,5 +30,13 @@ Indirect call instructions in the body: 2. An indirect site is not a resolved ca
 ## Behavior
 
 - `static-verified`: 125 instructions, static `success`, decompile `success`, in `gfx-batch-00044.zip`. First call in the body is `indirect` at instruction `0x00000000015ebf9d`. Non-logging calls, in first-seen order: `indirect`.
-- `inferred`: Disables the current shader's attrib arrays, then for each supplied buffer stores the buffer pointer at master+0x130, a stride word at +0x150, and an offset word at +0x160, scaled by slot. Slot 0 also writes the vertex count and stride at +0x64 and +0x6c. A null buffer logs once. The attrib-dirty byte at +0x170 is set.
+- `static-verified`: For each supplied buffer with a nonzero GL name, the stores
+  at `0x15ec0c7`, `0x15ec0d3` and `0x15ec0dc` write the slot pointer at
+  master `+0x130`, bound byte offset at `+0x150` and stride at `+0x160`.
+  The offset comes from the optional `r8` array or zero. The stride comes
+  from the optional `r9` array or the buffer header's first dword. Slot 0
+  also writes the header's count to `+0x64` and the selected stride to
+  `+0x6c`. The setter disables the current shader's arrays and sets the
+  attribute dirty byte at `+0x170`. A null buffer logs once. The draw helper
+  consumes the fields as detailed in the [first-draw ABI](../e0a-draw-abi.md#vertex-layout-and-effective-buffer).
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.

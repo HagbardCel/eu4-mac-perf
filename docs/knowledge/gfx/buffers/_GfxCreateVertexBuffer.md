@@ -30,5 +30,5 @@ Indirect call instructions in the body: 4. An indirect site is not a resolved ca
 ## Behavior
 
 - `static-verified`: 46 instructions, static `success`, decompile `success`, in `gfx-batch-00044.zip`. First call in the body is `/usr/lib/libc++.1.dylib::operator.new` at instruction `0x00000000015ebcd9`. Non-logging calls, in first-seen order: `/usr/lib/libc++.1.dylib::operator.new`, `indirect`.
-- `inferred`: Increments nGLVBCount, allocates a 12-byte header, stores stride and size, then glGenBuffers, binds GL_ARRAY_BUFFER (0x8892), and uploads with glBufferData. The usage enum is a shifted immediate.
+- `inferred`: Increments nGLVBCount, allocates a 12-byte header, stores stride and vertex count, then glGenBuffers, binds GL_ARRAY_BUFFER (0x8892), and uploads with glBufferData. The usage enum is a shifted immediate.
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.

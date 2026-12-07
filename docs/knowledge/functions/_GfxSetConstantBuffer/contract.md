@@ -94,12 +94,17 @@ Writes are relative to `ctx = *RDI`, with a 16-byte stride indexed by `slot`:
 
 | Offset | Width | Access | Meaning (hypothesis from use) |
 | --- | --- | --- | --- |
-| `ctx + 0xc8 + slot*16` | 4 | write | word count of the bound buffer |
+| `ctx + 0xc8 + slot*16` | 4 | write | computed count passed to the draw upload |
 | `ctx + 0xd0 + slot*16` | 8 | write | the bound buffer pointer |
 | `ctx + 0x128` | 1 | write `1` | dirty flag for the constant-buffer binding set |
 
 The two slot arrays are adjacent (stride 16 with an 8-byte field at `+0` and an 8-byte
 pointer at `+8`), consistent with `struct { uint32 word_count; uint32 pad; void *buffer; }`.
+`Slot::word_count` and `words_from_buffer` keep their historical setter
+names for the stored result and its calculation. The
+[draw upload](../../gfx/e0a-draw-abi.md#constant-data-and-retention) consumes
+that result as a vec4 count. The buffer header's first dword counts CPU
+storage in dwords.
 The pad is not written. The field *names* are hypotheses; the offsets, widths and the
 16-byte stride are directly evidenced.
 
@@ -165,9 +170,10 @@ offline-execution target.
   the only path that reads it); `R8` is never read. The prototype may still declare parameters
   (e.g. a shader stage or byte-stride) that this body ignores, and most recovered direct expressions supply small values in `RDX`. The
   incoming register does not affect this body.
-- **Field names and the `+0x128` flag's meaning** are inferred from use, not proven.
-- **The slot array's length.** Six is inferred from `0xc8 + 6*0x10 = 0x128`, not established by
-  the function, which does not check it (see *Slot range*).
+- **Draw consumer.** The setter stores the raw count computed above. The
+  [draw ABI](../../gfx/e0a-draw-abi.md#constant-data-and-retention) verifies that
+  `_GfxDraw` checks `+0x128`, visits six slots and passes the stored count as
+  vec4 elements. The setter itself performs no slot bounds check (see *Slot range*).
 - **The length arithmetic** is stated at the instruction level (above); a C++ reconstruction
   must match the truncation/rounding exactly rather than the decompiler's rendering of it.
 
