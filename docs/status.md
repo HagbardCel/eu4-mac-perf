@@ -4,6 +4,46 @@ Functional status of the current repository. Evidence tiers, qualification
 scope and limitations are stated once here; other documents link to this
 section.
 
+## Stage E.3a exclusive live Metal initialization
+
+The E.3a initialization seam is implemented on `feat/stage-e3`: the [live
+adapter](../renderer/live/metal_live_adapter.h) (device/queue ownership,
+persistent empty seed, fallback-texture registry, reserve-before-allocate
+creation), the pure-C++ [init seam](../renderer/engine/gfx_init_metal.hpp)
+derived from the [Metal init interface](knowledge/gfx/metal-init-interface.md)
+postconditions, and the [x86-64 live shim](../renderer/live/eu4_metal_live.mm)
+installing the E.0d-audited replacement, guard and interpose surface with
+milestone reporting. `tools/original_process.py` gained the minimal Metal
+protocol generalization (config handoff, milestone report, completion
+predicate) beside the GL capture protocol.
+
+Host controls pass: the native live host control suite reports 642 checks
+with zero failures (nil-layer refusal, partial-init cleanup,
+reserve-before-allocate, pointer reuse, deliberate guard controls,
+site-table invariants), and the focused Python protocol tests pass (9 skips
+from a pre-existing unbuilt native control, distinguishable from failures).
+
+**Live acceptance is blocked by an observed startup boundary.** The
+authorized bounded live run settled cleanly (`stopped`, terminated/reaped,
+settings restored) but the exclusive path never reached `_GfxInit`: the
+engine's SDL renderer-creation path probes imported GL
+(`glGetString(GL_VERSION)`) from `SDL_GL_ExtensionSupported_REAL`+0x92
+(RVA `0x135d062`) before window creation and before any init entry runs.
+The installed fail-stop trap fired with full caller attribution. Per plan
+§4.2 any GL trap inside the interval invalidates the initialization claim;
+the continuation boundary is therefore not established. The [boundary
+observation](knowledge/gfx/e3-exclusive-live-boundary.md) records the
+attribution chain and the open question of how the exclusive path must
+treat the startup SDL renderer route. E.3b and E.3c remain gated on an
+accepted E.3a boundary and are not implemented.
+
+Measured census: **+3,356 net LOC** over the E.2a merge `e2e6b1d5`
+(38,719 → 42,075), against the plan's approved +610–870 estimate. The
+deviation is concentrated in the live seam (+1,857), the pure-C++ init
+seam (+597) and the §4.1 host control suite (+714 across qualification and
+tests); it requires an operator census decision. See
+[budget.md](budget.md#stage-e3a-census).
+
 ## Stage E.2a incremental Metal lifecycle and clear
 
 The [incremental backend](knowledge/renderer/incremental_execution.md) admits

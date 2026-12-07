@@ -233,6 +233,7 @@ groups = {
                              "dsh/plugin/package.json",
                              "dsh/profile/cordis.patch.yml"),
     "tests": lambda p: p.startswith("tests/") or p.startswith("dsh/plugin/tests/"),
+    "live": lambda p: p.startswith("renderer/live/"),
 }
 counts = {}
 for path in subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0"):
@@ -488,3 +489,33 @@ one net production line and 73 net lines of scientific controls and their
 trusted declarations. The E.2a Metal build includes 254 net candidate
 implementation lines and 44 net lines in the reviewed Metal header and trusted
 workload admission. The scratch diagnostics are outside the maintained tree.
+
+## Stage E.3a census
+
+Measured against the E.2a merge `e2e6b1d5` (38,719 maintained LOC) with the
+census script's `renderer/live/` group added for the new permanent live
+integration area. The working tree adds **3,356 net LOC** (42,075
+maintained), against the E.3 plan's approved +610–870 estimate for E.3a.
+The deviation requires an operator census decision; the code remains on
+the `feat/stage-e3` review branch until then.
+
+| Responsibility | Added vs E.2a | Removed vs E.2a | Net vs E.2a |
+| --- | ---: | ---: | ---: |
+| Build definition (`CMakeLists.txt` x86-64 live dylib target) | 34 | 0 | +34 |
+| Engine (pure-C++ `gfx_init_metal.{hpp,cpp}` init seam) | 597 | 0 | +597 |
+| Live (`renderer/live/{eu4_metal_live,metal_live_adapter}.{h,mm}`) | 1,857 | 0 | +1,857 |
+| Qualification (`validation/live_host.mm` host control suite) | 623 | 0 | +623 |
+| Shared (`tools/original_process.py` Metal protocol) | 220 | 66 | +154 |
+| Tests (`tests/test_live.py` protocol controls) | 91 | 0 | +91 |
+| **Total** | **3,422** | **66** | **+3,356** |
+
+The plan estimate predates the actual enforcement surface: the shim carries
+the full E.0d-audited site table (27 patch sites plus 44 interpose traps),
+the System V ABI wrappers, the milestone-report protocol and the SDL window
+handoff, and the §4.1 control suite covers nil-layer refusal, partial-init
+cleanup, reserve-before-allocate, pointer reuse, deliberate guard controls
+and site-table invariants. No LOC was compressed or test coverage weakened
+to narrow the deviation. Live acceptance remains blocked by the observed
+startup boundary recorded in
+[e3-exclusive-live-boundary.md](knowledge/gfx/e3-exclusive-live-boundary.md);
+the census question is independent of that acceptance decision.

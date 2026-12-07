@@ -80,3 +80,37 @@ target_compile_options(eu4-function-host PRIVATE
   -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all)
 target_link_options(eu4-function-host PRIVATE
   -fsanitize=undefined -fno-sanitize-recover=all)
+
+# Bounded exclusive-Metal live dylib (E.3a): injected x86-64 code for the
+# pinned executable under Rosetta. One backend owner per live session: the
+# shim, the live adapter and the pure-C++ init seam over the incremental
+# Metal backend and the workload contract.
+add_library(eu4-metal-live SHARED
+  renderer/live/eu4_metal_live.mm
+  renderer/live/metal_live_adapter.mm
+  renderer/engine/gfx_init_metal.cpp
+  renderer/metal/backend.mm
+  renderer/workload.mm)
+target_include_directories(eu4-metal-live PRIVATE renderer)
+target_compile_options(eu4-metal-live PRIVATE
+  $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc> -Wno-deprecated-declarations -Wall)
+set_target_properties(eu4-metal-live PROPERTIES OSX_ARCHITECTURES x86_64)
+target_link_libraries(eu4-metal-live PRIVATE
+  "-framework AppKit" "-framework Metal" "-framework QuartzCore"
+  "-framework OpenGL" "-framework Foundation")
+
+# E.3a host controls: the same shim, adapter and init seam compiled for the
+# host architecture. tests/test_live.py drives it; the live dylib target
+# above is the only x86-64 artifact.
+add_executable(eu4-live-host validation/live_host.mm
+  renderer/live/eu4_metal_live.mm
+  renderer/live/metal_live_adapter.mm
+  renderer/engine/gfx_init_metal.cpp
+  renderer/metal/backend.mm
+  renderer/workload.mm)
+target_include_directories(eu4-live-host PRIVATE renderer)
+target_compile_options(eu4-live-host PRIVATE
+  $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc> -Wno-deprecated-declarations -Wall)
+target_link_libraries(eu4-live-host PRIVATE
+  "-framework AppKit" "-framework Metal" "-framework QuartzCore"
+  "-framework OpenGL" "-framework Foundation")
