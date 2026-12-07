@@ -11,7 +11,7 @@ migration_role: `replace-metal`
 
 ## ABI
 
-The sealed decompilation offers a C signature. That signature is `inferred`. This dossier does not re-prove System V register assignment, except where a linked contract already did.
+The [startup shader audit](../../renderer/e0b-shader-discovery.md#original-link-postconditions) verifies the object register, the caller’s use of the boolean return, and the location writes and their readers.
 
 ## Fields
 
@@ -29,6 +29,6 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 
 ## Behavior
 
-- `static-verified`: 5 instructions, static `success`, decompile `success`, in `gfx-batch-00043.zip`. First call in the body is `SShaderOpenGL::LinkProgram` at instruction `0x00000000015eb88c`. Non-logging calls, in first-seen order: `SShaderOpenGL::LinkProgram`.
-- `inferred`: Forwards to SShaderOpenGL::LinkProgram. No other work.
-- `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
+- `static-verified`: 5 instructions, static `success`, decompile `success`, in `gfx-batch-00043.zip`. The tail jump to `SShaderOpenGL::LinkProgram` is at instruction `0x00000000015eb88c`. Non-logging calls, in first-seen order: `SShaderOpenGL::LinkProgram`.
+- `static-verified`: Moves the shader pointer from `rsi` to `rdi` and tail-jumps to `SShaderOpenGL::LinkProgram`.
+- `unknown`: Startup link lifetimes and branch coverage under live Metal takeover remain unobserved.

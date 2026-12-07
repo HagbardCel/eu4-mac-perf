@@ -1,0 +1,155 @@
+# Shader inputs for the first live Metal checkpoint
+
+The retained offscreen producer is the initial shader-dependent checkpoint
+candidate for E.3b. It is the `glDrawArrays(5, 0, 4)` draw from caller
+`0xed7ba9` to native texture 447. The isolated draw is documented in the
+[first-draw ABI](../gfx/e0a-draw-abi.md). The continuous confirmation
+starts with the same producer, then clears and draws into texture 443 using
+texture 447 as input. These observations establish an offline artifact scope.
+The actual first reachable shader-dependent operation after live takeover is
+still unobserved.
+
+## Retained source and interface inventory
+
+The baseline is `9aa31e18`. The modern capture verifies original executable
+SHA-256 `b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d`.
+Workload paths below are relative to `$EU4_EVIDENCE_ROOT`.
+
+| Evidence | Workload SHA-256 | Programs and draws run through the translator |
+| --- | --- | --- |
+| `original/rendering/offscreen-isolated-capture` | `4ca5a49d72b5ad17935e96d06c4eab6465bfdf4a818e844127e209106fbe2b7d` | 1 program, 1 draw translated |
+| `research/continuous-frame-runs-7k8xaw0f/offscreen-confirmation` | `dd32d30b2173b4686edc94ea9dd59d095d361a401b16cd09e7ee4e367b007189` | 2 programs, 2 draws translated |
+| `research/g2/menu-frame/input` | `95710e4aeda7e9d0a67c9e1627e58f484954f7109d4e545f138e36865a273e1e` | 15 programs and 310 draws translated. 2 programs and 7 draws refused. |
+
+Across these inputs there are 20 workload-local program entries and 17
+distinct original-stage digest pairs. The isolated program repeats
+`prog-352`, and the two confirmation programs repeat `prog-352` and
+`prog-349` in the historical menu input. Each digest pair has one observed
+orientation vector and one consistent captured interface across its retained
+uses. Fifteen distinct digest-pair variants translated. The retained inputs
+carry no stable cross-capture engine pointer or link generation, so they
+cannot establish a count of actual engine shader lifetimes.
+
+| Menu program IDs | Target-backed sampler units (`flip_v`) | Result |
+| --- | --- | --- |
+| 310, 340, 352, 22, 7, 103, 43 | none | translated |
+| 367, 370, 349 | 0 | translated |
+| 301 | 12 | translated |
+| 331 | 9 | translated |
+| 316, 343 | 5 and 10 | translated |
+| 358 | 1 | translated |
+| 262, 346 | none | refused. `UNIFORM0` declares 23 vec4 elements and the 19-element payload lacks proof that executable accesses stay within the prefix. |
+
+All 20 entries supplied enough captured metadata for the translator's
+interface check. The seven refusals came from executable array reachability.
+The separate 618-event two-frame diagnostic interval has no admitted
+executable workload or complete per-draw shader inventory. The count above
+also excludes any unobserved startup shader lifetimes.
+
+## Source ownership and artifact lookup
+
+The observer in `tools/capture/gl_observation.c` reads each stage with
+`glGetShaderSource` and retains the returned bytes excluding the trailing
+NUL. `tools/evidence.py:workload_resource` verified byte lengths and SHA-256
+against the resource declarations before translation. The modern observation
+ties these digests and the uniform locations to each submitted GL program.
+Its `observation.json` digest is
+`1f901a3050269c526cea0a12486953fcb7ba29450d27aba4a4627a5123c8221b`.
+
+Both original `_GfxAddVertexShader` (`0x15eafae`) and
+`_GfxAddPixelShader` (`0x15eb425`) take the shader pointer in `rsi`
+and a source pointer in `rdx`. Their source calls at `0x15eb015` and
+`0x15eb48c` pass one string with a null lengths pointer. The live seam
+should consume the final NUL-terminated source at that boundary, copy the
+bounded bytes excluding the NUL into storage owned by the shader record,
+and hash those bytes before committing the linked record. It must keep the
+bytes alive for canonical program admission and use. Builder inputs and
+paths are insufficient to establish the original source identity. The
+canonical validator already checks the bytes against `Eu4Program` identities.
+
+| Confirmation entry | Original stage bytes and SHA-256 | Existing artifact under `prepared_program_dir` |
+| --- | --- | --- |
+| Producer, GL 352, unit 0 uploaded | Vertex 18,623 bytes `daa5cc914bf99d3d648b406df66944008f094d039f29352302344a871f95e7c2` and fragment 18,226 bytes `4b21816285bcd71041a2c52b8e9b2cc86db71947e6201d455a54b38863c6d4eb` | `program-0/program.json`, SHA-256 `749cf09877faf3932cd6324add1bab1884956f01801cb035e6680778665c631a` |
+| Consumer, GL 349, unit 0 target-backed | Vertex 20,130 bytes `50eeb829570a0562ae64aed98479e9125bcbb58c10c28c7f5fc5916bd9d539fc` and fragment 19,128 bytes `28961ed049562b4726a2b5f46a17e328d32cc0f243e33edf11ec6b8229742c8f` | `program-1/program.json`, SHA-256 `bc860d749d7df7304d4b029e1718b3c7876f61c463e5c9600503fe6f3cdfd21c` |
+
+The existing root `program.json` is a version-1 index of
+`{program, artifact}` entries. Use its confined paths to locate the
+version-2 documents. The offline numeric index is local to that workload.
+Live link lookup must match the stage `original_sha256` pair and observed
+engine attribute-link inputs against a unique admitted interface. Bind the
+lookup to the retained original interface witness and translator options
+and tool identities. The translated document supplies executable attributes,
+sampler names, units and stages, ordinary-uniform layout, and stage artifact
+paths and digests. The original witness supplies original GL locations and
+observed extents. A translated document alone cannot authenticate them.
+
+Both programs have active `in_POSITION` at location 0 (the retained
+attribute binding supplies four shorts, the artifact consumes two
+components), `tex0` at GL location and unit 0, and a single ordinary
+vertex-stage `UNIFORM1[0]` vec4 array of extent 9 (GL locations 1–9).
+The Metal artifact uses ordinary-uniform binding 30 and 144 payload bytes.
+It has no native constant block. This gives
+`load_program_document(..., uniform_bound = 1, ...)` for the scoped live
+consumer. The loader bounds the count of ordinary members. The one member
+still needs its exact verified array extent and payload through draw
+admission. Samplers do not add ordinary uniform members.
+
+The producer and consumer use different digest pairs. The consumer's
+target-backed sampler therefore does not demonstrate a switch for one
+linked shader. One variant per admitted `(engine_shader_ptr, link_generation)`
+suffices for the retained scope. Derive the orientation from actual
+draw-time bound resource origins and refuse a mismatch with the admitted
+artifact. A later observed switch would justify multiple variants.
+
+## Original link postconditions
+
+`_GfxLinkShader` (`0x15eb884`) moves the object from `rsi` to `rdi`
+and tail-jumps to `SShaderOpenGL::LinkProgram`. The original checks the
+stage names at `+0x04` and `+0x08`, uses the program name at `+0`,
+and reads attribute records through `+0x10` and count `+0x18`
+(`0x15eb8e9`–`0x15eb93f`, stride `0x28`). Those are link inputs.
+Missing stages or GL link failure return false. Success calls
+`SetUniformLocations` at `0x15eb971` before setting `al=1`.
+`CreateEffectFromFileNew` tests `al` immediately after its call at
+`0x1511f71`.
+
+| Link-time write in the `0x78`-byte object | Subsequent original reader |
+| --- | --- |
+| Six signed ordinary locations at `+0x1c` through `+0x30`. The lookup loop begins at `0x15eda32`. | `_GfxDraw` and `_GfxDrawIndexed` read them at `0x15ea7e5` and `0x15eaad3` respectively. A negative location skips the upload. |
+| Sixteen signed `tex0`–`tex15` locations at `+0x34` through `+0x70`, store at `0x15eda79`. | `SShaderOpenGL::SetAll` reads these at `0x15ebc71` and assigns the matching units. |
+| Signed location of `vertextex0` at `+0x74`, store at `0x15edaac`. | `SetAll` reads it at `0x15ebc86` and assigns unit 15. |
+
+In the Metal seam, success must mean both source stages, the admitted
+interface and owned registration are available. The retained link inputs
+and active/inactive uniform distinctions are load-bearing. Replace consumers
+of GL program names and numeric GL locations, including original
+`SetAll`, rather than calling through. Retained capture witnesses establish
+GL locations for the observed active interface. They do not establish that
+an arbitrary in-memory shader object carries the same link inputs or
+that a still-unmigrated reader can consume its fields. Refuse an unseen
+source pair, ambiguous interface, unsupported attribute input, relink or
+shader destruction in the initial scope.
+
+## Verification and remaining boundary
+
+The existing translator schema and tools were reused. The probe ran each
+program individually through `_program_interface` and `translate_program`
+using glslang 16.7.0 and SPIRV-Cross. The confirmation pair also passed
+the normal translator CLI and the native offline Metal loader. Both arm64
+and x86-64 Metal replay compiled and executed the two artifacts, with
+zero pixel differences at the retained observation (operation 2, target 1,
+482,112 pixels after interpreting the declared row origins). The prior
+operations lack selected comparison images in that manifest. The broader
+menu results establish only offline translation. Live link matching,
+startup reachability, and independent qualification of the interval
+remain open.
+
+The full inventory, tool and artifact identities, and native comparisons
+are retained under
+`$EU4_EVIDENCE_ROOT/research/live-metal-feasibility.hGpWSu/shader/`.
+The inventory text digest is
+`6bec163b1690273455a3c56b42490ebf7b989b6fcbc8389afb7153d133ad82a5`.
+If E.3 bring-up reaches an earlier shader-dependent call outside this
+inventory, stop on its first missing input. That specific source or
+link-input gap can define a narrow authorized observation. No new capture
+is needed to prepare the retained pair.

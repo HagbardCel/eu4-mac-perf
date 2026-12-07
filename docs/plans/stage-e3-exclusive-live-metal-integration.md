@@ -287,6 +287,8 @@ Stop/report:
 ```
 
 ### E.3b — First Engine-Driven Live GPU Checkpoint & Witness *(Finalized by E.0b, E.2a-dyn & E.3a)*
+
+The [retained shader scope](../knowledge/renderer/e0b-shader-discovery.md) supplies the initial artifact inventory and loader bound. Live bring-up still has to establish the first reachable shader-dependent operation.
 ```text
 Base and objective:
   Accepted E.3a + E.2a-dyn commits + E.0b shader/loader note (+ E.2b if first
