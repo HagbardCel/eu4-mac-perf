@@ -39,6 +39,9 @@ tables, and each newly supplied operation is admitted against those tables.
 - On Metal, sampler capability admission, required mip depth and clear
   admission precede command association. Incremental command buffers retain
   references to resources used by encoded commands, including retired storage.
+  Command eligibility is checked before first-use native preparation. The
+  caller owns submission, completion and synchronization before external
+  consumption of target contents.
 - Ordinary common and backend preflight refusals are nonterminal and leave an
   otherwise valid context usable. Failures during native preparation may be
   terminal: some unsupported vertex-binding allocation conditions are discovered
@@ -72,7 +75,10 @@ tables, and each newly supplied operation is admitted against those tables.
   aspect undefined. Sampling, colour readback, presentation, blending and
   depth/stencil tests require the aspects they use to be defined. A masked or
   partial colour clear requires defined colour. Ordinary draws do not establish
-  defined contents for the whole attachment.
+  defined contents for the whole attachment. RGB8 uses its effective RGB
+  channels for full-clear selection in both execution modes. An RGB-only full
+  clear writes the logical channels and opaque backing alpha. An alpha-only
+  mask has no effect on RGB8 storage.
 - **Operations.** Both backends admit draws and applicable buffer/texture updates
   and destruction. Metal admits canonical clears. Replacements use distinct
   allocated indices. A `frame` operation is a no-op in incremental execution.
