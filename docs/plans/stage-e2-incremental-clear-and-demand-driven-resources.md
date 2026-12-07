@@ -6,36 +6,40 @@
 
 ---
 
-## 1. Demand-Driven Capability Split (E.2a / E.2b)
+## 1. Demand-Driven Capability Split (E.2a-seed / E.2a-dyn / E.2b — Resolves T18)
 
 | Substage | Capabilities | Trigger |
 | --- | --- | --- |
-| **E.2a** | Empty live incremental seed admission (R10), single authoritative runtime program/target descriptor view + liveness (S11), transactional dynamic target/program creation & dead-target refusal across all read/execute paths (S12, S14). | **Required for E.3a / E.3b** |
+| **E.2a-seed** | Empty live incremental seed admission (`0` targets / `0` programs) + explicit seed-lifetime contract (R10, T08). | **Required for E.3a** (E.3a creates default objects & fallback texture only; does not need dynamic programs/targets yet) |
+| **E.2a-dyn** | Single authoritative runtime program/target descriptor view + liveness (S11), explicit `EU4_ATTACHMENT_UNDEFINED` first-use rules (T07), shared attachment allocation extracted from `prepare_targets` (T08), unambiguous `sampleable` request (T09), transactional dynamic target/program creation & dead-target refusal across all read/execute paths (S12, S14). | **Required for E.3b / E.3c** |
 | **E.2b** | Mechanical extraction of per-operation Metal clear helpers (`prepare_clear_op`, `execute_clear_op`) enabling incremental `EU4_OP_CLEAR` (S13), plus recovered `_GfxClear` / state setters *strictly* after sealed ABI checks confirm exact encodings. | **First load-bearing clear or state dependency** (GL dynamic extensions added only when needed for a qualified GL reference) |
 
 ---
 
 ## 2. Architectural Design
 
-### 2.1 Empty Live Seed & Single Authoritative Descriptor View (Resolves S10 & S11)
-- **Trusted-validator contract change (S10):** Because `validation/qualify.py` compiles `renderer/workload.{h,mm}` from the trusted validator checkout (`REPO_ROOT`), E.2a requires an explicit reviewed validator revision updating `renderer/workload.h` and `renderer/workload.mm`—never moving trusted admission into candidate ownership.
-- **Empty live seed:** Keep ordered `validate_initial` strict (`target_count >= 1`, `program_count >= 1`, valid `output_target`). Allow `eu4_workload_admit_seed` to admit `target_count == 0`, `program_count == 0`, `output_target == UINT32_MAX`; draws, clears, and readbacks continue to refuse missing identities.
-- **Single descriptor view (S11):** In `metal_incremental_execute` (`renderer/metal/backend.mm`), `Eu4Workload synthetic` already supplies the live `buffers` and `textures` pointers/counts. Extend `synthetic` to also supply the backend's current `programs`/`program_count` and `targets`/`target_count`, and add **only** `const Eu4Liveness *program_alive` and `const Eu4Liveness *target_alive` to `Eu4AdmissionState`. Result: **one** authoritative pointer/count source (`synthetic`), zero risk of contradictory counts.
+### 2.1 Empty Live Seed, Seed Lifetime, and Single Authoritative View (Resolves S10, S11, T08)
+- **Trusted-validator contract change (S10):** Because `validation/qualify.py` compiles `renderer/workload.{h,mm}` from the trusted validator checkout (`REPO_ROOT`), E.2a-seed and E.2a-dyn require explicit reviewed validator revisions updating `renderer/workload.{h,mm}`—never moving trusted admission into candidate ownership.
+- **Empty live seed & retained seed pointer (T08):** Keep ordered `validate_initial` strict (`target_count >= 1`, `program_count >= 1`, valid `output_target`). Allow `eu4_workload_admit_seed` to admit `target_count == 0`, `program_count == 0`, `output_target == UINT32_MAX`. Because `metal_prepare_incremental` calls `metal_prepare` (`backend.mm:3371`) which retains `resources->workload`, the caller (including `Eu4LiveMetalAdapter`) **must keep its seed `Eu4Workload` struct alive until `metal_release`** (never passing a stack-local temporary).
+- **Single descriptor view (S11):** Extend `synthetic` `Eu4Workload` in `metal_incremental_execute` to supply the backend's current `programs`/`program_count` and `targets`/`target_count`, and add **only** `const Eu4Liveness *program_alive` and `const Eu4Liveness *target_alive` to `Eu4AdmissionState`.
 
-### 2.2 Dynamic Target Initialization, Aliasing, Lifetime, and Failure Contract (Resolves S12 & S14)
-1. **No redundant `sampleable` flag (S12B):** Remove the redundant `bool sampleable` parameter. `Eu4Target.color_texture` is the single authority:
-   - Caller passes `target->color_texture = -1` for private (non-sampleable) target storage (`out_color_texture_index` set to `-1` if non-NULL).
-   - Caller passes `target->color_texture = 0` (sentinel requesting a newly assigned aliased texture index; any other non-negative input is refused as `EU4_INVALID_INPUT`) to allocate one shared native `id<MTLTexture>` and receive both monotonic `*target_index` and aliased `*out_color_texture_index` (zero duplicate GPU storage).
-2. **Undefined initial live target contents (S12A):** Live dynamically created render targets do not necessarily start cleared or seeded. Support `EU4_ATTACHMENT_EXISTING` (or explicit `EU4_ATTACHMENT_UNDEFINED` enum value in `workload.h` if clearer) for dynamically created targets whose contents must become fully defined (by full clear or full overwrite) before sampling or readback; never invent an implicit clear or synthetic seed image.
+### 2.2 Dynamic Target Initialization, Aliasing, Lifetime, and Failure Contract (Resolves S12, S14, T07–T10)
+1. **Unambiguous creation-only `sampleable` parameter (T09):** Do **not** overload canonical index `0` in `Eu4Target.color_texture`. Require `target->color_texture == -1` on creation input (any other value returns `EU4_INVALID_INPUT`), and pass an explicit creation-only `bool sampleable` parameter:
+   - `sampleable == false`: private target storage (`out_color_texture_index` set to `-1` if non-NULL).
+   - `sampleable == true`: allocates one shared native `id<MTLTexture>` (reusing an extracted attachment-allocation primitive from existing `prepare_targets` — T08), stores the assigned index in the runtime `Eu4Target.color_texture`, and writes both monotonic `*target_index` and `*out_color_texture_index` (must be non-NULL).
+   - Check overflow against **both** signed `int32_t` bounds (`INT32_MAX` for `color_texture` and backend `owner_target`) and `uint32_t` bounds (T09).
+2. **Explicit `EU4_ATTACHMENT_UNDEFINED` state (T07):** Do **not** reuse `EU4_ATTACHMENT_EXISTING` for newly allocated live targets (which have undefined contents, and `ensure_target_initialized` at `backend.mm:2646` would otherwise clear depth/stencil implicitly). Add `EU4_ATTACHMENT_UNDEFINED` to `Eu4AttachmentInit` (admitted on dynamic incremental targets only; refused on ordered workloads) with **independent** per-attachment initialized flags (`color_defined`, `depth_defined`, `stencil_defined`):
+   - `ensure_target_initialized` performs **no** implicit clear on `EU4_ATTACHMENT_UNDEFINED`.
+   - Conservative first-use rule: before an attachment is marked defined by an explicit full-attachment clear (`EU4_OP_CLEAR` covering all channels/bounds of that attachment), refuse any operation depending on its prior contents (sampling, readback, blending, partial/scissored clear, or depth/stencil test/read). Ordinary draws never implicitly mark an attachment defined (blending, depth test, scissor, or discard may leave pixels untouched).
 3. **Dead-target refusal everywhere (S12C):** Update `metal_target_texture`, `metal_prepare_readback`, `eu4_workload_admit_operation` (draw, clear, sampled texture bindings), and `metal_incremental_destroy_target` to refuse any index where `target_alive[i] == 0` or `texture_alive[i] == 0`.
-4. **Descriptor lifetimes (S12D):**
-   - `metal_incremental_create_program`: deep-copies `Eu4Program` metadata, `Eu4MetalProgram` descriptors, and MSL bytes (small metadata/source); caller may free inputs immediately.
-   - `metal_incremental_create_target`: copies `Eu4Target` metadata; any `EU4_ATTACHMENT_SEED` initial bytes are uploaded immediately to GPU storage (or explicitly refused if deferred lazy-seed copying would retain large CPU payloads), never storing dangling caller pointers.
-5. **Sticky-failure status & local transactional publication (S14):**
-   - Reconcile sticky-failure return status with existing `metal_incremental_execute` and `metal_prepare_readback`: **return `EU4_INVALID_INPUT`** when `resources->execution_failed == true` (distinguished cleanly by reason message and adapter `terminal_failure` flag; no conflicting status codes).
-   - **Transactional prepare-then-publish:** Validate arguments and check monotonic `uint32_t` overflow → allocate all required native attachments/descriptors into local variables → append and publish (`alive = 1`) only after every step succeeds. On partial failure (e.g., depth attachment allocation fails after color succeeded, or vector push fails), release all local objects and leave existing runtime tables untouched.
-   - **Seed-target & duplicate-destroy protection:** Destroying an out-of-range, already-dead, or seed-owned target returns `EU4_INVALID_INPUT`.
-   - **Backend vs. live pointer-reuse testing (S12E):** E.2 tests monotonic canonical index non-reuse and dead-index refusal on `metal_incremental_*`; actual engine-pointer address reuse is tested in E.3 against the live pointer registry.
+4. **Complete nested descriptor lifetimes (T08):**
+   - `metal_incremental_create_program` deep-copies **all** nested borrowed pointers into backend-owned storage: `Eu4Program` GLSL stage bytes, `Eu4Program.constants` descriptors and payload bytes, `Eu4MetalProgram` MSL stage bytes, and `Eu4MetalProgram.uniforms` array.
+   - `metal_incremental_create_target` copies `Eu4Target` metadata and uploads any `EU4_ATTACHMENT_SEED` image immediately during creation, zeroing the borrowed `initial_color` pointer inside the stored runtime descriptor so no dangling caller pointer is ever retained.
+5. **Program retirement scope (T10):** Initial E.2a-dyn / E.3b / E.3c scope does **not** support shader relinking or program destruction (`_GfxDestroyShader` and relinking fail-stop with `EU4_UNSUPPORTED`); `metal_incremental_destroy_program` (setting `program_alive[idx] = 0`) is added only when an observed live scope demands shader destruction/relinking.
+6. **Sticky-failure status & local transactional publication (S14):**
+   - Reconcile sticky-failure return status with existing `metal_incremental_execute` and `metal_prepare_readback`: **return `EU4_INVALID_INPUT`** when `resources->execution_failed == true`.
+   - **Transactional prepare-then-publish:** Validate arguments and signed/unsigned bounds → allocate all native attachments and deep-copied descriptors locally → publish (`alive = 1`) only after every step succeeds. On partial failure, release all local objects and leave existing runtime tables untouched.
+   - Destroying an out-of-range, already-dead, or seed-owned target returns `EU4_INVALID_INPUT`.
 
 ### 2.3 Mechanical Extraction of Per-Operation Metal Clear Helpers (Resolves S13)
 Currently `prepare_clears` (`renderer/metal/backend.mm:2405`) iterates the finite ordered operation array into `resources->clear_records[i]`, and `execute_clear` (`:2890`) indexes `clear_records[index]` and `workload->operations[index]`.
@@ -52,30 +56,36 @@ Currently `prepare_clears` (`renderer/metal/backend.mm:2405`) iterates the finit
 | Function / Component | Classification | Owner / Location |
 | --- | --- | --- |
 | `eu4_workload_admit_seed`, `eu4_workload_admit_operation`, `Eu4AdmissionState` | **Existing requiring extension** | `renderer/workload.{h,mm}` (trusted validator revision) |
-| `prepare_clears`, `execute_clear`, `metal_target_texture`, `metal_prepare_readback` | **Existing requiring extension** | `renderer/metal/backend.mm` |
+| `prepare_targets`, `ensure_target_initialized`, `prepare_clears`, `execute_clear`, `metal_target_texture`, `metal_prepare_readback` | **Existing requiring extension** | `renderer/metal/backend.mm` |
 | `metal_incremental_create_program`, `metal_incremental_create_target`, `metal_incremental_destroy_target` | **Proposed** | `renderer/metal/backend.{h,mm}` |
 | `_GfxClear` flag/mask/value mapping & `_GfxSetViewPort` dword mapping | **Evidence-dependent** | Sealed instruction check prior to E.2b engine seam (no invented `GfxClearArgs` / `GfxViewport`) |
 
 ```c
-/* renderer/metal/backend.h — E.2a additions */
+/* renderer/metal/backend.h — E.2a-dyn additions */
 
 /* Register one translated program in an incremental Metal context.
- * Copies descriptors and MSL bytes; compiles lazily at first use.
- * Nonterminal preflight refusal allocates zero GPU objects.
+ * Deep-copies all nested descriptors, GLSL/MSL bytes, constants, and uniform
+ * metadata; compiles lazily at first use. Program destruction/relinking is
+ * not supported in the initial scope (T10).
  * Returns EU4_INVALID_INPUT on ordered context, sticky execution_failed,
- * invalid arguments, or index overflow. */
+ * invalid arguments, or signed/unsigned index overflow. */
 Eu4Status metal_incremental_create_program(
     Eu4MetalResources *resources, const Eu4Program *program_desc,
     const Eu4MetalProgram *metal_program, uint32_t *index, char *reason,
     size_t reason_size);
 
-/* Transactionally allocate one dynamic render target.
- * `target->color_texture == -1`: private target (*out_color_texture_index = -1).
- * `target->color_texture == 0`: creates one shared MTLTexture and outputs both
- * monotonic `*target_index` and aliased `*out_color_texture_index` (must be non-NULL).
- * Any other `color_texture` value returns EU4_INVALID_INPUT. */
+/* Transactionally allocate one dynamic render target (sharing native allocation
+ * logic extracted from prepare_targets).
+ * Precondition: `target->color_texture == -1` (any other value returns
+ * EU4_INVALID_INPUT — T09).
+ * `sampleable == false`: private target (*out_color_texture_index = -1).
+ * `sampleable == true`: creates one shared MTLTexture, records its assigned
+ * index in runtime target.color_texture, and outputs both monotonic
+ * `*target_index` and `*out_color_texture_index` (must be non-NULL, checked
+ * against INT32_MAX). Supports EU4_ATTACHMENT_UNDEFINED with independent
+ * color/depth/stencil defined tracking (T07). */
 Eu4Status metal_incremental_create_target(
-    Eu4MetalResources *resources, const Eu4Target *target,
+    Eu4MetalResources *resources, const Eu4Target *target, bool sampleable,
     uint32_t *target_index, int32_t *out_color_texture_index, char *reason,
     size_t reason_size);
 
@@ -90,38 +100,65 @@ Eu4Status metal_incremental_destroy_target(Eu4MetalResources *resources,
 
 ---
 
-## 4. Verification, Negative Controls, and LOC Accounting (Reconciled, S26)
+## 4. Verification, Negative Controls, and LOC Accounting (Reconciled, S26 & T18)
 
-1. **Empty seed control:** `0` targets / `0` programs seed admits cleanly; immediate draw/clear/readback fails with `EU4_INVALID_INPUT`; after creating target + program, draw succeeds.
-2. **Aliased target-backed texture + dead-target controls:** Create aliased `(T1, Tex1)`, draw into `T1`, sample `Tex1` into `T2`, destroy `T1`, verify `metal_target_texture(T1) == nil`, `metal_prepare_readback(T1)` fails, sampling `Tex1` fails, and duplicate destroy fails.
-3. **Partial-allocation & sticky-failure controls:** Simulate invalid secondary attachment / overflow and verify existing context remains intact; after terminal failure, verify `create_*` returns `EU4_INVALID_INPUT`.
-4. **E.2b load-bearing clear control:** Draw non-trivial geometry → full/supported scissored `EU4_OP_CLEAR` → second draw; verify exact output and clear-omission failure.
+1. **E.2a-seed empty seed control:** `0` targets / `0` programs seed admits cleanly; immediate draw/clear/readback fails with `EU4_INVALID_INPUT`.
+2. **E.2a-dyn undefined-target control (T07):** Create an `EU4_ATTACHMENT_UNDEFINED` color+depth target; verify sampling, readback, and depth-tested draw are refused before full clear; verify full color clear defines color *without* defining depth; verify full depth clear defines depth.
+3. **E.2a-dyn aliased target-backed texture + dead-target controls:** Create `sampleable = true` target `(T1, Tex1)`, verify non-`-1` input `color_texture` is refused, draw into `T1`, sample `Tex1` into `T2`, destroy `T1`, verify `metal_target_texture(T1) == nil`, `metal_prepare_readback(T1)` fails, sampling `Tex1` fails, and duplicate destroy fails.
+4. **Partial-allocation & sticky-failure controls:** Simulate invalid secondary attachment / overflow and verify existing context remains intact; after terminal failure, verify `create_*` returns `EU4_INVALID_INPUT`.
+5. **E.2b load-bearing clear control:** Draw non-trivial geometry → full/supported scissored `EU4_OP_CLEAR` → second draw; verify exact output and clear-omission failure.
 
-**LOC & retirement accounting (`AGENTS.md` §8 — honest arithmetic, no fake removals):**
-- **E.2a Added:** `renderer/workload.{h,mm}` (`70–110` LOC), `renderer/metal/backend.{h,mm}` (`200–280` LOC), tests + `validation/qualify.py` (`120–160` LOC). **Removed:** `0–20` LOC (inline seed-lookup simplification). **E.2a Net:** `+370` to `+550` LOC.
-- **E.2b Added:** Extracted clear helpers (`30–50` LOC net after extracting from `prepare_clears`/`execute_clear`), verified `_GfxClear` engine seam (`90–140` LOC), clear controls (`70–110` LOC). **Removed:** `0` LOC (helper extraction is relocation, not counted as deletion). **E.2b Net:** `+190` to `+300` LOC.
-- **Deployment closure impact:** E.2a `+270–390` LOC; E.2b `+120–190` LOC.
+**LOC & retirement accounting (`AGENTS.md` §8 — split by milestone, honest arithmetic):**
+- **E.2a-seed (E.3a prereq):** `renderer/workload.{h,mm}` (`30–50` LOC) + tests (`30–40` LOC). **Net:** `+60` to `+90` LOC (`+30–50` deployment closure).
+- **E.2a-dyn (E.3b/E.3c prereq):** `renderer/workload.{h,mm}` (`50–70` LOC: `EU4_ATTACHMENT_UNDEFINED` + liveness), `renderer/metal/backend.{h,mm}` (`200–270` LOC: extracted target allocation, deep-copied dynamic program/target tables, undefined-attachment tracking), tests + `validation/qualify.py` (`100–140` LOC). **Removed:** `0–15` LOC. **Net:** `+335` to `+480` LOC (`+250–340` deployment closure).
+- **E.2b (first clear prereq):** Extracted clear helpers (`30–50` LOC net; helper extraction is net-zero relocation), verified `_GfxClear` engine seam (`90–140` LOC), clear controls (`70–110` LOC). **Net:** `+190` to `+300` LOC (`+120–190` deployment closure).
 
 ---
 
-## 5. Compact 5-Field Work Orders (E.2a and E.2b)
+## 5. Compact 5-Field Work Orders (E.2a-seed, E.2a-dyn, E.2b)
 
-### E.2a — Empty Live Seed & Transactional Dynamic Program/Target Lifecycle
+### E.2a-seed — Empty Live Incremental Seed (Immediate E.3a Prerequisite)
 ```text
 Base and objective:
-  Accepted E.1 commit. Admit empty incremental seeds, extend synthetic runtime
-  descriptors + Eu4AdmissionState liveness to programs/targets, and implement
+  Accepted E.1 commit. Permit empty incremental seeds (0 targets, 0 programs)
+  in eu4_workload_admit_seed while preserving strict ordered validate_initial
+  and draw/clear/readback refusal on missing identities.
+Scope and owner:
+  renderer/workload.{h,mm} (trusted validator update) and unit tests. No
+  dynamic target/program tables yet.
+Evidence and resources:
+  renderer/workload.mm (validate_initial) & renderer/metal/backend.mm
+  (metal_prepare_incremental). Requires operator approval (+60-90 net LOC)
+  and trusted validator revision.
+Verification:
+  Empty seed prepares cleanly (seed owned until metal_release); immediate
+  draw/clear/readback fails with EU4_INVALID_INPUT; ordered 0-target/0-program
+  workloads remain rejected; full independent qualification passes.
+Stop/report:
+  Stop if any ordered case changes; report SHAs, validator revision, receipt,
+  and added/removed/net LOC.
+```
+
+### E.2a-dyn — Transactional Dynamic Program/Target Lifecycle (E.3b/E.3c Prerequisite)
+```text
+Base and objective:
+  Accepted E.2a-seed commit. Extend synthetic runtime descriptors + liveness to
+  programs/targets, add EU4_ATTACHMENT_UNDEFINED independent attachment tracking,
+  extract shared target allocation from prepare_targets, and implement
   transactional metal_incremental_create_{program,target} & destroy_target.
 Scope and owner:
   renderer/workload.{h,mm} (trusted validator update), renderer/metal/backend.{h,mm},
-  tests/, and validation/qualify.py. No clear extraction or engine setters yet.
+  tests/, and validation/qualify.py. Program destruction/relinking explicitly
+  refused until demanded (T10).
 Evidence and resources:
-  renderer/workload.mm (validate_initial) & renderer/metal/backend.mm. Requires
-  operator approval for +370-550 net LOC and trusted validator revision.
+  renderer/metal/backend.mm (prepare_targets, ensure_target_initialized,
+  metal_incremental_execute). Requires operator approval (+335-480 net LOC) &
+  trusted validator revision.
 Verification:
-  Empty-seed refusal before create; aliased render-to-texture; dead-target
-  refusal in draw/sampling/target_texture/prepare_readback; transactional
-  partial-failure & sticky-failure controls; independent qualification.
+  Undefined-target refusal (color/depth/stencil independent); sampleable alias
+  + non--1 input refusal; dead-target refusal in draw/sampling/target_texture/
+  prepare_readback; nested-copy lifetime; transactional partial & sticky-failure
+  controls; independent qualification.
 Stop/report:
   Stop if any ordered case regresses; report SHAs, validator revision, receipt,
   exact added/removed/net LOC, and deployment closure delta.

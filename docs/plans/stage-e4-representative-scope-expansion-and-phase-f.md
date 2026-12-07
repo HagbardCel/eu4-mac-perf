@@ -29,15 +29,20 @@ Remains non-blocking until a claimed menu scope needs the 7 currently refused dr
 
 Phase F establishes scientific acceptance from **admitted provenance evidence**, never from caller-asserted booleans (`tools/correspondence.py` and `ScopedEquivalencePolicy` remain deliberately omitted).
 
-### 2.1 Minimal Live Evidence Acquisition Route per Milestone (Resolves S21)
-Because `Eu4LiveMetalReport` alone contains only aggregate counters and existing acquisition is primarily an original-GL path, authorized live verification runs emit a small, opt-in **milestone correspondence witness** (reusing existing SHA-256 and JSON manifest primitives; **not** an always-on production trace engine):
+### 2.1 Payload-Verified Live Witness (Implemented Once in E.3b, Reused in Phase F — Resolves S21 & T16)
+Canonical numeric resource IDs are process-local and **never** establish cross-process input equivalence (original texture ID 12 and live texture ID 12 may hold different bytes). The one opt-in correspondence witness (implemented and budgeted under **E.3b**, then reused and extended only as broader Phase F scopes demand—no duplicate witness formats or double-counted budgets) records payload-level input equivalence without expensive always-on GPU readbacks:
 
-| Milestone | Minimum Correspondence Witness Emitted During Verification |
+| Input / Output | Required Correspondence Evidence for Isolated Checkpoint / Claimed Scope |
 | --- | --- |
-| First live clear | Recovered clear inputs, target identity & dimensions, prior attachment hash, post-clear image hash |
-| First live draw | Applicable draw state, linked shader/variant digest, resource & target identities, post-draw image hash |
-| Complete frame | **Canonical operation sequence** (ordered list of draws/clears/updates with target/producer dependencies), final observation boundary & image hash |
-| Sustained execution | Multi-frame persistent resource identities, frame ordinals, and `addPresentedHandler:` presentation records |
+| Shader | Original GLSL source digests + verified linked-interface identity |
+| Geometry | Consumed vertex/index payload bytes (or digest) + binding descriptors |
+| Constants & uniforms | Effective consumed uniform/constant values |
+| Sampled resources | Applicable payload digests (for uploaded textures) **or** verified producer-operation chain (for target-backed textures—no redundant intermediate GPU readback) |
+| Prior target contents | Established seed/clear state or verified prior producer chain |
+| Render state & operation | Canonical `Eu4State`, draw/clear arguments, and observation boundary |
+| Result | Verified output image bytes and SHA-256 digest |
+
+For multi-operation frames, the witness additionally records the **canonical operation sequence** (ordered draws/clears/updates with producer→consumer dependencies) and `addPresentedHandler:` records. Successful live presentation (E.3c) is kept strictly distinct from scientifically accepted faithful complete-frame rendering (Phase F).
 
 ### 2.2 Semantic Operation-Sequence Correspondence & Nondeterministic Inputs (Resolves S22)
 Zero omitted operations does **not** prove two runs performed the same work in the same order. For each claimed scope, the trusted acceptance report establishes:
@@ -78,12 +83,12 @@ Exact scenes and settings are operator-approved when reachable; rectangular upda
 | Component | Classification | Owner / Location |
 | --- | --- | --- |
 | `compare_pixels`, `compare_observations`, `tools/evidence.py` | **Existing verified** | `tools/compare.py`, `tools/evidence.py` |
-| Opt-in live milestone witness writer (emits canonical op/digest witness during verification runs) | **Proposed** (small enabling addition) | `renderer/live/` (reusing existing `sha256.h` & JSON helpers) |
+| Opt-in live milestone witness writer (implemented once in E.3b; extended only when broader Phase F scopes require it) | **Proposed** (budgeted in E.3b — no double-counting, T16/T18) | `renderer/live/` (reusing existing `sha256.h` & JSON helpers) |
 | Demand-driven E.4 capabilities (indexed base-vertex, mip/compressed dynamic textures, subregion update, resolve) | **Evidence-dependent** | `renderer/workload.{h,mm}`, `renderer/metal/backend.{h,mm}`, `renderer/engine/` |
 
-**LOC & retirement accounting (`AGENTS.md` §8 — honest enabling budget):**
-- **Phase F witness enabling code:** Added `90–150` LOC (enabling, opt-in verification mode only; not `0` LOC — fixes S21/S26); Removed `0` LOC; Net `+90` to `+150` LOC.
-- **E.4 capability slices:** Budgeted individually per observed gap (typically `+120–350` net LOC per slice), naming exact reused functions, any superseded helpers retired in-slice, and updated native deployment closure in `docs/budget.md`.
+**LOC & retirement accounting (`AGENTS.md` §8 — reconciled without double-counting, T18):**
+- **Phase F witness enabling code:** Implemented and budgeted inside **E.3b** (`+0` separate baseline witness LOC in Phase F; only incremental multi-op sequence extensions budgeted per scope if needed).
+- **E.4 capability slices:** Not speculatively estimated upfront; each observed gap is budgeted individually when it becomes load-bearing (naming exact added/removed/net LOC, reused functions, retired helpers, and updated linker deployment closure in `docs/budget.md`).
 
 ---
 

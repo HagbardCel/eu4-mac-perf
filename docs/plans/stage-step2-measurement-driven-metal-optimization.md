@@ -37,6 +37,8 @@ Because the trusted independent qualification executable (`validation/host.mm` l
 | **Practical threshold** | Predeclared minimum practically meaningful gain (e.g., $\ge 3\%$ end-to-end frame time or $\ge 10\%$ targeted subsystem cost). |
 | **Tail regression & validity** | Tail regression fails if warm `P95` block-effect upper CI $< 0$ beyond A/A noise; trial is `invalid_trial` on any provenance mismatch, non-exact correctness, broken interleaving, thermal-abort anomaly, or sample overflow. |
 
+- **Consistent acceptance rule (T17):** Accept as `accepted_improvement` iff provenance-bound exactness holds, `median_speedup >= max(min_practical_gain_pct, aa_noise_floor_pct)` (where `aa_noise_floor_pct` is computed directly from `aa_calibration_blocks` receipts rather than an unverified float), `ci_low_pct > 0`, and warm `P95` does not regress beyond the predeclared tail-regression bound. If a particular external profiler (e.g., `xctrace`) is unavailable per E.0c, use the simplest adequate measurement mechanism rather than blocking optimization.
+
 ### 2.3 Optimization Hypotheses (Ordered Strictly by Measured Bottleneck — Resolves S25)
 These are **unranked hypotheses** prioritized solely by where E.0c/Step 2 measurements show actual end-to-end frame time is spent (if submission serialization dominates, multi-in-flight frames may be investigated *first*, subject to explicit resource-lifetime proof):
 - Draw-path CPU allocations, state lookups, and PSO cache overhead in `metal_incremental_execute`.
@@ -51,11 +53,11 @@ These are **unranked hypotheses** prioritized solely by where E.0c/Step 2 measur
 
 | Component | Classification | Owner / Location |
 | --- | --- | --- |
-| External OS profilers (`sample`, `xctrace`) | **Existing verified** (per E.0c) | Host OS / Xcode |
-| Minimal A/B/A trial analyzer (`evaluate_aba_blocks`) | **Proposed** (minimal script when Step 2 starts) | `tools/` (or standalone analysis script until recurring) |
-| Opt-in per-frame timing accumulator (`perf_probe.h`) | **Evidence-dependent** (deferred; implemented only if E.0c shows external tools cannot automate per-frame warm/cold & GPU timestamps) | `renderer/metal/` (only if needed) |
+| External OS profilers (`sample`, `xctrace`) | **Evidence-dependent** (verified by E.0c; simplest adequate path used if unavailable — T17) | Host OS / Xcode |
+| Minimal A/B/A trial analyzer (`evaluate_aba_blocks`) | **Evidence-dependent / Deferred** (finalized before first Step 2 experiment) | `tools/` (minimal analysis script when Step 2 starts) |
+| Opt-in per-frame timing accumulator (`perf_probe.h`) | **Evidence-dependent / Deferred** (implemented only if E.0c shows external tools cannot automate per-frame warm/cold & GPU timestamps) | `renderer/metal/` (only if needed) |
 
-### 3.1 Minimal Trial Analysis Contract
+### 3.1 Deferred Trial Analysis Contract (Finalized Before First Step 2 Experiment — T17)
 
 ```python
 from dataclasses import dataclass
@@ -64,11 +66,9 @@ from typing import Literal
 
 @dataclass(frozen=True)
 class ProvenanceBinding:
-    # Qualification provenance (source commit + trusted validator closure)
     baseline_commit: str
     candidate_commit: str
     qualification_receipt: Path
-    # Live benchmark provenance (exact injected library + EU4 binary + config)
     original_eu4_sha256: str
     baseline_live_binary_sha256: str
     candidate_live_binary_sha256: str
@@ -85,11 +85,20 @@ class AbaBlock:
     a_after_receipt: Path
 
 @dataclass(frozen=True)
+class ExperimentContract:
+    primary_metric: str                   # e.g. "warm_p50_frame_ms"
+    interval_method: str                  # e.g. "bootstrap_95_ci"
+    min_blocks: int
+    min_practical_gain_pct: float
+    max_p95_regression_pct: float
+
+@dataclass(frozen=True)
 class PerfDecision:
     verdict: Literal["accepted_improvement", "no_significant_gain", "regression", "invalid_trial"]
     provenance_verified: bool
     correctness_exact: bool
     block_count: int
+    aa_noise_floor_pct: float | None      # derived from aa_calibration_blocks
     median_speedup_pct: float | None
     ci_low_pct: float | None
     ci_high_pct: float | None
@@ -100,9 +109,9 @@ class PerfDecision:
 
 def evaluate_aba_blocks(
     binding: ProvenanceBinding,
+    contract: ExperimentContract,
+    aa_calibration_blocks: list[AbaBlock],
     blocks: list[AbaBlock],
-    aa_noise_floor_pct: float,
-    min_practical_gain_pct: float,
 ) -> PerfDecision:
     ...
 ```
@@ -142,8 +151,8 @@ Evidence and resources:
   A/B/A blocks with cold frames excluded.
 Verification:
   Exact 0-pixel match on mandatory qualification + live target scope; hazard
-  control; A/B/A median speedup & 95% CI above A/A noise and practical threshold
-  with no warm P95 regression.
+  control; median_speedup >= max(min_practical_gain, aa_noise_floor) derived
+  from A/A receipts, ci_low > 0, and no warm P95 regression beyond bound.
 Stop/report:
   Revert if exactness regresses or CI spans zero/noise; report SHAs, binary
   digests, A/B/A receipts, CI bounds, exactness receipts, and added/removed/net LOC.

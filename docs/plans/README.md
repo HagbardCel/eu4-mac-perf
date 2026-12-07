@@ -1,6 +1,6 @@
 # Next-Stage Architecture and Implementation Plans
 
-**Status:** Reconciled technical plans for operator review (revised per PR #341 first review R01–R34 and second review S01–S27); not an implementation authorization, budget approval, live-session authorization, or validator-revision approval.  
+**Status:** Reconciled technical plans for operator review (revised per PR #341 reviews R01–R34, S01–S27, and localized corrections T01–T18); not an implementation authorization, budget approval, live-session authorization, or validator-revision approval.  
 **Base revision:** `origin/redevelopment` at `dd523c37` (PR `#340` acquisition merge, `9c64b577`; prior PR `#339` consolidation base `e1970860`).  
 **Maintained census at base:** `36,030` LOC (approved operational closure ceiling in [docs/budget.md](../budget.md)).
 
@@ -30,14 +30,16 @@ flowchart LR
   p1["Parallel P1\nPrograms 262/346"]
 
   e1["Stage E.1\nHost _GfxDraw Seam &\nIncremental Qualification"]
-  e2["Stage E.2 (a/b)\nEmpty Live Seed, Dynamic\nTables & Extracted Clear"]
+  e2seed["E.2a-seed\nEmpty Live Seed"]
+  e2dyn["E.2a-dyn / E.2b\nDynamic Targets/Programs &\nExtracted Clear"]
   e3a["E.3a\nExclusive Init & GL Guard"]
   e3b["E.3b\nFirst Engine GPU Checkpoint"]
   e3c["E.3c\nFirst Complete + Multi-Frame Present"]
   e4f["Stage E.4 & Phase F\nDemand-Driven Expansion &\nEvidence-Based Acceptance"]
   s2["Step 2\nMeasurement-Driven\nMetal Optimization"]
 
-  base --> e0a --> e1 --> e2 --> e3a --> e3b --> e3c --> e4f --> s2
+  base --> e0a --> e1 --> e2seed --> e3a --> e3b --> e3c --> e4f --> s2
+  e2seed --> e2dyn --> e3b
   base -.-> e0d -.-> e3a
   base -.-> e0b -.-> e3b
   base -.-> e0c -.-> s2
@@ -50,9 +52,9 @@ flowchart LR
 | Stage | Document | Primary Deliverable |
 | --- | --- | --- |
 | **E.0** | [stage-e0-feasibility-and-discovery.md](stage-e0-feasibility-and-discovery.md) | Four decoupled discovery tracks: **E.0a** (E.1 draw + CB/state ABI), **E.0b** (retained shader/variant discovery), **E.0c** (Rosetta profiler check), **E.0d** (live ABI & x86-64 patching verification for E.3a). |
-| **E.1** | [stage-e1-minimal-engine-seam-and-incremental-qualification.md](stage-e1-minimal-engine-seam-and-incremental-qualification.md) | Engine-owned `_GfxDraw` translation (`gfx_draw_prepare`/`gfx_draw_commit_state`, explicit typed inputs, bounded `GfxDrawScratch`), distinct incremental replay/lifecycle/engine qualification inputs, and `x86_64` + `arm64` mandatory cases. |
-| **E.2** | [stage-e2-incremental-clear-and-demand-driven-resources.md](stage-e2-incremental-clear-and-demand-driven-resources.md) | Empty live seed admission, single authoritative synthetic-workload descriptor view + liveness, transactional dynamic target/program lifecycle, extracted per-op clear helpers, and trusted validator updates. |
-| **E.3** | [stage-e3-exclusive-live-metal-integration.md](stage-e3-exclusive-live-metal-integration.md) | Exclusive live Metal integration (E.3a/E.3b/E.3c), dispatch-classified GL fail-stop guards, `Eu4LiveEngineContext` resource/registry boundary, lazy null/default back-buffer resolution, named `adapter_metal.mm` extractions, and `addPresentedHandler:` verification. |
-| **E.4 / F** | [stage-e4-representative-scope-expansion-and-phase-f.md](stage-e4-representative-scope-expansion-and-phase-f.md) | Capability gap register, milestone-scoped live correspondence witness route, semantic operation-sequence comparison, nondeterministic-input handling, independent 3-way verdicts, and 8-row minimum coverage matrix. |
-| **Step 2** | [stage-step2-measurement-driven-metal-optimization.md](stage-step2-measurement-driven-metal-optimization.md) | Measurement-driven Loop B optimization with split qualification vs. live-binary provenance, explicit 8-quantity statistical contract, GPU span vs. sum distinction, and conditional instrumentation. |
-| **Review** | [review-reconciliation-pr341.md](review-reconciliation-pr341.md) | Complete reconciliation tables for First Review (`R01–R34`) and Second Review (`S01–S27`), confirming full agreement across all findings. |
+| **E.1** | [stage-e1-minimal-engine-seam-and-incremental-qualification.md](stage-e1-minimal-engine-seam-and-incremental-qualification.md) | Backend-independent engine `_GfxDraw` seam (provisional pending E.0a slot/CB semantics), 4 single-architecture mandatory qualification cases (`x86_64` + `arm64`), no unnecessary GL incremental adapter. |
+| **E.2** | [stage-e2-incremental-clear-and-demand-driven-resources.md](stage-e2-incremental-clear-and-demand-driven-resources.md) | Split into **E.2a-seed** (empty live seed for E.3a), **E.2a-dyn** (explicit `EU4_ATTACHMENT_UNDEFINED`, shared target allocation, nested lifetimes, dynamic target/program lifecycle for E.3b), and **E.2b** (extracted per-op clear). |
+| **E.3** | [stage-e3-exclusive-live-metal-integration.md](stage-e3-exclusive-live-metal-integration.md) | Exclusive live Metal integration (E.3a/E.3b/E.3c), ordinary transactional live registry functions, bounded GL dispatch guards, named `adapter_metal_common` extractions, exclusive-Metal launch handoff, boundary-based checkpoint + witness, and async `addPresentedHandler:` lifecycle. |
+| **E.4 / F** | [stage-e4-representative-scope-expansion-and-phase-f.md](stage-e4-representative-scope-expansion-and-phase-f.md) | Capability gap register, payload-level input equivalence in the shared E.3b/Phase F correspondence witness, canonical operation-sequence comparison, independent 3-way verdicts, and 8-row minimum coverage matrix. |
+| **Step 2** | [stage-step2-measurement-driven-metal-optimization.md](stage-step2-measurement-driven-metal-optimization.md) | Measurement-driven Loop B optimization with split qualification vs. live-binary provenance, receipt-derived A/A calibration, consistent statistical decision contract, GPU span vs. sum distinction, and conditional instrumentation. |
+| **Review** | [review-reconciliation-pr341.md](review-reconciliation-pr341.md) | Complete reconciliation tables for Reviews 1–3 (`R01–R34`, `S01–S27`, `T01–T18`), confirming full agreement across all findings. |

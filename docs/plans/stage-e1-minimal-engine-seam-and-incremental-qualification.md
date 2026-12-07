@@ -10,8 +10,8 @@
 
 Stage E.1 delivers two distinct, independently qualified outcomes without live process takeover:
 
-1. **Independent incremental backend qualification:** Qualify both (a) narrow admitted workload replay of the E.0a authentic draw and (b) the existing dynamic create/update/destroy incremental lifecycle (`docs/knowledge/renderer/incremental_execution.md`), using distinct input representations where they genuinely differ (S09) and executing on both `arm64` and `x86_64` Rosetta as applicable (S10).
-2. **Engine-owned minimal `_GfxDraw` seam (`renderer/engine/`):** Implement a recovered `_GfxDraw` (`0x15ea789`) preparation + post-execution state-commit seam where **`renderer/engine/` owns the single translation** into `Eu4DrawOperation`—never delegating unresolved state translation to an unspecified callback (S05).
+1. **Independent incremental backend qualification:** Qualify both (a) narrow admitted workload replay of the E.0a authentic draw and (b) the existing dynamic create/update/destroy incremental lifecycle (`docs/knowledge/renderer/incremental_execution.md`), using distinct input representations where they genuinely differ (S09) and four concrete single-architecture cases covering `x86_64` Rosetta and `arm64` (S10, T05). Omit `eu4_replay_gl_incremental` until an approved qualification case actually consumes it (T06).
+2. **Engine-owned minimal `_GfxDraw` seam (`renderer/engine/`):** Implement a recovered `_GfxDraw` (`0x15ea789`) preparation + post-execution state-commit seam where **`renderer/engine/` owns the single translation** into `Eu4DrawOperation`—completely independent of Objective-C/Metal backend headers (T01) and never delegating unresolved state translation to an unspecified callback (S05).
 
 ---
 
@@ -30,32 +30,37 @@ flowchart TD
     in3["3. Explicit Engine-Context Fixture\n(master + typed unrecovered state)"]
   end
 
+  subgraph Shared["Shared Adapters & Contract (renderer/)"]
+    adp["renderer/adapter_metal.mm\n(EXISTING — narrowed Metal incremental driver;\nno GL incremental driver until needed)"]
+    wl["renderer/workload.{h,mm}\n(EXISTING eu4_workload_admit_operation)"]
+  end
+
   subgraph Candidate["Candidate Scientific Implementation"]
     cb["renderer/engine/gfx_set_constant_buffer.{hpp,cpp}\n(EXISTING verified)"]
-    draw["renderer/engine/gfx_draw.{hpp,cpp}\nONE engine-owned translator:\ngfx_draw_prepare() + gfx_draw_commit_state()"]
+    draw["renderer/engine/gfx_draw.{hpp,cpp}\nONE backend-independent translator:\ngfx_draw_prepare() + gfx_draw_commit_state()\n(provisional pending E.0a slot/CB findings)"]
     mtl["renderer/metal/backend.{h,mm}\n(EXISTING metal_incremental_*)"]
-    gl["renderer/gl/backend.{h,c}\n(EXISTING gl_incremental_*)"]
   end
 
   qual --> host
   host --> in1 & in2 & in3
   in3 --> cb & draw
   draw -->|"complete Eu4Operation\n(borrowing GfxDrawScratch)"| mtl
-  in1 & in2 --> mtl & gl
+  in1 & in2 --> mtl
 ```
 
 ### 2.1 Engine-Owned Translation Without Unowned Callbacks (Resolves S05 & S06)
 Instead of delegating state construction to an unrestricted `populate_bound_state` callback:
 - **`renderer/engine/gfx_draw.{hpp,cpp}` owns the sole conversion** from recovered master-context fields (`+0x08`, `+0x64`, `+0x70`, `+0x78`, `+0xc8`, `+0x128`, `+0x130`, `+0x150`, `+0x160`, `+0x170`) + explicit typed metadata (`GfxDrawInputs`) into `Eu4Operation.value.draw`.
 - **Honest separation of recovered vs. unrecovered state:** Where E.1 has not yet recovered an engine object (e.g., blend/depth-stencil/rasterizer state objects or sampler/texture bindings for the first draw), the host fixture passes those values as **plain, read-only typed data** in `GfxDrawInputs` (labeled `synthetic_fixture_fields` in the qualification case), never as a second translation callback. When E.2/E.3 recover those engine objects, the *same* `gfx_draw_prepare` function reads them from engine metadata with zero duplicate translators.
-- **Constant-buffer vs. uniform semantics (S06):** E.0a determines whether the selected draw uses:
-  1. Captured constant block (`Eu4Program.constants`, Sprite path), or
-  2. Translated ordinary uniforms (`Eu4DrawOperation.uniforms` + derived `Eu4MetalProgram.uniforms`).
-  - Furthermore, if E.0a shows that original EU4 retains uploaded GL uniform values even when CPU-side source bytes are mutated without setting `+0x128`, `renderer/engine/` retains the last-uploaded effective constant snapshot (updated only when `+0x128 == 1`, then *always* emitted on every draw—even when `+0x128 == 0`) rather than re-reading mutated CPU source bytes. If E.0a shows the selected draw does not exercise constant-buffer mutation, that capability is qualified separately rather than assumed.
+- **Backend-independent engine header (T01):** `renderer/engine/gfx_draw.hpp` is pure C++ and **never** includes `renderer/metal/backend.h` (which imports `<Metal/Metal.h>` and Objective-C types). Engine scratch capacities are defined in `gfx_draw.hpp` from E.0a's demonstrated bounds, keeping engine reconstruction decoupled from any GPU backend.
+- **Vertex-layout-to-engine-slot mapping (T02):** Because `Eu4Attribute` does not carry an original engine vertex-buffer slot, E.0a must establish for the selected draw: `(shader_location, engine_vb_slot, element_offset, bound_buffer_offset, effective_stride, canonical_buffer_index)`. If the selected draw uses only slot `0`, E.1 restricts the admitted domain to slot `0` (computing `canonical_offset = bound_buffer_offset + element_offset` with overflow check) and explicitly refuses multi-slot layouts (`EU4_UNSUPPORTED`) rather than building a speculative layout subsystem.
+- **Constant-buffer, uniform, and retained-state ownership (S06, T03, T04):**
+  - `renderer/metal/backend.mm` (`:1847–1858`) allocates `Eu4Program.constants` once at program preparation; updating `Eu4DrawOperation.uniforms` does **not** mutate a program-level constant block. E.1 therefore selects an ordinary-uniform workload/fixture (`Eu4DrawOperation.uniforms`) for mutable-constant verification rather than claiming mutable `Eu4Program.constants` support (T04).
+  - If E.0a establishes that original EU4 retains uploaded uniform values independently of mutated CPU source bytes when `+0x128 == 0`, E.1 adds an explicit, engine-owned `GfxUniformState *retained_uniforms` record updated **only** inside `gfx_draw_commit_state` after `EU4_OK` (and read by `gfx_draw_prepare` when `+0x128 == 0`), plus a 5-step mutable-source/unchanged-effective-state negative control. Because E.0a must settle slot and uniform retention semantics first, the `gfx_draw.hpp` signatures below are explicitly **Provisional pending E.0a** (T03).
 
 ### 2.2 State-Commit and Scratch-Storage Contract (Resolves S07)
 - **Read-only prepare + post-`EU4_OK` commit:** `gfx_draw_prepare` never mutates `master`. Only after `metal_incremental_execute` (or `gl_incremental_execute`) returns `EU4_OK` does the caller invoke `gfx_draw_commit_state` to clear `+0x128` / `+0x170`.
-- **Derived scratch capacities & checked writes:** `GfxDrawScratch` derives its array bounds directly from existing contract constants (`EU4_METAL_MAX_BUFFER_INDEX + 1` = 31 attributes, `EU4_METAL_MAX_SAMPLER_INDEX + 1` = 16 samplers and 16 texture bindings; uniform count and byte capacity derived from E.0a workload requirements, checked with overflow-safe arithmetic before every write).
+- **Derived scratch capacities & checked writes:** `GfxDrawScratch` defines pure-C++ bounded capacities (`kGfxDrawMaxAttributes = 31`, `kGfxDrawMaxSamplers = 16`, plus E.0a-verified uniform count and byte caps—never importing Objective-C headers), checked with overflow-safe arithmetic before every write.
 - **Exact invariants:**
   - `gfx_draw_prepare` resets `scratch->uniform_bytes_used = 0` on entry.
   - Every `Eu4Uniform.data` pointer inside `out->operation.value.draw.uniforms[i]` points exclusively into `scratch->uniform_bytes` (zero external dangling pointers).
@@ -69,13 +74,13 @@ Instead of delegating state construction to an unrestricted `populate_bound_stat
 | Function / Component | Classification | Owner / Location |
 | --- | --- | --- |
 | `gfx_set_constant_buffer` / `Context` / `Slot` | **Existing verified** | `renderer/engine/gfx_set_constant_buffer.{hpp,cpp}` |
-| `metal_prepare_incremental`, `metal_incremental_*`, `gl_incremental_*` | **Existing verified** | `renderer/metal/backend.{h,mm}`, `renderer/gl/backend.{h,c}` |
+| `metal_prepare_incremental`, `metal_incremental_*` | **Existing verified** | `renderer/metal/backend.{h,mm}` |
 | `eu4_workload_admit_operation` | **Existing verified** | `renderer/workload.{h,mm}` |
-| `gfx_draw_prepare`, `gfx_draw_commit_state` | **Proposed** (finalized by E.0a CB finding) | `renderer/engine/gfx_draw.{hpp,cpp}` |
-| `eu4_replay_metal_incremental`, `eu4_replay_gl_incremental` | **Proposed** | `renderer/adapter.{h,_metal.mm,_gl.mm}` |
-| `validation/host.mm` & `validation/qualify.py` (`compile_metal`, `compile_gl`, `CASES`) | **Existing requiring extension** | `validation/host.mm`, `validation/qualify.py` |
+| `gfx_draw_prepare`, `gfx_draw_commit_state` | **Evidence-dependent / Provisional** (finalized by E.0a slot & CB/retained-uniform findings — T02, T03) | `renderer/engine/gfx_draw.{hpp,cpp}` |
+| `eu4_replay_metal_incremental` | **Proposed** (`eu4_replay_gl_incremental` omitted until consumed — T06) | `renderer/adapter.{h,_metal.mm}` |
+| `validation/host.mm` & `validation/qualify.py` (`compile_metal`, `COMPILERS`, `CASES`, case dispatch) | **Existing requiring extension** | `validation/host.mm`, `validation/qualify.py` |
 
-### 3.1 Engine-Owned Draw Preparation and Commit (`renderer/engine/gfx_draw.hpp`)
+### 3.1 Provisional Engine-Owned Draw Seam (`renderer/engine/gfx_draw.hpp` — Finalized by E.0a)
 
 ```cpp
 #ifndef EU4_RE_RECONSTRUCTION_GFX_DRAW_HPP
@@ -84,7 +89,7 @@ Instead of delegating state construction to an unrestricted `populate_bound_stat
 #include <cstddef>
 #include <cstdint>
 
-#include "../metal/backend.h"   // EU4_METAL_MAX_BUFFER_INDEX, EU4_METAL_MAX_SAMPLER_INDEX
+// Pure C++ contract only — NEVER includes renderer/metal/backend.h (T01).
 #include "../workload.h"
 #include "gfx_set_constant_buffer.hpp"
 
@@ -99,14 +104,21 @@ inline constexpr std::size_t kMasterVertexStridesOffset = 0x150;
 inline constexpr std::size_t kMasterVertexOffsetsOffset = 0x160;
 inline constexpr std::size_t kMasterVertexDirtyOffset = 0x170;
 
-inline constexpr std::size_t kGfxDrawMaxAttributes = EU4_METAL_MAX_BUFFER_INDEX + 1u;
-inline constexpr std::size_t kGfxDrawMaxSamplers = EU4_METAL_MAX_SAMPLER_INDEX + 1u;
+inline constexpr std::size_t kGfxDrawMaxAttributes = 31u;   // backend-independent bound
+inline constexpr std::size_t kGfxDrawMaxSamplers = 16u;     // backend-independent bound
 inline constexpr std::size_t kGfxDrawMaxUniforms = 64u;     // verified >= E.0a draw need
 inline constexpr std::size_t kGfxDrawUniformByteCap = 4096u;// verified >= E.0a draw need
 
-// Caller-owned storage for all borrowed pointer arrays in Eu4Operation.value.draw.
-// Caller keeps `scratch` alive through synchronous eu4_workload_admit_operation()
-// and *_incremental_execute(). `uniform_bytes_used` is reset on every call.
+// Explicit per-attribute slot binding (T02): maps each shader attribute to its
+// original engine vertex-buffer slot and within-vertex element offset.
+// Initially restricted to slot 0 if E.0a confirms single-slot draw (multi-slot
+// returns EU4_UNSUPPORTED).
+struct GfxAttributeLayout {
+    Eu4Attribute descriptor;   // location, components, type, normalized
+    uint32_t engine_vb_slot;   // original slot index (0..3)
+    uint32_t element_offset;   // added to master+0x160[slot] bound offset
+};
+
 struct GfxDrawScratch {
     Eu4Attribute attributes[kGfxDrawMaxAttributes];
     Eu4Uniform uniforms[kGfxDrawMaxUniforms];
@@ -116,24 +128,26 @@ struct GfxDrawScratch {
     size_t uniform_bytes_used;
 };
 
+// Optional engine-owned retained effective uniform state (T03): populated and
+// updated ONLY inside gfx_draw_commit_state() if E.0a establishes that
+// effective uniforms persist independently of mutated CPU source bytes.
+struct GfxRetainedUniforms;
+
 // Plain, read-only typed inputs supplied alongside the master context (S05).
-// No unrestricted mutating callback: `gfx_draw_prepare` owns all translation
-// into `Eu4Operation.value.draw`. Unrecovered fields supplied by a host fixture
-// are passed explicitly here and documented in the qualification case scope.
+// Provisional pending E.0a confirmation of slot and ordinary-uniform mapping.
 struct GfxDrawInputs {
-    uint32_t program_index;          // resolved canonical index for *(master+0x70)
-    uint32_t target_index;           // resolved canonical index for *(master+0x78)
-    uint32_t vertex_buffer_indices[4]; // resolved canonical indices for master+0x130[0..3]
-    Eu4State state;                  // effective raster/blend/depth/scissor/viewport state
-    const Eu4Attribute *layout_template; // attribute locations/types/normalization (buffer/stride/offset filled from master)
-    size_t layout_template_count;
+    uint32_t program_index;
+    uint32_t target_index;
+    uint32_t vertex_buffer_indices[4];
+    Eu4State state;
+    const GfxAttributeLayout *layout;
+    size_t layout_count;
     const Eu4SamplerBinding *samplers;
     size_t sampler_count;
     const Eu4TextureBinding *texture_bindings;
     size_t texture_binding_count;
-    // Uniform/CB descriptor binding (exact mapping finalized by E.0a — S06).
-    const Eu4Uniform *base_uniforms;
-    size_t base_uniform_count;
+    const Eu4Uniform *ordinary_uniforms; // ordinary uniforms (not Eu4Program.constants — T04)
+    size_t ordinary_uniform_count;
 };
 
 struct GfxDrawPrepared {
@@ -143,20 +157,17 @@ struct GfxDrawPrepared {
     Eu4Operation operation; // valid iff has_operation == true; uses operation.value.draw
 };
 
-// Pure preparation: reads verified master fields + plain typed `inputs`,
-// builds complete canonical `out->operation` (always populating effective state
-// irrespective of dirty bytes) into `scratch`, without mutating `master`.
-// Refuses null required pointers (checking `out != nullptr` before writing),
-// negative `first_arg`, non-positive effective vertex count, unsupported
-// primitive token, or scratch capacity overflow.
+// Pure preparation (read-only on master and retained state).
 Eu4Status gfx_draw_prepare(const void *const *handle, int32_t count_arg,
                            int32_t first_arg, const GfxDrawInputs *inputs,
+                           const GfxRetainedUniforms *retained,
                            GfxDrawScratch *scratch, GfxDrawPrepared *out,
                            char *reason, size_t reason_size) noexcept;
 
-// Commits CPU-side master dirty-byte clears (+0x128, +0x170) ONLY after the
-// backend admitted and executed `prepared->operation` with EU4_OK.
+// Commits master dirty-byte clears (+0x128, +0x170) and (when applicable)
+// updates `retained` ONLY after backend admission and execution return EU4_OK.
 void gfx_draw_commit_state(void *const *handle,
+                           GfxRetainedUniforms *retained,
                            const GfxDrawPrepared *prepared) noexcept;
 
 }  // namespace eu4::re::gfx
@@ -164,9 +175,9 @@ void gfx_draw_commit_state(void *const *handle,
 #endif  // EU4_RE_RECONSTRUCTION_GFX_DRAW_HPP
 ```
 
-### 3.2 Narrow Incremental Replay Driver (`renderer/adapter.h`)
+### 3.2 Narrow Metal Incremental Replay Driver (`renderer/adapter.h` — T06)
 
-Used **only** for admitted single/multi-draw workloads within the incremental domain (dynamic create/update/destroy lifecycle qualification uses a separate typed lifecycle sequence directly inside `validation/host.mm`, avoiding an artificial converter — S09):
+Used **only** for admitted workloads within the incremental domain (`eu4_replay_gl_incremental` is deferred until an approved qualification case requires it; dynamic create/update/destroy lifecycle uses a separate typed sequence directly in `validation/host.mm` — S09):
 
 ```c
 /* Replay one validated workload strictly within the admitted incremental
@@ -179,49 +190,47 @@ Eu4Status eu4_replay_metal_incremental(
     uint32_t omit_operation, const char *out_dir,
     const Eu4ObservationSchedule *observations, Eu4MetalIdentity *identity,
     char *reason, size_t reason_size);
-
-Eu4Status eu4_replay_gl_incremental(
-    const Eu4Workload *workload, uint32_t omit_operation, const char *out_dir,
-    const Eu4ObservationSchedule *observations, Eu4GlIdentity *identity,
-    char *reason, size_t reason_size);
 ```
 
 ---
 
-## 4. Independent Qualification Plan (Resolves S09 & S10)
+## 4. Independent Qualification Plan (Resolves S09, S10, T04, T05, T06)
 
-All 10 existing mandatory cases in `validation/qualify.py` remain untouched. Stage E.1 adds **three new mandatory cases** (requiring a new approved validator revision):
+All 10 existing mandatory cases in `validation/qualify.py` remain untouched. Because `validation/qualify.py` selects one `architecture` per case record and dispatches via `COMPILERS[case["kind"]]`, Stage E.1 adds **four concrete single-architecture mandatory cases** (no multi-architecture framework generalization — T05):
 
-| New Mandatory Case | Input Representation | Architecture | Reference & Controls |
+| New Mandatory Case | Case Kind | Architecture | Trusted Verification & Controls |
 | --- | --- | --- | --- |
-| `incremental-metal-draw` | Admitted E.0a authentic workload (`offscreen-isolated-capture` or `sprite`) via `eu4_replay_metal_incremental` | **`x86_64`** (Rosetta) and `arm64` | Authentic post-draw reference (`0` mismatched pixels) + targeted single-draw `omit_operation` control. |
-| `incremental-metal-lifecycle` | Typed incremental lifecycle sequence (dynamic buffer/texture create, draw, update, destroy, new-ID replacement, intermediate observations) | `x86_64` | Known-pixel trusted references + stale/dead-index refusal + update-omission control. |
-| `engine-seam-gfx-draw` | Explicit engine-context fixture (`gfx_set_constant_buffer` + `gfx_draw_prepare` + `metal_incremental_execute` + `gfx_draw_commit_state`) | **`x86_64`** (matches live Rosetta ABI) | Known-pixel 4-region repeated-draw reference (S08) + null-shader early-return + failed-admission non-commit control + explicit record of fixture-supplied fields. |
+| `incremental-metal-draw-x86_64` | `metal-incremental-draw` | `x86_64` | Authentic post-draw reference compared via trusted `compare_pixels()` (`0` mismatched pixels) + targeted single-draw `omit_operation` control. |
+| `incremental-metal-draw-arm64` | `metal-incremental-draw` | `arm64` | Shares case data/reference with `x86_64` case; verified independently on ARM64. |
+| `incremental-metal-lifecycle` | `metal-incremental-lifecycle` | `x86_64` | Typed dynamic lifecycle sequence in trusted `validation/host.mm` emitting intermediate + final `.bgra` images compared by trusted `compare_pixels()` + stale/dead-index refusal + update-omission control. |
+| `engine-seam-gfx-draw` | `metal-engine-draw` | `x86_64` | Trusted `validation/host.mm` drives `gfx_set_constant_buffer` + `gfx_draw_prepare` + `metal_incremental_execute` + `gfx_draw_commit_state` on an **ordinary-uniform** fixture (T04) and writes actual rendered `.bgra` output verified by trusted `compare_pixels()` (never trusting a candidate pass boolean — T05) + 4-quadrant repeated-draw control + null-shader & failed-admission non-commit controls + explicit record of fixture-supplied fields. |
 
-**Build-closure updates in `validation/qualify.py`:**
+**Build-closure and dispatch updates in `validation/qualify.py`:**
 - `ALLOWLIST`: add `renderer/engine/gfx_draw.hpp`, `renderer/engine/gfx_draw.cpp`.
 - `TRUSTED_ABI`: add `renderer/engine/gfx_draw.hpp`.
-- `compile_metal` (and `compile_gl` if GL incremental case added): compile and link `candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"` and `candidate_sources / "renderer/engine/gfx_draw.cpp"` with trusted `validation/host.mm`, `renderer/adapter_metal.mm`, and `renderer/workload.mm`.
+- `compile_metal`: compile and link `candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"` and `candidate_sources / "renderer/engine/gfx_draw.cpp"` with trusted `validation/host.mm`, `renderer/adapter_metal.mm`, and `renderer/workload.mm` (no `compile_gl` changes needed — T06).
+- `COMPILERS` & case runner dispatch: register `metal-incremental-draw`, `metal-incremental-lifecycle`, and `metal-engine-draw` pointing to `compile_metal` and invoking `metal-host` with explicit mode flags (`--incremental`, `--incremental-lifecycle`, `--engine-draw`) whose `.bgra` outputs are verified by trusted `compare_pixels()`.
 
-### Distinct-Region Repeated-Draw Control (Resolves S08)
-The 4-draw dirty-flag test renders into **four non-overlapping quadrants** of one target so every draw is independently observable in the final image:
+### Distinct-Region Repeated-Draw Control (S08, T04)
+The 4-draw dirty-flag test renders into **four non-overlapping quadrants** of one target using **ordinary uniforms** (`Eu4DrawOperation.uniforms`, not `Eu4Program.constants`):
 1. Quadrant 1: dirty=1, color A → visible A.
 2. Quadrant 2: dirty=0, color A → visible A (fails immediately if cleared dirty byte emits empty state).
-3. Quadrant 3: `gfx_set_constant_buffer` sets dirty=1, color B → visible B.
+3. Quadrant 3: update ordinary uniform / CB source + dirty=1, color B → visible B.
 4. Quadrant 4: dirty=0, color B → visible B (fails immediately if updated state is not retained).
+- *Conditional 5th step (T04):* If E.0a proves effective uniforms persist independently of mutated CPU source bytes, add a control mutating underlying CPU bytes with dirty=0 (must still render A), then setting dirty=1 (transitions to B).
 
 ---
 
-## 5. LOC & Retirement Accounting (`AGENTS.md` §8 — Reconciled Arithmetic, Resolves S26)
+## 5. LOC & Retirement Accounting (`AGENTS.md` §8 — Updated Without GL Adapter, T06 & T18)
 
 - **Added:**
   - `renderer/engine/gfx_draw.{hpp,cpp}`: `150–200` LOC (scientific)
-  - `renderer/adapter.{h,_metal.mm,_gl.mm}` + `validation/host.mm`: `130–180` LOC (enabling)
-  - `validation/qualify.py`: `60–90` LOC (enabling)
-  - `tests/` (fast targeted unit controls for scratch overflow, null-pointer guards, 4-quadrant dirty state — **retaining** cheap unit tests rather than deleting them): `100–140` LOC (tests)
-  - **Total added:** `440–610` LOC.
-- **Removed:** `0` LOC (no existing implementation is superseded in E.1; existing fast development tests retain distinct regression value).
-- **Net:** `+440` to `+610` LOC (triggers `AGENTS.md` §8 prior operator approval).
+  - `renderer/adapter.{h,_metal.mm}` + `validation/host.mm`: `100–145` LOC (enabling; GL adapter omitted)
+  - `validation/qualify.py`: `70–100` LOC (enabling; 4 cases + dispatch)
+  - `tests/` (fast targeted unit controls — retained alongside qualification): `90–130` LOC (tests)
+  - **Total added:** `410–575` LOC.
+- **Removed:** `0` LOC (no existing implementation is superseded in E.1; cheap targeted unit tests retain distinct regression value).
+- **Net:** `+410` to `+575` LOC (triggers `AGENTS.md` §8 prior operator approval).
 - **Deployment closure impact:** `+150–200` LOC (`renderer/engine/gfx_draw.{hpp,cpp}` only).
 
 ---
@@ -230,21 +239,22 @@ The 4-draw dirty-flag test renders into **four non-overlapping quadrants** of on
 
 ```text
 Base and objective:
-  Accepted origin/redevelopment base (dd523c37) + E.0a note. Implement engine-
-  owned gfx_draw_prepare/gfx_draw_commit_state and add the 3 mandatory
-  incremental & engine-seam qualification cases (including x86_64 Rosetta).
+  Accepted origin/redevelopment base (dd523c37) + E.0a note. Implement backend-
+  independent gfx_draw_prepare/gfx_draw_commit_state and add the 4 single-arch
+  mandatory incremental & engine-seam Metal cases in validation/qualify.py.
 Scope and owner:
-  renderer/engine/gfx_draw.{hpp,cpp}, renderer/adapter.{h,_metal.mm,_gl.mm},
-  validation/host.mm, validation/qualify.py (ALLOWLIST/TRUSTED_ABI/compile_*),
-  and targeted unit tests. No live hooks, no general ordered converter.
+  renderer/engine/gfx_draw.{hpp,cpp} (pure C++, no Metal headers),
+  renderer/adapter.{h,_metal.mm}, validation/host.mm, validation/qualify.py
+  (ALLOWLIST/TRUSTED_ABI/compile_metal/COMPILERS), and targeted unit tests.
+  No live hooks, no GL incremental replay adapter, no general ordered converter.
 Evidence and resources:
-  E.0a draw & CB semantics note; retained incremental lifecycle fixtures.
-  Requires operator approval for +440-610 net LOC and new validator revision.
+  E.0a draw, vertex-slot & uniform-retention note; retained incremental
+  fixtures. Requires operator approval for +410-575 net LOC & validator update.
 Verification:
-  4-quadrant repeated/changed-state dirty control; failed-admission non-commit;
-  scratch-overflow refusal; targeted single-draw omission; full independent
-  qualification from clean validator checkout (x86_64 + arm64).
+  4-quadrant repeated/changed-state control (plus mutable-source control if
+  E.0a proves retention); failed-admission non-commit; scratch-overflow refusal;
+  targeted single-draw omission; full independent qualification (x86_64+arm64).
 Stop/report:
-  Stop if E.0a reveals CB semantics incompatible with current uniform contract;
-  report SHAs, qualification receipt, added/removed/net LOC, and closure delta.
+  Stop if E.0a shows selected draw needs multi-slot or mutable constant-block
+  extensions outside scope; report SHAs, receipt, LOC delta, and closure delta.
 ```
