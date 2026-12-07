@@ -38,9 +38,15 @@ Canonical numeric resource IDs are process-local and **never** establish cross-p
 | Geometry | Consumed vertex/index payload bytes (or digest) + binding descriptors |
 | Constants & uniforms | Effective consumed uniform/constant values |
 | Sampled resources | Applicable payload digests (for uploaded textures) **or** verified producer-operation chain (for target-backed textures—no redundant intermediate GPU readback) |
-| Prior target contents | Established seed/clear state or verified prior producer chain |
+| Prior target contents | Established seed/clear state or verified prior producer chain—including **depth and stencil** contents (via initialization or producer chain, without per-op depth readback) whenever the operation consumes depth/stencil (U13) |
 | Render state & operation | Canonical `Eu4State`, draw/clear arguments, and observation boundary |
 | Result | Verified output image bytes and SHA-256 digest |
+
+**Four distinct live milestone evidence levels (never conflated — U13):**
+1. *Integration viability:* Engine-originated GPU operation executed cleanly (e.g., full clear of an undefined target; omission control does not demand a readback of undefined storage).
+2. *Material causal contribution:* Valid output observation + pixel-changing paired omission on an **already-defined** pre-operation attachment.
+3. *Scientific comparability:* Original EU4 and Metal inputs (including prior color/depth/stencil and sampled payloads) correspond.
+4. *Faithful rendering:* Corresponding outputs match `Exact` (or operator-approved scoped equivalence) within the claimed scope.
 
 For multi-operation frames, the witness additionally records the **canonical operation sequence** (ordered draws/clears/updates with producer→consumer dependencies) and `addPresentedHandler:` records. Successful live presentation (E.3c) is kept strictly distinct from scientifically accepted faithful complete-frame rendering (Phase F).
 

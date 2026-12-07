@@ -11,8 +11,8 @@ Each track blocks **only** the specific downstream milestone that consumes its o
 
 | Track | Question Answered | Consumed By / Blocks |
 | --- | --- | --- |
-| **E.0a** | Select one admitted authentic draw (starting from `offscreen-isolated-capture`, caller `0xed7ba9`, `glDrawArrays(5, 0, 4)`, 864×558 RGBA8 texture 447). Establish every `Eu4DrawOperation` field source, vertex-layout-to-engine-slot mapping (location, slot, element offset, bound-buffer offset, stride — T02), constant-buffer vs. ordinary-uniform vs. `Eu4Program.constants` semantics, and whether effective uniform values require CPU-side retention (S06, T03). An honest finding that existing evidence is insufficient for a field blocks only that claim rather than forcing an invented mapping. | **Stage E.1** (sole E.1 prerequisite; read-only from retained evidence) |
-| **E.0b** | Iteratively inventory shader sources, linked interfaces, and draw-time texture-origin (`flip_v`) bindings for the first live shader-dependent checkpoint, starting from **retained acquisition evidence** before requesting any new capture extension (S01; retained captures cannot exhaustively predict later live frames). Identify `_GfxLinkShader` engine-visible postconditions (S02) and whether any shader switches texture orientation across draws (S03). | **Stage E.3b** (does **not** block E.1 or E.3a) |
+| **E.0a** | Select one admitted authentic draw (starting from `offscreen-isolated-capture`, caller `0xed7ba9`, `glDrawArrays(5, 0, 4)`, 864×558 RGBA8 texture 447). Establish every `Eu4DrawOperation` field source, vertex-layout-to-engine-slot mapping (T02), constant-buffer vs. ordinary-uniform vs. `Eu4Program.constants` semantics, retained-uniform requirements (S06, T03), and deliver the **finalized E.1 interface and acceptance scope** (restricting scope honestly or reporting a blocker where evidence is insufficient). | **Stage E.1** (sole E.1 prerequisite; read-only from retained evidence) |
+| **E.0b** | Iteratively inventory shader sources, linked interfaces, and draw-time texture-origin (`flip_v`) bindings for the first live shader-dependent checkpoint, starting from **retained acquisition evidence** (S01). Explicitly establish all four E.3b live shader prerequisites (U09): (1) original GLSL source byte ownership & digest verification for `Eu4Program`, (2) linked-interface metadata & `_GfxLinkShader` postconditions (`0x78`-byte shader object — S02), (3) offline artifact lookup inventory inside `prepared_program_dir`, and (4) explicit admitted `uniform_bound` for extracted `load_program_document` (replacing offline future-op scanning). Also check draw-time orientation switches (S03). | **Stage E.3b** (does **not** block E.1 or E.3a) |
 | **E.0c** | Verify which host profiling tools (`sample`, `xctrace`, Metal GPU timestamps, `mach_absolute_time()`) yield usable signal on an x86-64 process under Rosetta on the current host. | **Step 2** (does **not** block E.1–E.3) |
 | **E.0d** | Establish the static live ABI and x86-64 patching/trampoline design for the E.3a patch set (`_GfxGetGraphicsSettings`, `_GfxInit`, `_GfxSet*State`, `_GfxShutdown`, `_GfxReset`, `_GfxOnResetMasterContext`) plus dispatch-form classification (direct GL imports, SDL-GL imports, resolver pointers, unreplaced `_Gfx*` entries) for the fail-stop boundary (S15, S16). Static verification does not prove runtime execution under Rosetta—that requires E.3a's authorized execution control. | **Stage E.3a** (does **not** block E.1 or E.2) |
 
@@ -78,7 +78,7 @@ Verification:
   metal draw preparation; mark any unverified binary field explicitly unknown.
 Stop/report:
   Report confirmed base SHA, selected draw, complete field-provenance & CB
-  semantics table, and minimal E.1 scope.
+  semantics table, finalized E.1 interface & acceptance scope, or exact blocker.
 ```
 
 ### E.0b — Scoped Shader & Variant Discovery (Parallel; E.3b Prerequisite)
@@ -97,8 +97,9 @@ Verification:
   Test every observed program through tools/shader_translate.py; classify each
   into translated / refused / interface-incomplete; record orientation switches.
 Stop/report:
-  Report unique linked shaders vs flip_v variants, whether single-variant
-  refusal suffices for E.3b, and verified _GfxLinkShader postconditions.
+  Report unique linked shaders vs flip_v variants, original GLSL source-byte
+  ownership, offline artifact lookup format, admitted live uniform_bound,
+  whether single-variant refusal suffices for E.3b, and _GfxLinkShader postconditions.
 ```
 
 ### E.0c — Rosetta Profiler Availability (Parallel; Step 2 Prerequisite; Ready Now)

@@ -21,7 +21,7 @@ Optimize measured EU4 rendering performance on Apple Silicon (x86-64 EU4 under R
 
 ### 2.1 Split Provenance Binding (Resolves S24)
 Because the trusted independent qualification executable (`validation/host.mm` linked against candidate sources) and the live injected benchmark library (`renderer/live/` inside EU4) are **distinct executable artifacts**, provenance uses two explicit bindings rather than forcing identical binary digests:
-1. **Independent qualification provenance:** Binds the mandatory `validation/qualify.py` receipt (`independent: true`, `exact`) to the **immutable candidate source commit SHA** and trusted validator revision/build closure.
+1. **Independent qualification provenance (U14):** Binds the mandatory `validation/qualify.py` receipt (full aggregate **`verdict == "pass"`** with `independent: true` and every mandatory case `status == "exact"` — **never** `"focused-exact"` or a development self-test, noting that the mandatory corpus covers both pixel rendering and function-level semantics) to the **immutable candidate source commit SHA** and trusted validator revision/build closure.
 2. **Live benchmark & target-scope correctness provenance:** Binds the target-scope exactness receipt (`0` mismatched pixels vs. faithful Metal baseline) and all A/B/A trial receipts to the exact **built live renderer dylib SHA-256**, **original EU4 executable SHA-256**, **benchmark workload/scene identity**, **shader bundle SHA-256**, and **rendering/settings configuration SHA-256**.
 
 ### 2.2 Explicit 8-Quantity Statistical Contract (Resolves S25)
@@ -35,7 +35,7 @@ Because the trusted independent qualification executable (`validation/host.mm` l
 | **Uncertainty interval** | Predeclared nonparametric bootstrap 95% confidence interval (or exact sign/Wilcoxon interval for small $N$) around the block-level effect estimate (`ci_low_pct`, `ci_high_pct`, `interval_method`)—distinct from raw sample spread. |
 | **A/A noise floor** | Predeclared 95th-percentile absolute block drift $|S^{\text{AA}}|$ (or upper 95% CI bound) measured from an A/A calibration trial on the same host/thermal state. |
 | **Practical threshold** | Predeclared minimum practically meaningful gain (e.g., $\ge 3\%$ end-to-end frame time or $\ge 10\%$ targeted subsystem cost). |
-| **Tail regression & validity** | Tail regression fails if warm `P95` block-effect upper CI $< 0$ beyond A/A noise; trial is `invalid_trial` on any provenance mismatch, non-exact correctness, broken interleaving, thermal-abort anomaly, or sample overflow. |
+| **Tail regression & validity** | Before the first experiment, explicitly predeclare whether tail-latency acceptance requires (a) no statistically established regression beyond A/A noise, or (b) conservative equivalence evidence that any P95 regression stays below `max_p95_regression_pct` (preferred for frame-time optimization — U14). Trial is `invalid_trial` on any provenance mismatch, non-`pass` qualification, non-exact target scope, broken interleaving, thermal-abort anomaly, or sample overflow. |
 
 - **Consistent acceptance rule (T17):** Accept as `accepted_improvement` iff provenance-bound exactness holds, `median_speedup >= max(min_practical_gain_pct, aa_noise_floor_pct)` (where `aa_noise_floor_pct` is computed directly from `aa_calibration_blocks` receipts rather than an unverified float), `ci_low_pct > 0`, and warm `P95` does not regress beyond the predeclared tail-regression bound. If a particular external profiler (e.g., `xctrace`) is unavailable per E.0c, use the simplest adequate measurement mechanism rather than blocking optimization.
 
@@ -126,7 +126,7 @@ def evaluate_aba_blocks(
 
 ## 4. Verification, Negative Controls, and LOC Accounting
 
-1. **Dual provenance-bound exactness lock:** Mandatory independent qualification (`0` mismatched pixels on immutable candidate commit) + target-scope exactness (`0` mismatched pixels on the exact benchmarked live binary).
+1. **Dual provenance-bound correctness lock (U14):** Full independent qualification (`verdict == "pass"`, `independent: true`, all mandatory rendering and function cases `status == "exact"` on the immutable candidate commit) + target-scope pixel exactness (`0` mismatched pixels on the exact benchmarked live binary).
 2. **Synchronization / hazard control:** Deterministic rapid overwrite + intermediate render-to-texture sampling test for any ring-buffer, pass-coalescing, or multi-in-flight optimization.
 3. **A/A calibration control:** Same binary as A and B establishes the host noise floor before claiming any speedup.
 
@@ -150,9 +150,10 @@ Evidence and resources:
   (qualification commit + live binary SHA-256 + EU4/config digests), interleaved
   A/B/A blocks with cold frames excluded.
 Verification:
-  Exact 0-pixel match on mandatory qualification + live target scope; hazard
-  control; median_speedup >= max(min_practical_gain, aa_noise_floor) derived
-  from A/A receipts, ci_low > 0, and no warm P95 regression beyond bound.
+  Full independent qualification (verdict == "pass", all mandatory cases exact)
+  + 0-pixel live target-scope match; hazard control; median_speedup >=
+  max(min_practical_gain, aa_noise_floor) derived from A/A receipts, ci_low > 0,
+  and predeclared P95 tail-latency bound satisfied.
 Stop/report:
   Revert if exactness regresses or CI spans zero/noise; report SHAs, binary
   digests, A/B/A receipts, CI bounds, exactness receipts, and added/removed/net LOC.

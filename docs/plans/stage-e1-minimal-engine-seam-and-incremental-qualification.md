@@ -175,41 +175,44 @@ void gfx_draw_commit_state(void *const *handle,
 #endif  // EU4_RE_RECONSTRUCTION_GFX_DRAW_HPP
 ```
 
-### 3.2 Narrow Metal Incremental Replay Driver (`renderer/adapter.h` — T06)
+### 3.2 Narrow Metal Incremental Replay Driver (`renderer/adapter.h` — T06 & U02)
 
-Used **only** for admitted workloads within the incremental domain (`eu4_replay_gl_incremental` is deferred until an approved qualification case requires it; dynamic create/update/destroy lifecycle uses a separate typed sequence directly in `validation/host.mm` — S09):
+Used **only** for the selected single-draw authentic workload within the admitted incremental domain (`eu4_replay_gl_incremental` is deferred until consumed; no general observation-schedule converter — U02; dynamic create/update/destroy lifecycle uses a separate typed sequence directly in `validation/host.mm` — S09).
+
+**Zero-duplication orchestration reuse (U02):** `eu4_replay_metal_incremental` **must not copy** `eu4_replay_metal`'s boilerplate. It directly reuses `renderer/adapter_metal.mm`'s existing internal helpers for device/queue creation, derived program loading (`load_program_document` / `load_program_index`), command-buffer submission, target readback, and manifest output (and any helper extracted here is later reused directly in E.3b rather than extracted twice):
 
 ```c
-/* Replay one validated workload strictly within the admitted incremental
- * domain (preserving target-backed texture aliasing and refusing multilevel,
- * compressed, clear, or ordered-recreation workloads with EU4_UNSUPPORTED).
- * `omit_operation == UINT32_MAX` executes all operations; a valid ordinal
- * suppresses ONLY that draw operation as a targeted causality control. */
+/* Replay one validated single-draw workload strictly within the admitted
+ * incremental domain by reusing renderer/adapter_metal.mm's existing device,
+ * queue, program-loading, submission, readback, and manifest helpers.
+ * `omit_operation == UINT32_MAX` executes the draw; `0` suppresses it as the
+ * targeted causality negative control. Refuses outside-domain workloads. */
 Eu4Status eu4_replay_metal_incremental(
     const Eu4Workload *workload, const char *program_path,
     uint32_t omit_operation, const char *out_dir,
-    const Eu4ObservationSchedule *observations, Eu4MetalIdentity *identity,
-    char *reason, size_t reason_size);
+    Eu4MetalIdentity *identity, char *reason, size_t reason_size);
 ```
 
 ---
 
-## 4. Independent Qualification Plan (Resolves S09, S10, T04, T05, T06)
+## 4. Independent Qualification Plan (Resolves S09, S10, T04–T06, U01)
 
-All 10 existing mandatory cases in `validation/qualify.py` remain untouched. Because `validation/qualify.py` selects one `architecture` per case record and dispatches via `COMPILERS[case["kind"]]`, Stage E.1 adds **four concrete single-architecture mandatory cases** (no multi-architecture framework generalization — T05):
+All 10 existing mandatory cases in `validation/qualify.py` remain untouched. Because `validation/qualify.py` selects one `architecture` per case record and dispatches through both `COMPILERS[case["kind"]]` and `RUNNERS[case["kind"]]` (`validation/qualify.py:1621–1626`), Stage E.1 adds **four concrete single-architecture mandatory cases** with **independently established, pinned expected reference images** (T05, U01):
 
-| New Mandatory Case | Case Kind | Architecture | Trusted Verification & Controls |
+| New Mandatory Case | Case Kind | Architecture | Trusted Verification & Pinned Controls |
 | --- | --- | --- | --- |
-| `incremental-metal-draw-x86_64` | `metal-incremental-draw` | `x86_64` | Authentic post-draw reference compared via trusted `compare_pixels()` (`0` mismatched pixels) + targeted single-draw `omit_operation` control. |
-| `incremental-metal-draw-arm64` | `metal-incremental-draw` | `arm64` | Shares case data/reference with `x86_64` case; verified independently on ARM64. |
-| `incremental-metal-lifecycle` | `metal-incremental-lifecycle` | `x86_64` | Typed dynamic lifecycle sequence in trusted `validation/host.mm` emitting intermediate + final `.bgra` images compared by trusted `compare_pixels()` + stale/dead-index refusal + update-omission control. |
-| `engine-seam-gfx-draw` | `metal-engine-draw` | `x86_64` | Trusted `validation/host.mm` drives `gfx_set_constant_buffer` + `gfx_draw_prepare` + `metal_incremental_execute` + `gfx_draw_commit_state` on an **ordinary-uniform** fixture (T04) and writes actual rendered `.bgra` output verified by trusted `compare_pixels()` (never trusting a candidate pass boolean — T05) + 4-quadrant repeated-draw control + null-shader & failed-admission non-commit controls + explicit record of fixture-supplied fields. |
+| `incremental-metal-draw-x86_64` | `metal-incremental-draw` | `x86_64` | Pinned authentic post-draw reference verified via trusted `compare_pixels()` (`0` mismatched pixels) + targeted single-draw `omit_operation` control. |
+| `incremental-metal-draw-arm64` | `metal-incremental-draw` | `arm64` | Shares pinned case data/reference with `x86_64` case; verified independently on ARM64. |
+| `incremental-metal-lifecycle` | `metal-incremental-lifecycle` | `x86_64` | Typed dynamic lifecycle sequence in trusted `validation/host.mm` emitting intermediate + final `.bgra` images compared against independently pinned expected images via trusted `compare_pixels()` + stale/dead-index refusal + update-omission control. |
+| `engine-seam-gfx-draw` | `metal-engine-draw` | `x86_64` | Trusted `validation/host.mm` drives `gfx_set_constant_buffer` + `gfx_draw_prepare` + `metal_incremental_execute` + `gfx_draw_commit_state` on an **ordinary-uniform** fixture (T04) and writes rendered `.bgra` output verified against an independently pinned 4-quadrant reference via trusted `compare_pixels()` (never trusting a candidate pass boolean) + null-shader & failed-admission non-commit controls + explicit record of fixture-supplied fields. |
 
-**Build-closure and dispatch updates in `validation/qualify.py`:**
-- `ALLOWLIST`: add `renderer/engine/gfx_draw.hpp`, `renderer/engine/gfx_draw.cpp`.
-- `TRUSTED_ABI`: add `renderer/engine/gfx_draw.hpp`.
-- `compile_metal`: compile and link `candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"` and `candidate_sources / "renderer/engine/gfx_draw.cpp"` with trusted `validation/host.mm`, `renderer/adapter_metal.mm`, and `renderer/workload.mm` (no `compile_gl` changes needed — T06).
-- `COMPILERS` & case runner dispatch: register `metal-incremental-draw`, `metal-incremental-lifecycle`, and `metal-engine-draw` pointing to `compile_metal` and invoking `metal-host` with explicit mode flags (`--incremental`, `--incremental-lifecycle`, `--engine-draw`) whose `.bgra` outputs are verified by trusted `compare_pixels()`.
+**Development & trusted build-closure updates (U01):**
+- **`CMakeLists.txt` (`eu4-metal-host`, lines 44–46):** Add `renderer/engine/gfx_set_constant_buffer.cpp` and `renderer/engine/gfx_draw.cpp` so the single development/trusted host links cleanly in both CMake and `validation/qualify.py` (no second engine host executable).
+- **`validation/qualify.py`:**
+  - `ALLOWLIST`: add `renderer/engine/gfx_draw.hpp`, `renderer/engine/gfx_draw.cpp`.
+  - `TRUSTED_ABI`: add `renderer/engine/gfx_draw.hpp`.
+  - `compile_metal`: compile and link `candidate_sources / "renderer/engine/gfx_set_constant_buffer.cpp"` and `candidate_sources / "renderer/engine/gfx_draw.cpp"` with trusted `validation/host.mm`, `renderer/adapter_metal.mm`, and `renderer/workload.mm`.
+  - **`COMPILERS` and `RUNNERS`:** Register `metal-incremental-draw`, `metal-incremental-lifecycle`, and `metal-engine-draw` in **both** `COMPILERS` (pointing to `compile_metal`) and `RUNNERS` (reusing existing `run_metal_draws` / `compare_pixels` / observation verification helpers with explicit host mode flags `--incremental`, `--incremental-lifecycle`, `--engine-draw`).
 
 ### Distinct-Region Repeated-Draw Control (S08, T04)
 The 4-draw dirty-flag test renders into **four non-overlapping quadrants** of one target using **ordinary uniforms** (`Eu4DrawOperation.uniforms`, not `Eu4Program.constants`):
@@ -244,9 +247,10 @@ Base and objective:
   mandatory incremental & engine-seam Metal cases in validation/qualify.py.
 Scope and owner:
   renderer/engine/gfx_draw.{hpp,cpp} (pure C++, no Metal headers),
-  renderer/adapter.{h,_metal.mm}, validation/host.mm, validation/qualify.py
-  (ALLOWLIST/TRUSTED_ABI/compile_metal/COMPILERS), and targeted unit tests.
-  No live hooks, no GL incremental replay adapter, no general ordered converter.
+  renderer/adapter.{h,_metal.mm} (reusing existing Metal orchestration),
+  CMakeLists.txt (eu4-metal-host), validation/host.mm, validation/qualify.py
+  (ALLOWLIST/TRUSTED_ABI/compile_metal/COMPILERS/RUNNERS + pinned references),
+  and targeted unit tests. No live hooks, no GL incremental replay adapter.
 Evidence and resources:
   E.0a draw, vertex-slot & uniform-retention note; retained incremental
   fixtures. Requires operator approval for +410-575 net LOC & validator update.
