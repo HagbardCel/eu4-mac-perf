@@ -463,3 +463,31 @@ to the qualified implementation and approved validator revision **`0032129b`**
   SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`).
   This stage-specific exception does not relax `AGENTS.md` §8 for subsequent
   stages.
+
+
+## Stage E.2a census
+
+Measured against accepted E.1 merge `6a8b0784` (38,109 maintained LOC).
+Implementation `c67d8c49` adds **536 net LOC**, for **38,645** maintained LOC
+under the operator-approved +650 exception. Attachment allocation and clear
+preparation/encoding were extracted into shared paths. The lifecycle extension
+uses the existing trusted executable, shader fixture and expected-image
+comparison.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Shared workload admission | 45 | 23 | +22 |
+| Metal backend and ABI | 472 | 197 | +275 |
+| OpenGL admission compatibility | 4 | 1 | +3 |
+| Trusted qualification host, fixture and case | 241 | 6 | +235 |
+| Direct native test | 2 | 1 | +1 |
+| **Total** | **764** | **228** | **+536** |
+
+By purpose, scientific production adds 300 net lines, maintained controls add
+230 (including 229 in the trusted host and fixture), and the qualifier's
+reference and fixture declarations add 6. The backend and workload changes
+used fewer lines than the plan's upper estimates. The controls used more to
+exercise the ordered refusal, retaining command buffers, masked/scissored and
+ineffective clears, and target retirement before a queued sampling completes.
+The Metal build includes 257 net candidate implementation lines and 40 net
+lines in the reviewed Metal header and trusted workload admission.

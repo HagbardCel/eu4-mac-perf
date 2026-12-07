@@ -4,6 +4,23 @@ Functional status of the current repository. Evidence tiers, qualification
 scope and limitations are stated once here; other documents link to this
 section.
 
+## Stage E.2a incremental Metal lifecycle and clear
+
+The [incremental backend](knowledge/renderer/incremental_execution.md) admits
+empty Metal seeds, dynamic targets and programs, and canonical clear operations.
+The existing synthetic `incremental-metal-lifecycle` case retains the E.1
+sequence and adds empty-context texture creation and retirement, clear
+definedness per attachment, target alias sampling and retirement during a queued
+submission, and sticky failure. The alias observation is magenta after a masked
+red clear over sampled blue and blue when that clear is omitted. Each run expects
+eight exact observations, nine submissions and nine draws.
+
+This lifecycle extension is candidate evidence. Independent qualification
+requires approval of the [updated trusted validator](plans/stage-e2-incremental-clear-and-demand-driven-resources.md)
+and the full gate in separate clean checkouts. The E.1 receipt below applies to
+its recorded source revision. The engine `_GfxClear` seam is conditional on
+an engine caller requiring it and verification of the original ABI.
+
 ## Stage E.1 minimal engine seam and incremental qualification
 
 Stage E.1 adds the pure C++20 `_GfxDraw` preparation/commit seam
@@ -18,7 +35,7 @@ qualification cases alongside the ten existing ordered/function cases.
 | Synthetic `_GfxDraw` seam fixture | `engine-seam-gfx-draw` exercises `gfx_draw_prepare`/`gfx_draw_commit_state` across a 4-region dirty/clean/retain/CPU-mutation control with pre/post-prepare byte-exact non-mutation snapshots, explicit count override, coherent 10-vec4 canary guard, null-shader no-op, complete unit-0 `MapSampler` prepare check, refused `program=99` intermediate readback `after-refusal.bgra` (red A/A top, black bottom) on `cmd1`, and final `result.bgra` A/A/B/B on `cmd2` (`submissions=2, encoded_draws=4`). Synthetic evidence only. |
 | Fault-injection & unit controls | Temporary fault injections (reverted cleanly) demonstrated that encoding the refused draw into `cmd1` fails `after-refusal.bgra` (`4` green pixels in bottom-left) while leaving `result.bgra` exact; bypassing the 9-vec4 capacity limit triggers ASan `heap-buffer-overflow` and fails host/unit canary checks (`"10-vec4 canary control failed"`); and restoring fall-through dirty clearing fails `"invalid commit leaves dirty flags and retained untouched"`. All `arm64`/`x86_64` Release builds, `--engine-draw-unit` on both archs, `10/10` DSH tests, and `142` Python tests (`138` passed, `4` unprovisioned Ghidra/Java skips) pass on the qualified revision. |
 | Independent qualification | Aggregate **`pass`**, all **14 of 14** mandatory cases `exact`, `independent: true`, `focused: false`. Candidate and approved clean validator both at `0032129b06c2414661ab9f1dbdb38989f95559b3` in distinct clean checkouts (`/private/tmp/eu4-e1-cand-0032129b` and `/private/tmp/eu4-e1-val-0032129b`). Receipt: `$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`, SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`. |
-| Approved source-budget exception | Operator-approved Stage E.1 exception: **`+2,079` net LOC** over `f473d4ed` (`38,109` maintained LOC; `+401` scientific candidate closure in `gfx_draw.{hpp,cpp}`; [budget.md](budget.md#stage-e1-approved-census-and-budget-exception)). Follow-up commits on `feat/stage-e1` are documentation-only; PR #346 remains open pending explicit merge authorization. |
+| Approved source-budget exception | Operator-approved Stage E.1 exception: **`+2,079` net LOC** over `f473d4ed` (`38,109` maintained LOC; `+401` scientific candidate closure in `gfx_draw.{hpp,cpp}`; [budget.md](budget.md#stage-e1-approved-census-and-budget-exception)). The documentation-only follow-ups were included in PR #346, merged at `6a8b0784`. |
 
 <a id="continuous-rendering-acquisition-draft"></a>
 
