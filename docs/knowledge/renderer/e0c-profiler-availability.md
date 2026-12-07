@@ -30,11 +30,26 @@ GPU times after completion, and measure observer overhead and A/A noise on that
 baseline. Command-buffer duration alone does not establish frame duration.
 Metal System Trace and live EU4 profiling remain untested.
 
-The standalone probe source, report and trace exports are retained under
-`$EU4_EVIDENCE_ROOT/research/live-metal-feasibility.hGpWSu/profiler/`. The
-probe was built with Xcode Clang for `x86_64` with debug information and
-`-O2 -fno-inline`, linking Foundation and Metal. The exports can be checked
-against these SHA-256 digests.
+The probe source, report and trace exports are retained under
+`$EU4_EVIDENCE_ROOT/research/live-metal-feasibility.hGpWSu/profiler/`.
+These are the invocations from the experiment, with the original PIDs
+represented by the process variables.
+
+```sh
+xcrun clang -arch x86_64 -g -O2 -fno-inline -fobjc-arc -framework Foundation -framework Metal -o probe probe.m
+./probe | tee gpu.txt
+
+./probe 24 > sample-process.txt & sample_pid=$!
+sample "$sample_pid" 3 1 -file sample.txt > sample.stdout 2> sample.stderr
+
+./probe 24 > trace-process.txt & trace_pid=$!
+xcrun xctrace record --no-prompt --template 'Time Profiler' --attach "$trace_pid" --time-limit 5s --output probe.trace > trace.stdout 2> trace.stderr
+xcrun xctrace export --input probe.trace --toc --output toc.xml
+xcrun xctrace export --input probe.trace --xpath '/trace-toc/run/data/table[@schema="time-profile"]' --output cpu.xml
+```
+
+The two CPU probes were stopped and reaped separately after their respective
+sampler and recorder returned. Verify the retained exports against these digests.
 
 | Record | SHA-256 |
 | --- | --- |

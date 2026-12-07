@@ -1,6 +1,6 @@
 # Step 2 — Measurement-Driven Metal Optimization (Loop B)
 
-**Status:** Proposed stage plan; begins only after a pinned faithful Metal workload exists and E.0c confirms host profiling availability on x86-64 under Rosetta.  
+**Status:** Proposed stage plan; begins after a pinned faithful Metal workload exists. E.0c verified profiling signals on this x86-64 Rosetta host.
 **Depends on:** [Stage E.0c (Rosetta profiler availability)](../knowledge/renderer/e0c-profiler-availability.md) and Stage E.4 / Phase F (pinned faithful Metal baseline; a tightly scoped fixed-workload optimization may run earlier by explicit operator approval without delaying live integration).
 
 ---
@@ -10,10 +10,8 @@
 Optimize measured EU4 rendering performance on Apple Silicon (x86-64 EU4 under Rosetta driving native Metal) while locking every candidate to **exact (`0` mismatched pixels)** agreement against the pinned faithful Metal baseline.
 
 - **No second renderer:** All optimizations evolve the single `renderer/metal/backend.mm` (and `renderer/live/` if submission-bound).
-- **Least intrusive measurement first (Agreed R31):**
-  1. External profiling (`sample`, `xctrace` per E.0c) for hotspot attribution without modifying the renderer.
-  2. Minimal aggregate phase timing only if external tools cannot separate CPU encode/submit vs. GPU duration.
-  3. Conditional per-frame timing retention *only* if recurring automated A/B/A trials require it (§3.2).
+- E.0c verified external CPU profiling and native Metal command-buffer timestamps under Rosetta. Use the external profilers for exploratory hotspot attribution. The verified modes lack the paired per-frame metrics required for automated A/B/A trials.
+- When Step 2 starts, inspect the faithful baseline for adequate timing surfaces and reuse them. Add minimal opt-in instrumentation only for demonstrated gaps. Measure observer overhead and baseline variability before accepting optimization results.
 
 ---
 
@@ -37,7 +35,7 @@ Because the trusted independent qualification executable (`validation/host.mm` l
 | **Practical threshold** | Predeclared minimum practically meaningful gain (e.g., $\ge 3\%$ end-to-end frame time or $\ge 10\%$ targeted subsystem cost). |
 | **Tail regression & validity** | Before the first experiment, explicitly predeclare whether tail-latency acceptance requires (a) no statistically established regression beyond A/A noise, or (b) conservative equivalence evidence that any P95 regression stays below `max_p95_regression_pct` (preferred for frame-time optimization — U14). Trial is `invalid_trial` on any provenance mismatch, non-`pass` qualification, non-exact target scope, broken interleaving, thermal-abort anomaly, or sample overflow. |
 
-- **Consistent acceptance rule (T17):** Accept as `accepted_improvement` iff provenance-bound exactness holds, `median_speedup >= max(min_practical_gain_pct, aa_noise_floor_pct)` (where `aa_noise_floor_pct` is computed directly from `aa_calibration_blocks` receipts rather than an unverified float), `ci_low_pct > 0`, and warm `P95` does not regress beyond the predeclared tail-regression bound. If a particular external profiler (e.g., `xctrace`) is unavailable per E.0c, use the simplest adequate measurement mechanism rather than blocking optimization.
+- **Consistent acceptance rule (T17):** Accept as `accepted_improvement` iff provenance-bound exactness holds, `median_speedup >= max(min_practical_gain_pct, aa_noise_floor_pct)` (where `aa_noise_floor_pct` is computed directly from `aa_calibration_blocks` receipts rather than an unverified float), `ci_low_pct > 0`, and warm `P95` does not regress beyond the predeclared tail-regression bound. If host profiling availability changes, retain the simplest adequate measurement surface for the trial.
 
 ### 2.3 Optimization Hypotheses (Ordered Strictly by Measured Bottleneck — Resolves S25)
 These are **unranked hypotheses** prioritized solely by where E.0c/Step 2 measurements show actual end-to-end frame time is spent (if submission serialization dominates, multi-in-flight frames may be investigated *first*, subject to explicit resource-lifetime proof):
@@ -53,9 +51,9 @@ These are **unranked hypotheses** prioritized solely by where E.0c/Step 2 measur
 
 | Component | Classification | Owner / Location |
 | --- | --- | --- |
-| External OS profilers (`sample`, `xctrace`) | **Evidence-dependent** (verified by E.0c; simplest adequate path used if unavailable — T17) | Host OS / Xcode |
+| External OS profilers (`sample`, `xctrace`) | **Existing verified** for exploratory CPU attribution on the tested host | Host OS / Xcode |
 | Minimal A/B/A trial analyzer (`evaluate_aba_blocks`) | **Evidence-dependent / Deferred** (finalized before first Step 2 experiment) | `tools/` (minimal analysis script when Step 2 starts) |
-| Opt-in per-frame timing accumulator (`perf_probe.h`) | **Evidence-dependent / Deferred** (implemented only if E.0c shows external tools cannot automate per-frame warm/cold & GPU timestamps) | `renderer/metal/` (only if needed) |
+| Opt-in per-frame timing | **Evidence-dependent / Deferred** (scoped to gaps demonstrated on the faithful baseline) | `renderer/metal/` (only if needed) |
 
 ### 3.1 Deferred Trial Analysis Contract (Finalized Before First Step 2 Experiment — T17)
 
@@ -116,11 +114,9 @@ def evaluate_aba_blocks(
     ...
 ```
 
-### 3.2 Deferred Opt-In Frame Timing Probe Sketch (Conditional on E.0c)
-*Not implemented ahead of E.0c.* If E.0c shows external profiling cannot supply automated per-frame warm/cold-separated CPU encode/submit and GPU metrics for A/B/A trials, introduce a small opt-in accumulator in `renderer/metal/` that:
-- Preallocates a fixed ring (explicitly acknowledging small nonzero CPU/callback overhead).
-- Synchronizes completion callbacks on a dedicated serial queue / atomic ring slot.
-- Separately records **elapsed GPU span** (`max(GPUEndTime) - min(GPUStartTime)`) and **cumulative GPU work** (`sum(GPUEndTime - GPUStartTime)`) across all command buffers of a frame, marking invalid/zero Metal timestamps `gpu_timestamp_valid = false` / `-1.0 ms`.
+### 3.2 Faithful Baseline Timing Surfaces
+
+Check existing signals against the predeclared frame boundaries and required warm/cold, CPU encode, submit, completion, and GPU metrics. Reuse any adequate surface. If a gap remains, scope opt-in collection to the missing events and measure its overhead on the faithful baseline. When command-buffer timestamps are used, read them after completion and preserve elapsed GPU span and cumulative GPU work as distinct quantities. Record unavailable timestamps explicitly.
 
 ---
 
@@ -131,7 +127,7 @@ def evaluate_aba_blocks(
 3. **A/A calibration control:** Same binary as A and B establishes the host noise floor before claiming any speedup.
 
 **LOC & retirement accounting (`AGENTS.md` §8):**
-- **Added:** `0` LOC until Step 2 starts; minimal A/B/A analysis script (`80–120` LOC enabling) + conditional opt-in probe only if E.0c proves external tools insufficient (`100–140` LOC). Individual optimization PRs in `renderer/metal/backend.mm` target net-neutral or net-negative LOC where redundant paths are removed.
+- **Added:** `0` LOC until Step 2 starts; minimal A/B/A analysis script (`80–120` LOC enabling) + conditional opt-in instrumentation only for demonstrated baseline gaps (`100–140` LOC). Individual optimization PRs in `renderer/metal/backend.mm` target net-neutral or net-negative LOC where redundant paths are removed.
 - **Removed:** Revert any candidate returning `no_significant_gain`; remove superseded slow paths in the same PR.
 
 ---
