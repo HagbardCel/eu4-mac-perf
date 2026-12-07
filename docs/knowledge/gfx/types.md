@@ -40,7 +40,7 @@ These are separate allocations. They are not views of the master.
 | Object | Size | Contents that are supported | Source |
 | --- | --- | --- | --- |
 | Texture or render-target header | `0x44` | Zeroed on create. Name at `+4`. Description fields from `+0x28`. Framebuffer and renderbuffer names at `+8`, `+0xc`, `+0x10`, `+0x14` | [create texture](textures/_GfxCreateTexture.md), [clear texture](textures/_GfxClearTexture.md) |
-| Shader object | `0x78` | Program name at `+0`, stage handles at `+4`/`+8`, draw layout pointer/count at `+0x10`/`+0x18`, and six upload locations from `+0x1c` | [draw helper](e0a-draw-abi.md#vertex-layout-and-effective-buffer), [uniform interface](e0a-draw-abi.md#constant-data-and-retention) |
+| Shader object | `0x78` | GL program at `+0x00`, stages at `+0x04/+0x08`, attribute pointer and count at `+0x10/+0x18`, six ordinary locations at `+0x1c–+0x30`, sixteen fragment-sampler locations at `+0x34–+0x70`, and vertex-sampler location at `+0x74`. The locations are signed dwords. | [draw helper](e0a-draw-abi.md#vertex-layout-and-effective-buffer), [link writes and readers](../renderer/e0b-shader-discovery.md#original-link-postconditions) |
 | Vertex-buffer header | `0xc` | Stride at `+0`, vertex count at `+4` and GL buffer name at `+8` | [create vertex buffer](buffers/_GfxCreateVertexBuffer.md) |
 | Index-buffer header | `8` | Count, and a GL buffer name at `+4` | [create index buffer](buffers/_GfxCreateIndexBuffer.md) |
 | Constant-buffer header | `0x10` | Dword count, and a CPU pointer at `+8`. No GL name | [create constant buffer](buffers/_GfxCreateConstantBuffer.md) |
