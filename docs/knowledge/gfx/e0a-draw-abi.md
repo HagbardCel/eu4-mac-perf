@@ -184,7 +184,7 @@ void gfx_draw_commit_state(
 
 | Type | Contents and owner |
 | --- | --- |
-| `GfxDrawInputs` | Read-only caller-owned view of the complete master and readable shader range, explicit shader/program, target/index and slot-0 buffer/index pairs, the canonical `Eu4Program` descriptor for that program index, typed slot-0 attribute layout and element offset, full `Eu4State`, optional sampler and texture binding (zero or one of each), and slot-1 linked metadata (location, `UNIFORM1[0]`, float vec4 extent) with expected CB header and CPU payload views. |
+| `GfxDrawInputs` | Read-only caller-owned view of the complete master and readable shader range, explicit shader/program, target/index and slot-0 buffer/index pairs, the canonical `Eu4Program` descriptor for that program index, typed slot-0 attribute layout and element offset, full `Eu4State`, optional sampler and texture binding (zero or one of each), and slot-1 linked metadata (location and float vec4 extent, with canonical `UNIFORM1[0]` derived internally by `gfx_draw`) with expected CB header and CPU payload views. |
 | `GfxRetainedUniforms` | Caller-owned, initially empty. Holds initialized state, the fixture shader pointer and program index, effective byte extent and owned bytes up to 144. An initialized record with another identity or incompatible extent is refused with `EU4_UNSUPPORTED` on either path. |
 | `GfxDrawScratch` | Caller-owned writable storage for one attribute, one ordinary uniform, one sampler, one texture binding and 144 bytes of uniform storage with a used extent. |
 | `GfxDrawPrepared` | Caller-owned operation-presence bit, the typed operation borrowing scratch, and the pending clears for `+0x128` and `+0x170`. A dirty upload also carries the program identity and effective extent for committing the scratch snapshot. |
@@ -264,13 +264,13 @@ buffer through the backend lifecycle leaves its attribute binding intact.
 state untouched. On `EU4_OK` from `metal_incremental_execute`, admission
 and encoding have succeeded. The caller consumes the prepared draw once
 by calling commit before scratch reuse, while the master pointer and
-relevant inputs remain stable. Commit copies a pending dirty uniform
-snapshot into owned retention before clearing eligible dirty bytes. A
-no-op, refusal or omitted draw has no commit. The adapter or trusted host
-then submits and checks asynchronous completion. A completion error
-invalidates execution and its qualification result. Discard that execution
-state and any outputs. The seam provides no rollback or resumption of that
-state.
+relevant inputs remain stable. Commit validates the pending snapshot extent
+and master pointer before mutating `retained` or clearing eligible dirty bytes
+(invalid snapshots leave both untouched). A no-op, refusal or omitted draw has
+no commit. The adapter or trusted host then submits and checks asynchronous
+completion. A completion error invalidates execution and its qualification
+result. Discard that execution state and any outputs. The seam provides no
+rollback or resumption of that state.
 
 ### Four-region engine control
 
@@ -313,13 +313,18 @@ After A is committed and B is rebound with the dirty byte set, prepare
 the pending B and substitute an out-of-range program index in a copy
 of its operation. Require `EU4_INVALID_INPUT` from
 `metal_incremental_execute` before encoding and skip commit. Compare
-master and retained snapshots and require zero draws from the refusal.
-Prepare B again
+master and retained snapshots, submit the first command buffer and read
+back `after-refusal.bgra` (expecting opaque black in the lower half) before
+encoding Regions 3 and 4 on a second command buffer (`submissions = 2`,
+`encoded_draws = 4`) so any unintended GPU side effect cannot be masked by
+Region 3. Prepare B again
 with the correct index for the third region. A ten-vec4 fixture input must
 return `EU4_UNSUPPORTED` before writing outside scratch. Check adjacent
-canaries and that the returned result carries no operation. These
-assertions and the exact A/A/B/B image are required by the same case.
+canaries and that the returned result carries no operation. These assertions, `after-refusal.bgra` and the exact `result.bgra` A/A/B/B image
+are required by the same case.
 
-The scoped seam and fixture are ready for separate E.1 operator and
-validator-closure review. Authentic engine-entry state and program
-lifetime coverage would require further evidence for live integration.
+Implemented and development-verified through the Stage E.1 corrective pass
+(`--self-test`, 14/14 cases `exact`); independent aggregate qualification and
+operator approval of the revised complexity envelope remain pending. Authentic
+engine-entry state and program lifetime coverage would require further
+evidence for live integration.

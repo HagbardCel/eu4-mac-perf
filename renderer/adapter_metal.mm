@@ -413,10 +413,10 @@ static Eu4Status submit_command(id<MTLCommandBuffer> command, char *reason,
     return EU4_OK;
 }
 
-static Eu4Status create_device_and_queue(Eu4MetalIdentity *identity,
-                                         id<MTLDevice> *device_out,
-                                         id<MTLCommandQueue> *queue_out,
-                                         char *reason, size_t reason_size) {
+Eu4Status eu4_metal_open_queue(Eu4MetalIdentity *identity,
+                               id<MTLDevice> *device_out,
+                               id<MTLCommandQueue> *queue_out, char *reason,
+                               size_t reason_size) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (device == nil) {
         snprintf(reason, reason_size, "no Metal device is available");
@@ -478,27 +478,49 @@ static Eu4Status encode_target_blit(id<MTLDevice> device,
 }
 
 static Eu4Status readback_shared_target(id<MTLTexture> output_texture,
-                                        const Eu4Target *output,
-                                        const char *out_dir, char *reason,
+                                        uint32_t width, uint32_t height,
+                                        const char *out_dir,
+                                        const char *filename, char *reason,
                                         size_t reason_size) {
-    return readback_result(
-        output->width, output->height, out_dir,
+    return readback_named(
+        width, height, out_dir, filename,
         [&](uint8_t *pixels) {
             /* Read the actual declared output target, never a copy. */
             if (output_texture == nil ||
-                output_texture.storageMode != MTLStorageModeShared) {
+                output_texture.storageMode != MTLStorageModeShared ||
+                output_texture.width != width ||
+                output_texture.height != height) {
                 snprintf(reason, reason_size,
                          "the colour target is not directly readable");
                 return EU4_UNSUPPORTED;
             }
             [output_texture getBytes:pixels
-                         bytesPerRow:(NSUInteger)output->width * 4u
-                          fromRegion:MTLRegionMake2D(0, 0, output->width,
-                                                     output->height)
+                         bytesPerRow:(NSUInteger)width * 4u
+                          fromRegion:MTLRegionMake2D(0, 0, width, height)
                          mipmapLevel:0];
             return EU4_OK;
         },
         reason, reason_size);
+}
+
+Eu4Status eu4_metal_submit_and_read(
+    Eu4MetalResources *resources, id<MTLCommandBuffer> command, uint32_t target,
+    uint32_t width, uint32_t height, const char *out_dir, const char *filename,
+    uint32_t *submissions, char *reason, size_t reason_size) {
+    id<MTLTexture> texture = nil;
+    Eu4Status status = metal_prepare_readback(resources, target, command,
+                                              &texture, reason, reason_size);
+    if (status == EU4_OK) status = submit_command(command, reason, reason_size);
+    if (status == EU4_OK) {
+        if (submissions != NULL) (*submissions)++;
+        status = metal_incremental_complete(resources, command, reason,
+                                            reason_size);
+    }
+    if (status == EU4_OK) {
+        status = readback_shared_target(texture, width, height, out_dir,
+                                        filename, reason, reason_size);
+    }
+    return status;
 }
 
 static Eu4Status replay(const Eu4Workload *workload,
@@ -517,8 +539,8 @@ static Eu4Status replay(const Eu4Workload *workload,
     }
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
-    status = create_device_and_queue(identity, &device, &queue, reason,
-                                     reason_size);
+    status = eu4_metal_open_queue(identity, &device, &queue, reason,
+                                  reason_size);
     if (status != EU4_OK) return status;
     Eu4MetalResources *resources = NULL;
     status = metal_prepare(device, workload, programs, program_count,
@@ -612,8 +634,9 @@ static Eu4Status replay(const Eu4Workload *workload,
         }
     }
     if (status == EU4_OK) {
-        status = readback_shared_target(output_texture, output, out_dir, reason,
-                                        reason_size);
+        status = readback_shared_target(output_texture, output->width,
+                                        output->height, out_dir, "result.bgra",
+                                        reason, reason_size);
     }
     if (observations != NULL && observations->count > 0) {
         NSMutableArray *records = [NSMutableArray array];
@@ -750,22 +773,9 @@ Eu4Status eu4_replay_metal_incremental(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "incremental Metal replay expects one draw operation");
     }
-    const Eu4DrawOperation *draw = &workload->operations[0].value.draw;
-    if (workload->output_target != 0 || draw->target != 0 ||
-        draw->program != 0 || draw->draw.indexed ||
-        workload->target_count != 1 || workload->program_count != 1 ||
-        workload->buffer_count != 1 || workload->texture_count != 1 ||
-        draw->attribute_count != 1 || draw->attributes == NULL ||
-        !draw->attributes[0].enabled || draw->attributes[0].constant ||
-        draw->attributes[0].buffer_index != 0 ||
-        draw->uniform_count != 1 || draw->uniforms == NULL ||
-        draw->sampler_count != 1 || draw->samplers == NULL ||
-        draw->samplers[0].unit != 0 ||
-        draw->texture_binding_count != 1 || draw->texture_bindings == NULL ||
-        draw->texture_bindings[0].unit != 0 ||
-        draw->texture_bindings[0].texture_index != 0) {
+    if (workload->target_count != 1 || workload->output_target != 0) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "draw outside narrow incremental replay scope");
+                          "incremental Metal replay requires a single output target");
     }
     const Eu4Target *target0 = &workload->targets[0];
     if (target0->color_texture >= 0) {
@@ -773,12 +783,44 @@ Eu4Status eu4_replay_metal_incremental(
                           "render-target texture aliases are outside narrow "
                           "incremental scope");
     }
+    if (target0->initialization != EU4_ATTACHMENT_SEED ||
+        target0->initial_layout != EU4_LAYOUT_BGRA8 || target0->samples != 1 ||
+        target0->srgb || target0->internal_format != 0x8058u ||
+        target0->color_bits[0] != 8 || target0->color_bits[1] != 8 ||
+        target0->color_bits[2] != 8 || target0->color_bits[3] != 8 ||
+        target0->depth_bits != 0 || target0->stencil_bits != 0) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "incremental replay requires a seeded single-sample "
+                          "linear RGBA8 target without depth or stencil");
+    }
+    const Eu4DrawOperation *draw = &workload->operations[0].value.draw;
+    if (draw->target != 0 || draw->program != 0 || draw->draw.indexed ||
+        draw->draw.instance_count != 1 || workload->program_count != 1 ||
+        workload->buffer_count != 1 || workload->texture_count != 1 ||
+        draw->attribute_count != 1 || draw->attributes == NULL ||
+        !draw->attributes[0].enabled || draw->attributes[0].constant ||
+        draw->attributes[0].integer || draw->attributes[0].divisor != 0 ||
+        draw->attributes[0].stride <= 0 ||
+        draw->attributes[0].buffer_index != 0 || draw->uniform_count != 1 ||
+        draw->uniforms == NULL ||
+        draw->uniforms[0].scalar != EU4_UNIFORM_FLOAT ||
+        draw->uniforms[0].rows == 0 || draw->uniforms[0].rows > 4 ||
+        draw->uniforms[0].columns != 1 || draw->sampler_count != 1 ||
+        draw->samplers == NULL || draw->samplers[0].unit != 0 ||
+        draw->texture_binding_count != 1 || draw->texture_bindings == NULL ||
+        draw->texture_bindings[0].unit != 0 ||
+        draw->texture_bindings[0].texture_index != 0) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "draw outside narrow incremental replay scope");
+    }
 
     const Eu4Texture *tex0 = &workload->textures[0];
     if (tex0->target != 0x0DE1u || tex0->base_level != 0 ||
         tex0->max_level < tex0->base_level || tex0->level_count != 1 ||
         tex0->levels == NULL || tex0->levels[0].level != 0 ||
         tex0->levels[0].compressed ||
+        tex0->levels[0].internal_format != 0x8058u ||
+        tex0->levels[0].layout != EU4_LAYOUT_RGBA8 ||
         draw->texture_bindings[0].sampler.min_filter != 0x2600u) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "sampled texture outside narrow incremental scope");
@@ -813,8 +855,8 @@ Eu4Status eu4_replay_metal_incremental(
 
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
-    status = create_device_and_queue(identity, &device, &queue, reason,
-                                     reason_size);
+    status = eu4_metal_open_queue(identity, &device, &queue, reason,
+                                  reason_size);
     if (status != EU4_OK) {
         eu4_metal_release_programs(holder);
         return status;
@@ -845,8 +887,8 @@ Eu4Status eu4_replay_metal_incremental(
 
     id<MTLCommandBuffer> command = nil;
     id<MTLBuffer> restore_buffer = nil;
-    id<MTLTexture> output_texture = nil;
     uint32_t local_draws = 0;
+    uint32_t submissions = 0;
     if (status == EU4_OK) {
         command = [queue commandBuffer];
         if (command == nil) {
@@ -870,24 +912,14 @@ Eu4Status eu4_replay_metal_incremental(
         if (status == EU4_OK) local_draws = 1;
     }
     if (status == EU4_OK) {
-        status = metal_prepare_readback(resources, 0, command, &output_texture,
-                                        reason, reason_size);
+        status = eu4_metal_submit_and_read(
+            resources, command, 0, target0->width, target0->height, out_dir,
+            "result.bgra", &submissions, reason, reason_size);
     }
     if (status == EU4_OK) {
-        status = submit_command(command, reason, reason_size);
-    }
-    if (status == EU4_OK) {
-        if (identity != NULL) identity->submissions = 1;
-        status = metal_incremental_complete(resources, command, reason,
-                                            reason_size);
-    }
-    if (status == EU4_OK) {
+        if (identity != NULL) identity->submissions = submissions;
         status = write_named(out_dir, "restore.bgra", restore_buffer.contents,
                              restore_buffer.length, reason, reason_size);
-    }
-    if (status == EU4_OK) {
-        status = readback_shared_target(output_texture, target0, out_dir,
-                                        reason, reason_size);
     }
     if (status == EU4_OK && encoded_draws != NULL) {
         *encoded_draws = local_draws;

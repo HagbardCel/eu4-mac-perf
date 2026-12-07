@@ -126,6 +126,15 @@ Eu4Status eu4_metal_load_programs(const char *program_path,
                                   size_t *table_count, char *reason,
                                   size_t reason_size);
 void eu4_metal_release_programs(Eu4MetalProgramTable *table);
+
+Eu4Status eu4_metal_open_queue(Eu4MetalIdentity *identity,
+                               id<MTLDevice> *device_out,
+                               id<MTLCommandQueue> *queue_out, char *reason,
+                               size_t reason_size);
+Eu4Status eu4_metal_submit_and_read(
+    Eu4MetalResources *resources, id<MTLCommandBuffer> command, uint32_t target,
+    uint32_t width, uint32_t height, const char *out_dir, const char *filename,
+    uint32_t *submissions, char *reason, size_t reason_size);
 #endif
 
 #ifdef __cplusplus

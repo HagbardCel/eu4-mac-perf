@@ -69,6 +69,7 @@ SYNTHETIC_REF_HASHES = {
     "centre_blue": "c933ff337c06696e4dbac8e14600be87d7d8afec7f60faf4b2d7aad4cb846805",
     "full_red": "40ec232d5d5d799b4ef08c2459b1109491948123c89ebf704636d85aede601d6",
     "aabb": "c95f07c8991217a06951d6dcaeeb9630197fad59401f549b6e7f857b80567507",
+    "aa_black": "2239f51eab1f6aaa7bc49be4f1c8367d60f7e1fb140d9bededd1dfdf0b9eaa5a",
 }
 
 ENGINE_VERTEX_GLSL = (
@@ -85,10 +86,10 @@ ENGINE_TRANSLATION_INPUT_SHA256 = (
 
 TYPED_FIXTURE_SOURCES = {
     "validation/lifecycle_fixture.h": (
-        "92a38eec9d9c6d874fc15da0ff1a73c45ae6ef1173c494ba2f0d5686a48fdd8f"
+        "3bfbfa07ae4a13e5f4bfd7e53d973208fa76e8fc730eed34db34cd48ecda67bf"
     ),
     "validation/host.mm": (
-        "16fb9bc587c0a48f0d4a2bf8741622a895451974db91caf062bbeeb5d4020589"
+        "76b7a8d58bbe9e35a94dad65edb0028705f87e3626ba9fbec0831b85eb485b61"
     ),
 }
 
@@ -267,11 +268,8 @@ CASES["offscreen-metal-translated"] = {
 
 for _arch in ("x86_64", "arm64"):
     CASES[f"incremental-metal-draw-{_arch}"] = {
-        **{key: CASES["offscreen-isolated-capture"][key] for key in (
-            "evidence_tier", "workload", "input_sha256", "import_sha256",
-            "reference", "seed", "pixels", "contribution", "macos_build")},
+        **CASES["offscreen-metal-translated"],
         "kind": "incremental-metal-draw",
-        "translated": True,
         "architecture": _arch,
     }
 
@@ -286,43 +284,23 @@ CASES["incremental-metal-lifecycle"] = {
         "eu4_lifecycle_vertex_msl": "e4732020b8852a8655051a36c2fded4660f5ba7992588d81c9d53663ad0576c1",
         "eu4_lifecycle_fragment_msl": "21201aba74ce1a84fafeb6e69e221c32f4350d9172814e1123c0da269ae39567",
     },
-    "references": tuple(
-        {"mode": mode, "phase": phase, "layout": "BGRA8", "origin": "top_left",
-         "dimensions": [4, 4], "sha256": SYNTHETIC_REF_HASHES[pattern]}
-        for mode, pairs in (
-            ("incremental-lifecycle", (
-                ("centre-blue.bgra", "centre_blue"),
-                ("full-blue.bgra", "full_blue"),
-                ("texture-updated.bgra", "full_green"),
-                ("index-before.bgra", "full_black"),
-                ("index-after.bgra", "full_green"),
-                ("result.bgra", "full_red"),
-            )),
-            ("incremental-lifecycle-omit-update", (
-                ("centre-blue.bgra", "centre_blue"),
-                ("full-blue.bgra", "full_blue"),
-                ("texture-updated.bgra", "full_blue"),
-                ("index-before.bgra", "full_black"),
-                ("index-after.bgra", "full_blue"),
-                ("result.bgra", "full_red"),
-            )),
-        )
-        for phase, pattern in pairs
+    "runs": (("incremental-lifecycle", "run-0", 6, 6),
+             ("incremental-lifecycle", "run-1", 6, 6),
+             ("incremental-lifecycle-omit-update", "omit", 6, 6)),
+    "phase_patterns": (
+        ("incremental-lifecycle", "centre-blue.bgra", "centre_blue"),
+        ("incremental-lifecycle", "full-blue.bgra", "full_blue"),
+        ("incremental-lifecycle", "texture-updated.bgra", "full_green"),
+        ("incremental-lifecycle", "index-before.bgra", "full_black"),
+        ("incremental-lifecycle", "index-after.bgra", "full_green"),
+        ("incremental-lifecycle", "result.bgra", "full_red"),
+        ("incremental-lifecycle-omit-update", "centre-blue.bgra", "centre_blue"),
+        ("incremental-lifecycle-omit-update", "full-blue.bgra", "full_blue"),
+        ("incremental-lifecycle-omit-update", "texture-updated.bgra", "full_blue"),
+        ("incremental-lifecycle-omit-update", "index-before.bgra", "full_black"),
+        ("incremental-lifecycle-omit-update", "index-after.bgra", "full_blue"),
+        ("incremental-lifecycle-omit-update", "result.bgra", "full_red"),
     ),
-    "patterns": {
-        ("incremental-lifecycle", "centre-blue.bgra"): "centre_blue",
-        ("incremental-lifecycle", "full-blue.bgra"): "full_blue",
-        ("incremental-lifecycle", "texture-updated.bgra"): "full_green",
-        ("incremental-lifecycle", "index-before.bgra"): "full_black",
-        ("incremental-lifecycle", "index-after.bgra"): "full_green",
-        ("incremental-lifecycle", "result.bgra"): "full_red",
-        ("incremental-lifecycle-omit-update", "centre-blue.bgra"): "centre_blue",
-        ("incremental-lifecycle-omit-update", "full-blue.bgra"): "full_blue",
-        ("incremental-lifecycle-omit-update", "texture-updated.bgra"): "full_blue",
-        ("incremental-lifecycle-omit-update", "index-before.bgra"): "full_black",
-        ("incremental-lifecycle-omit-update", "index-after.bgra"): "full_blue",
-        ("incremental-lifecycle-omit-update", "result.bgra"): "full_red",
-    },
 }
 
 CASES["engine-seam-gfx-draw"] = {
@@ -336,12 +314,12 @@ CASES["engine-seam-gfx-draw"] = {
         "fragment_sha256": "3cb88d0307a3fb94bf130279d44ac9d0d3a91e808c622b70cf780a061236f9fa",
         "translation_input_sha256": ENGINE_TRANSLATION_INPUT_SHA256,
     },
-    "references": (
-        {"mode": "engine-draw", "phase": "result.bgra", "layout": "BGRA8",
-         "origin": "top_left", "dimensions": [4, 4],
-         "sha256": SYNTHETIC_REF_HASHES["aabb"]},
+    "runs": (("engine-draw", "run-0", 2, 4),
+             ("engine-draw", "run-1", 2, 4)),
+    "phase_patterns": (
+        ("engine-draw", "after-refusal.bgra", "aa_black"),
+        ("engine-draw", "result.bgra", "aabb"),
     ),
-    "patterns": {("engine-draw", "result.bgra"): "aabb"},
 }
 
 MANDATORY = tuple(CASES)
@@ -675,29 +653,37 @@ def verified_ordered_inputs(case: dict) -> dict:
             "omission": omission, "images": images}
 
 def _synthetic_reference_bytes(pattern: str) -> bytes:
-    if pattern == "full_blue":
-        return bytes([255, 0, 0, 255]) * 16
-    if pattern == "full_green":
-        return bytes([0, 255, 0, 255]) * 16
-    if pattern == "full_black":
-        return bytes([0, 0, 0, 255]) * 16
-    if pattern == "full_red":
-        return bytes([0, 0, 255, 255]) * 16
     if pattern == "centre_blue":
         return b"".join(
             bytes([255, 0, 0, 255] if (1 <= x <= 2 and 1 <= y <= 2) else [0, 0, 0, 255])
             for y in range(4) for x in range(4)
         )
-    if pattern == "aabb":
-        return bytes([0, 0, 255, 255]) * 8 + bytes([0, 255, 0, 255]) * 8
-    raise QualificationProblem("execution_error", f"unknown synthetic pattern {pattern}")
+    row = {
+        "full_blue": lambda y: b"\xff\x00\x00\xff",
+        "full_green": lambda y: b"\x00\xff\x00\xff",
+        "full_black": lambda y: b"\x00\x00\x00\xff",
+        "full_red": lambda y: b"\x00\x00\xff\xff",
+        "aabb": lambda y: b"\x00\x00\xff\xff" if y < 2 else b"\x00\xff\x00\xff",
+        "aa_black": lambda y: b"\x00\x00\xff\xff" if y < 2 else b"\x00\x00\x00\xff",
+    }.get(pattern)
+    if row is None:
+        raise QualificationProblem("execution_error", f"unknown synthetic pattern {pattern}")
+    return b"".join(row(y) * 4 for y in range(4))
 
 def _extract_c_shader(text: str, name: str) -> bytes:
-    body = text.split(f"{name}[] =", 1)[1].lstrip()
-    if body.startswith('R"MSL('):
-        return body.split('R"MSL(', 1)[1].split(')MSL";', 1)[0].encode()
-    lines = [line.strip() for line in body.split(";\n\n", 1)[0].splitlines() if line.strip()]
-    return "".join(ast.literal_eval(line) for line in lines).encode()
+    """Extract a fixed `static const char <name>[] = ...;` literal from lifecycle_fixture.h."""
+    try:
+        body = text.split(f"{name}[] =", 1)[1].lstrip()
+        if body.startswith('R"MSL('):
+            return body.split('R"MSL(', 1)[1].split(')MSL";', 1)[0].encode()
+        lines = [line.strip() for line in body.split(";\n\n", 1)[0].splitlines() if line.strip()]
+        if not lines:
+            raise ValueError("empty shader literal declaration")
+        return "".join(ast.literal_eval(line) for line in lines).encode()
+    except (IndexError, SyntaxError, ValueError) as error:
+        raise QualificationProblem(
+            "invalid_provenance",
+            f"malformed lifecycle shader declaration {name}: {error}") from error
 
 def _engine_translation_input(destination: Path | None = None) -> bytes:
     seed_bytes = b"\x00\x00\x00\xff" * 16
@@ -812,13 +798,19 @@ def verified_typed_fixture(case: dict) -> dict:
             shader_digests[name] = computed[name]
 
     canonical_refs = sorted(
-        case["references"], key=lambda item: (item["mode"], item["phase"]))
+        ({"mode": mode, "phase": phase, "layout": "BGRA8", "origin": "top_left",
+          "dimensions": [4, 4], "sha256": SYNTHETIC_REF_HASHES[pattern]}
+         for mode, phase, pattern in case["phase_patterns"]),
+        key=lambda item: (item["mode"], item["phase"]),
+    )
+    pattern_by_key = {(mode, phase): pattern
+                      for mode, phase, pattern in case["phase_patterns"]}
     reference_sha256 = sha256_bytes(
         json.dumps(canonical_refs, sort_keys=True, separators=(",", ":")).encode())
     expected_images = {}
     for item in canonical_refs:
         key = (item["mode"], item["phase"])
-        data = _synthetic_reference_bytes(case["patterns"][key])
+        data = _synthetic_reference_bytes(pattern_by_key[key])
         if sha256_bytes(data) != item["sha256"]:
             raise QualificationProblem(
                 "invalid_provenance",
@@ -1866,20 +1858,13 @@ def run_metal_typed(case: dict, executable: Path, workdir: Path,
         _engine_translation_input(trans_input)
         program, translation = translate_case(
             trans_input, workdir, constants["translator"])
-    if case["kind"] == "incremental-lifecycle":
-        runs = (("incremental-lifecycle", "run-0"),
-                ("incremental-lifecycle", "run-1"),
-                ("incremental-lifecycle-omit-update", "omit"))
-    else:
-        runs = (("engine-draw", "run-0"), ("engine-draw", "run-1"))
-
     readable = (program.parent,) if program is not None else ()
     translated = case.get("architecture") == "x86_64"
     phase_stats: dict[str, dict] = {}
     problems: list[str] = []
     environment: dict = {}
     first_by_mode: dict[str, dict[str, bytes]] = {}
-    for mode, dirname in runs:
+    for mode, dirname, exp_submissions, exp_draws in case["runs"]:
         run_dir = workdir / dirname
         run_dir.mkdir()
         command = [str(executable), "--out", str(run_dir), "--mode", mode]
@@ -1892,11 +1877,12 @@ def run_metal_typed(case: dict, executable: Path, workdir: Path,
         if (gpu.get("mode") != mode or gpu.get("prepared") is not True or
                 gpu.get("completed") is not True or
                 gpu.get("controls_passed") is not True or
-                gpu.get("submissions", 0) < 1 or
-                gpu.get("encoded_draws", 0) < 1):
+                gpu.get("submissions") != exp_submissions or
+                gpu.get("encoded_draws") != exp_draws):
             raise QualificationProblem(
                 "execution_error",
-                f"the Metal {mode} execution failed host controls or completion")
+                f"the Metal {mode} execution did not report the expected "
+                "controls, submissions or draw counts")
         if not environment:
             environment = gpu
         mode_refs = [ref for ref in prepared["references"] if ref["mode"] == mode]

@@ -484,6 +484,17 @@ except PermissionError: print('child-denied')
             self.assertEqual(prep["reference_sha256"], sha256_bytes(canonical))
             self.assertIn("sources", prep["digests"])
             self.assertIn("shaders", prep["digests"])
+        self.assertEqual(
+            {ref["phase"] for ref in qualify.case_evidence(
+                qualify.CASES["engine-seam-gfx-draw"])[1]["references"]},
+            {"after-refusal.bgra", "result.bgra"})
+
+        # Malformed shader declarations fail with invalid_provenance (E1-R13).
+        with self.assertRaises(qualify.QualificationProblem) as malformed:
+            qualify._extract_c_shader(
+                "static const char eu4_lifecycle_vertex_glsl[] = unquoted;",
+                "eu4_lifecycle_vertex_glsl")
+        self.assertEqual(malformed.exception.status, "invalid_provenance")
 
         # Tampered fixture source triggers invalid_provenance before compilation.
         tampered = self.worktree()
@@ -497,21 +508,52 @@ except PermissionError: print('child-denied')
                                      "incremental-metal-lifecycle", self_test=True)
         self.assertEqual(report["cases"][0]["status"], "invalid_provenance")
 
+        # Synthetic host must match expected submission and encoded draw counts (E1-R12).
+        _, engine_prep = qualify.case_evidence(qualify.CASES["engine-seam-gfx-draw"])
+        fake_program = support.scratch(self) / "program.metallib"
+        fake_program.write_bytes(b"MTLB")
+        with mock.patch.object(qualify, "translate_case",
+                               return_value=(fake_program, {"mock": True})), \
+                mock.patch.object(worker, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                mock.patch.object(qualify, "native_status", return_value={
+                    "execution": "completed",
+                    "gpu": {"mode": "engine-draw", "prepared": True,
+                            "completed": True, "controls_passed": True,
+                            "submissions": 1, "encoded_draws": 4}}):
+            with self.assertRaises(qualify.QualificationProblem) as bad_counts:
+                qualify.run_metal_typed(qualify.CASES["engine-seam-gfx-draw"],
+                                        Path("/bin/true"), support.scratch(self),
+                                        {"translator": None}, engine_prep)
+        self.assertIn("submissions or draw counts", str(bad_counts.exception))
+
+        # Incremental replay modes require a derived program artifact (E1-R14).
+        metal_host = support.host(self, "metal")
+        tiny_dir = support.prepared(self, support.FIXTURES / "tiny-gl")
+        for mode in ("incremental-draw", "incremental-omit"):
+            refused = subprocess.run(
+                [str(metal_host), "--input", str(tiny_dir),
+                 "--out", str(support.scratch(self)), "--mode", mode],
+                capture_output=True, text=True)
+            self.assertEqual(refused.returncode, 2, refused.stderr)
+
         # Incremental omit rejects uncompleted buffer or nonzero draw count.
         out = support.scratch(self)
         input_dir = qualify.canonical_input(
             support.FIXTURES / "tiny-gl", out,
             qualify.sha256_file(support.FIXTURES / "tiny-gl/workload.json"))
-        fake_dir = support.scratch(self)
-        with mock.patch.object(worker, "run") as run_mock, \
-                mock.patch.object(qualify, "native_status") as status_mock:
-            run_mock.return_value = subprocess.CompletedProcess([], 0, "", "")
-            status_mock.return_value = {
-                "execution": "completed",
-                "gpu": {"mode": "incremental-omit", "prepared": True,
-                        "completed": False, "submissions": 1, "encoded_draws": 0}}
-            with self.assertRaises(qualify.QualificationProblem):
-                qualify.execute_metal(
-                    {"architecture": "arm64"}, Path("/bin/true"),
-                    fake_dir, {}, support.FIXTURES / "tiny-gl",
-                    ["incremental-omit"], input_dir)
+        for bad_gpu in (
+            {"mode": "incremental-omit", "prepared": True,
+             "completed": False, "submissions": 1, "encoded_draws": 0},
+            {"mode": "incremental-omit", "prepared": True,
+             "completed": True, "submissions": 1, "encoded_draws": 1},
+        ):
+            with mock.patch.object(worker, "run",
+                                   return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                    mock.patch.object(qualify, "native_status", return_value={
+                        "execution": "completed", "gpu": bad_gpu}):
+                with self.assertRaises(qualify.QualificationProblem):
+                    qualify.execute_metal(
+                        {"architecture": "arm64"}, Path("/bin/true"),
+                        support.scratch(self), {}, support.FIXTURES / "tiny-gl",
+                        ["incremental-omit"], input_dir)

@@ -1,7 +1,7 @@
 // Pure C++20 engine draw-preparation and state-commit seam for recovered `_GfxDraw`
 // (entry RVA 0x15ea789, docs/knowledge/gfx/e0a-draw-abi.md).
 //
-// Translates caller-owned engine master/shader/CB/layout views directly into one
+// Translates caller-owned engine master/shader/slot-1 CB/slot-0 vertex views into one
 // canonical `Eu4Operation` without Objective-C or backend headers.
 
 #ifndef EU4_RE_RECONSTRUCTION_GFX_DRAW_HPP
@@ -33,6 +33,7 @@ inline constexpr std::size_t kGfxDrawVertexBuffer0Offset = 0x130;
 inline constexpr std::size_t kGfxDrawVertexOffset0Offset = 0x150;
 inline constexpr std::size_t kGfxDrawVertexStride0Offset = 0x160;
 inline constexpr std::size_t kGfxDrawVertexDirtyOffset = 0x170;
+inline constexpr char kGfxDrawSlot1UniformName[] = "UNIFORM1[0]";
 
 struct GfxVertexLayout final {
     std::uint32_t slot = 0;
@@ -48,7 +49,6 @@ struct GfxVertexLayout final {
 
 struct GfxUniformBinding final {
     std::int32_t location = -1;
-    char name[EU4_NAME_CAP] = {};
     std::uint32_t vec4_count = 0;
     const void *cb_header = nullptr;
     std::size_t cb_header_size = 0;
@@ -113,12 +113,22 @@ struct GfxDrawPrepared final {
     std::size_t uniform_byte_count = 0;
 };
 
+// Prepare one canonical operation from caller-owned engine views without mutating master or
+// retained storage. Preconditions: when nonnull, `out` and `scratch` are writable (`out->operation`
+// borrows `scratch` until encoding completes and commit runs). On a null shader, returns EU4_OK
+// with `out->has_operation == false` without reading `retained`. Failed calls reset `out` and
+// `scratch` without touching memory outside those structs.
 Eu4Status gfx_draw_prepare(const void *const *handle, std::int32_t count_arg,
                            std::int32_t first_arg, const GfxDrawInputs *inputs,
-                           const GfxRetainedUniforms *retained,
-                           GfxDrawScratch *scratch, GfxDrawPrepared *out,
-                           char *reason, std::size_t reason_size) noexcept;
+                           const GfxRetainedUniforms *retained, GfxDrawScratch *scratch,
+                           GfxDrawPrepared *out, char *reason, std::size_t reason_size) noexcept;
 
+// Commit post-encoding engine state after successful admission and GPU encoding. Preconditions:
+// consume an unmodified `prepared` once before reusing `scratch`, while `*handle == prepared->master`
+// remains writable at dirty offsets `+0x128` and `+0x170` and `retained` stays live when
+// `commit_uniform` is set. No-op if `prepared` lacks an operation, master differs, or a pending
+// uniform snapshot cannot be retained (dirty flags stay untouched on refusal). Caller owns
+// asynchronous submission/completion; no rollback is provided on completion failure.
 void gfx_draw_commit_state(void *const *handle, GfxRetainedUniforms *retained,
                            const GfxDrawPrepared *prepared) noexcept;
 

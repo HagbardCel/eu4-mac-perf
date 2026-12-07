@@ -91,8 +91,10 @@ static inline Eu4Status write_observation_manifest(const char *out_dir,
  * only the native read; context creation, submission and release stay in the
  * adapter. */
 template <class Read>
-static inline Eu4Status readback_result(size_t width, size_t height, const char *out_dir,
-                                 Read read, char *reason, size_t reason_size) {
+static inline Eu4Status readback_named(size_t width, size_t height,
+                                       const char *out_dir, const char *name,
+                                       Read read, char *reason,
+                                       size_t reason_size) {
     size_t bytes = width * height * 4u;
     uint8_t *pixels = (uint8_t *)calloc(bytes, 1);
     if (pixels == NULL) {
@@ -101,10 +103,17 @@ static inline Eu4Status readback_result(size_t width, size_t height, const char 
     }
     Eu4Status status = read(pixels);
     if (status == EU4_OK) {
-        status = write_result(out_dir, pixels, bytes, reason, reason_size);
+        status = write_named(out_dir, name, pixels, bytes, reason, reason_size);
     }
     free(pixels);
     return status;
+}
+
+template <class Read>
+static inline Eu4Status readback_result(size_t width, size_t height, const char *out_dir,
+                                 Read read, char *reason, size_t reason_size) {
+    return readback_named(width, height, out_dir, "result.bgra", read, reason,
+                          reason_size);
 }
 
 #endif
