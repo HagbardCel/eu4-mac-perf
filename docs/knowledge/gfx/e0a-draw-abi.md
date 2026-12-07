@@ -32,6 +32,18 @@ descriptor still records 1000. Qualification of this projection would
 cover the effective rendering inputs for this draw.
 [Projection and refusal conditions](../../plans/stage-e1-minimal-engine-seam-and-incremental-qualification.md#31-narrow-metal-incremental-replay-driver)
 
+
+A CPU-only probe against scientific baseline `dd523c37` loaded the canonical
+projection of retained workload `offscreen-isolated-capture` (manifest SHA-256
+`4ca5a49d72b5ad17935e96d06c4eab6465bfdf4a818e844127e209106fbe2b7d`).
+`eu4_workload_load` returned `EU4_OK`. On the original 0/1000 descriptor,
+`eu4_workload_admit_texture` returned `EU4_UNSUPPORTED`. On the local copy
+with only `max_level = 0`, it returned `EU4_OK`. With the captured
+`GL_NEAREST` filter, `eu4_gfx_mip_chain` returned `EU4_MIP_CHAIN_OK` and
+depth zero for both descriptors. With `GL_NEAREST_MIPMAP_NEAREST` on the
+original descriptor it returned `EU4_MIP_CHAIN_LEVEL_MISSING`. The probe
+used no GPU or live EU4 execution.
+
 ## Vertex layout and effective buffer
 
 The caller obtains the fullscreen vertex buffer at `0xed78c9`, saves it at
@@ -269,6 +281,13 @@ CB flag clean and draw A again, rebind B through the existing setter and
 draw B, then draw B with the flag clean. Vary only the fixture viewport for
 each region. Reuse scratch between draws and overwrite its uniform bytes
 after commit to check that retained bytes and a later clean draw survive.
+The trusted host checks both dirty bytes before and after each prepare
+and commit. Prepare preserves them. Initial successful commit clears both.
+CPU-only mutation leaves the CB byte clear, and rebinding B through the
+setter sets it. Failed admission leaves it set and retains A. Successful
+B commit clears the CB byte, and both clean draws leave both bytes clear.
+Only successful candidate commits clear either byte between draws.
+
 Use nine vec4s for A and B. Give the first eight vectors distinct
 finite fixture values in each array and use the ninth for red or green
 output. Inspect the prepared pointer, extent and all 144 bytes on the
@@ -294,8 +313,8 @@ After A is committed and B is rebound with the dirty byte set, prepare
 the pending B and substitute an out-of-range program index in a copy
 of its operation. Require `EU4_INVALID_INPUT` from
 `metal_incremental_execute` before encoding and skip commit. Compare
-master and retained snapshots. The dirty byte stays set, A remains
-committed and the refused call contributes no draw. Prepare B again
+master and retained snapshots and require zero draws from the refusal.
+Prepare B again
 with the correct index for the third region. A ten-vec4 fixture input must
 return `EU4_UNSUPPORTED` before writing outside scratch. Check adjacent
 canaries and that the returned result carries no operation. These

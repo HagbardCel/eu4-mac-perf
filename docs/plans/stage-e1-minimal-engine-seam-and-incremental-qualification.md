@@ -258,6 +258,10 @@ digests directly. Both 4 × 4 targets start opaque black.
    Draw full red on target 0 with both replacements for `result.bgra`.
 
 Read the actual attachment after each draw with successful completion.
+Keep the same incremental resource context across checkpoints. After each
+successful completion, release the command-buffer association through
+`metal_incremental_complete` before using a new command buffer, as in
+`tests/direct_workload.mm`'s `run_incremental_scenario`.
 The independent references are the corresponding opaque pixel patterns
 below. Tests for malformed inputs, additional update ordering and ordered
 versus incremental comparisons stay in development coverage.
