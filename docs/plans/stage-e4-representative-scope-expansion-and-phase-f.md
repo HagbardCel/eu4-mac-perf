@@ -1,43 +1,52 @@
 # Stage E.4 & Phase F — Demand-Driven Scope Expansion and Evidence-Based Acceptance
 
 **Status:** Proposed stage plan; requires operator approval for each demand-driven E.4 slice and for any Phase F acceptance claim.  
-**Depends on:** Stage E.3 (with capabilities required by E.3c pulled forward on demand) and parallel P1 `262`/`346` only when a claimed menu scope requires them.  
+**Depends on:** Stage E.3 (with any capability needed for E.3b/E.3c pulled forward on demand) and parallel P1 `262`/`346` only when a claimed menu scope requires them.  
 **Unblocks:** Step 2 (measurement-driven Metal optimization on pinned faithful scopes).
 
 ---
 
-## 1. Objective and Capability Gap Register (Resolves R23 & R24)
+## 1. Objective and Capability Gap Register (R23, R24)
 
-Stage E.4 closes real gaps observed on original-GL runs until representative EU4 scopes execute faithfully on exclusive Metal. This register reflects the **actual** `dd523c37` baseline so execution agents never assume unsupported capabilities already exist:
+Stage E.4 closes concrete capability gaps observed on original-GL runs until representative EU4 scopes execute faithfully on exclusive Metal:
 
-| Capability | Status at `dd523c37` | Required Extension When Load-Bearing |
+| Capability | Status at `dd523c37` | Required Extension Only When Load-Bearing |
 | --- | --- | --- |
 | Non-indexed draws | Admitted within qualified scope | Engine seam (E.1) |
 | Indexed draws | Admitted domain only; **no nonzero base vertex** | Engine translation + base-vertex admission if observed |
-| Dynamic sampled textures | **Single-level, uncompressed 2D only** | Extend `eu4_workload_admit_texture` & Metal/GL creation when mipmapped/compressed dynamic textures are observed |
+| Dynamic sampled textures | **Single-level, uncompressed 2D only** | Extend `eu4_workload_admit_texture` & Metal creation when mipmapped/compressed dynamic textures are observed |
 | Whole-level texture update | Supported (`Eu4TextureUpdate`) | Engine translation |
-| **Rectangular texture update (`_GfxUpdateTextureRectangle`)** | **Not supported** (`Eu4TextureUpdate` has no `x, y, w, h`) | Minimally extend `Eu4TextureUpdate` with optional subregion `(x, y, width, height)` when load-bearing; negative control must verify untouched outer pixels (never shadow-copy all textures on CPU) |
-| Dynamic target-backed sampling | Requires E.2 aliasing & liveness | Stage E.2 |
-| Framebuffer resolve / blit (`_GfxResolve`) | Not supported | Extend `Eu4OperationKind` & `eu4_workload_admit_operation` when load-bearing |
+| Rectangular texture update (`_GfxUpdateTextureRectangle`) | **Not supported** (`Eu4TextureUpdate` is whole-level only) | Extend `Eu4TextureUpdate` with optional subregion `(x, y, w, h)` **only if** a representative scene requires it; verify untouched outer pixels (never shadow-copy all textures on CPU) |
+| Dynamic target-backed sampling | Stage E.2a aliasing & liveness | Stage E.2a |
+| Framebuffer resolve / blit (`_GfxResolve`) | Not supported | Extend `Eu4OperationKind` & `eu4_workload_admit_operation` when observed |
 
 ### Parallel P1 Track — Programs `262` and `346`
 Remains non-blocking until a claimed menu scope needs the 7 currently refused draws (`docs/knowledge/renderer/menu_frame_reconstruction.md`). A GL uniform location of `-1` alone does not prove translated-read semantics; resolution requires reconciling linked interface, effective source, and reachability/indexing proof—or retaining explicit refusal with no silent zero-filling and no program-ID branching.
 
 ---
 
-## 2. Phase F — Evidence-Derived Correspondence and Verdicts (Resolves R25, R26, R27)
+## 2. Phase F — Evidence-Derived Correspondence & Operation-Sequence Verification (Resolves S21 & S22)
 
-Phase F is an **evidence-based scientific acceptance process**, not a new Python correspondence framework or generalized tolerance-policy engine:
+Phase F establishes scientific acceptance from **admitted provenance evidence**, never from caller-asserted booleans (`tools/correspondence.py` and `ScopedEquivalencePolicy` remain deliberately omitted).
 
-1. **No caller-asserted boolean flags (`tools/correspondence.py` removed):** Correspondence is **never** accepted from caller-supplied booleans (`input_correspondence_verified = True`). Instead, the trusted acceptance consumer verifies correspondence directly from **admitted provenance artifacts** (reusing existing acquisition witnesses, `tools/evidence.py`, `tools/compare.py`, and `validation/qualify.py`):
-   - Distinct reference and candidate executable SHA-256 identities.
-   - Distinct original and candidate settings digests and display geometry.
-   - Verified producer-chain / resource-payload identities and observation ordinal.
-   - Confirmed zero omitted or unsupported consequential operations within the claimed boundary.
-   - Direct binding between the verified execution witness and the supplied image bytes/hashes.
-2. **Reuse existing `tools/compare.py` verbatim (Resolves R27):** Call the real signature `compare_pixels(reference: bytes, actual: bytes, *, width, height, reference_layout, reference_origin, actual_layout, actual_origin)` and retain its existing result fields (`mismatched_pixels`, `max_channel_error`, `alpha_mismatches`, `exact`) without inventing a parallel wrapper schema.
-3. **Exactness is the sole automatic default (Resolves R26):** Do **not** prebuild a generalized `ScopedEquivalencePolicy` class. The four-state taxonomy (`Exact`, `Diagnostic divergent`, `Incomparable/incomplete`, `Approved scoped equivalence`) governs reporting; `Approved scoped equivalence` is added only if a specific numerical mechanism is proven, bound to a named scope/domain/reference/negative-control, and explicitly approved by the operator.
-4. **Independent three-way pairwise reporting (Resolves R27):** Report each relationship independently—never collapse a missing or invalid reconstructed-GL run into a pass or a false "not applicable":
+### 2.1 Minimal Live Evidence Acquisition Route per Milestone (Resolves S21)
+Because `Eu4LiveMetalReport` alone contains only aggregate counters and existing acquisition is primarily an original-GL path, authorized live verification runs emit a small, opt-in **milestone correspondence witness** (reusing existing SHA-256 and JSON manifest primitives; **not** an always-on production trace engine):
+
+| Milestone | Minimum Correspondence Witness Emitted During Verification |
+| --- | --- |
+| First live clear | Recovered clear inputs, target identity & dimensions, prior attachment hash, post-clear image hash |
+| First live draw | Applicable draw state, linked shader/variant digest, resource & target identities, post-draw image hash |
+| Complete frame | **Canonical operation sequence** (ordered list of draws/clears/updates with target/producer dependencies), final observation boundary & image hash |
+| Sustained execution | Multi-frame persistent resource identities, frame ordinals, and `addPresentedHandler:` presentation records |
+
+### 2.2 Semantic Operation-Sequence Correspondence & Nondeterministic Inputs (Resolves S22)
+Zero omitted operations does **not** prove two runs performed the same work in the same order. For each claimed scope, the trusted acceptance report establishes:
+1. **Executable & environment provenance:** Separate original and live executable/dylib SHA-256s, settings digests, and display geometry.
+2. **Canonical operation-sequence correspondence:** Compare meaningful operations at the canonical workload boundary—draws, clears, resource updates, producer→consumer target dependencies, and presentation boundaries—**not** raw GL-vs-Metal API call traces. Initially assembled via a trusted correspondence report from admitted witnesses; automate only recurring checks.
+3. **Nondeterministic original inputs:** As recorded in `docs/knowledge/gfx/draw/_GfxDraw.md`, certain sampled textures are process- and time-dependent. Separate original and live runs with different nondeterministic texture payloads must be classified as **non-corresponding inputs** (`Incomparable/incomplete`), never misclassified as Metal rendering divergence (and deterministic/fixed-seed or matched-input scenes are used for pixel-exact original-vs-Metal claims).
+4. **Verbatim `tools/compare.py` integration (R27):** Call `compare_pixels(reference: bytes, actual: bytes, *, width, height, reference_layout, reference_origin, actual_layout, actual_origin)` directly and retain its exact fields (`mismatched_pixels`, `max_channel_error`, `alpha_mismatches`, `exact`). Exactness (`0` mismatched pixels) is the sole automatic default; any future `Approved scoped equivalence` requires a proven numerical mechanism, named domain, material-error negative control, and explicit operator approval.
+
+### 2.3 Independent Three-Way Pairwise Reporting (R27)
 
 | Pairwise Relationship | Allowed Outcomes |
 | --- | --- |
@@ -45,59 +54,59 @@ Phase F is an **evidence-based scientific acceptance process**, not a new Python
 | **Original EU4 ↔ Reconstructed GL** | `Exact`, `Diagnostic divergent`, `Incomparable/incomplete`, or `Documented scope gap` |
 | **Reconstructed GL ↔ Metal** | `Exact`, `Diagnostic divergent`, `Incomparable/incomplete`, or `Documented scope gap` |
 
-An exact Original EU4 ↔ Metal result is valid even where reconstructed GL has a documented scope gap (with explicit operator review of the two-way claim); conversely, GL ↔ Metal agreement never overrides disagreement with authentic EU4.
-
 ---
 
-## 3. Representative Live Coverage Matrix (Resolves R28)
+## 3. Objective Minimum Representative Coverage Matrix (Resolves S23)
 
-A single static frame does not establish mature live rendering, nor must every engine configuration be covered before narrowly scoped optimization begins. Representative live maturity is tracked against this explicit matrix:
+Exact scenes and settings are operator-approved when reachable; rectangular updates are required only if an approved scene exercises them:
 
-| Scope | Required Scientific Evidence |
+| Scope | Objective Minimum Acceptance Criterion |
 | --- | --- |
-| Initialization & shutdown | Exclusive ownership, zero trapped GL calls, full `metal-init-interface.md` postconditions |
-| First engine-driven GPU checkpoint | Authentic engine operation with causal correspondence and omission control |
-| Complete bounded frame | Exact (or approved) final attachment and clean presentation boundary |
-| Sustained menu rendering | Multi-frame persistence (`frame N -> N+k`) with stable resources and state |
-| Representative map rendering | Authentic game-world rendering workload |
-| Resource mutation & recreation | Whole/rectangular updates, destruction, and reused-address identity controls |
-| Representative settings change | Verified reset/resize/resource lifecycle behavior |
+| Initialization | Successful exclusive initialization, zero trapped GL calls, clean shutdown |
+| First checkpoint | Correspondence-established `Exact` result with load-bearing omission control |
+| Complete presentation | Complete frame with zero omitted required ops and verified `addPresentedHandler:` |
+| Multi-frame continuity | At least 2 consecutive frames (`N -> N+1`) with a meaningful retained-resource dependency |
+| Representative menu | Named bounded menu scene with canonical sequence correspondence and `Exact` (or approved) pixels |
+| Representative map | Named bounded game-world scene with canonical sequence correspondence and `Exact` (or approved) pixels |
+| Resource lifecycle | Observed resource updates and destruction/recreation, including stale-identity refusal |
+| Settings change | One authentic relevant resize or settings transition verified end-to-end |
 
 ---
 
-## 4. Verification, Negative Controls, and LOC Accounting
+## 4. Function Classification & Honest LOC Accounting (Resolves S26)
 
-1. **Correspondence provenance check:** Unbound images or witnesses with `omitted_or_unsupported_ops > 0` are classified `Incomparable/incomplete` even if pixel arrays are identical.
-2. **Rectangular texture update negative control (when added):** Updating an interior rectangle must change only pixels affected by that rectangle and leave outside pixels untouched.
-3. **Draw-omission causality & program `262`/`346` controls:** Suppressing a load-bearing pass changes output pixels; mutating a proven reachability precondition restores refusal.
+| Component | Classification | Owner / Location |
+| --- | --- | --- |
+| `compare_pixels`, `compare_observations`, `tools/evidence.py` | **Existing verified** | `tools/compare.py`, `tools/evidence.py` |
+| Opt-in live milestone witness writer (emits canonical op/digest witness during verification runs) | **Proposed** (small enabling addition) | `renderer/live/` (reusing existing `sha256.h` & JSON helpers) |
+| Demand-driven E.4 capabilities (indexed base-vertex, mip/compressed dynamic textures, subregion update, resolve) | **Evidence-dependent** | `renderer/workload.{h,mm}`, `renderer/metal/backend.{h,mm}`, `renderer/engine/` |
 
-**LOC & retirement accounting (`AGENTS.md` §8):**
-- **Added:** `0` LOC for Phase F framework (reuses existing `tools/compare.py`, `tools/evidence.py`, and `validation/qualify.py`); demand-driven E.4 slices budgeted individually per observed gap (typically `120–350` net LOC each).
-- **Removed (opportunistic in-slice retirement):** Retire superseded single-purpose test helpers or redundant adapter branches as each E.4 slice lands, naming exact files and preserved invariants.
-- **Deployment closure:** Measure and report updated native live deployment closure (`renderer/engine/`, `renderer/workload.{h,mm}`, `renderer/metal/`, `renderer/live/`) in `docs/budget.md` at each milestone without double-counting.
+**LOC & retirement accounting (`AGENTS.md` §8 — honest enabling budget):**
+- **Phase F witness enabling code:** Added `90–150` LOC (enabling, opt-in verification mode only; not `0` LOC — fixes S21/S26); Removed `0` LOC; Net `+90` to `+150` LOC.
+- **E.4 capability slices:** Budgeted individually per observed gap (typically `+120–350` net LOC per slice), naming exact reused functions, any superseded helpers retired in-slice, and updated native deployment closure in `docs/budget.md`.
 
 ---
 
-## 5. Compact 5-Field Work Order (Template for Each E.4 / Phase F Slice)
+## 5. Compact 5-Field Work Order (Reusable Template for Each E.4 / Phase F Slice)
 
 ```text
 Base and objective:
   Accepted E.3c (or prior E.4 slice) commit. Close the next original-GL-observed
-  capability gap for <named scope from coverage matrix> and record its
-  evidence-derived Phase F pairwise verdicts.
+  capability gap for <named row in coverage matrix> and produce the trusted
+  Phase F correspondence & 3-way pairwise verdict.
 Scope and owner:
-  Existing renderer/engine/, renderer/workload.{h,mm}, renderer/metal/backend.{h,mm},
-  renderer/live/, and existing tools/compare.py / validation/qualify.py. No new
-  correspondence framework or generalized tolerance engine.
+  Existing renderer/engine/, renderer/workload.{h,mm} (trusted validator update
+  if contract extends), renderer/metal/backend.{h,mm}, opt-in witness in
+  renderer/live/, and tools/compare.py. No generalized correspondence/tolerance engine.
 Evidence and resources:
-  Original-GL gap inventory, matched authorized bounded-session capture, and
-  per-slice added/removed/net LOC envelope approved under AGENTS.md §8.
+  Original-GL gap inventory, deterministic/matched-input bounded-session capture,
+  and per-slice added/removed/net LOC envelope approved under AGENTS.md §8.
 Verification:
-  Provenance-bound correspondence check + compare_pixels() exact verdict;
-  incompleteness negative control; load-bearing omission control; independent
+  Canonical op-sequence + provenance correspondence check; compare_pixels()
+  exact verdict; incompleteness & omission negative controls; independent
   qualification at frozen milestone boundary.
 Stop/report:
-  Stop if scope hits an unverified ABI, unapproved runtime compiler need, or
-  unproven prog 262/346 tail; report SHAs, pairwise verdicts, added/removed/net
+  Stop if scope hits an unverified ABI, nondeterministic input mismatch, or
+  unapproved runtime compiler; report SHAs, pairwise verdicts, added/removed/net
   LOC, and measured deployment closure.
 ```

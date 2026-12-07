@@ -10,48 +10,52 @@
 Optimize measured EU4 rendering performance on Apple Silicon (x86-64 EU4 under Rosetta driving native Metal) while locking every candidate to **exact (`0` mismatched pixels)** agreement against the pinned faithful Metal baseline.
 
 - **No second renderer:** All optimizations evolve the single `renderer/metal/backend.mm` (and `renderer/live/` if submission-bound).
-- **Least intrusive measurement first (Resolves R31):**
-  1. Start with existing external profiling (`sample`, `xctrace` if available per E.0c) to identify real bottlenecks without modifying the renderer.
-  2. Add minimal aggregate phase timing only if external profiling cannot separate CPU encode/submit vs. GPU duration.
-  3. Introduce per-frame timing retention *only* if recurring automated A/B/A trials require it (see deferred design sketch in §3.2).
+- **Least intrusive measurement first (Agreed R31):**
+  1. External profiling (`sample`, `xctrace` per E.0c) for hotspot attribution without modifying the renderer.
+  2. Minimal aggregate phase timing only if external tools cannot separate CPU encode/submit vs. GPU duration.
+  3. Conditional per-frame timing retention *only* if recurring automated A/B/A trials require it (§3.2).
 
 ---
 
-## 2. Statistical Methodology and Provenance Binding (Resolves R29 & R30)
+## 2. Provenance Binding and Statistical Contract (Resolves S24, S25 & R31 Metric Clarification)
 
-### 2.1 Mandatory Provenance Binding (Resolves R30)
-A correctness receipt is **invalid** for performance acceptance unless it is directly bound by digest/identity to the exact benchmarked artifacts:
-- Baseline commit SHA + built binary SHA-256.
-- Candidate commit SHA + built binary SHA-256.
-- Exact benchmark workload / scene identity, shader artifact digests, and rendering configuration.
-- Both the mandatory independent qualification receipt (`validation/qualify.py`, `independent: true`, `exact`) **and** the target-scope exactness receipt (`0` mismatched pixels vs. faithful Metal baseline).
+### 2.1 Split Provenance Binding (Resolves S24)
+Because the trusted independent qualification executable (`validation/host.mm` linked against candidate sources) and the live injected benchmark library (`renderer/live/` inside EU4) are **distinct executable artifacts**, provenance uses two explicit bindings rather than forcing identical binary digests:
+1. **Independent qualification provenance:** Binds the mandatory `validation/qualify.py` receipt (`independent: true`, `exact`) to the **immutable candidate source commit SHA** and trusted validator revision/build closure.
+2. **Live benchmark & target-scope correctness provenance:** Binds the target-scope exactness receipt (`0` mismatched pixels vs. faithful Metal baseline) and all A/B/A trial receipts to the exact **built live renderer dylib SHA-256**, **original EU4 executable SHA-256**, **benchmark workload/scene identity**, **shader bundle SHA-256**, and **rendering/settings configuration SHA-256**.
 
-### 2.2 Interleaved A/B/A Block Design and Decision Criteria (Resolves R29)
-- **Experimental unit:** One independent interleaved **A/B/A block** (`A_before, B, A_after`), each run in a fresh process under matched thermal/power conditions, with recorded wall-clock order proving interleaving.
-- **Cold vs. warm separation:** Exclude frames with lazy shader/PSO compilation (`cold_compilation_hit`) from steady-state metrics; report cold startup separately.
-- **Primary metric & drift-adjusted block effect:** Predeclare one primary metric per experiment (e.g., per-run warm `P50` end-to-end frame time, plus `P95` tail latency). For each independent block $i$, compute the drift-adjusted relative improvement:
-  $$S_i = 1 - \frac{T_{B,i}}{(T_{A,\text{before},i} + T_{A,\text{after},i}) / 2}$$
-- **A/A calibration:** Run an A/A baseline (same binary as A and B) before optimization to measure the host noise floor $\sigma_{\text{AA}}$.
-- **Decision rules across $N$ independent blocks (e.g., $N \ge 5$):**
-  - **`accepted_improvement`:** Provenance-bound `exact` correctness holds; median $S_i$ exceeds both the predeclared minimum practically meaningful threshold (e.g., $\ge 3\%$ end-to-end or $\ge 10\%$ on the targeted subsystem) and the A/A noise floor, with its lower confidence/spread bound $> 0$ and no warm `P95` regression beyond noise.
-  - **`regression`:** Upper confidence/spread bound of $S_i < 0$ (or warm `P95` regresses beyond noise).
-  - **`no_significant_gain`:** Interval spans zero or falls below the practical threshold (revert complexity rather than keeping noise-level changes).
-  - **`invalid_trial`:** Missing/mismatched provenance binding, non-exact correctness, broken interleaving order, thermal-abort anomaly, or sample overflow.
+### 2.2 Explicit 8-Quantity Statistical Contract (Resolves S25)
 
-### 2.3 Optimization Hypotheses (Ordered Dynamically by Measured Bottleneck)
-These are **hypotheses**, not a fixed checklist—measure end-to-end frame latency first (if Rosetta-side CPU engine work dominates, backend micro-optimizations will not move frame time):
-1. Draw-path CPU allocations, state lookups, and PSO cache overhead in `metal_incremental_execute`.
-2. Dynamic upload / constant-buffer churn (ring/staged `MTLBuffer` suballocation synchronized to completion).
-3. TBDR render-pass coalescing and attachment `MTLLoadAction`/`MTLStoreAction` minimization.
-4. Apple Silicon unified-memory storage modes (`MTLStorageModeShared` vs. `MTLStorageModePrivate`).
-5. Multi-in-flight command buffers / draw batching (only after 1–4 and with explicit resource-lifetime proof; note that multi-command-buffer frames must aggregate GPU time across *all* frame command buffers, not just one).
+| Quantity | Required Predeclared Definition |
+| --- | --- |
+| **Primary metric** | End-to-end warm frame latency (or named subsystem metric) predeclared per experiment; **never** conflated with GPU execution time. |
+| **Multi-CB GPU metric (R31 fix)** | Report **elapsed GPU span** $T_{\text{span}} = \max_i(e_i) - \min_i(s_i)$ (wall-clock GPU window; may include idle gaps) and **cumulative GPU work** $T_{\text{sum}} = \sum_i(e_i - s_i)$ (may double-count overlapping queues) as **distinct, separately labeled fields**—never interchangeable. |
+| **Experimental unit** | One independent interleaved **A/B/A block** (`A_before, B, A_after`), each in a fresh process with monotonic run timestamps proving interleaving. Block count $N$ is chosen from observed variability and target effect size (not hardcoded to 5). |
+| **Effect estimate** | Drift-adjusted relative speedup per block: $S_i = 1 - \frac{T_{B,i}}{(T_{A,\text{before},i} + T_{A,\text{after},i}) / 2}$, summarized by median across $N$ independent blocks. |
+| **Uncertainty interval** | Predeclared nonparametric bootstrap 95% confidence interval (or exact sign/Wilcoxon interval for small $N$) around the block-level effect estimate (`ci_low_pct`, `ci_high_pct`, `interval_method`)—distinct from raw sample spread. |
+| **A/A noise floor** | Predeclared 95th-percentile absolute block drift $|S^{\text{AA}}|$ (or upper 95% CI bound) measured from an A/A calibration trial on the same host/thermal state. |
+| **Practical threshold** | Predeclared minimum practically meaningful gain (e.g., $\ge 3\%$ end-to-end frame time or $\ge 10\%$ targeted subsystem cost). |
+| **Tail regression & validity** | Tail regression fails if warm `P95` block-effect upper CI $< 0$ beyond A/A noise; trial is `invalid_trial` on any provenance mismatch, non-exact correctness, broken interleaving, thermal-abort anomaly, or sample overflow. |
+
+### 2.3 Optimization Hypotheses (Ordered Strictly by Measured Bottleneck — Resolves S25)
+These are **unranked hypotheses** prioritized solely by where E.0c/Step 2 measurements show actual end-to-end frame time is spent (if submission serialization dominates, multi-in-flight frames may be investigated *first*, subject to explicit resource-lifetime proof):
+- Draw-path CPU allocations, state lookups, and PSO cache overhead in `metal_incremental_execute`.
+- Dynamic upload / constant-buffer churn (ring/staged `MTLBuffer` suballocation synchronized to completion).
+- TBDR render-pass coalescing and attachment `MTLLoadAction`/`MTLStoreAction` minimization.
+- Apple Silicon unified-memory storage modes (`MTLStorageModeShared` vs. `MTLStorageModePrivate`).
+- Multi-in-flight command buffers / draw batching (with explicit synchronization & hazard proof).
 
 ---
 
-## 3. Minimal Analysis Interface and Deferred Probe Sketch
+## 3. Function Classification, Analysis Contract, and Conditional Probe Sketch
 
-### 3.1 Minimal Trial Analysis (No Benchmarking Platform)
-Start with a minimal Python analysis script (not a maintained platform) reading existing trial JSON receipts and enforcing provenance binding:
+| Component | Classification | Owner / Location |
+| --- | --- | --- |
+| External OS profilers (`sample`, `xctrace`) | **Existing verified** (per E.0c) | Host OS / Xcode |
+| Minimal A/B/A trial analyzer (`evaluate_aba_blocks`) | **Proposed** (minimal script when Step 2 starts) | `tools/` (or standalone analysis script until recurring) |
+| Opt-in per-frame timing accumulator (`perf_probe.h`) | **Evidence-dependent** (deferred; implemented only if E.0c shows external tools cannot automate per-frame warm/cold & GPU timestamps) | `renderer/metal/` (only if needed) |
+
+### 3.1 Minimal Trial Analysis Contract
 
 ```python
 from dataclasses import dataclass
@@ -60,19 +64,23 @@ from typing import Literal
 
 @dataclass(frozen=True)
 class ProvenanceBinding:
+    # Qualification provenance (source commit + trusted validator closure)
     baseline_commit: str
-    baseline_binary_sha256: str
     candidate_commit: str
-    candidate_binary_sha256: str
+    qualification_receipt: Path
+    # Live benchmark provenance (exact injected library + EU4 binary + config)
+    original_eu4_sha256: str
+    baseline_live_binary_sha256: str
+    candidate_live_binary_sha256: str
     workload_identity: str
     shader_bundle_sha256: str
-    qualification_receipt: Path
+    rendering_config_sha256: str
     target_exactness_receipt: Path
 
 @dataclass(frozen=True)
 class AbaBlock:
     block_index: int
-    a_before_receipt: Path   # includes run timestamp + binary_sha256
+    a_before_receipt: Path
     b_receipt: Path
     a_after_receipt: Path
 
@@ -83,7 +91,11 @@ class PerfDecision:
     correctness_exact: bool
     block_count: int
     median_speedup_pct: float | None
-    p95_delta_pct: float | None
+    ci_low_pct: float | None
+    ci_high_pct: float | None
+    interval_method: str
+    p95_median_delta_pct: float | None
+    p95_ci_high_pct: float | None
     notes: tuple[str, ...]
 
 def evaluate_aba_blocks(
@@ -95,44 +107,44 @@ def evaluate_aba_blocks(
     ...
 ```
 
-**Expected output:** Returns `"invalid_trial"` immediately if any receipt's binary digest, workload identity, or interleaving timestamps violate `binding`, or if `qualification_receipt` / `target_exactness_receipt` is not `exact`. Otherwise computes per-block drift-adjusted warm `P50`/`P95` speedups and applies the §2.2 decision rules.
-
-### 3.2 Deferred Opt-In Frame Timing Probe (Conditional on E.0c — See R31 Rationale)
-*Not implemented ahead of E.0c.* Only if external profiling (`sample`/`xctrace`) cannot supply automated per-frame warm/cold-separated CPU encode/submit and GPU completion durations for A/B/A trials, introduce a minimal opt-in accumulator (`renderer/metal/perf_probe.h`) with:
-- Pre-allocated ring capacity (explicitly acknowledging small non-zero CPU/callback overhead—never claiming "zero observer distortion").
-- Explicit callback concurrency/ordering synchronization (atomic or serial completion queue) and multi-command-buffer frame aggregation (tracking `min(GPUStartTime)` to `max(GPUEndTime)` or sum of completed buffers per frame).
-- Invalid/zero Metal GPU timestamps reported as `gpu_timestamp_valid = false` / `-1.0 ms`, never `0.0 ms`.
+### 3.2 Deferred Opt-In Frame Timing Probe Sketch (Conditional on E.0c)
+*Not implemented ahead of E.0c.* If E.0c shows external profiling cannot supply automated per-frame warm/cold-separated CPU encode/submit and GPU metrics for A/B/A trials, introduce a small opt-in accumulator in `renderer/metal/` that:
+- Preallocates a fixed ring (explicitly acknowledging small nonzero CPU/callback overhead).
+- Synchronizes completion callbacks on a dedicated serial queue / atomic ring slot.
+- Separately records **elapsed GPU span** (`max(GPUEndTime) - min(GPUStartTime)`) and **cumulative GPU work** (`sum(GPUEndTime - GPUStartTime)`) across all command buffers of a frame, marking invalid/zero Metal timestamps `gpu_timestamp_valid = false` / `-1.0 ms`.
 
 ---
 
 ## 4. Verification, Negative Controls, and LOC Accounting
 
-1. **Exact correctness lock:** Full independent qualification (`0` mismatched pixels) + target-scope exactness bound to the exact benchmarked binary SHA-256.
-2. **Synchronization / hazard control:** Deterministic rapid overwrite + intermediate render-to-texture sampling test for any ring-buffer, pass-coalescing, or multi-in-flight change.
-3. **A/A calibration control:** Same binary as A and B establishes noise floor before claiming any improvement.
+1. **Dual provenance-bound exactness lock:** Mandatory independent qualification (`0` mismatched pixels on immutable candidate commit) + target-scope exactness (`0` mismatched pixels on the exact benchmarked live binary).
+2. **Synchronization / hazard control:** Deterministic rapid overwrite + intermediate render-to-texture sampling test for any ring-buffer, pass-coalescing, or multi-in-flight optimization.
+3. **A/A calibration control:** Same binary as A and B establishes the host noise floor before claiming any speedup.
 
 **LOC & retirement accounting (`AGENTS.md` §8):**
-- **Added:** `0` LOC until Step 2 begins; minimal A/B/A analysis script (~80–120 LOC enabling) + deferred opt-in probe only if E.0c proves external tools insufficient (~100–140 LOC). Individual optimization PRs in `renderer/metal/backend.mm` should remain small and net-neutral or net-negative where redundant work is removed.
-- **Removed:** Revert any optimization that yields `no_significant_gain`; remove superseded slow paths in the same PR.
+- **Added:** `0` LOC until Step 2 starts; minimal A/B/A analysis script (`80–120` LOC enabling) + conditional opt-in probe only if E.0c proves external tools insufficient (`100–140` LOC). Individual optimization PRs in `renderer/metal/backend.mm` target net-neutral or net-negative LOC where redundant paths are removed.
+- **Removed:** Revert any candidate returning `no_significant_gain`; remove superseded slow paths in the same PR.
 
 ---
 
-## 5. Compact 5-Field Work Order (Template for Each Step 2 Optimization PR)
+## 5. Compact 5-Field Work Order (Reusable Template for Each Step 2 Optimization PR)
 
 ```text
 Base and objective:
-  Accepted faithful Metal baseline (pinned SHA). Optimize <one measured
-  bottleneck> while preserving exact 0-pixel output.
+  Accepted faithful Metal baseline (pinned SHA) + E.0c profiler note. Optimize
+  <one measured dominant bottleneck> while preserving exact 0-pixel output.
 Scope and owner:
   renderer/metal/backend.mm (and renderer/live/ if submission-bound) plus
-  targeted hazard control. No second renderer, no tolerance relaxation.
+  targeted hazard regression test. No second renderer, no tolerance relaxation.
 Evidence and resources:
-  E.0c profiler report, A/A noise floor, provenance-bound interleaved A/B/A
-  blocks (warm P50/P95, cold separated).
+  E.0c profiler report, A/A noise-floor calibration, split provenance binding
+  (qualification commit + live binary SHA-256 + EU4/config digests), interleaved
+  A/B/A blocks with cold frames excluded.
 Verification:
-  Provenance-bound exact 0-pixel match + full independent qualification;
-  hazard regression test; A/B/A speedup above noise and practical threshold.
+  Exact 0-pixel match on mandatory qualification + live target scope; hazard
+  control; A/B/A median speedup & 95% CI above A/A noise and practical threshold
+  with no warm P95 regression.
 Stop/report:
-  Revert if exactness regresses or speedup is within noise; report SHAs,
-  binary digests, A/B/A receipts, exactness receipts, and added/removed/net LOC.
+  Revert if exactness regresses or CI spans zero/noise; report SHAs, binary
+  digests, A/B/A receipts, CI bounds, exactness receipts, and added/removed/net LOC.
 ```

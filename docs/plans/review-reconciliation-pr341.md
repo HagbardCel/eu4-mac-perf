@@ -1,75 +1,63 @@
-# PR #341 Architectural Review Reconciliation (R01–R34)
+# PR #341 Architectural Review Reconciliation (R01–R34 & S01–S27)
 
-**Reviewed PR head:** `661b68362a08c6bfc14b271685b803db2501d72d`  
 **Base revision:** `origin/redevelopment` at `dd523c37`  
-**Outcome:** **32 of 34 findings fully agreed and incorporated** into the stage plans; **2 findings (R31, R34) partially disagreed** with explicit technical rationales below.
+**First review head:** `661b68362a08c6bfc14b271685b803db2501d72d` (`R01–R34`)  
+**Second review head:** `267a35a6218dfe960b8b6cf28580ae8e758bbe9c` (`S01–S27`)
+
+## Convergence Status: Full Agreement Reached
+
+- **Previous disagreements (`R31`, `R34`):** Both rationales were accepted in the second review. The remaining metric distinction on `R31` (elapsed GPU span $T_{\text{span}}$ vs. cumulative GPU duration sum $T_{\text{sum}}$ vs. end-to-end frame latency) and the 6-point function-header completeness standard on `R34` have been incorporated across all stage plans.
+- **Second review findings (`S01–S27`):** **All 27 of 27 findings are fully agreed and incorporated** after direct verification against `dd523c37`. **No unresolved architectural or implementation-contract disagreements remain.**
 
 ---
 
-## 1. Rationales for Partial Disagreements (R31 and R34)
+## 1. Second Review Reconciliation Table (S01–S27)
 
-### R31 — Premature Design of a Maintained Profiling Subsystem (Partial Disagreement)
-
-**Where we agree:**
-- We must **not** implement `renderer/metal/perf_probe.h` before E.0c determines what existing external tools (`sample`, `xctrace`) provide on x86-64 under Rosetta.
-- Claiming *"zero observer distortion"* was too strong: even an O(1) preallocated struct copy and an asynchronous completion handler have small nonzero CPU and scheduling overhead.
-- If a timing accumulator is later introduced, it must explicitly handle completion-callback concurrency/ordering and multi-command-buffer frames (one command buffer's GPU duration is not equivalent to total frame GPU time once multi-in-flight/multi-pass submissions exist).
-
-**Where we disagree (rationale):**
-- External profilers (`sample`, `xctrace`) are excellent for **hotspot attribution** (finding *where* time is spent), but they are poorly suited as the automated statistical signal for **interleaved A/B/A block trials** across many independent runs—particularly when we must separate cold shader/PSO compilation frames from steady-state warm frames and capture `MTLCommandBuffer.GPUStartTime`/`GPUEndTime` alongside CPU encode/submit phase times without manual Instruments GUI export.
-- Erasing the timing-probe contract entirely would force the Step 2 execution agent to invent an ad-hoc timing format later (risking `waitUntilCompleted` distortion or `0.0 ms` invalid-timestamp bugs).
-- **Resolution applied in [stage-step2-measurement-driven-metal-optimization.md](stage-step2-measurement-driven-metal-optimization.md) §1 and §3.2:** Demoted the probe to an explicitly **deferred, conditional design sketch** (zero implementation commitment ahead of E.0c), dropped the overstated "zero distortion" claim, and added explicit requirements for callback concurrency and multi-command-buffer GPU aggregation.
-
----
-
-### R34 — Plans Duplicate Permanent Rules and Specify Function Headers Too Early (Partial Disagreement)
-
-**Where we agree:**
-- Repeating permanent `AGENTS.md` and `docs/architecture.md` rules across all seven plan files creates synchronization drift. Those duplicated sections have been removed from the stage plans and replaced by a single reference in [README.md](README.md).
-- **Speculative** function headers and structs whose binary ABI or recurring need is *not yet verified* (`ObservedShaderProgram`, `ShaderCoverageResult`, `ProfilerProbeResult`, `GfxClearArgs`, `GfxViewport`, `tools/correspondence.py`, `ScopedEquivalencePolicy`) were premature and have been **removed** in full.
-
-**Where we disagree (rationale):**
-- The project operator explicitly requested *"the complete architectural design and function headers as well as a well-defined description of the expected function output."*
-- Where the repository boundary is **already established** in `dd523c37` (`renderer/workload.h`, `renderer/metal/backend.h`, `renderer/adapter.h`, `renderer/engine/gfx_set_constant_buffer.hpp`, `docs/knowledge/gfx/metal-init-interface.md`), providing exact C/C++ function headers and postconditions in the stage plans (`gfx_draw_prepare`/`gfx_draw_commit_state`, `eu4_replay_*_incremental`, `metal_incremental_create_program`/`target`/`destroy_target`, `eu4_live_metal_*`) **reduces** implementation drift and review churn for local and autonomous DSH agents—as demonstrated by this very review, which was able to catch concrete composition bugs (R04–R07, R10–R12) *before a single line of code was written* precisely because those interfaces were stated concretely.
-- **Resolution applied across all plans:** Retained concrete function headers and postconditions **strictly** for established repository boundaries, while removing all speculative unverified-ABI structs and marking unverified EU4 binary layouts as explicitly opaque/TBD pending sealed instruction-level proof.
-
----
-
-## 2. Complete Reconciliation Table (R01–R34)
-
-| ID | Stage | Disposition | Where Addressed in Updated Plans | Remaining Evidence-Dependent Decision |
+| ID | Stage | Disposition | Where Addressed in Updated Plans | Remaining Evidence-Dependent Gate |
 | --- | --- | --- | --- | --- |
-| **R01** | E.0 | **Agreed** | `README.md` (dependency graph), `stage-e0` §1 | None; E.0a unblocks E.1 immediately. |
-| **R02** | E.0 | **Agreed** | `stage-e0` §2 (linked vs. draw-time `flip_v` identity; 4 artifact states) | E.0b measures actual startup/menu variant count. |
-| **R03** | E.0 | **Agreed** | `stage-e0` §3 (removed permanent E.0 dataclasses; 0 source LOC) | None. |
-| **R04** | E.1 | **Agreed** | `stage-e1` §2 & §3.1 (complete `Eu4DrawOperation` provenance table + `GfxDrawBindingContext`) | E.0a confirms exact per-field source for selected draw. |
-| **R05** | E.1 | **Agreed** | `stage-e1` §2, §3.1, §4 (always emit complete effective state; 4-draw dirty-flag control) | None. |
-| **R06** | E.1 | **Agreed** | `stage-e1` §2, §3.1, §4 (`gfx_draw_prepare` read-only; `gfx_draw_commit_state` post-`EU4_OK` only) | None. |
-| **R07** | E.1 | **Agreed** | `stage-e1` §3.1 (`GfxDrawScratch` caller-owned lifetime contract) | None. |
-| **R08** | E.1 | **Agreed** | `stage-e1` §3.2 (narrow incremental replay driver; no general ordered converter) | None. |
-| **R09** | E.1 | **Agreed** | `stage-e1` §3.2, §3.3, §4 (2 outcomes, `compile_metal`/`compile_gl` closures, `omit_operation` single-draw control) | Operator approval of `TRUSTED_ABI` & build closure. |
-| **R10** | E.2 | **Agreed** | `stage-e2` §2.1 & §4 (empty incremental seed admission; ordered `validate_initial` unchanged) | None. |
-| **R11** | E.2 | **Agreed** | `stage-e2` §2.2 (runtime program/target tables in backend + `Eu4AdmissionState`) | Exact list of internal call sites audited during E.2a. |
-| **R12** | E.2 | **Agreed** | `stage-e2` §2.2, §3.1, §4 (`color_texture_index` aliasing, atomic target+texture retirement, reused-address control) | `destroy_program` added when live scope demands it. |
-| **R13** | E.2 | **Agreed** | `stage-e2` §3.2 & §3.3 (removed invented `GfxClearArgs`; reuse both clear prep & exec helpers) | Sealed instruction check for `_GfxClear` flags/masks/clear values. |
-| **R14** | E.2 | **Agreed** | `stage-e2` §3.3 (removed invented 6-float `GfxViewport`; retain raw 24-byte ABI record) | Sealed instruction check for `_GfxSetViewPort` dword order. |
-| **R15** | E.2 | **Agreed** | `stage-e2` §1 (demand-driven trigger table; GL parity only when needed for qualified ref) | Driven by E.3b/E.3c observations. |
-| **R16** | E.3 | **Agreed** | `stage-e3` §2.1 (enforceable fail-stop GL symbol trap covering indirect calls; scoped zero-GL claim) | Exact trapped symbol list verified against `inventory.md`. |
-| **R17** | E.3 | **Agreed** | `stage-e3` §2.2 (historical bootstrap reuse/discard inventory; no historical runtime dep) | None. |
-| **R18** | E.3 | **Agreed** | `stage-e3` §2.3 (shared primitives in `adapter_metal.mm`; thin live-only `renderer/live/`) | None. |
-| **R19** | E.3 | **Agreed** | `stage-e3` §2.4 (`metal-init-interface.md` authoritative by reference; thin ABI wrapper separated from layer handoff) | Unresolved fallback texture format & sample-record fields verified in sealed init body. |
-| **R20** | E.3 | **Agreed** | `stage-e3` §2.5 (3-outcome table: planned stop vs. preflight refusal vs. terminal sticky failure) | None. |
-| **R21** | E.3 | **Agreed** | `stage-e3` §2.6 (back-buffer identity/resize, format/color-space, `nextDrawable == nil`, multi-frame `N -> N+1` check) | Back-buffer engine identity confirmed in E.3a/E.3b. |
-| **R22** | E.3/E.4 | **Agreed** | `README.md`, `stage-e3` §1 (E.3b/E.3c as milestones inside demand-driven loop; E.4 caps pulled forward if needed) | Driven by first live frame observations. |
-| **R23** | E.4 | **Agreed** | `stage-e4` §1 & §4 (corrected `Eu4TextureUpdate` whole-level limit; subregion extension + outer-pixel control) | Implemented only when rectangular update is load-bearing. |
-| **R24** | E.4 | **Agreed** | `stage-e4` §1 (explicit capability gap register for indexed base-vertex, mip/compressed dynamic textures, resolve) | Driven by observed original-GL gaps. |
-| **R25** | F | **Agreed** | `stage-e4` §2 (removed `tools/correspondence.py` & boolean flags; provenance-derived correspondence) | None. |
-| **R26** | F | **Agreed** | `stage-e4` §2 (removed `ScopedEquivalencePolicy`; exactness is sole default) | Operator approval only if a specific numerical mechanism is later proven. |
-| **R27** | F | **Agreed** | `stage-e4` §2 (actual `compare_pixels()` signature + `max_channel_error`; independent 3-way pairwise table) | None. |
-| **R28** | F | **Agreed** | `stage-e4` §3 (7-row representative live coverage matrix) | Operator review of matrix when scenes become reachable. |
-| **R29** | Step 2 | **Agreed** | `stage-step2` §2.2 & §3.1 (interleaved A/B/A blocks, drift-adjusted $S_i$, A/A noise floor, explicit verdict rules) | Exact minimum practical gain threshold set per experiment. |
-| **R30** | Step 2 | **Agreed** | `stage-step2` §2.1 & §3.1 (`ProvenanceBinding` tying commits, binary digests, workload, shaders, and receipts) | None. |
-| **R31** | Step 2 | **Partially disagreed** | `stage-step2` §1 & §3.2; rationale in §1 above | E.0c determines whether external tools suffice for automated A/B/A metrics. |
-| **R32** | Overall | **Agreed** | All stage docs §4 (Added/Removed/Net/Reused/Deployment-closure accounting + removed premature tooling) | Each stage LOC envelope approved individually under `AGENTS.md` §8. |
-| **R33** | Overall | **Agreed** | `README.md`, `stage-e0`, `stage-e3` (aligned with `AGENTS.md` §12 bounded live-session authorization) | None. |
-| **R34** | Overall | **Partially disagreed** | `README.md` + all stage docs; rationale in §1 above | None. |
+| **S01** | E.0 | **Agreed** | `stage-e0` §2.1 (3 discovery outcomes aligned with `docs/status.md`; start from retained draws) | Request narrow acquisition extension only if retained evidence misses E.3b draw. |
+| **S02** | E.0/E.3 | **Agreed** | `stage-e0` §2.2 (offline-prepared verified original interface metadata; no live GL reflection; verify `_GfxLinkShader` postconditions) | E.0b confirms `0x78`-byte shader object fields consumed by engine. |
+| **S03** | E.0/E.2/E.3 | **Agreed** | `stage-e0` §2.3, `stage-e3` §3 (`(shader_ptr, link_gen, flip_v_mask) -> program_index`; re-check on binding change; explicit initial 1-variant refusal) | E.0b checks whether E.3b/E.3c switches texture origin per shader. |
+| **S04** | E.0 | **Agreed** | `README.md`, `stage-e0` §1, `stage-e3` header (E.3a depends on E.0d + E.2a, **not** E.0b) | None. |
+| **S05** | E.1 | **Agreed** | `stage-e1` §2.1 & §3.1 (removed `populate_bound_state` callback; engine owns sole translation over plain typed `GfxDrawInputs`) | E.0a confirms exact fields recovered vs. fixture-supplied for draw 1. |
+| **S06** | E.1 | **Agreed** | `stage-e0` §1 (E.0a), `stage-e1` §2.1 (CB slots vs. `Eu4Program.constants` vs. `Eu4DrawOperation.uniforms` + retained effective-value vs. mutable source-byte semantics) | E.0a establishes uniform representation for selected draw. |
+| **S07** | E.1 | **Agreed** | `stage-e1` §2.2 & §3.1 (bounds derived from `EU4_METAL_MAX_*`, checked overflow refusal, `uniform_bytes_used` reset, `Eu4Uniform.data` inside scratch, `operation.value.draw`, `out != nullptr` guard) | E.0a verifies uniform count/byte caps cover selected draw. |
+| **S08** | E.1 | **Agreed** | `stage-e1` §4 (4 non-overlapping quadrants on one target so all 4 draws are independently observable) | None. |
+| **S09** | E.1 | **Agreed** | `stage-e1` §2, §3.2, §4 (3 distinct qualification input representations: admitted workload replay, typed lifecycle sequence, engine-context fixture) | None. |
+| **S10** | E.1/E.2 | **Agreed** | `stage-e1` §4 (`x86_64` Rosetta + `arm64` mandatory cases, references, controls, `compile_metal`/`compile_gl`), `stage-e2` §2.1 (explicit trusted-validator revision for `renderer/workload.{h,mm}`) | Operator approval of validator revision. |
+| **S11** | E.2 | **Agreed** | `stage-e2` §2.1 (single authoritative `synthetic` `Eu4Workload` descriptor view; liveness-only `program_alive`/`target_alive` in `Eu4AdmissionState`) | Audit internal `backend.mm` call sites during E.2a. |
+| **S12** | E.2 | **Agreed** | `stage-e2` §2.2 & §3 (removed redundant `sampleable` flag; undefined live target contents; dead-target refusal in `metal_target_texture` & `metal_prepare_readback`; descriptor copy/upload lifetimes; live pointer reuse moved to E.3) | None. |
+| **S13** | E.2 | **Agreed** | `stage-e2` §2.3 & §5 (mechanical extraction of `prepare_clear_op` & `execute_clear_op`; preserved Metal clear-domain refusals) | Sealed `_GfxClear` ABI verification before E.2b. |
+| **S14** | E.2 | **Agreed** | `stage-e2` §2.2 & §3 (reconciled sticky-failure status to `EU4_INVALID_INPUT`; transactional prepare-then-publish; overflow, seed-target, and duplicate-destroy refusal) | None. |
+| **S15** | E.3 | **Agreed** | `stage-e3` §2.1 (corrected indirect-call claim; 4-form dispatch classification + targeted guards on reached unreplaced `_Gfx*` RVAs) | E.0d verifies exact reached dispatch sites. |
+| **S16** | E.3 | **Agreed** | `README.md`, `stage-e0` §1 & §4 (restored explicit **E.0d** live ABI & x86-64 patching verification work order as E.3a prerequisite) | E.0d completes before E.3a coding. |
+| **S17** | E.3 | **Agreed** | `stage-e3` §2.4 & §3 (`Eu4LiveEngineContext` giving engine functions access to `Eu4MetalResources *` + single pointer-identity registry without duplicating GPU tables) | None. |
+| **S18** | E.3 | **Agreed** | `stage-e3` §2.5 (removed back-buffer init from `_GfxInit` & recreation from `_GfxReset`; lazy default target resolution for `nullptr` target pointer; distinct window/drawable/target sizes) | Back-buffer resize behavior confirmed on observed reset/resize. |
+| **S19** | E.3 | **Agreed** | `stage-e3` §2.3 (named extractions to `renderer/adapter_metal_common.{h,mm}` vs. offline-only `load_program_index` / `uniform_bound` excluded from live linker closure) | Verify linker deployment closure in E.3a. |
+| **S20** | E.3 | **Agreed** | `stage-e3` §2.6 & §3 (`MTLDrawable.addPresentedHandler:` + `presentedTime`; `nextDrawable == nil` fail-stop; named scientific E.3b stop boundary post-commit; bounded process owner cleanup) | None. |
+| **S21** | E.4/F | **Agreed** | `stage-e4` §2.1 & §4 (milestone-specific minimal opt-in correspondence witness route + honest `+90–150` LOC enabling budget) | None. |
+| **S22** | E.4/F | **Agreed** | `stage-e4` §2.2 (restored canonical operation-sequence correspondence + explicit handling of nondeterministic process/time-dependent inputs) | Deterministic/matched-input scene selection per Phase F scope. |
+| **S23** | E.4/F | **Agreed** | `stage-e4` §3 (8-row objective minimum acceptance matrix; rectangular updates conditional on observed scene need) | Operator approval of concrete menu/map scenes when reachable. |
+| **S24** | Step 2 | **Agreed** | `stage-step2` §2.1 & §3.1 (split qualification provenance on source commit vs. live benchmark provenance on injected dylib + EU4 executable + config) | None. |
+| **S25** | Step 2 | **Agreed** | `stage-step2` §2.2, §2.3, §3.1 (8-quantity statistical contract, `rendering_config_sha256`, CI fields in `PerfDecision`, $T_{\text{span}}$ vs. $T_{\text{sum}}$, variability-driven $N$, unranked measurement-driven hypotheses) | Predeclare primary metric & practical threshold per experiment. |
+| **S26** | Overall | **Agreed** | All stage docs §4/§5 (reconciled arithmetic envelopes, separated net-zero relocation from deletion, retained cheap targeted unit tests, budgeted Phase F witness honestly) | Each stage LOC envelope approved individually under `AGENTS.md` §8. |
+| **S27** | Overall | **Agreed** | All stage docs (explicit 4-way function classifications; compact 5-field work orders added for E.0b, E.0c, E.0d, E.2b, E.3b, E.3c; PR #341 description synchronized) | None. |
+
+---
+
+## 2. Historical Record of First Review (R01–R34)
+
+All 34 findings from the first review (`661b6836`) are now fully resolved—either directly in commit `267a35a` (18 resolved), via the accepted rationales for `R31` and `R34`, or via `S01–S27` above (resolving the remaining 14 partial and 2 open items: `R01`→`S01/S04/S16`, `R02`→`S02/S03`, `R04`→`S05/S06`, `R05`→`S06/S08`, `R07`→`S07`, `R08`→`S09`, `R09`→`S09/S10`, `R11`→`S11`, `R12`→`S03/S12/S14`, `R13`→`S13`, `R16`→`S15`, `R18`→`S19`, `R19`→`S16/S18`, `R20`→`S14/S20`, `R21`→`S18/S20`, `R25`→`S21/S22`, `R28`→`S23`, `R29`→`S25`, `R30`→`S24`, `R32`→`S26`, `R34`→`S27`).
+
+---
+
+## 3. Summary of Remaining Evidence-Dependent Unknowns (Not Speculatively Resolved)
+
+| Unknown | First Affected Milestone | Simplest Resolution Mechanism |
+| --- | --- | --- |
+| Selected draw's CB-slot vs. ordinary-uniform vs. constant-block mapping & retained-value semantics | Stage E.1 | E.0a static + retained-evidence inspection (`0` source LOC). |
+| `_GfxClear` flag/mask/depth-stencil source & `_GfxSetViewPort` dword ordering | Stage E.2b | Sealed instruction-level read before implementing E.2b engine seams. |
+| E.3a patch-set entry bytes, prologues, call-through need, and reached GL dispatch forms | Stage E.3a | E.0d static/historical binary audit (`0` source LOC). |
+| Fallback texture numeric format & sample-record field placement (`metal-init-interface.md`) | Stage E.3a | Sealed init-body check during E.0d / E.3a. |
+| Whether E.3b/E.3c switches texture origin per shader & `_GfxLinkShader` `0x78` object postconditions | Stage E.3b | E.0b inspection of retained draws + `_GfxLinkShader` dossier (`0` source LOC). |
+| Whether `sample`/`xctrace` yield automated per-frame Rosetta metrics | Step 2 | E.0c host verification (`0` source LOC). |

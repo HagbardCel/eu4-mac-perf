@@ -1,94 +1,142 @@
 # Stage E.0 — Decoupled Feasibility and Discovery
 
-**Status:** Proposed stage plan; requires operator approval before execution (and bounded live-session authorization under `AGENTS.md` §12 for any original-EU4 observation run).  
+**Status:** Proposed stage plan (E.0a and E.0c ready for immediate operator approval; read-only). Bounded live-session authorization under `AGENTS.md` §12 applies to any original-EU4 observation run.  
 **Base:** `origin/redevelopment` at `dd523c37`.
 
 ---
 
-## 1. Objective and Decoupled Tracks
+## 1. Four Decoupled Discovery Tracks (Resolves S01, S04, S16)
 
-Stage E.0 is split into **three independent discovery tracks** so that no unrelated investigation blocks Stage E.1:
+Each track blocks **only** the specific downstream milestone that consumes its output:
 
-| Track | Question Answered | Blocks |
+| Track | Question Answered | Consumed By / Blocks |
 | --- | --- | --- |
-| **E.0a (E.1 prerequisite)** | Select one already-admitted authentic draw (starting from `offscreen-isolated-capture`, caller `0xed7ba9`, `glDrawArrays(5, 0, 4)`, 864×558 RGBA8 texture 447) and verify every state/ABI dependency of `_GfxDraw` (`0x15ea789`) against `Eu4DrawOperation` and `metal_prepare_incremental`. | **Stage E.1** |
-| **E.0b (parallel)** | Observe original `BuildGLSL` shader creation and draw-time texture-origin bindings in a bounded startup/menu scope; measure coverage against admitted translated artifacts (`tools/shader_translate.py`). | **Stage E.3** |
-| **E.0c (parallel)** | Verify which host profiling primitives (`sample`, `xctrace`, `MTLCommandBuffer.GPUStartTime`/`GPUEndTime`, `mach_absolute_time()`) yield usable signal on an x86-64 process under Rosetta. | **Step 2** |
-
-E.1 begins as soon as **E.0a** completes from existing retained evidence—it does **not** wait for new original-EU4 capture runs (E.0b) or profiler checks (E.0c).
-
----
-
-## 2. Two-Tier Shader Identity (Critical for E.0b and E.3)
-
-In `tools/shader_translate.py` (`_program_interface`), the executable interface and `flip_v` sampler orientation are derived from **draw-time** texture bindings (whether each sampled unit binds a render-target-backed texture or an uploaded texture). The translator explicitly refuses a sampler whose texture origin switches within a program's observed scope.
-
-At `_GfxLinkShader` time, future draw-time texture bindings are not yet known. Therefore, shader preparation must separate two distinct identities:
-
-| Identity | Established When | Key Components | Purpose |
-| --- | --- | --- | --- |
-| **Linked engine shader identity** | Shader creation / `_GfxLinkShader` | `(vertex_sha256, fragment_sha256, linked_active_attributes, linked_active_uniforms, linked_active_samplers)` | Identifies the original EU4 shader object without assuming texture origins. |
-| **Executable translated variant identity** | Lazily at **first draw use** (when bound textures and `flip_v` origins are known) | Linked engine shader identity + `flip_v_units` + canonicalized translator options/version + toolchain provenance | Selects the admitted `Eu4MetalProgram` artifact. |
-
-**Four distinct artifact states (never conflated):**
-1. *Offline translation succeeded* (`tools/shader_translate.py` emitted MSL).
-2. *Structural admission passed* (`Eu4MetalProgram` admitted by `renderer/metal/backend.mm`).
-3. *Native executable interface verified* (compiled and linked against real Metal device).
-4. *Rendering behavior independently qualified* (verified through `validation/qualify.py`).
-
-### Preparation Strategy Selected After E.0b Measurement
-- **Small known set with matching admitted interfaces:** Load offline-prepared artifacts lazily at first draw use.
-- **Finite missing variants:** Extend the offline corpus via `tools/shader_translate.py`, preserving all translator refusals.
-- **Unseen variant in early bounded live run:** Record its linked + draw-time identity and fail-stop; prepare offline and rerun.
-- **Truly unbounded dynamic variants:** Submit a separate operator proposal comparing on-demand external preparation vs. an embedded `glslang`/`spirv-cross` dependency on correctness, latency, and LOC.
+| **E.0a** | Select one admitted authentic draw (starting from `offscreen-isolated-capture`, caller `0xed7ba9`, `glDrawArrays(5, 0, 4)`, 864×558 RGBA8 texture 447). Establish every `Eu4DrawOperation` field source, constant-buffer vs. ordinary-uniform vs. `Eu4Program.constants` semantics, and whether effective uniform values require CPU-side retention independent of mutable source bytes (S06). | **Stage E.1** (sole E.1 prerequisite; read-only from retained evidence) |
+| **E.0b** | Inventory shader sources, linked interfaces, and draw-time texture-origin (`flip_v`) bindings for the first live shader-dependent checkpoint, starting from **retained acquisition evidence** before requesting any new capture extension (S01). Identify `_GfxLinkShader` engine-visible postconditions (S02) and whether any shader switches texture orientation across draws (S03). | **Stage E.3b** (does **not** block E.1 or E.3a) |
+| **E.0c** | Verify which host profiling tools (`sample`, `xctrace`, Metal GPU timestamps, `mach_absolute_time()`) yield usable signal on an x86-64 process under Rosetta on the current host. | **Step 2** (does **not** block E.1–E.3) |
+| **E.0d** | Verify exact live ABI and x86-64 patching/trampoline requirements for the E.3a patch set (`_GfxGetGraphicsSettings`, `_GfxInit`, `_GfxSet*State`, `_GfxShutdown`, `_GfxReset`, `_GfxOnResetMasterContext`) plus dispatch-form classification (direct GL imports, SDL-GL imports, GLEW/resolver pointers, unreplaced `_Gfx*` entries) for the fail-stop boundary (S15, S16). | **Stage E.3a** (does **not** block E.1 or E.2) |
 
 ---
 
-## 3. Tooling Discipline (No Permanent Research Schemas)
+## 2. E.0b Shader Acquisition Limits and Live Interface Strategy (Resolves S01, S02, S03)
 
-Stage E.0 introduces **zero permanent Python dataclasses, schemas, or CLI subcommands** (`ObservedShaderProgram`, `ShaderCoverageResult`, and `ProfilerProbeResult` are deliberately omitted).
+### 2.1 Honest Scope of Existing Acquisition (`docs/status.md`)
+Per `docs/status.md`, continuous acquisition at `dd523c37` has incomplete startup capture (a texture allocation reached a different CGL context before the first captured submission, and program link lifetimes across context transitions remain unestablished). E.0b therefore separates three distinct outcomes:
 
-- **E.0a** uses existing `docs/knowledge/gfx/*`, `renderer/workload.h`, and retained `offscreen-isolated-capture` / `sprite` evidence.
-- **E.0b** uses existing acquisition outputs and `tools/shader_translate.py` directly (with at most a disposable one-off inspection script if needed, not committed to `tools/`).
-- **E.0c** runs existing OS commands (`sample`, `xcrun xctrace`) against an authorized x86-64 process under Rosetta and records actual signal, permission errors, and overhead in Markdown. Executable presence is never reported as verified signal.
-
----
-
-## 4. Deliverables, LOC Accounting, and Verification
-
-| Deliverable | Path | Verification Criterion |
+| Discovery Outcome | Support at `dd523c37` | E.0b Action |
 | --- | --- | --- |
-| E.0a draw & ABI note | `docs/knowledge/gfx/e0a-draw-abi.md` | Maps every required `Eu4DrawOperation` field for the selected E.1 draw to its exact source (master context, engine metadata, shader interface, or explicit synthetic fixture). |
-| E.0b shader discovery note | `docs/knowledge/renderer/e0b-shader-discovery.md` | Counts unique linked shaders vs. draw-time `flip_v` variants, cache hits, and exact translator refusals in the bounded startup/menu scope. |
-| E.0c profiler note | `docs/knowledge/renderer/e0c-profiler-availability.md` | Reports verified x86-64 Rosetta signal vs. exact OS/permission failures on the current host. |
+| Inventory shader sources & linked interfaces from retained captured draws | **Established** within captured scope | Run first; reuse `tools/shader_translate.py` directly. |
+| Observe additional shader variants during bounded rendering | **Partially established** | Use only if retained draws do not cover E.3b's selected checkpoint. |
+| Establish complete startup shader creation/link lifetimes | **Not established** | Do **not** expand into a broad acquisition project; propose a narrow capture extension only if live bring-up proves it necessary. |
+
+### 2.2 Live Linked Shader Interface Without Original GL Reflection (S02)
+`_GfxLinkShader` (`0x15eb884`) delegates to `SShaderOpenGL::LinkProgram`, which cannot run after exclusive Metal takeover.
+- **Lean live strategy:** Resolve observed shader source digests (`vertex_sha256`, `fragment_sha256`, plus any proven engine-visible link inputs) against offline-prepared translated artifacts carrying verified original active-interface metadata. Refuse unseen or ambiguous interfaces; do **not** embed a runtime GLSL reflection engine.
+- **Engine-visible postconditions:** E.0b must confirm which fields of the `0x78`-byte shader object (`docs/knowledge/gfx/types.md`) and return values of `_GfxLinkShader` are read by subsequent engine code so E.3b reproduces them faithfully.
+
+### 2.3 Two-Tier Identity and Multi-Variant Shader Lifecycle (S03)
+Because `tools/shader_translate.py:_program_interface` derives `flip_v` sampler orientation from draw-time texture bindings, and `Eu4MetalProgram` (`renderer/metal/backend.h`) stores one orientation per canonical program index:
+- **Linked engine shader identity** (at `_GfxLinkShader`): `(engine_shader_ptr, link_generation, vertex_sha256, fragment_sha256)`.
+- **Executable translated variant identity** (checked at draw time whenever bound texture origins change, not solely once per shader lifetime): `linked_identity + flip_v_units + canonical translator options/toolchain`.
+- **Canonical mapping:** `(engine_shader_ptr, link_generation, flip_v_units) -> canonical_program_index` in `renderer/metal/backend.h`.
+  - If E.0b confirms that the E.3b/E.3c scope never switches a shader between uploaded and render-target textures on the same sampler unit, E.3 initially enforces **one variant per `(engine_shader_ptr, link_generation)` and explicitly refuses any orientation switch** (`EU4_UNSUPPORTED`). Multi-variant registration (`N` canonical program indices owned by one engine shader object, all retired together on relink or shader destroy) is activated only when an observed scope actually switches orientations.
+- **Four distinct artifact states (never conflated):** (1) offline translation succeeded, (2) structural admission passed, (3) native Metal compilation verified, (4) rendering behavior independently qualified.
+
+---
+
+## 3. Function / Capability Classification & LOC Accounting
+
+| Item | Classification | Location / Owner |
+| --- | --- | --- |
+| `tools/shader_translate.py` (`_program_interface`) | **Existing verified** | `tools/shader_translate.py` (reused verbatim; no new dataclasses) |
+| Static dossiers & contracts | **Existing verified** | `docs/knowledge/gfx/*`, `docs/knowledge/functions/*` |
+| E.0a–E.0d findings | **Evidence-dependent** | Knowledge-base Markdown notes in `docs/knowledge/` |
 
 **LOC & retirement accounting (`AGENTS.md` §8):**
-- **Added:** `0` production, enabling, or test LOC (knowledge-base Markdown only).
-- **Removed:** `0` LOC.
-- **Net:** `0` LOC.
-- **Reused:** `tools/shader_translate.py`, `docs/knowledge/gfx/*`, retained `offscreen-isolated-capture` evidence, existing BetterDisplay isolation.
-- **Deployment closure impact:** `0` LOC.
+- **Added:** `0` production, enabling, or test source LOC (Markdown knowledge notes only; no permanent Python research schemas).
+- **Removed:** `0` LOC. **Net:** `0` LOC. **Deployment closure impact:** `0` LOC.
 
 ---
 
-## 5. Compact 5-Field Work Order (E.0a — Immediate E.1 Unblocker)
+## 4. Compact 5-Field Work Orders (E.0a, E.0b, E.0c, E.0d)
 
+### E.0a — First Draw & `_GfxDraw` ABI (Immediate E.1 Prerequisite; Ready Now)
 ```text
 Base and objective:
   origin/redevelopment at dd523c37. Produce docs/knowledge/gfx/e0a-draw-abi.md
-  selecting one admitted authentic draw for E.1 and mapping every required
-  Eu4DrawOperation field to its verified source or explicit synthetic gap.
+  selecting one admitted authentic draw for E.1, mapping every Eu4DrawOperation
+  field to its verified source or explicit fixture input, and resolving CB-slot
+  vs ordinary-uniform vs constant-block & retained-value semantics (S06).
 Scope and owner:
   Read-only inspection of docs/knowledge/gfx/*, renderer/workload.h,
-  renderer/metal/backend.mm, and retained offscreen-isolated-capture / sprite
-  workloads. No code changes, no live launch required for E.0a.
+  renderer/metal/backend.mm, renderer/engine/gfx_set_constant_buffer.hpp, and
+  retained offscreen-isolated-capture / sprite workloads. 0 source LOC.
 Evidence and resources:
-  Existing retained evidence and static dossiers only. LOC envelope: 0 source
-  LOC (docs only).
+  Retained repository evidence and static dossiers only. No live launch needed.
 Verification:
-  Cross-check every field of Eu4DrawOperation against renderer/workload.h and
-  renderer/metal/backend.mm draw preparation; mark unverified fields unknown.
+  Cross-check every Eu4DrawOperation field against renderer/workload.h and
+  metal draw preparation; mark any unverified binary field explicitly unknown.
 Stop/report:
-  Report confirmed base SHA, selected draw, complete Eu4DrawOperation field
-  provenance table, and exact minimal E.1 scope.
+  Report confirmed base SHA, selected draw, complete field-provenance & CB
+  semantics table, and minimal E.1 scope.
+```
+
+### E.0b — Scoped Shader & Variant Discovery (Parallel; E.3b Prerequisite)
+```text
+Base and objective:
+  origin/redevelopment at dd523c37. Produce docs/knowledge/renderer/e0b-shader-discovery.md
+  inventorying shader sources, linked interfaces, draw-time flip_v orientation
+  switches, and _GfxLinkShader engine-visible postconditions for E.3b's scope.
+Scope and owner:
+  Start strictly from retained acquisition evidence + tools/shader_translate.py
+  + docs/knowledge/gfx/shaders/_GfxLinkShader.md. 0 maintained source LOC.
+Evidence and resources:
+  Retained captures first; request narrow acquisition extension only if retained
+  evidence cannot cover the first E.3b draw.
+Verification:
+  Test every observed program through tools/shader_translate.py; classify each
+  into translated / refused / interface-incomplete; record orientation switches.
+Stop/report:
+  Report unique linked shaders vs flip_v variants, whether single-variant
+  refusal suffices for E.3b, and verified _GfxLinkShader postconditions.
+```
+
+### E.0c — Rosetta Profiler Availability (Parallel; Step 2 Prerequisite; Ready Now)
+```text
+Base and objective:
+  origin/redevelopment at dd523c37. Produce docs/knowledge/renderer/e0c-profiler-availability.md
+  verifying actual usable signal from sample, xctrace, Metal GPU timestamps,
+  and mach_absolute_time() on an x86-64 process under Rosetta on this host.
+Scope and owner:
+  Read-only host verification using existing OS commands against an x86-64 test
+  process (or authorized EU4 process). 0 maintained source LOC; no installs.
+Evidence and resources:
+  Current host OS/Xcode tools and an x86-64 Rosetta process.
+Verification:
+  Capture actual sample/xctrace output or exact OS/permission failure messages;
+  never report binary presence as verified Rosetta signal.
+Stop/report:
+  Report tool paths, verified signal vs errors, observer overhead notes, and
+  whether external tools suffice for Step 2 A/B/A trials.
+```
+
+### E.0d — Live ABI & x86-64 Patching Verification (Parallel; E.3a Prerequisite)
+```text
+Base and objective:
+  origin/redevelopment at dd523c37. Produce docs/knowledge/gfx/e0d-live-patching-abi.md
+  verifying pinned entry bytes, image-base/RVA resolution, System V ABI
+  registers/returns, trampoline/icache/mprotect rules for the E.3a patch set,
+  and GL dispatch-form classification (direct, SDL-GL, resolver, unreplaced _Gfx*).
+Scope and owner:
+  Read-only inspection of docs/knowledge/gfx/metal-init-interface.md,
+  inventory.md, sealed binary dossiers, and historical bootstrap evidence.
+  0 maintained source LOC.
+Evidence and resources:
+  Pinned EU4 executable metadata and existing static/historical dossiers.
+Verification:
+  Confirm exact instruction lengths/prologues, stack alignment, whether call-
+  through is needed, and concrete fail-stop coverage per GL dispatch form.
+Stop/report:
+  Stop if any E.3a entry prologue or indirect-call site cannot be safely
+  patched or trapped; report exact RVAs, ABI contracts, and E.3a readiness.
 ```
