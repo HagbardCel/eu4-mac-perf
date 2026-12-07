@@ -1,6 +1,6 @@
 # Stage E.2 — Empty Live Seed, Dynamic Runtime Tables, and Extracted Incremental Clear
 
-**Status:** E.2a and its review corrections fit the approved +650 LOC envelope. The first implementation qualified at `c67d8c49`; corrected validator approval and qualification are pending. See the [implemented scope](../status.md#stage-e2a-incremental-metal-lifecycle-and-clear) and [census](../budget.md#stage-e2a-census). E.2b remains demand-driven and evidence-dependent.
+**Status:** E.2a and its review corrections fit the approved +650 LOC envelope. The corrected implementation independently qualified at `b7d1ade` with all 14 mandatory cases exact. See the [implemented scope](../status.md#stage-e2a-incremental-metal-lifecycle-and-clear) and [census](../budget.md#stage-e2a-census). E.2b remains demand-driven and evidence-dependent.
 
 **Depends on:** Stage E.1.  
 **Unblocks:** Stage E.3.

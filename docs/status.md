@@ -32,19 +32,22 @@ The lifecycle fixture releases both stages' caller storage before the first
 native draw and exercises program-table growth. The engine fixture releases
 temporary uniform members before the translated program consumes them. Scratch
 arm64 ASan runs reproduced the synthetic images and the retained original Sprite
-image with dynamically copied constant descriptors and payloads. Independently
-borrowing each constant descriptor, constant payload or uniform member instead
-caused an ASan heap-use-after-free. The Sprite diagnostic is candidate execution
-over retained input. It does not extend the mandatory lifecycle case to authentic
-EU4 engine execution. The original GLSL byte copies have no post-registration
-consumer and their ownership is established by implementation inspection.
+image with dynamically copied constant descriptors and payloads. Borrowing
+either MSL stage, the constant descriptor, the constant payload or
+a uniform member in separate scratch builds caused an ASan heap-use-after-free.
+The Sprite diagnostic is candidate execution over retained input. It does not
+extend the mandatory lifecycle case to authentic EU4 engine execution. The
+original GLSL byte copies have no post-registration consumer and their ownership
+is established by implementation inspection.
 
-For the corrected source closure `b7d1ade3c37f4659967551be7e460864bbddd9d8`,
-all 14 mandatory development cases were exact. Independent qualification awaits
-approval of the corrected trusted validator. The prior independent receipt at
-`c67d8c49` applies to the earlier source closure
-(`$EU4_EVIDENCE_ROOT/qualification/stage-e2a-c67d8c49/qualification.json`,
-SHA-256 `7e0cfda648432086959d58e425b4643278c223270ac050e026e82226c2dbc7d9`).
+Independent qualification passed at candidate and approved validator
+`b7d1ade3c37f4659967551be7e460864bbddd9d8` in distinct clean checkouts.
+All 14 mandatory cases and 27 lifecycle image comparisons were exact. Receipt
+`$EU4_EVIDENCE_ROOT/qualification/stage-e2a-b7d1ade3/qualification.json`,
+SHA-256 `3c24837025ba368ee884f5302ad92b14a8bb1e0d1715fb052b9353d893b695de`.
+The pre-review receipt at `c67d8c49` is retained at
+`$EU4_EVIDENCE_ROOT/qualification/stage-e2a-c67d8c49/qualification.json`
+(SHA-256 `7e0cfda648432086959d58e425b4643278c223270ac050e026e82226c2dbc7d9`).
 The engine `_GfxClear` seam is conditional on an engine caller requiring it
 and verification of the original ABI.
 
@@ -648,7 +651,7 @@ and the decisions required are recorded in the
 | Differential comparison | Implemented | Exact single-image comparison and ordered-manifest comparison with missing, unexpected, duplicate, unadmitted, incompatible and divergent evidence reported separately. Pixel divergence reports extent, per-channel errors and bounded sample pixels. Sparse observations never establish complete-frame equivalence. |
 | Evidence discovery and inspection | Implemented | One bounded, pageable inventory of declared evidence metadata and canonical inspection of a workload operation, resource or program. Inspection stores direct relationships only (linear in operations and references), derives preceding/following operations for the selection, and distinguishes resource generations and their mutations; payloads are not read. Reference inputs may name `evidence:` diagnostics under `research/` only. Tool-level path admission refuses protected references; the DSH shell/file read boundary is not established. |
 | Original-process capture | Implemented and development-verified | Isolated interception, exactly-once forwarding, executable/library identity, protected output admission and acquisition scope admission. |
-| Independent qualification | Last qualified: E.2a at `c67d8c49` | All fourteen mandatory cases were exact. See the [E.2a status and receipts](#stage-e2a-incremental-metal-lifecycle-and-clear) for the corrected closure. |
+| Independent qualification | Stage E.2a at `b7d1ade` | All fourteen mandatory cases were exact. See the [E.2a receipt](#stage-e2a-incremental-metal-lifecycle-and-clear). |
 | Static reverse engineering | Implemented | Ghidra query interface through `tools/research.py`; findings in `docs/knowledge/functions/`. |
 | Reconstructed function execution | Development-verified for two functions | One trusted host dispatches `_GfxSetConstantBuffer` and `_GfxForceWireframe`; the frozen constant-buffer corpus remains exact, and the second function is exercised through the shared execution and observation comparison with memory and register-role checks. |
 | Original-function differential | Implemented for two functions | One experiment declares the candidate function, resolved original function identity and comparison scope. An admitted authentic observation is the primary original reference and does not invoke Ghidra; supplementary emulation is used only when no authentic observation is supplied. Both normalize to one result shape before candidate execution. `validation/function_compare.py` owns the one host-input serializer, observation parser and effect comparator; `renderer/engine/function_experiments.py` is reduced to function-specific role adapters. The trusted qualification adapter is compiled from the validator. The Ghidra controls are two positive whole-function original/candidate comparisons (`_GfxSetConstantBuffer`, `_GfxForceWireframe`) and one original-identity refusal integration; offset-`0x20`, uncompared-region, missing-register and identity/scope violations are falsified. See [function-differential.md](knowledge/functions/function-differential.md). |
