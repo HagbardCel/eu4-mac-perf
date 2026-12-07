@@ -38,7 +38,9 @@ a uniform member in separate scratch builds caused an ASan heap-use-after-free.
 The Sprite diagnostic is candidate execution over retained input. It does not
 extend the mandatory lifecycle case to authentic EU4 engine execution. The
 original GLSL byte copies have no post-registration consumer and their ownership
-is established by implementation inspection.
+is established by implementation inspection. The Sprite result, ASan logs and
+reproduction instructions are retained under
+`$EU4_EVIDENCE_ROOT/research/stage-e2a-sprite-constant-ownership-b7d1ade3/`.
 
 Independent qualification passed at candidate and approved validator
 `b7d1ade3c37f4659967551be7e460864bbddd9d8` in distinct clean checkouts.

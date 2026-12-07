@@ -1,15 +1,11 @@
 # Incremental execution
 
-Established by candidate execution in the reconstructed OpenGL and Metal
-backends. The Stage E.1 qualification suite extends the 10-case ordered corpus
-to 14 mandatory cases by adding isolated single-draw incremental Metal replay
-(`incremental-metal-draw-{x86_64,arm64}` on authentic
-`offscreen-isolated-capture`) and two synthetic typed-fixture cases
-(`incremental-metal-lifecycle` and `engine-seam-gfx-draw`). Independently
-qualified (14/14 cases `exact`, aggregate verdict `pass`) at candidate and
-approved validator revision `0032129b` (receipt
-`$EU4_EVIDENCE_ROOT/qualification/stage-e1-0032129b/qualification.json`,
-SHA-256 `afbaa0f1…`). The synthetic cases are not original-EU4 evidence.
+[E.1 qualification](../../status.md#stage-e1-minimal-engine-seam-and-incremental-qualification)
+covers authentic isolated single-draw Metal replay and separate synthetic
+resource-lifecycle and engine-seam cases.
+[E.2a qualification](../../status.md#stage-e2a-incremental-metal-lifecycle-and-clear)
+extends the synthetic lifecycle case to dynamic resources and incremental
+clears.
 
 The same typed workload contract and the same per-operation admission serve the
 ordered and incremental forms. An incremental context does not carry a future
@@ -34,14 +30,14 @@ tables, and each newly supplied operation is admitted against those tables.
   allocates native resources for a refused operation.
 - The execution mode is fixed at preparation. An incremental context refuses
   the ordered entry and an ordered context refuses the incremental entry.
-- A failed first-use native program preparation is terminal. Metal also
-  refuses subsequent resource creation and readback after terminal failure.
+- Failed first-use native preparation or a failed submission makes the Metal
+  incremental execution unusable. Subsequent resource creation and readback
+  are refused after terminal failure.
 - On Metal, sampler capability admission, required mip depth and clear
   admission precede command association. Incremental command buffers retain
   references to resources used by encoded commands, including retired storage.
   Command eligibility is checked before first-use native preparation. The
-  caller owns submission, completion and synchronization before external
-  consumption of target contents.
+  caller owns submission, completion and synchronization.
 - Ordinary common and backend preflight refusals are nonterminal and leave an
   otherwise valid context usable. Failures during native preparation may be
   terminal: some unsupported vertex-binding allocation conditions are discovered
@@ -69,13 +65,16 @@ tables, and each newly supplied operation is admitted against those tables.
   programs own their source bytes, constant payloads and derived executable
   metadata. Program destruction and relinking are unsupported.
 - **Metal clears.** Ordered and incremental clears use the same encoder paths.
-  Dynamic targets can begin with undefined colour, depth and stencil. Each
-  attachment becomes defined after a full effective clear of that aspect is
-  encoded. Disabled depth writes and zero-area clears leave the corresponding
-  aspect undefined. Sampling, colour readback, presentation, blending and
-  depth/stencil tests require the aspects they use to be defined. A masked or
-  partial colour clear requires defined colour. Ordinary draws do not establish
-  defined contents for the whole attachment. RGB8 uses its effective RGB
+  Dynamic targets can begin with undefined colour, depth and stencil. Successfully
+  encoding a full effective clear makes that aspect logically defined for
+  subsequent admitted operations. CPU observation requires successful GPU
+  completion and appropriate synchronization. A returned native texture
+  identifies storage and carries no completion guarantee. Disabled depth writes
+  and zero-area clears establish no defined contents. Sampling, colour readback,
+  presentation, blending and depth/stencil tests require the aspects they use
+  to be defined. A masked or partial colour clear requires defined colour.
+  Ordinary draws do not establish defined contents for the whole attachment.
+  RGB8 uses its effective RGB
   channels for full-clear selection in both execution modes. An RGB-only full
   clear writes the logical channels and opaque backing alpha. An alpha-only
   mask has no effect on RGB8 storage.
