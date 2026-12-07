@@ -1,6 +1,7 @@
 # Stage E.0 — Decoupled Feasibility and Discovery
 
-**Status:** Proposed stage plan (E.0a and E.0c ready for immediate operator approval; read-only). Bounded live-session authorization under `AGENTS.md` §12 applies to any original-EU4 observation run.  
+**Status:** [E.0a complete](../knowledge/gfx/e0a-draw-abi.md). E.0b–E.0d retain their separate scopes. Bounded live-session authorization under `AGENTS.md` §12 applies to any original-EU4 observation run.
+
 **Base:** `origin/redevelopment` at `dd523c37`.
 
 ---
@@ -60,7 +61,7 @@ Because `tools/shader_translate.py:_program_interface` derives `flip_v` sampler 
 
 ## 4. Compact 5-Field Work Orders (E.0a, E.0b, E.0c, E.0d)
 
-### E.0a — First Draw & `_GfxDraw` ABI (Immediate E.1 Prerequisite; Ready Now)
+### E.0a — First Draw & `_GfxDraw` ABI (Complete)
 ```text
 Base and objective:
   origin/redevelopment at dd523c37. Produce docs/knowledge/gfx/e0a-draw-abi.md

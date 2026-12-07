@@ -22,9 +22,9 @@ Binary and batch identity are in [README.md](README.md).
 | `+0xa0`, `+0xa4` | Window width and height from `SDL_GetWindowSize` | inferred | [init](init/_GfxInit.md) |
 | `+0xa8` | A count copied from the init argument and later compared with 1 | inferred | [init](init/_GfxInit.md), [set textures](textures/_GfxSetTextures.md) |
 | `+0xac` through `+0xc0` | Viewport rectangle | inferred | [set viewport](state/_GfxSetViewPort.md) |
-| `+0xc8` slot stride `0x10` | Constant-buffer word count and pointer. The reviewed layout is the existing contract, not a second guess | static-verified in that contract | [_GfxSetConstantBuffer contract](../functions/_GfxSetConstantBuffer/contract.md) |
+| `+0xc8` slot stride `0x10` | Constant-buffer upload count (vec4 elements at draw time) and CPU header pointer | static-verified in that contract | [_GfxSetConstantBuffer contract](../functions/_GfxSetConstantBuffer/contract.md) |
 | `+0x128` | Dirty byte set when constants or the current shader change, cleared by a draw after upload | inferred | [set constant buffer](shaders/_GfxSetConstantBuffer.md), [draw](draw/_GfxDraw.md) |
-| `+0x130`, `+0x150`, `+0x160` | Per-slot vertex-buffer pointer, stride, and offset | inferred | [set vertex buffers](buffers/_GfxSetVertexBuffers.md) |
+| `+0x130`, `+0x150`, `+0x160` | Per-slot vertex-buffer pointer, bound byte offset and stride | static-verified | [set vertex buffers](buffers/_GfxSetVertexBuffers.md) |
 | `+0x170` | Dirty byte for vertex attribs | inferred | [set vertex buffers](buffers/_GfxSetVertexBuffers.md) |
 | `+0x178` | SDL window | inferred | [init](init/_GfxInit.md), [present](init/_GfxPresent.md) |
 | `+0x180` | GL context | inferred | [init](init/_GfxInit.md), [shutdown](init/_GfxShutdown.md) |
