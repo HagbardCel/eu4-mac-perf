@@ -67,6 +67,9 @@ and must align the stack before nested calls and preserve callee-saved
 registers.
 
 Preflight the whole set before any write, using host page granularity.
+The decoded-branch scan supports local patch feasibility. Before installing
+each selected site, verify its instruction boundaries and resolve any
+material incoming-control-flow uncertainty on the admitted startup path.
 All admitted windows must fit on a single page for the initial design.
 Prevent concurrent execution through the affected windows while they
 change, finish generated relays RX before use, invalidate every changed
