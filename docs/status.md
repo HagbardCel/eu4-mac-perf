@@ -8,18 +8,19 @@ section.
 
 Authentic bounded live sessions (operator-authorized, BetterDisplay background
 display, §12 procedure) advanced the exclusive-Metal frontier from the accepted
-E.3a initialization to the first shader-dependent effect path. The final
-development artifact (x86-64 dylib SHA-256
-`3ca0ac4153d5e30ff6953b596154c7bc2822e58b0fc410e99daba0dcc4b7f382`) passes
+E.3a initialization to the first shader-dependent effect path. The corrected
+artifact (x86-64 dylib SHA-256
+`01bac546b1a4cc98179956d0b0560e489ce191149bee78f477d49109a2393786`) passes
 **accepted continuation** at `_GfxBuildAndAddVertexShader`
 (RVA `0x15eb352`, caller `0x1511eba` in `CreateEffectFromFileNew`). The
 observation is retained at
-`$EU4_EVIDENCE_ROOT/research/dsh-metal-xrlnj04y/metal-live`
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-b78j6h_p/metal-live`
 (native report SHA-256
-`acdb230472af32762d84e7c70c557c2acf8961fd1526893db603052ff25c7f01`,
+`76c97489a837785110d9f532bb830ae2bbd90086db5df760fdb2a316e0b42069`,
 launch receipt SHA-256
-`8a7facf6c6e09b7b44cb51ec584258ad061e055db856c85c1e6d8856c27f36c4`),
-with clean process settlement and settings/display restoration.
+`1fcdfe5b1c3507d2a28d9e16999d83fc4b9d9549e3ce57fd4c5f00d2cc928bd1`),
+with clean process settlement and settings/display restoration. Cold
+`capture verify --current` reproduces `accepted_continuation`.
 
 The authentic frontier, in reached order, is:
 
@@ -35,9 +36,11 @@ The authentic frontier, in reached order, is:
 The demand-driven translations now admitted are vertex-buffer creation and
 retirement, `_GfxSetViewPort`, BGR24 (0x8051) 2-D texture creation expanded to
 a live BGRA8 resource while retaining the engine header fields, sampler-header
-creation, and `_GfxCreateShader` allocation. They pass native controls on
-ARM64 (200 checks), x86-64 (204 checks) and ARM64 ASan with
-stack-use-after-return detection (200 checks).
+creation, and a narrow `_GfxCreateShader` startup allocation. The original
+`_GfxCreateTexture` wrapper is retained; only its GPU-dependent
+`_GfxInitializeTexture` boundary is replaced. They pass native controls on
+ARM64 (197 checks), x86-64 (201 checks) and ARM64 ASan with
+stack-use-after-return detection (197 checks).
 
 **Remaining blocker:** the first reached operation is a shader-dependent
 loading-screen effect, not a clear or draw. `_GfxBuildAndAddVertexShader`
@@ -47,18 +50,21 @@ not this effect; therefore no verified source/artifact association exists to
 bind. The adapter correctly stops at the guarded stage-add boundary rather
 than inventing one. E.3b **live checkpoint acceptance remains open**: no
 engine-originated `_GfxClear` or `_GfxDraw` was reached, no checkpoint image or
-witness exists, and the `checkpoint` request run at
-`$EU4_EVIDENCE_ROOT/research/dsh-metal-wtcm5wul/metal-live` is classified
-`checkpoint_not_reached`.
+witness exists, and the corrected `checkpoint` request run at
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-5fug8bl4/metal-live` is classified
+`checkpoint_not_reached` by both live settlement and cold verification.
+TargetResource reservation precedes backend allocation, texture and buffer
+identity share one registry, the omission/causal protocol has been removed,
+and live settlement now verifies the retained checkpoint directory.
 
-Several earlier checkpoint attempts retain the intermediate frontiers
-(`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`, `t6feeb6e`); each
-is scoped to its own artifact. The E.3a `ca1e129a` acceptance remains scoped
+Earlier attempts retain the intermediate frontiers and the pre-correction
+artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,
+`t6feeb6e`, `xrlnj04y`, `5deqqbqp`, `nrzrgb39`); each is scoped to its own artifact. The E.3a `ca1e129a` acceptance remains scoped
 to its original artifact.
 
-Measured census is **44,830 maintained LOC**, or **+2,050** over the E.3a
+Measured census is **44,621 maintained LOC**, or **+1,841** over the E.3a
 boundary, and exceeds the E.3b `+330`–`480` estimate and the `500` net change
-threshold. The [E.3b census](budget.md#stage-e3b-census) records the
+threshold. The corrective pass reduced the initial +2,050 by 209 net lines. The [E.3b census](budget.md#stage-e3b-census) records the
 responsibility split; operator approval for the overrun remains required, and
 the [budget exception](budget.md#stage-e3a-census) remains open and **not
 granted**. The scope and approval decision is tracked in
@@ -110,11 +116,10 @@ states the scope of the earlier authentic run and the witness now required.
   `6efe060a` run and intervening diagnostic stops remain scoped to their
   original artifacts. E.3c remains gated.
 
-Measured census is **44,305 maintained LOC**, or **+1,525** over the E.3a
-boundary, and exceeds the E.3b `+330`–`480` estimate and the `500` net change
-threshold. The [E.3b census](budget.md#stage-e3b-census) records the
-responsibility split; operator approval for the overrun remains required, and
-the [budget exception](budget.md#stage-e3a-census) remains open and **not
+The measured census at the E.3a boundary was **42,780 maintained LOC**. The
+[E.3b census](budget.md#stage-e3b-census) records the later change; operator
+approval for the overrun remains required, and the
+[budget exception](budget.md#stage-e3a-census) remains open and **not
 granted**.
 
 ## Stage E.2a incremental Metal lifecycle and clear

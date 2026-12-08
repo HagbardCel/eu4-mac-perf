@@ -3,6 +3,8 @@
 
 #include "gfx_init_metal.hpp"
 
+#include "gfx_state.hpp"
+
 #include <cstdio>
 #include <cstring>
 
@@ -47,9 +49,9 @@ void free_block(void (*deallocate)(void *), void *p) noexcept {
     else ::operator delete(p);
 }
 
-template <typename Desc, typename Snap>
+template <typename Desc, typename Snap, typename Fill>
 bool init_default(const GfxInitMetalState &state, std::size_t rva, std::uint8_t *header,
-                  const Desc &desc, const Snap &snap) {
+                  const Desc &desc, const Snap &snap, Fill fill) {
     auto *dst = header + sizeof snap;
     if (state.image != nullptr) {
         auto writer = reinterpret_cast<void *(*)(void *)>(
@@ -59,8 +61,7 @@ bool init_default(const GfxInitMetalState &state, std::size_t rva, std::uint8_t 
     } else {
         std::memcpy(dst, &desc, sizeof desc);
     }
-    std::memcpy(header, &snap, sizeof snap);
-    return true;
+    return fill(header, dst) && std::memcmp(header, &snap, sizeof snap) == 0;
 }
 
 template <typename Desc, typename Snap>
@@ -155,9 +156,12 @@ int gfx_init_fill(const void *handle, GfxInitMetalState *state,
         return abort_fill("engine init header allocation failed");
     }
 
-    if (!init_default(*state, kGfxInitBlendDescRva, blend, kBlendDesc, kBlendSnap) ||
-        !init_default(*state, kGfxInitDepthDescRva, depth, kDepthDesc, kDepthSnap) ||
-        !init_default(*state, kGfxInitRasterDescRva, raster, kRasterDesc, kRasterSnap)) {
+    if (!init_default(*state, kGfxInitBlendDescRva, blend, kBlendDesc, kBlendSnap,
+                      gfx_fill_blend_state) ||
+        !init_default(*state, kGfxInitDepthDescRva, depth, kDepthDesc, kDepthSnap,
+                      gfx_fill_depth_state) ||
+        !init_default(*state, kGfxInitRasterDescRva, raster, kRasterDesc, kRasterSnap,
+                      gfx_fill_raster_state)) {
         return abort_fill("default state descriptor differs from the pinned contract");
     }
     Eu4State depth_state{};

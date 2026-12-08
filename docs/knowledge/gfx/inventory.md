@@ -74,8 +74,8 @@ and its open live acceptance are recorded in
 | `0x00000000015ec3ee` | `_GfxGetBlendStateInfo` | 14 | state | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxGetBlendStateInfo](state/_GfxGetBlendStateInfo.md) |
 | `0x00000000015ec419` | `_GfxDestroyDepthStencilState` | 8 | state | `reconstructed` | `retain-original` | `guarded` (null-safe `destroy_guard`) | [_GfxDestroyDepthStencilState](state/_GfxDestroyDepthStencilState.md) |
 | `0x00000000015ec42a` | `_GfxDestroyRasterizerState` | 8 | state | `reconstructed` | `retain-original` | `guarded` (null-safe `destroy_guard`) | [_GfxDestroyRasterizerState](state/_GfxDestroyRasterizerState.md) |
-| `0x00000000015ec43b` | `_GfxInitializeTexture` | 130 | textures | `partial` | `replace-metal` | `guarded` | [_GfxInitializeTexture](textures/_GfxInitializeTexture.md) |
-| `0x00000000015ec61d` | `_GfxCreateTexture` | 29 | textures | `partial` | `retain-original` | `replaced (E.3b)` | [_GfxCreateTexture](textures/_GfxCreateTexture.md) |
+| `0x00000000015ec43b` | `_GfxInitializeTexture` | 130 | textures | `partial` | `replace-metal` | `replaced (E.3b)` | [_GfxInitializeTexture](textures/_GfxInitializeTexture.md) |
+| `0x00000000015ec61d` | `_GfxCreateTexture` | 29 | textures | `partial` | `retain-original` | `safely retained; initializer replaced (E.3b)` | [_GfxCreateTexture](textures/_GfxCreateTexture.md) |
 | `0x00000000015ec66f` | `_GfxUpdateTexture` | 44 | textures | `reconstructed` | `replace-metal` | `guarded` | [_GfxUpdateTexture](textures/_GfxUpdateTexture.md) |
 | `0x00000000015ec6fd` | `_GfxGenerateMipMaps` | 15 | textures | `reconstructed` | `replace-metal` | `guarded` (`unreachable` in binary) | [_GfxGenerateMipMaps](textures/_GfxGenerateMipMaps.md) |
 | `0x00000000015ec72f` | `_GfxUpdateTextureRectangle` | 62 | textures | `partial` | `replace-metal` | `guarded` (`unreachable` in binary) | [_GfxUpdateTextureRectangle](textures/_GfxUpdateTextureRectangle.md) |

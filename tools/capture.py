@@ -62,7 +62,7 @@ def _bounded(name: str, value: int, low: int, high: int) -> int:
 
 def prepare(out: Path | str, *, executable: Path | str | None = None,
             library: Path | str | None = None, require_target: bool = False,
-            metal: bool = False, checkpoint: dict | None = None,
+            metal: bool = False, checkpoint: bool = False,
             **selectors: int | None) -> dict:
     destination = admit_output(out)
     pinned = target()
@@ -80,18 +80,8 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
         if any(value is not None for value in selectors.values()):
             raise CaptureError("metal-live preparation takes no GL selectors")
         selection = {"initialization_only": True}
-        if checkpoint is not None:
-            if not isinstance(checkpoint, dict) or set(checkpoint) != {
-                    "op_kind", "target_role", "match_ordinal", "omit_selected_op"}:
-                raise CaptureError("the metal checkpoint selector is malformed")
-            if checkpoint["op_kind"] not in ("clear", "draw") or \
-                    checkpoint["target_role"] not in (
-                        "any", "default_backbuffer", "offscreen") or \
-                    _bounded("checkpoint ordinal", checkpoint["match_ordinal"], 1, 4096) != \
-                    checkpoint["match_ordinal"] or \
-                    not isinstance(checkpoint["omit_selected_op"], bool):
-                raise CaptureError("the metal checkpoint selector is outside the admitted domain")
-            selection = {"checkpoint": dict(checkpoint)}
+        if checkpoint:
+            selection = {"checkpoint": True}
         destination.mkdir(parents=True, exist_ok=True)
         request = {
             "format": 1,
@@ -287,14 +277,9 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                 config.get("library_sha256") != request["library"]["sha256"] or \
                 not isinstance(config.get("report_path"), str) or not config["report_path"]:
             problems.append("metal-live-config.json is malformed or unbound to the request")
-        elif "checkpoint" in (request.get("selection") or {}):
-            selector = request["selection"]["checkpoint"]
-            bound = config.get("checkpoint")
-            expected = {"enabled": True, "op_kind": selector["op_kind"],
-                        "target_role": selector["target_role"],
-                        "match_ordinal": selector["match_ordinal"],
-                        "omit_selected_op": selector["omit_selected_op"]}
-            if bound != expected or config.get("checkpoint_out_dir") != str(directory):
+        elif request.get("selection") == {"checkpoint": True}:
+            if config.get("checkpoint") is not True or \
+                    config.get("checkpoint_out_dir") != str(directory):
                 problems.append("metal-live-config.json checkpoint binding differs from the request")
         launch = json.loads(admitted_output_file(directory / "launch-receipt.json", directory).read_bytes())
         if not isinstance(launch, dict):
@@ -350,17 +335,7 @@ def _verify_metal(directory: Path, request: dict, retained: str,
 def _metal_selection_ok(selection) -> bool:
     if selection == {"initialization_only": True}:
         return True
-    if not isinstance(selection, dict) or set(selection) != {"checkpoint"}:
-        return False
-    checkpoint = selection["checkpoint"]
-    return isinstance(checkpoint, dict) and set(checkpoint) == {
-        "op_kind", "target_role", "match_ordinal", "omit_selected_op"} and \
-        checkpoint.get("op_kind") in ("clear", "draw") and \
-        checkpoint.get("target_role") in ("any", "default_backbuffer", "offscreen") and \
-        isinstance(checkpoint.get("match_ordinal"), int) and \
-        not isinstance(checkpoint.get("match_ordinal"), bool) and \
-        checkpoint["match_ordinal"] >= 1 and \
-        isinstance(checkpoint.get("omit_selected_op"), bool)
+    return selection == {"checkpoint": True}
 
 
 def _verify_request(request: dict, problems: list[str], current: bool) -> None:
@@ -1043,13 +1018,8 @@ def main(argv: list[str] | None = None) -> int:
     prepare_parser.add_argument("--require-target", action="store_true")
     prepare_parser.add_argument("--metal", action="store_true",
                                 help="prepare a bounded exclusive-Metal launch request")
-    prepare_parser.add_argument("--checkpoint", choices=("clear", "draw"),
-                                help="reach one engine operation and retain its boundary checkpoint")
-    prepare_parser.add_argument("--checkpoint-target",
-                                choices=("any", "default_backbuffer", "offscreen"),
-                                default="default_backbuffer")
-    prepare_parser.add_argument("--checkpoint-ordinal", type=int, default=1)
-    prepare_parser.add_argument("--checkpoint-omit", action="store_true")
+    prepare_parser.add_argument("--checkpoint", choices=("clear",),
+                                help="reach the first full default-target clear and retain its checkpoint")
     acquire_parser = commands.add_parser("acquire", help="run a prepared request with operator bindings")
     acquire_parser.add_argument("request", type=Path)
     acquire_parser.add_argument("operator", type=json.loads)
@@ -1066,21 +1036,10 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         if arguments.command == "prepare":
-            checkpoint = None
-            if arguments.checkpoint is not None:
-                checkpoint = {
-                    "op_kind": arguments.checkpoint,
-                    "target_role": arguments.checkpoint_target,
-                    "match_ordinal": arguments.checkpoint_ordinal,
-                    "omit_selected_op": arguments.checkpoint_omit,
-                }
-            elif arguments.checkpoint_omit:
-                print("capture refused: --checkpoint-omit needs --checkpoint",
-                      file=sys.stderr)
-                return 2
             result = prepare(arguments.out, executable=arguments.executable,
                              library=arguments.library, require_target=arguments.require_target,
-                             metal=arguments.metal, checkpoint=checkpoint,
+                             metal=arguments.metal,
+                             checkpoint=arguments.checkpoint is not None,
                              **{key: getattr(arguments, key) for key in SELECTORS})
             accepted = True
         elif arguments.command == "acquire":

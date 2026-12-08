@@ -1,13 +1,13 @@
 # Stage E.3 — Exclusive Live Metal Integration (E.3a / E.3b / E.3c)
 
 **Status:** Proposed stage plan; requires explicit operator authorization for implementation and for a bounded live EU4 session under `AGENTS.md` §12 (autonomous experiments permitted within an authorized session and scope; no automatic extension).  
-**Implementation status (2026-12-08):** E.3a is accepted. E.3b's seam,
-default target, boundary checkpoint and witness are implemented and pass the
-native and Python controls. Authorized bounded live sessions reached the first
-shader-dependent effect path (`_GfxBuildAndAddVertexShader`); no clear or draw
-was reached, so authentic checkpoint acceptance remains open on a verified
-prepared association for that effect. The `renderer/adapter_metal_common`
-extraction is deferred until a shader-dependent path is actually admitted. See
+**Implementation status (2026-12-08):** E.3a is accepted. E.3b's corrected
+seam, lazy default target, integration checkpoint and shared submission/readback
+are implemented and pass the native and Python controls. Authorized bounded
+live sessions reached the first shader-dependent effect path
+(`_GfxBuildAndAddVertexShader`); no clear or draw was reached, so authentic
+checkpoint acceptance remains open on a verified prepared association for that
+effect. Scope and budget decision: issue #349. See
 [status.md](../status.md#stage-e3b-first-engine-driven-boundary-checkpoint).
 
 **Depends on:** E.3a depends on **E.0d** (static live ABI & patching verification) + **E.2a-seed** (empty live seed) — **not** E.0b or E.2a-dyn (S04, T18). E.3b depends on **E.0b** (for its first checkpoint shader) + **E.2a-dyn** + **E.2b** if its first op is a clear. Any E.4 capability required by the first live frame is pulled forward on demand (R22).

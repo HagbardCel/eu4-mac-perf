@@ -86,15 +86,14 @@ void copy_description(void *header, std::size_t offset, const void *description,
 
 }  // namespace
 
-void *gfx_create_blend_state(const void *description) noexcept {
-    if (description == nullptr) return nullptr;
-    auto *header = static_cast<std::uint8_t *>(allocate(kGfxBlendStateHeaderSize));
-    if (header == nullptr) return nullptr;
+bool gfx_fill_blend_state(void *header, const void *description) noexcept {
+    if (header == nullptr || description == nullptr) return false;
     copy_description(header, kGfxBlendDescriptorOffset, description,
                      kGfxBlendDescriptorSize);
+    auto *bytes = static_cast<std::uint8_t *>(header);
     const auto *desc = static_cast<const std::uint8_t *>(description);
-    header[0] = desc[0];
-    header[1] = desc[1];
+    bytes[0] = desc[0];
+    bytes[1] = desc[1];
     store_u32(header, 0x04, blend_mode(read_u32(desc, 0x04)));
     store_u32(header, 0x08, blend_mode(read_u32(desc, 0x08)));
     store_u32(header, 0x0c, blend_op(read_u32(desc, 0x0c)));
@@ -103,58 +102,71 @@ void *gfx_create_blend_state(const void *description) noexcept {
     store_u32(header, 0x18, blend_op(read_u32(desc, 0x18)));
     store_u32(header, 0x1c, compare_function(read_u32(desc, 0x20)));
     const std::uint32_t mask = read_u32(desc, 0x1c);
-    header[0x20] = static_cast<std::uint8_t>(mask & 1u);
-    header[0x21] = static_cast<std::uint8_t>((mask >> 1) & 1u);
-    header[0x22] = static_cast<std::uint8_t>((mask >> 2) & 1u);
-    header[0x23] = static_cast<std::uint8_t>((mask >> 3) & 1u);
+    bytes[0x20] = static_cast<std::uint8_t>(mask & 1u);
+    bytes[0x21] = static_cast<std::uint8_t>((mask >> 1) & 1u);
+    bytes[0x22] = static_cast<std::uint8_t>((mask >> 2) & 1u);
+    bytes[0x23] = static_cast<std::uint8_t>((mask >> 3) & 1u);
     const bool separate = read_u32(desc, 0x18) != 0 ||
                           read_u32(desc, 0x14) != 0 ||
                           read_u32(desc, 0x10) != 1u;
-    header[2] = separate ? 1u : 0u;
-    return header;
+    bytes[2] = separate ? 1u : 0u;
+    return true;
 }
 
-void *gfx_create_depth_state(const void *description) noexcept {
-    if (description == nullptr) return nullptr;
-    auto *header = static_cast<std::uint8_t *>(allocate(kGfxDepthStateHeaderSize));
-    if (header == nullptr) return nullptr;
+bool gfx_fill_depth_state(void *header, const void *description) noexcept {
+    if (header == nullptr || description == nullptr) return false;
     copy_description(header, kGfxDepthDescriptorOffset, description,
                      kGfxDepthDescriptorSize);
+    auto *bytes = static_cast<std::uint8_t *>(header);
     const auto *desc = static_cast<const std::uint8_t *>(description);
-    header[0] = desc[0];
-    header[1] = read_u32(desc, 0x04) == 1u ? 1u : 0u;
+    bytes[0] = desc[0];
+    bytes[1] = read_u32(desc, 0x04) == 1u ? 1u : 0u;
     store_u32(header, 0x04, compare_function(read_u32(desc, 0x08)));
-    header[8] = desc[0x0c];
+    bytes[8] = desc[0x0c];
     store_u32(header, 0x0c, read_u32(desc, 0x10));
     store_u32(header, 0x10, read_u32(desc, 0x14));
     store_u32(header, 0x14, compare_function(read_u32(desc, 0x24)));
     store_u32(header, 0x18, stencil_op(read_u32(desc, 0x18)));
     store_u32(header, 0x1c, stencil_op(read_u32(desc, 0x1c)));
     store_u32(header, 0x20, stencil_op(read_u32(desc, 0x20)));
-    return header;
+    return true;
 }
 
-void *gfx_create_rasterizer_state(const void *description) noexcept {
-    if (description == nullptr) return nullptr;
-    auto *header = static_cast<std::uint8_t *>(allocate(kGfxRasterStateHeaderSize));
-    if (header == nullptr) return nullptr;
+bool gfx_fill_raster_state(void *header, const void *description) noexcept {
+    if (header == nullptr || description == nullptr) return false;
     copy_description(header, kGfxRasterDescriptorOffset, description,
                      kGfxRasterDescriptorSize);
+    auto *bytes = static_cast<std::uint8_t *>(header);
     const auto *desc = static_cast<const std::uint8_t *>(description);
-    header[0x0c] = desc[0x18];
+    bytes[0x0c] = desc[0x18];
     const std::uint32_t fill = read_u32(desc, 0x04);
     store_u32(header, 0x04, 0x1b02u - (read_u32(desc, 0) == 1u ? 1u : 0u));
     if (fill == 0u) {
         store_u32(header, 0x00, 0x0405u);
         store_u32(header, 0x08, 0x0901u);
-        header[0x0d] = 0;
-        return header;
+        bytes[0x0d] = 0;
+        return true;
     }
     store_u32(header, 0x00, 0x0405u);
-    header[0x0d] = 1;
+    bytes[0x0d] = 1;
     const bool counter_clockwise = desc[0x08] != 0;
     store_u32(header, 0x08, (fill == 2u) == counter_clockwise ? 0x0901u : 0x0900u);
-    return header;
+    return true;
+}
+
+void *gfx_create_blend_state(const void *description) noexcept {
+    auto *header = static_cast<std::uint8_t *>(allocate(kGfxBlendStateHeaderSize));
+    return header != nullptr && gfx_fill_blend_state(header, description) ? header : nullptr;
+}
+
+void *gfx_create_depth_state(const void *description) noexcept {
+    auto *header = static_cast<std::uint8_t *>(allocate(kGfxDepthStateHeaderSize));
+    return header != nullptr && gfx_fill_depth_state(header, description) ? header : nullptr;
+}
+
+void *gfx_create_rasterizer_state(const void *description) noexcept {
+    auto *header = static_cast<std::uint8_t *>(allocate(kGfxRasterStateHeaderSize));
+    return header != nullptr && gfx_fill_raster_state(header, description) ? header : nullptr;
 }
 
 void gfx_destroy_state(void *header) noexcept { ::operator delete(header); }

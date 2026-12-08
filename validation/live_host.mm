@@ -195,8 +195,10 @@ void control_adapter_and_fallback_lifecycle() {
               eu4_live_metal_create_fallback(adapter, nullptr, 4, 4, &i1, nullptr, 0) != 0 &&
               eu4_live_metal_create_fallback(adapter, h1, 4, 4, &i1, nullptr, 0) == 0 &&
               i1 == 0 &&
-              eu4_live_metal_create_fallback(adapter, h2, 4, 4, &i2, nullptr, 0) != 0,
-          c, "single fixed slot must validate inputs, retry same header, and refuse second entry");
+              eu4_live_metal_create_fallback(adapter, h1, 4, 4, &i2, nullptr, 0) != 0 &&
+              eu4_live_metal_create_fallback(adapter, h2, 4, 4, &i2, nullptr, 0) == 0 &&
+              i2 != i1,
+          c, "fallback creation must validate inputs, refuse a duplicate header, and admit a second identity");
     id<MTLTexture> tex = metal_texture(eu4_live_metal_resources(adapter), i1);
     if (tex != nil) [tex getBytes:pixels bytesPerRow:16 fromRegion:MTLRegionMake2D(0, 0, 4, 4) mipmapLevel:0];
     check(tex != nil && tex.width == 4 && tex.height == 4 &&
@@ -480,8 +482,8 @@ void control_site_table_guards_and_hardening() {
     };
     bool all_present = !bad_cs;
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
-    check(count == 114 && repl == 21 && dest == 3 && call == 2 && guard == 44 && trap == 44 && all_present,
-          c, "114-row site table counts or required R1 entries mismatch");
+    check(count == 113 && repl == 21 && dest == 3 && call == 2 && guard == 43 && trap == 44 && all_present,
+          c, "113-row site table counts or required R1 entries mismatch");
 
     char rpath[] = "/tmp/eu4-live-host-report-XXXXXX";
     int fd = mkstemp(rpath);
@@ -618,55 +620,21 @@ int mkdir_temp(char *path, size_t size, const char *prefix) {
     return mkdtemp(path) != nullptr ? 0 : 1;
 }
 
-void control_target_registry_and_default_backbuffer() {
-    const char *c = "target_registry_and_default_backbuffer";
+void control_default_target_and_resource_registries() {
+    const char *c = "default_target_and_resource_registries";
     const int base = g_failures;
     CAMetalLayer *layer = make_layer();
     Eu4LiveMetalAdapter *adapter = nullptr;
     char reason[256] = "";
     check(eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason) == EU4_OK &&
-              adapter != nullptr,
-          c, "adoption failed");
+              adapter != nullptr, c, "adoption failed");
     if (adapter == nullptr) return;
     eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
     uint32_t first = EU4_NO_TARGET, second = EU4_NO_TARGET;
-    Eu4Status r1 = eu4_live_metal_resolve_target(adapter, nullptr, &first, reason, sizeof reason);
-    Eu4Status r2 = eu4_live_metal_resolve_target(adapter, nullptr, &second, reason, sizeof reason);
-    check(r1 == EU4_OK && r2 == EU4_OK &&
-              eu4_live_metal_resolve_target(adapter, nullptr, &second, reason, sizeof reason) == EU4_OK &&
+    check(eu4_live_metal_default_target(adapter, &first, reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_default_target(adapter, &second, reason, sizeof reason) == EU4_OK &&
               first == second,
-          c, "the default back buffer must resolve lazily to one stable target");
-
-    uint8_t header[0x44] = {}, replacement[0x44] = {};
-    Eu4Target target = {};
-    target.color_texture = -1;
-    target.width = target.height = 4;
-    target.internal_format = 0x8058u;
-    target.samples = 1;
-    for (int i = 0; i < 4; i++) target.color_bits[i] = 8;
-    target.initialization = EU4_ATTACHMENT_UNDEFINED;
-    uint32_t index = EU4_NO_TARGET;
-    int32_t alias = -1;
-    check(eu4_live_metal_create_target(adapter, header, &target, true, &index, &alias,
-                                       reason, sizeof reason) == EU4_OK &&
-              index != EU4_NO_TARGET && alias >= 0,
-          c, "sampleable target creation failed");
-    uint32_t lookup = EU4_NO_TARGET;
-    check(eu4_live_metal_resolve_target(adapter, header, &lookup, reason, sizeof reason) == EU4_OK &&
-              lookup == index,
-          c, "registered target lookup must return its index");
-    check(eu4_live_metal_create_target(adapter, header, &target, true, &index, &alias,
-                                       reason, sizeof reason) != EU4_OK,
-          c, "a duplicate engine target header must be refused");
-    check(eu4_live_metal_destroy_texture_or_target(adapter, header, reason, sizeof reason) == EU4_OK &&
-              eu4_live_metal_resolve_target(adapter, header, &lookup, reason, sizeof reason) != EU4_OK,
-          c, "target retirement must remove both registered identities");
-    uint32_t reused = EU4_NO_TARGET;
-    int32_t reused_alias = -1;
-    check(eu4_live_metal_create_target(adapter, replacement, &target, false, &reused,
-                                       &reused_alias, reason, sizeof reason) == EU4_OK &&
-              reused != index && reused_alias == -1,
-          c, "a fresh pointer must earn a new index and a private target has no alias");
+          c, "the default back buffer must materialize once");
 
     uint8_t buffer_header[12] = {}, buffer_reuse[12] = {};
     uint8_t payload[16] = {};
@@ -687,7 +655,7 @@ void control_target_registry_and_default_backbuffer() {
                                        &buffer_again, reason, sizeof reason) == EU4_OK &&
               buffer_again != buffer_index,
           c, "a reused buffer pointer must earn a fresh index");
-    eu4_live_test_set_fault(4);
+    eu4_live_test_set_fault(3);
     uint32_t buffer_failed = EU4_NO_BUFFER;
     check(eu4_live_metal_create_buffer(adapter, buffer_header,
                                        Eu4Bytes{payload, sizeof payload}, false,
@@ -695,17 +663,39 @@ void control_target_registry_and_default_backbuffer() {
               eu4_live_metal_lookup_buffer(adapter, buffer_header) == EU4_NO_BUFFER,
           c, "failed buffer creation must not publish a registry entry");
     eu4_live_test_set_fault(0);
+    check(eu4_live_metal_create_buffer(adapter, buffer_header,
+                                       Eu4Bytes{payload, sizeof payload}, false,
+                                       &buffer_failed, reason, sizeof reason) == EU4_OK,
+          c, "a failed buffer creation must leave the pointer retryable");
 
-    eu4_live_test_set_fault(3);
-    Eu4Target failed = target;
-    check(eu4_live_metal_create_target(adapter, header, &failed, true, &index, &alias,
-                                       reason, sizeof reason) != EU4_OK &&
-              eu4_live_metal_resolve_target(adapter, header, &lookup, reason, sizeof reason) != EU4_OK,
-          c, "failed creation must not publish a registry entry");
+    uint8_t texture_header[0x44] = {};
+    uint8_t rgba[16] = {};
+    Eu4TextureLevel level = {};
+    level.width = level.height = 2;
+    level.internal_format = 0x8058u;
+    level.layout = EU4_LAYOUT_BGRA8;
+    level.row_stride = 8;
+    level.data = {rgba, sizeof rgba};
+    Eu4Texture texture = {};
+    texture.target = 0x0de1u;
+    texture.levels = &level;
+    texture.level_count = 1;
+    uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture,
+                                        &texture_index, reason, sizeof reason) == EU4_OK &&
+              texture_index != EU4_NO_TEXTURE_INDEX &&
+              eu4_live_metal_lookup_texture(adapter, texture_header) == texture_index,
+          c, "texture creation and lookup failed");
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture,
+                                        &texture_index, reason, sizeof reason) != EU4_OK,
+          c, "a duplicate engine texture header must be refused");
+    eu4_live_test_set_fault(4);
+    uint32_t texture_failed = EU4_NO_TEXTURE_INDEX;
+    check(eu4_live_metal_create_texture(adapter, buffer_reuse, &texture,
+                                        &texture_failed, reason, sizeof reason) != EU4_OK &&
+              eu4_live_metal_lookup_texture(adapter, buffer_reuse) == EU4_NO_TEXTURE_INDEX,
+          c, "failed texture creation must not publish a registry entry");
     eu4_live_test_set_fault(0);
-    check(eu4_live_metal_create_target(adapter, header, &failed, true, &index, &alias,
-                                       reason, sizeof reason) == EU4_OK,
-          c, "a failed creation must leave the pointer retryable");
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr && eu4_live_test_active_adapters() == 0, c, "shutdown must clear the adapter");
     if (g_failures == base) pass(c);
@@ -733,7 +723,9 @@ void control_engine_resource_creation() {
     }
     int count = 0;
     const Eu4LiveSite *sites = eu4_live_sites(&count);
-    const Eu4LiveSite *create_tex = find_site(sites, count, "_GfxCreateTexture");
+    const Eu4LiveSite *init_tex = find_site(sites, count, "_GfxInitializeTexture");
+    const Eu4LiveSite *create_vb = find_site(sites, count, "_GfxCreateVertexBuffer");
+    const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
     const Eu4LiveSite *create_sampler = find_site(sites, count, "_GfxCreateSampler");
     char report_path[] = "/tmp/eu4-live-resource-report-XXXXXX";
     int fd = mkstemp(report_path);
@@ -742,6 +734,19 @@ void control_engine_resource_creation() {
     catch_stop(true, true, true, report_path, [&] {
         eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
         uint8_t payload[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+        auto create_buffer = reinterpret_cast<void *(*)(void *, const void *,
+                                                        uint32_t, uint32_t,
+                                                        uint32_t, const char *)>(
+            create_vb->wrapper);
+        void *vertex_buffer = create_buffer(master, payload, 3, 4, 1, "test");
+        uint8_t seen[8] = {};
+        check(vertex_buffer != nullptr &&
+                  eu4_live_test_last_buffer_bytes(seen, sizeof seen) == sizeof seen &&
+                  std::memcmp(seen, payload, sizeof seen) == 0,
+              c, "initialized vertex-buffer payload was not preserved");
+        if (vertex_buffer != nullptr) {
+            reinterpret_cast<void (*)(void *)>(destroy_vb->wrapper)(vertex_buffer);
+        }
         uint32_t description[5] = {2, 2, 1, 9, 0};
         uint8_t image[0x20] = {};
         store_u32(image, 0, 0);
@@ -751,15 +756,15 @@ void control_engine_resource_creation() {
         store_u32(image, 0x10, sizeof payload);
         void *data = payload;
         std::memcpy(image + 0x18, &data, sizeof data);
-        auto create_texture = reinterpret_cast<void *(*)(void *, const void *,
-                                                         const void *, uint32_t,
-                                                         const char *)>(create_tex->wrapper);
-        void *texture = create_texture(master, description, image, 1, "test");
-        uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
-        if (texture != nullptr) {
-            texture_index = read_u32(texture, 4);
-        }
-        check(texture != nullptr && texture_index != EU4_NO_TEXTURE_INDEX &&
+        auto *texture = static_cast<uint8_t *>(::operator new(0x44));
+        std::memset(texture, 0, 0x44);
+        auto initialize_texture = reinterpret_cast<void (*)(void *, void *,
+                                                            const void *,
+                                                            const void *, uint32_t)>(
+            init_tex->wrapper);
+        initialize_texture(master, texture, description, image, 1);
+        uint32_t texture_index = read_u32(texture, 4);
+        check(texture_index != EU4_NO_TEXTURE_INDEX &&
                   eu4_live_metal_lookup_texture(adapter, texture) == texture_index &&
                   read_u32(texture, 0x28) == 2 && read_u32(texture, 0x2c) == 2 &&
                   read_u32(texture, 0x30) == 9 && read_u32(texture, 0x34) == 3,
@@ -786,7 +791,7 @@ void control_engine_resource_creation() {
                   read_u32(sampler, 0x24) == 0x2600u &&
                   read_u32(sampler, 0x28) == 0x2700u,
               c, "sampler header translation mismatch");
-        if (texture != nullptr) ::operator delete(texture);
+        ::operator delete(texture);
         if (sampler != nullptr) ::operator delete(sampler);
     });
     eu4_live_test_set_state(false, false, false, nullptr);
@@ -806,10 +811,7 @@ void control_first_engine_clear_checkpoint() {
     }
     Eu4LiveMetalConfig config = {};
     config.checkpoint_out_dir = out_dir;
-    config.checkpoint.enabled = true;
-    config.checkpoint.op_kind = EU4_OP_CLEAR;
-    config.checkpoint.target_role = EU4_LIVE_TARGET_DEFAULT_BACKBUFFER;
-    config.checkpoint.match_ordinal = 1;
+    config.checkpoint_enabled = true;
     CAMetalLayer *layer = make_layer();
     Eu4LiveMetalAdapter *adapter = nullptr;
     char reason[256] = "";
@@ -1021,7 +1023,7 @@ int main() {
         control_init_abi_witness_and_state_refusals();
         control_partial_failure_and_retry();
         control_settings_walk();
-        control_target_registry_and_default_backbuffer();
+        control_default_target_and_resource_registries();
         control_engine_resource_creation();
         control_first_engine_clear_checkpoint();
         control_site_table_guards_and_hardening();

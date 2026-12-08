@@ -332,9 +332,9 @@ attachments. Host controls exercise the seam on ARM64 and x86-64.
 
 Operator-authorized bounded sessions under the §12 BetterDisplay procedure
 advanced the exclusive-Metal frontier from the accepted E.3a initialization to
-the first shader-dependent effect path. The final development artifact
+the first shader-dependent effect path. The corrected development artifact
 (x86-64 dylib SHA-256
-`3ca0ac4153d5e30ff6953b596154c7bc2822e58b0fc410e99daba0dcc4b7f382`)
+`01bac546b1a4cc98179956d0b0560e489ce191149bee78f477d49109a2393786`)
 passes clean initialization, window handoff and `accepted_continuation` at
 `_GfxBuildAndAddVertexShader` (RVA `0x15eb352`, return RVA `0x1511eba` in
 `CreateEffectFromFileNew`).
@@ -352,19 +352,24 @@ stopping on the next guarded entry:
 | `_GfxBuildAndAddVertexShader` | `0x15eb352` | `0x1511eba` `CreateEffectFromFileNew` | `dsh-metal-wtcm5wul` (checkpoint request) |
 
 The accepted continuation observation is
-`$EU4_EVIDENCE_ROOT/research/dsh-metal-xrlnj04y/metal-live`: native report
-SHA-256 `acdb230472af32762d84e7c70c557c2acf8961fd1526893db603052ff25c7f01`,
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-b78j6h_p/metal-live`: native report
+SHA-256 `76c97489a837785110d9f532bb830ae2bbd90086db5df760fdb2a316e0b42069`,
 launch receipt SHA-256
-`8a7facf6c6e09b7b44cb51ec584258ad061e055db856c85c1e6d8856c27f36c4`.
+`1fcdfe5b1c3507d2a28d9e16999d83fc4b9d9549e3ce57fd4c5f00d2cc928bd1`.
 Process exit was natural zero, reaped, and both settings and display were
 restored. Cold `capture verify --current` reproduces `accepted_continuation`.
+The corrected checkpoint request at
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-5fug8bl4/metal-live` is rejected as
+`checkpoint_not_reached` by both live settlement and cold verification.
 
 The loading-screen texture descriptor observed at `LoadLoadingScreens` is
 `2048x1536`, format enum `9` (GL_RGB8 / GL_BGR / GL_UNSIGNED_BYTE), one
-level, image size `2048*1536*3`. The live translation retains the engine
-header's original `0x8051/0x80e0/0x1401` fields and expands each BGR row into a
-BGRA8 Metal resource. This is a scoped live storage reconstruction, not
-evidence that RGB24 sampling is qualified.
+level, image size `2048*1536*3`. The live translation retains the original `_GfxCreateTexture` wrapper and
+replaces only `_GfxInitializeTexture`; it preserves the engine header's
+original `0x8051/0x80e0/0x1401` fields and expands each BGR row into a BGRA8
+Metal resource. This is a scoped live storage reconstruction, not evidence
+that RGB24 sampling is qualified. Descriptor extents and the payload byte
+count are validated with 64-bit arithmetic before conversion.
 
 **Blocked checkpoint:** the first reached operation is
 `CreateEffectFromFileNew` -> `_GfxBuildAndAddVertexShader`, which generates

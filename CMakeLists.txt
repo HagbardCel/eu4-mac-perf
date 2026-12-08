@@ -42,7 +42,7 @@ add_executable(eu4-gl-host validation/host.mm renderer/workload.mm
   $<TARGET_OBJECTS:eu4-gl-observer>)
 target_compile_definitions(eu4-gl-host PRIVATE EU4_HOST_GL)
 add_executable(eu4-metal-host validation/host.mm renderer/workload.mm
-  renderer/adapter_metal.mm renderer/metal/backend.mm
+  renderer/adapter_metal.mm renderer/adapter_metal_common.mm renderer/metal/backend.mm
   renderer/engine/gfx_set_constant_buffer.cpp
   renderer/engine/gfx_draw.cpp)
 target_compile_definitions(eu4-metal-host PRIVATE EU4_HOST_METAL)
@@ -61,7 +61,7 @@ add_executable(eu4-window-probe tools/window_probe.mm)
 target_link_libraries(eu4-window-probe PRIVATE "-framework AppKit" "-framework CoreGraphics" "-framework Foundation")
 
 add_executable(eu4-direct-workload tests/direct_workload.mm renderer/workload.mm
-  renderer/adapter_gl.mm renderer/adapter_metal.mm renderer/gl/backend.c
+  renderer/adapter_gl.mm renderer/adapter_metal.mm renderer/adapter_metal_common.mm renderer/gl/backend.c
   renderer/metal/backend.mm renderer/engine/gfx_set_constant_buffer.cpp
   renderer/engine/gfx_draw.cpp $<TARGET_OBJECTS:eu4-gl-observer>)
 target_include_directories(eu4-direct-workload PRIVATE renderer)
@@ -87,6 +87,7 @@ set(EU4_LIVE_SOURCES
   renderer/live/eu4_metal_live.mm
   renderer/live/live_patch.cpp
   renderer/live/metal_live_adapter.mm
+  renderer/adapter_metal_common.mm
   renderer/engine/gfx_init_metal.cpp
   renderer/engine/gfx_state.cpp
   renderer/engine/gfx_clear.cpp

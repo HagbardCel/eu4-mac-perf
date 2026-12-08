@@ -18,7 +18,7 @@ from tools.evidence import sha256_file
 
 HOST_CONTROLS = ("adapter_and_fallback_lifecycle", "init_abi_witness_and_state_refusals",
                  "partial_failure_and_retry", "settings_walk",
-                 "target_registry_and_default_backbuffer",
+                 "default_target_and_resource_registries",
                  "engine_resource_creation", "first_engine_clear_checkpoint",
                  "site_table_guards_and_hardening", "patch_transaction")
 MIRRORED_NATIVE_KEYS = {
@@ -142,7 +142,7 @@ class LiveMetalTests(unittest.TestCase):
 
         inventory = subprocess.run([str(exe), "--inventory", str(dylib)],
                                    capture_output=True, text=True, timeout=30)
-        self.assertEqual((inventory.returncode, inventory.stdout), (0, "114 70 44 0\n"),
+        self.assertEqual((inventory.returncode, inventory.stdout), (0, "113 69 44 0\n"),
                          inventory.stderr)
 
         cfg, exe_sha = scratch / "req.json", sha256_file(exe)
@@ -180,25 +180,16 @@ class LiveMetalTests(unittest.TestCase):
         req = capture.prepare(req_dir, executable=exe, library=lib, metal=True)
         self.assertEqual((req["mode"], req["selection"]), ("metal-live", {"initialization_only": True}))
         cp_dir = scratch / "cp"
-        cp_req = capture.prepare(
-            cp_dir, executable=exe, library=lib, metal=True,
-            checkpoint={"op_kind": "clear", "target_role": "default_backbuffer",
-                        "match_ordinal": 1, "omit_selected_op": False})
-        self.assertEqual(cp_req["selection"]["checkpoint"]["op_kind"], "clear")
+        cp_req = capture.prepare(cp_dir, executable=exe, library=lib, metal=True,
+                                 checkpoint=True)
+        self.assertEqual(cp_req["selection"], {"checkpoint": True})
         cp_config = original_process._metal_live_config(
             cp_dir / "milestone-report.json", cp_req, cp_dir)
-        self.assertEqual(cp_config["checkpoint"],
-                         {"enabled": True, "op_kind": "clear",
-                          "target_role": "default_backbuffer",
-                          "match_ordinal": 1, "omit_selected_op": False})
+        self.assertEqual(cp_config["checkpoint"], True)
         self.assertEqual(cp_config["checkpoint_out_dir"], str(cp_dir))
         cp_problems: list[str] = []
         capture._verify_request(cp_req, cp_problems, False)
         self.assertFalse([p for p in cp_problems if "selection" in p])
-        with self.assertRaisesRegex(capture.CaptureError, "checkpoint (selector|ordinal)"):
-            capture.prepare(scratch / "bad-cp", executable=exe, library=lib, metal=True,
-                            checkpoint={"op_kind": "clear", "target_role": "offscreen",
-                                        "match_ordinal": 0, "omit_selected_op": False})
         with self.assertRaisesRegex(capture.CaptureError, "no GL selectors"):
             capture.prepare(scratch / "bad-sel", executable=exe, library=lib, metal=True, mode=4)
         with self.assertRaisesRegex(capture.CaptureError, "not runtime_environment"):
@@ -211,44 +202,54 @@ class LiveMetalTests(unittest.TestCase):
 
     def test_checkpoint_evidence_binding(self):
         scratch = support.scratch(self, prefix="metal-checkpoint-").resolve()
-        image = bytes([255, 0, 0, 0] * 32)
+        image = bytes([0, 0, 255, 0] * 32)
         image_path = scratch / "checkpoint-clear.bgra"
         image_path.write_bytes(image)
         digest = sha256_file(image_path)
         witness = {
             "schema": "eu4-metal-live-checkpoint/v1",
+            "pid": 51515,
             "executable_sha256": "e" * 64, "library_sha256": "l" * 64,
             "request_sha256": "r" * 64,
             "boundary": {"symbol": "_GfxClear", "rva": "0x15ea552",
-                         "op_kind": "clear", "target_role": "default_backbuffer",
+                         "op_kind": "clear",
+                         "target_role": "default_backbuffer",
                          "kind": "integration"},
-            "operation": {"mask": 0x4500},
-            "target": {"width": 8, "height": 4,
+            "operation": {"mask": 0x4500, "color": [0, 0, 1, 0], "depth": 1,
+                          "stencil": 0, "scissor": [0, 0, 8, 4]},
+            "target": {"engine_ptr": None, "target_index": 0,
+                       "width": 8, "height": 4, "internal_format": "0x8058",
+                       "samples": 1, "depth_bits": 32, "stencil_bits": 8,
                        "prior_color": "undefined", "prior_depth": "undefined",
                        "prior_stencil": "undefined"},
             "image": {"file": image_path.name, "sha256": digest,
-                      "bytes": len(image), "width": 8, "height": 4},
+                      "bytes": len(image), "width": 8, "height": 4,
+                      "layout": "BGRA8", "origin": "top_left"},
+            "counters": {"ops_executed": 1},
         }
         witness_path = scratch / "checkpoint-clear.json"
         witness_path.write_text(json.dumps(witness, sort_keys=True))
         report = {
+            "pid": 51515,
             "executable_sha256": "e" * 64, "library_sha256": "l" * 64,
             "request_sha256": "r" * 64, "checkpoint_reached": True,
-            "checkpoint_omitted": False, "checkpoint_kind": "integration",
+            "terminal_failure": False, "ops_executed": 1,
             "checkpoint_image": image_path.name,
             "checkpoint_image_sha256": digest,
             "checkpoint_witness": witness_path.name,
             "checkpoint_witness_sha256": sha256_file(witness_path),
-            "ops_executed": 1,
         }
         problems: list[str] = []
         self.assertTrue(original_process._checkpoint_evidence(
             report, scratch, problems), problems)
-        broken = dict(report, checkpoint_omitted=True)
-        problems = []
-        self.assertFalse(original_process._checkpoint_evidence(
-            broken, scratch, problems))
-        self.assertIn("omitted", " ".join(problems))
+        for broken, fragment in (
+                (dict(report, checkpoint_reached=False), "complete successfully"),
+                (dict(report, ops_executed=2), "exactly one"),
+                (dict(report, checkpoint_image="../escape"), "malformed")):
+            problems = []
+            self.assertFalse(original_process._checkpoint_evidence(
+                broken, scratch, problems))
+            self.assertIn(fragment, " ".join(problems))
         image_path.write_bytes(b"tampered")
         problems = []
         self.assertFalse(original_process._checkpoint_evidence(

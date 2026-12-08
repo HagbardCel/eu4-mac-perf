@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from tools import process
-from tools.evidence import admit_output, admitted_output_file, sha256_bytes, sha256_file
+from tools.evidence import EvidenceError, admit_output, admitted_output_file, sha256_bytes, sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET = REPO_ROOT / "docs/knowledge/target.json"
@@ -509,16 +509,8 @@ def _metal_live_config(report_path: Path, prepared: dict, directory: Path) -> di
         "executable_sha256": prepared["executable"]["sha256"],
         "library_sha256": prepared["library"]["sha256"],
     }
-    selection = prepared.get("selection") or {}
-    if "checkpoint" in selection:
-        selector = selection["checkpoint"]
-        config["checkpoint"] = {
-            "enabled": True,
-            "op_kind": selector["op_kind"],
-            "target_role": selector["target_role"],
-            "match_ordinal": selector["match_ordinal"],
-            "omit_selected_op": selector["omit_selected_op"],
-        }
+    if (prepared.get("selection") or {}) == {"checkpoint": True}:
+        config["checkpoint"] = True
         config["checkpoint_out_dir"] = str(directory)
     return config
 
@@ -631,70 +623,78 @@ def _init_witness_ok(witness) -> bool:
 
 def _checkpoint_evidence(report: dict, directory: Path | None,
                          problems: list[str]) -> bool:
-    """Verify the retained checkpoint payload against the native report."""
+    """Verify the retained integration checkpoint against the native report."""
     if directory is None:
         problems.append("no checkpoint output directory was supplied")
         return False
-    image_name, witness_name = report.get("checkpoint_image"), report.get("checkpoint_witness")
+    image_name = report.get("checkpoint_image")
+    witness_name = report.get("checkpoint_witness")
     if not isinstance(image_name, str) or not isinstance(witness_name, str) or \
-            "/" in image_name or "/" in witness_name:
+            not image_name or not witness_name or "/" in image_name or "/" in witness_name:
         problems.append("the native checkpoint image or witness identity is malformed")
         return False
-    if report.get("checkpoint_omitted") is not False:
-        problems.append("the selected checkpoint was omitted")
-        return False
-    image = directory / image_name
-    witness_path = directory / witness_name
-    if not image.is_file() or not witness_path.is_file():
-        problems.append("the retained checkpoint image or witness is missing")
+    if report.get("checkpoint_reached") is not True or report.get("terminal_failure") is not False:
+        problems.append("the native checkpoint did not complete successfully")
         return False
     try:
-        body = image.read_bytes()
-        witness = json.loads(witness_path.read_bytes())
-    except (OSError, ValueError):
-        problems.append("the retained checkpoint image or witness is unreadable")
+        body = admitted_output_file(directory / image_name, directory).read_bytes()
+        witness_bytes = admitted_output_file(directory / witness_name, directory).read_bytes()
+    except (EvidenceError, OSError):
+        problems.append("the retained checkpoint image or witness is unavailable")
         return False
-    if sha256_bytes(body) != report.get("checkpoint_image_sha256"):
-        problems.append("the checkpoint image digest differs from the native report")
+    try:
+        witness = json.loads(witness_bytes)
+    except ValueError:
+        problems.append("the retained checkpoint witness is not JSON")
         return False
-    if sha256_file(witness_path) != report.get("checkpoint_witness_sha256"):
-        problems.append("the checkpoint witness digest differs from the native report")
+    if sha256_bytes(body) != report.get("checkpoint_image_sha256") or \
+            sha256_file(directory / witness_name) != report.get("checkpoint_witness_sha256"):
+        problems.append("the retained checkpoint digest differs from the native report")
         return False
+    pid = _pos_int(report.get("pid"))
     if not isinstance(witness, dict) or witness.get("schema") != "eu4-metal-live-checkpoint/v1" or \
+            witness.get("pid") != pid or \
             witness.get("executable_sha256") != report.get("executable_sha256") or \
             witness.get("library_sha256") != report.get("library_sha256") or \
             witness.get("request_sha256") != report.get("request_sha256"):
         problems.append("the checkpoint witness identity is invalid")
         return False
-    boundary = witness.get("boundary") or {}
-    if boundary.get("symbol") != "_GfxClear" or boundary.get("rva") != "0x15ea552" or \
-            boundary.get("op_kind") != "clear" or boundary.get("target_role") != "default_backbuffer":
-        problems.append("the checkpoint witness boundary is not the admitted clear")
+    boundary = witness.get("boundary")
+    if not isinstance(boundary, dict) or boundary != {
+            "symbol": "_GfxClear", "rva": "0x15ea552", "op_kind": "clear",
+            "target_role": "default_backbuffer", "kind": "integration"}:
+        problems.append("the checkpoint witness boundary is not the admitted integration clear")
         return False
-    image_record = witness.get("image") or {}
-    target = witness.get("target") or {}
-    width, height = target.get("width"), target.get("height")
-    if image_record.get("sha256") != report.get("checkpoint_image_sha256") or \
-            image_record.get("bytes") != len(body) or image_record.get("file") != image_name:
-        problems.append("the checkpoint witness does not bind the retained image")
-        return False
-    if not all(type(value) is int and value > 0 for value in (width, height)) or \
-            len(body) != width * height * 4 or image_record.get("width") != width or \
-            image_record.get("height") != height:
-        problems.append("the checkpoint extent or payload size is invalid")
-        return False
-    if boundary.get("kind") not in ("integration", "causal") or \
-            report.get("checkpoint_kind") != boundary.get("kind"):
-        problems.append("the checkpoint kind is not the reported integration/causal kind")
-        return False
-    if boundary.get("kind") == "integration":
-        if any(target.get(key) != "undefined" for key in (
+    target = witness.get("target")
+    if not isinstance(target, dict) or target.get("engine_ptr") is not None or \
+            target.get("internal_format") != "0x8058" or target.get("samples") != 1 or \
+            target.get("depth_bits") != 32 or target.get("stencil_bits") != 8 or \
+            any(target.get(key) != "undefined" for key in (
                 "prior_color", "prior_depth", "prior_stencil")):
-            problems.append("an integration checkpoint claims defined prior storage")
-            return False
-    operation = witness.get("operation") or {}
-    if operation.get("mask") != 0x4500:
+        problems.append("the checkpoint target is not the undefined default back buffer")
+        return False
+    width, height = target.get("width"), target.get("height")
+    image_record = witness.get("image")
+    if not isinstance(image_record, dict) or not all(
+            type(value) is int and value > 0 for value in (width, height)) or \
+            len(body) != width * height * 4 or \
+            image_record != {"file": image_name,
+                             "sha256": report.get("checkpoint_image_sha256"),
+                             "bytes": len(body), "width": width, "height": height,
+                             "layout": "BGRA8", "origin": "top_left"}:
+        problems.append("the checkpoint image does not match its witness extent")
+        return False
+    operation = witness.get("operation")
+    if not isinstance(operation, dict) or operation.get("mask") != 0x4500 or \
+            operation.get("color") != [0, 0, 1, 0] or operation.get("depth") != 1 or \
+            operation.get("stencil") != 0 or \
+            operation.get("scissor") != [0, 0, width, height]:
         problems.append("the checkpoint operation is not the admitted full clear")
+        return False
+    counters = witness.get("counters")
+    if not isinstance(counters, dict) or counters.get("ops_executed") != 1 or \
+            report.get("ops_executed") != 1:
+        problems.append("the checkpoint did not follow exactly one submitted operation")
         return False
     return True
 
@@ -762,19 +762,14 @@ def evaluate_metal_acceptance(prepared: dict, launch: dict,
     active = flags["context_active"] and not flags["shutdown_entered"] and not flags["shutdown_completed"]
     actual_rva = b_rva.lower() if isinstance(b_rva, str) else None
     selection = prepared.get("selection") or {}
-    if b_kind == "planned_checkpoint":
+    if selection == {"checkpoint": True}:
         if not (status == "stopped" and active and natural and phase == "after_init" and
-                b_disp == b_kind and b_name == "_GfxClear" and actual_rva == "0x15ea552"):
-            problems.append(f"unadmitted checkpoint outcome (status={status!r}, boundary={b_name!r})")
-            return False, "checkpoint_failed", problems
-        expected = selection.get("checkpoint") or {}
-        if expected.get("op_kind") != "clear" or \
-                expected.get("target_role") not in ("any", "default_backbuffer") or \
-                expected.get("match_ordinal") != 1:
-            problems.append("the native checkpoint does not match the prepared selector")
-        if report.get("checkpoint_reached") is not True or \
-                type(report.get("ops_executed")) is not int or report["ops_executed"] != 1:
-            problems.append("the native checkpoint reached/ops witness is invalid")
+                b_kind == "planned_checkpoint" and b_disp == b_kind and
+                b_name == "_GfxClear" and actual_rva == "0x15ea552"):
+            problems.append(
+                f"the checkpoint request did not reach and retain the selected checkpoint "
+                f"(status={status!r}, boundary={b_name!r})")
+            return False, "checkpoint_not_reached", problems
         if not _checkpoint_evidence(report, checkpoint_dir, problems):
             return False, "checkpoint_evidence_failed", problems
         if not _metal_events_ok(report, status, b_name, actual_rva):
@@ -782,9 +777,6 @@ def evaluate_metal_acceptance(prepared: dict, launch: dict,
         return not problems, f"{'rejected' if problems else 'accepted'}_checkpoint", problems
     if status == "stopped" and active and natural and phase == "after_init" and \
             b_kind == "expected_unsupported_engine_boundary":
-        if "checkpoint" in selection:
-            problems.append("a checkpoint request stopped at an unsupported boundary before the checkpoint")
-            return False, "checkpoint_not_reached", problems
         outcome = "continuation"
         expected_rva = ADMITTED_METAL_BOUNDARIES.get(b_name) if isinstance(b_name, str) else None
         if b_disp != b_kind or expected_rva is None or actual_rva != expected_rva:
@@ -837,7 +829,8 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
 
     def settle_metal(receipt: dict) -> None:
         native = read_metal_report(report_path, receipt.get("pid"), prepared, config_sha)
-        accepted, outcome, problems = evaluate_metal_acceptance(prepared, receipt, native)
+        accepted, outcome, problems = evaluate_metal_acceptance(
+            prepared, receipt, native, checkpoint_dir=directory)
         receipt.update(ok=accepted,
                        protocol_outcome=outcome, problems=problems)
 

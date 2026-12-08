@@ -14,6 +14,7 @@
 #include "metal/backend.h"
 #include "adapter.h"
 #include "adapter_io.h"
+#include "adapter_metal_common.h"
 #include "sha256.h"
 #include "workload_io.h"
 
@@ -396,33 +397,6 @@ static size_t uniform_bound(const Eu4Workload *workload) {
     return bound;
 }
 
-static Eu4Status submit_command(id<MTLCommandBuffer> command, char *reason,
-                                size_t reason_size) {
-    if (command == nil) {
-        if (reason != NULL && reason_size > 0) {
-            snprintf(reason, reason_size, "no Metal command buffer is available");
-        }
-        return EU4_EXECUTION_ERROR;
-    }
-    [command commit];
-    [command waitUntilCompleted];
-    if (command.status != MTLCommandBufferStatusCompleted) {
-        if (reason != NULL && reason_size > 0) {
-            snprintf(reason, reason_size, "Metal command buffer status %ld",
-                     (long)command.status);
-        }
-        return EU4_EXECUTION_ERROR;
-    }
-    if (command.error != nil) {
-        if (reason != NULL && reason_size > 0) {
-            snprintf(reason, reason_size, "Metal command buffer error: %s",
-                     command.error.localizedDescription.UTF8String);
-        }
-        return EU4_EXECUTION_ERROR;
-    }
-    return EU4_OK;
-}
-
 Eu4Status eu4_metal_open_queue(Eu4MetalIdentity *identity,
                                id<MTLDevice> *device_out,
                                id<MTLCommandQueue> *queue_out, char *reason,
@@ -492,25 +466,8 @@ static Eu4Status readback_shared_target(id<MTLTexture> output_texture,
                                         const char *out_dir,
                                         const char *filename, char *reason,
                                         size_t reason_size) {
-    return readback_named(
-        width, height, out_dir, filename,
-        [&](uint8_t *pixels) {
-            /* Read the actual declared output target, never a copy. */
-            if (output_texture == nil ||
-                output_texture.storageMode != MTLStorageModeShared ||
-                output_texture.width != width ||
-                output_texture.height != height) {
-                snprintf(reason, reason_size,
-                         "the colour target is not directly readable");
-                return EU4_UNSUPPORTED;
-            }
-            [output_texture getBytes:pixels
-                         bytesPerRow:(NSUInteger)width * 4u
-                          fromRegion:MTLRegionMake2D(0, 0, width, height)
-                         mipmapLevel:0];
-            return EU4_OK;
-        },
-        reason, reason_size);
+    return eu4_metal_readback_target(output_texture, width, height, out_dir,
+                                     filename, NULL, reason, reason_size);
 }
 
 Eu4Status eu4_metal_submit_and_read(
@@ -520,7 +477,7 @@ Eu4Status eu4_metal_submit_and_read(
     id<MTLTexture> texture = nil;
     Eu4Status status = metal_prepare_readback(resources, target, command,
                                               &texture, reason, reason_size);
-    if (status == EU4_OK) status = submit_command(command, reason, reason_size);
+    if (status == EU4_OK) status = eu4_metal_submit_command(command, reason, reason_size);
     if (status == EU4_OK) {
         if (submissions != NULL) (*submissions)++;
         status = metal_incremental_complete(resources, command, reason,
@@ -579,7 +536,7 @@ static Eu4Status replay(const Eu4Workload *workload,
              i++) {
             if (workload->operations[i].kind == EU4_OP_FRAME &&
                 i + 1 < workload->operation_count) {
-                status = submit_command(command, reason, reason_size);
+                status = eu4_metal_submit_command(command, reason, reason_size);
                 if (status == EU4_OK) {
                     status = metal_complete_submission(resources, command,
                                                        reason, reason_size);
@@ -639,7 +596,7 @@ static Eu4Status replay(const Eu4Workload *workload,
                                             reason_size);
         }
         if (status == EU4_OK) {
-            status = submit_command(command, reason, reason_size);
+            status = eu4_metal_submit_command(command, reason, reason_size);
             if (status == EU4_OK) submissions++;
         }
     }

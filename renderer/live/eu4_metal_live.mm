@@ -96,8 +96,6 @@ struct LiveRuntime {
     uint64_t prohibited_gl_count = 0;
     uint64_t invariant_failure_count = 0;
     uint64_t premature_stop_count = 0;
-    bool checkpoint_reached = false;
-    bool checkpoint_omitted = false;
     char checkpoint_witness[64] = "";
     char checkpoint_witness_sha256[65] = "";
     NSMutableArray *events = nil;
@@ -207,17 +205,13 @@ bool write_report_locked() {
             @"prohibited_gl_count" : @(g_rt.prohibited_gl_count),
             @"invariant_failure_count" : @(g_rt.invariant_failure_count),
             @"premature_stop_count" : @(g_rt.premature_stop_count),
-            @"checkpoint_reached" : @(g_rt.checkpoint_reached),
-            @"checkpoint_omitted" : @(g_rt.checkpoint_omitted),
             @"events" : g_rt.events != nil ? g_rt.events : [NSMutableArray array],
         } mutableCopy];
         Eu4LiveMetalReport live = {};
         eu4_live_metal_get_report(g_rt.init.ctx, &live);
         payload[@"ops_executed"] = @(live.ops_executed);
         payload[@"terminal_failure"] = @(live.terminal_failure);
-        payload[@"checkpoint_reached"] =
-            @(g_rt.checkpoint_reached || live.checkpoint_reached);
-        payload[@"checkpoint_kind"] = ns_str_or_null(live.checkpoint_kind);
+        payload[@"checkpoint_reached"] = @(live.checkpoint_reached);
         payload[@"checkpoint_image"] = ns_str_or_null(live.checkpoint_image);
         payload[@"checkpoint_image_sha256"] =
             ns_str_or_null(live.checkpoint_image_sha256);
@@ -549,8 +543,6 @@ void *wrapper_init(void *handle, uint8_t *success) {
         prior_child = take_handoff_locked(true);
     }
     g_rt.init_witness = nil;
-    g_rt.checkpoint_reached = false;
-    g_rt.checkpoint_omitted = false;
     g_rt.checkpoint_witness[0] = '\0';
     g_rt.checkpoint_witness_sha256[0] = '\0';
     g_rt.init_attempted = true;
@@ -733,7 +725,6 @@ void *wrapper_create_vertex_buffer(void *handle, const void *data, uint32_t size
                                    const char *name) {
     constexpr uint64_t rva = 0x15ebcb3;
     const void *ra = __builtin_return_address(0);
-    (void)data;
     (void)usage;
     (void)name;
     require_active_master(handle, false, rva, "_GfxCreateVertexBuffer", ra);
@@ -752,21 +743,26 @@ void *wrapper_create_vertex_buffer(void *handle, const void *data, uint32_t size
     std::memset(header, 0, 12);
     store_u32_at(header, 0, stride);
     store_u32_at(header, 4, size);
-    uint8_t *zeros = nullptr;
-    if (bytes != 0) {
-        zeros = static_cast<uint8_t *>(calloc(1, static_cast<size_t>(bytes)));
-        if (zeros == nullptr) {
+    /* A null source is an allocation without established contents. The
+     * zero-filled backing is live storage, not a claim that the original
+     * resource contained zeros; a consumer must not read it before an update. */
+    uint8_t *staging = nullptr;
+    const uint8_t *payload = static_cast<const uint8_t *>(data);
+    if (payload == nullptr && bytes != 0) {
+        staging = static_cast<uint8_t *>(calloc(1, static_cast<size_t>(bytes)));
+        if (staging == nullptr) {
             ::operator delete(header);
             stop_ex(StopKind::Invariant, rva, "_GfxCreateVertexBuffer",
                     "vertex buffer staging allocation failed", ra);
         }
+        payload = staging;
     }
     uint32_t index = EU4_NO_BUFFER;
     char reason[192] = "";
     const Eu4Status status = eu4_live_metal_create_buffer(
-        adapter, header, Eu4Bytes{zeros, static_cast<size_t>(bytes)}, false,
+        adapter, header, Eu4Bytes{payload, static_cast<size_t>(bytes)}, false,
         &index, reason, sizeof reason);
-    free(zeros);
+    free(staging);
     if (status != EU4_OK) {
         ::operator delete(header);
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxCreateVertexBuffer",
@@ -845,12 +841,8 @@ void wrapper_shutdown(void *master) {
     pthread_mutex_unlock(&g_report_lock);
 
     eu4::re::gfx::gfx_init_teardown(master_slot(), &teardown_state);
-    pthread_mutex_lock(&g_report_lock);
-    for (size_t i = 0; i < g_created_state_count; i++) {
-        eu4::re::gfx::gfx_destroy_state(g_created_states[i]);
-    }
-    g_created_state_count = 0;
-    pthread_mutex_unlock(&g_report_lock);
+    /* Created CGraphics state headers remain engine-owned; their destruction
+     * path is the engine's `_GfxDestroy*State`, not this shutdown hook. */
     if (detach_child != nil) [detach_child removeFromSuperview];
 
     pthread_mutex_lock(&g_report_lock);
@@ -892,8 +884,7 @@ void store_ptr_at(void *base, size_t offset, const void *value) {
 }
 
 /* Publish the boundary witness: the retained image bytes are hashed again and
- * must agree with the adapter's report before the provenance record is
- * written. This one record is the payload-verified correspondence witness. */
+ * must agree with the adapter report before the provenance record is written. */
 bool write_checkpoint_witness(Eu4LiveMetalAdapter *adapter, const void *master,
                               const Eu4Clear *clear) {
     if (adapter == nullptr || master == nullptr || clear == nullptr) return false;
@@ -913,9 +904,6 @@ bool write_checkpoint_witness(Eu4LiveMetalAdapter *adapter, const void *master,
             std::strcmp(digest, live.checkpoint_image_sha256) != 0) {
             return false;
         }
-        const bool integration =
-            std::strcmp(live.checkpoint_kind, "integration") == 0;
-        NSString *prior = integration ? @"undefined" : @"defined";
         NSArray *scissor = @[@(clear->state.scissor_box[0]),
                              @(clear->state.scissor_box[1]),
                              @(clear->state.scissor_box[2]),
@@ -930,9 +918,8 @@ bool write_checkpoint_witness(Eu4LiveMetalAdapter *adapter, const void *master,
                 @"symbol" : @"_GfxClear",
                 @"rva" : @"0x15ea552",
                 @"op_kind" : @"clear",
-                @"match_ordinal" : @(g_request.config.checkpoint.match_ordinal),
                 @"target_role" : @"default_backbuffer",
-                @"kind" : ns_str_or_null(live.checkpoint_kind),
+                @"kind" : @"integration",
             },
             @"operation" : @{
                 @"mask" : @(clear->mask),
@@ -951,9 +938,9 @@ bool write_checkpoint_witness(Eu4LiveMetalAdapter *adapter, const void *master,
                 @"samples" : @1,
                 @"depth_bits" : @32,
                 @"stencil_bits" : @8,
-                @"prior_color" : prior,
-                @"prior_depth" : prior,
-                @"prior_stencil" : prior,
+                @"prior_color" : @"undefined",
+                @"prior_depth" : @"undefined",
+                @"prior_stencil" : @"undefined",
             },
             @"image" : @{
                 @"file" : image_name,
@@ -985,106 +972,9 @@ bool write_checkpoint_witness(Eu4LiveMetalAdapter *adapter, const void *master,
     }
 }
 
-void *wrapper_create_texture(void *handle, const void *description,
-                             const void *images, uint32_t count,
-                             const char *name) {
-    constexpr uint64_t rva = 0x15ec61d;
-    const void *ra = __builtin_return_address(0);
-    (void)name;
-    require_active_master(handle, false, rva, "_GfxCreateTexture", ra);
-    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
-        require_active_adapter(rva, "_GfxCreateTexture", ra));
-    const uint32_t width = load_u32_at(description, 0);
-    const uint32_t height = load_u32_at(description, 4);
-    const uint32_t format = load_u32_at(description, 0xc);
-    const uint32_t cube = load_u32_at(description, 0x10);
-    if (width == 0 || height == 0 || cube != 0 || count != 1 ||
-        load_u32_at(images, 0) != 0 || load_u32_at(images, 4) != 0 ||
-        load_u32_at(images, 8) != width || load_u32_at(images, 0xc) != height) {
-        stop_ex(StopKind::Boundary, rva, "_GfxCreateTexture",
-                "texture shape is outside the admitted single-level 2-D path", ra);
-    }
-    const uint32_t payload_bytes = load_u32_at(images, 0x10);
-    const void *payload = nullptr;
-    std::memcpy(&payload, static_cast<const uint8_t *>(images) + 0x18,
-                sizeof payload);
-    if (format != 9u || payload == nullptr ||
-        payload_bytes != width * height * 3u) {
-        stop_ex(StopKind::Boundary, rva, "_GfxCreateTexture",
-                "texture format is outside the admitted BGR24 path", ra);
-    }
-    auto *header = static_cast<uint8_t *>(::operator new(0x44, std::nothrow));
-    if (header == nullptr) {
-        stop_ex(StopKind::Invariant, rva, "_GfxCreateTexture",
-                "texture header allocation failed", ra);
-    }
-    std::memset(header, 0, 0x44);
-    store_u32_at(header, 0x18, 0);
-    store_u32_at(header, 0x1c, 0x8051u);
-    store_u32_at(header, 0x20, 0x80e0u);
-    store_u32_at(header, 0x24, 0x1401u);
-    store_u32_at(header, 0x28, width);
-    store_u32_at(header, 0x2c, height);
-    store_u32_at(header, 0x30, format);
-    store_u32_at(header, 0x34, 3);
-    store_u32_at(header, 0x38, width);
-    store_u32_at(header, 0x3c, height);
-    store_u32_at(header, 0x40, load_u32_at(description, 8));
-
-    const size_t pixels = static_cast<size_t>(width) * height;
-    auto *expanded = static_cast<uint8_t *>(malloc(pixels * 4u));
-    if (expanded == nullptr) {
-        ::operator delete(header);
-        stop_ex(StopKind::Invariant, rva, "_GfxCreateTexture",
-                "texture staging allocation failed", ra);
-    }
-    const auto *source = static_cast<const uint8_t *>(payload);
-    for (size_t i = 0; i < pixels; i++) {
-        expanded[i * 4 + 0] = source[i * 3 + 0];
-        expanded[i * 4 + 1] = source[i * 3 + 1];
-        expanded[i * 4 + 2] = source[i * 3 + 2];
-        expanded[i * 4 + 3] = 0xffu;
-    }
-    Eu4TextureLevel level = {};
-    level.level = 0;
-    level.width = width;
-    level.height = height;
-    level.internal_format = 0x8058u;
-    level.layout = EU4_LAYOUT_BGRA8;
-    level.compressed = false;
-    level.row_stride = width * 4u;
-    level.data = {expanded, pixels * 4u};
-    Eu4Texture texture = {};
-    texture.target = 0x0de1u;
-    texture.base_level = 0;
-    texture.max_level = 0;
-    texture.levels = &level;
-    texture.level_count = 1;
-    uint32_t index = EU4_NO_TEXTURE_INDEX;
-    char reason[192] = "";
-    const Eu4Status status = eu4_live_metal_create_texture(
-        adapter, header, &texture, &index, reason, sizeof reason);
-    free(expanded);
-    if (status != EU4_OK) {
-        ::operator delete(header);
-        stop_ex(StopKind::ExecutionFailed, rva, "_GfxCreateTexture",
-                reason[0] ? reason : "texture creation failed", ra);
-    }
-    store_u32_at(header, 4, index);
-    return header;
-}
-
-uint32_t gl_wrap(uint32_t value) {
-    static constexpr uint32_t kTable[] = {0x8370u, 0x812fu, 0x812du, 0x8370u};
-    const uint32_t index = value - 1u;
-    return index < 4u ? kTable[index] : 0x2901u;
-}
-
-uint32_t gl_filter(uint32_t value) {
-    static constexpr uint32_t kTable[] = {0x2601u, 0x2600u, 0x2601u, 0x2601u};
-    return value < 4u ? kTable[value] : 0x2600u;
-}
-
+/* Narrow startup accommodation: allocate the engine-sized header the effect
+ * builder expects. This is not E.0b shader registration or ownership; the run
+ * stops at the guarded stage-add boundary before any retained shader reader. */
 void *wrapper_create_shader(void *handle) {
     constexpr uint64_t rva = 0x15eae97;
     const void *ra = __builtin_return_address(0);
@@ -1099,6 +989,17 @@ void *wrapper_create_shader(void *handle) {
     std::memset(header, 0, 0x78);
     store_u32_at(header, 0, shader_id);
     return header;
+}
+
+uint32_t gl_wrap(uint32_t value) {
+    static constexpr uint32_t kTable[] = {0x8370u, 0x812fu, 0x812du, 0x8370u};
+    const uint32_t index = value - 1u;
+    return index < 4u ? kTable[index] : 0x2901u;
+}
+
+uint32_t gl_filter(uint32_t value) {
+    static constexpr uint32_t kTable[] = {0x2601u, 0x2600u, 0x2601u, 0x2601u};
+    return value < 4u ? kTable[value] : 0x2600u;
 }
 
 void *wrapper_create_sampler(void *handle, const void *info) {
@@ -1142,6 +1043,93 @@ void *wrapper_create_sampler(void *handle, const void *info) {
     return header;
 }
 
+void wrapper_initialize_texture(void *handle, void *header,
+                                    const void *description, const void *images,
+                                    uint32_t count) {
+    constexpr uint64_t rva = 0x15ec43b;
+    const void *ra = __builtin_return_address(0);
+    (void)handle;  // The original initializer does not consume a master argument.
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxInitializeTexture", ra));
+    if (header == nullptr) {
+        stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
+                "no engine texture header was supplied", ra);
+    }
+    const uint32_t width = load_u32_at(description, 0);
+    const uint32_t height = load_u32_at(description, 4);
+    const uint32_t format = load_u32_at(description, 0xc);
+    const uint32_t cube = load_u32_at(description, 0x10);
+    if (width == 0 || height == 0 || cube != 0 || count != 1 ||
+        load_u32_at(images, 0) != 0 || load_u32_at(images, 4) != 0 ||
+        load_u32_at(images, 8) != width || load_u32_at(images, 0xc) != height) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "texture shape is outside the admitted single-level 2-D path", ra);
+    }
+    const uint64_t payload_bytes = load_u32_at(images, 0x10);
+    const uint64_t pixels = static_cast<uint64_t>(width) * height;
+    if (format != 9u || payload_bytes != pixels * 3u ||
+        payload_bytes > SIZE_MAX / 4u || pixels > SIZE_MAX / 4u) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "texture format or extent is outside the admitted BGR24 path", ra);
+    }
+    const void *payload = nullptr;
+    std::memcpy(&payload, static_cast<const uint8_t *>(images) + 0x18,
+                sizeof payload);
+    if (payload == nullptr) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "texture payload is missing", ra);
+    }
+    store_u32_at(header, 0x18, 0);
+    store_u32_at(header, 0x1c, 0x8051u);
+    store_u32_at(header, 0x20, 0x80e0u);
+    store_u32_at(header, 0x24, 0x1401u);
+    store_u32_at(header, 0x28, width);
+    store_u32_at(header, 0x2c, height);
+    store_u32_at(header, 0x30, format);
+    store_u32_at(header, 0x34, 3);
+    store_u32_at(header, 0x38, width);
+    store_u32_at(header, 0x3c, height);
+    store_u32_at(header, 0x40, load_u32_at(description, 8));
+
+    auto *expanded = static_cast<uint8_t *>(malloc(static_cast<size_t>(pixels) * 4u));
+    if (expanded == nullptr) {
+        stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
+                "texture staging allocation failed", ra);
+    }
+    const auto *source = static_cast<const uint8_t *>(payload);
+    for (size_t i = 0; i < static_cast<size_t>(pixels); i++) {
+        expanded[i * 4 + 0] = source[i * 3 + 0];
+        expanded[i * 4 + 1] = source[i * 3 + 1];
+        expanded[i * 4 + 2] = source[i * 3 + 2];
+        expanded[i * 4 + 3] = 0xffu;
+    }
+    Eu4TextureLevel level = {};
+    level.level = 0;
+    level.width = width;
+    level.height = height;
+    level.internal_format = 0x8058u;
+    level.layout = EU4_LAYOUT_BGRA8;
+    level.compressed = false;
+    level.row_stride = width * 4u;
+    level.data = {expanded, static_cast<size_t>(pixels) * 4u};
+    Eu4Texture texture = {};
+    texture.target = 0x0de1u;
+    texture.base_level = 0;
+    texture.max_level = 0;
+    texture.levels = &level;
+    texture.level_count = 1;
+    uint32_t index = EU4_NO_TEXTURE_INDEX;
+    char reason[192] = "";
+    const Eu4Status status = eu4_live_metal_create_texture(
+        adapter, header, &texture, &index, reason, sizeof reason);
+    free(expanded);
+    if (status != EU4_OK) {
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxInitializeTexture",
+                reason[0] ? reason : "texture creation failed", ra);
+    }
+    store_u32_at(header, 4, index);
+}
+
 void wrapper_set_viewport(void *handle, const void *rectangle) {
     constexpr uint64_t rva = 0x15ea4f8;
     const void *ra = __builtin_return_address(0);
@@ -1178,15 +1166,6 @@ void wrapper_set_render_target(void *handle, void *target) {
         stop_ex(StopKind::Boundary, rva, "_GfxSetRenderTarget",
                 "offscreen render target is outside the admitted path", ra);
     }
-    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
-        require_active_adapter(rva, "_GfxSetRenderTarget", ra));
-    uint32_t index = EU4_NO_TARGET;
-    char reason[128] = "";
-    if (eu4_live_metal_resolve_target(adapter, nullptr, &index, reason,
-                                      sizeof reason) != EU4_OK) {
-        stop_ex(StopKind::ExecutionFailed, rva, "_GfxSetRenderTarget",
-                reason[0] ? reason : "default target resolution failed", ra);
-    }
     using namespace eu4::re::gfx;
     const uint32_t width = load_u32_at(master, kGfxInitWindowSizeOffset);
     const uint32_t height = load_u32_at(master, kGfxInitWindowSizeOffset + 4);
@@ -1209,39 +1188,25 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
     }
     Eu4Clear clear = {};
     if (!eu4::re::gfx::gfx_clear_translate(master, flags, color, &clear)) {
-        stop_ex(StopKind::Invariant, rva, "_GfxClear",
-                "clear state translation failed", ra);
+        stop_ex(StopKind::Boundary, rva, "_GfxClear",
+                "clear is outside the admitted full default-target domain", ra);
     }
     char reason[256] = "";
-    if (eu4_live_metal_resolve_target(adapter, nullptr, &clear.target, reason,
+    if (eu4_live_metal_default_target(adapter, &clear.target, reason,
                                       sizeof reason) != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "default target resolution failed", ra);
     }
-    bool omit = false;
-    const bool selected = eu4_live_metal_checkpoint_selected(
-        adapter, EU4_OP_CLEAR, EU4_LIVE_TARGET_DEFAULT_BACKBUFFER, &omit);
-    if (selected) {
-        pthread_mutex_lock(&g_report_lock);
-        g_rt.checkpoint_reached = true;
-        g_rt.checkpoint_omitted = omit;
-        pthread_mutex_unlock(&g_report_lock);
-    }
-    if (!omit) {
-        Eu4Operation operation = {};
-        operation.kind = EU4_OP_CLEAR;
-        operation.value.clear = clear;
-        if (eu4_live_metal_submit_op(adapter, &operation, reason,
-                                     sizeof reason) != EU4_OK) {
-            stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
-                    reason[0] ? reason : "canonical clear admission failed", ra);
-        }
+    const bool selected = eu4_live_metal_checkpoint_selected(adapter);
+    Eu4Operation operation = {};
+    operation.kind = EU4_OP_CLEAR;
+    operation.value.clear = clear;
+    if (eu4_live_metal_submit_op(adapter, &operation, reason,
+                                 sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
+                reason[0] ? reason : "canonical clear admission failed", ra);
     }
     if (!selected) return;
-    if (omit) {
-        stop_ex(StopKind::PlannedCheckpoint, rva, "_GfxClear",
-                "selected operation omitted", ra);
-    }
     if (eu4_live_metal_checkpoint_readback(adapter, clear.target, "clear", reason,
                                           sizeof reason) != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
@@ -1310,7 +1275,6 @@ __attribute__((used)) static const struct {
     X(guard_destroy_ib, 0x15ec1e6, "_GfxDestroyIndexBuffer", 5, kDestroyIB5, StopKind::Boundary)     \
     X(guard_update_ib, 0x15ec23c, "_GfxUpdateIndexBuffer", 6, kPrologue6R14, StopKind::Boundary)     \
     X(guard_set_ib, 0x15ec28e, "_GfxSetIndexBuffer", 5, kSetIB5, StopKind::Boundary)                 \
-    X(guard_init_tex, 0x15ec43b, "_GfxInitializeTexture", 6, kPrologue6, StopKind::Boundary)         \
     X(guard_update_tex, 0x15ec66f, "_GfxUpdateTexture", 9, kUpdateTex9, StopKind::Boundary)          \
     X(guard_gen_mips, 0x15ec6fd, "_GfxGenerateMipMaps", 5, kGenMips5, StopKind::Boundary)           \
     X(guard_update_tex_rect, 0x15ec72f, "_GfxUpdateTextureRectangle", 6, kPrologue6, StopKind::Boundary) \
@@ -1390,8 +1354,8 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ea6df, "_GfxBeginScene", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_begin_scene)},
         {0x15ea552, "_GfxClear", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_clear)},
         {0x15ea4f8, "_GfxSetViewPort", 8, kSetViewPort8, 0, "replacement", "replacement", FN_PTR(wrapper_set_viewport)},
-        {0x15ec61d, "_GfxCreateTexture", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_texture)},
         {0x15eae97, "_GfxCreateShader", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_create_shader)},
+        {0x15ec43b, "_GfxInitializeTexture", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_initialize_texture)},
         {0x15ecf12, "_GfxCreateSampler", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_sampler)},
         {0x15ebcb3, "_GfxCreateVertexBuffer", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_vertex_buffer)},
         {0x15ebd4c, "_GfxDestroyVertexBuffer", 5, kDestroyVB5, 0, "replacement", "replacement", FN_PTR(wrapper_destroy_vertex_buffer)},
@@ -1419,41 +1383,14 @@ namespace {
 // Configuration & pinned Mach-O admission
 // ---------------------------------------------------------------------------
 
-bool parse_checkpoint(NSDictionary *dict) {
-    if (dict == nil) return true;
-    if (![dict isKindOfClass:NSDictionary.class]) return false;
-    Eu4LiveCheckpointSelector selector = {};
-    id enabled = dict[@"enabled"];
-    if (enabled == nil || !eu4_io_decode(enabled, &selector.enabled)) return false;
-    if (!selector.enabled) {
-        g_request.config.checkpoint = {};
-        return true;
-    }
-    char text[32] = "";
-    if (!eu4_io_name(dict, @"op_kind", text, sizeof text)) return false;
-    if (std::strcmp(text, "clear") == 0) selector.op_kind = EU4_OP_CLEAR;
-    else if (std::strcmp(text, "draw") == 0) selector.op_kind = EU4_OP_DRAW;
-    else return false;
-    if (dict[@"target_role"] != nil) {
-        if (!eu4_io_name(dict, @"target_role", text, sizeof text)) return false;
-        if (std::strcmp(text, "any") == 0) selector.target_role = EU4_LIVE_TARGET_ANY;
-        else if (std::strcmp(text, "default_backbuffer") == 0)
-            selector.target_role = EU4_LIVE_TARGET_DEFAULT_BACKBUFFER;
-        else if (std::strcmp(text, "offscreen") == 0)
-            selector.target_role = EU4_LIVE_TARGET_OFFSCREEN;
-        else return false;
-    }
-    selector.match_ordinal = 1;
-    if (dict[@"match_ordinal"] != nil &&
-        (!eu4_io_field(dict, @"match_ordinal", &selector.match_ordinal) ||
-         selector.match_ordinal == 0)) {
-        return false;
-    }
-    if (dict[@"omit_selected_op"] != nil &&
-        !eu4_io_decode(dict[@"omit_selected_op"], &selector.omit_selected_op)) {
-        return false;
-    }
-    g_request.config.checkpoint = selector;
+bool parse_checkpoint(id value) {
+    g_request.config.checkpoint_enabled = false;
+    g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
+    if (value == nil) return true;
+    if (![value isKindOfClass:NSNumber.class]) return false;
+    bool enabled = false;
+    if (!eu4_io_decode(value, &enabled)) return false;
+    g_request.config.checkpoint_enabled = enabled;
     return true;
 }
 
@@ -1484,7 +1421,7 @@ bool load_request(const char *path) {
         }
         if (!parse_checkpoint(dict[@"checkpoint"])) return false;
         g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
-        if (g_request.config.checkpoint.enabled && g_request.checkpoint_out_dir[0] == '\0') {
+        if (g_request.config.checkpoint_enabled && g_request.checkpoint_out_dir[0] == '\0') {
             return false;
         }
         const size_t expected = 4 + (dict[@"checkpoint_out_dir"] != nil ? 1 : 0) +
