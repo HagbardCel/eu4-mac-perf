@@ -279,3 +279,98 @@ The final review corrections that follow this acceptance are test-only: the
 native host controls, the deployment inventory probe and documentation changed,
 while the deployment dylib and linker map retain the digests recorded above.
 The acceptance therefore remains applicable to the current head.
+
+## Stage E.3b implementation and open live acceptance
+
+The accepted E.3a artifact observed `CGraphics::InitGfx` calling
+`_GfxCreateDepthStencilState` at `0x149aed1` (return `0x149aed6`). Static
+disassembly of the same pinned executable extends that frontier:
+
+- `CGraphics::InitGfx` (`0x149a824`) also creates three more depth-stencil
+  states (`0x149aeef`, `0x149af10`, `0x149af70`) and five rasterizer states
+  (`0x149af96`, `0x149afb0`, `0x149afd1`, `0x149aff2`, `0x149b045`), then calls
+  `CGraphics::OnResetDevice` (`0x149b42c`).
+- The first frame's `CGraphics::BeginScene(true)` (`0x149d202`) calls
+  `_GfxBeginScene` and then tail-calls `_GfxClear` with `edi = 7` and a null
+  clear-colour pointer (`0x149d248`). The clear therefore covers colour, depth
+  and stencil and uses the pinned default colour `(0, 0, 1, 0)`.
+- `_GfxClear` reads its scissor from `+0xbc/+0xc0/+0xb0/+0xac`
+  (x, y, width, height). `_GfxSetRenderTarget(handle, nullptr)` establishes
+  that rectangle from the window size and stores `nullptr` at `+0x78`; the
+  default target is therefore selected before the first clear even though no
+  explicit target object exists.
+
+The implementation translates those six entries and admits exactly this path:
+
+| Entry | Translation |
+| --- | --- |
+| `_GfxCreateDepthStencilState` (`0x15e9d61`) | 0x4c-byte engine header, descriptor copy at `+0x24`, exact `SOpenGLDepthStencilState::Init` enum/field conversion |
+| `_GfxCreateRasterizerState` (`0x15e9db2`) | 0x2c-byte header, descriptor copy at `+0x10`, exact fill/cull conversion |
+| `_GfxCreateBlendState` (`0x15e9d11`) | 0x48-byte header, descriptor copy at `+0x24`, exact blend/op/mask conversion |
+| `_GfxBeginScene` (`0x15ea6df`) | Refuses a current shader; applies the default blend snapshot |
+| `_GfxSetRenderTarget` (`0x15ed004`) | Only `nullptr`: resolves the lazy default target and rewrites the viewport/scissor fields |
+| `_GfxClear` (`0x15ea552`) | Canonical `Eu4Clear` with the pinned mask, colour, depth 1.0, stencil 0, scissor and writable masks |
+
+`_GfxCreate*State` allocations are ordinary `operator new` blocks recorded in a
+bounded registry; the null-safe destroy guards release only registered headers
+and refuse master-owned or foreign pointers. The lazy default target is a
+single `EU4_ATTACHMENT_UNDEFINED` 0x8058 target with 32-bit depth and 8-bit
+stencil at the master's positive window extent. The first full clear defines
+all three attachments, so the retained boundary is an **integration
+checkpoint**: omitting the clear leaves undefined storage and readback refuses.
+
+The boundary protocol adds the selector and output fields
+(`checkpoint`, `checkpoint_out_dir`) to `eu4-metal-live/v1`, and the report
+reports `ops_executed`, `checkpoint_reached`, `checkpoint_kind`,
+`checkpoint_image`, `checkpoint_witness` and their SHA-256 values. The
+`checkpoint-clear.json` witness binds the executable, library and request
+identities, the reached `_GfxClear` boundary, the canonical operation, the
+target extent, the retained image digest and the pre-operation undefined
+attachments. Host controls exercise the seam on ARM64 and x86-64.
+
+## Authentic E.3b live frontier
+
+Operator-authorized bounded sessions under the §12 BetterDisplay procedure
+advanced the exclusive-Metal frontier from the accepted E.3a initialization to
+the first shader-dependent effect path. The final development artifact
+(x86-64 dylib SHA-256
+`3ca0ac4153d5e30ff6953b596154c7bc2822e58b0fc410e99daba0dcc4b7f382`)
+passes clean initialization, window handoff and `accepted_continuation` at
+`_GfxBuildAndAddVertexShader` (RVA `0x15eb352`, return RVA `0x1511eba` in
+`CreateEffectFromFileNew`).
+
+The reached order was established by successive authenticated runs, each
+stopping on the next guarded entry:
+
+| Reached entry | RVA | Caller | Run directory |
+| --- | --- | --- | --- |
+| `_GfxCreateVertexBuffer` | `0x15ebcb3` | `0x14d44e4` `CPdxParticleObject::OnResetDevice` | `dsh-metal-3a353w7_` |
+| `_GfxSetViewPort` | `0x15ea4f8` | `0x149b21f` `CGraphics::InitGfx` | `dsh-metal-6spv8jl4` |
+| `_GfxCreateTexture` | `0x15ec61d` | `0xedf2ee` `CEU3Graphics::LoadLoadingScreens` | `dsh-metal-tzflkhbv` |
+| `_GfxCreateSampler` | `0x15ecf12` | `0x15120c5` `CreateSamplers` | `dsh-metal-h_m98ule` |
+| `_GfxCreateShader` | `0x15eae97` | `0x1511e8d` `CreateEffectFromFileNew` | `dsh-metal-t6feeb6e` |
+| `_GfxBuildAndAddVertexShader` | `0x15eb352` | `0x1511eba` `CreateEffectFromFileNew` | `dsh-metal-wtcm5wul` (checkpoint request) |
+
+The accepted continuation observation is
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-xrlnj04y/metal-live`: native report
+SHA-256 `acdb230472af32762d84e7c70c557c2acf8961fd1526893db603052ff25c7f01`,
+launch receipt SHA-256
+`8a7facf6c6e09b7b44cb51ec584258ad061e055db856c85c1e6d8856c27f36c4`.
+Process exit was natural zero, reaped, and both settings and display were
+restored. Cold `capture verify --current` reproduces `accepted_continuation`.
+
+The loading-screen texture descriptor observed at `LoadLoadingScreens` is
+`2048x1536`, format enum `9` (GL_RGB8 / GL_BGR / GL_UNSIGNED_BYTE), one
+level, image size `2048*1536*3`. The live translation retains the engine
+header's original `0x8051/0x80e0/0x1401` fields and expands each BGR row into a
+BGRA8 Metal resource. This is a scoped live storage reconstruction, not
+evidence that RGB24 sampling is qualified.
+
+**Blocked checkpoint:** the first reached operation is
+`CreateEffectFromFileNew` -> `_GfxBuildAndAddVertexShader`, which generates
+GLSL through the engine's `BuildGLSL`. The E.0b witness covers the offscreen
+producer and confirmation pair, not this loading-screen effect, so no verified
+source/artifact association exists. The seam therefore stops at the guarded
+stage-add boundary instead of inventing an association. No engine-originated
+`_GfxClear` or `_GfxDraw` was reached; no checkpoint image or witness exists.
+E.3b live checkpoint acceptance remains open.

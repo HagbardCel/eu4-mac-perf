@@ -88,6 +88,8 @@ set(EU4_LIVE_SOURCES
   renderer/live/live_patch.cpp
   renderer/live/metal_live_adapter.mm
   renderer/engine/gfx_init_metal.cpp
+  renderer/engine/gfx_state.cpp
+  renderer/engine/gfx_clear.cpp
   renderer/metal/backend.mm
   renderer/workload.mm)
 

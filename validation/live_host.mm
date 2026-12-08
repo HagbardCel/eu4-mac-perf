@@ -31,6 +31,7 @@ void eu4_live_test_set_stop_terminate(void (*terminate)(void));
 void eu4_live_test_set_state(bool init_ok, bool handoff_ok, bool active, const char *report_path);
 void eu4_live_test_set_witness(void *master, const void *slot, const void *window,
                                void *adapter, void *layer);
+void eu4_live_test_set_checkpoint(const char *out_dir);
 bool eu4_live_test_write_report(void);
 }
 
@@ -112,7 +113,7 @@ __attribute__((noinline)) Eu4LiveMetalAdapter *adopt_from_frame(const char *ctrl
     if (layer_out != nullptr) *layer_out = layer;
     Eu4LiveMetalAdapter *adapter = nullptr;
     char reason[256] = "";
-    Eu4Status st = eu4_live_metal_adopt(layer, &adapter, reason, sizeof reason);
+    Eu4Status st = eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason);
     check(st == EU4_OK && adapter != nullptr, ctrl, st == EU4_OK ? "ok" : reason);
     return adapter;
 }
@@ -155,8 +156,8 @@ void control_adapter_and_fallback_lifecycle() {
     const int base = g_failures;
     CAMetalLayer *dummy = [CAMetalLayer layer];
     Eu4LiveMetalAdapter *bad = reinterpret_cast<Eu4LiveMetalAdapter *>(0x1);
-    check(eu4_live_metal_adopt(nil, &bad, nullptr, 0) != EU4_OK && bad == nullptr &&
-              eu4_live_metal_adopt(dummy, nullptr, nullptr, 0) != EU4_OK,
+    check(eu4_live_metal_adopt(nil, nullptr, &bad, nullptr, 0) != EU4_OK && bad == nullptr &&
+              eu4_live_metal_adopt(dummy, nullptr, nullptr, nullptr, 0) != EU4_OK,
           c, "nil layer or null output must fail safely");
 
     Eu4LiveMetalAdapter *adapter = adopt_from_frame(c);
@@ -473,11 +474,13 @@ void control_site_table_guards_and_hardening() {
         "_GfxSetIndexBuffer", "_GfxUpdateTexture", "_GfxGenerateMipMaps",
         "_GfxUpdateTextureRectangle", "_GfxResolve", "_GfxResolveTexture",
         "_GfxWriteTextureAsTGA", "_GfxGetTextureBuffer", "_GfxDestroyDepthStencilState",
+        "_GfxCreateBlendState", "_GfxCreateDepthStencilState", "_GfxCreateRasterizerState",
+        "_GfxBeginScene", "_GfxClear", "_GfxSetRenderTarget",
         "_SDL_GL_SwapWindow_REAL", "_glewInit",
     };
     bool all_present = !bad_cs;
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
-    check(count == 114 && repl == 9 && dest == 3 && call == 2 && guard == 56 && trap == 44 && all_present,
+    check(count == 114 && repl == 21 && dest == 3 && call == 2 && guard == 44 && trap == 44 && all_present,
           c, "114-row site table counts or required R1 entries mismatch");
 
     char rpath[] = "/tmp/eu4-live-host-report-XXXXXX";
@@ -505,8 +508,8 @@ void control_site_table_guards_and_hardening() {
     const struct {
         const char *sym; bool init_ok; void *arg; SiteCall call; const char *kind, *phase;
     } stop_cases[] = {
-        {"_GfxCreateVertexBuffer", false, nullptr, call_noarg, "premature_stop", "before_init"},
-        {"_GfxCreateVertexBuffer", true, nullptr, call_noarg, "expected_unsupported_engine_boundary", "after_init"},
+        {"_GfxUpdateVertexBuffer", false, nullptr, call_noarg, "premature_stop", "before_init"},
+        {"_GfxUpdateVertexBuffer", true, nullptr, call_noarg, "expected_unsupported_engine_boundary", "after_init"},
         {"_SDL_GL_SwapWindow_REAL", true, nullptr, call_noarg, "prohibited_gl_dependency", "after_init"},
         {"_SDL_CreateRenderer_REAL", true, nullptr, call_noarg, "prohibited_gl_dependency", "after_init"},
         {"SDL_CreateRenderer splash callsite", true, foreign_hdr, call_splash, "engine_invariant_failure", "after_init"},
@@ -602,6 +605,297 @@ bool patch_protect_control(uintptr_t page, vm_prot_t prot, void *ctx) {
     }
     return mach_vm_protect(mach_task_self(), static_cast<mach_vm_address_t>(page),
                            static_cast<mach_vm_size_t>(sysconf(_SC_PAGESIZE)), false, prot) == KERN_SUCCESS;
+}
+
+CAMetalLayer *make_layer() {
+    CAMetalLayer *layer = [CAMetalLayer layer];
+    layer.device = MTLCreateSystemDefaultDevice();
+    return layer;
+}
+
+int mkdir_temp(char *path, size_t size, const char *prefix) {
+    std::snprintf(path, size, "/tmp/%sXXXXXX", prefix);
+    return mkdtemp(path) != nullptr ? 0 : 1;
+}
+
+void control_target_registry_and_default_backbuffer() {
+    const char *c = "target_registry_and_default_backbuffer";
+    const int base = g_failures;
+    CAMetalLayer *layer = make_layer();
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = "";
+    check(eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason) == EU4_OK &&
+              adapter != nullptr,
+          c, "adoption failed");
+    if (adapter == nullptr) return;
+    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+    uint32_t first = EU4_NO_TARGET, second = EU4_NO_TARGET;
+    Eu4Status r1 = eu4_live_metal_resolve_target(adapter, nullptr, &first, reason, sizeof reason);
+    Eu4Status r2 = eu4_live_metal_resolve_target(adapter, nullptr, &second, reason, sizeof reason);
+    check(r1 == EU4_OK && r2 == EU4_OK &&
+              eu4_live_metal_resolve_target(adapter, nullptr, &second, reason, sizeof reason) == EU4_OK &&
+              first == second,
+          c, "the default back buffer must resolve lazily to one stable target");
+
+    uint8_t header[0x44] = {}, replacement[0x44] = {};
+    Eu4Target target = {};
+    target.color_texture = -1;
+    target.width = target.height = 4;
+    target.internal_format = 0x8058u;
+    target.samples = 1;
+    for (int i = 0; i < 4; i++) target.color_bits[i] = 8;
+    target.initialization = EU4_ATTACHMENT_UNDEFINED;
+    uint32_t index = EU4_NO_TARGET;
+    int32_t alias = -1;
+    check(eu4_live_metal_create_target(adapter, header, &target, true, &index, &alias,
+                                       reason, sizeof reason) == EU4_OK &&
+              index != EU4_NO_TARGET && alias >= 0,
+          c, "sampleable target creation failed");
+    uint32_t lookup = EU4_NO_TARGET;
+    check(eu4_live_metal_resolve_target(adapter, header, &lookup, reason, sizeof reason) == EU4_OK &&
+              lookup == index,
+          c, "registered target lookup must return its index");
+    check(eu4_live_metal_create_target(adapter, header, &target, true, &index, &alias,
+                                       reason, sizeof reason) != EU4_OK,
+          c, "a duplicate engine target header must be refused");
+    check(eu4_live_metal_destroy_texture_or_target(adapter, header, reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_resolve_target(adapter, header, &lookup, reason, sizeof reason) != EU4_OK,
+          c, "target retirement must remove both registered identities");
+    uint32_t reused = EU4_NO_TARGET;
+    int32_t reused_alias = -1;
+    check(eu4_live_metal_create_target(adapter, replacement, &target, false, &reused,
+                                       &reused_alias, reason, sizeof reason) == EU4_OK &&
+              reused != index && reused_alias == -1,
+          c, "a fresh pointer must earn a new index and a private target has no alias");
+
+    uint8_t buffer_header[12] = {}, buffer_reuse[12] = {};
+    uint8_t payload[16] = {};
+    uint32_t buffer_index = EU4_NO_BUFFER;
+    check(eu4_live_metal_create_buffer(adapter, buffer_header,
+                                       Eu4Bytes{payload, sizeof payload}, false,
+                                       &buffer_index, reason, sizeof reason) == EU4_OK &&
+              buffer_index != EU4_NO_BUFFER &&
+              eu4_live_metal_lookup_buffer(adapter, buffer_header) == buffer_index,
+          c, "buffer creation and lookup failed");
+    check(eu4_live_metal_destroy_buffer(adapter, buffer_header, reason,
+                                        sizeof reason) == EU4_OK &&
+              eu4_live_metal_lookup_buffer(adapter, buffer_header) == EU4_NO_BUFFER,
+          c, "buffer retirement did not remove the identity");
+    uint32_t buffer_again = EU4_NO_BUFFER;
+    check(eu4_live_metal_create_buffer(adapter, buffer_reuse,
+                                       Eu4Bytes{payload, sizeof payload}, false,
+                                       &buffer_again, reason, sizeof reason) == EU4_OK &&
+              buffer_again != buffer_index,
+          c, "a reused buffer pointer must earn a fresh index");
+    eu4_live_test_set_fault(4);
+    uint32_t buffer_failed = EU4_NO_BUFFER;
+    check(eu4_live_metal_create_buffer(adapter, buffer_header,
+                                       Eu4Bytes{payload, sizeof payload}, false,
+                                       &buffer_failed, reason, sizeof reason) != EU4_OK &&
+              eu4_live_metal_lookup_buffer(adapter, buffer_header) == EU4_NO_BUFFER,
+          c, "failed buffer creation must not publish a registry entry");
+    eu4_live_test_set_fault(0);
+
+    eu4_live_test_set_fault(3);
+    Eu4Target failed = target;
+    check(eu4_live_metal_create_target(adapter, header, &failed, true, &index, &alias,
+                                       reason, sizeof reason) != EU4_OK &&
+              eu4_live_metal_resolve_target(adapter, header, &lookup, reason, sizeof reason) != EU4_OK,
+          c, "failed creation must not publish a registry entry");
+    eu4_live_test_set_fault(0);
+    check(eu4_live_metal_create_target(adapter, header, &failed, true, &index, &alias,
+                                       reason, sizeof reason) == EU4_OK,
+          c, "a failed creation must leave the pointer retryable");
+    eu4_live_metal_shutdown(&adapter);
+    check(adapter == nullptr && eu4_live_test_active_adapters() == 0, c, "shutdown must clear the adapter");
+    if (g_failures == base) pass(c);
+}
+
+void control_engine_resource_creation() {
+    const char *c = "engine_resource_creation";
+    const int base = g_failures;
+    CAMetalLayer *layer = make_layer();
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = "";
+    check(eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason) == EU4_OK &&
+              adapter != nullptr, c, "adoption failed");
+    if (adapter == nullptr) return;
+    HostAlloc st;
+    HostAlloc::cur = &st;
+    uint8_t handle[0x20] = {};
+    store_u32(handle, 0, 1);
+    GfxInitMetalState init = make_state(adapter, 8, 4);
+    void *master = gfx_init_begin(&init);
+    if (master == nullptr || gfx_init_fill(handle, &init, reason, sizeof reason) != 0) {
+        check(false, c, "engine initialization failed");
+        HostAlloc::cur = nullptr;
+        return;
+    }
+    int count = 0;
+    const Eu4LiveSite *sites = eu4_live_sites(&count);
+    const Eu4LiveSite *create_tex = find_site(sites, count, "_GfxCreateTexture");
+    const Eu4LiveSite *create_sampler = find_site(sites, count, "_GfxCreateSampler");
+    char report_path[] = "/tmp/eu4-live-resource-report-XXXXXX";
+    int fd = mkstemp(report_path);
+    if (fd >= 0) close(fd);
+    void *slot = master;
+    catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
+        uint8_t payload[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+        uint32_t description[5] = {2, 2, 1, 9, 0};
+        uint8_t image[0x20] = {};
+        store_u32(image, 0, 0);
+        store_u32(image, 4, 0);
+        store_u32(image, 8, 2);
+        store_u32(image, 0xc, 2);
+        store_u32(image, 0x10, sizeof payload);
+        void *data = payload;
+        std::memcpy(image + 0x18, &data, sizeof data);
+        auto create_texture = reinterpret_cast<void *(*)(void *, const void *,
+                                                         const void *, uint32_t,
+                                                         const char *)>(create_tex->wrapper);
+        void *texture = create_texture(master, description, image, 1, "test");
+        uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
+        if (texture != nullptr) {
+            texture_index = read_u32(texture, 4);
+        }
+        check(texture != nullptr && texture_index != EU4_NO_TEXTURE_INDEX &&
+                  eu4_live_metal_lookup_texture(adapter, texture) == texture_index &&
+                  read_u32(texture, 0x28) == 2 && read_u32(texture, 0x2c) == 2 &&
+                  read_u32(texture, 0x30) == 9 && read_u32(texture, 0x34) == 3,
+              c, "BGR24 texture header or registration mismatch");
+
+        uint8_t sampler_info[0x28] = {};
+        store_u32(sampler_info, 0x10, 1);
+        store_u32(sampler_info, 0x14, 1);
+        store_u32(sampler_info, 0x18, 1);
+        store_u32(sampler_info, 0x1c, 1);
+        store_u32(sampler_info, 0x20, 1);
+        store_u32(sampler_info, 0x24, 1);
+        auto call_create_sampler = reinterpret_cast<void *(*)(void *, const void *)>(
+            create_sampler->wrapper);
+        void *sampler = call_create_sampler(master, sampler_info);
+        float anisotropy = 0.0f;
+        if (sampler != nullptr) {
+            std::memcpy(&anisotropy, static_cast<uint8_t *>(sampler) + 0x14, 4);
+        }
+        check(sampler != nullptr && anisotropy == 1.0f &&
+                  read_u32(sampler, 0x18) == 0x8370u &&
+                  read_u32(sampler, 0x1c) == 0x8370u &&
+                  read_u32(sampler, 0x20) == 0x2600u &&
+                  read_u32(sampler, 0x24) == 0x2600u &&
+                  read_u32(sampler, 0x28) == 0x2700u,
+              c, "sampler header translation mismatch");
+        if (texture != nullptr) ::operator delete(texture);
+        if (sampler != nullptr) ::operator delete(sampler);
+    });
+    eu4_live_test_set_state(false, false, false, nullptr);
+    gfx_init_teardown(&slot, &init);
+    HostAlloc::cur = nullptr;
+    std::remove(report_path);
+    if (g_failures == base) pass(c);
+}
+
+void control_first_engine_clear_checkpoint() {
+    const char *c = "first_engine_clear_checkpoint";
+    const int base = g_failures;
+    char out_dir[128] = "";
+    if (mkdir_temp(out_dir, sizeof out_dir, "eu4-live-checkpoint-") != 0) {
+        check(false, c, "cannot create the checkpoint directory");
+        return;
+    }
+    Eu4LiveMetalConfig config = {};
+    config.checkpoint_out_dir = out_dir;
+    config.checkpoint.enabled = true;
+    config.checkpoint.op_kind = EU4_OP_CLEAR;
+    config.checkpoint.target_role = EU4_LIVE_TARGET_DEFAULT_BACKBUFFER;
+    config.checkpoint.match_ordinal = 1;
+    CAMetalLayer *layer = make_layer();
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = "";
+    check(eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) == EU4_OK &&
+              adapter != nullptr,
+          c, "adoption with a checkpoint selector failed");
+    if (adapter == nullptr) return;
+    HostAlloc st;
+    HostAlloc::cur = &st;
+    uint8_t handle[0x20] = {};
+    store_u32(handle, 0, 1);
+    GfxInitMetalState init = make_state(adapter, 8, 4);
+    void *master = gfx_init_begin(&init);
+    if (master == nullptr || gfx_init_fill(handle, &init, reason, sizeof reason) != 0) {
+        check(false, c, "engine initialization failed");
+        HostAlloc::cur = nullptr;
+        return;
+    }
+    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+    store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset, 4);
+    store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset + 4, 8);
+    store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset + 0x10, 0);
+    store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset + 0x14, 0);
+    int count = 0;
+    const Eu4LiveSite *sites = eu4_live_sites(&count);
+    const Eu4LiveSite *begin = find_site(sites, count, "_GfxBeginScene");
+    const Eu4LiveSite *clear = find_site(sites, count, "_GfxClear");
+    char report_path[] = "/tmp/eu4-live-clear-report-XXXXXX";
+    int fd = mkstemp(report_path);
+    if (fd >= 0) close(fd);
+    void *slot = master;
+    NSDictionary *report = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
+        eu4_live_test_set_checkpoint(out_dir);
+        auto begin_scene = reinterpret_cast<int (*)(void *)>(begin->wrapper);
+        check(begin_scene(master) == 1, c, "default blend apply failed");
+        reinterpret_cast<void (*)(void *, uint32_t, const float *)>(clear->wrapper)(
+            master, 7u, nullptr);
+    });
+    check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
+              [report[@"boundary_kind"] isEqual:@"planned_checkpoint"] &&
+              [report[@"boundary"] isEqual:@"_GfxClear"] &&
+              [report[@"checkpoint_reached"] boolValue] &&
+              [report[@"ops_executed"] longLongValue] == 1,
+          c, "first clear did not reach the planned checkpoint");
+    NSString *image_name = report[@"checkpoint_image"];
+    NSString *witness_name = report[@"checkpoint_witness"];
+    check([image_name isKindOfClass:NSString.class] &&
+              [witness_name isKindOfClass:NSString.class],
+          c, "checkpoint image or witness was not retained");
+    if ([image_name isKindOfClass:NSString.class] &&
+        [witness_name isKindOfClass:NSString.class]) {
+        NSString *image_path = [@(out_dir) stringByAppendingPathComponent:image_name];
+        NSString *witness_path = [@(out_dir) stringByAppendingPathComponent:witness_name];
+        NSData *image = [NSData dataWithContentsOfFile:image_path];
+        NSData *witness_data = [NSData dataWithContentsOfFile:witness_path];
+        check(image.length == 8u * 4u * 4u && witness_data != nil,
+              c, "checkpoint payload or witness file is missing");
+        if (image.length == 128) {
+            const uint8_t *pixels = static_cast<const uint8_t *>(image.bytes);
+            check(pixels[0] == 255 && pixels[1] == 0 && pixels[2] == 0 &&
+                      pixels[3] == 0 &&
+                      pixels[124] == 255 && pixels[125] == 0 && pixels[126] == 0,
+                  c, "clear image does not carry the pinned (0,0,1,0) clear colour");
+        }
+        NSDictionary *witness = witness_data != nil
+            ? [NSJSONSerialization JSONObjectWithData:witness_data options:0 error:nil]
+            : nil;
+        check([witness[@"schema"] isEqual:@"eu4-metal-live-checkpoint/v1"] &&
+                  [witness[@"image"][@"sha256"] isEqual:report[@"checkpoint_image_sha256"]] &&
+                  [witness[@"target"][@"width"] isEqual:@8] &&
+                  [witness[@"target"][@"height"] isEqual:@4] &&
+                  [witness[@"operation"][@"mask"] isEqual:@(EU4_CLEAR_COLOR | EU4_CLEAR_DEPTH | EU4_CLEAR_STENCIL)],
+              c, "checkpoint witness payload binding differs");
+        NSArray *events = report[@"events"];
+        bool committed = false;
+        for (NSDictionary *event in events) {
+            if ([event[@"kind"] isEqual:@"checkpoint_committed"]) committed = true;
+        }
+        check(committed, c, "checkpoint commitment event is missing");
+    }
+    eu4_live_test_set_state(false, false, false, nullptr);
+    gfx_init_teardown(&slot, &init);
+    HostAlloc::cur = nullptr;
+    std::remove(report_path);
+    if (g_failures == base) pass(c);
 }
 
 void control_patch_transaction() {
@@ -727,6 +1021,9 @@ int main() {
         control_init_abi_witness_and_state_refusals();
         control_partial_failure_and_retry();
         control_settings_walk();
+        control_target_registry_and_default_backbuffer();
+        control_engine_resource_creation();
+        control_first_engine_clear_checkpoint();
         control_site_table_guards_and_hardening();
         control_patch_transaction();
     }

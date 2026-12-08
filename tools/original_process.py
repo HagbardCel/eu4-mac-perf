@@ -228,26 +228,22 @@ def _verify_identities(request: dict, prepared: dict, executable: Path, library:
 
 
 ADMITTED_METAL_BOUNDARIES = {
-    "_GfxCreateBlendState": "0x15e9d11", "_GfxCreateDepthStencilState": "0x15e9d61",
-    "_GfxCreateRasterizerState": "0x15e9db2", "_GfxSetViewPort": "0x15ea4f8",
-    "_GfxClear": "0x15ea552", "_GfxPresent": "0x15ea6cb", "_GfxBeginScene": "0x15ea6df",
+    "_GfxPresent": "0x15ea6cb",
     "_GfxSetPrimitiveType": "0x15ea76f", "_GfxDraw": "0x15ea789", "_GfxDrawIndexed": "0x15eaa77",
     "_GfxDrawIndexedInstanced": "0x15eac9c", "_GfxDraw2dLines": "0x15ead87",
-    "_GfxCreateShader": "0x15eae97", "_GfxAddVertexShader": "0x15eafae",
+    "_GfxAddVertexShader": "0x15eafae",
     "_GfxBuildAndAddVertexShader": "0x15eb352", "_GfxAddPixelShader": "0x15eb425",
     "_GfxBuildAndAddPixelShader": "0x15eb7ae", "_GfxLinkShader": "0x15eb884",
     "_GfxDestroyShader": "0x15ebb1c", "_GfxSetShader": "0x15ebbb0",
-    "_GfxCreateVertexBuffer": "0x15ebcb3", "_GfxDestroyVertexBuffer": "0x15ebd4c",
     "_GfxUpdateVertexBuffer": "0x15ebd81", "_GfxUpdateVertexBufferMultiple": "0x15ebe5f",
     "_GfxSetVertexBuffers": "0x15ebf41", "_GfxCreateIndexBuffer": "0x15ec154",
     "_GfxDestroyIndexBuffer": "0x15ec1e6", "_GfxUpdateIndexBuffer": "0x15ec23c",
     "_GfxSetIndexBuffer": "0x15ec28e", "_GfxInitializeTexture": "0x15ec43b",
-    "_GfxCreateTexture": "0x15ec61d", "_GfxUpdateTexture": "0x15ec66f",
+    "_GfxUpdateTexture": "0x15ec66f",
     "_GfxGenerateMipMaps": "0x15ec6fd", "_GfxUpdateTextureRectangle": "0x15ec72f",
     "_GfxClearTexture": "0x15ec836", "_GfxInitializeRenderTargetTexture": "0x15ec8e2",
     "_GfxCreateRenderTargetTexture": "0x15ecb7f", "_GfxSetTextures": "0x15ecbf2",
     "_GfxResolve": "0x15ece13", "_GfxResolveTexture": "0x15ece63",
-    "_GfxCreateSampler": "0x15ecf12", "_GfxSetRenderTarget": "0x15ed004",
     "_GfxSetScissorRectangle": "0x15ed0aa", "_GfxWriteScreenshot": "0x15ed1b5",
     "_GfxWriteTextureAsTGA": "0x15ed272", "_GfxGetTextureBuffer": "0x15ed31d",
     "_GfxDestroyBlendState": "0x15ec3dd", "_GfxDestroyDepthStencilState": "0x15ec419",
@@ -505,14 +501,26 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         require_placement_for_lsof=True, complete_fn=complete, on_incomplete=on_incomplete)
 
 
-def _metal_live_config(report_path: Path, prepared: dict) -> dict:
-    """The minimal initialization-only EU4_METAL_LIVE_CONFIG request."""
-    return {
+def _metal_live_config(report_path: Path, prepared: dict, directory: Path) -> dict:
+    """The EU4_METAL_LIVE_CONFIG request for initialization or one checkpoint."""
+    config = {
         "schema": "eu4-metal-live/v1",
         "report_path": str(report_path),
         "executable_sha256": prepared["executable"]["sha256"],
         "library_sha256": prepared["library"]["sha256"],
     }
+    selection = prepared.get("selection") or {}
+    if "checkpoint" in selection:
+        selector = selection["checkpoint"]
+        config["checkpoint"] = {
+            "enabled": True,
+            "op_kind": selector["op_kind"],
+            "target_role": selector["target_role"],
+            "match_ordinal": selector["match_ordinal"],
+            "omit_selected_op": selector["omit_selected_op"],
+        }
+        config["checkpoint_out_dir"] = str(directory)
+    return config
 
 
 def read_metal_report(report_path: Path, pid: int | None, prepared: dict,
@@ -552,6 +560,15 @@ def _metal_events_ok(report: dict, expect_status: str, boundary: str | None,
         cursor = pos
     tail = events[cursor + 1:]
     tail_kinds = [e["kind"] for e in tail]
+    if expect_status == "stopped" and report.get("boundary_kind") == "planned_checkpoint":
+        if "shutdown_entered" in tail_kinds or "shutdown_completed" in tail_kinds:
+            return False
+        committed = next((i for i, k in enumerate(tail_kinds)
+                          if k == "checkpoint_committed"), None)
+        stopped = next((i for i, k in enumerate(tail_kinds)
+                        if k == "planned_checkpoint"), None)
+        return committed is not None and stopped is not None and committed < stopped and \
+            any(e.get("symbol") == "_GfxClear" for e in tail)
     if expect_status == "stopped":
         if "shutdown_entered" in tail_kinds or "shutdown_completed" in tail_kinds:
             return False
@@ -612,11 +629,82 @@ def _init_witness_ok(witness) -> bool:
             witness.get("snapshots_hex") == _DEFAULT_SNAPSHOTS)
 
 
+def _checkpoint_evidence(report: dict, directory: Path | None,
+                         problems: list[str]) -> bool:
+    """Verify the retained checkpoint payload against the native report."""
+    if directory is None:
+        problems.append("no checkpoint output directory was supplied")
+        return False
+    image_name, witness_name = report.get("checkpoint_image"), report.get("checkpoint_witness")
+    if not isinstance(image_name, str) or not isinstance(witness_name, str) or \
+            "/" in image_name or "/" in witness_name:
+        problems.append("the native checkpoint image or witness identity is malformed")
+        return False
+    if report.get("checkpoint_omitted") is not False:
+        problems.append("the selected checkpoint was omitted")
+        return False
+    image = directory / image_name
+    witness_path = directory / witness_name
+    if not image.is_file() or not witness_path.is_file():
+        problems.append("the retained checkpoint image or witness is missing")
+        return False
+    try:
+        body = image.read_bytes()
+        witness = json.loads(witness_path.read_bytes())
+    except (OSError, ValueError):
+        problems.append("the retained checkpoint image or witness is unreadable")
+        return False
+    if sha256_bytes(body) != report.get("checkpoint_image_sha256"):
+        problems.append("the checkpoint image digest differs from the native report")
+        return False
+    if sha256_file(witness_path) != report.get("checkpoint_witness_sha256"):
+        problems.append("the checkpoint witness digest differs from the native report")
+        return False
+    if not isinstance(witness, dict) or witness.get("schema") != "eu4-metal-live-checkpoint/v1" or \
+            witness.get("executable_sha256") != report.get("executable_sha256") or \
+            witness.get("library_sha256") != report.get("library_sha256") or \
+            witness.get("request_sha256") != report.get("request_sha256"):
+        problems.append("the checkpoint witness identity is invalid")
+        return False
+    boundary = witness.get("boundary") or {}
+    if boundary.get("symbol") != "_GfxClear" or boundary.get("rva") != "0x15ea552" or \
+            boundary.get("op_kind") != "clear" or boundary.get("target_role") != "default_backbuffer":
+        problems.append("the checkpoint witness boundary is not the admitted clear")
+        return False
+    image_record = witness.get("image") or {}
+    target = witness.get("target") or {}
+    width, height = target.get("width"), target.get("height")
+    if image_record.get("sha256") != report.get("checkpoint_image_sha256") or \
+            image_record.get("bytes") != len(body) or image_record.get("file") != image_name:
+        problems.append("the checkpoint witness does not bind the retained image")
+        return False
+    if not all(type(value) is int and value > 0 for value in (width, height)) or \
+            len(body) != width * height * 4 or image_record.get("width") != width or \
+            image_record.get("height") != height:
+        problems.append("the checkpoint extent or payload size is invalid")
+        return False
+    if boundary.get("kind") not in ("integration", "causal") or \
+            report.get("checkpoint_kind") != boundary.get("kind"):
+        problems.append("the checkpoint kind is not the reported integration/causal kind")
+        return False
+    if boundary.get("kind") == "integration":
+        if any(target.get(key) != "undefined" for key in (
+                "prior_color", "prior_depth", "prior_stencil")):
+            problems.append("an integration checkpoint claims defined prior storage")
+            return False
+    operation = witness.get("operation") or {}
+    if operation.get("mask") != 0x4500:
+        problems.append("the checkpoint operation is not the admitted full clear")
+        return False
+    return True
+
+
 def evaluate_metal_acceptance(prepared: dict, launch: dict,
                               report: dict | None, *,
                               request_sha256: str | None = None,
                               config_sha256: str | None = None,
-                              historical_report: bool = False) -> tuple[bool, str, list[str]]:
+                              historical_report: bool = False,
+                              checkpoint_dir: Path | None = None) -> tuple[bool, str, list[str]]:
     """The one Metal initialization acceptance predicate shared by live launch
     settlement and cold offline directory verification."""
     problems: list[str] = []
@@ -673,8 +761,30 @@ def evaluate_metal_acceptance(prepared: dict, launch: dict,
 
     active = flags["context_active"] and not flags["shutdown_entered"] and not flags["shutdown_completed"]
     actual_rva = b_rva.lower() if isinstance(b_rva, str) else None
+    selection = prepared.get("selection") or {}
+    if b_kind == "planned_checkpoint":
+        if not (status == "stopped" and active and natural and phase == "after_init" and
+                b_disp == b_kind and b_name == "_GfxClear" and actual_rva == "0x15ea552"):
+            problems.append(f"unadmitted checkpoint outcome (status={status!r}, boundary={b_name!r})")
+            return False, "checkpoint_failed", problems
+        expected = selection.get("checkpoint") or {}
+        if expected.get("op_kind") != "clear" or \
+                expected.get("target_role") not in ("any", "default_backbuffer") or \
+                expected.get("match_ordinal") != 1:
+            problems.append("the native checkpoint does not match the prepared selector")
+        if report.get("checkpoint_reached") is not True or \
+                type(report.get("ops_executed")) is not int or report["ops_executed"] != 1:
+            problems.append("the native checkpoint reached/ops witness is invalid")
+        if not _checkpoint_evidence(report, checkpoint_dir, problems):
+            return False, "checkpoint_evidence_failed", problems
+        if not _metal_events_ok(report, status, b_name, actual_rva):
+            problems.append("native milestone event order does not witness the checkpoint")
+        return not problems, f"{'rejected' if problems else 'accepted'}_checkpoint", problems
     if status == "stopped" and active and natural and phase == "after_init" and \
             b_kind == "expected_unsupported_engine_boundary":
+        if "checkpoint" in selection:
+            problems.append("a checkpoint request stopped at an unsupported boundary before the checkpoint")
+            return False, "checkpoint_not_reached", problems
         outcome = "continuation"
         expected_rva = ADMITTED_METAL_BOUNDARIES.get(b_name) if isinstance(b_name, str) else None
         if b_disp != b_kind or expected_rva is None or actual_rva != expected_rva:
@@ -713,7 +823,7 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
             file.write(request_bytes)
     req_sha = sha256_bytes(request_bytes)
     report_path = directory / "milestone-report.json"
-    config = _metal_live_config(report_path, prepared)
+    config = _metal_live_config(report_path, prepared, directory)
     config_bytes = (json.dumps(config, indent=2, sort_keys=True) + "\n").encode("utf-8")
     config_path = directory / "metal-live-config.json"
     with config_path.open("xb") as file:
