@@ -6,7 +6,7 @@ section.
 
 ## Stage E.3a exclusive live Metal initialization
 
-The current artifact is **host-tested; authentic acceptance is pending**.
+The current artifact is **host-tested and failed authentic acceptance before initialization**.
 The [Metal init interface](knowledge/gfx/metal-init-interface.md) owns the
 default-state and reset semantics. The [dispatch audit](knowledge/gfx/e0d-live-patching-abi.md#audit-evidence)
 covers all 70 binary windows. The [acquisition record](knowledge/gfx/e3-exclusive-live-boundary.md#e3-14-resolution-and-retained-authentic-observation)
@@ -30,9 +30,10 @@ states the scope of the earlier authentic run and the witness now required.
 - The retained `6efe060a` run cold-verifies at
   `_GfxCreateDepthStencilState` (RVA `0x15e9d61`, return RVA `0x149aed6`).
   Cold verification with `--current` rejects the different deployment
-  digest. The current [acceptance gate](plans/stage-e3-exclusive-live-metal-integration.md)
-  requires one authorized bounded observation on the deployed artifact.
-  E.3b and E.3c remain gated.
+  digest. The authorized `79265d7d` run cold-verifies as a diagnostic stop
+  at `glGetString` before window creation. The [live observation and caller
+  analysis](knowledge/gfx/e3-exclusive-live-boundary.md#authorized-observation-of-the-corrective-artifact)
+  record the blocker. E.3b and E.3c remain gated.
 
 Measured census is **42,604 maintained LOC**, or **+3,885** over `e2e6b1d5`.
 The [budget exception](budget.md#stage-e3a-census) remains open.

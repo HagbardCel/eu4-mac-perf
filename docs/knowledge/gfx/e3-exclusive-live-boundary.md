@@ -84,7 +84,7 @@ Bounded authentic execution under BetterDisplay isolation (`$EU4_EVIDENCE_ROOT/r
 - Subsequent post-live hardening adds the remaining 13 `replace-metal` guards (`R1`, bringing the shim table to 114 rows), atomic `ctx` rollback before engine header release (`R2`/`S22`), three-state master ownership (`None`/`Failed`/`Active`) across init failure, fullscreen retry (`0x149ae0a`), and `_GfxShutdown` (`0x149b835`) with pre-dereference pointer checks (`R3`/`R13`), zeroed deferred `+0xac..+0xc3` viewport and positive window-dimension enforcement (`R14`), mutex-synchronized `LiveRuntime` and out-of-lock teardown (`R15`), post-reserve fallback-texture rollback testing (`R16`), explicit `--live-capture-mode` DSH launcher propagation (`R11`), fail-stop `_exit(1)` on unpublished terminal reports (`R6`), structured `init_witness` capture (`R7`), mandatory primary+alternate `display-restoration.json` and admitted continuation boundary/event verification (`R4`/`R5`), documented `_GfxIsOpenGL`/`_GfxGetRenderType` (`SDL_Init` / coordinate-convention) retention (`R8`), and removal of `GfxInitEnv`/callback indirection in favor of direct typed adapter calls (`S29`–`S35`).
 - Verified next continuation frontier (E.3b): `CGraphics::InitGfx` calls `_GfxCreateDepthStencilState` at `0x149aed1` (return RVA `0x149aed6`).
 
-The current artifact requires its own [E.3a acceptance observation](../../plans/stage-e3-exclusive-live-metal-integration.md).
+Each materially changed artifact requires its own [E.3a acceptance observation](../../plans/stage-e3-exclusive-live-metal-integration.md).
 Current native reports must include the returned, self and globally stored master
 identities, owning adapter and device joins, native depth object, fallback
 registration and texture shape, capability bytes, and exact default-state
@@ -93,3 +93,32 @@ exact digest. The [native host](../../../validation/live_host.mm) reads the
 fixed white fallback pixels and distinguishes backend descriptor rejection
 from an injected nil return at the native texture allocation call. Both
 controls retry the same pointer without consuming a texture index.
+
+## Authorized observation of the corrective artifact
+
+The 30-second bounded run of source
+`79265d7da45fb814b8e60c775cc8eb74fda77feb` and dylib SHA-256
+`e30011bfdce9d5d49a787084834c2aa11961c44c3d1b4c6f6eceb4612a5978fc`
+is retained under `$EU4_EVIDENCE_ROOT/research/dsh-metal-2je7tlk9/metal-live`.
+The shim reported installation and then trapped `glGetString` before window
+creation or initialization. The process exited naturally at zero and was
+reaped. All 51 samples showed zero game windows, the expected display and
+no game foreground activation. Settings restoration passed for both paths.
+The display snapshots with the explicit focus-guard plan are under
+`$EU4_EVIDENCE_ROOT/research/e3a-79265d7d-xuc06rp1`. Physical and virtual
+display identities and geometry matched before and after the run.
+
+Cold verification with `--current` bound both current binaries and classified
+the run as `pre_window_diagnostic_stop`. The native report SHA-256 is
+`7e18d292703ef1c4d2261888774f091adf41d497ba926139d3dc05a0b5c60adc`.
+The launch receipt SHA-256 is
+`7ae4c665f2bf8644b4a04047dbaeb3d44a4fc8bb09c3b049268e4534295b5dd1`.
+
+Caller return RVA `0x15d272a` follows the `glGetString(GL_VERSION)` call at
+`0x15d2725` in pinned `_glewContextInit` (RVA `0x15d2712`). The installed
+inventory guards `_glewInit` at `0x15d2708`. The decoded direct callers of
+`_glewInit` are the original `_GfxInit` and `_GfxGetGraphicsSettings` bodies.
+The scan found only the original `_glewInit` tail jump directly targeting
+`_glewContextInit`. The observed call establishes execution of the GLEW body
+but leaves its incoming path and effective patch visibility unresolved.
+The run did not exercise the corrected default objects, fallback or witness.
