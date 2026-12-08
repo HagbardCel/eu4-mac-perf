@@ -25,7 +25,6 @@ Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer, Eu4LiveMetalAdapter **out,
                                char *reason, size_t reason_size);
 void eu4_live_metal_shutdown(Eu4LiveMetalAdapter **adapter_slot);
 
-void *eu4_live_metal_device(Eu4LiveMetalAdapter *adapter);
 Eu4MetalResources *eu4_live_metal_resources(Eu4LiveMetalAdapter *adapter);
 id<MTLTexture> metal_texture(Eu4MetalResources *resources,
                              uint32_t texture_index);

@@ -88,27 +88,22 @@ these properties and rollback under Rosetta.
 
 ## Dispatch and fail-stop coverage
 
-Every audited dispatch route across the pinned binary (`0x9d00`–`0x18c1687` `__TEXT,__text`,
-6,668,557 decoded instructions, zero interior direct-branch hits across all 36 patch windows)
-has an explicit E.3a disposition:
+Every entry in the maintained [92-function graphics inventory](inventory.md) and audited SDL/GL dispatch route across the pinned binary (`0x9d00`–`0x18c1687` `__TEXT,__text`, 6,668,557 decoded instructions, zero interior direct-branch hits across all 55 binary patch windows) has an explicit E.3a disposition across the **99-row** table (55 binary sites + 44 `__DATA,__interpose` GL import traps):
 
 | Route | Location / window | Disposition | Notes |
 | --- | --- | --- | --- |
-| 44 imported OpenGL symbols (`glAlphaFunc`..`glViewport`) | Mach-O indirect stubs (`__DATA,__interpose`) | Guarded directly | Process-wide GOT/stub interposition traps all direct & dlsym-through-stub GL calls |
+| 44 imported OpenGL symbols (`glAlphaFunc`..`glViewport`) | Mach-O indirect stubs (`__DATA,__interpose`) | `gl_trap` (`prohibited_gl_dependency`) | Process-wide GOT/stub interposition traps all direct & stub-resolved GL calls |
 | `_GfxGetGraphicsSettings`, `_GfxInit`, `_GfxSet*State`, `_GfxShutdown`, `_GfxReset`, `_GfxOnResetMasterContext` | 8 audited entries (`0x15ed388`, `0x15e8ea0`, `0x15ea0bf`..`0x15ea49b`) | Replaced | Eliminates GL context creation, `PdxDetectWindow` (`0x15ed55a`), and `SOpenGL*::Init` GL dependencies |
-| `_SDL_CreateWindow` | `0x12cadf0` (11B) | Replaced | Clears `SDL_WINDOW_OPENGL` beneath `0x13cc1d7` placement; prevents `_Cocoa_GL_LoadLibrary` in `_SDL_CreateWindow_REAL` |
+| `_SDL_CreateWindow` | `0x12cadf0` (11B) | Replaced | Clears `SDL_WINDOW_OPENGL` beneath `0x13cc1d7` placement; prevents `_Cocoa_GL_LoadLibrary` via `_SDL_CreateWindow_DEFAULT` (`0x12d4430`) |
 | `SDL_GL_SetSwapInterval` startup call | Callsite `0x13cc1e4` (5B) | Replaced | Returns `0` for `CApplication::CreateApplicationWindow` only; all other callers hit `_SDL_GL_SetSwapInterval_REAL` |
-| `_SDL_GL_LoadLibrary_REAL` | `0x1359a60` (6B) | Guarded directly | Covers public `_SDL_GL_LoadLibrary` (`0x12cb060`) and internal SDL callers (`GL_CreateRenderer`) |
-| `_SDL_GL_CreateContext_REAL` | `0x135d970` (6B) | Guarded directly | Covers `_SDL_GL_CreateContext` (`0x12cb0c0`) and internal SDL callers (`0x15ed565` also unreachable via replaced `_GfxGetGraphicsSettings`) |
-| `_SDL_GL_MakeCurrent_REAL` | `0x135cd80` (6B) | Guarded directly | Covers `_SDL_GL_MakeCurrent` (`0x12cb0d0`) and internal SDL callers |
-| `_SDL_GL_DeleteContext_REAL` | `0x135dc30` (6B) | Guarded directly | Covers `_SDL_GL_DeleteContext` (`0x12cb140`) and internal SDL callers |
-| `_SDL_GL_SetSwapInterval_REAL` | `0x135daf0` (6B) | Guarded directly | Covers all callers except replaced `0x13cc1e4` (including `_GfxInit` / `_GfxGetGraphicsSettings` which are replaced) |
-| `_SDL_GL_GetProcAddress_REAL` | `0x135cf70` (7B) | Guarded directly | Covers `_SDL_GL_GetProcAddress` (`0x12cb070`) and internal SDL resolver (`SDL_GL_ExtensionSupported_REAL`) |
-| `_SDL_GL_SwapWindow_REAL` | `0x135dba0` (6B) | Guarded directly | Covers `_SDL_GL_SwapWindow` (`0x12cb130`) and internal SDL callers |
-| `_NSGLGetProcAddress` | `0x15d25a2` (6B) | Guarded directly | Blocks direct `dlopen`/`dlsym` GL symbol resolution |
-| `_glewInit` | `0x15d2708` (5B) | Guarded directly | `_glewContextInit` (`0x15d2712`) verified called only by tail jump `0x15d270d` from `_glewInit` |
-| 17 consequential `_Gfx*` entries (`_GfxClear`..`_GfxSetTextures`, incl. `_GfxLinkShader` 7B) | `0x15ea552`..`0x15ecbf2` | Guarded directly | Protects already-resolved GLEW pointers (`_GfxBeginScene` `0x15ea71f`, `_GfxCreateVertexBuffer` `0x15ebd00`) |
+| `_GfxDestroyBlendState`, `_GfxDestroyDepthStencilState`, `_GfxDestroyRasterizerState` | `0x15ec3dd`, `0x15ec419`, `0x15ec42a` (7B each) | `destroy_guard` (null-safe) | `CGraphics::~CGraphics` (`0x10149b7f6..0x10149b81a`) passes `nullptr` when destroying default-null slots before `_GfxShutdown`; `nullptr` returns cleanly while any non-null pointer fail-stops |
+| `_SDL_GL_{LoadLibrary,CreateContext,MakeCurrent,DeleteContext,SetSwapInterval,GetProcAddress,SwapWindow}_REAL`, `_NSGLGetProcAddress`, `_glewInit` | 9 entries (`0x1359a60`..`0x135dba0`, `0x15d25a2`, `0x15d2708`) | `guard` (`prohibited_gl_dependency`) | Blocks public/internal SDL GL wrappers, internal resolver calls (`0x135cf70`), `dlopen`/`dlsym` GL lookup, and GLEW bootstrap |
+| 33 consequential `_Gfx*` entries (`_GfxCreate*State`, `_GfxSetViewPort`, `_GfxClear`, `_GfxPresent`, `_GfxBeginScene`, `_GfxDraw*`, `_Gfx*Shader*`, `_GfxCreateVertexBuffer`, `_GfxSetVertexBuffers`, `_GfxCreateIndexBuffer`, `_GfxInitializeTexture`, `_GfxCreateTexture`, `_GfxClearTexture`, `_GfxInitializeRenderTargetTexture`, `_GfxCreateRenderTargetTexture`, `_GfxSetTextures`, `_GfxCreateSampler`, `_GfxSetRenderTarget`, `_GfxSetScissorRectangle`, `_GfxWriteScreenshot`) | `0x15e9d11`..`0x15ed1b5` (5B–11B windows) | `guard` (`expected_unsupported_engine_boundary` after init; `premature_stop` before init) | Closes resource creation (`_GfxCreateIndexBuffer`, `_GfxInitializeTexture`, `_GfxInitializeRenderTargetTexture`), viewport mutation (`_GfxSetViewPort` +0xac..+0xc0), clears, draws, and already-resolved GLEW indirect pointers (`_GfxBeginScene` `0x15ea71f`, `_GfxCreateVertexBuffer` `0x15ebd00`, `_GfxSetVertexBuffers` `0x15ebf41`, etc.) |
+| Retained pure CPU getters & metadata readers (`_GfxGetAdapterModeCount`, `_GfxGetAdapterDisplayMode`, `_GfxGetCaps`, `_GfxGetViewPort`, `_GfxGetVertexBufferSize`, `_GfxGetIndexBufferSize`, `_GfxGetTextureDescription`, `_GfxGetBlendStateInfo`, `_GfxIsValidRenderTargetTexture`, etc.) | Unpatched pure CPU reads/queries on master or engine headers | Admitted CPU reads | Verified GL-free; read master fields populated cleanly by replaced `_GfxInit`/`_GfxGetGraphicsSettings` |
+| Unreachable `SOpenGL*` helpers & static GL lookup tables (`_GfxInitializeOpenGLContext`, `SOpenGL*::Init`, `GetOpenGLContext*`, `GetOpenGLBlend`, `GetOpenGLPrimitiveType`) | Unpatched internal helpers | Unreachable / no GL execution | Never called by engine outside bypassed `_GfxInit` or guarded GL-only paths |
 | `_SDL_CreateRenderer` (startup splash) | `0x13cc309` -> `0x12ca0d0` | Unresolved / blocking (E3-14) | Stops at `_SDL_GL_LoadLibrary_REAL` / `glGetString` prior to `_GfxInit`; proposed elimination at `0x13cc309` awaiting approval |
+
+Semantic stop classification distinguishes pre-init `premature_stop`, post-init `expected_unsupported_engine_boundary`, `prohibited_gl_dependency` (direct GL-surface guards), `gl_trap` (`__DATA,__interpose`), and `engine_invariant_failure` (thread/master/wireframe/context corruption).
 
 The [begin-scene contract](init/_GfxBeginScene.md) permits the original entry
 only on an admitted path with a null current shader at master `+0x70` and

@@ -671,22 +671,9 @@ class CaptureTests(unittest.TestCase):
                             library=library, require_target=True)
 
     def _assert_worker_controls(self, scratch, directory, request):
-        exe, library = (list(request[role].values()) for role in ("executable", "library"))
-        operator = dict(procedure=str(scratch), deadline=time.time() + 100, limit=30,
-                        files=dict(exe=exe, **dict.fromkeys(("library", "placement", "isolate", "window_probe"), library)))
-        target, primary, alternate = (scratch / name for name in ("target", "primary", "alternate"))
-        target.write_text(json.dumps(request["executable"]))
-        display = mock.Mock()
-        display.find_display.return_value = SimpleNamespace(
-            main=False, hidpi=False, width=1920, height=1200, pixel_width=1920, pixel_height=1200,
-            name="EU4 Test", display_id=8, origin_x=1728, origin_y=0)
-        display.launch_environment.return_value = {"SDL_VIDEO_WINDOW_POS": "1755,27", "EU4_DISPLAY_MODE": "background"}
-        display.DisplayError = RuntimeError
-        lease = mock.MagicMock()
-        lease.__enter__.return_value = lease
-        lease.child_fds.return_value = (1,)
-        automation = SimpleNamespace(gfx_display=display, campaign_guard=SimpleNamespace(CampaignRefusal=RuntimeError),
-                                     launch_lease=SimpleNamespace(acquire=mock.Mock(return_value=lease), LeaseError=RuntimeError))
+        exe = [request["executable"]["path"], request["executable"]["sha256"]]
+        operator, target, primary, alternate, display, lease, automation = (
+            support.operator_fixture(scratch, request["executable"], request["library"]))
 
         def settings(_user_data, *, run_dir):
             alternate.write_bytes(b"modified")
@@ -741,43 +728,13 @@ class CaptureTests(unittest.TestCase):
 
     def test_gl_process_owner_lifecycle_controls(self):
         """E3-11: run_capture preserves strict placement + loaded-library gates."""
-        from tools.evidence import sha256_file
         for scenario in ("before_placement", "missing_lsof", "early_exit",
                          "cancelled", "clean_success"):
             with self.subTest(scenario=scenario):
                 scratch = support.scratch(self, prefix=f"gl-owner-{scenario}-").resolve()
-                exe = scratch / "eu4"
-                exe.write_bytes(b"exe")
-                lib = scratch / "libcapture.dylib"
-                lib.write_bytes(b"lib")
-                place = scratch / "place.dylib"
-                place.write_bytes(b"place")
-                iso = scratch / "iso.dylib"
-                iso.write_bytes(b"iso")
-                probe = scratch / "probe"
-                probe.write_bytes(b"probe")
-                target = scratch / "target.json"
-                exe_sha = sha256_file(exe)
-                lib_sha = sha256_file(lib)
-                target.write_text(json.dumps({"sha256": exe_sha}))
-                out = scratch / "out"
-                out.mkdir()
-                (out / "blobs").mkdir()
-                prepared = {"executable": {"path": str(exe), "sha256": exe_sha},
-                            "library": {"path": str(lib), "sha256": lib_sha}}
-                (out / "request.json").write_text(json.dumps(prepared))
-                settings = scratch / "settings.txt"
-                settings.write_bytes(b"orig")
-                display = {
-                    "window_probe": str(probe), "window_probe_sha256": sha256_file(probe),
-                    "placement_library": str(place), "placement_library_sha256": sha256_file(place),
-                    "isolation_library": str(iso), "isolation_library_sha256": sha256_file(iso),
-                    "window_pos": "0,0", "window_size": "800x600",
-                    "id": 1, "origin": "0,0", "size": "1920x1080",
-                }
-                request = {"executable_sha256": exe_sha, "display": display,
-                           "environment": {"DYLD_INSERT_LIBRARIES": str(place)},
-                           "settings_path": str(settings)}
+                exe, lib, place, iso, target, out, _settings, prepared, request = (
+                    support.mock_process_fixture(scratch, library_name="libcapture.dylib", blobs=True))
+                lib_sha = prepared["library"]["sha256"]
 
                 class FakeGame:
                     pid = 42424
@@ -799,19 +756,9 @@ class CaptureTests(unittest.TestCase):
                     def wait(self, timeout=None):
                         return self.code or 0
 
-                def fake_run(cmd, **_kwargs):
-                    if cmd[0] == "/usr/sbin/lsof":
-                        if scenario == "missing_lsof":
-                            return SimpleNamespace(stdout=f"n{lib}\nn{place}\n")
-                        return SimpleNamespace(stdout=f"n{lib}\nn{place}\nn{iso}\n")
-                    if scenario == "before_placement":
-                        return SimpleNamespace(stdout=json.dumps({
-                            "ok": False, "window_count": 0,
-                            "checks": {"foreground": True, "display": True}}))
-                    return SimpleNamespace(stdout=json.dumps({
-                        "ok": True, "window_count": 1,
-                        "checks": {"foreground": True, "display": True,
-                                   "containment": True, "one_window": True}}))
+                fake_run = support.fake_process_run(
+                    lib, place, iso, placed=(scenario != "before_placement"),
+                    loaded=(scenario != "missing_lsof"))
 
                 with (mock.patch.object(original_process, "TARGET", target),
                       mock.patch.object(original_process.subprocess, "Popen",

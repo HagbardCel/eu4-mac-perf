@@ -10,34 +10,37 @@ The E.3a initialization seam is implemented on `feat/stage-e3`: the [live
 adapter](../renderer/live/metal_live_adapter.h) (device/queue ownership,
 persistent empty seed, single fixed E.3a fallback slot), the pure-C++ [init
 seam](../renderer/engine/gfx_init_metal.hpp) derived from the [Metal init
-interface](knowledge/gfx/metal-init-interface.md), shared [process
+interface](knowledge/gfx/metal-init-interface.md), the decoupled transactional
+patcher ([live_patch.h](../renderer/live/live_patch.h)), shared [process
 identity](../tools/process_identity.h), and the [x86-64 live
-shim](../renderer/live/eu4_metal_live.mm). `tools/original_process.py`
-shares one direct-launch lifecycle across GL capture and Metal live sessions,
-and `tools/capture.py` (`prepare --metal` / `acquire`) provides the maintained
-operator-bound entrypoint.
+shim](../renderer/live/eu4_metal_live.mm). `tools/original_process.py` and
+`tools/capture.py` (`prepare --metal` / `acquire` / cold `verify`) enforce one
+shared acceptance predicate (`mode == "metal-live"`,
+`selection == {"initialization_only": true}`) with explicit `"metal-live"`
+operator authorization and staging exclusion.
 
-Host controls and repository test suites pass after the second PR #348 pass:
-`eu4-live-host` reports 170 checks with 0 failures on `arm64` (including ASan
-`detect_stack_use_after_return=1`) and 173 checks with 0 failures on `x86_64`
-under Rosetta (covering seed lifetime, GPU `0xff` fallback payload & single-slot
-reuse, poisoned headers, reconciled capability flags `+0x18c..+0x192`, signed
-settings walk, partial-init rollback, state-domain refusal, 80-row X-macro
-site/guard/interpose enforcement, and live RW→RX patch commit/rollback/relay
-execution), and the full Python suite passes (4 skips strictly for
-unprovisioned `GHIDRA_INSTALL`/`JAVA_HOME`), including real x86-64
-`DYLD_INSERT_LIBRARIES` `__DATA,__interpose` GL trapping, measured SHA-256
-verification, and `tools.capture` Metal handoff. **Live EU4 execution under the
-corrected shim has not yet been re-run**, and **live acceptance remains
-blocked on the startup SDL splash path**
-(`CApplication::CreateApplicationWindow` `0x1013cc309` → `SDL_CreateRenderer` →
-`SDL_GL_ExtensionSupported_REAL` → `glGetString(GL_VERSION)`); see
+Host controls, independent E.1/E.2a qualification, and Python test suites pass:
+`eu4-live-host` reports `150 checks, 0 failures` on `arm64` (and in temporary
+RelWithDebInfo ASan with `detect_stack_use_after_return=1`) and `153 checks,
+0 failures` on `x86_64` under Rosetta (covering seed lifetime, GPU `0xff`
+fallback payload & single-slot reuse, poisoned headers, `+0x180` backend
+context storage, `+0x194` wireframe refusal, checked partial-init rollback,
+full shutdown teardown ordering, signed settings walk, 99-row site/guard
+table with explicit semantic dispositions, and `live_patch` RW->RX
+commit/rollback/relay execution); independent `validation.qualify` against
+clean `e2e6b1d5` passes all 14 mandatory cases (`exact`); and the full Python
+suite passes (`Ran 148 tests`, `OK (skipped=4)` strictly for unprovisioned
+`GHIDRA_INSTALL`/`JAVA_HOME`). **Live EU4 execution under the corrected shim
+has not yet been re-run**, and **live acceptance remains blocked on the startup
+SDL splash path** (`CApplication::CreateApplicationWindow` `0x1013cc309` ->
+`SDL_CreateRenderer` -> `SDL_GL_ExtensionSupported_REAL` ->
+`glGetString(GL_VERSION)`); see
 [e3-exclusive-live-boundary.md](knowledge/gfx/e3-exclusive-live-boundary.md)
-for the proposed splash-skipping treatment awaiting operator approval.
-E.3b and E.3c remain gated and unimplemented.
+for the proposed splash-skipping treatment awaiting operator approval. E.3b and
+E.3c remain gated and unimplemented.
 
-Measured census: **+3,154 net LOC** over `e2e6b1d5` (38,719 → 41,873
-maintained); see [budget.md](budget.md#stage-e3a-census).
+Measured census: **+3,644 net LOC** over `e2e6b1d5` (38,718 -> 42,362 non-doc
+source lines); see [budget.md](budget.md#stage-e3a-census).
 
 ## Stage E.2a incremental Metal lifecycle and clear
 

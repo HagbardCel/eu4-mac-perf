@@ -26,7 +26,7 @@ flowchart TD
 
 Patch the existing entry RVAs. The master stays a `0x198`-byte block, stored in `gMasterContext` and at offset 0, returned in `rax`.
 
-Retained readers keep the displacements in [types.md](types.md): the window at `+0x178`, size at `+0xa0` and `+0xa4`, the viewport at `+0xac` (`0x18` bytes, what `_GfxGetViewPort` copies), the argument word at `+0xa8`, the capability span below, dirty bytes `+0x128` and `+0x170` clear, the wireframe byte `+0x194` clear, default objects at `+0x80`, `+0x88`, and `+0x90`, and the fallback texture at `+0x98`. On success the current shader pointer at `+0x70` is null.
+Retained readers keep the displacements in [types.md](types.md): the window at `+0x178`, size at `+0xa0` and `+0xa4`, the viewport at `+0xac` (`0x18` bytes, what `_GfxGetViewPort` copies), the argument word at `+0xa8`, the capability span below, dirty bytes `+0x128` and `+0x170` clear, the wireframe byte `+0x194` clear (checked in `_GfxSetRasterizerState` to force `0x1b01` `GL_LINE`; `gfx_apply_raster` explicitly refuses nonzero `+0x194`), default objects at `+0x80`, `+0x88`, and `+0x90`, and the fallback texture at `+0x98`. On success the current shader pointer at `+0x70` is null.
 
 On success the success byte is 1, and the master and every required backend-owned resource exist. The byte means those postconditions. It does not mean `_glewInit` succeeded. On failure the byte is clear and the returned allocation is safe for the caller cleanup the original return already expects. A Metal object created before the failure is released once. An engine header is either installed in the master or freed before return.
 
@@ -82,7 +82,7 @@ Engine headers keep the sizes and description offsets in [types.md](types.md). `
 
 Do not call `GfxCreateTexture` for the fallback. That helper calls `_GfxCreateTexture`, which uploads through GL. Init stores a `0x44`-byte header at `+0x98`. It is the texture `_GfxSetTextures` substitutes for a null bind: one mip, not a render target, sampleable as that substitute. The [startup audit](e0d-live-patching-abi.md#image-and-entry-contracts) gives the original dimensions, pixel bytes, format and type ordinals. The Metal format mapping still requires evidence.
 
-The backend owns GPU references. The master owns the engine headers init creates: the three default-state headers and the fallback header. Shutdown releases each of those headers with the engine allocator and releases the associated backend resource exactly once. After a header is freed it is not registered in backend metadata.
+The backend owns GPU references (`+0x180` holds `Eu4LiveMetalAdapter *` across master lifetime and is verified against the active adapter on `_GfxShutdown`). The master owns the engine headers init creates: the three default-state headers and the fallback header. Full shutdown (`_GfxShutdown`) releases the adapter once via `eu4_live_metal_shutdown` (freeing the backend resources and seed storage with zero redundant teardown command submission, as fallback texture upload is synchronous `MTLTexture replaceRegion`) before deallocating the four engine headers and master; partial-init rollback uses checked `retire_fallback` (`destroy_fallback`) propagation before freeing allocated headers. After a header is freed it is not registered in backend metadata.
 
 ## Services init calls
 

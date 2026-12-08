@@ -1,5 +1,5 @@
-// Pure C++ engine initialization seam for the replaced `_GfxInit` /
-// `_GfxSet*State` / `_GfxReset*` / `_GfxShutdown` entries
+// Pure C++ engine initialization seam for `_GfxInit` / `_GfxSet*State` /
+// `_GfxReset` / `_GfxOnResetMasterContext` / `_GfxShutdown`
 // (docs/knowledge/gfx/metal-init-interface.md).
 
 #ifndef EU4_RE_RECONSTRUCTION_GFX_INIT_METAL_HPP
@@ -18,16 +18,15 @@ namespace eu4::re::gfx {
 inline constexpr std::size_t kGfxInitMasterSize = 0x198;
 inline constexpr std::size_t kGfxInitMasterSlotRva = 0x2238570;
 
-inline constexpr std::size_t kGfxInitBlendHeaderSize = 0x48;   // description at +0x24
-inline constexpr std::size_t kGfxInitDepthHeaderSize = 0x4c;   // description at +0x24
-inline constexpr std::size_t kGfxInitRasterHeaderSize = 0x2c;  // description at +0x10
+inline constexpr std::size_t kGfxInitBlendHeaderSize = 0x48;
+inline constexpr std::size_t kGfxInitDepthHeaderSize = 0x4c;
+inline constexpr std::size_t kGfxInitRasterHeaderSize = 0x2c;
 inline constexpr std::size_t kGfxInitFallbackHeaderSize = 0x44;
 
 inline constexpr std::size_t kGfxInitBlendDescRva = 0x15c6760;
 inline constexpr std::size_t kGfxInitDepthDescRva = 0x15c6784;
 inline constexpr std::size_t kGfxInitRasterDescRva = 0x15c67bb;
 
-// Reused engine master displacements paired with E.3a init fields.
 inline constexpr std::size_t kGfxInitPrimitiveOffset = kGfxDrawModeOffset;
 inline constexpr std::size_t kGfxInitBlendSnapshotOffset = 0x0c;
 inline constexpr std::size_t kGfxInitDepthSnapshotOffset = 0x30;
@@ -49,17 +48,18 @@ static_assert(kDirtyOffset == 0x128 && kGfxDrawVertexDirtyOffset == 0x170 &&
               "shared master offsets must remain aligned");
 
 // Resolved boundary inputs + minimal typed backend operations.
+// `ctx` is the opaque backend context (Eu4LiveMetalAdapter *) stored at +0x180.
 struct GfxInitEnv final {
     void *ctx = nullptr;
     void *window = nullptr;
     int width = 0;
     int height = 0;
-    void *device = nullptr;
     std::uint32_t max_texture_dimension = 0;
     const void *image = nullptr;
     bool (*create_depth_state)(void *ctx, const Eu4State &state) = nullptr;
     int (*create_fallback)(void *ctx, const void *header) = nullptr;
-    void (*retire_fallback)(void *ctx, const void *header) = nullptr;
+    bool (*retire_fallback)(void *ctx, const void *header) = nullptr;
+    void (*shutdown_ctx)(void **ctx_slot) = nullptr;
     void *(*allocate)(std::size_t bytes) = nullptr;
     void (*deallocate)(void *block) = nullptr;
 };
@@ -67,13 +67,14 @@ struct GfxInitEnv final {
 struct GfxInitMetalState final {
     void *master = nullptr;
     bool succeeded = false;
+    bool fallback_live = false;
     GfxInitEnv env = {};
 };
 
 void *gfx_init_begin(const GfxInitEnv &env) noexcept;
 int gfx_init_fill(void *master, const void *handle, const GfxInitEnv &env,
                   GfxInitMetalState *state, char *reason, std::size_t reason_size) noexcept;
-void gfx_init_teardown(void *slot, GfxInitMetalState *state) noexcept;
+bool gfx_init_teardown(void *slot, GfxInitMetalState *state) noexcept;
 
 int gfx_apply_blend(void *master, const void *state, int force) noexcept;
 int gfx_apply_depth(void *master, const void *state, int force) noexcept;

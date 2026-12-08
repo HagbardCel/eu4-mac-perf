@@ -2,7 +2,6 @@
 
 #include "metal_live_adapter.h"
 
-#include <algorithm>
 #include <array>
 #include <climits>
 #include <cstdio>
@@ -35,8 +34,6 @@ struct TextureRecord {
     uint32_t target_index = EU4_NO_TARGET;
 };
 
-int g_fault_inject = 0;  // 1=reserve unavailable, 2=native texture create fail
-
 void set_reason(char *reason, size_t size, const char *text) {
     if (reason != nullptr && size > 0) std::snprintf(reason, size, "%s", text);
 }
@@ -57,14 +54,6 @@ bool valid_fallback_header(const void *h) {
            load_u32(h, 0x3c) == kFallbackDimension && load_u32(h, 0x40) == 1;
 }
 
-bool is_b1_default_depth(const Eu4State *s) {
-    return s != nullptr && s->gl_captured && s->depth_test && s->depth_write &&
-           s->depth_func == 0x203u && !s->stencil_test &&
-           s->stencil_func == 0x207u && s->stencil_value_mask == 0xffffffffu &&
-           s->stencil_write_mask == 0xffffffffu && s->stencil_fail == 0x1e00u &&
-           s->stencil_zfail == 0x1e00u && s->stencil_zpass == 0x1e00u;
-}
-
 }  // namespace
 
 struct Eu4LiveMetalAdapter {
@@ -79,8 +68,6 @@ struct Eu4LiveMetalAdapter {
     Eu4MetalResources *resources = nullptr;
     TextureRecord fallback = {};
 };
-
-void eu4_live_metal_test_set_fault(int mode) { g_fault_inject = mode; }
 
 Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer, Eu4LiveMetalAdapter **out,
                                char *reason, size_t reason_size) {
@@ -131,6 +118,8 @@ void eu4_live_metal_shutdown(Eu4LiveMetalAdapter **adapter_slot) {
     if (adapter_slot == nullptr || *adapter_slot == nullptr) return;
     Eu4LiveMetalAdapter *adapter = *adapter_slot;
     *adapter_slot = nullptr;
+    // Complete E.3a context teardown submits no GPU commands (texture creation uploads
+    // synchronously), so clearing metadata and calling metal_release is complete and safe.
     adapter->fallback = {};
     if (adapter->resources != nullptr) {
         metal_release(adapter->resources);
@@ -141,17 +130,14 @@ void eu4_live_metal_shutdown(Eu4LiveMetalAdapter **adapter_slot) {
     delete adapter;
 }
 
-void *eu4_live_metal_device(Eu4LiveMetalAdapter *adapter) {
-    return adapter != nullptr ? (__bridge void *)adapter->device : nullptr;
-}
-
 Eu4MetalResources *eu4_live_metal_resources(Eu4LiveMetalAdapter *adapter) {
     return adapter != nullptr ? adapter->resources : nullptr;
 }
 
 bool eu4_live_metal_create_depth_state(Eu4LiveMetalAdapter *adapter,
                                        const Eu4State *state) {
-    if (adapter == nullptr || adapter->device == nil || !is_b1_default_depth(state)) {
+    if (adapter == nullptr || adapter->device == nil || state == nullptr ||
+        !state->gl_captured) {
         return false;
     }
     id<MTLDepthStencilState> native =
@@ -169,9 +155,7 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
         set_reason(reason, reason_size, "the fallback creation inputs are incomplete or invalid");
         return 1;
     }
-    // Single fixed E.3a slot: refuse duplicate or busy slot before Metal allocation.
-    if (g_fault_inject == 1 || adapter->fallback.engine_ptr != nullptr) {
-        if (g_fault_inject == 1) g_fault_inject = 0;
+    if (adapter->fallback.engine_ptr != nullptr) {
         set_reason(reason, reason_size, "fallback slot unavailable or already reserved");
         return 1;
     }
@@ -191,14 +175,8 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
     texture.levels = &level;
     texture.level_count = 1;
     uint32_t index = EU4_NO_TEXTURE_INDEX;
-    Eu4Status status = EU4_EXECUTION_ERROR;
-    if (g_fault_inject == 2) {
-        g_fault_inject = 0;
-        set_reason(reason, reason_size, "injected native allocation failure");
-    } else {
-        status = metal_incremental_create_texture(adapter->resources, &texture, &index,
-                                                  reason, reason_size);
-    }
+    Eu4Status status = metal_incremental_create_texture(
+        adapter->resources, &texture, &index, reason, reason_size);
     if (status != EU4_OK) {
         adapter->fallback = {};
         return 1;

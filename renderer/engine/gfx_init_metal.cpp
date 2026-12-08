@@ -116,11 +116,9 @@ int apply_default(void *master, const void *state, std::size_t desc_off,
     return 0;
 }
 
-void retire_and_free(void *master, const GfxInitEnv &env, void *blend, void *depth, void *raster,
-                     void *fallback, bool fallback_registered) noexcept {
-    if (fallback_registered && fallback != nullptr && env.retire_fallback != nullptr) {
-        env.retire_fallback(env.ctx, fallback);
-    }
+bool clear_and_free(void *master, GfxInitEnv &env, void *blend, void *depth, void *raster,
+                    void *fallback, bool fallback_live, bool full_shutdown) noexcept {
+    bool clean = true;
     if (master != nullptr) {
         store_ptr(master, kGfxInitBlendSlotOffset, nullptr);
         store_ptr(master, kGfxInitDepthSlotOffset, nullptr);
@@ -128,10 +126,18 @@ void retire_and_free(void *master, const GfxInitEnv &env, void *blend, void *dep
         store_ptr(master, kGfxInitFallbackSlotOffset, nullptr);
         store_ptr(master, kGfxInitBackendContextOffset, nullptr);
     }
+    if (full_shutdown && env.shutdown_ctx != nullptr) {
+        void *ctx = env.ctx;
+        env.ctx = nullptr;
+        env.shutdown_ctx(&ctx);
+    } else if (fallback_live && fallback != nullptr) {
+        clean = env.retire_fallback != nullptr && env.retire_fallback(env.ctx, fallback);
+    }
     free_block(env, blend);
     free_block(env, depth);
     free_block(env, raster);
     free_block(env, fallback);
+    return clean;
 }
 
 }  // namespace
@@ -204,6 +210,9 @@ int gfx_apply_depth(void *master, const void *state, int force) noexcept {
 }
 
 int gfx_apply_raster(void *master, const void *state, int force) noexcept {
+    if (master == nullptr || static_cast<const std::uint8_t *>(master)[kGfxInitWireframeOffset] != 0) {
+        return -1;
+    }
     std::uint8_t desc[0x1a], snap[0x10];
     gfx_write_default_raster(desc);
     build_raster_snap(desc, snap);
@@ -213,11 +222,11 @@ int gfx_apply_raster(void *master, const void *state, int force) noexcept {
 
 int gfx_init_fill(void *master, const void *handle, const GfxInitEnv &env,
                   GfxInitMetalState *state, char *reason, std::size_t reason_size) noexcept {
-    if (master == nullptr || state == nullptr || env.window == nullptr) {
-        set_reason(reason, reason_size, "init inputs or window unavailable");
+    if (master == nullptr || state == nullptr || env.window == nullptr || env.ctx == nullptr) {
+        set_reason(reason, reason_size, "init inputs, window or backend context unavailable");
         return -1;
     }
-    *state = GfxInitMetalState{master, false, env};
+    *state = GfxInitMetalState{master, false, false, env};
     std::memset(master, 0, kGfxInitMasterSize);
     store_ptr(master, 0, master);
     store_u32(master, kGfxInitPrimitiveOffset, 4);
@@ -231,35 +240,32 @@ int gfx_init_fill(void *master, const void *handle, const GfxInitEnv &env,
     std::uint8_t *depth = blend ? static_cast<std::uint8_t *>(alloc_zero(env, kGfxInitDepthHeaderSize)) : nullptr;
     std::uint8_t *raster = depth ? static_cast<std::uint8_t *>(alloc_zero(env, kGfxInitRasterHeaderSize)) : nullptr;
     std::uint8_t *fallback = raster ? static_cast<std::uint8_t *>(alloc_zero(env, kGfxInitFallbackHeaderSize)) : nullptr;
-    bool fb_live = false;
-    auto abort_fill = [&](const char *msg) {
+    auto abort_fill = [&](const char *msg, bool fb_live) {
         set_reason(reason, reason_size, msg);
-        retire_and_free(master, env, blend, depth, raster, fallback, fb_live);
+        clear_and_free(master, state->env, blend, depth, raster, fallback, fb_live, false);
         return -1;
     };
     if (!blend || !depth || !raster || !fallback) {
-        return abort_fill("engine init header allocation failed");
+        return abort_fill("engine init header allocation failed", false);
     }
 
     write_desc(env, kGfxInitBlendDescRva, gfx_write_default_blend, blend + 0x24);
     write_desc(env, kGfxInitDepthDescRva, gfx_write_default_depth_stencil, depth + 0x24);
     write_desc(env, kGfxInitRasterDescRva, gfx_write_default_raster, raster + 0x10);
-    std::uint8_t exp_b[0x24], exp_d[0x28], exp_r[0x1a];
+    std::uint8_t exp_b[0x24], exp_r[0x1a];
     gfx_write_default_blend(exp_b);
-    gfx_write_default_depth_stencil(exp_d);
     gfx_write_default_raster(exp_r);
     Eu4State depth_state{};
     if (std::memcmp(blend + 0x24, exp_b, sizeof exp_b) != 0 ||
         std::memcmp(raster + 0x10, exp_r, sizeof exp_r) != 0 ||
         !gfx_depth_desc_to_state(depth + 0x24, &depth_state) ||
         env.create_depth_state == nullptr || !env.create_depth_state(env.ctx, depth_state)) {
-        return abort_fill("default state verification or depth creation failed");
+        return abort_fill("default state verification or depth creation failed", false);
     }
     build_blend_snap(blend + 0x24, blend);
     build_depth_snap(depth + 0x24, depth);
     build_raster_snap(raster + 0x10, raster);
 
-    // _GfxInitializeTexture layout for w=4, h=4, format=0xb, type=0 -> BGRA8.
     store_u32(fallback, 0x1c, kGLRGBA8);
     store_u32(fallback, 0x20, kGLBGRA);
     store_u32(fallback, 0x24, kGLUnsignedByte);
@@ -271,21 +277,19 @@ int gfx_init_fill(void *master, const void *handle, const GfxInitEnv &env,
     store_u32(fallback, kGfxInitFallbackHeaderImageOffset + 0x14, 4);
     store_u32(fallback, kGfxInitFallbackHeaderImageOffset + 0x18, 1);
     if (env.create_fallback == nullptr || env.create_fallback(env.ctx, fallback) != 0) {
-        return abort_fill("fallback texture creation failed");
+        return abort_fill("fallback texture creation failed", false);
     }
-    fb_live = true;
     if (env.max_texture_dimension == 0) {
-        return abort_fill("max texture dimension unavailable");
+        return abort_fill("max texture dimension unavailable", true);
     }
 
-    // Atomic master publication after all headers and backend resources exist.
     store_ptr(master, kGfxInitBlendSlotOffset, blend);
     store_ptr(master, kGfxInitDepthSlotOffset, depth);
     store_ptr(master, kGfxInitRasterSlotOffset, raster);
     store_ptr(master, kGfxInitFallbackSlotOffset, fallback);
     if (gfx_apply_blend(master, blend, 1) != 0 || gfx_apply_depth(master, depth, 1) != 0 ||
         gfx_apply_raster(master, raster, 1) != 0) {
-        return abort_fill("default state apply failed");
+        return abort_fill("default state apply failed", true);
     }
     store_u32(master, kGfxInitCapsOffset, env.max_texture_dimension);
     auto *caps = static_cast<std::uint8_t *>(master) + kGfxInitCapsOffset;
@@ -293,26 +297,33 @@ int gfx_init_fill(void *master, const void *handle, const GfxInitEnv &env,
     caps[5] = 1;  // +0x18d unconditional flag at 0x1015e9855
     caps[6] = 1;  // +0x18e ARB_shader_texture_lod (prevents NO_SHADER_TEXTURE_LOD)
     // +0x18f..+0x192 stay 0: instancing, base-vertex, multisample unimplemented.
-    store_ptr(master, kGfxInitBackendContextOffset, env.device);
+    store_ptr(master, kGfxInitBackendContextOffset, env.ctx);
+    state->fallback_live = true;
     state->succeeded = true;
     return 0;
 }
 
-void gfx_init_teardown(void *slot, GfxInitMetalState *state) noexcept {
-    if (state == nullptr || state->master == nullptr) return;
+bool gfx_init_teardown(void *slot, GfxInitMetalState *state) noexcept {
+    if (state == nullptr || state->master == nullptr) return true;
     void *master = state->master;
+    const bool full_shutdown = state->succeeded;
+    const bool fallback_live = state->fallback_live;
+    GfxInitEnv env = state->env;
     state->succeeded = false;
+    state->fallback_live = false;
     state->master = nullptr;
-    retire_and_free(master, state->env,
-                    load_ptr(master, kGfxInitBlendSlotOffset),
-                    load_ptr(master, kGfxInitDepthSlotOffset),
-                    load_ptr(master, kGfxInitRasterSlotOffset),
-                    load_ptr(master, kGfxInitFallbackSlotOffset), true);
+    state->env = GfxInitEnv{};
+    bool clean = clear_and_free(master, env,
+                                load_ptr(master, kGfxInitBlendSlotOffset),
+                                load_ptr(master, kGfxInitDepthSlotOffset),
+                                load_ptr(master, kGfxInitRasterSlotOffset),
+                                load_ptr(master, kGfxInitFallbackSlotOffset),
+                                fallback_live, full_shutdown);
     if (slot != nullptr && load_ptr(slot, 0) == master) {
         store_ptr(slot, 0, nullptr);
     }
-    free_block(state->env, master);
-    state->env = GfxInitEnv{};
+    free_block(env, master);
+    return clean;
 }
 
 }  // namespace eu4::re::gfx

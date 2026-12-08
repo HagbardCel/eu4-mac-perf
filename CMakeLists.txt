@@ -85,6 +85,7 @@ target_link_options(eu4-function-host PRIVATE
 # one maintained source and framework list while keeping x86_64 isolated.
 set(EU4_LIVE_SOURCES
   renderer/live/eu4_metal_live.mm
+  renderer/live/live_patch.cpp
   renderer/live/metal_live_adapter.mm
   renderer/engine/gfx_init_metal.cpp
   renderer/metal/backend.mm
@@ -96,6 +97,7 @@ target_link_options(eu4-metal-live PRIVATE
   -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-metal-live.map)
 
 add_executable(eu4-live-host validation/live_host.mm ${EU4_LIVE_SOURCES})
+target_compile_definitions(eu4-live-host PRIVATE EU4_LIVE_TESTING)
 
 foreach(target eu4-metal-live eu4-live-host)
   target_include_directories(${target} PRIVATE renderer tools)

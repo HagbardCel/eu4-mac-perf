@@ -264,31 +264,96 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
     return False if stopped() else complete(placed)
 
 
+def _verify_probe_samples(probes: list, pid: int | None, problems: list[str],
+                          *, placed_required: bool) -> bool:
+    """Shared window-isolation probe witness check across GL and Metal receipts."""
+    if not probes:
+        if placed_required:
+            problems.append("the launch receipt contains no window isolation probes")
+        return False
+    for p in probes:
+        checks = p.get("checks") or {}
+        if (pid is not None and p.get("pid") != pid) or checks.get("foreground") is not True or \
+                checks.get("display") is not True or \
+                (p.get("window_count") and (checks.get("containment") is not True or
+                                            checks.get("one_window") is not True)):
+            problems.append("a retained window probe failed foreground, display or containment checks")
+            return False
+    if placed_required and probes[-1].get("ok") is not True:
+        problems.append("the final window probe did not establish containment")
+        return False
+    return True
+
+
+def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
+                          pid: int | None, problems: list[str], *,
+                          require_observed: bool, require_placed: bool,
+                          config_sha256: str | None = None) -> None:
+    """Shared launch-receipt validation across GL capture and Metal live."""
+    if launch.get("request_sha256") != request_sha256:
+        problems.append("the launch receipt is not bound to request.json")
+    if config_sha256 is not None and launch.get("config_sha256") != config_sha256:
+        problems.append("the launch receipt is not bound to metal-live-config.json")
+    if pid is not None and launch.get("pid") != pid:
+        problems.append("the launch receipt pid disagrees with the observed process")
+    if any(launch.get(role) != request.get(role) for role in ("executable", "library")):
+        problems.append("the launch receipt executable or library differs from the request")
+    if launch.get("loaded") is not True:
+        problems.append("required injected libraries were not verified as loaded")
+    if require_observed and launch.get("observed") is not True:
+        problems.append("the launch receipt did not record a verified observation")
+    if launch.get("failure") is not None:
+        problems.append(f"launch failure recorded: {launch['failure']}")
+    cleanup = launch.get("cleanup") or {}
+    if cleanup.get("terminated") is not True or cleanup.get("reaped") is not True:
+        problems.append("process termination or reaping was not verified")
+    if (launch.get("settings") or {}).get("restored") is not True:
+        problems.append("settings restoration was not verified")
+    if require_placed and launch.get("isolated") is not True:
+        problems.append("window placement/isolation was not established")
+    _verify_probe_samples(launch.get("window_probes") or [], pid, problems,
+                          placed_required=require_placed)
+
+
 def _settle(directory: Path, game, settings: Path, before: bytes | None, receipt: dict,
-            stopped, failure: str | None, deadline: float, protocol: str) -> dict:
-    """The one cleanup owner: terminate, reap, restore settings and write the
-    launch receipt. `ok` requires verified protocol acceptance (`observed`) AND
-    clean operational settlement; pre-window diagnostic stops keep `ok=False`."""
+            stopped, failure: str | None, deadline: float, protocol: str,
+            *, finalize=None) -> dict:
+    """The one cleanup owner: terminate, reap, record exit status, restore
+    settings, run protocol evaluator (if supplied) and write launch-receipt.json."""
     cleanup = {"started": game is not None, "terminated": False, "reaped": False}
     try:
-        if game and game.poll() is None:
-            game.terminate()
-            try:
-                game.wait(timeout=max(0, min(TERMINATION_GRACE, deadline - time.monotonic())))
-            except subprocess.TimeoutExpired:
-                game.kill()
-                game.wait(timeout=max(0, min(2, deadline - time.monotonic())))
-        cleanup["terminated"] = game is None or game.poll() is not None
-        cleanup["reaped"] = game is not None and cleanup["terminated"]
+        if game:
+            rc = game.poll()
+            terminated_by_owner = False
+            if rc is None:
+                terminated_by_owner = True
+                game.terminate()
+                try:
+                    rc = game.wait(timeout=max(0, min(TERMINATION_GRACE, deadline - time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    game.kill()
+                    rc = game.wait(timeout=max(0, min(2, deadline - time.monotonic())))
+                if rc is None:
+                    rc = game.poll()
+            cleanup["terminated_by_owner"] = terminated_by_owner
+            cleanup["exit_code"] = rc
+            cleanup["signal"] = (-rc if isinstance(rc, int) and rc < 0 else None)
+            cleanup["terminated"] = game.poll() is not None
+            cleanup["reaped"] = cleanup["terminated"]
+        else:
+            cleanup["terminated"] = True
         if cleanup["terminated"]:
             receipt["settings"] = _restore_settings(settings, before)
     except (OSError, subprocess.TimeoutExpired) as error:
         cleanup["reason"] = str(error)
     receipt.update(cleanup=cleanup,
                    failure=f"{protocol} cancelled" if stopped() else failure)
-    receipt["ok"] = bool(receipt.get("observed", False) and cleanup["reaped"] and
-                         (receipt["settings"] or {}).get("restored") is True and
-                         receipt["failure"] is None)
+    if finalize is not None:
+        finalize(receipt)
+    else:
+        receipt["ok"] = bool(receipt.get("observed", False) and cleanup["reaped"] and
+                             (receipt["settings"] or {}).get("restored") is True and
+                             receipt["failure"] is None)
     with (directory / "launch-receipt.json").open("x", encoding="utf-8") as file:
         json.dump(receipt, file, indent=2, sort_keys=True)
     return receipt
@@ -298,8 +363,9 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
                    executable: Path, library: Path, duration: float,
                    lease_fds: tuple[int, ...], display_env: dict, cancelled,
                    protocol: str, env_var: tuple[str, str], receipt_extra: dict,
-                   require_placement_for_lsof: bool, make_callbacks) -> dict:
-    """Shared direct-launch monitor/cleanup lifecycle for GL capture & E.3a Metal."""
+                   require_placement_for_lsof: bool, make_callbacks,
+                   finalize=None) -> dict:
+    """Shared direct-launch monitor/cleanup lifecycle for GL capture & Metal live."""
     deadline = time.monotonic() + duration
     executable = executable.resolve()
     library = library.resolve()
@@ -347,7 +413,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
     finally:
         try:
             _settle(directory, game, settings, before, receipt, stopped, failure,
-                    deadline, protocol)
+                    deadline, protocol, finalize=finalize)
         finally:
             if previous is not None:
                 signal.signal(signal.SIGTERM, previous)
@@ -397,7 +463,7 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
 
 
 def _metal_live_config(report_path: Path, prepared: dict) -> dict:
-    """The minimal E.3a EU4_METAL_LIVE_CONFIG initialization request."""
+    """The minimal initialization-only EU4_METAL_LIVE_CONFIG request."""
     return {
         "schema": "eu4-metal-live/v1",
         "report_path": str(report_path),
@@ -406,8 +472,8 @@ def _metal_live_config(report_path: Path, prepared: dict) -> dict:
     }
 
 
-def _read_metal_report(report_path: Path, pid: int, prepared: dict,
-                       request_sha256: str) -> dict | None:
+def read_metal_report(report_path: Path, pid: int | None, prepared: dict,
+                      config_sha256: str) -> dict | None:
     if not report_path.is_file():
         return None
     try:
@@ -416,88 +482,188 @@ def _read_metal_report(report_path: Path, pid: int, prepared: dict,
         return None
     if not isinstance(native, dict):
         return None
-    if native.get("schema") != "eu4-metal-live-report/v1" or native.get("pid") != pid:
+    if native.get("schema") != "eu4-metal-live-report/v1":
         return None
-    if native.get("request_sha256") != request_sha256 or \
+    if pid is not None and native.get("pid") != pid:
+        return None
+    if native.get("request_sha256") != config_sha256 or \
             native.get("executable_sha256") != prepared["executable"]["sha256"] or \
             native.get("library_sha256") != prepared["library"]["sha256"]:
         return None
     return native
 
 
-def _apply_metal_report(receipt: dict, native: dict) -> bool:
-    """Retain the latest identity-bound report and compute verified init state."""
-    receipt["report"] = native
-    receipt["executable_identity_verified"] = native.get("executable_identity_verified") is True
-    receipt["shutdown_entered"] = native.get("shutdown_entered") is True
-    receipt["shutdown_completed"] = native.get("shutdown_completed") is True
-    receipt["boundary_kind"] = native.get("boundary_kind")
-    receipt["boundary"] = native.get("boundary")
-    init_ok = (native.get("init_succeeded") is True and
-               native.get("handoff_verified") is True and
-               native.get("executable_identity_verified") is True and
-               native.get("gl_trap_count") == 0 and
-               native.get("pre_init_guard_count") == 0)
-    receipt["init_ok"] = init_ok
-    return init_ok
+def evaluate_metal_acceptance(prepared: dict, launch: dict,
+                              report: dict | None, *,
+                              request_sha256: str | None = None,
+                              config_sha256: str | None = None) -> tuple[bool, str, list[str]]:
+    """The one Metal initialization acceptance predicate shared by live launch
+    settlement and cold offline directory verification."""
+    problems: list[str] = []
+    cleanup = launch.get("cleanup") or {}
+    by_owner = cleanup.get("terminated_by_owner") is True
+    rc = cleanup.get("exit_code")
+    sig = cleanup.get("signal")
+
+    if launch.get("failure") == "metal live cancelled":
+        return False, "cancelled", ["metal live cancelled"]
+    if not by_owner and sig is not None:
+        problems.append(f"subprocess crashed with signal {sig}")
+        return False, "crash", problems
+    if report is None:
+        problems.append("no valid identity-bound native report was observed")
+        return False, "missing_report", problems
+
+    status = report.get("status", "")
+    phase = report.get("phase")
+    b_kind = report.get("boundary_kind")
+    id_ok = report.get("executable_identity_verified") is True
+    init_ok = report.get("init_succeeded") is True
+    handoff_ok = report.get("handoff_verified") is True
+    ctx_active = report.get("context_active") is True
+    shut_entered = report.get("shutdown_entered") is True
+    shut_done = report.get("shutdown_completed") is True
+    gl_traps = report.get("gl_trap_count", -1)
+    prohib_gl = report.get("prohibited_gl_count", -1)
+    inv_fails = report.get("invariant_failure_count", -1)
+    pre_stops = report.get("premature_stop_count", -1)
+    clean_counts = (gl_traps == 0 and prohib_gl == 0 and inv_fails == 0 and pre_stops == 0)
+    init_history_ok = bool(id_ok and init_ok and handoff_ok and clean_counts)
+
+    if status in ("failed", "installed") or b_kind in ("shim_failed", "patch_failed"):
+        problems.append(f"shim failed at {b_kind or status}: {report.get('boundary')}")
+        return False, b_kind or "failed", problems
+    if gl_traps != 0 or prohib_gl != 0 or b_kind in ("gl_trap", "prohibited_gl_dependency"):
+        outcome = "pre_window_diagnostic_stop" if (not launch.get("isolated") and not init_ok) \
+            else "prohibited_gl_dependency"
+        problems.append(f"prohibited GL dependency reached ({report.get('boundary')})")
+        return False, outcome, problems
+    if inv_fails != 0 or b_kind == "engine_invariant_failure":
+        problems.append(f"engine invariant failure at {report.get('boundary')}")
+        return False, "engine_invariant_failure", problems
+    if pre_stops != 0 or b_kind == "premature_stop":
+        problems.append(f"premature stop before initialization ({report.get('boundary')})")
+        return False, "premature_stop", problems
+    if not by_owner and status == "initialized":
+        problems.append("subprocess exited unexpectedly while context was active without reaching stop or shutdown")
+        return False, "unexpected_exit", problems
+    if not by_owner and rc not in (0, None):
+        problems.append(f"subprocess exited with non-zero status {rc}")
+        return False, "unexpected_exit", problems
+
+    verify_launch_receipt(
+        launch, prepared,
+        request_sha256 if request_sha256 is not None else launch.get("request_sha256", ""),
+        launch.get("pid"), problems,
+        require_observed=False, require_placed=True,
+        config_sha256=config_sha256 if config_sha256 is not None else launch.get("config_sha256"))
+    if not id_ok:
+        problems.append("pinned executable identity verification is false")
+    if not init_ok:
+        problems.append("initialization did not succeed")
+    if not handoff_ok:
+        problems.append("window CAMetalLayer handoff was not verified")
+    if not clean_counts:
+        problems.append("native stop counters reported invalid activity")
+
+    if status == "stopped" and b_kind == "expected_unsupported_engine_boundary" and \
+            phase == "after_init" and ctx_active:
+        outcome = "accepted_continuation"
+        admitted = not problems and init_history_ok
+        return admitted, outcome if admitted else "rejected_continuation", problems
+    if status == "shutdown" and shut_entered and shut_done and not ctx_active:
+        outcome = "accepted_shutdown"
+        admitted = not problems and init_history_ok
+        return admitted, outcome if admitted else "rejected_shutdown", problems
+    if status == "initialized" and ctx_active and by_owner:
+        outcome = "accepted_bounded_init"
+        admitted = not problems and init_history_ok
+        return admitted, outcome if admitted else "rejected_bounded_init", problems
+
+    problems.append(f"unadmitted Metal initialization outcome (status={status!r}, boundary_kind={b_kind!r})")
+    return False, "init_or_guard_failed", problems
 
 
 def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable: Path,
                    library: Path, duration: float, lease_fds: tuple[int, ...],
                    display_env: dict, cancelled=None) -> dict:
-    """Run one bounded exclusive-Metal live session (E.3a), keeping protocol
-    completion, deployment verification, window isolation, process settlement
-    and scientific acceptance explicitly separate."""
+    """Run one bounded exclusive-Metal live session (`mode == 'metal-live'`),
+    retaining prepared request, native config, report, and launch receipt."""
     directory = Path(directory).resolve(strict=True)
     admit_output(directory / "launch-receipt.json")
-    if any(directory.iterdir()):
-        raise LaunchError("metal live requires a fresh empty output directory")
+    existing = {m.name for m in directory.iterdir()}
+    if not existing.issubset({"request.json"}):
+        raise LaunchError("metal live requires a fresh output directory")
     if not lease_fds or not 1 <= duration <= 120 or display_env.get("EU4_DISPLAY_MODE") != "background":
         raise LaunchError("metal live requires the bounded background display session")
+    req_path = directory / "request.json"
+    if req_path.is_file():
+        request_bytes = admitted_output_file(req_path, directory).read_bytes()
+    else:
+        request_bytes = (json.dumps(prepared, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        with req_path.open("xb") as file:
+            file.write(request_bytes)
+    req_sha = sha256_bytes(request_bytes)
     report_path = directory / "milestone-report.json"
     config = _metal_live_config(report_path, prepared)
     config_bytes = (json.dumps(config, indent=2, sort_keys=True) + "\n").encode("utf-8")
     config_path = directory / "metal-live-config.json"
     with config_path.open("xb") as file:
         file.write(config_bytes)
-    req_sha = sha256_bytes(config_bytes)
+    config_sha = sha256_bytes(config_bytes)
+
+    def sync_report(receipt: dict) -> dict | None:
+        pid = receipt.get("pid")
+        if pid is None:
+            return None
+        native = read_metal_report(report_path, pid, prepared, config_sha)
+        if native is not None:
+            receipt["report"] = native
+        return receipt.get("report")
 
     def make_callbacks(receipt: dict):
-        def complete(placed: bool) -> bool:
-            native = _read_metal_report(report_path, receipt["pid"], prepared, req_sha)
+        def complete(_placed: bool) -> bool:
+            native = sync_report(receipt)
             if native is None:
                 return False
-            init_ok = _apply_metal_report(receipt, native)
-            status = native.get("status", "")
-            if status not in ("stopped", "shutdown", "failed"):
-                return False
-            receipt["protocol_completed"] = True
-            verified_env = bool(placed and receipt["loaded"] and init_ok)
-            if status == "stopped" and verified_env and \
-                    native.get("boundary_kind") == "continuation_guard" and \
-                    native.get("phase") == "after_init":
-                receipt["protocol_outcome"] = "accepted_continuation"
-                receipt["accepted"] = receipt["observed"] = True
-            elif status == "shutdown" and verified_env and receipt["shutdown_completed"]:
-                receipt["protocol_outcome"] = "shutdown"
-                receipt["accepted"] = receipt["observed"] = True
-            elif status == "stopped" and not placed and not init_ok:
-                receipt["protocol_outcome"] = "pre_window_diagnostic_stop"
-            else:
-                receipt["protocol_outcome"] = status if status == "failed" else "init_or_guard_failed"
-            return True
+            if native.get("status", "") in ("stopped", "shutdown", "failed"):
+                receipt["protocol_completed"] = True
+                return True
+            return False
 
-        def on_incomplete(is_stopped: bool) -> None:
-            if is_stopped:
-                receipt["protocol_outcome"] = "cancelled"
-            elif receipt["isolated"] and receipt["loaded"] and receipt["init_ok"] and \
-                    (receipt["report"] or {}).get("status") == "initialized":
-                receipt["protocol_outcome"] = "external_after_init"
-                receipt["accepted"] = receipt["observed"] = True
-            else:
-                receipt["protocol_outcome"] = "external"
+        def on_incomplete(_is_stopped: bool) -> None:
+            sync_report(receipt)
 
         return complete, on_incomplete
+
+    def finalize(receipt: dict) -> None:
+        native = sync_report(receipt)
+        if isinstance(native, dict):
+            receipt["executable_identity_verified"] = native.get("executable_identity_verified") is True
+            receipt["init_succeeded"] = native.get("init_succeeded") is True
+            receipt["handoff_verified"] = native.get("handoff_verified") is True
+            receipt["context_active"] = native.get("context_active") is True
+            receipt["shutdown_entered"] = native.get("shutdown_entered") is True
+            receipt["shutdown_completed"] = native.get("shutdown_completed") is True
+            receipt["boundary_kind"] = native.get("boundary_kind")
+            receipt["boundary_disposition"] = native.get("boundary_disposition")
+            receipt["boundary"] = native.get("boundary")
+            receipt["init_ok"] = bool(
+                native.get("executable_identity_verified") is True and
+                native.get("init_succeeded") is True and
+                native.get("handoff_verified") is True and
+                native.get("gl_trap_count") == 0 and
+                native.get("prohibited_gl_count") == 0 and
+                native.get("invariant_failure_count") == 0 and
+                native.get("premature_stop_count") == 0)
+            if native.get("status", "") in ("stopped", "shutdown", "failed"):
+                receipt["protocol_completed"] = True
+        accepted, outcome, problems = evaluate_metal_acceptance(prepared, receipt, native)
+        receipt["accepted"] = accepted
+        receipt["observed"] = accepted
+        receipt["ok"] = accepted
+        receipt["protocol_outcome"] = outcome
+        receipt["problems"] = problems
 
     return _run_monitored(
         prepared, request, directory, executable=executable, library=library,
@@ -505,13 +671,16 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
         cancelled=cancelled, protocol="metal live",
         env_var=("EU4_METAL_LIVE_CONFIG", str(config_path)),
         receipt_extra={
-            "request_sha256": req_sha,
+            "request_sha256": req_sha, "config_sha256": config_sha,
             "protocol_completed": False, "init_ok": False, "accepted": False,
-            "executable_identity_verified": False, "boundary_kind": None,
-            "boundary": None, "shutdown_entered": False, "shutdown_completed": False,
-            "protocol_outcome": None, "report": None,
+            "executable_identity_verified": False, "init_succeeded": False,
+            "handoff_verified": False, "context_active": False,
+            "shutdown_entered": False, "shutdown_completed": False,
+            "boundary_kind": None, "boundary_disposition": None, "boundary": None,
+            "protocol_outcome": None, "report": None, "problems": [],
         },
-        require_placement_for_lsof=False, make_callbacks=make_callbacks)
+        require_placement_for_lsof=False, make_callbacks=make_callbacks,
+        finalize=finalize)
 
 
 def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:

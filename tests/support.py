@@ -625,3 +625,100 @@ def set_constant_experiment() -> dict:
         "regions": request["regions"],
         "registers": {name: request["registers"][name]
                       for name in ("RDI", "RSI", "RCX", "R9")}}
+
+
+def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
+                     mode: str | None = None):
+    """Build mocked display/lease/operator fixtures shared across capture/live tests."""
+    import time
+    from types import SimpleNamespace
+    from unittest import mock
+    from tools.evidence import sha256_bytes
+
+    exe = [exe_record["path"], exe_record["sha256"]]
+    lib = [lib_record["path"], lib_record["sha256"]]
+    target, primary, alternate = (scratch_dir / n for n in ("target", "primary", "alternate"))
+    target.write_text(json.dumps(exe_record))
+    primary.write_bytes(b"settings")
+    alternate.write_bytes(b"original")
+    display = mock.Mock()
+    display.find_display.return_value = SimpleNamespace(
+        main=False, hidpi=False, width=1920, height=1200,
+        pixel_width=1920, pixel_height=1200, name="EU4 Test",
+        display_id=8, origin_x=1728, origin_y=0)
+    display.launch_environment.return_value = {
+        "SDL_VIDEO_WINDOW_POS": "1755,27", "EU4_DISPLAY_MODE": "background"}
+    display.prepare_windowed_settings.return_value = dict(
+        path=str(primary), original_sha256=sha256_bytes(b"settings"))
+    display.restore_settings.return_value = {"restored": True}
+    display.DisplayError = RuntimeError
+    lease = mock.MagicMock()
+    lease.__enter__.return_value = lease
+    lease.child_fds.return_value = (1,)
+    automation = SimpleNamespace(
+        gfx_display=display,
+        campaign_guard=SimpleNamespace(CampaignRefusal=RuntimeError),
+        launch_lease=SimpleNamespace(acquire=mock.Mock(return_value=lease),
+                                     LeaseError=RuntimeError))
+    operator = dict(
+        procedure=str(scratch_dir), deadline=time.time() + 100, limit=30,
+        files=dict(exe=exe, library=lib, placement=lib, isolate=lib, window_probe=lib))
+    if mode is not None:
+        operator["mode"] = mode
+    return operator, target, primary, alternate, display, lease, automation
+
+
+def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
+                         blobs: bool = False):
+    """Build synthetic target binaries, display config, and launch request for owner tests."""
+    from tools.evidence import sha256_file
+
+    exe, lib, place, iso, probe = (
+        scratch_dir / n for n in ("eu4", library_name, "place.dylib", "iso.dylib", "probe"))
+    for item in (exe, lib, place, iso, probe):
+        item.write_bytes(item.name.encode())
+    target = scratch_dir / "target.json"
+    exe_sha, lib_sha = sha256_file(exe), sha256_file(lib)
+    target.write_text(json.dumps({"sha256": exe_sha}))
+    out = scratch_dir / "out"
+    out.mkdir()
+    settings = scratch_dir / "settings.txt"
+    settings.write_bytes(b"orig")
+    prepared = {"executable": {"path": str(exe), "sha256": exe_sha},
+                "library": {"path": str(lib), "sha256": lib_sha}}
+    if blobs:
+        (out / "blobs").mkdir()
+        (out / "request.json").write_text(json.dumps(prepared))
+    display = {
+        "window_probe": str(probe), "window_probe_sha256": sha256_file(probe),
+        "placement_library": str(place), "placement_library_sha256": sha256_file(place),
+        "isolation_library": str(iso), "isolation_library_sha256": sha256_file(iso),
+        "window_pos": "0,0", "window_size": "800x600",
+        "id": 1, "origin": "0,0", "size": "1920x1080",
+    }
+    request = {"executable_sha256": exe_sha, "display": display,
+               "environment": {"DYLD_INSERT_LIBRARIES": str(place)},
+               "settings_path": str(settings)}
+    return exe, lib, place, iso, target, out, settings, prepared, request
+
+
+def fake_process_run(lib: Path, place: Path, iso: Path, *,
+                     placed: bool = True, loaded: bool = True):
+    """Build a process.run side_effect for mocked lsof and window_probe checks."""
+    from types import SimpleNamespace
+
+    def fake_run(cmd, **_kwargs):
+        if cmd[0] == "/usr/sbin/lsof":
+            paths = (lib, place, iso) if loaded else (lib, place)
+            return SimpleNamespace(stdout="".join(f"n{p}\n" for p in paths))
+        pid = int(cmd[cmd.index("--pid") + 1]) if "--pid" in cmd else None
+        if placed:
+            return SimpleNamespace(stdout=json.dumps({
+                "ok": True, "pid": pid, "window_count": 1,
+                "checks": {"foreground": True, "display": True,
+                           "containment": True, "one_window": True}}))
+        return SimpleNamespace(stdout=json.dumps({
+            "ok": False, "pid": pid, "window_count": 0,
+            "checks": {"foreground": True, "display": True}}))
+
+    return fake_run
