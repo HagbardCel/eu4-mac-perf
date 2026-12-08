@@ -491,20 +491,22 @@ void control_site_table_and_guards() {
     bool bad_cs = false;
     for (int i = 0; i < count; ++i) {
         std::string k = sites[i].kind ? sites[i].kind : "";
-        if (sites[i].rva == 0x13cc1d7u || sites[i].rva == 0x13cc309u) bad_cs = true;
+        if (sites[i].rva == 0x13cc1d7u) bad_cs = true;
         if (k == "replacement") ++repl;
         else if (k == "destroy_guard") ++dest;
         else if (k == "callsite") ++call;
         else if (k == "guard") ++guard;
         else if (k == "gl_trap") ++trap;
     }
-    const char *must[] = {"_SDL_CreateWindow", "_GfxCreateVertexBuffer", "_GfxCreateIndexBuffer",
-                          "_GfxSetVertexBuffers", "_GfxInitializeTexture", "_GfxSetViewPort",
+    const char *must[] = {"_SDL_CreateWindow", "SDL_CreateRenderer splash callsite",
+                          "_SDL_CreateRenderer_REAL", "_GfxCreateVertexBuffer",
+                          "_GfxCreateIndexBuffer", "_GfxSetVertexBuffers",
+                          "_GfxInitializeTexture", "_GfxSetViewPort",
                           "_GfxDestroyDepthStencilState", "_SDL_GL_SwapWindow_REAL", "_glewInit"};
     bool all_present = !bad_cs;
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
-    check(count == 99 && repl == 9 && dest == 3 && call == 1 && guard == 42 && trap == 44 && all_present,
-          c, "99-row E3-36 site table counts or required entries mismatch");
+    check(count == 101 && repl == 9 && dest == 3 && call == 2 && guard == 43 && trap == 44 && all_present,
+          c, "101-row E3-14/E3-36 site table counts or required entries mismatch");
 
     char report_path[] = "/tmp/eu4-live-host-report-XXXXXX";
     int fd = mkstemp(report_path);
@@ -524,10 +526,14 @@ void control_site_table_and_guards() {
 
     const Eu4LiveSite *vb = find_site(sites, count, "_GfxCreateVertexBuffer");
     const Eu4LiveSite *gl_win = find_site(sites, count, "_SDL_GL_SwapWindow_REAL");
+    const Eu4LiveSite *gl_rend = find_site(sites, count, "_SDL_CreateRenderer_REAL");
+    const Eu4LiveSite *splash = find_site(sites, count, "SDL_CreateRenderer splash callsite");
     const Eu4LiveSite *gl_str = find_site(sites, count, "glGetString");
     NSDictionary *pre = invoke_stop(vb, false, false, false, report_path);
     NSDictionary *post = invoke_stop(vb, true, true, true, report_path);
     NSDictionary *pgl = invoke_stop(gl_win, true, true, true, report_path);
+    NSDictionary *prnd = invoke_stop(gl_rend, true, true, true, report_path);
+    NSDictionary *pspl = invoke_stop(splash, true, true, true, report_path, foreign_hdr);
     NSDictionary *gtr = invoke_stop(gl_str, true, true, true, report_path);
     check([pre[@"boundary_kind"] isEqual:@"premature_stop"] &&
               [pre[@"boundary_disposition"] isEqual:@"expected_unsupported_engine_boundary"] &&
@@ -538,8 +544,13 @@ void control_site_table_and_guards() {
               [post[@"premature_stop_count"] intValue] == 0,
           c, "after-init guard must classify expected_unsupported_engine_boundary");
     check([pgl[@"boundary_kind"] isEqual:@"prohibited_gl_dependency"] &&
-              [pgl[@"prohibited_gl_count"] intValue] == 1,
-          c, "GL boundary guard must classify prohibited_gl_dependency");
+              [pgl[@"prohibited_gl_count"] intValue] == 1 &&
+              [prnd[@"boundary_kind"] isEqual:@"prohibited_gl_dependency"] &&
+              [prnd[@"prohibited_gl_count"] intValue] == 1,
+          c, "GL boundary / SDL_CreateRenderer_REAL guard must classify prohibited_gl_dependency");
+    check([pspl[@"boundary_kind"] isEqual:@"engine_invariant_failure"] &&
+              [pspl[@"invariant_failure_count"] intValue] == 1,
+          c, "splash callsite on unexpected window/state must fail invariant");
     check([gtr[@"boundary_kind"] isEqual:@"gl_trap"] &&
               [gtr[@"gl_trap_count"] intValue] == 1,
           c, "GL interpose trap must classify gl_trap");

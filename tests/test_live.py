@@ -263,6 +263,58 @@ class LiveMetalTests(unittest.TestCase):
             (valid_out / "launch-receipt.json").write_text(json.dumps(receipt_doc))
             self.assertFalse(capture.verify(valid_out)["ok"])
 
+        # Post-exit probe race (window_count=0 after game exited) preserves last placed probe,
+        # whereas window disappearance while still running fails isolation.
+        for exited in (True, False):
+            with self.subTest(post_exit_race=exited):
+                scratch = support.scratch(self, prefix=f"probe-race-{exited}-").resolve()
+                exe, lib, place, iso, target, out, _st, prepared, request = (
+                    support.mock_process_fixture(scratch, library_name="lib.dylib"))
+                prepared.update({"format": 1, "mode": "metal-live",
+                                 "selection": {"initialization_only": True}})
+                state = {"calls": 0, "code": None}
+
+                class RaceGame:
+                    pid = 51515
+                    def poll(self):
+                        return state["code"]
+                    def terminate(self):
+                        state["code"] = -signal.SIGTERM
+                    def wait(self, timeout=None):
+                        return state["code"] or 0
+
+                def race_run(cmd, **_kw):
+                    if cmd[0] == "/usr/sbin/lsof":
+                        return SimpleNamespace(stdout=f"n{lib}\nn{place}\nn{iso}\n")
+                    state["calls"] += 1
+                    if state["calls"] == 1:
+                        return SimpleNamespace(stdout=json.dumps({
+                            "ok": True, "pid": 51515, "window_count": 1,
+                            "checks": {"foreground": True, "display": True,
+                                       "containment": True, "one_window": True}}))
+                    doc = _clean_report(
+                        request_sha256=sha256_file(out / "metal-live-config.json"),
+                        executable_sha256=prepared["executable"]["sha256"],
+                        library_sha256=prepared["library"]["sha256"])
+                    (out / "milestone-report.json").write_text(json.dumps(doc))
+                    if exited:
+                        state["code"] = 0
+                    return SimpleNamespace(stdout=json.dumps({
+                        "ok": False, "pid": 51515, "window_count": 0,
+                        "checks": {"foreground": True, "display": True}}))
+
+                with (mock.patch.object(original_process, "TARGET", target),
+                      mock.patch.object(capture, "TARGET_PATH", target),
+                      mock.patch.object(original_process.subprocess, "Popen", return_value=RaceGame()),
+                      mock.patch.object(original_process.process, "run", side_effect=race_run),
+                      mock.patch.object(original_process.time, "sleep")):
+                    receipt = original_process.run_metal_live(
+                        prepared, request, out, executable=exe, library=lib, duration=30,
+                        lease_fds=(1,), display_env={"EU4_DISPLAY_MODE": "background"})
+                    cold = capture.verify(out)
+                self.assertEqual((receipt["ok"], cold["ok"]), (exited, exited))
+                self.assertEqual(len(receipt["window_probes"]), 1 if exited else 2)
+
     def test_metal_live_preconditions_and_acquire_authorization(self):
         directory = support.scratch(self, prefix="metal-live-")
         (directory / "stale.json").write_text("{}")

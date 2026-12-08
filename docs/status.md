@@ -13,34 +13,44 @@ seam](../renderer/engine/gfx_init_metal.hpp) derived from the [Metal init
 interface](knowledge/gfx/metal-init-interface.md), the decoupled transactional
 patcher ([live_patch.h](../renderer/live/live_patch.h)), shared [process
 identity](../tools/process_identity.h), and the [x86-64 live
-shim](../renderer/live/eu4_metal_live.mm). `tools/original_process.py` and
-`tools/capture.py` (`prepare --metal` / `acquire` / cold `verify`) enforce one
-shared acceptance predicate (`mode == "metal-live"`,
-`selection == {"initialization_only": true}`) with explicit `"metal-live"`
-operator authorization and staging exclusion.
+shim](../renderer/live/eu4_metal_live.mm) (`101`-row table: `9` replacements,
+`3` null-safe `destroy_guard`s, `2` callsites including the E3-14 splash
+bypass at `0x13cc309`, `43` `guard`s including `_SDL_CreateRenderer_REAL` at
+`0x12e15c0`, and `44` `__DATA,__interpose` OpenGL traps; `_SDL_CreateWindow`
+enables `SDL_VIDEO_EXTERNAL_CONTEXT=1` while clearing `SDL_WINDOW_OPENGL`).
+`tools/original_process.py` and `tools/capture.py` (`prepare --metal` /
+`acquire` / cold `verify`) enforce one shared acceptance predicate
+(`mode == "metal-live"`, `selection == {"initialization_only": true}`) with
+explicit `"metal-live"` operator authorization and staging exclusion.
 
-Host controls, independent E.1/E.2a qualification, and Python test suites pass:
-`eu4-live-host` reports `150 checks, 0 failures` on `arm64` (and in temporary
-RelWithDebInfo ASan with `detect_stack_use_after_return=1`) and `153 checks,
-0 failures` on `x86_64` under Rosetta (covering seed lifetime, GPU `0xff`
-fallback payload & single-slot reuse, poisoned headers, `+0x180` backend
-context storage, `+0x194` wireframe refusal, checked partial-init rollback,
-full shutdown teardown ordering, signed settings walk, 99-row site/guard
-table with explicit semantic dispositions, and `live_patch` RW->RX
-commit/rollback/relay execution); independent `validation.qualify` against
-clean `e2e6b1d5` passes all 14 mandatory cases (`exact`); and the full Python
-suite passes (`Ran 148 tests`, `OK (skipped=4)` strictly for unprovisioned
-`GHIDRA_INSTALL`/`JAVA_HOME`). **Live EU4 execution under the corrected shim
-has not yet been re-run**, and **live acceptance remains blocked on the startup
-SDL splash path** (`CApplication::CreateApplicationWindow` `0x1013cc309` ->
-`SDL_CreateRenderer` -> `SDL_GL_ExtensionSupported_REAL` ->
-`glGetString(GL_VERSION)`); see
-[e3-exclusive-live-boundary.md](knowledge/gfx/e3-exclusive-live-boundary.md)
-for the proposed splash-skipping treatment awaiting operator approval. E.3b and
-E.3c remain gated and unimplemented.
+Host controls, independent E.1/E.2a qualification, Python test suites, and
+bounded authentic live EU4 initialization pass:
+- `eu4-live-host`: `152 checks, 0 failures` on `arm64` (and RelWithDebInfo ASan
+  with `detect_stack_use_after_return=1`) and `155 checks, 0 failures` on
+  `x86_64` under Rosetta.
+- Full Python suite (`tests/`): passes with 4 skips strictly for unprovisioned
+  `GHIDRA_INSTALL`/`JAVA_HOME`.
+- Independent `validation.qualify` against clean `e2e6b1d5`: passes all 14
+  mandatory cases (`exact`; verified on commit `983cd341`, E3-14 touched zero
+  `ALLOWLIST` / `TRUSTED_ABI` files).
+- **Authentic live EU4 initialization (`mode: "metal-live"`):** Bounded run
+  under BetterDisplay isolation (`$EU4_EVIDENCE_ROOT/research/dsh-metal-elp5vr6b/metal-live`,
+  PID `86972`, `libeu4-metal-live.dylib` SHA-256
+  `1e972c906f4732ba7beda9f2361058a9da5af3d54781033f11e018e17e44538c`) passed
+  both immediate acquisition (`ok: true`, `protocol_outcome: "accepted_continuation"`)
+  and cold `tools.capture verify --current` (`evidence_tier: "original-eu4"`,
+  `init_succeeded: true`, `handoff_verified: true`, `context_active: true`,
+  `gl_trap_count: 0`, `prohibited_gl_count: 0`, `invariant_failure_count: 0`,
+  `premature_stop_count: 0`, `isolated: true`, `loaded: true`, `61` window
+  probes, `settings.restored: true`), stopping cleanly at post-init
+  `_GfxCreateDepthStencilState` (`0x15e9d61`, caller `0x149aed6` in
+  `CGraphics::InitGfx`); see
+  [e3-exclusive-live-boundary.md](knowledge/gfx/e3-exclusive-live-boundary.md).
+  Separate live `_GfxShutdown` coverage remains unexercised until continuation/shutdown
+  paths are reached; E.3b and E.3c remain gated and unimplemented.
 
-Measured census: **+3,644 net LOC** over `e2e6b1d5` (38,718 -> 42,362 non-doc
-source lines); see [budget.md](budget.md#stage-e3a-census).
+Measured census: **+3,728 net LOC** over `e2e6b1d5` (38,718 -> 42,446 non-doc
+source lines; temporary exception granted); see [budget.md](budget.md#stage-e3a-census).
 
 ## Stage E.2a incremental Metal lifecycle and clear
 

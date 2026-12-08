@@ -368,6 +368,9 @@ void *wrapper_sdl_create_window(const char *title, int x, int y, int w, int h, u
         stop_ex(kDispInvariant, false, 0x12cadf0, "_SDL_CreateWindow",
                 "primary window missing expected OpenGL flag", __builtin_return_address(0));
     }
+    // In SDL 2.0.14 macOS, SDL_CreateWindow_REAL re-adds SDL_WINDOW_OPENGL unless
+    // SDL_VIDEO_EXTERNAL_CONTEXT is enabled when METAL/VULKAN flags are absent.
+    setenv("SDL_VIDEO_EXTERNAL_CONTEXT", "1", 1);
     auto original = reinterpret_cast<SdlCreateWindowFn>(
         const_cast<uint8_t *>(g_image) + kRvaSdlCreateWindowDefault);
     void *win = original(title, x, y, w, h, flags & ~kSdlWindowOpenGL);
@@ -382,6 +385,17 @@ void *wrapper_sdl_create_window(const char *title, int x, int y, int w, int h, u
 }
 
 int wrapper_swap_interval(int) { return 0; }
+
+void *wrapper_create_renderer_splash(void *window, int, uint32_t) {
+    if (pthread_main_np() == 0 || g_primary_window == nullptr ||
+        window != g_primary_window || g_context_active) {
+        stop_ex(kDispInvariant, false, 0x13cc309, "SDL_CreateRenderer splash callsite",
+                "unexpected splash renderer window, thread or state", __builtin_return_address(0));
+    }
+    record_event("splash_renderer_skipped", 0x13cc309,
+                 "SDL_CreateRenderer splash callsite", "returned_null");
+    return nullptr;
+}
 
 int wrapper_settings(int, int, int count, void *settings) {
     (void)eu4_live_metal_settings_walk(count, settings);
@@ -617,7 +631,8 @@ __attribute__((used)) static const struct {
     X(guard_sdl_gl_proc, 0x135cf70, "_SDL_GL_GetProcAddress_REAL", 7, kGetProcAddr7, kDispProhibitedGL) \
     X(guard_sdl_gl_swapwin, 0x135dba0, "_SDL_GL_SwapWindow_REAL", 6, kPrologue6Rbx, kDispProhibitedGL) \
     X(guard_nsgl_proc, 0x15d25a2, "_NSGLGetProcAddress", 6, kPrologue6Rbx, kDispProhibitedGL)  \
-    X(guard_glew_init, 0x15d2708, "_glewInit", 5, kPopRbp5, kDispProhibitedGL)
+    X(guard_glew_init, 0x15d2708, "_glewInit", 5, kPopRbp5, kDispProhibitedGL)               \
+    X(guard_sdl_create_renderer, 0x12e15c0, "_SDL_CreateRenderer_REAL", 6, kPrologue6, kDispProhibitedGL)
 
 const uint8_t kPrologue6[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 const uint8_t kPrologue6Rbx[6] = {0x55, 0x48, 0x89, 0xe5, 0x53, 0x50};
@@ -631,6 +646,7 @@ const uint8_t kDestroyState7[7] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x85, 0xff};
 const uint8_t kPresent11[11] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b, 0xbf, 0x78, 0x01, 0x00, 0x00};
 const uint8_t kCreateWin11[11] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b, 0x05, 0x5d, 0x76, 0xaf, 0x00};
 const uint8_t kSwapIntervalCall5[5] = {0xe8, 0x27, 0xef, 0xef, 0xff};
+const uint8_t kCreateRendererCall5[5] = {0xe8, 0xc2, 0xdd, 0xef, 0xff};
 const uint8_t kSetViewPort8[8] = {0x55, 0x48, 0x89, 0xe5, 0xf3, 0x0f, 0x6f, 0x06};
 const uint8_t kClearTex9[9] = {0x48, 0x85, 0xff, 0x0f, 0x84, 0xa2, 0x00, 0x00, 0x00};
 const uint8_t kSetScissor8[8] = {0x55, 0x48, 0x89, 0xe5, 0x0f, 0xbf, 0x56, 0x04};
@@ -660,6 +676,7 @@ const Eu4LiveSite g_sites[] = {
     {0x15ea49b, "_GfxOnResetMasterContext", 5, 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_on_reset_master)},
     {0x12cadf0, "_SDL_CreateWindow", 11, 11, kCreateWin11, 0, "replacement", "replacement", FN_PTR(wrapper_sdl_create_window)},
     {0x13cc1e4, "SDL_GL_SetSwapInterval callsite", 0, 5, kSwapIntervalCall5, 0x12cb110, "callsite", "replacement", FN_PTR(wrapper_swap_interval)},
+    {0x13cc309, "SDL_CreateRenderer splash callsite", 0, 5, kCreateRendererCall5, 0x12ca0d0, "callsite", "replacement", FN_PTR(wrapper_create_renderer_splash)},
     EU4_GUARD_SITES(EU4_GUARD_ROW)
     EU4_GL_IMPORTS(EU4_TRAP_ROW)
 };

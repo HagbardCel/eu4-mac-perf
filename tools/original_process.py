@@ -245,8 +245,12 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
         # A contained window can still be resizing on its first appearance.
         if checks.get("foreground") is not True or checks.get("display") is not True or \
                 (sample.get("window_count") and (checks.get("containment") is not True or
-                                                 checks.get("one_window") is not True)) or \
-                (placed and sample.get("ok") is not True):
+                                                 checks.get("one_window") is not True)):
+            raise LaunchError("actual game window isolation failed")
+        if placed and sample.get("ok") is not True:
+            if sample.get("window_count") == 0 and game.poll() is not None:
+                receipt["window_probes"].pop()
+                break
             raise LaunchError("actual game window isolation failed")
         placed = sample.get("ok") is True
         receipt["isolated"] = placed

@@ -497,32 +497,31 @@ Measured against the E.2a merge `e2e6b1d5` (38,718 non-doc source lines under
 the repository code/test/build filter) with `renderer/live/` (including
 `live_patch.{h,cpp}`) in the `Live` group and `tools/process_identity.h` in
 `Shared`. Following the follow-up PR #348 corrective & consolidation pass
-(`E3-24`–`E3-41`, `S11`–`S21`), the working tree adds **3,644 net LOC**
-(42,362 maintained, excluding docs/fixtures/data), exceeding the E.3 plan's
-+610–870 estimate and the review's 1,955–2,500 consolidation benchmark.
-Consequently, the branch remains on `feat/stage-e3` pending an operator
-budget decision under `AGENTS.md` §8.
+(`983cd341`, `+3,644`) and the authorized E3-14 splash bypass + live-run
+verification (`+84`), the branch adds **3,728 net LOC** (42,446 maintained,
+excluding docs/fixtures/data). The `+3,644` deviation was temporarily accepted
+by the operator under `AGENTS.md` §8 pending a dedicated post-merge
+consolidation pass.
 
 | Responsibility | Files | Added vs `e2e6b1d5` | Removed vs `e2e6b1d5` | Net vs `e2e6b1d5` |
 | --- | --- | ---: | ---: | ---: |
 | Build | `CMakeLists.txt` (`EU4_LIVE_SOURCES`, `EU4_LIVE_TESTING`) | 27 | 0 | +27 |
 | Engine | `renderer/engine/gfx_init_metal.{hpp,cpp}` | 419 | 0 | +419 |
-| Live | `renderer/live/{eu4_metal_live,live_patch,metal_live_adapter}.{h,cpp,mm}` | 1,461 | 0 | +1,461 |
+| Live | `renderer/live/{eu4_metal_live,live_patch,metal_live_adapter}.{h,cpp,mm}` | 1,478 | 0 | +1,478 |
 | Metal backend | `renderer/metal/backend.mm` (shared depth & texture helpers) | 70 | 18 | +52 |
 | Acquisition | `tools/capture.py`, `tools/capture/gl_interpose.mm` | 204 | 202 | +2 |
-| Qualification | `validation/live_host.mm` | 679 | 0 | +679 |
-| Shared | `tools/process_identity.h`, `tools/original_process.py` | 504 | 0 | +504 |
-| Tests | `tests/{support.py,test_capture.py,test_live.py}` | 562 | 62 | +500 |
-| **Total** | **16 maintained source/test/build files** | **3,926** | **282** | **+3,644** |
+| Qualification | `validation/live_host.mm` | 690 | 0 | +690 |
+| Shared | `tools/process_identity.h`, `tools/original_process.py` | 508 | 0 | +508 |
+| Tests | `tests/{support.py,test_capture.py,test_live.py}` | 614 | 62 | +552 |
+| **Total** | **16 maintained source/test/build files** | **4,010** | **282** | **+3,728** |
 
-Compared against reviewed head `a476b39a` (+3,154 / 41,872 non-doc LOC), this
-pass added 490 net lines while extracting the standalone transactional patcher
-(`live_patch.{h,cpp}`, 278 LOC), expanding the 92-function inventory guard/destroy
-coverage (`E3-36`: 55 binary patch sites + 44 GL traps = 99 rows), implementing
-explicit semantic disposition classification (`E3-24`–`E3-26`), enforcing
-`+0x194` wireframe refusal (`E3-28`), unifying cold `verify()` with immediate
-Metal settlement (`E3-39`/`S19`), gating all test hooks behind `#ifdef EU4_LIVE_TESTING`
-(`S15`/`S21`), and consolidating shared `tests/support.py` operator/process mock
-fixtures across `test_capture.py` and `test_live.py` (`S11`). Live acceptance
-remains blocked pending operator authorization on the startup splash path in
+Compared against reviewed head `a476b39a` (+3,154 / 41,872 non-doc LOC), the
+combined PR #348 + E3-14 work added 574 net lines for the decoupled
+transactional patcher (`live_patch.{h,cpp}`), 92-function inventory guard/destroy
+closure (`E3-36` + E3-14: 57 binary sites + 44 GL traps = 101 rows),
+`SDL_VIDEO_EXTERNAL_CONTEXT` window-flag prevention, semantic disposition
+classification (`E3-24`–`E3-26`), `+0x194` wireframe refusal (`E3-28`), unified
+cold `verify()` / post-exit probe-race handling (`E3-39`/`S19`), `#ifdef
+EU4_LIVE_TESTING` hook gating (`S15`/`S21`), and expanded native/Python
+regression suites. Live E.3a initialization is established in
 [e3-exclusive-live-boundary.md](knowledge/gfx/e3-exclusive-live-boundary.md).
