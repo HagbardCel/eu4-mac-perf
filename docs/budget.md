@@ -590,10 +590,24 @@ by 26 lines.
 | Python tests | 27 | 1 | +26 |
 | **Total** | **84** | **27** | **+57** |
 
-The resulting census is **42,782 maintained LOC**, **+4,063** over
+The resulting census was **42,782 maintained LOC**, **+4,063** over
 `e2e6b1d5` and **1,278** above the working consolidation ceiling. E.3a
-therefore adds 4,063 lines against its original `+610`–`+870` estimate. The
-exception remains **not granted**.
+therefore adds more than four thousand lines against its original
+`+610`–`+870` estimate. The exception remains **not granted**.
+
+The second review pass (S55/S56) adds 52 and removes 54 maintained lines. The
+native host control keeps its net size while replacing the enum/switch with
+four typed invokers, and the combined deployment probe removes one generated
+executable and one compiler invocation.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Native host controls | 26 | 26 | 0 |
+| Python tests | 26 | 28 | −2 |
+| **Total** | **52** | **54** | **−2** |
+
+The resulting census is **42,780 maintained LOC**, **+4,061** over
+`e2e6b1d5` and **1,276** above the working consolidation ceiling.
 
 ### Remaining consolidation opportunities
 
@@ -604,33 +618,54 @@ E.3b/E.3c.
 | Id | Opportunity | Estimated saving | When |
 | --- | --- | ---: | --- |
 | S49 / R35 | Restrict zero-RVA skipping in `renderer/live/live_patch.cpp` to actual import-interposition rows, or pass only the existing contiguous binary-patch prefix of the inventory. Do not duplicate the inventory or add a second metadata registry. The accepted artifact retains the current permissive skip; there is no demonstrated residual failure. | 10–25 | Next material patcher change |
-| S50 | Consolidate the native guard harness around typed replacement invocation and inventory-derived fail-stop classification. Applied with R32/R33: the mixed-signature dispatch and the duplicated per-case expectations are gone, while the new per-kind and destroy-wrapper assertions make the control net `+31` lines. | — | Applied |
+| S50 | Consolidate the native guard harness around typed replacement invocation and inventory-derived fail-stop classification. Applied with R32/R33: the mixed-signature dispatch and the duplicated per-case expectations are gone, while the new per-kind and destroy-wrapper assertions made the control net `+31` lines. | — | Applied |
+| S55 | Combine the two generated x86-64 deployment probes into one C++ executable that exercises baseline GL, interposed GL, the exported inventory and identity rejection. Applied; removes one compiler invocation and 2 test lines. | 10–20 | Applied |
+| S56 | Replace the `Invoke` enum and four-way dispatcher with four typed invoker functions; ordinary guards and destruction wrappers are called directly. Applied; the control keeps its net size because the typed call sites are explicit rather than dispatched. | 5–15 | Applied |
 | S51 | Prefer one canonical prepared request with a small native reader instead of extending `metal-live-config.json` into a second rich request representation when E.3b adds shader artifacts. | 40–90 | E.3b design |
 | S52 | Share command-buffer submission, completion verification, resource retirement and payload-verified checkpoint witnesses only when a second live consumer exists. | Avoided E.3b growth | E.3b |
 | S53 | Extend the existing process owner and native observation protocol/acceptance predicate for E.3b/E.3c; add no stage-specific process owner, report publisher or execution mode. | Avoided future growth | E.3b/E.3c |
 | S54 | Require an explicit reuse-and-retirement census of existing acquisition, replay and validation functionality before further expansion. Do not count moved source as a saving and do not retire the independently qualified OpenGL reference. | Requires census | Before expansion |
 
 The source-budget exception remains **not granted**. The E.3a implementation
-remains **1,278 LOC** above the working consolidation ceiling; none of the
+remains **1,276 LOC** above the working consolidation ceiling; none of the
 above opportunities, as scoped, close that gap.
 
 ### E.3a responsibility classification
 
-Cumulative classification of the 4,063-line E.3a addition, applying each
-corrective pass to its owning responsibility:
+Concrete responsibilities of the 4,061-line E.3a addition, applying each
+corrective pass to its owning file set:
 
-| Responsibility | Net vs `e2e6b1d5` | Classification |
-| --- | ---: | --- |
-| Engine initialization seam | +305 | Scientific |
-| Live shim, patcher and adapter | +1,644 | Scientific |
-| Metal backend internal header | +86 | Scientific |
-| Offline adapter (trusted submission helper) | +10 | Enabling |
-| Build wiring | +27 | Enabling |
-| Acquisition protocol | +19 | Enabling |
-| Native qualification host and process owner | +735 | Enabling |
-| Shared process identity and evidence primitives | +562 | Enabling |
-| Tests | +675 | Tests |
-| **Total** | **+4,063** | |
+| Responsibility | Files | Net vs `e2e6b1d5` | Group |
+| --- | --- | ---: | --- |
+| Engine initialization seam | `renderer/engine/gfx_init_metal.{hpp,cpp}` | +305 | Scientific |
+| Live shim | `renderer/live/eu4_metal_live.{h,mm}` | +1,046 | Scientific |
+| Live Metal adapter | `renderer/live/metal_live_adapter.{h,mm}` | +297 | Scientific |
+| Metal backend and internal header | `renderer/metal/backend.mm`, `renderer/metal/internal.h` | +86 | Scientific |
+| Binary patcher | `renderer/live/live_patch.{h,cpp}` | +301 | Enabling |
+| Shared process owner and identity | `tools/original_process.py`, `tools/process_identity.h` | +562 | Enabling |
+| Build wiring and acquisition protocol | `CMakeLists.txt`, `tools/capture.py`, `tools/capture/gl_interpose.mm`, `dsh/run.py` | +46 | Enabling |
+| Development Metal adapter | `renderer/adapter_metal.mm` | +10 | Enabling |
+| Native qualification host | `validation/live_host.mm` | +735 | Tests and native controls |
+| Other tests | `tests/support.py`, `tests/test_capture.py`, `tests/test_launcher.py`, `tests/test_live.py`, `dsh/plugin/tests/integration.test.js` | +673 | Tests and native controls |
+| **Total** | | **+4,061** | |
+
+The functional classification requested for operator review is therefore:
+
+| Group | LOC | Share |
+| --- | ---: | ---: |
+| Scientific implementation | 1,734 | 42.7% |
+| Enabling infrastructure | 919 | 22.6% |
+| Tests and native controls | 1,408 | 34.7% |
+
+The live shim remains grouped with scientific implementation even though it
+carries some orchestration responsibility; the split is approximate but shows
+that more than half of the addition is verification and enabling
+infrastructure. The standalone binary patcher is counted as enabling, and the
+dedicated native host as tests.
+
+The trusted independent qualifier compiles `renderer/adapter_metal.mm` from
+the validator checkout, not from the candidate; the `+10` development-adapter
+row therefore does not enter the independent compiled closure.
 
 The demonstrably necessary growth follows the authentic failures: the
 first-use inventory, empty-transaction refusal, post-commit publication
@@ -638,4 +673,4 @@ readback, file-backed Rosetta control and the corrected process-owner retry
 are each tied to an observed execution. The removable remainder is small:
 S49 is estimated at 10–25 lines, and the larger S51 saving belongs to the
 E.3b request design rather than to current removal. No available removal
-closes the 1,278-line overrun.
+closes the 1,276-line overrun.

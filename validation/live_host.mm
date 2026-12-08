@@ -435,19 +435,19 @@ void control_settings_walk() {
     if (g_failures == base) pass(c);
 }
 
-enum class Invoke : uint8_t { NoArg, Pointer, Splash, Reset };
+using SiteCall = void (*)(const Eu4LiveSite *, void *);
 
-// Replacement wrappers keep their engine signatures; only the ordinary
-// fail-stop guards are entered through the no-argument form.
-void invoke_site(const Eu4LiveSite *site, void *arg, Invoke how) {
-    switch (how) {
-        case Invoke::NoArg: site->wrapper(); break;
-        case Invoke::Pointer: reinterpret_cast<void (*)(void *)>(site->wrapper)(arg); break;
-        case Invoke::Splash:
-            (void)reinterpret_cast<void *(*)(void *, int, uint32_t)>(site->wrapper)(arg, 0, 0);
-            break;
-        case Invoke::Reset: (void)reinterpret_cast<int (*)(void *)>(site->wrapper)(arg); break;
-    }
+// Replacement wrappers keep their engine signatures; ordinary fail-stop
+// guards take no arguments.
+void call_noarg(const Eu4LiveSite *site, void *) { site->wrapper(); }
+void call_pointer(const Eu4LiveSite *site, void *arg) {
+    reinterpret_cast<void (*)(void *)>(site->wrapper)(arg);
+}
+void call_splash(const Eu4LiveSite *site, void *arg) {
+    (void)reinterpret_cast<void *(*)(void *, int, uint32_t)>(site->wrapper)(arg, 0, 0);
+}
+void call_reset(const Eu4LiveSite *site, void *arg) {
+    (void)reinterpret_cast<int (*)(void *)>(site->wrapper)(arg);
 }
 
 void control_site_table_guards_and_hardening() {
@@ -494,30 +494,30 @@ void control_site_table_guards_and_hardening() {
         eu4_live_test_set_state(true, true, true, rpath);
         eu4_live_test_set_stop_terminate(stop_hook);
         g_stop_caught = 0;
-        if (setjmp(g_stop_jmp) == 0) invoke_site(&sites[i], nullptr, Invoke::Pointer);
+        if (setjmp(g_stop_jmp) == 0) call_pointer(&sites[i], nullptr);
         check(g_stop_caught == 0, c, sites[i].symbol);
         NSDictionary *j = catch_stop(true, true, true, rpath,
-                                     [&] { invoke_site(&sites[i], foreign_hdr, Invoke::Pointer); });
+                                     [&] { call_pointer(&sites[i], foreign_hdr); });
         check(j != nil && [j[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
                   [j[@"phase"] isEqual:@"after_init"], c, sites[i].symbol);
     }
 
     const struct {
-        const char *sym; bool init_ok; void *arg; Invoke how; const char *kind, *phase;
+        const char *sym; bool init_ok; void *arg; SiteCall call; const char *kind, *phase;
     } stop_cases[] = {
-        {"_GfxCreateVertexBuffer", false, nullptr, Invoke::NoArg, "premature_stop", "before_init"},
-        {"_GfxCreateVertexBuffer", true, nullptr, Invoke::NoArg, "expected_unsupported_engine_boundary", "after_init"},
-        {"_SDL_GL_SwapWindow_REAL", true, nullptr, Invoke::NoArg, "prohibited_gl_dependency", "after_init"},
-        {"_SDL_CreateRenderer_REAL", true, nullptr, Invoke::NoArg, "prohibited_gl_dependency", "after_init"},
-        {"SDL_CreateRenderer splash callsite", true, foreign_hdr, Invoke::Splash, "engine_invariant_failure", "after_init"},
-        {"glGetString", true, nullptr, Invoke::NoArg, "gl_trap", "after_init"},
-        {"_GfxShutdown", true, unmapped, Invoke::Pointer, "engine_invariant_failure", "after_init"},
-        {"_GfxReset", true, unmapped, Invoke::Reset, "engine_invariant_failure", "after_init"},
+        {"_GfxCreateVertexBuffer", false, nullptr, call_noarg, "premature_stop", "before_init"},
+        {"_GfxCreateVertexBuffer", true, nullptr, call_noarg, "expected_unsupported_engine_boundary", "after_init"},
+        {"_SDL_GL_SwapWindow_REAL", true, nullptr, call_noarg, "prohibited_gl_dependency", "after_init"},
+        {"_SDL_CreateRenderer_REAL", true, nullptr, call_noarg, "prohibited_gl_dependency", "after_init"},
+        {"SDL_CreateRenderer splash callsite", true, foreign_hdr, call_splash, "engine_invariant_failure", "after_init"},
+        {"glGetString", true, nullptr, call_noarg, "gl_trap", "after_init"},
+        {"_GfxShutdown", true, unmapped, call_pointer, "engine_invariant_failure", "after_init"},
+        {"_GfxReset", true, unmapped, call_reset, "engine_invariant_failure", "after_init"},
     };
     for (const auto &sc : stop_cases) {
         const Eu4LiveSite *s = find_site(sites, count, sc.sym);
         NSDictionary *j = catch_stop(sc.init_ok, sc.init_ok, sc.init_ok, rpath,
-                                     [&] { invoke_site(s, sc.arg, sc.how); });
+                                     [&] { sc.call(s, sc.arg); });
         check(j != nil && [j[@"boundary_kind"] isEqual:@(sc.kind)] && [j[@"phase"] isEqual:@(sc.phase)],
               c, sc.sym);
     }
@@ -540,7 +540,7 @@ void control_site_table_guards_and_hardening() {
                   ? "prohibited_gl_dependency"
                   : "premature_stop";
         NSDictionary *j = catch_stop(false, false, false, rpath,
-                                     [&] { invoke_site(&sites[i], nullptr, Invoke::NoArg); });
+                                     [&] { sites[i].wrapper(); });
         check(j != nil && [j[@"schema"] isEqual:@"eu4-metal-live-report/v1"] &&
                   [j[@"status"] isEqual:@"stopped"] && [j[@"boundary"] isEqual:@(sites[i].symbol)] &&
                   [j[@"phase"] isEqual:@"before_init"] &&

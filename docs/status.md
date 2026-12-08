@@ -37,11 +37,11 @@ states the scope of the earlier authentic run and the witness now required.
   the trusted host and adapter from the validator checkout and only the
   candidate backend and engine sources; that candidate closure is
   byte-identical to the qualified revision. The current development
-  `renderer/adapter_metal.mm` is outside that closure: its relocation of the
-  submission helper and its nil-command refusal are exercised by the
-  development `eu4-metal-host` rendering tests, and the nil branch is a
-  defensive refusal that is not separately forced. The result never executes
-  the live initialization seam, which the authentic observation covers.
+  `renderer/adapter_metal.mm` is outside that closure. The development
+  `eu4-metal-host` rendering tests exercise its normal submission paths; its
+  defensive nil-command refusal was inspected but is not deliberately forced
+  by a separate control. The result never executes the live initialization
+  seam, which the authentic observation covers.
 - The `ca1e129a` run cold-verifies with `--current` as
   `accepted_continuation` at `_GfxCreateDepthStencilState`
   (RVA `0x15e9d61`, return RVA `0x149aed6`). The
@@ -50,7 +50,7 @@ states the scope of the earlier authentic run and the witness now required.
   `6efe060a` run and intervening diagnostic stops remain scoped to their
   original artifacts. E.3b and E.3c remain gated.
 
-Measured census is **42,782 maintained LOC**, or **+4,063** over `e2e6b1d5`.
+Measured census is **42,780 maintained LOC**, or **+4,061** over `e2e6b1d5`.
 The [budget exception](budget.md#stage-e3a-census) remains open and **not
 granted**.
 

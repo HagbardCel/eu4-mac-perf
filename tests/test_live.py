@@ -99,17 +99,36 @@ class LiveMetalTests(unittest.TestCase):
             self.skipTest(f"live dylib is not built: {dylib}")
         lib_sha = sha256_file(dylib)
         scratch = support.scratch(self, prefix="live-interpose-")
-        src, exe = scratch / "gl_probe.c", scratch / "gl_probe"
+        src, exe = scratch / "live_probe.cpp", scratch / "live_probe"
         src.write_text(
-            "#include <stdio.h>\n#include <stdlib.h>\n#include <OpenGL/OpenGL.h>\n#include <OpenGL/gl.h>\n"
-            "int main(void) {\n  if (getenv(\"EU4_CALL_GL\")) {\n"
-            "    CGLPixelFormatAttribute a[] = {kCGLPFARendererID, (CGLPixelFormatAttribute)0x20400, 0};\n"
+            "#include <cstdio>\n#include <cstdlib>\n#include <cstring>\n#include <dlfcn.h>\n"
+            "#include <OpenGL/OpenGL.h>\n#include <OpenGL/gl.h>\n"
+            "#include \"live/live_patch.h\"\n"
+            "int main(int argc, char **argv) {\n"
+            "  if (argc == 3 && std::strcmp(argv[1], \"--inventory\") == 0) {\n"
+            "    void *lib = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);\n"
+            "    if (lib == nullptr) { std::fprintf(stderr, \"%s\\n\", dlerror()); return 1; }\n"
+            "    auto sites = reinterpret_cast<const Eu4LiveSite *(*)(int *)>("
+            "dlsym(lib, \"eu4_live_sites\"));\n"
+            "    if (sites == nullptr) return 2;\n"
+            "    int count = 0, binary = 0, traps = 0, bad = 0;\n"
+            "    const Eu4LiveSite *table = sites(&count);\n"
+            "    for (int i = 0; i < count; ++i) {\n"
+            "      const bool trap = std::strcmp(table[i].kind, \"gl_trap\") == 0;\n"
+            "      if (trap) ++traps; else ++binary;\n"
+            "      if ((table[i].rva == 0) != trap || table[i].wrapper == nullptr) ++bad;\n"
+            "    }\n"
+            "    std::printf(\"%d %d %d %d\\n\", count, binary, traps, bad);\n"
+            "    return 0;\n  }\n"
+            "  if (std::getenv(\"EU4_CALL_GL\")) {\n"
+            "    CGLPixelFormatAttribute a[] = {kCGLPFARendererID, (CGLPixelFormatAttribute)0x20400, (CGLPixelFormatAttribute)0};\n"
             "    CGLPixelFormatObj pf = NULL; GLint np = 0; CGLContextObj ctx = NULL;\n"
             "    if (CGLChoosePixelFormat(a, &pf, &np) == kCGLNoError && pf &&\n"
             "        CGLCreateContext(pf, NULL, &ctx) == kCGLNoError && ctx) CGLSetCurrentContext(ctx);\n"
-            "    puts(\"BEFORE\"); fflush(stdout); (void)glGetString(0x1f02); puts(\"AFTER\");\n"
+            "    std::puts(\"BEFORE\"); std::fflush(stdout); (void)glGetString(0x1f02); std::puts(\"AFTER\");\n"
             "  }\n  return 42;\n}\n")
-        subprocess.run(["clang", "-DGL_SILENCE_DEPRECATION", "-arch", "x86_64",
+        subprocess.run(["clang++", "-DGL_SILENCE_DEPRECATION", "-arch", "x86_64",
+                        "-I", str(support.REPO_ROOT / "renderer"),
                         str(src), "-o", str(exe), "-framework", "OpenGL"], check=True)
         base = subprocess.run([str(exe)], env={"PATH": "/usr/bin:/bin", "EU4_CALL_GL": "1"},
                               capture_output=True, text=True, timeout=30)
@@ -119,28 +138,7 @@ class LiveMetalTests(unittest.TestCase):
                                  capture_output=True, text=True, timeout=30)
         self.assertEqual((trapped.returncode, trapped.stdout), (0, "BEFORE\n"), trapped.stderr)
 
-        probe_src, probe_exe = scratch / "inventory_probe.cpp", scratch / "inventory_probe"
-        probe_src.write_text(
-            "#include <cstdio>\n#include <cstring>\n#include <dlfcn.h>\n"
-            "#include \"live/live_patch.h\"\n"
-            "int main(int argc, char **argv) {\n"
-            "  void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);\n"
-            "  if (lib == nullptr) { std::fprintf(stderr, \"%s\\n\", dlerror()); return 1; }\n"
-            "  auto sites = reinterpret_cast<const Eu4LiveSite *(*)(int *)>("
-            "dlsym(lib, \"eu4_live_sites\"));\n"
-            "  if (sites == nullptr) return 2;\n"
-            "  int count = 0, binary = 0, traps = 0, bad = 0;\n"
-            "  const Eu4LiveSite *table = sites(&count);\n"
-            "  for (int i = 0; i < count; ++i) {\n"
-            "    const bool trap = std::strcmp(table[i].kind, \"gl_trap\") == 0;\n"
-            "    if (trap) ++traps; else ++binary;\n"
-            "    if ((table[i].rva == 0) != trap || table[i].wrapper == nullptr) ++bad;\n"
-            "  }\n"
-            "  std::printf(\"%d %d %d %d\\n\", count, binary, traps, bad);\n"
-            "  return 0;\n}\n")
-        subprocess.run(["clang++", "-arch", "x86_64", "-I", str(support.REPO_ROOT / "renderer"),
-                        str(probe_src), "-o", str(probe_exe)], check=True)
-        inventory = subprocess.run([str(probe_exe), str(dylib)],
+        inventory = subprocess.run([str(exe), "--inventory", str(dylib)],
                                    capture_output=True, text=True, timeout=30)
         self.assertEqual((inventory.returncode, inventory.stdout), (0, "114 70 44 0\n"),
                          inventory.stderr)
