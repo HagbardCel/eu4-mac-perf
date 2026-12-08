@@ -211,5 +211,40 @@ accessor, which initializes the table on first use. Empty binary
 transactions now fail. Host startup checks inventory availability before
 `main`, and the transaction control checks empty input refusal. The
 initializer-order disassembly and verification output are retained under
-`$EU4_EVIDENCE_ROOT/research/e3a-dispatch-live-460s01ip`. The corrected
-dylib still requires its own authorized authentic acceptance observation.
+`$EU4_EVIDENCE_ROOT/research/e3a-dispatch-live-460s01ip`. The corrected dylib was then evaluated in the separate acceptance run below.
+
+## Accepted authentic initialization on the corrected artifact
+
+The operator-authorized 30-second bound ran the pinned executable with the
+unmodified deployment dylib built from
+`ca1e129a6c2b830c5abac08f62e3446d3f7e6aa9`, SHA-256
+`d21ef3b4be49f8c98af178b4a1cbebed31b1ae4a4e9c7d7cca249231f98ad5b7`.
+The observation is retained under
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-ym9em9xi/metal-live`. Separate cold
+verification with `--current` returned `accepted_continuation`.
+
+The patched dispatch reached window creation, skipped SDL splash renderer
+creation, attached the child-view layer and completed replacement
+`_GfxInit`. The admitted initialization path checked all three original
+`GetDefault*` descriptors against the pinned records before reporting
+success. The native witness verified the CPU state, master and adapter
+identities, common Metal device, native depth object and registered fallback.
+The run stopped at the expected unsupported `_GfxCreateDepthStencilState`
+entry (RVA `0x15e9d61`, return RVA `0x149aed6`). Prohibited GL, invariant
+failure and premature-stop counters were zero. Authentic scope ends at
+that continuation boundary. First engine-driven GPU execution and
+presentation remain unestablished.
+
+Of 63 isolation samples, ten confirmed qualifying placement on `EU4 Test`.
+No sample observed EU4 in the foreground. The process exited naturally at
+zero and was reaped. Both settings paths were restored, and before and
+after display inventories matched. The operator binding, display inventories
+and independent cold check are retained under
+`$EU4_EVIDENCE_ROOT/research/e3a-ca1e129a-ijp3expz`.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| Native milestone report | `63f2da88d692a2d76d079ca46805da72e4a321c008afe123f96368ee32c85d14` |
+| Process-owner launch receipt | `66b9c20c0f45571db92c817e5f6716370bc22fce00172ec39524f1647030ebd8` |
+| Settings restoration | `5471b9202caa64ec63e735f7807e7ad266b9eddf3cad18712a916f273fe05ebd` |
+| Cold current-artifact verification | `8c3862ca5e54a5fe0ff5281f961c1b5d3cef9491d6bf532764f9fbe996ec9284` |

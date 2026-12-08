@@ -6,9 +6,9 @@ section.
 
 ## Stage E.3a exclusive live Metal initialization
 
-The latest patch-publication and settlement corrections are host-tested.
-The diagnostic run established the startup dispatch cause. The corrected
-artifact is host-tested and awaits its own authentic acceptance observation.
+The corrected `ca1e129a` artifact passed bounded authentic initialization
+acceptance. The diagnostic run established the earlier startup dispatch
+cause.
 The [Metal init interface](knowledge/gfx/metal-init-interface.md) owns the
 default-state and reset semantics. The [dispatch audit](knowledge/gfx/e0d-live-patching-abi.md#audit-evidence)
 covers all 70 binary windows. The [acquisition record](knowledge/gfx/e3-exclusive-live-boundary.md#e3-14-resolution-and-retained-authentic-observation)
@@ -29,13 +29,13 @@ states the scope of the earlier authentic run and the witness now required.
 - The previous reported independent renderer qualification was 14/14 exact.
   Its compiled source closure is byte-identical to the reviewed revision.
   It never executes the live initialization seam.
-- The retained `6efe060a` run cold-verifies at
-  `_GfxCreateDepthStencilState` (RVA `0x15e9d61`, return RVA `0x149aed6`).
-  Cold verification with `--current` rejects the different deployment
-  digest. The authorized `79265d7d` run cold-verifies as a diagnostic stop
-  at `glGetString` with no qualifying window sampled and no successful replacement initialization or handoff observed. The [live observation and caller
-  analysis](knowledge/gfx/e3-exclusive-live-boundary.md#authorized-observation-of-the-corrective-artifact)
-  record the blocker. E.3b and E.3c remain gated.
+- The `ca1e129a` run cold-verifies with `--current` as
+  `accepted_continuation` at `_GfxCreateDepthStencilState`
+  (RVA `0x15e9d61`, return RVA `0x149aed6`). The
+  [acceptance receipt](knowledge/gfx/e3-exclusive-live-boundary.md#accepted-authentic-initialization-on-the-corrected-artifact)
+  binds the witness, process cleanup and display restoration. The retained
+  `6efe060a` run and intervening diagnostic stops remain scoped to their
+  original artifacts. E.3b and E.3c remain gated.
 
 Measured census is **42,725 maintained LOC**, or **+4,006** over `e2e6b1d5`.
 The [budget exception](budget.md#stage-e3a-census) remains open.
