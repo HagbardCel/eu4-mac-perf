@@ -12,6 +12,7 @@
 
 #include "draw_semantics.h"
 #include "metal/backend.h"
+#include "metal/internal.h"
 #include "adapter.h"
 #include "adapter_io.h"
 #include "sha256.h"
@@ -398,19 +399,7 @@ static size_t uniform_bound(const Eu4Workload *workload) {
 
 static Eu4Status submit_command(id<MTLCommandBuffer> command, char *reason,
                                 size_t reason_size) {
-    [command commit];
-    [command waitUntilCompleted];
-    if (command.status != MTLCommandBufferStatusCompleted) {
-        snprintf(reason, reason_size, "Metal command buffer status %ld",
-                 (long)command.status);
-        return EU4_EXECUTION_ERROR;
-    }
-    if (command.error != nil) {
-        snprintf(reason, reason_size, "Metal command buffer error: %s",
-                 command.error.localizedDescription.UTF8String);
-        return EU4_EXECUTION_ERROR;
-    }
-    return EU4_OK;
+    return eu4_metal_submit_command(command, reason, reason_size);
 }
 
 Eu4Status eu4_metal_open_queue(Eu4MetalIdentity *identity,

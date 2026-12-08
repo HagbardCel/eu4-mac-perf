@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -722,3 +723,21 @@ def fake_process_run(lib: Path, place: Path, iso: Path, *,
             "checks": {"foreground": True, "display": True}}))
 
     return fake_run
+
+
+class FakeGame:
+    """Configurable subprocess.Popen stub shared by GL and Metal owner tests."""
+    def __init__(self, pid: int, *, on_poll=None, on_init=None):
+        self.pid, self.polls, self.code, self._on_poll = pid, 0, None, on_poll
+        if on_init is not None:
+            on_init()
+
+    def poll(self):
+        self.polls += 1
+        return self._on_poll(self) if self._on_poll is not None else self.code
+
+    def terminate(self):
+        self.code = -signal.SIGTERM
+
+    def wait(self, timeout=None):
+        return self.code or 0

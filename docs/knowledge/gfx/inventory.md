@@ -9,7 +9,7 @@ File presence is not semantic completeness. Counts below are the dossier headers
 - `replace-metal`: 51
 - `undetermined`: 4
 
-| entry_rva | name | instructions | subsystem | semantic_status | migration_role | dossier |
+| entry_rva | name | instructions | subsystem | semantic_status | migration_role | E.3a disposition | dossier |
 | --- | --- | ---: | --- | --- | --- | --- | --- |
 | `0x00000000015c5a82` | `_GfxIsOpenGL` | 8 | init | `reconstructed` | `undetermined` | `safely retained` (`SDL_Init` E.3a; deferred E.3b-c) | [_GfxIsOpenGL](init/_GfxIsOpenGL.md) |
 | `0x00000000015c5c0e` | `_GfxSetRenderType` | 4 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxSetRenderType](init/_GfxSetRenderType.md) |

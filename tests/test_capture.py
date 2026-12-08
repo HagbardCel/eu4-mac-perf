@@ -736,33 +736,23 @@ class CaptureTests(unittest.TestCase):
                     support.mock_process_fixture(scratch, library_name="libcapture.dylib", blobs=True))
                 lib_sha = prepared["library"]["sha256"]
 
-                class FakeGame:
-                    pid = 42424
-                    def __init__(self, scen):
-                        self.scen = scen
-                        self.calls = 0
-                        self.code = None
-                        (out / "observation.json").write_text(json.dumps({
-                            "pid": 42424, "process": {"library_sha256": lib_sha}}))
-                    def poll(self):
-                        self.calls += 1
-                        if self.scen == "early_exit":
+                def make_game(*_a, **_kw):
+                    def on_poll(game):
+                        if scenario == "early_exit":
                             return 0
-                        if self.scen in ("before_placement", "missing_lsof") and self.calls >= 3:
+                        if scenario in ("before_placement", "missing_lsof") and game.polls >= 3:
                             return 0
-                        return self.code
-                    def terminate(self):
-                        self.code = -signal.SIGTERM
-                    def wait(self, timeout=None):
-                        return self.code or 0
+                        return game.code
+                    return support.FakeGame(42424, on_poll=on_poll, on_init=lambda: (
+                        out / "observation.json").write_text(json.dumps({
+                            "pid": 42424, "process": {"library_sha256": lib_sha}})))
 
                 fake_run = support.fake_process_run(
                     lib, place, iso, placed=(scenario != "before_placement"),
                     loaded=(scenario != "missing_lsof"))
 
                 with (mock.patch.object(original_process, "TARGET", target),
-                      mock.patch.object(original_process.subprocess, "Popen",
-                                        side_effect=lambda *a, **kw: FakeGame(scenario)),
+                      mock.patch.object(original_process.subprocess, "Popen", side_effect=make_game),
                       mock.patch.object(original_process.process, "run", side_effect=fake_run),
                       mock.patch.object(original_process.time, "sleep")):
                     receipt = original_process.run_capture(

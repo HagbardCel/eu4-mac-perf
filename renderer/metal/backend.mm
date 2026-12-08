@@ -15,6 +15,11 @@
 #include <vector>
 
 #include "backend.h"
+#if defined(__has_include)
+#if __has_include("metal/internal.h")
+#include "metal/internal.h"
+#endif
+#endif
 #include "../draw_semantics.h"
 
 #include "shaders.metal"

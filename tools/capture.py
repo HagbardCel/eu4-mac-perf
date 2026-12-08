@@ -875,9 +875,11 @@ def _acquire(directory: Path, operator: dict) -> dict:
     is_metal = prepared.get("mode") == "metal-live"
     problems: list[str] = []
     _verify_request(prepared, problems, current=False)
-    if is_metal and operator.get("mode") != "metal-live" and \
-            "metal-live" not in (operator.get("modes") or ()):
+    op_mode = operator.get("mode")
+    if is_metal and op_mode != "metal-live" and "metal-live" not in (operator.get("modes") or ()):
         problems.append("the operator binding does not authorize metal-live execution")
+    elif not is_metal and op_mode not in (None, "gl") and "gl" not in (operator.get("modes") or ()):
+        problems.append("the operator binding does not authorize GL capture execution")
     for role, key in (("executable", "exe"), ("library", "library")):
         path, digest = operator["files"][key]
         if prepared[role] != {"path": path, "sha256": digest}:

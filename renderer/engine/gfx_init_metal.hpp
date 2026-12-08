@@ -11,6 +11,7 @@
 #include "engine/gfx_draw.hpp"
 #include "engine/gfx_force_wireframe.hpp"
 #include "engine/gfx_set_constant_buffer.hpp"
+#include "live/metal_live_adapter.h"
 #include "workload.h"
 
 namespace eu4::re::gfx {
@@ -38,6 +39,8 @@ inline constexpr std::size_t kGfxInitRasterSlotOffset = 0x90;
 inline constexpr std::size_t kGfxInitFallbackSlotOffset = 0x98;
 inline constexpr std::size_t kGfxInitWindowSizeOffset = 0xa0;
 inline constexpr std::size_t kGfxInitSourceOffset = 0xa8;
+inline constexpr std::size_t kGfxInitViewportOffset = 0xac;
+inline constexpr std::size_t kGfxInitViewportSize = 0x18;
 inline constexpr std::size_t kGfxInitWindowOffset = 0x178;
 inline constexpr std::size_t kGfxInitBackendContextOffset = 0x180;
 inline constexpr std::size_t kGfxInitCapsOffset = 0x188;
@@ -47,31 +50,20 @@ static_assert(kDirtyOffset == 0x128 && kGfxDrawVertexDirtyOffset == 0x170 &&
                   kGfxDrawTargetOffset == 0x78,
               "shared master offsets must remain aligned");
 
-// Resolved boundary inputs + minimal typed backend operations.
-// `ctx` is the opaque backend context (Eu4LiveMetalAdapter *) stored at +0x180.
-struct GfxInitEnv final {
-    void *ctx = nullptr;
+struct GfxInitMetalState final {
+    void *master = nullptr;
+    Eu4LiveMetalAdapter *ctx = nullptr;
     void *window = nullptr;
     int width = 0;
     int height = 0;
-    std::uint32_t max_texture_dimension = 0;
     const void *image = nullptr;
-    bool (*create_depth_state)(void *ctx, const Eu4State &state) = nullptr;
-    int (*create_fallback)(void *ctx, const void *engine_ptr, std::uint32_t width,
-                           std::uint32_t height) = nullptr;
-    void (*shutdown_ctx)(void **ctx_slot) = nullptr;
     void *(*allocate)(std::size_t bytes) = nullptr;
     void (*deallocate)(void *block) = nullptr;
 };
 
-struct GfxInitMetalState final {
-    void *master = nullptr;
-    GfxInitEnv env = {};
-};
-
-void *gfx_init_begin(const GfxInitEnv &env) noexcept;
-int gfx_init_fill(void *master, const void *handle, const GfxInitEnv &env,
-                  GfxInitMetalState *state, char *reason, std::size_t reason_size) noexcept;
+void *gfx_init_begin(GfxInitMetalState *state) noexcept;
+int gfx_init_fill(const void *handle, GfxInitMetalState *state,
+                  char *reason, std::size_t reason_size) noexcept;
 void gfx_init_teardown(void *slot, GfxInitMetalState *state) noexcept;
 
 int gfx_apply_blend(void *master, const void *state, int force) noexcept;

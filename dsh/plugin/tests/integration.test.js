@@ -121,11 +121,11 @@ test('eu4_trace routes operator-bound launch prerequisites with model selectors 
 })
 
 test('eu4_capture confines request selection and forwards only the operator binding', async t => {
-  const capture = { limit: 50, deadline: 120, files: { library: ['/approved', 'digest'] } }
+  const capture = { mode: 'metal-live', limit: 50, deadline: 120, files: { library: ['/approved', 'digest'] } }
   await assert.rejects(toolHarness(t).execute('eu4_capture', { request: 'prepared' }), /configuration is absent/)
   const routing = toolHarness(t, { live: { capture } })
   await assert.rejects(routing.execute('eu4_capture', { request: '/outside' }), /candidate-relative/)
-  await routing.execute('eu4_capture', { request: 'prepared', operator: { limit: 999 } })
+  await routing.execute('eu4_capture', { request: 'prepared', operator: { mode: 'gl', limit: 999 } })
   assert.deepEqual(routing.spawned[0].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
     'acquire', path.join(routing.workspace, 'prepared'), JSON.stringify(capture)])
 })

@@ -26,9 +26,12 @@ flowchart TD
 
 Patch the existing entry RVAs. The master stays a `0x198`-byte block, stored in `gMasterContext` and at offset 0, returned in `rax`.
 
-Retained readers keep the displacements in [types.md](types.md): the window at `+0x178`, size at `+0xa0` and `+0xa4`, the viewport at `+0xac` (`0x18` bytes, what `_GfxGetViewPort` copies), the argument word at `+0xa8`, the capability span below, dirty bytes `+0x128` and `+0x170` clear, the wireframe byte `+0x194` clear (checked in `_GfxSetRasterizerState` to force `0x1b01` `GL_LINE`; `gfx_apply_raster` explicitly refuses nonzero `+0x194`), default objects at `+0x80`, `+0x88`, and `+0x90`, and the fallback texture at `+0x98`. On success the current shader pointer at `+0x70` is null.
+Retained readers keep the displacements in [types.md](types.md): the window at `+0x178`, size at `+0xa0` and `+0xa4` (nonpositive `SDL_GetWindowSize` dimensions rejected before reporting success), the `0x18`-byte viewport record at `+0xac..+0xc3` (what `_GfxGetViewPort` copies; instruction disassembly confirms original `_GfxInit` never writes `+0xac..+0xc3` or calls `_GfxSetViewPort`, so zeroing the `0x198` master makes startup viewport deterministically `0`), the argument word at `+0xa8` (`handle+0x18` or `1`), the capability span below, dirty bytes `+0x128` and `+0x170` clear, the wireframe byte `+0x194` clear (checked in `_GfxSetRasterizerState` to force `0x1b01` `GL_LINE`; `gfx_apply_raster` explicitly refuses nonzero `+0x194`), default objects at `+0x80`, `+0x88`, and `+0x90`, and the fallback texture at `+0x98`. On success the current shader pointer at `+0x70` is null.
 
-On success the success byte is 1, and the master and every required backend-owned resource exist. The byte means those postconditions. It does not mean `_glewInit` succeeded. On failure the byte is clear and the returned allocation is safe for the caller cleanup the original return already expects. A Metal object created before the failure is released once. An engine header is either installed in the master or freed before return.
+On success the success byte is 1, and the master and every required backend-owned resource exist across three explicit ownership states:
+1. `None`: no owned master or backend resources.
+2. `Failed`: valid `0x198` master retained for caller cleanup (`0x149b835` `_GfxShutdown(master)` or fullscreen retry at `0x149ae0a`), with `*success = 0`, `+0x180 == nullptr`, all four header slots cleared, and no surviving backend context or layer.
+3. `Active`: valid backend context (`+0x180`) and all engine headers owned until `_GfxShutdown(master)`.
 
 ## Device, queue, and context
 
@@ -80,9 +83,9 @@ Engine headers keep the sizes and description offsets in [types.md](types.md). `
 
 `GetDefault*` descriptions, the objects `SOpenGL*::Init` used to build, and the snapshots at `+0xc`, `+0x30`, and `+0x54` are related and are not assumed byte-identical. `state.apply(force)` writes the logical state and those snapshots in the representation their surviving consumers already read. It derives that representation from the engine description. Force skips the redundant-state check. It does not copy a description onto a snapshot. Implementation fills only the snapshot fields a consumer of the defaults actually reads. Remaining blend and rasterizer fields stay unknown until a caller uses them. GPU encoder state and pipelines are configured later from that logical state.
 
-Do not call `GfxCreateTexture` for the fallback. That helper calls `_GfxCreateTexture`, which uploads through GL. Init stores a `0x44`-byte header at `+0x98`. It is the texture `_GfxSetTextures` substitutes for a null bind: one mip, not a render target, sampleable as that substitute. The [startup audit](e0d-live-patching-abi.md#image-and-entry-contracts) gives the original dimensions, pixel bytes, format and type ordinals. The Metal format mapping still requires evidence.
+Do not call `GfxCreateTexture` for the fallback. That helper calls `_GfxCreateTexture`, which uploads through GL. Init stores a `0x44`-byte header at `+0x98`. It is the texture `_GfxSetTextures` substitutes for a null bind: one mip, not a render target, sampleable as that substitute. The [startup audit](e0d-live-patching-abi.md#image-and-entry-contracts) resolves `(0xb, 0)` via `GetOpenGLTextureFormat` (`0x15ede78`) to `GL_RGBA8` (`0x8058`), `GL_BGRA` (`0x80e1`), `GL_UNSIGNED_BYTE` (`0x1401`), matching `MTLPixelFormatBGRA8Unorm` on little-endian macOS.
 
-The backend owns GPU references (`+0x180` holds `Eu4LiveMetalAdapter *` across master lifetime and is verified against the active adapter on `_GfxShutdown` only after checking `pthread_main_np()`, `g_context_active`, and `master == g_init.master`). `renderer/engine/gfx_init_metal.cpp` is the sole owner of the `0x44` engine fallback header layout and passes canonical `(engine_ptr, 4, 4)` dimensions to `create_fallback`. The master owns the engine headers init creates: the three default-state headers and the fallback header. Both partial-init rollback (`abort_fill`) and full shutdown (`_GfxShutdown`) share one atomic `shutdown_ctx` destruction path (`clear_and_free` invokes `eu4_live_metal_shutdown` strictly **before** deallocating the four engine headers) so no freed fallback pointer ever remains registered in backend metadata.
+The backend owns GPU references (`+0x180` holds `Eu4LiveMetalAdapter *` across `Active` master lifetime and is verified against the active adapter on `_GfxShutdown`). `renderer/engine/gfx_init_metal.cpp` is the sole owner of the `0x44` engine fallback header layout and calls direct typed operations on `Eu4LiveMetalAdapter *` (`eu4_live_metal_max_texture`, `eu4_live_metal_create_depth_state`, `eu4_live_metal_create_fallback(ctx, engine_ptr, 4, 4, ...)`, `eu4_live_metal_shutdown`). Both partial-init rollback and active `_GfxShutdown` destroy `ctx` strictly **before** deallocating the four engine headers so no freed fallback pointer ever remains registered in backend metadata.
 
 ## Services init calls
 
@@ -123,5 +126,4 @@ These are not prerequisites for this contract, and they are not declared irrelev
 - The wireframe pointer alias.
 - The meaning of the settings immediates and the unknown sample record bytes identified in [types](types.md#settings-object-written-by-_gfxgetgraphicssettings).
 - Blend and rasterizer enum tables beyond `GetDefault*`.
-- The fallback texture's format operand.
 - Whether any non-`_Gfx*` caller reads `+0x180` as GL.

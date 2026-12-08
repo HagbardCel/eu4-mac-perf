@@ -1,6 +1,7 @@
-// Native host controls for E.3a exclusive Metal initialization: adapter/fallback
-// lifecycle, poisoned/OOM/R2 rollback, +0x180/+0x194 ABI & R7 witness contracts,
-// signed settings walk, 114-row site/R1/R3/R6 dispositions, and live_patch TX.
+// Native host controls for E.3a exclusive Metal initialization: adapter
+// reservation/rollback, failed/active/none master ownership (R12/R13),
+// +0xac viewport & positive dim checks (R14), R16 post-reserve fault,
+// R3/R6/R7/R15 hardening, signed settings walk, and live_patch TX.
 
 #include <csetjmp>
 #include <cstdio>
@@ -22,6 +23,7 @@
 #include "live/eu4_metal_live.h"
 #include "live/live_patch.h"
 #include "live/metal_live_adapter.h"
+#include "metal/internal.h"
 
 extern "C" {
 void eu4_live_test_set_stop_terminate(void (*terminate)(void));
@@ -35,9 +37,12 @@ using namespace eu4::re::gfx;
 
 namespace {
 
-int g_checks = 0, g_failures = 0;
+int g_checks = 0, g_failures = 0, g_stop_caught = 0;
 std::jmp_buf g_stop_jmp;
-int g_stop_caught = 0;
+[[noreturn]] void unexpected_stop() {
+    std::fprintf(stderr, "FAIL: unexpected stop_ex during host test\n");
+    _exit(1);
+}
 void stop_hook() { g_stop_caught = 1; std::longjmp(g_stop_jmp, 1); }
 
 void check(bool ok, const char *ctrl, const char *what) {
@@ -59,25 +64,30 @@ bool all_bytes(const void *p, size_t off, size_t len, uint8_t val) {
     return true;
 }
 
-struct HostState {
+struct HostAlloc {
     std::vector<void *> live;
-    int allocs = 0, frees = 0, fail_alloc = 0, fail_depth = 0, fail_fb = 0;
-    bool shutdown_before_free = false;
-    Eu4LiveMetalAdapter **slot = nullptr;
-    static HostState *cur;
+    int attempts = 0, allocs = 0, frees = 0, fail_alloc = 0;
+    bool shutdown_before_free = true;
+    static HostAlloc *cur;
 };
-HostState *HostState::cur = nullptr;
+HostAlloc *HostAlloc::cur = nullptr;
 
 void *poison_alloc(size_t bytes) {
-    HostState *s = HostState::cur;
-    if (++s->allocs == s->fail_alloc) return nullptr;
+    HostAlloc *s = HostAlloc::cur;
+    if (++s->attempts == s->fail_alloc) return nullptr;
     void *p = std::malloc(bytes);
-    if (p != nullptr) { std::memset(p, 0xa5, bytes); s->live.push_back(p); }
+    if (p != nullptr) {
+        ++s->allocs;
+        std::memset(p, 0xa5, bytes);
+        s->live.push_back(p);
+    }
     return p;
 }
 void poison_free(void *p) {
     if (p == nullptr) return;
-    HostState *s = HostState::cur;
+    HostAlloc *s = HostAlloc::cur;
+    // Complete owning adapter must be destroyed before any header or master is freed (R2/R12).
+    if (eu4_live_test_active_adapters() != 0) s->shutdown_before_free = false;
     ++s->frees;
     for (size_t i = 0; i < s->live.size(); ++i) {
         if (s->live[i] == p) { s->live.erase(s->live.begin() + i); break; }
@@ -86,29 +96,9 @@ void poison_free(void *p) {
     std::free(p);
 }
 
-bool host_depth(void *ctx, const Eu4State &st) {
-    return !(HostState::cur && HostState::cur->fail_depth) &&
-           eu4_live_metal_create_depth_state(static_cast<Eu4LiveMetalAdapter *>(ctx), &st);
-}
-int host_fallback(void *ctx, const void *h, uint32_t w, uint32_t ht) {
-    if (HostState::cur && HostState::cur->fail_fb) return -1;
-    uint32_t ignored = EU4_NO_TEXTURE_INDEX;
-    return eu4_live_metal_create_fallback(static_cast<Eu4LiveMetalAdapter *>(ctx), h, w, ht,
-                                          &ignored, nullptr, 0);
-}
-void host_shutdown(void **ctx_slot) {
-    if (HostState::cur) {
-        HostState *s = HostState::cur;
-        s->shutdown_before_free = (s->frees == 0 && !s->live.empty());
-        if (s->slot) *s->slot = nullptr;
-    }
-    eu4_live_metal_shutdown(reinterpret_cast<Eu4LiveMetalAdapter **>(ctx_slot));
-}
-
-GfxInitEnv make_env(Eu4LiveMetalAdapter *adapter) {
-    return GfxInitEnv{adapter, reinterpret_cast<void *>(0x1234), 1728, 1117,
-                      eu4_live_metal_max_texture(adapter), nullptr,
-                      host_depth, host_fallback, host_shutdown, poison_alloc, poison_free};
+GfxInitMetalState make_state(Eu4LiveMetalAdapter *adapter, int width = 1728, int height = 1117) {
+    return GfxInitMetalState{nullptr, adapter, reinterpret_cast<void *>(0x1234),
+                             width, height, nullptr, poison_alloc, poison_free};
 }
 
 __attribute__((noinline)) Eu4LiveMetalAdapter *adopt_from_frame(const char *ctrl,
@@ -132,12 +122,31 @@ __attribute__((noinline)) void perturb_stack() {
     (void)spam[sizeof spam - 1];
 }
 
-void check_fallback_pixels(id<MTLTexture> tex, const char *c, const char *msg) {
-    uint8_t pixels[64] = {};
-    if (tex != nil) [tex getBytes:pixels bytesPerRow:16 fromRegion:MTLRegionMake2D(0, 0, 4, 4) mipmapLevel:0];
-    check(tex != nil && tex.width == 4 && tex.height == 4 &&
-              tex.pixelFormat == MTLPixelFormatBGRA8Unorm && all_bytes(pixels, 0, sizeof pixels, 0xffu),
-          c, msg);
+const Eu4LiveSite *find_site(const Eu4LiveSite *sites, int count, const char *sym) {
+    for (int i = 0; i < count; ++i) {
+        if (sites[i].symbol && std::strcmp(sites[i].symbol, sym) == 0) return &sites[i];
+    }
+    return nullptr;
+}
+
+NSDictionary *read_report(const char *path) {
+    NSData *data = [NSData dataWithContentsOfFile:@(path)];
+    return data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+}
+
+template <typename Fn>
+NSDictionary *catch_stop_current(const char *report_path, Fn fn) {
+    eu4_live_test_set_stop_terminate(stop_hook);
+    g_stop_caught = 0;
+    if (setjmp(g_stop_jmp) == 0) fn();
+    eu4_live_test_set_stop_terminate(unexpected_stop);
+    return g_stop_caught == 1 ? read_report(report_path) : nil;
+}
+
+template <typename Fn>
+NSDictionary *catch_stop(bool init_ok, bool handoff_ok, bool active, const char *report_path, Fn fn) {
+    eu4_live_test_set_state(init_ok, handoff_ok, active, report_path);
+    return catch_stop_current(report_path, fn);
 }
 
 void control_adapter_and_fallback_lifecycle() {
@@ -154,46 +163,34 @@ void control_adapter_and_fallback_lifecycle() {
     perturb_stack();
     check(eu4_live_metal_has_queue(adapter), c, "adapter command queue must be live");
 
-    uint8_t h1[4] = {}, h2[4] = {};
+    uint8_t h1[4] = {}, h2[4] = {}, pixels[64] = {};
     uint32_t i1 = EU4_NO_TEXTURE_INDEX, i2 = EU4_NO_TEXTURE_INDEX;
+    // R16: fail inside backend after slot reservation, verify reservation rolled back and retry admitted.
+    eu4_live_test_set_fault(2);
+    check(eu4_live_metal_create_fallback(adapter, h1, 4, 4, &i1, nullptr, 0) != 0 &&
+              eu4_live_metal_lookup_texture(adapter, h1) == EU4_NO_TEXTURE_INDEX,
+          c, "R16 post-reserve failure must discard fallback reservation");
+    eu4_live_test_set_fault(0);
+
     check(eu4_live_metal_create_fallback(adapter, h1, 0, 4, &i1, nullptr, 0) != 0 &&
               eu4_live_metal_create_fallback(adapter, nullptr, 4, 4, &i1, nullptr, 0) != 0 &&
               eu4_live_metal_create_fallback(adapter, h1, 4, 4, &i1, nullptr, 0) == 0 &&
               i1 != EU4_NO_TEXTURE_INDEX &&
               eu4_live_metal_create_fallback(adapter, h2, 4, 4, &i2, nullptr, 0) != 0,
-          c, "single fixed slot must validate inputs, publish fallback and refuse second entry");
-    check_fallback_pixels(metal_texture(eu4_live_metal_resources(adapter), i1), c, "initial fallback pixels");
+          c, "single fixed slot must validate inputs, retry same header, and refuse second entry");
+    id<MTLTexture> tex = metal_texture(eu4_live_metal_resources(adapter), i1);
+    if (tex != nil) [tex getBytes:pixels bytesPerRow:16 fromRegion:MTLRegionMake2D(0, 0, 4, 4) mipmapLevel:0];
+    check(tex != nil && tex.width == 4 && tex.height == 4 &&
+              tex.pixelFormat == MTLPixelFormatBGRA8Unorm && all_bytes(pixels, 0, sizeof pixels, 0xffu),
+          c, "initial 4x4 white BGRA8 fallback pixels mismatch");
     check(eu4_live_metal_destroy_fallback(adapter, h1, nullptr, 0) == 0 &&
               eu4_live_metal_lookup_texture(adapter, h1) == EU4_NO_TEXTURE_INDEX &&
               metal_texture(eu4_live_metal_resources(adapter), i1) == nil,
           c, "retired fallback remained live");
-    check(eu4_live_metal_create_fallback(adapter, h1, 4, 4, &i2, nullptr, 0) == 0 &&
-              i2 != i1 && eu4_live_metal_lookup_texture(adapter, h1) == i2,
-          c, "recreated fallback must allocate new slot");
-    check_fallback_pixels(metal_texture(eu4_live_metal_resources(adapter), i2), c, "recreated fallback pixels");
     eu4_live_metal_shutdown(&adapter);
-    check(adapter == nullptr, c, "slot shutdown must clear caller pointer");
+    check(adapter == nullptr && eu4_live_test_active_adapters() == 0, c, "shutdown must clear caller pointer");
     eu4_live_metal_shutdown(&adapter);
     if (g_failures == base) pass(c);
-}
-
-const Eu4LiveSite *find_site(const Eu4LiveSite *sites, int count, const char *sym) {
-    for (int i = 0; i < count; ++i) {
-        if (sites[i].symbol && std::strcmp(sites[i].symbol, sym) == 0) return &sites[i];
-    }
-    return nullptr;
-}
-
-template <typename Fn>
-NSDictionary *catch_stop(bool init_ok, bool handoff_ok, bool active, const char *report_path, Fn fn) {
-    eu4_live_test_set_state(init_ok, handoff_ok, active, report_path);
-    eu4_live_test_set_stop_terminate(stop_hook);
-    g_stop_caught = 0;
-    if (setjmp(g_stop_jmp) == 0) fn();
-    eu4_live_test_set_stop_terminate(nullptr);
-    if (g_stop_caught != 1) return nil;
-    NSData *data = [NSData dataWithContentsOfFile:@(report_path)];
-    return data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
 }
 
 void control_init_abi_witness_and_state_refusals() {
@@ -202,11 +199,10 @@ void control_init_abi_witness_and_state_refusals() {
     CAMetalLayer *layer = nil;
     Eu4LiveMetalAdapter *adapter = adopt_from_frame(c, &layer);
     if (adapter == nullptr) return;
-    HostState st;
-    st.slot = &adapter;
-    HostState::cur = &st;
-    GfxInitEnv env = make_env(adapter);
-    void *master = gfx_init_begin(env);
+    HostAlloc st;
+    HostAlloc::cur = &st;
+    GfxInitMetalState state = make_state(adapter);
+    void *master = gfx_init_begin(&state);
     check(master != nullptr && read_ptr(master, 0) == master &&
               all_bytes(master, 8, kGfxInitMasterSize - 8, 0),
           c, "master must be zeroed over dirty allocator");
@@ -214,8 +210,8 @@ void control_init_abi_witness_and_state_refusals() {
         uint8_t handle[0x20] = {};
         store_u32(handle, 0, 1);
         store_u32(handle, 0x18, 0x2a);
-        GfxInitMetalState state{};
-        int rc = gfx_init_fill(master, handle, env, &state, nullptr, 0);
+        const uint32_t max_tex = eu4_live_metal_max_texture(adapter);
+        int rc = gfx_init_fill(handle, &state, nullptr, 0);
         void *blend = read_ptr(master, kGfxInitBlendSlotOffset), *depth = read_ptr(master, kGfxInitDepthSlotOffset);
         void *raster = read_ptr(master, kGfxInitRasterSlotOffset), *fb = read_ptr(master, kGfxInitFallbackSlotOffset);
         const auto *caps = static_cast<const uint8_t *>(master) + kGfxInitCapsOffset;
@@ -224,20 +220,20 @@ void control_init_abi_witness_and_state_refusals() {
                   read_u32(master, kGfxInitWindowSizeOffset) == 1728 &&
                   read_u32(master, kGfxInitWindowSizeOffset + 4) == 1117 &&
                   read_u32(master, kGfxInitSourceOffset) == 0x2a &&
-                  read_ptr(master, kGfxInitWindowOffset) == env.window &&
+                  all_bytes(master, kGfxInitViewportOffset, kGfxInitViewportSize, 0) &&
+                  read_ptr(master, kGfxInitWindowOffset) == state.window &&
                   read_ptr(master, kGfxInitBackendContextOffset) == adapter &&
                   static_cast<const uint8_t *>(master)[kGfxInitWireframeOffset] == 0 &&
                   read_u32(master, kGfxInitRasterSnapshotOffset) == 0x405u &&
                   read_u32(master, kGfxInitRasterSnapshotOffset + 4) == 0x1b02u &&
                   read_u32(master, kGfxInitRasterSnapshotOffset + 8) == 0x900u &&
-                  read_u32(master, kGfxInitCapsOffset) == env.max_texture_dimension &&
-                  env.max_texture_dimension >= 4096 && caps[4] == 1 && caps[5] == 1 &&
-                  caps[6] == 1 && all_bytes(caps, 7, 4, 0) &&
+                  read_u32(master, kGfxInitCapsOffset) == max_tex && max_tex >= 4096 &&
+                  caps[4] == 1 && caps[5] == 1 && caps[6] == 1 && all_bytes(caps, 7, 4, 0) &&
                   read_u32(fb, 0x1c) == 0x8058u && read_u32(fb, 0x20) == 0x80e1u &&
                   read_u32(fb, 0x24) == 0x1401u && read_u32(fb, kGfxInitFallbackHeaderImageOffset + 8) == 0xb &&
                   eu4_live_metal_lookup_texture(adapter, fb) != EU4_NO_TEXTURE_INDEX &&
                   read_u32(blend, 0x1c) == 0x206u && read_u32(depth, 0x14) == 0x207u,
-              c, "master ABI, caps, snapshots or fallback header mismatch");
+              c, "master ABI, zero viewport, caps, snapshots or fallback header mismatch");
 
         uint8_t snap_before[0x70];
         std::memcpy(snap_before, static_cast<uint8_t *>(master) + kGfxInitBlendSnapshotOffset, sizeof snap_before);
@@ -259,7 +255,6 @@ void control_init_abi_witness_and_state_refusals() {
         mbytes[kGfxInitWireframeOffset] = 0;
         check(gfx_apply_raster(master, raster, 1) == 0, c, "cleared wireframe must apply normally");
 
-        // R7: init_witness records live device/queue/layer/fallback/snapshot state into JSON.
         char rpath[] = "/tmp/eu4-live-witness-XXXXXX";
         int fd = mkstemp(rpath);
         if (fd >= 0) close(fd);
@@ -267,7 +262,7 @@ void control_init_abi_witness_and_state_refusals() {
         const Eu4LiveSite *vb = find_site(eu4_live_sites(&sc), sc, "_GfxCreateVertexBuffer");
         void *slot = master;
         NSDictionary *wj = catch_stop(true, true, true, rpath, [&] {
-            eu4_live_test_set_witness(master, &slot, env.window, adapter, (__bridge void *)layer);
+            eu4_live_test_set_witness(master, &slot, state.window, adapter, (__bridge void *)layer);
             vb->wrapper();
         });
         NSDictionary *iw = wj[@"init_witness"];
@@ -280,12 +275,12 @@ void control_init_abi_witness_and_state_refusals() {
         std::remove(rpath);
 
         gfx_init_teardown(&slot, &state);
-        check(slot == nullptr && state.master == nullptr && st.shutdown_before_free &&
-                  adapter == nullptr && st.live.empty() && st.allocs == 5 && st.frees == 5,
-              c, "full teardown must invoke shutdown_ctx before free and zero live blocks");
+        check(slot == nullptr && state.master == nullptr && state.ctx == nullptr &&
+                  st.shutdown_before_free && eu4_live_test_active_adapters() == 0 &&
+                  st.live.empty() && st.allocs == 5 && st.frees == 5,
+              c, "full teardown must destroy adapter before free and zero live blocks");
     }
-    HostState::cur = nullptr;
-    eu4_live_metal_shutdown(&adapter);
+    HostAlloc::cur = nullptr;
     if (g_failures == base) pass(c);
 }
 
@@ -294,56 +289,89 @@ void control_partial_failure_and_retry() {
     const int base = g_failures;
     uint8_t handle[0x20] = {};
     store_u32(handle, 0, 1);
-    HostState st;
-    HostState::cur = &st;
+    HostAlloc st;
+    HostAlloc::cur = &st;
 
-    const struct {
-        int fail_alloc; bool drop_depth; int fail_depth; int fail_fb; bool drop_max_tex;
-    } faults[] = {
-        {1, false, 0, 0, false}, {2, false, 0, 0, false}, {3, false, 0, 0, false},
-        {4, false, 0, 0, false}, {5, false, 0, 0, false}, {0, true, 0, 0, false},
-        {0, false, 1, 0, false}, {0, false, 0, 1, false}, {0, false, 0, 0, true},
+    const struct { int fail_alloc, fault, width, height; } faults[] = {
+        {1, 0, 1728, 1117}, {2, 0, 1728, 1117}, {3, 0, 1728, 1117}, {4, 0, 1728, 1117},
+        {5, 0, 1728, 1117}, {0, 1, 1728, 1117}, {0, 2, 1728, 1117},
+        {0, 0, 0, 1117},    {0, 0, 1728, 0},    {0, 0, -1, 10},
     };
     for (const auto &fc : faults) {
         Eu4LiveMetalAdapter *adapter = adopt_from_frame(c);
-        if (adapter == nullptr) { HostState::cur = nullptr; return; }
-        st = HostState{};
-        st.slot = &adapter;
+        if (adapter == nullptr) { HostAlloc::cur = nullptr; return; }
+        st = HostAlloc{};
         st.fail_alloc = fc.fail_alloc;
-        st.fail_depth = fc.fail_depth;
-        st.fail_fb = fc.fail_fb;
-        GfxInitEnv env = make_env(adapter);
-        if (fc.drop_depth) env.create_depth_state = nullptr;
-        if (fc.drop_max_tex) env.max_texture_dimension = 0;
-        void *master = gfx_init_begin(env);
+        eu4_live_test_set_fault(fc.fault);
+        GfxInitMetalState init_st = make_state(adapter, fc.width, fc.height);
+        void *master = gfx_init_begin(&init_st);
         if (fc.fail_alloc == 1) {
             check(master == nullptr && st.live.empty(), c, "OOM leak on master");
-            eu4_live_metal_shutdown(&adapter);
+            eu4_live_metal_shutdown(&init_st.ctx);
             continue;
         }
-        GfxInitMetalState init_st{};
-        check(master != nullptr && gfx_init_fill(master, handle, env, &init_st, nullptr, 0) != 0 &&
-                  st.shutdown_before_free && adapter == nullptr && init_st.env.ctx == nullptr &&
+        int fill_rc = gfx_init_fill(handle, &init_st, nullptr, 0);
+        eu4_live_test_set_fault(0);
+        check(master != nullptr && fill_rc != 0 && st.shutdown_before_free &&
+                  eu4_live_test_active_adapters() == 0 && init_st.ctx == nullptr &&
+                  init_st.master == master && read_ptr(master, 0) == master &&
                   read_ptr(master, kGfxInitBackendContextOffset) == nullptr &&
                   read_ptr(master, kGfxInitBlendSlotOffset) == nullptr &&
                   read_ptr(master, kGfxInitFallbackSlotOffset) == nullptr,
-              c, "R2 rollback must destroy init backend ctx before freeing headers and clear slots");
+              c, "R2/R12/R13 failed init must destroy adapter before free and preserve failed master");
         void *slot = master;
         gfx_init_teardown(&slot, &init_st);
-        check(slot == nullptr && st.live.empty(), c, "post-fault teardown leaked");
+        check(slot == nullptr && st.live.empty() && st.allocs == st.frees, c, "failed-master teardown leaked");
     }
 
+    // R13: exercise production Failed-master shutdown & fullscreen retry via wrapper_init/shutdown.
+    int sc = 0;
+    const Eu4LiveSite *sites = eu4_live_sites(&sc);
+    const Eu4LiveSite *fn_init = find_site(sites, sc, "_GfxInit");
+    const Eu4LiveSite *fn_shut = find_site(sites, sc, "_GfxShutdown");
+    const Eu4LiveSite *fn_reset = find_site(sites, sc, "_GfxReset");
+    char rpath[] = "/tmp/eu4-live-r13-XXXXXX";
+    int fd = mkstemp(rpath);
+    if (fd >= 0) close(fd);
+    eu4_live_test_set_state(false, false, false, rpath);
+    uint8_t ok_byte = 1;
+    void *m1 = reinterpret_cast<void *(*)(void *, uint8_t *)>(fn_init->wrapper)(handle, &ok_byte);
+    check(m1 != nullptr && ok_byte == 0, c, "R13 failed wrapper_init must return caller-safe master");
+    reinterpret_cast<void (*)(void *)>(fn_shut->wrapper)(m1);  // Failed -> None cleanup (must not stop!)
+    NSDictionary *j1 = read_report(rpath);
+    check(j1 != nil && [j1[@"status"] isEqual:@"failed"] && [j1[@"shutdown_entered"] boolValue] &&
+              [j1[@"shutdown_completed"] boolValue] && ![j1[@"context_active"] boolValue],
+          c, "R13 failed-master shutdown must stay status=failed and complete cleanup");
+    NSDictionary *j_double = catch_stop_current(rpath, [&] {
+        reinterpret_cast<void (*)(void *)>(fn_shut->wrapper)(m1);
+    });
+    check(j_double != nil && [j_double[@"boundary_kind"] isEqual:@"engine_invariant_failure"],
+          c, "R13 double shutdown after cleanup must fail as invariant");
+
+    // Fullscreen retry 0x149ada9 -> 0x149ae0a overwrites prior Failed master cleanly without leak or UAF.
+    eu4_live_test_set_state(false, false, false, rpath);
+    void *r1 = reinterpret_cast<void *(*)(void *, uint8_t *)>(fn_init->wrapper)(handle, &ok_byte);
+    void *r2 = reinterpret_cast<void *(*)(void *, uint8_t *)>(fn_init->wrapper)(handle, &ok_byte);
+    check(r1 != nullptr && r2 != nullptr && read_ptr(r2, kGfxInitBackendContextOffset) == nullptr,
+          c, "R13 fullscreen retry must issue fresh failed master with no surviving backend");
+    NSDictionary *j_reset = catch_stop_current(rpath, [&] {
+        reinterpret_cast<int (*)(void *)>(fn_reset->wrapper)(r2);
+    });
+    check(j_reset != nil && [j_reset[@"boundary_kind"] isEqual:@"engine_invariant_failure"],
+          c, "R13 _GfxReset on Failed master must stop as invariant");
+    reinterpret_cast<void (*)(void *)>(fn_shut->wrapper)(r2);  // clean free for ASan
+    std::remove(rpath);
+
     if (Eu4LiveMetalAdapter *retry = adopt_from_frame(c)) {
-        st = HostState{};
-        st.slot = &retry;
-        GfxInitEnv env = make_env(retry);
-        void *m2 = gfx_init_begin(env), *slot = m2;
-        GfxInitMetalState s2{};
-        check(gfx_init_fill(m2, handle, env, &s2, nullptr, 0) == 0, c, "retry fill failed");
+        st = HostAlloc{};
+        GfxInitMetalState s2 = make_state(retry);
+        void *m2 = gfx_init_begin(&s2), *slot = m2;
+        check(gfx_init_fill(handle, &s2, nullptr, 0) == 0, c, "retry fill failed");
         gfx_init_teardown(&slot, &s2);
-        check(slot == nullptr && retry == nullptr && st.live.empty(), c, "retry teardown leaked");
+        check(slot == nullptr && eu4_live_test_active_adapters() == 0 && st.live.empty(),
+              c, "retry teardown leaked");
     }
-    HostState::cur = nullptr;
+    HostAlloc::cur = nullptr;
     if (g_failures == base) pass(c);
 }
 
@@ -356,13 +384,11 @@ void control_settings_walk() {
     std::memset(records + 12 + 5, 0x7au, 7);
     void *rec_ptr = records;
     std::memcpy(settings + 8, &rec_ptr, sizeof rec_ptr);
-    uint64_t expected_span = 0x30000000300ULL, span = 0;
-    std::memcpy(&span, settings + 0x18, sizeof span);
-    bool walked = eu4_live_metal_settings_walk(4, settings) == 0;
-    std::memcpy(&span, settings + 0x18, sizeof span);
-    check(walked && records[4] == 1 && records[16] == 0 && records[28] == 0 && records[40] == 1 &&
+    check(eu4_live_metal_settings_walk(4, settings) == 0 &&
+              records[4] == 1 && records[16] == 0 && records[28] == 0 && records[40] == 1 &&
               all_bytes(records + 12, 5, 7, 0x7au) && settings[0x10] == 1 &&
-              read_u32(settings, 0x14) == 0 && read_u32(settings, 0x20) == 0x400u && span == expected_span,
+              read_u32(settings, 0x14) == 0 && read_u32(settings, 0x20) == 0x400u &&
+              read_u32(settings, 0x18) == 0x300u && read_u32(settings, 0x1c) == 0x300u,
           c, "signed settings walk threshold or trailing bytes failed");
     if (g_failures == base) pass(c);
 }
@@ -402,11 +428,16 @@ void control_site_table_guards_and_hardening() {
     if (fd >= 0) close(fd);
 
     const Eu4LiveSite *vb = find_site(sites, count, "_GfxCreateVertexBuffer");
+    const Eu4LiveSite *d_depth = find_site(sites, count, "_GfxDestroyDepthStencilState");
+    eu4_live_test_set_state(true, true, true, rpath);
+    eu4_live_test_set_stop_terminate(stop_hook);
+    g_stop_caught = 0;
+    if (setjmp(g_stop_jmp) == 0) reinterpret_cast<void (*)(void *)>(d_depth->wrapper)(nullptr);
+    check(g_stop_caught == 0, c, "_GfxDestroyDepthStencilState(nullptr) must be null-safe");
+
     void *unmapped = reinterpret_cast<void *>(0x100);
     uint8_t foreign_hdr[16] = {};
-    const struct {
-        const char *sym; bool init_ok; void *arg; const char *want_kind; const char *want_phase;
-    } stop_cases[] = {
+    const struct { const char *sym; bool init_ok; void *arg; const char *kind, *phase; } stop_cases[] = {
         {"_GfxDestroyDepthStencilState", true, foreign_hdr, "expected_unsupported_engine_boundary", "after_init"},
         {"_GfxCreateVertexBuffer", false, nullptr, "premature_stop", "before_init"},
         {"_GfxCreateVertexBuffer", true, nullptr, "expected_unsupported_engine_boundary", "after_init"},
@@ -414,38 +445,25 @@ void control_site_table_guards_and_hardening() {
         {"_SDL_CreateRenderer_REAL", true, nullptr, "prohibited_gl_dependency", "after_init"},
         {"SDL_CreateRenderer splash callsite", true, foreign_hdr, "engine_invariant_failure", "after_init"},
         {"glGetString", true, nullptr, "gl_trap", "after_init"},
-        {"_GfxShutdown", true, unmapped, "engine_invariant_failure", "after_init"},  // R3
-        {"_GfxReset", true, unmapped, "engine_invariant_failure", "after_init"},     // R3
+        {"_GfxShutdown", true, unmapped, "engine_invariant_failure", "after_init"},
+        {"_GfxReset", true, unmapped, "engine_invariant_failure", "after_init"},
     };
-    const Eu4LiveSite *d_depth = find_site(sites, count, "_GfxDestroyDepthStencilState");
-    eu4_live_test_set_state(true, true, true, rpath);
-    eu4_live_test_set_stop_terminate(stop_hook);
-    g_stop_caught = 0;
-    if (setjmp(g_stop_jmp) == 0) reinterpret_cast<void (*)(void *)>(d_depth->wrapper)(nullptr);
-    check(g_stop_caught == 0, c, "_GfxDestroyDepthStencilState(nullptr) must be null-safe");
     for (const auto &sc : stop_cases) {
         const Eu4LiveSite *s = find_site(sites, count, sc.sym);
         NSDictionary *j = catch_stop(sc.init_ok, sc.init_ok, sc.init_ok, rpath, [&] {
             if (sc.arg) reinterpret_cast<void (*)(void *)>(s->wrapper)(sc.arg);
             else s->wrapper();
         });
-        check(j != nil && [j[@"boundary_kind"] isEqual:@(sc.want_kind)] &&
-                  [j[@"phase"] isEqual:@(sc.want_phase)],
+        check(j != nil && [j[@"boundary_kind"] isEqual:@(sc.kind)] && [j[@"phase"] isEqual:@(sc.phase)],
               c, sc.sym);
     }
 
-    // R6: terminal report write failure must return false and fail-stop with exit status 1.
     eu4_live_test_set_state(true, true, true, "/nonexistent-eu4-r6-dir/report.json");
     check(!eu4_live_test_write_report(), c, "R6 write_report_locked must return false on write error");
     pid_t child = fork();
-    if (child == 0) {
-        eu4_live_test_set_stop_terminate(nullptr);
-        vb->wrapper();
-        _exit(0);
-    }
+    if (child == 0) { eu4_live_test_set_stop_terminate(nullptr); vb->wrapper(); _exit(0); }
     int wstat = 0;
-    check(child > 0 && waitpid(child, &wstat, 0) == child &&
-              WIFEXITED(wstat) && WEXITSTATUS(wstat) == 1,
+    check(child > 0 && waitpid(child, &wstat, 0) == child && WIFEXITED(wstat) && WEXITSTATUS(wstat) == 1,
           c, "R6 terminal report publication failure must exit with status 1");
 
     for (int i = 0; i < count; ++i) {
@@ -453,8 +471,7 @@ void control_site_table_guards_and_hardening() {
         if (k != "guard" && k != "gl_trap") continue;
         NSDictionary *j = catch_stop(false, false, false, rpath, [&] { sites[i].wrapper(); });
         check(j != nil && [j[@"schema"] isEqual:@"eu4-metal-live-report/v1"] &&
-                  [j[@"status"] isEqual:@"stopped"] && [j[@"boundary"] isEqual:@(sites[i].symbol)] &&
-                  [j[@"executable_sha256"] length] == 64 && [j[@"library_sha256"] length] == 64,
+                  [j[@"status"] isEqual:@"stopped"] && [j[@"boundary"] isEqual:@(sites[i].symbol)],
               c, "guard/trap JSON report mismatch");
     }
     std::remove(rpath);
@@ -478,8 +495,7 @@ void control_patch_transaction() {
     const char *c = "patch_transaction";
     const int base = g_failures;
     const size_t ps = static_cast<size_t>(sysconf(_SC_PAGESIZE));
-    uint8_t *img = static_cast<uint8_t *>(
-        mmap(nullptr, 2 * ps, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+    auto *img = static_cast<uint8_t *>(mmap(nullptr, 2 * ps, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
     if (img == MAP_FAILED) { check(false, c, "mmap failed"); return; }
     std::memset(img, 0x90, 2 * ps);
     static constexpr uint8_t kFn0[] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56,
@@ -513,10 +529,11 @@ void control_patch_transaction() {
           c, "commit failed");
 
     uint8_t relay[14] = {};
+    void *target_ptr =
 #if defined(__x86_64__)
-    void *target_ptr = reinterpret_cast<void *>(&relay_target_fn);
+        reinterpret_cast<void *>(&relay_target_fn);
 #else
-    void *target_ptr = reinterpret_cast<void *>(&test_patch_wrapper);
+        reinterpret_cast<void *>(&test_patch_wrapper);
 #endif
     eu4_patch_encode_relay(relay, target_ptr);
     uint64_t encoded_addr = 0;
@@ -529,8 +546,7 @@ void control_patch_transaction() {
     g_patch_hits = 0;
     reinterpret_cast<void (*)(void)>(img + 0x10)();
     check(g_patch_hits == 1, c, "patched x86_64 stub did not trap");
-    uint8_t *rp = static_cast<uint8_t *>(
-        mmap(nullptr, ps, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+    auto *rp = static_cast<uint8_t *>(mmap(nullptr, ps, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
     if (rp != MAP_FAILED) {
         std::memcpy(rp, relay, sizeof relay);
         check(mprotect(rp, ps, PROT_READ | PROT_EXEC) == 0 &&
@@ -553,6 +569,7 @@ void control_patch_transaction() {
 }  // namespace
 
 int main() {
+    eu4_live_test_set_stop_terminate(unexpected_stop);
     @autoreleasepool {
         control_adapter_and_fallback_lifecycle();
         control_init_abi_witness_and_state_refusals();

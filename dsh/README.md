@@ -135,18 +135,25 @@ Its fixed module root and bound environment are not a general privileged
 command interface; if the deployment cannot establish that separation, run
 qualification manually instead.
 
-Rendering acquisition is opt-in. The operator adds `--live-capture-lib` and
-`--live-display-procedure` to the existing live bindings. The procedure takes
+Rendering acquisition is opt-in. The operator adds `--live-capture-lib`,
+`--live-display-procedure`, and optionally `--live-capture-mode` (`gl` default,
+or `metal-live` when binding `libeu4-metal-live.dylib`) to the existing live
+bindings. For exclusive Metal startup (`--live-capture-mode metal-live`),
+prepare the request with `tools.capture prepare --metal` and invoke the
+same launcher with `--live-capture-mode metal-live --live-capture-lib .../libeu4-metal-live.dylib`.
+The procedure takes
 a separate clean checkout at `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`.
 The trusted integration checkout needs the normal arm64 GL host for
-capture admission. The operator approves the capture library, window probe,
+GL capture admission. The operator approves the capture library, window probe,
 display libraries and executable by digest. `--live-timeout` bounds one launch
 to 15–120 seconds and the DSH session deadline can shorten it.
 
-Prepare the request with `tools.capture prepare` and the operator-bound
+Prepare the request with `tools.capture prepare` (adding `--metal` for
+`metal-live`) and the operator-bound
 executable and capture library. Call `eu4_capture` with that directory's
 workspace-relative path. The worker snapshots the request into a fresh
-`research/dsh-capture-*/acquisition` directory, acquires the host-wide
+`research/dsh-capture-*/acquisition` (or `research/dsh-metal-*/metal-live` for
+`metal-live`) directory, acquires the host-wide
 lease, checks the established BetterDisplay, and invokes the existing direct
 owner. The worker refuses an unqualified display without configuring it.
 It returns the retained acquisition path and verification disposition. Each

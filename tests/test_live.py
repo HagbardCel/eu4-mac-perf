@@ -88,29 +88,22 @@ class LiveMetalTests(unittest.TestCase):
         scratch = support.scratch(self, prefix="live-interpose-")
         src, exe = scratch / "gl_probe.c", scratch / "gl_probe"
         src.write_text(
-            "#include <stdio.h>\n#include <stdlib.h>\n"
-            "#include <OpenGL/OpenGL.h>\n#include <OpenGL/gl.h>\n"
-            "int main(void) {\n"
-            "  if (getenv(\"EU4_CALL_GL\")) {\n"
+            "#include <stdio.h>\n#include <stdlib.h>\n#include <OpenGL/OpenGL.h>\n#include <OpenGL/gl.h>\n"
+            "int main(void) {\n  if (getenv(\"EU4_CALL_GL\")) {\n"
             "    CGLPixelFormatAttribute a[] = {kCGLPFARendererID, (CGLPixelFormatAttribute)0x20400, 0};\n"
             "    CGLPixelFormatObj pf = NULL; GLint np = 0; CGLContextObj ctx = NULL;\n"
             "    if (CGLChoosePixelFormat(a, &pf, &np) == kCGLNoError && pf &&\n"
             "        CGLCreateContext(pf, NULL, &ctx) == kCGLNoError && ctx) CGLSetCurrentContext(ctx);\n"
-            "    puts(\"BEFORE\"); fflush(stdout);\n"
-            "    (void)glGetString(0x1f02);\n"
-            "    puts(\"AFTER\");\n"
+            "    puts(\"BEFORE\"); fflush(stdout); (void)glGetString(0x1f02); puts(\"AFTER\");\n"
             "  }\n  return 42;\n}\n")
         subprocess.run(["clang", "-DGL_SILENCE_DEPRECATION", "-arch", "x86_64",
                         str(src), "-o", str(exe), "-framework", "OpenGL"], check=True)
-
         base = subprocess.run([str(exe)], env={"PATH": "/usr/bin:/bin", "EU4_CALL_GL": "1"},
                               capture_output=True, text=True, timeout=30)
         self.assertEqual((base.returncode, base.stdout), (42, "BEFORE\nAFTER\n"))
-
-        trapped = subprocess.run(
-            [str(exe)], env={"PATH": "/usr/bin:/bin", "EU4_CALL_GL": "1",
-                             "DYLD_INSERT_LIBRARIES": str(dylib)},
-            capture_output=True, text=True, timeout=30)
+        trapped = subprocess.run([str(exe)], env={"PATH": "/usr/bin:/bin", "EU4_CALL_GL": "1",
+                                                  "DYLD_INSERT_LIBRARIES": str(dylib)},
+                                 capture_output=True, text=True, timeout=30)
         self.assertEqual((trapped.returncode, trapped.stdout), (0, "BEFORE\n"), trapped.stderr)
 
         cfg, exe_sha, lib_sha = scratch / "req.json", sha256_file(exe), sha256_file(dylib)
@@ -120,17 +113,16 @@ class LiveMetalTests(unittest.TestCase):
             cfg.write_text(json.dumps({
                 "schema": "eu4-metal-live/v1", "report_path": str(rep_path),
                 "executable_sha256": expect_exe, "library_sha256": lib_sha}))
-            rejected = subprocess.run(
-                [str(exe)], env={"PATH": "/usr/bin:/bin", "DYLD_INSERT_LIBRARIES": str(dylib),
-                                 "EU4_METAL_LIVE_CONFIG": str(cfg)},
-                capture_output=True, text=True, timeout=30)
+            rejected = subprocess.run([str(exe)], env={"PATH": "/usr/bin:/bin",
+                                                       "DYLD_INSERT_LIBRARIES": str(dylib),
+                                                       "EU4_METAL_LIVE_CONFIG": str(cfg)},
+                                      capture_output=True, text=True, timeout=30)
             self.assertEqual(rejected.returncode, 1)
             doc = json.loads(rep_path.read_text())
             self.assertEqual((doc["schema"], doc["status"], doc["boundary_kind"],
                               doc["executable_sha256"], doc["library_sha256"],
                               doc["executable_identity_verified"]),
-                             ("eu4-metal-live-report/v1", "failed", "shim_failed",
-                              exe_sha, lib_sha, False))
+                             ("eu4-metal-live-report/v1", "failed", "shim_failed", exe_sha, lib_sha, False))
             if msg_frag:
                 self.assertIn(msg_frag, rejected.stderr)
 
@@ -144,7 +136,6 @@ class LiveMetalTests(unittest.TestCase):
                 "executable": {"sha256": "e"}, "library": {"sha256": "l"}}),
             {"schema": "eu4-metal-live/v1", "report_path": "/tmp/r.json",
              "executable_sha256": "e", "library_sha256": "l"})
-
         req_dir = scratch / "req"
         req = capture.prepare(req_dir, executable=exe, library=lib, metal=True)
         self.assertEqual((req["mode"], req["selection"]), ("metal-live", {"initialization_only": True}))
@@ -153,8 +144,7 @@ class LiveMetalTests(unittest.TestCase):
         with self.assertRaisesRegex(capture.CaptureError, "not runtime_environment"):
             capture.runtime_environment(req_dir)
         with self.assertRaisesRegex(capture.CaptureError, "excluded from protected"):
-            capture.stage_evidence(req_dir, scratch / "stage", name="metal-bad",
-                                   acquisition_revision="a" * 40)
+            capture.stage_evidence(req_dir, scratch / "stage", name="metal-bad", acquisition_revision="a" * 40)
         problems: list[str] = []
         capture._verify_request(dict(req, mode="metal-live-e3a"), problems, False)
         self.assertIn("mode is not supported", " ".join(problems))
@@ -167,45 +157,36 @@ class LiveMetalTests(unittest.TestCase):
         scratch = support.scratch(self, prefix=f"metal-mock-{name}-").resolve()
         exe, lib, place, iso, target, out, _settings, prepared, request = (
             support.mock_process_fixture(scratch, library_name="lib.dylib"))
-        prepared.update({"format": 1, "mode": "metal-live",
-                         "selection": {"initialization_only": True}})
+        prepared.update({"format": 1, "mode": "metal-live", "selection": {"initialization_only": True}})
         exe_sha, lib_sha = prepared["executable"]["sha256"], prepared["library"]["sha256"]
         clock = [0.0]
         if exit_on_start is None and exit_after_polls is None and not expire_deadline and \
                 second_probe_drop is None and payload is not None and payload.get("status") in ("stopped", "shutdown"):
             exit_after_polls = 2
-
-        class FakeGame:
-            pid = 51515
-            def __init__(self):
-                self.polls, self.code = 0, None
-                if payload is not None and second_probe_drop is None:
-                    doc = dict(payload)
-                    doc.setdefault("request_sha256", sha256_file(out / "metal-live-config.json"))
-                    doc.setdefault("executable_sha256", exe_sha)
-                    doc.setdefault("library_sha256", lib_sha)
-                    (out / "milestone-report.json").write_text(json.dumps(doc))
-            def poll(self):
-                self.polls += 1
-                if exit_on_start is not None:
-                    return exit_on_start
-                if exit_after_polls is not None and self.polls >= exit_after_polls:
-                    return exit_code
-                if expire_deadline and self.polls >= 2:
-                    clock[0] = 25.0
-                return self.code
-            def terminate(self):
-                self.code = -signal.SIGTERM
-            def wait(self, timeout=None):
-                return self.code or 0
-
         base_run = support.fake_process_run(lib, place, iso, placed=placed, loaded=loaded)
-        probe_calls = [0]
-        holder: list[FakeGame] = []
+        probe_calls, holder = [0], []
+
+        def on_init():
+            if payload is not None and second_probe_drop is None:
+                doc = dict(payload)
+                doc.setdefault("request_sha256", sha256_file(out / "metal-live-config.json"))
+                doc.setdefault("executable_sha256", exe_sha)
+                doc.setdefault("library_sha256", lib_sha)
+                (out / "milestone-report.json").write_text(json.dumps(doc))
+
+        def on_poll(game):
+            if exit_on_start is not None:
+                return exit_on_start
+            if exit_after_polls is not None and game.polls >= exit_after_polls:
+                return exit_code
+            if expire_deadline and game.polls >= 2:
+                clock[0] = 25.0
+            return game.code
 
         def spawn_game(*_a, **_kw):
-            holder.append(FakeGame())
-            return holder[0]
+            game = support.FakeGame(51515, on_poll=on_poll, on_init=on_init)
+            holder.append(game)
+            return game
 
         def wrapped_run(cmd, **kw):
             if second_probe_drop is not None and cmd[0] != "/usr/sbin/lsof":
@@ -231,12 +212,12 @@ class LiveMetalTests(unittest.TestCase):
                 prepared, request, out, executable=exe, library=lib, duration=30,
                 lease_fds=(1,), display_env={"EU4_DISPLAY_MODE": "background"},
                 cancelled=(lambda: True) if cancelled else None)
-            self.assertFalse(capture.verify(out)["ok"])  # R4: requires display-restoration.json
+            self.assertFalse(capture.verify(out)["ok"])
             (out / "display-restoration.json").write_text(_restoration_doc())
             cold = capture.verify(out)
-        self.assertFalse(receipt.keys() & MIRRORED_NATIVE_KEYS)  # S23: no mirrored native report fields
-        self.assertEqual(receipt["request_sha256"], sha256_file(out / "request.json"))
-        self.assertEqual(receipt["config_sha256"], sha256_file(out / "metal-live-config.json"))
+        self.assertFalse(receipt.keys() & MIRRORED_NATIVE_KEYS)
+        self.assertEqual((receipt["request_sha256"], receipt["config_sha256"]),
+                         (sha256_file(out / "request.json"), sha256_file(out / "metal-live-config.json")))
         self.assertEqual((cold["ok"], cold["protocol_outcome"]),
                          (receipt["ok"], receipt["protocol_outcome"]), (name, cold, receipt))
         return out, exe, receipt, prepared
@@ -244,15 +225,14 @@ class LiveMetalTests(unittest.TestCase):
     def test_metal_settlement_and_cold_verify(self):
         cases = [
             ("pre_window_stop", _clean_report(
-                status="stopped", init_succeeded=False, handoff_verified=False,
-                context_active=False, phase="before_init",
-                boundary_kind="gl_trap", boundary="glGetString", gl_trap_count=1),
+                status="stopped", init_succeeded=False, handoff_verified=False, context_active=False,
+                phase="before_init", boundary_kind="gl_trap", boundary="glGetString", gl_trap_count=1),
              dict(placed=False, exit_after_polls=2, exit_code=2), False, "pre_window_diagnostic_stop"),
-            ("bad_exe_hash", _clean_report(executable_sha256="wrong", status="shutdown",
-                                           context_active=False, shutdown_entered=True, shutdown_completed=True),
+            ("bad_exe_hash", _clean_report(executable_sha256="wrong", status="shutdown", context_active=False,
+                                           shutdown_entered=True, shutdown_completed=True),
              dict(exit_after_polls=2), False, "missing_report"),
-            ("bad_req_hash", _clean_report(request_sha256="0" * 64, status="shutdown",
-                                           context_active=False, shutdown_entered=True, shutdown_completed=True),
+            ("bad_req_hash", _clean_report(status="shutdown", context_active=False,
+                                           shutdown_entered=True, shutdown_completed=True),
              dict(exit_after_polls=2), False, "missing_report"),
             ("unexpected_exit", _clean_report(status="initialized"),
              dict(exit_after_polls=2, exit_code=0), False, "unexpected_exit"),
@@ -264,8 +244,8 @@ class LiveMetalTests(unittest.TestCase):
                 boundary_kind="gl_trap", boundary="glClear", gl_trap_count=1),
              {}, False, "prohibited_gl_dependency"),
             ("engine_invariant_failure", _clean_report(
-                boundary_kind="engine_invariant_failure", boundary="_GfxShutdown",
-                invariant_failure_count=1), {}, False, "engine_invariant_failure"),
+                boundary_kind="engine_invariant_failure", boundary="_GfxShutdown", invariant_failure_count=1),
+             {}, False, "engine_invariant_failure"),
             ("premature_stop", _clean_report(
                 init_succeeded=False, handoff_verified=False, context_active=False,
                 phase="before_init", boundary_kind="premature_stop", premature_stop_count=1),
@@ -274,18 +254,22 @@ class LiveMetalTests(unittest.TestCase):
             ("accepted_continuation", _clean_report(), {}, True, "accepted_continuation"),
             ("accepted_bounded_init", _clean_report(
                 status="initialized", boundary_kind=None, boundary_disposition=None,
-                boundary=None, boundary_rva=None),
-             dict(expire_deadline=True), True, "accepted_bounded_init"),
+                boundary=None, boundary_rva=None), dict(expire_deadline=True), True, "accepted_bounded_init"),
             ("accepted_shutdown", _clean_report(
-                status="shutdown", context_active=False,
-                shutdown_entered=True, shutdown_completed=True,
+                status="shutdown", context_active=False, shutdown_entered=True, shutdown_completed=True,
                 boundary_kind=None, boundary_disposition=None, boundary=None, boundary_rva=None),
              {}, True, "accepted_shutdown"),
         ]
         last_valid = None
         for name, payload, kw, want_ok, want_outcome in cases:
+            if name == "bad_req_hash":
+                payload = dict(payload)
             with self.subTest(case=name):
-                out, exe, receipt, prep = self._run_metal_mock(name, payload, **kw)
+                if name == "bad_req_hash":
+                    # Inject wrong request_sha256 after mock setup writes default config digest
+                    out, exe, receipt, prep = self._run_metal_mock(name, {**payload, "request_sha256": "0" * 64}, **kw)
+                else:
+                    out, exe, receipt, prep = self._run_metal_mock(name, payload, **kw)
                 self.assertEqual((receipt["ok"], receipt["protocol_outcome"]), (want_ok, want_outcome))
                 if name == "crash_sigsegv":
                     self.assertEqual((receipt["cleanup"]["signal"], receipt["cleanup"]["terminated_by_owner"]),
@@ -295,13 +279,9 @@ class LiveMetalTests(unittest.TestCase):
                 if name == "accepted_continuation":
                     last_valid = (out, exe, receipt, prep)
 
-        # R4/R5 negative controls and tampering on accepted continuation record.
         valid_out, valid_exe, valid_receipt, valid_prep = last_valid
         valid_report = json.loads((valid_out / "milestone-report.json").read_text())
-        for doc_str in (
-                _restoration_doc(False, primary=True, alternate=True),
-                _restoration_doc(True, primary=False, alternate=True),
-                _restoration_doc(True, primary=True, alternate=False)):
+        for doc_str in (_restoration_doc(False), _restoration_doc(primary=False), _restoration_doc(alternate=False)):
             (valid_out / "display-restoration.json").write_text(doc_str)
             self.assertFalse(capture.verify(valid_out)["ok"])
         (valid_out / "display-restoration.json").unlink()
@@ -324,8 +304,7 @@ class LiveMetalTests(unittest.TestCase):
         for label, l_upd, r_upd, want_out in r5_bad:
             with self.subTest(r5=label):
                 self.assertEqual(original_process.evaluate_metal_acceptance(
-                    valid_prep, {**valid_receipt, **l_upd}, {**valid_report, **r_upd})[:2],
-                    (False, want_out))
+                    valid_prep, {**valid_receipt, **l_upd}, {**valid_report, **r_upd})[:2], (False, want_out))
 
         with mock.patch.object(capture, "TARGET_PATH", valid_out.parent / "target.json"):
             self.assertTrue(capture.verify(valid_out, current=True)["ok"])
@@ -336,10 +315,8 @@ class LiveMetalTests(unittest.TestCase):
 
         for exited in (True, False):
             with self.subTest(post_exit_race=exited):
-                _, _, receipt, _ = self._run_metal_mock(
-                    f"race-{exited}", _clean_report(), second_probe_drop=exited)
-                self.assertEqual(receipt["ok"], exited)
-                self.assertEqual(len(receipt["window_probes"]), 1 if exited else 2)
+                _, _, receipt, _ = self._run_metal_mock(f"race-{exited}", _clean_report(), second_probe_drop=exited)
+                self.assertEqual((receipt["ok"], len(receipt["window_probes"])), (exited, 1 if exited else 2))
 
     def test_metal_live_preconditions_and_acquire_authorization(self):
         directory = support.scratch(self, prefix="metal-live-")
@@ -348,7 +325,6 @@ class LiveMetalTests(unittest.TestCase):
             original_process.run_metal_live(
                 {}, {}, directory, executable=Path("/bin/ls"), library=Path("/bin/ls"),
                 duration=30, lease_fds=(1,), display_env={"EU4_DISPLAY_MODE": "background"})
-
         with self.assertRaisesRegex(original_process.LaunchError, "bounded background"):
             original_process.run_metal_live(
                 {}, {"display": {}}, support.scratch(self, prefix="metal-live-empty-"),
@@ -359,19 +335,17 @@ class LiveMetalTests(unittest.TestCase):
         exe, lib = scratch / "eu4", scratch / "libeu4-metal-live.dylib"
         exe.write_bytes(b"exe")
         lib.write_bytes(b"lib")
-        req_dir = scratch / "req"
+        req_dir, gl_dir = scratch / "req", scratch / "gl-req"
         req = capture.prepare(req_dir, executable=exe, library=lib, metal=True)
+        capture.prepare(gl_dir, executable=exe, library=lib, mode=4)
         operator, target_file, _pri, _alt, _disp, lease, automation = (
             support.operator_fixture(scratch, req["executable"], req["library"]))
-        bad_prepared = {"executable": {"path": str(exe), "sha256": "wrong"},
-                        "library": {"path": str(lib), "sha256": "wrong"}}
         with self.assertRaisesRegex(original_process.LaunchError, "executable identity changed"):
             original_process.run_metal_live(
-                bad_prepared, {"executable_sha256": "wrong", "display": {}, "environment": {},
-                               "settings_path": str(scratch / "s.txt")},
+                {"executable": {"path": str(exe), "sha256": "w"}, "library": {"path": str(lib), "sha256": "w"}},
+                {"executable_sha256": "w", "display": {}, "environment": {}, "settings_path": str(scratch / "s.txt")},
                 support.scratch(self, prefix="metal-bad-id-"), executable=exe,
-                library=lib, duration=30, lease_fds=(1,),
-                display_env={"EU4_DISPLAY_MODE": "background"})
+                library=lib, duration=30, lease_fds=(1,), display_env={"EU4_DISPLAY_MODE": "background"})
 
         (scratch / "research").mkdir()
         with (mock.patch.object(sys, "path", sys.path.copy()),
@@ -381,29 +355,29 @@ class LiveMetalTests(unittest.TestCase):
             lease.__enter__.assert_not_called()
 
             operator["mode"] = "metal-live"
+            with self.assertRaisesRegex(capture.CaptureError, "does not authorize GL capture"):
+                capture._acquire(gl_dir, operator)
 
             def fake_run_metal(prepared, _lreq, raw, **_kw):
                 cfg = original_process._metal_live_config(raw / "milestone-report.json", prepared)
                 (raw / "metal-live-config.json").write_text(json.dumps(cfg))
-                cfg_sha = sha256_file(raw / "metal-live-config.json")
-                req_sha = sha256_file(raw / "request.json")
+                cfg_sha, req_sha = sha256_file(raw / "metal-live-config.json"), sha256_file(raw / "request.json")
                 report = _clean_report(
-                    status="shutdown", context_active=False, shutdown_entered=True,
-                    shutdown_completed=True, boundary_kind=None, boundary_disposition=None,
-                    boundary=None, boundary_rva=None, request_sha256=cfg_sha,
-                    executable_sha256=prepared["executable"]["sha256"],
+                    status="shutdown", context_active=False, shutdown_entered=True, shutdown_completed=True,
+                    boundary_kind=None, boundary_disposition=None, boundary=None, boundary_rva=None,
+                    request_sha256=cfg_sha, executable_sha256=prepared["executable"]["sha256"],
                     library_sha256=prepared["library"]["sha256"])
                 (raw / "milestone-report.json").write_text(json.dumps(report))
                 receipt = {
                     **prepared, "pid": 51515, "request_sha256": req_sha, "config_sha256": cfg_sha,
                     "loaded": True, "isolated": True, "observed": True, "failure": None,
-                    "settings": {"restored": True},
+                    "settings": {"restored": True}, "ok": True, "accepted": True,
+                    "protocol_outcome": "accepted_shutdown", "problems": [],
                     "cleanup": {"started": True, "terminated": True, "reaped": True,
                                 "terminated_by_owner": False, "exit_code": 0, "signal": None},
                     "window_probes": [{"pid": 51515, "window_count": 1, "ok": True,
                                        "checks": {"foreground": True, "display": True,
                                                   "containment": True, "one_window": True}}],
-                    "ok": True, "accepted": True, "protocol_outcome": "accepted_shutdown", "problems": [],
                 }
                 (raw / "launch-receipt.json").write_text(json.dumps(receipt))
                 return receipt
@@ -422,8 +396,7 @@ class LiveMetalTests(unittest.TestCase):
             self.assertTrue(json.loads((raw / "display-restoration.json").read_text())["restored"])
             self.assertTrue(capture.verify(raw, current=True)["ok"])
             with self.assertRaisesRegex(capture.CaptureError, "excluded from protected"):
-                capture.stage_evidence(raw, scratch / "stage-metal", name="metal-no",
-                                       acquisition_revision="a" * 40)
+                capture.stage_evidence(raw, scratch / "stage-metal", name="metal-no", acquisition_revision="a" * 40)
 
 
 if __name__ == "__main__":
