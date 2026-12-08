@@ -630,6 +630,9 @@ void control_patch_transaction() {
         return tx.count == 0;
     };
     int failed = -1;
+    const Eu4LiveSite empty{};
+    check(!eu4_patch_install(&tx, img, 0, extent, &empty, 1, nullptr, nullptr, &failed) &&
+              restored(), c, "empty inventory reported a successful publication");
     Eu4LiveSite bad = sites[0];
     bad.prefix = kEntry;
     check(!eu4_patch_install(&tx, img, 0, extent, &bad, 1, nullptr, nullptr, &failed) &&

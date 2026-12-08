@@ -175,3 +175,41 @@ an entry that tail-jumps and a patched callsite. It detects corrupted
 publication and checks rollback. These controls demonstrate behavior in the
 host. Authentic execution through the patched entries and the original
 `GetDefault*` descriptor comparisons remain acceptance requirements.
+
+## Diagnostic run and dispatch cause
+
+The authorized diagnostic run used dylib SHA-256
+`226eebb38a56c8fc82e12159a1a343aaf9f3f19456eee8e1bf93cd7a05e97384`.
+The native observation is under
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-4c0mab8x/metal-live`. Its
+`game.stderr` SHA-256 is
+`d2616947b5bf270d7f47994beca9f93cf54fb7c80e90e9e9fd5a032689774b5b`.
+Cold `--current` verification reproduced the diagnostic stop. All 52
+samples showed zero qualifying game windows and no EU4 foreground
+activation. Natural exit zero, reaping, settings restoration and unchanged
+physical and virtual displays were verified.
+
+The stack placed `0x15d272a` above `0x15ed57b` and `0x14a1a85`. Pinned
+disassembly identifies those lower frames as the original settings probe's
+return from calling `_glewInit`, and the return from
+`CGraphicsSettings::Init` calling that probe. The reads at the settings,
+init and GLEW guard windows showed the pinned original bytes. No expected
+encoded windows were emitted by the diagnostic transaction lookup.
+
+Inspection of the **deployed diagnostic Mach-O** resolves this observation.
+Its patch table was in zero-filled storage. The shim constructor precedes
+the C++ initializer that writes the table, since guard dispositions were
+constructed through the ordinary `stop_str` call. The patcher skipped every
+zero-RVA row, then treated an empty transaction as a successful readback.
+That accounts for both the reported publication event and original entry
+execution. The observed route follows the original direct calls and
+tail jump. It requires neither an alternate entry nor execution of stale
+translations over patched bytes.
+
+The corrected constructor obtains the inventory through its existing
+accessor, which initializes the table on first use. Empty binary
+transactions now fail. Host startup checks inventory availability before
+`main`, and the transaction control checks empty input refusal. The
+initializer-order disassembly and verification output are retained under
+`$EU4_EVIDENCE_ROOT/research/e3a-dispatch-live-460s01ip`. The corrected
+dylib still requires its own authorized authentic acceptance observation.

@@ -806,32 +806,42 @@ constexpr uint8_t kGetTexBuf5[5] = {0x48, 0x85, 0xff, 0x74, 0x65};
 EU4_GUARD_SITES(EU4_LIVE_GUARD)
 #undef EU4_LIVE_GUARD
 
+}  // namespace
+
+const Eu4LiveSite *eu4_live_sites(int *count) {
+    // The attributed constructor can run before C++ global initializers.
+    // Materialize the inventory here before any constructor reads it.
 #define FN_PTR(f) reinterpret_cast<void (*)(void)>(f)
 #define EU4_GUARD_ROW(fn, rva, sym, len, pfx, kind) \
-    {(rva), (sym), (len), (pfx), 0, "guard", stop_str(kind), FN_PTR(fn)},
+        {(rva), (sym), (len), (pfx), 0, "guard", stop_str(kind), FN_PTR(fn)},
 #define EU4_TRAP_ROW(name) {0, #name, 0, nullptr, 0, "gl_trap", "prohibited_gl_dependency", FN_PTR(trap_##name)},
-const Eu4LiveSite g_sites[] = {
-    {0x15ed388, "_GfxGetGraphicsSettings", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_settings)},
-    {0x15e8ea0, "_GfxInit", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_init)},
-    {0x15ea0bf, "_GfxSetBlendState", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_blend)},
-    {0x15ea261, "_GfxSetDepthStencilState", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_depth)},
-    {0x15ea35a, "_GfxSetRasterizerState", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_raster)},
-    {0x15ec3dd, "_GfxDestroyBlendState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_blend)},
-    {0x15ec419, "_GfxDestroyDepthStencilState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_depth)},
-    {0x15ec42a, "_GfxDestroyRasterizerState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_raster)},
-    {0x15ea42c, "_GfxShutdown", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_shutdown)},
-    {0x15ea46b, "_GfxReset", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_reset)},
-    {0x15ea49b, "_GfxOnResetMasterContext", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_on_reset_master)},
-    {0x12cadf0, "_SDL_CreateWindow", 11, kCreateWin11, 0, "replacement", "replacement", FN_PTR(wrapper_sdl_create_window)},
-    {0x13cc1e4, "SDL_GL_SetSwapInterval callsite", 5, nullptr, 0x12cb110, "callsite", "replacement", FN_PTR(wrapper_swap_interval)},
-    {0x13cc309, "SDL_CreateRenderer splash callsite", 5, nullptr, 0x12ca0d0, "callsite", "replacement", FN_PTR(wrapper_create_renderer_splash)},
-    EU4_GUARD_SITES(EU4_GUARD_ROW)
-    EU4_GL_IMPORTS(EU4_TRAP_ROW)
-};
+    static const Eu4LiveSite sites[] = {
+        {0x15ed388, "_GfxGetGraphicsSettings", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_settings)},
+        {0x15e8ea0, "_GfxInit", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_init)},
+        {0x15ea0bf, "_GfxSetBlendState", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_blend)},
+        {0x15ea261, "_GfxSetDepthStencilState", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_depth)},
+        {0x15ea35a, "_GfxSetRasterizerState", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_raster)},
+        {0x15ec3dd, "_GfxDestroyBlendState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_blend)},
+        {0x15ec419, "_GfxDestroyDepthStencilState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_depth)},
+        {0x15ec42a, "_GfxDestroyRasterizerState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_raster)},
+        {0x15ea42c, "_GfxShutdown", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_shutdown)},
+        {0x15ea46b, "_GfxReset", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_reset)},
+        {0x15ea49b, "_GfxOnResetMasterContext", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_on_reset_master)},
+        {0x12cadf0, "_SDL_CreateWindow", 11, kCreateWin11, 0, "replacement", "replacement", FN_PTR(wrapper_sdl_create_window)},
+        {0x13cc1e4, "SDL_GL_SetSwapInterval callsite", 5, nullptr, 0x12cb110, "callsite", "replacement", FN_PTR(wrapper_swap_interval)},
+        {0x13cc309, "SDL_CreateRenderer splash callsite", 5, nullptr, 0x12ca0d0, "callsite", "replacement", FN_PTR(wrapper_create_renderer_splash)},
+        EU4_GUARD_SITES(EU4_GUARD_ROW)
+        EU4_GL_IMPORTS(EU4_TRAP_ROW)
+    };
 #undef EU4_TRAP_ROW
 #undef EU4_GUARD_ROW
 #undef FN_PTR
-constexpr int kSiteCount = static_cast<int>(sizeof g_sites / sizeof g_sites[0]);
+    if (count != nullptr) *count = static_cast<int>(sizeof sites / sizeof sites[0]);
+    return sites;
+}
+
+namespace {
+
 
 // ---------------------------------------------------------------------------
 // Configuration & pinned Mach-O admission
@@ -929,6 +939,14 @@ __attribute__((noreturn)) void fail_request(StopKind kind, uint32_t rva, const c
 }  // namespace
 
 __attribute__((constructor)) static void eu4_live_constructor(void) {
+    int site_count = 0;
+    const Eu4LiveSite *sites = eu4_live_sites(&site_count);
+#ifdef EU4_LIVE_TESTING
+    if (site_count == 0 || sites[0].rva == 0) {
+        std::fprintf(stderr, "eu4_metal_live: patch inventory unavailable in constructor\n");
+        _exit(1);
+    }
+#endif
     const char *config_path = std::getenv("EU4_METAL_LIVE_CONFIG");
     if (config_path == nullptr) {
         char exe[EU4_PATH_CAP] = "";
@@ -959,20 +977,15 @@ __attribute__((constructor)) static void eu4_live_constructor(void) {
     g_image = reinterpret_cast<const uint8_t *>(g_identity.image_base);
     if (!resolve_sdl()) fail_request(StopKind::ShimFailed, 0, "SDL window-info symbols unavailable");
     int failed = -1;
-    if (!eu4_patch_install(&g_tx, g_image, g_text_start, g_text_end, g_sites, kSiteCount, nullptr, nullptr, &failed)) {
-        if (failed >= 0 && failed < kSiteCount) {
+    if (!eu4_patch_install(&g_tx, g_image, g_text_start, g_text_end, sites, site_count, nullptr, nullptr, &failed)) {
+        if (failed >= 0 && failed < site_count) {
             char msg[256];
-            std::snprintf(msg, sizeof msg, "patch verification failed: %s @ 0x%x", g_sites[failed].symbol, g_sites[failed].rva);
-            fail_request(StopKind::PatchFailed, g_sites[failed].rva, msg);
+            std::snprintf(msg, sizeof msg, "patch verification failed: %s @ 0x%x", sites[failed].symbol, sites[failed].rva);
+            fail_request(StopKind::PatchFailed, sites[failed].rva, msg);
         }
         fail_request(StopKind::PatchFailed, 0, "patch transaction install failed (restored)");
     }
     record_event("shim_installed", 0, "eu4_metal_live", "patch_bytes_verified");
-}
-
-const Eu4LiveSite *eu4_live_sites(int *count) {
-    if (count != nullptr) *count = kSiteCount;
-    return g_sites;
 }
 
 #ifdef EU4_LIVE_TESTING

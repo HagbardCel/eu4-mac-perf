@@ -190,6 +190,7 @@ bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base, size_t text_lo,
             return false;
         }
     }
+    if (tx->count == 0) return false;
     for (int i = 0; i < tx->count; i++) {
         uintptr_t beg = reinterpret_cast<uintptr_t>(tx->slots[i].address) & ~(page - 1);
         bool done = false;

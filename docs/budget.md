@@ -572,3 +572,9 @@ a same-page callsite, and corrupted-publication rollback.
 
 The resulting census is **42,708 maintained LOC**, **+3,989** over
 `e2e6b1d5` and **1,204** above the working consolidation ceiling.
+
+The constructor-order correction adds 43 and removes 29 live source lines
+and adds 3 native host control lines. Maintained source is **42,725 LOC**,
+**+4,006** over the E.3a base and **1,221** above the working consolidation
+ceiling. The diagnosis and its qualification limits are recorded in the
+[exclusive startup dossier](knowledge/gfx/e3-exclusive-live-boundary.md#diagnostic-run-and-dispatch-cause).
