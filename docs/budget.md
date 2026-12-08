@@ -227,6 +227,7 @@ groups = {
                              "dsh/plugin/tools.js"),
     "shared": lambda p: p in ("tools/compare.py", "tools/evidence.py",
                               "tools/process.py", "tools/original_process.py",
+                              "tools/process_identity.h",
                               "tools/window_probe.mm",
                               "renderer/draw_semantics.h", "renderer/sha256.h"),
     "build": lambda p: p in ("CMakeLists.txt", "dsh/provision.sh",
@@ -494,28 +495,35 @@ workload admission. The scratch diagnostics are outside the maintained tree.
 
 Measured against the E.2a merge `e2e6b1d5` (38,719 maintained LOC) with the
 census script's `renderer/live/` group added for the new permanent live
-integration area. The working tree adds **3,356 net LOC** (42,075
-maintained), against the E.3 plan's approved +610–870 estimate for E.3a.
-The deviation requires an operator census decision; the code remains on
-the `feat/stage-e3` review branch until then.
+integration area and `tools/process_identity.h` assigned to `shared`.
+Following the second PR #348 consolidation pass (`E3-01`–`E3-23`, `S01`–`S10`),
+the working tree adds **3,154 net LOC** (41,873 maintained, excluding docs),
+against the E.3 plan's +610–870 estimate and the review's 1,230–1,790
+threshold. The deviation requires an operator census decision; the code
+remains on `feat/stage-e3` pending that review.
 
 | Responsibility | Added vs E.2a | Removed vs E.2a | Net vs E.2a |
 | --- | ---: | ---: | ---: |
-| Build definition (`CMakeLists.txt` x86-64 live dylib target) | 34 | 0 | +34 |
-| Engine (pure-C++ `gfx_init_metal.{hpp,cpp}` init seam) | 597 | 0 | +597 |
-| Live (`renderer/live/{eu4_metal_live,metal_live_adapter}.{h,mm}`) | 1,857 | 0 | +1,857 |
-| Qualification (`validation/live_host.mm` host control suite) | 623 | 0 | +623 |
-| Shared (`tools/original_process.py` Metal protocol) | 220 | 66 | +154 |
-| Tests (`tests/test_live.py` protocol controls) | 91 | 0 | +91 |
-| **Total** | **3,422** | **66** | **+3,356** |
+| Build (`CMakeLists.txt` shared sources + linker map) | 25 | 0 | +25 |
+| Engine (`gfx_init_metal.{hpp,cpp}` pure-C++ seam) | 407 | 0 | +407 |
+| Live (`renderer/live/{eu4_metal_live,metal_live_adapter}.{h,mm}`) | 1,336 | 0 | +1,336 |
+| Metal backend (`renderer/metal/backend.mm` shared depth + texture helpers) | 70 | 18 | +52 |
+| Acquisition (`tools/capture.py`, `tools/capture/gl_interpose.mm`) | 82 | 157 | −75 |
+| Qualification (`validation/live_host.mm` host control suite) | 601 | 0 | +601 |
+| Shared (`tools/process_identity.h`, `tools/original_process.py`) | 416 | 81 | +335 |
+| Tests (`tests/test_live.py`, `tests/test_capture.py`) | 473 | 0 | +473 |
+| **Total** | **3,410** | **256** | **+3,154** |
 
-The plan estimate predates the actual enforcement surface: the shim carries
-the full E.0d-audited site table (27 patch sites plus 44 interpose traps),
-the System V ABI wrappers, the milestone-report protocol and the SDL window
-handoff, and the §4.1 control suite covers nil-layer refusal, partial-init
-cleanup, reserve-before-allocate, pointer reuse, deliberate guard controls
-and site-table invariants. No LOC was compressed or test coverage weakened
-to narrow the deviation. Live acceptance remains blocked by the observed
-startup boundary recorded in
-[e3-exclusive-live-boundary.md](knowledge/gfx/e3-exclusive-live-boundary.md);
-the census question is independent of that acceptance decision.
+Consolidation removed 521 net LOC from `renderer/live/`, 190 net LOC from
+`renderer/engine/gfx_init_metal.{hpp,cpp}`, and 114 lines from
+`tools/capture/gl_interpose.mm` (via `tools/process_identity.h`) relative to
+PR #348 (`c2ea63fe`) while enforcing `LC_UUID`/`__text` checks,
+`mach_vm_region` rollback, 26 direct guards + 44 `__DATA,__interpose` traps,
+actual binary digest measurement, signed settings semantics, and reconciled
+capability flags (`+0x18c..+0x192`). Irreducible distance above the 1,790
+threshold stems from the 80-row complete-instruction patching/guard ABI +
+tx rollback in `renderer/live/` (+1,336 vs 650–950 target) and mandatory
+non-trivial behavioral/sensitivity controls in `validation/live_host.mm` and
+`tests/` (+1,074 vs 200–300 target). Live acceptance remains blocked pending
+operator authorization on the startup splash path recorded in
+[e3-exclusive-live-boundary.md](knowledge/gfx/e3-exclusive-live-boundary.md).

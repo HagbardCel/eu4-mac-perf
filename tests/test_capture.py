@@ -738,3 +738,102 @@ class CaptureTests(unittest.TestCase):
                     self.assertEqual(alternate.read_bytes(), b"original")
             self.assertEqual(lease.__exit__.call_count, 3)
             spawn.assert_not_called()
+
+    def test_gl_process_owner_lifecycle_controls(self):
+        """E3-11: run_capture preserves strict placement + loaded-library gates."""
+        from tools.evidence import sha256_file
+        for scenario in ("before_placement", "missing_lsof", "early_exit",
+                         "cancelled", "clean_success"):
+            with self.subTest(scenario=scenario):
+                scratch = support.scratch(self, prefix=f"gl-owner-{scenario}-").resolve()
+                exe = scratch / "eu4"
+                exe.write_bytes(b"exe")
+                lib = scratch / "libcapture.dylib"
+                lib.write_bytes(b"lib")
+                place = scratch / "place.dylib"
+                place.write_bytes(b"place")
+                iso = scratch / "iso.dylib"
+                iso.write_bytes(b"iso")
+                probe = scratch / "probe"
+                probe.write_bytes(b"probe")
+                target = scratch / "target.json"
+                exe_sha = sha256_file(exe)
+                lib_sha = sha256_file(lib)
+                target.write_text(json.dumps({"sha256": exe_sha}))
+                out = scratch / "out"
+                out.mkdir()
+                (out / "blobs").mkdir()
+                prepared = {"executable": {"path": str(exe), "sha256": exe_sha},
+                            "library": {"path": str(lib), "sha256": lib_sha}}
+                (out / "request.json").write_text(json.dumps(prepared))
+                settings = scratch / "settings.txt"
+                settings.write_bytes(b"orig")
+                display = {
+                    "window_probe": str(probe), "window_probe_sha256": sha256_file(probe),
+                    "placement_library": str(place), "placement_library_sha256": sha256_file(place),
+                    "isolation_library": str(iso), "isolation_library_sha256": sha256_file(iso),
+                    "window_pos": "0,0", "window_size": "800x600",
+                    "id": 1, "origin": "0,0", "size": "1920x1080",
+                }
+                request = {"executable_sha256": exe_sha, "display": display,
+                           "environment": {"DYLD_INSERT_LIBRARIES": str(place)},
+                           "settings_path": str(settings)}
+
+                class FakeGame:
+                    pid = 42424
+                    def __init__(self, scen):
+                        self.scen = scen
+                        self.calls = 0
+                        self.code = None
+                        (out / "observation.json").write_text(json.dumps({
+                            "pid": 42424, "process": {"library_sha256": lib_sha}}))
+                    def poll(self):
+                        self.calls += 1
+                        if self.scen == "early_exit":
+                            return 0
+                        if self.scen in ("before_placement", "missing_lsof") and self.calls >= 3:
+                            return 0
+                        return self.code
+                    def terminate(self):
+                        self.code = -signal.SIGTERM
+                    def wait(self, timeout=None):
+                        return self.code or 0
+
+                def fake_run(cmd, **_kwargs):
+                    if cmd[0] == "/usr/sbin/lsof":
+                        if scenario == "missing_lsof":
+                            return SimpleNamespace(stdout=f"n{lib}\nn{place}\n")
+                        return SimpleNamespace(stdout=f"n{lib}\nn{place}\nn{iso}\n")
+                    if scenario == "before_placement":
+                        return SimpleNamespace(stdout=json.dumps({
+                            "ok": False, "window_count": 0,
+                            "checks": {"foreground": True, "display": True}}))
+                    return SimpleNamespace(stdout=json.dumps({
+                        "ok": True, "window_count": 1,
+                        "checks": {"foreground": True, "display": True,
+                                   "containment": True, "one_window": True}}))
+
+                with (mock.patch.object(original_process, "TARGET", target),
+                      mock.patch.object(original_process.subprocess, "Popen",
+                                        side_effect=lambda *a, **kw: FakeGame(scenario)),
+                      mock.patch.object(original_process.process, "run", side_effect=fake_run),
+                      mock.patch.object(original_process.time, "sleep")):
+                    receipt = original_process.run_capture(
+                        request, out, executable=exe, library=lib, duration=30,
+                        lease_fds=(1,), display_env={"EU4_DISPLAY_MODE": "background"},
+                        cancelled=(lambda: True) if scenario == "cancelled" else None)
+
+                if scenario == "clean_success":
+                    self.assertTrue(receipt["ok"])
+                    self.assertTrue(receipt["isolated"])
+                    self.assertTrue(receipt["loaded"])
+                    self.assertTrue(receipt["observed"])
+                else:
+                    self.assertFalse(receipt["ok"])
+                    self.assertFalse(receipt["observed"])
+                    if scenario == "before_placement":
+                        self.assertFalse(receipt["isolated"])
+                    elif scenario == "missing_lsof":
+                        self.assertFalse(receipt["loaded"])
+                    elif scenario == "cancelled":
+                        self.assertEqual(receipt["failure"], "capture cancelled")

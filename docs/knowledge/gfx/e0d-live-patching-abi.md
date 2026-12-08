@@ -35,20 +35,29 @@ See [Audit evidence](#audit-evidence) for coverage and undecoded output.
 
 The max-texture query at `0x15e9829` writes to master `+0x188` at
 `0x15e983a`. The fallback call at `0x15e99fb` passes 4×4 all-ones pixel
-bytes, format ordinal `0xb` and type ordinal `0`. The Metal format mapping
-remains open. The settings record ABI is in the
+bytes (`64 x 0xff`), format ordinal `0xb` and type ordinal `0`. `_GfxInitializeTexture`
+(`0x15ec43b`), `GetBytesPerPixel(0xb)` (`0x15c5df7`, returning `4` bytes/pixel,
+uncompressed), and `GetOpenGLTextureFormat(0xb, 0)` (`0x15ede78`) map `(0xb, 0)` to
+`internalFormat = 0x8058` (`GL_RGBA8`), `pixelFormat = 0x80E1` (`GL_BGRA`),
+`pixelType = 0x1401` (`GL_UNSIGNED_BYTE`), matching little-endian
+`MTLPixelFormatBGRA8Unorm` in Metal. The settings record ABI is in the
 [function dossier](init/_GfxGetGraphicsSettings.md#fields).
 
 ## Replacement boundary
 
-All eight initialization entries need complete replacement. Their original
-bodies reach GL directly or through state readers. No displaced-instruction
-call-through is needed. The startup boundary also includes these sites.
+All eight initialization entries and the primary window entry need complete
+replacement. Their original bodies reach GL directly, via state readers, or via
+`Cocoa_GL_LoadLibrary` when `SDL_WINDOW_OPENGL` (`0x2`) remains set. No
+displaced-instruction call-through is needed for the `_Gfx*` entries; the window
+replacement clears `SDL_WINDOW_OPENGL` and delegates to unpatched
+`_SDL_CreateWindow_DEFAULT` (`0x12d4430`). The startup boundary also includes
+these sites:
 
 | Site | Original window | Transfer and ABI |
 | --- | --- | --- |
-| Primary window call at `0x13cc1d7` | `e8 14 ec ef ff` (5 bytes), calls `SDL_CreateWindow` at `0x12cadf0` | Retain the audited callsite for the child-layer handoff. Title in `rdi`, x/y/w/h in `esi/edx/ecx/r8d`, flags in `r9d`, window in `rax`. The wrapper calls the original window creator with the OpenGL flag cleared and returns the resulting window after the layer handoff. |
-| Swap interval call at `0x13cc1e4` | `e8 27 ef ef ff` (5 bytes), calls `SDL_GL_SetSwapInterval` at `0x12cb110` | Preserve call and return. The original takes the interval in `edi` and returns an int in `eax`. The historical bypass returns zero and the audited caller ignores the result. |
+| Primary window entry `_SDL_CreateWindow` at `0x12cadf0` | `55 48 89 e5 48 8b 05 5d 76 af 00` (11 bytes: `push rbp; mov rbp, rsp; mov rax, [rip+...]`) | Compose beneath the placement callsite patch at `0x13cc1d7` without modifying placement. Clears `SDL_WINDOW_OPENGL` (`0x2`) and calls `_SDL_CreateWindow_DEFAULT` (`0x12d4430`), preventing `_Cocoa_GL_LoadLibrary` (`0x1391dc0`) from loading `OpenGL.framework` inside `_SDL_CreateWindow_REAL`. Secondary windows refuse via guard. |
+| Swap interval call at `0x13cc1e4` | `e8 27 ef ef ff` (5 bytes), calls `SDL_GL_SetSwapInterval` at `0x12cb110` | Preserve call and return. The original takes the interval in `edi` and returns an int in `eax`. The historical bypass returns zero and the audited caller ignores the result. All other callers hit the guarded `_SDL_GL_SetSwapInterval_REAL` entry. |
+| `_GfxLinkShader` at `0x15eb884` | `55 48 89 e5 48 89 f7` (7 bytes: `push rbp; mov rbp, rsp; mov rdi, rsi`) | Complete-instruction guard window (`5` bytes cuts mid-instruction into `mov rdi, rsi`). |
 | `_GfxCreateVertexBuffer` at `0x15ebcb3` | `55 48 89 e5 41 57` (1, 3, 2 bytes) | Entry fail-stop before the original counter increment at `0x15ebcce`. The known caller passes the master in `rdi` and stores the original return pointer in `rax`. The body consumes data in `rsi` and 32-bit stride, count and usage in `edx/ecx/r8d`. The guard terminates the bounded run before any allocation or indirect dispatch. |
 
 The historical [patch transaction](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/integration/eu4_metal_boot_patch.c)
@@ -79,13 +88,27 @@ these properties and rollback under Rosetta.
 
 ## Dispatch and fail-stop coverage
 
-| Dispatch form | Pinned example | E.3a control and coverage |
-| --- | --- | --- |
-| Imported GL stub | `glClear` at `0x18c25c4`, `glDrawArrays` at `0x18c2600`, `glGetIntegerv` at `0x18c2636`, from the Mach-O indirect symbol table | Verify import interposition with a deliberate call through each admitted route. A trap there covers that import binding. |
-| In-image SDL GL entry | `SDL_GL_CreateContext` at `0x12cb0c0` jumps through the built-in SDL table. SetSwapInterval, MakeCurrent, SwapWindow and DeleteContext are also in-image entries. | Guard a verified entry or its enclosing call path. The historical startup bypass at callsite `0x13cc1e4` targets `0x12cb110`. It covers that callsite only. Track any reached SDL real implementation that bypasses the entry. |
-| Resolver | `SDL_GL_GetProcAddress` at `0x12cb070` jumps through the SDL table. Its real implementation at `0x135cf70` can dispatch via the video-device callback. `glewInit` at `0x15d2708` tail-jumps to its in-image context initializer. `NSGLGetProcAddress` at `0x15d25a2` uses OpenGL framework lookup through `dlopen` and `dlsym`. | Remove the replaced startup paths to those resolvers and guard any reachable resolver entry or enclosing path. Keep unrelated host lookups outside these guards. |
-| Already resolved pointer | `_GfxCreateVertexBuffer` at `0x15ebcb3` dispatches through the GLEW buffer-generation slot at `0x15ebd00`. `_GfxBeginScene` at `0x15ea6df` has the shader-dependent indirect call at `0x15ea71f`. | Guard the enclosing unreplaced entry before its side effects if the path is outside admitted semantics. Resolver guards cannot account for existing pointers. |
-| Unreplaced consequential engine entry | `_GfxPresent`, `_GfxCreateShader`, `_GfxSetTextures`, and the draw entries have separate [inventory](inventory.md) records. | Apply targeted entry guards on the scoped startup path. Report the first unverified indirect route or unsupported engine entry and end that run before dispatch. |
+Every audited dispatch route across the pinned binary (`0x9d00`–`0x18c1687` `__TEXT,__text`,
+6,668,557 decoded instructions, zero interior direct-branch hits across all 36 patch windows)
+has an explicit E.3a disposition:
+
+| Route | Location / window | Disposition | Notes |
+| --- | --- | --- | --- |
+| 44 imported OpenGL symbols (`glAlphaFunc`..`glViewport`) | Mach-O indirect stubs (`__DATA,__interpose`) | Guarded directly | Process-wide GOT/stub interposition traps all direct & dlsym-through-stub GL calls |
+| `_GfxGetGraphicsSettings`, `_GfxInit`, `_GfxSet*State`, `_GfxShutdown`, `_GfxReset`, `_GfxOnResetMasterContext` | 8 audited entries (`0x15ed388`, `0x15e8ea0`, `0x15ea0bf`..`0x15ea49b`) | Replaced | Eliminates GL context creation, `PdxDetectWindow` (`0x15ed55a`), and `SOpenGL*::Init` GL dependencies |
+| `_SDL_CreateWindow` | `0x12cadf0` (11B) | Replaced | Clears `SDL_WINDOW_OPENGL` beneath `0x13cc1d7` placement; prevents `_Cocoa_GL_LoadLibrary` in `_SDL_CreateWindow_REAL` |
+| `SDL_GL_SetSwapInterval` startup call | Callsite `0x13cc1e4` (5B) | Replaced | Returns `0` for `CApplication::CreateApplicationWindow` only; all other callers hit `_SDL_GL_SetSwapInterval_REAL` |
+| `_SDL_GL_LoadLibrary_REAL` | `0x1359a60` (6B) | Guarded directly | Covers public `_SDL_GL_LoadLibrary` (`0x12cb060`) and internal SDL callers (`GL_CreateRenderer`) |
+| `_SDL_GL_CreateContext_REAL` | `0x135d970` (6B) | Guarded directly | Covers `_SDL_GL_CreateContext` (`0x12cb0c0`) and internal SDL callers (`0x15ed565` also unreachable via replaced `_GfxGetGraphicsSettings`) |
+| `_SDL_GL_MakeCurrent_REAL` | `0x135cd80` (6B) | Guarded directly | Covers `_SDL_GL_MakeCurrent` (`0x12cb0d0`) and internal SDL callers |
+| `_SDL_GL_DeleteContext_REAL` | `0x135dc30` (6B) | Guarded directly | Covers `_SDL_GL_DeleteContext` (`0x12cb140`) and internal SDL callers |
+| `_SDL_GL_SetSwapInterval_REAL` | `0x135daf0` (6B) | Guarded directly | Covers all callers except replaced `0x13cc1e4` (including `_GfxInit` / `_GfxGetGraphicsSettings` which are replaced) |
+| `_SDL_GL_GetProcAddress_REAL` | `0x135cf70` (7B) | Guarded directly | Covers `_SDL_GL_GetProcAddress` (`0x12cb070`) and internal SDL resolver (`SDL_GL_ExtensionSupported_REAL`) |
+| `_SDL_GL_SwapWindow_REAL` | `0x135dba0` (6B) | Guarded directly | Covers `_SDL_GL_SwapWindow` (`0x12cb130`) and internal SDL callers |
+| `_NSGLGetProcAddress` | `0x15d25a2` (6B) | Guarded directly | Blocks direct `dlopen`/`dlsym` GL symbol resolution |
+| `_glewInit` | `0x15d2708` (5B) | Guarded directly | `_glewContextInit` (`0x15d2712`) verified called only by tail jump `0x15d270d` from `_glewInit` |
+| 17 consequential `_Gfx*` entries (`_GfxClear`..`_GfxSetTextures`, incl. `_GfxLinkShader` 7B) | `0x15ea552`..`0x15ecbf2` | Guarded directly | Protects already-resolved GLEW pointers (`_GfxBeginScene` `0x15ea71f`, `_GfxCreateVertexBuffer` `0x15ebd00`) |
+| `_SDL_CreateRenderer` (startup splash) | `0x13cc309` -> `0x12ca0d0` | Unresolved / blocking (E3-14) | Stops at `_SDL_GL_LoadLibrary_REAL` / `glGetString` prior to `_GfxInit`; proposed elimination at `0x13cc309` awaiting approval |
 
 The [begin-scene contract](init/_GfxBeginScene.md) permits the original entry
 only on an admitted path with a null current shader at master `+0x70` and

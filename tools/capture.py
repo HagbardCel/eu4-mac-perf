@@ -25,6 +25,7 @@ from tools.workload_view import view, _relations
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET_PATH = REPO_ROOT / "docs/knowledge/target.json"
 DEFAULT_LIBRARY = REPO_ROOT / ".build/x86_64/libeu4-gl-capture.dylib"
+DEFAULT_METAL_LIBRARY = REPO_ROOT / ".build/x86_64/libeu4-metal-live.dylib"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 CONTEXT = re.compile(r"^0x[0-9a-fA-F]+$")
 CASE_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
@@ -61,31 +62,43 @@ def _bounded(name: str, value: int, low: int, high: int) -> int:
 
 def prepare(out: Path | str, *, executable: Path | str | None = None,
             library: Path | str | None = None, require_target: bool = False,
-            **selectors: int | None) -> dict:
+            metal: bool = False, **selectors: int | None) -> dict:
     destination = admit_output(out)
     pinned = target()
     binary = Path(executable or pinned["default_executable"]).expanduser().resolve()
     if not binary.is_file():
         raise CaptureError(f"executable {binary} is not a file")
-    interposer = Path(library or DEFAULT_LIBRARY).expanduser().resolve()
+    default_lib = DEFAULT_METAL_LIBRARY if metal else DEFAULT_LIBRARY
+    interposer = Path(library or default_lib).expanduser().resolve()
     if not interposer.is_file():
         raise CaptureError(f"interception library {interposer} is not a file")
     executable_digest = sha256_file(binary)
     if require_target and executable_digest != pinned["sha256"]:
         raise CaptureError(f"executable {binary} is not the pinned {pinned['target']}")
-    if unknown := selectors.keys() - SELECTORS.keys():
-        raise CaptureError(f"unknown capture selectors: {sorted(unknown)}")
-    selection = {key: _bounded(key, value, *SELECTORS[key])
-                 for key, value in selectors.items() if value is not None}
-    if selector_problem := _selection_problem(selection):
-        raise CaptureError(selector_problem)
-    request = {
-        "format": 1,
-        "executable": {"path": str(binary), "sha256": executable_digest},
-        "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
-        "selection": selection,
-    }
-    (destination / "blobs").mkdir(parents=True)
+    if metal:
+        if any(value is not None for value in selectors.values()):
+            raise CaptureError("metal-live preparation takes no GL selectors")
+        destination.mkdir(parents=True, exist_ok=True)
+        request = {
+            "format": 1,
+            "mode": "metal-live-e3a",
+            "executable": {"path": str(binary), "sha256": executable_digest},
+            "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
+        }
+    else:
+        if unknown := selectors.keys() - SELECTORS.keys():
+            raise CaptureError(f"unknown capture selectors: {sorted(unknown)}")
+        selection = {key: _bounded(key, value, *SELECTORS[key])
+                     for key, value in selectors.items() if value is not None}
+        if selector_problem := _selection_problem(selection):
+            raise CaptureError(selector_problem)
+        request = {
+            "format": 1,
+            "executable": {"path": str(binary), "sha256": executable_digest},
+            "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
+            "selection": selection,
+        }
+        (destination / "blobs").mkdir(parents=True)
     with (destination / "request.json").open("x") as file:
         file.write(json.dumps(request, indent=2, sort_keys=True) + "\n")
     return request
@@ -252,6 +265,8 @@ def _verify_request(request: dict, problems: list[str], current: bool) -> None:
             if actual != digest:
                 problems.append(
                     f"the installed {role} does not match its retained digest")
+    if request.get("mode") == "metal-live-e3a":
+        return
     selection = _mapping(request.get("selection"), "request selection", problems)
     if selector_problem := _selection_problem(selection):
         problems.append(selector_problem)
@@ -780,14 +795,16 @@ def _acquire(directory: Path, operator: dict) -> dict:
     paths = {key: Path(pair[0]) for key, pair in operator["files"].items()}
     request = admitted_output_file(directory / "request.json", directory).read_bytes()
     prepared = json.loads(request)
+    is_metal = prepared.get("mode") == "metal-live-e3a"
     problems: list[str] = []
     _verify_request(prepared, problems, current=False)
     for role, key in (("executable", "exe"), ("library", "library")):
         path, digest = operator["files"][key]
         if prepared[role] != {"path": path, "sha256": digest}:
             problems.append(f"the prepared {role} differs from the operator binding")
-    if not replay_executable("gl").is_file() or min(limit, deadline - time.time()) < 15 or any(
-            sha256_file(path) != operator["files"][key][1] for key, path in paths.items()):
+    if (not is_metal and not replay_executable("gl").is_file()) or \
+            min(limit, deadline - time.time()) < 15 or any(
+                sha256_file(path) != operator["files"][key][1] for key, path in paths.items()):
         problems.append("the trusted GL host, live deadline or approved file identity is unavailable")
     if problems:
         raise CaptureError(", ".join(problems))
@@ -795,10 +812,14 @@ def _acquire(directory: Path, operator: dict) -> dict:
     sys.path.insert(0, operator["procedure"])
     from automation import campaign_guard, gfx_display, launch_lease
     user_data = original_process.DEFAULT_SETTINGS.parent.with_name("Europa Universalis IV")
-    root = Path(mkdtemp(prefix="dsh-capture-", dir=evidence_root() / "research"))
-    raw = root / "acquisition"
-    (raw / "blobs").mkdir(parents=True)
-    (raw / "request.json").write_bytes(request)
+    root = Path(mkdtemp(prefix="dsh-metal-" if is_metal else "dsh-capture-",
+                        dir=evidence_root() / "research"))
+    raw = root / ("metal-live" if is_metal else "acquisition")
+    if is_metal:
+        raw.mkdir(parents=True)
+    else:
+        (raw / "blobs").mkdir(parents=True)
+        (raw / "request.json").write_bytes(request)
     cancelled = False
 
     def cancel(_signum, _frame):
@@ -831,10 +852,17 @@ def _acquire(directory: Path, operator: dict) -> dict:
             launch_request["settings_path"] = settings["path"]
             launch = None
             try:
-                launch = original_process.run_capture(
-                    launch_request, raw, executable=paths["exe"], library=paths["library"],
-                    duration=min(limit, deadline - time.time()), lease_fds=lease.child_fds(),
-                    display_env=env, cancelled=lambda: cancelled)
+                if is_metal:
+                    launch = original_process.run_metal_live(
+                        prepared, launch_request, raw, executable=paths["exe"],
+                        library=paths["library"], duration=min(limit, deadline - time.time()),
+                        lease_fds=lease.child_fds(), display_env=env,
+                        cancelled=lambda: cancelled)
+                else:
+                    launch = original_process.run_capture(
+                        launch_request, raw, executable=paths["exe"], library=paths["library"],
+                        duration=min(limit, deadline - time.time()), lease_fds=lease.child_fds(),
+                        display_env=env, cancelled=lambda: cancelled)
             finally:
                 safe = not (raw / "game.stdout").exists() or (launch and launch["cleanup"]["terminated"])
                 primary = secondary = {"restored": False, "reason": "termination unestablished"}
@@ -853,8 +881,16 @@ def _acquire(directory: Path, operator: dict) -> dict:
         raise CaptureError(str(error)) from error
     finally:
         signal.signal(signal.SIGTERM, previous)
-    result = (verify(raw, current=True) if launch["observed"] else
-              {"ok": False, "problems": [launch["failure"] or "the live acquisition did not observe a boundary"]})
+    if is_metal:
+        result = {"ok": bool(launch and launch["ok"]),
+                  "protocol_outcome": launch.get("protocol_outcome") if launch else None,
+                  "problems": ([] if launch and launch["ok"] else
+                               [launch["failure"] or launch.get("protocol_outcome")
+                                or "metal live did not settle with accepted init"]
+                               if launch else ["metal live launch did not finish"])}
+    else:
+        result = (verify(raw, current=True) if launch["observed"] else
+                  {"ok": False, "problems": [launch["failure"] or "the live acquisition did not observe a boundary"]})
     if not restored:
         result["ok"] = False
         result["problems"].append("display or settings restoration was not verified")
@@ -875,6 +911,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             prepare_parser.add_argument(flag, type=(lambda text: int(text, 0)) if key == "caller_rva" else int)
     prepare_parser.add_argument("--require-target", action="store_true")
+    prepare_parser.add_argument("--metal", action="store_true",
+                                help="prepare an E.3a exclusive-Metal live launch request")
     acquire_parser = commands.add_parser("acquire", help="run a prepared request with operator bindings")
     acquire_parser.add_argument("request", type=Path)
     acquire_parser.add_argument("operator", type=json.loads)
@@ -893,6 +931,7 @@ def main(argv: list[str] | None = None) -> int:
         if arguments.command == "prepare":
             result = prepare(arguments.out, executable=arguments.executable,
                              library=arguments.library, require_target=arguments.require_target,
+                             metal=arguments.metal,
                              **{key: getattr(arguments, key) for key in SELECTORS})
             accepted = True
         elif arguments.command == "acquire":

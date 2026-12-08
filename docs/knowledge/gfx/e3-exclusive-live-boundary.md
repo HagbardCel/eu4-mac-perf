@@ -66,11 +66,14 @@ renderer-creation GL probe before `_GfxInit`. E.3a live acceptance is
 blocked until the exclusive path's treatment of the startup SDL renderer
 route is decided.
 
-## Open question
+## Static E3-14 investigation & proposed resolution
 
-How must the exclusive path treat the startup SDL renderer-creation route:
-interception with evidence about the engine's use of the SDL renderer,
-verified elimination, or a guarded enclosing entry (which would require a
-new patch-window audit beyond the E.0d audited surface)? No established
-evidence currently distinguishes these treatments. Do not stub the probe's
-return value: fabricating GL strings would assert unobserved engine state.
+Static disassembly of the pinned executable and historical commit `23e8b99c79231fe5b9de7844d152edcbfd51bc9a` establishes why the earlier Metal bootstrap crossed `GL_CreateRenderer` and how the startup SDL renderer is used:
+
+1. **Historical run (`23e8b99c`) permitted pre-init GL:** `benchmark/eu4_metal_gl_diag.c` defined `eu4_metal_gl_should_forward(mode, phase)` returning `phase == 0` (`before_init`), forwarding all pre-`_GfxInit` OpenGL calls to system OpenGL (`eu4_metal_boot.m` explicitly stated `"Earlier OpenGL activity is outside this result"`).
+2. **Sole engine caller & lifetime of the SDL renderer:** Exhaustive disassembly across `0x100009d00..0x1018c1000` finds only **one** non-SDL callsite for `_SDL_CreateRenderer` (`0x12ca0d0`): `0x1013cc309` inside `CApplication::CreateApplicationWindow` (`0x1013cbfb8`). No persistent engine field stores the returned `SDL_Renderer *`; it lives solely in `%r12` while loading `"gfx/loadingscreens/init.bmp"` (`0x1013cc2cc..0x1013cc396`), attempts `SDL_CreateTextureFromSurface` / `SDL_RenderCopy` / `SDL_RenderPresent`, and immediately calls `SDL_DestroyTexture`, `SDL_DestroyRenderer`, and `SDL_FreeSurface`.
+3. **Null-safe splash skip in `CreateApplicationWindow`:** If `_SDL_CreateRenderer` at `0x1013cc309` returns `nullptr`, `_SDL_CreateTextureFromSurface_REAL(nullptr, ...)` (`0x1012e2b8f`) sets `"Invalid renderer"` and returns `nullptr`, jumping cleanly over `SDL_RenderCopy` and `SDL_RenderPresent` (`0x1013cc31f: je 0x1013cc383`), and `_SDL_DestroyTexture_REAL(nullptr)` / `_SDL_DestroyRenderer_REAL(nullptr)` return safely after null checks (`0x1012e2a17`, `0x1012e8ab7`).
+4. **No Metal or Cocoa-software SDL driver exists in pinned SDL 2.0.14:** `_render_drivers` (`0x101d6b410`) contains `[opengl, opengles2, software, NULL]`. `_SW_CreateRenderer` (`0x10130e680`) calls `_SDL_GetWindowSurface_REAL` (`0x10135c086`), which returns `nullptr` when `CreateWindowFramebuffer (+0x110)` or `UpdateWindowFramebuffer (+0x118)` is null; `_Cocoa_CreateDevice` (`0x101392da0`) leaves both null.
+5. **Hidden OpenGL load via `SDL_WINDOW_OPENGL`:** `_SDL_CreateWindow_REAL` (`0x101359555..0x101359767`) calls `_Cocoa_GL_LoadLibrary` (`0x101391dc0`, calling `dlopen` on `OpenGL.framework`) directly when bit `0x2` is present. Replacing `_SDL_CreateWindow` (`0x12cadf0`, composing beneath `0x13cc1d7` placement) strips `0x2` so Cocoa never loads `OpenGL.framework` during window creation.
+
+**Proposed treatment (highest preference, awaiting operator authorization):** Eliminate splash renderer creation cleanly at the verified `0x1013cc309` callsite (`{0xe8, 0xc2, 0xdd, 0xef, 0xff}`, target `0x12ca0d0`, returning `nullptr` cleanly) and guard `_SDL_CreateRenderer_REAL` (`0x12e15c0`, 6B) against any unexpected route. This preserves all `CPdxWindow` state without fabricating GL strings, weakening GL guards, or implementing a second SDL renderer.

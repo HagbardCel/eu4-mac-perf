@@ -63,7 +63,7 @@ Do **not** transfer ownership of existing shared helpers (`eu4_io_read_file` sta
 **Required build-closure updates (T13):** When `renderer/adapter_metal_common.mm` is introduced in E.3b, add it to both `CMakeLists.txt` and `compile_metal` in `validation/qualify.py` (trusted validator update).
 
 ### 2.4 Ordinary Reserve-Before-Allocate Registry, Unified Texture/Target Records & Scoped Shader Admission (Resolves U07, U08 & U09)
-Expose **ordinary direct C functions** on `Eu4LiveMetalAdapter *` (no vtable — T11) with leak-free ordering and unified alias ownership:
+Expose **ordinary direct C functions** on `Eu4LiveMetalAdapter *` (no vtable — T11) with leak-free ordering and unified alias ownership (E.3a uses a fixed single-slot fallback record for reserve-before-allocate and duplicate/occupied refusal without dynamic allocation, expanding to multi-record target/texture storage in E.3b):
 1. **Reserve-before-allocate creation (eliminates nonexistent standalone destroy rollback — U07):** Because `renderer/metal/backend.h` has **no** standalone `metal_incremental_destroy_buffer` / `metal_incremental_destroy_texture` functions (buffer/texture destruction happens via `EU4_OP_BUFFER_DESTROY` / `EU4_OP_TEXTURE_DESTROY` on `metal_incremental_execute`), creation functions:
    - Step 1: Validate `engine_ptr` is not already live and **pre-reserve** the registry slot (failing cleanly before any GPU allocation if duplicate/OOM).
    - Step 2: Allocate GPU resource (`metal_incremental_create_*`).

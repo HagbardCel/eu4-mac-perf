@@ -229,12 +229,12 @@ def _verify_identities(request: dict, prepared: dict, executable: Path, library:
 
 
 def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stopped,
-                loaded_paths: list[str], complete) -> bool:
-    """The shared window-isolation monitoring loop. Every iteration samples the
-    actual window placement; the protocol-specific `complete` callback decides
-    whether the bounded run has settled (GL observation file or Metal milestone
-    report). External termination and deadline expiry are observed by the
-    caller, never conflated with in-process settlement."""
+                loaded_paths: list[str], complete, *,
+                require_placement_for_lsof: bool = True) -> bool:
+    """Shared window-isolation monitoring loop. Window isolation (`isolated`)
+    and deployment verification (`loaded`) are tracked explicitly on `receipt`
+    and passed to `complete(placed)` so neither GL nor Metal can promote an
+    unplaced or unverified observation to acceptance."""
     placed = False
     while not stopped() and game.poll() is None and (remaining := deadline - time.monotonic()) > 10:
         result = process.run(command + ["--pid", str(game.pid)], timeout=min(remaining - 10, 2),
@@ -249,23 +249,26 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
                 (placed and sample.get("ok") is not True):
             raise LaunchError("actual game window isolation failed")
         placed = sample.get("ok") is True
-        if not receipt["loaded"] and not stopped() and (remaining := deadline - time.monotonic()) > 10:
+        receipt["isolated"] = placed
+        if (placed or not require_placement_for_lsof) and not receipt["loaded"] and \
+                not stopped() and (remaining := deadline - time.monotonic()) > 10:
             maps = process.run(["/usr/sbin/lsof", "-a", "-p", str(game.pid), "-d", "txt", "-Fn"],
                                timeout=min(remaining - 10, 2), handle_sigterm=False)
-            receipt["loaded"] = all("n" + path in maps.stdout.splitlines() for path in loaded_paths)
-        if complete():
+            lines = set(maps.stdout.splitlines())
+            receipt["loaded"] = all("n" + path in lines for path in loaded_paths)
+        if complete(placed):
             return True
         time.sleep(0.25)
-    # The process may have settled just before its exit or cancellation was
-    # observed; settlement identity comes from the protocol file, not the
-    # window placement.
-    return complete()
+    # Never complete after cancellation; allow non-cancelled exits to inspect
+    # the final protocol report under the explicit `placed`/`loaded` state.
+    return False if stopped() else complete(placed)
 
 
 def _settle(directory: Path, game, settings: Path, before: bytes | None, receipt: dict,
             stopped, failure: str | None, deadline: float, protocol: str) -> dict:
     """The one cleanup owner: terminate, reap, restore settings and write the
-    launch receipt. Cleanup failure is reported even when the protocol passed."""
+    launch receipt. `ok` requires verified protocol acceptance (`observed`) AND
+    clean operational settlement; pre-window diagnostic stops keep `ok=False`."""
     cleanup = {"started": game is not None, "terminated": False, "reaped": False}
     try:
         if game and game.poll() is None:
@@ -283,200 +286,232 @@ def _settle(directory: Path, game, settings: Path, before: bytes | None, receipt
         cleanup["reason"] = str(error)
     receipt.update(cleanup=cleanup,
                    failure=f"{protocol} cancelled" if stopped() else failure)
-    receipt["ok"] = (receipt.get("observed", True) and cleanup["reaped"] and
-                     (receipt["settings"] or {}).get("restored") is True and
-                     receipt["failure"] is None)
+    receipt["ok"] = bool(receipt.get("observed", False) and cleanup["reaped"] and
+                         (receipt["settings"] or {}).get("restored") is True and
+                         receipt["failure"] is None)
     with (directory / "launch-receipt.json").open("x", encoding="utf-8") as file:
         json.dump(receipt, file, indent=2, sort_keys=True)
+    return receipt
+
+
+def _run_monitored(prepared: dict, request: dict, directory: Path, *,
+                   executable: Path, library: Path, duration: float,
+                   lease_fds: tuple[int, ...], display_env: dict, cancelled,
+                   protocol: str, env_var: tuple[str, str], receipt_extra: dict,
+                   require_placement_for_lsof: bool, make_callbacks) -> dict:
+    """Shared direct-launch monitor/cleanup lifecycle for GL capture & E.3a Metal."""
+    deadline = time.monotonic() + duration
+    executable = executable.resolve()
+    library = library.resolve()
+    display = request["display"]
+    if not lease_fds or not 1 <= duration <= 120 or display_env.get("EU4_DISPLAY_MODE") != "background":
+        raise LaunchError(f"{protocol} requires the bounded background display session")
+    _verify_identities(request, prepared, executable, library, display, protocol)
+    command = _display_command(display)
+    env = dict(os.environ, **display_env)
+    env.update(request["environment"])
+    env["DYLD_INSERT_LIBRARIES"] += ":" + str(library)
+    env[env_var[0]] = env_var[1]
+    settings = Path(request["settings_path"])
+    before = settings.read_bytes() if settings.is_file() else None
+    receipt = dict(prepared, window_probes=[], settings=None, isolated=False,
+                   loaded=False, observed=False, **receipt_extra)
+    complete, on_incomplete = make_callbacks(receipt)
+    stopping = False
+
+    def cancel(_signum, _frame):
+        nonlocal stopping
+        stopping = True
+
+    previous = signal.signal(signal.SIGTERM, cancel) if cancelled is None else None
+    stopped = cancelled if cancelled is not None else lambda: stopping
+    game = None
+    failure = None
+    try:
+        with (directory / "game.stdout").open("xb") as stdout, \
+                (directory / "game.stderr").open("xb") as stderr:
+            if stopped() or deadline - time.monotonic() <= 10:
+                raise LaunchError(f"{protocol} cancelled or expired before launch")
+            game = subprocess.Popen([str(executable)], cwd=executable.parent, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+                                    pass_fds=lease_fds, start_new_session=True)
+        receipt["pid"] = game.pid
+        done = _probe_loop(
+            game, command, receipt, deadline, stopped,
+            [str(library), display["placement_library"], display["isolation_library"]],
+            complete, require_placement_for_lsof=require_placement_for_lsof)
+        if not done:
+            on_incomplete(stopped())
+    except (OSError, ValueError, TimeoutError, LaunchError) as error:
+        failure = str(error)
+    finally:
+        try:
+            _settle(directory, game, settings, before, receipt, stopped, failure,
+                    deadline, protocol)
+        finally:
+            if previous is not None:
+                signal.signal(signal.SIGTERM, previous)
     return receipt
 
 
 def run_capture(request: dict, directory: Path, *, executable: Path, library: Path,
                 duration: float, lease_fds: tuple[int, ...], display_env: dict, cancelled=None) -> dict:
     """Run one prepared rendering acquisition inside an operator-held display lease."""
-    deadline = time.monotonic() + duration
     directory = Path(directory).resolve(strict=True)
     admit_output(directory / "launch-receipt.json")
     blobs = directory / "blobs"
     if {member.name for member in directory.iterdir()} != {"request.json", "blobs"} or \
             blobs.is_symlink() or not blobs.is_dir() or any(blobs.iterdir()):
         raise LaunchError("capture requires a fresh prepared request directory")
-    executable = executable.resolve()
-    library = library.resolve()
     request_bytes = admitted_output_file(directory / "request.json", directory).read_bytes()
     prepared = json.loads(request_bytes)
-    display = request["display"]
-    if not lease_fds or not 1 <= duration <= 120 or display_env.get("EU4_DISPLAY_MODE") != "background":
-        raise LaunchError("capture requires the bounded background display session")
-    _verify_identities(request, prepared, executable, library, display, "capture")
-    command = _display_command(display)
-    env = dict(os.environ, **display_env)
-    env.update(request["environment"])
-    env["DYLD_INSERT_LIBRARIES"] += ":" + str(library)
-    env["EU4_GL_CAPTURE_REQUEST"] = str(directory / "request.json")
-    settings = Path(request["settings_path"])
-    before = settings.read_bytes() if settings.is_file() else None
-    receipt = dict(prepared, request_sha256=sha256_bytes(request_bytes), window_probes=[],
-                   settings=None, observed=False, loaded=False)
-    stopping = False
+    observation = directory / "observation.json"
 
-    def cancel(_signum, _frame):
-        nonlocal stopping
-        stopping = True
-
-    previous = signal.signal(signal.SIGTERM, cancel) if cancelled is None else None
-    stopped = cancelled if cancelled is not None else lambda: stopping
-    game = None
-    failure = None
-    try:
-        with (directory / "game.stdout").open("xb") as stdout, \
-                (directory / "game.stderr").open("xb") as stderr:
-            if stopped() or deadline - time.monotonic() <= 10:
-                raise LaunchError("capture cancelled or expired before launch")
-            game = subprocess.Popen([str(executable)], cwd=executable.parent, env=env,
-                                    stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
-                                    pass_fds=lease_fds, start_new_session=True)
-        receipt["pid"] = game.pid
-        observation = directory / "observation.json"
-
-        def complete() -> bool:
-            if not observation.is_file():
+    def make_callbacks(receipt: dict):
+        def complete(placed: bool) -> bool:
+            if not (placed and receipt["loaded"] and observation.is_file()):
                 return False
             try:
                 native = json.loads(observation.read_bytes())
             except ValueError:
                 return False
             identity = native.get("process", {})
-            if native.get("pid") == game.pid and identity.get("library_sha256") == \
+            if native.get("pid") == receipt["pid"] and identity.get("library_sha256") == \
                     prepared["library"]["sha256"]:
                 receipt["observed"] = True
                 return True
             return False
 
-        if not _probe_loop(game, command, receipt, deadline, stopped,
-                           [str(library), display["placement_library"], display["isolation_library"]],
-                           complete):
+        def on_incomplete(_is_stopped: bool) -> None:
             raise LaunchError("capture did not finalize with verified isolation and loaded libraries")
-    except (OSError, ValueError, TimeoutError, LaunchError) as error:
-        failure = str(error)
-    finally:
-        try:
-            _settle(directory, game, settings, before, receipt, stopped, failure,
-                    deadline, "capture")
-        finally:
-            if previous is not None:
-                signal.signal(signal.SIGTERM, previous)
-    return receipt
+
+        return complete, on_incomplete
+
+    return _run_monitored(
+        prepared, request, directory, executable=executable, library=library,
+        duration=duration, lease_fds=lease_fds, display_env=display_env,
+        cancelled=cancelled, protocol="capture",
+        env_var=("EU4_GL_CAPTURE_REQUEST", str(directory / "request.json")),
+        receipt_extra={"request_sha256": sha256_bytes(request_bytes)},
+        require_placement_for_lsof=True, make_callbacks=make_callbacks)
 
 
 def _metal_live_config(report_path: Path, prepared: dict) -> dict:
-    """The EU4_METAL_LIVE_CONFIG request the live shim parses. E.3a admits no
-    shader-dependent path and no checkpoint: every checkpoint field stays at
-    its disabled value (plan §2.1)."""
+    """The minimal E.3a EU4_METAL_LIVE_CONFIG initialization request."""
     return {
         "schema": "eu4-metal-live/v1",
         "report_path": str(report_path),
         "executable_sha256": prepared["executable"]["sha256"],
         "library_sha256": prepared["library"]["sha256"],
-        "prepared_program_dir": "",
-        "checkpoint_enabled": False,
-        "omit_selected_op": False,
-        "checkpoint_op_kind": 0,
-        "checkpoint_target_role": 0,
-        "match_ordinal": 0,
-        "present_drain_timeout_ms": 0,
     }
+
+
+def _read_metal_report(report_path: Path, pid: int, prepared: dict,
+                       request_sha256: str) -> dict | None:
+    if not report_path.is_file():
+        return None
+    try:
+        native = json.loads(report_path.read_bytes())
+    except ValueError:
+        return None
+    if not isinstance(native, dict):
+        return None
+    if native.get("schema") != "eu4-metal-live-report/v1" or native.get("pid") != pid:
+        return None
+    if native.get("request_sha256") != request_sha256 or \
+            native.get("executable_sha256") != prepared["executable"]["sha256"] or \
+            native.get("library_sha256") != prepared["library"]["sha256"]:
+        return None
+    return native
+
+
+def _apply_metal_report(receipt: dict, native: dict) -> bool:
+    """Retain the latest identity-bound report and compute verified init state."""
+    receipt["report"] = native
+    receipt["executable_identity_verified"] = native.get("executable_identity_verified") is True
+    receipt["shutdown_entered"] = native.get("shutdown_entered") is True
+    receipt["shutdown_completed"] = native.get("shutdown_completed") is True
+    receipt["boundary_kind"] = native.get("boundary_kind")
+    receipt["boundary"] = native.get("boundary")
+    init_ok = (native.get("init_succeeded") is True and
+               native.get("handoff_verified") is True and
+               native.get("executable_identity_verified") is True and
+               native.get("gl_trap_count") == 0 and
+               native.get("pre_init_guard_count") == 0)
+    receipt["init_ok"] = init_ok
+    return init_ok
+
 
 def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable: Path,
                    library: Path, duration: float, lease_fds: tuple[int, ...],
                    display_env: dict, cancelled=None) -> dict:
-    """Run one bounded exclusive-Metal live session (E.3a). The owner writes the
-    EU4_METAL_LIVE_CONFIG request, launches the pinned executable with the live
-    dylib injected, verifies window isolation, and settles. The milestone report
-    distinguishes engine shutdown, guard stop and shim failure; external
-    termination and deadline expiry are reported as distinct outcomes and never
-    claimed as in-process settlement."""
-    deadline = time.monotonic() + duration
+    """Run one bounded exclusive-Metal live session (E.3a), keeping protocol
+    completion, deployment verification, window isolation, process settlement
+    and scientific acceptance explicitly separate."""
     directory = Path(directory).resolve(strict=True)
     admit_output(directory / "launch-receipt.json")
     if any(directory.iterdir()):
         raise LaunchError("metal live requires a fresh empty output directory")
-    executable = executable.resolve()
-    library = library.resolve()
-    display = request["display"]
     if not lease_fds or not 1 <= duration <= 120 or display_env.get("EU4_DISPLAY_MODE") != "background":
         raise LaunchError("metal live requires the bounded background display session")
-    _verify_identities(request, prepared, executable, library, display, "metal live")
-    command = _display_command(display)
     report_path = directory / "milestone-report.json"
     config = _metal_live_config(report_path, prepared)
+    config_bytes = (json.dumps(config, indent=2, sort_keys=True) + "\n").encode("utf-8")
     config_path = directory / "metal-live-config.json"
-    with config_path.open("x", encoding="utf-8") as file:
-        json.dump(config, file, indent=2, sort_keys=True)
-    env = dict(os.environ, **display_env)
-    env.update(request["environment"])
-    env["DYLD_INSERT_LIBRARIES"] += ":" + str(library)
-    env["EU4_METAL_LIVE_CONFIG"] = str(config_path)
-    settings = Path(request["settings_path"])
-    before = settings.read_bytes() if settings.is_file() else None
-    receipt = dict(prepared, request_sha256=sha256_bytes(json.dumps(config).encode()),
-                   window_probes=[], settings=None, loaded=False,
-                   protocol_outcome=None)
-    stopping = False
+    with config_path.open("xb") as file:
+        file.write(config_bytes)
+    req_sha = sha256_bytes(config_bytes)
 
-    def cancel(_signum, _frame):
-        nonlocal stopping
-        stopping = True
-
-    previous = signal.signal(signal.SIGTERM, cancel) if cancelled is None else None
-    stopped = cancelled if cancelled is not None else lambda: stopping
-    game = None
-    failure = None
-    try:
-        with (directory / "game.stdout").open("xb") as stdout, \
-                (directory / "game.stderr").open("xb") as stderr:
-            if stopped() or deadline - time.monotonic() <= 10:
-                raise LaunchError("metal live cancelled or expired before launch")
-            game = subprocess.Popen([str(executable)], cwd=executable.parent, env=env,
-                                    stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
-                                    pass_fds=lease_fds, start_new_session=True)
-        receipt["pid"] = game.pid
-
-        def complete() -> bool:
-            if not report_path.is_file():
+    def make_callbacks(receipt: dict):
+        def complete(placed: bool) -> bool:
+            native = _read_metal_report(report_path, receipt["pid"], prepared, req_sha)
+            if native is None:
                 return False
-            try:
-                native = json.loads(report_path.read_bytes())
-            except ValueError:
-                return False
-            if native.get("pid") != game.pid:
-                return False
-            if native.get("library_sha256") != prepared["library"]["sha256"]:
-                return False
+            init_ok = _apply_metal_report(receipt, native)
             status = native.get("status", "")
-            if status in ("stopped", "shutdown", "failed"):
-                receipt["protocol_outcome"] = status
-                receipt["report"] = native
-                return True
-            return False
+            if status not in ("stopped", "shutdown", "failed"):
+                return False
+            receipt["protocol_completed"] = True
+            verified_env = bool(placed and receipt["loaded"] and init_ok)
+            if status == "stopped" and verified_env and \
+                    native.get("boundary_kind") == "continuation_guard" and \
+                    native.get("phase") == "after_init":
+                receipt["protocol_outcome"] = "accepted_continuation"
+                receipt["accepted"] = receipt["observed"] = True
+            elif status == "shutdown" and verified_env and receipt["shutdown_completed"]:
+                receipt["protocol_outcome"] = "shutdown"
+                receipt["accepted"] = receipt["observed"] = True
+            elif status == "stopped" and not placed and not init_ok:
+                receipt["protocol_outcome"] = "pre_window_diagnostic_stop"
+            else:
+                receipt["protocol_outcome"] = status if status == "failed" else "init_or_guard_failed"
+            return True
 
-        if not _probe_loop(game, command, receipt, deadline, stopped,
-                           [str(library), display["placement_library"], display["isolation_library"]],
-                           complete):
-            # No terminal milestone: the interval ended by cancellation,
-            # deadline or external termination. Reachability beyond the last
-            # observed event remains unknown (plan §4.2).
-            receipt["protocol_outcome"] = "cancelled" if stopped() else "external"
-    except (OSError, ValueError, TimeoutError, LaunchError) as error:
-        failure = str(error)
-    finally:
-        try:
-            _settle(directory, game, settings, before, receipt, stopped, failure,
-                    deadline, "metal live")
-        finally:
-            if previous is not None:
-                signal.signal(signal.SIGTERM, previous)
-    return receipt
+        def on_incomplete(is_stopped: bool) -> None:
+            if is_stopped:
+                receipt["protocol_outcome"] = "cancelled"
+            elif receipt["isolated"] and receipt["loaded"] and receipt["init_ok"] and \
+                    (receipt["report"] or {}).get("status") == "initialized":
+                receipt["protocol_outcome"] = "external_after_init"
+                receipt["accepted"] = receipt["observed"] = True
+            else:
+                receipt["protocol_outcome"] = "external"
+
+        return complete, on_incomplete
+
+    return _run_monitored(
+        prepared, request, directory, executable=executable, library=library,
+        duration=duration, lease_fds=lease_fds, display_env=display_env,
+        cancelled=cancelled, protocol="metal live",
+        env_var=("EU4_METAL_LIVE_CONFIG", str(config_path)),
+        receipt_extra={
+            "request_sha256": req_sha,
+            "protocol_completed": False, "init_ok": False, "accepted": False,
+            "executable_identity_verified": False, "boundary_kind": None,
+            "boundary": None, "shutdown_entered": False, "shutdown_completed": False,
+            "protocol_outcome": None, "report": None,
+        },
+        require_placement_for_lsof=False, make_callbacks=make_callbacks)
 
 
 def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:

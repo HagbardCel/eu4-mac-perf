@@ -60,9 +60,13 @@ write anisotropy as 0. The Metal device has no equivalent anisotropy query.
 
 ## Capability span
 
-`_GfxGetCaps` copies 8 bytes at `+0x188` and 4 bytes at `+0x18f`, so init writes `+0x188` through `+0x192` inclusive. The byte at `+0x18f` is one value.
+`_GfxGetCaps` copies 8 bytes at `+0x188` and 4 bytes at `+0x18f`, so init writes `+0x188` through `+0x192` inclusive. Pinned `_GfxInit` (`0x1015e983a–0x1015e98b9`) populates:
 
-There is no `MTLDevice.maxTextureSize`. The advertised max-texture dimension is stored at the displacement the sealed `_GfxInit` body uses for query `0x0D33`. It is 8192 when the device supports only `MTLGPUFamilyApple2`, and 16384 when the device supports `MTLGPUFamilyMac2` or `MTLGPUFamilyApple3` or a later family, including Apple10. 16384 is an advertised cap. Apple10's published 2D maximum is 32768, and this contract does not report that maximum. Every other byte in the span is 0. A later caller that requires a nonzero flag names that byte.
+- `+0x188` (`uint32_t`): advertised max-texture dimension (`8192` on `MTLGPUFamilyApple2` only; `16384` on `MTLGPUFamilyMac2` / `MTLGPUFamilyApple3` or later).
+- `+0x18c` (`uint8_t`): `1` (`ARB_texture_non_power_of_two` — natively supported by Metal `MTLTexture`; `CSettings::TestPOW2TextureCompatibility` at `0x10099dd68` reads `byte ^ 1` and persists settings, so `0` would silently force POW2 texture compatibility and alter UV computation).
+- `+0x18d` (`uint8_t`): `1` (unconditional `movb $1, 0x18d(%r12)` in original `_GfxInit` at `0x1015e9855`).
+- `+0x18e` (`uint8_t`): `1` (`ARB_shader_texture_lod` — explicitly admitted by the Metal translator/backend; reporting `0` induces `NO_SHADER_TEXTURE_LOD` fallback terrain shaders).
+- `+0x18f..+0x192` (`uint8_t[4]`): `0` (`ARB_draw_instanced`, `ARB_draw_elements_base_vertex`, `ARB_instanced_arrays`, `EXT_framebuffer_multisample`/`EXT_framebuffer_blit` — kept `0` because the reconstructed Metal backend currently rejects `instance_count != 1`, `base_vertex != 0`, `divisor != 0` layouts, and `samples != 1`).
 
 ## Initial objects
 

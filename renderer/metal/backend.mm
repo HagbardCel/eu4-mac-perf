@@ -2322,29 +2322,33 @@ static Eu4Status prepare_pipeline(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
-/* Depth/stencil state is independent of render-pipeline equivalence. */
-static Eu4Status prepare_depth_stencil(
-    Eu4MetalResources *resources, const Eu4DrawOperation *draw,
-    __strong id<MTLDepthStencilState> *out, char *reason,
-    size_t reason_size) {
-    *out = nil;
-    const Eu4MetalTargetEntry &target = resources->targets[draw->target];
-    if (!target.depth_present && !target.stencil_present) return EU4_OK;
-    const Eu4State *captured = &draw->state;
+/* Target-independent Metal depth/stencil descriptor conversion shared between
+ * draw execution and E.3a init. When `preserve_disabled_masks` is false, a
+ * disabled stencil on a stencil-present target zeroes masks per GL draw state;
+ * when true (E.3a B1 default record), declared stencil masks are preserved. */
+static bool build_depth_stencil_descriptor(const Eu4State *captured,
+                                           bool with_stencil,
+                                           bool preserve_disabled_masks,
+                                           MTLDepthStencilDescriptor **out,
+                                           char *reason, size_t reason_size) {
+    if (captured == nullptr || out == nullptr) return false;
     MTLDepthStencilDescriptor *descriptor =
         [[MTLDepthStencilDescriptor alloc] init];
     MTLCompareFunction depth_compare = MTLCompareFunctionAlways;
     if (captured->depth_test &&
         !compare_function(captured->depth_func, &depth_compare)) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the captured depth function has no Metal equivalent");
+        if (reason) {
+            set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                       "the captured depth function has no Metal equivalent");
+        }
+        return false;
     }
     descriptor.depthCompareFunction = captured->depth_test
                                           ? depth_compare
                                           : MTLCompareFunctionAlways;
     descriptor.depthWriteEnabled =
         (captured->depth_test && captured->depth_write) ? YES : NO;
-    if (target.stencil_present) {
+    if (with_stencil) {
         MTLStencilDescriptor *face = [[MTLStencilDescriptor alloc] init];
         MTLCompareFunction stencil_compare = MTLCompareFunctionAlways;
         MTLStencilOperation fail = MTLStencilOperationKeep;
@@ -2355,8 +2359,11 @@ static Eu4Status prepare_depth_stencil(
              !stencil_operation(captured->stencil_fail, &fail) ||
              !stencil_operation(captured->stencil_zfail, &zfail) ||
              !stencil_operation(captured->stencil_zpass, &zpass))) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "the captured stencil state has no Metal equivalent");
+            if (reason) {
+                set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                           "the captured stencil state has no Metal equivalent");
+            }
+            return false;
         }
         face.stencilCompareFunction = captured->stencil_test
                                           ? stencil_compare
@@ -2364,13 +2371,45 @@ static Eu4Status prepare_depth_stencil(
         face.stencilFailureOperation = fail;
         face.depthFailureOperation = zfail;
         face.depthStencilPassOperation = zpass;
-        face.readMask = captured->stencil_test
+        const bool keep_masks = captured->stencil_test || preserve_disabled_masks;
+        face.readMask = keep_masks
                             ? (uint8_t)(captured->stencil_value_mask & 0xFFu) : 0;
-        face.writeMask = captured->stencil_test
-                             ? (uint8_t)(captured->stencil_write_mask & 0xFFu)
-                             : 0;
+        face.writeMask = keep_masks
+                             ? (uint8_t)(captured->stencil_write_mask & 0xFFu) : 0;
         descriptor.frontFaceStencil = face;
         descriptor.backFaceStencil = face;
+    }
+    *out = descriptor;
+    return true;
+}
+
+extern "C" id<MTLDepthStencilState> metal_new_depth_stencil_state(
+    id<MTLDevice> device, const Eu4State *state, bool with_stencil,
+    bool preserve_disabled_masks) {
+    if (device == nil || state == nullptr) return nil;
+    MTLDepthStencilDescriptor *descriptor = nil;
+    if (!build_depth_stencil_descriptor(state, with_stencil,
+                                        preserve_disabled_masks, &descriptor,
+                                        nullptr, 0) ||
+        descriptor == nil) {
+        return nil;
+    }
+    return [device newDepthStencilStateWithDescriptor:descriptor];
+}
+
+/* Depth/stencil state is independent of render-pipeline equivalence. */
+static Eu4Status prepare_depth_stencil(
+    Eu4MetalResources *resources, const Eu4DrawOperation *draw,
+    __strong id<MTLDepthStencilState> *out, char *reason,
+    size_t reason_size) {
+    *out = nil;
+    const Eu4MetalTargetEntry &target = resources->targets[draw->target];
+    if (!target.depth_present && !target.stencil_present) return EU4_OK;
+    MTLDepthStencilDescriptor *descriptor = nil;
+    if (!build_depth_stencil_descriptor(&draw->state, target.stencil_present,
+                                        false, &descriptor, reason,
+                                        reason_size)) {
+        return EU4_UNSUPPORTED;
     }
     *out = [resources->device newDepthStencilStateWithDescriptor:descriptor];
     if (*out == nil) {
@@ -3991,6 +4030,19 @@ id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,
         return nil;
     }
     return target.color;
+}
+
+extern "C" id<MTLTexture> metal_texture(Eu4MetalResources *resources,
+                                        uint32_t texture_index) {
+    if (resources == nullptr || resources->execution_failed ||
+        texture_index >= resources->textures.size()) {
+        return nil;
+    }
+    if (texture_index < resources->texture_alive.size() &&
+        !resources->texture_alive[texture_index]) {
+        return nil;
+    }
+    return resources->textures[texture_index].texture;
 }
 
 Eu4Status metal_prepare_readback(Eu4MetalResources *resources,

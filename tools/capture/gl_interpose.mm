@@ -10,10 +10,7 @@
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
 #include <dispatch/dispatch.h>
-#include <dlfcn.h>
 #include <fcntl.h>
-#include <mach-o/dyld.h>
-#include <mach-o/loader.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -26,9 +23,7 @@
 
 #include "capture/gl_observation.h"
 #include "capture/gl_serialize.h"
-#include "sha256.h"
-
-#define EU4_PATH_CAP 4096
+#include "process_identity.h"
 
 #if defined(__x86_64__)
 #define EU4_PROCESS_ARCHITECTURE "x86_64"
@@ -56,17 +51,6 @@ typedef struct {
     NSDictionary<NSString *, NSNumber *> *selectors;
 } CaptureConfig;
 
-typedef struct {
-    char executable[EU4_PATH_CAP];
-    char executable_sha256[65];
-    char library[EU4_PATH_CAP];
-    char library_sha256[65];
-    uint64_t image_base;
-    int image_matched;
-    int caller_known;
-    uint64_t caller_rva;
-} Identity;
-
 static CaptureConfig g_config;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 static pthread_mutex_t g_transaction_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -74,69 +58,6 @@ static _Thread_local int g_recursing;
 
 static NSString *text(const char *value) {
     return [NSString stringWithUTF8String:value != NULL ? value : ""];
-}
-
-static int is_sha256(NSString *value) {
-    if (![value isKindOfClass:NSString.class] || value.length != 64) return 0;
-    for (NSUInteger i = 0; i < 64; i++) {
-        unichar c = [value characterAtIndex:i];
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
-    }
-    return 1;
-}
-
-
-static int hash_file(const char *path, char hex[65]) {
-    FILE *file = fopen(path, "rb");
-    if (file == NULL) return 0;
-    CC_SHA256_CTX context;
-    CC_SHA256_Init(&context);
-    unsigned char buffer[1 << 16];
-    size_t read = 0;
-    while ((read = fread(buffer, 1, sizeof(buffer), file)) > 0) {
-        CC_SHA256_Update(&context, buffer, (CC_LONG)read);
-    }
-    int ok = !ferror(file);
-    fclose(file);
-    if (!ok) return 0;
-    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256_Final(digest, &context);
-    eu4_sha256_hex(digest, hex);
-    return 1;
-}
-
-static int current_executable(char *path, size_t size) {
-    char raw[EU4_PATH_CAP];
-    uint32_t length = (uint32_t)sizeof(raw);
-    if (_NSGetExecutablePath(raw, &length) != 0) return 0;
-    char resolved[EU4_PATH_CAP];
-    if (realpath(raw, resolved) == NULL) return 0;
-    if (strlen(resolved) >= size) return 0;
-    snprintf(path, size, "%s", resolved);
-    return 1;
-}
-
-/* dyld image zero is not necessarily the main executable. */
-static int main_image_base(const char *executable, uint64_t *base) {
-    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
-        const char *name = _dyld_get_image_name(i);
-        if (name == NULL) continue;
-        char resolved[EU4_PATH_CAP];
-        if (realpath(name, resolved) == NULL) continue;
-        if (strcmp(resolved, executable) != 0) continue;
-        const struct mach_header *header = _dyld_get_image_header(i);
-        if (header == NULL) continue;
-        if (header->magic == MH_MAGIC_64) {
-            if (((const struct mach_header_64 *)header)->filetype != MH_EXECUTE) {
-                continue;
-            }
-        } else if (header->magic != MH_MAGIC || header->filetype != MH_EXECUTE) {
-            continue;
-        }
-        *base = (uint64_t)(uintptr_t)header;
-        return 1;
-    }
-    return 0;
 }
 
 /* One strict signed-64-bit integral decoder for the format and selectors. */
@@ -154,15 +75,6 @@ static int read_integer(id item, long long low, long long high,
     if (number < low || number > high) return 0;
     *value = number;
     return 1;
-}
-
-static bool caller_identity(void *caller, uint64_t base, uint64_t *rva) {
-    Dl_info info;
-    uint64_t address = (uintptr_t)caller;
-    if (!base || address < base || !dladdr(caller, &info) || (uintptr_t)info.dli_fbase != base)
-        return false;
-    *rva = address - base;
-    return true;
 }
 
 static NSData *read_relative(int directory, NSString *name);
@@ -208,7 +120,7 @@ static void initialise(void) {
     }
     NSString *executable_sha = executable[@"sha256"];
     NSString *library_sha = library[@"sha256"];
-    if (!is_sha256(executable_sha) || !is_sha256(library_sha)) {
+    if (!eu4_is_sha256_string(executable_sha) || !eu4_is_sha256_string(library_sha)) {
         fprintf(stderr, "eu4 gl capture: the prepared identity is malformed\n");
         return;
     }
@@ -249,7 +161,7 @@ static void initialise(void) {
                             selection[@"expected_height"])) return;
     char binary[EU4_PATH_CAP];
     if (selection[@"caller_rva"] &&
-        (!current_executable(binary, sizeof(binary)) || !main_image_base(binary, &g_config.caller_base))) return;
+        (!eu4_current_executable(binary, sizeof(binary)) || !eu4_main_image_base(binary, &g_config.caller_base))) return;
     g_config.enabled = 1;
 }
 
@@ -260,7 +172,7 @@ static int select_submission(const Eu4Draw *draw, bool clear, void *caller) {
     if (g_config.selectors[@"count"] && draw->count != [g_config.selectors[@"count"] unsignedIntValue]) return 0;
     if (g_config.selectors[@"caller_rva"]) {
         uint64_t rva = 0;
-        if (!caller_identity(caller, g_config.caller_base, &rva) ||
+        if (!eu4_caller_identity(caller, g_config.caller_base, &rva) ||
             rva != [g_config.selectors[@"caller_rva"] unsignedLongLongValue]) {
             return 0;
         }
@@ -268,35 +180,8 @@ static int select_submission(const Eu4Draw *draw, bool clear, void *caller) {
     return 1;
 }
 
-static int identity_collect(Identity *identity, NSString **reason) {
-    if (!current_executable(identity->executable, sizeof(identity->executable)) ||
-        !hash_file(identity->executable, identity->executable_sha256)) {
-        *reason = @"process_identity_unavailable";
-        return 0;
-    }
-    identity->image_matched = main_image_base(identity->executable,
-                                              &identity->image_base);
-    Dl_info info;
-    if (dladdr((void *)&identity_collect, &info) == 0 ||
-        info.dli_fname == NULL) {
-        *reason = @"library_identity_unavailable";
-        return 0;
-    }
-    char resolved[EU4_PATH_CAP];
-    if (realpath(info.dli_fname, resolved) == NULL ||
-        strlen(resolved) >= sizeof(identity->library)) {
-        *reason = @"library_identity_unavailable";
-        return 0;
-    }
-    snprintf(identity->library, sizeof(identity->library), "%s", resolved);
-    if (!hash_file(identity->library, identity->library_sha256)) {
-        *reason = @"library_identity_unavailable";
-        return 0;
-    }
-    return 1;
-}
-
-static NSDictionary *process_record(const Identity *identity) {
+static NSDictionary *process_record(const Eu4ProcessIdentity *identity, bool caller_known,
+                                    uint64_t caller_rva) {
     char build[64] = {0};
     size_t length = sizeof(build);
     if (sysctlbyname("kern.osversion", build, &length, NULL, 0) != 0) build[0] = 0;
@@ -311,9 +196,9 @@ static NSDictionary *process_record(const Identity *identity) {
                         (unsigned long long)identity->image_base],
         @"main_image_matched": @(identity->image_matched ? YES : NO),
     } mutableCopy];
-    if (identity->caller_known) {
+    if (caller_known) {
         process[@"caller_rva"] = [NSString stringWithFormat:@"0x%llx",
-                                  (unsigned long long)identity->caller_rva];
+                                  (unsigned long long)caller_rva];
     }
     return process;
 }
@@ -436,21 +321,22 @@ static void start(Transaction &tx, void *caller) {
     tx.directory = open(g_config.directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     NSData *request = tx.directory < 0 ? nil : read_relative(tx.directory, @"request.json");
     char digest[65];
-    Identity identity = {};
-    NSString *identity_failure = nil;
+    Eu4ProcessIdentity identity = {};
+    const char *identity_failure = NULL;
     if (request == nil || !eu4_sha256_bytes(request.bytes, request.length, digest) ||
         strcmp(digest, g_config.request_sha256) != 0) {
         tx.failure = @"request_identity_mismatch";
-    } else if (identity_collect(&identity, &identity_failure)) {
-        identity.caller_known = identity.image_matched &&
-            caller_identity(caller, identity.image_base, &identity.caller_rva);
-        tx.report[@"process"] = process_record(&identity);
+    } else if (eu4_collect_process_identity((const void *)&start, &identity, &identity_failure)) {
+        uint64_t caller_rva = 0;
+        bool caller_known = identity.image_matched &&
+            eu4_caller_identity(caller, identity.image_base, &caller_rva);
+        tx.report[@"process"] = process_record(&identity, caller_known, caller_rva);
         if (strcmp(identity.executable_sha256, g_config.executable_sha256) != 0)
             tx.failure = @"executable_identity_mismatch";
         else if (strcmp(identity.library_sha256, g_config.library_sha256) != 0)
             tx.failure = @"library_identity_mismatch";
     } else {
-        tx.failure = identity_failure;
+        tx.failure = text(identity_failure);
     }
     tx.report[@"pid"] = @(getpid());
     tx.report[@"thread"] = @(tx.thread);

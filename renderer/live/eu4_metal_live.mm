@@ -1,31 +1,27 @@
-// Bounded live shim: the x86-64 ABI wrappers, the audited RVA patch
-// transaction and the dispatch-classified GL fail-stop guards that make the
-// original executable run exclusively on the reconstructed Metal backend
-// (docs/plans/stage-e3-exclusive-live-metal-integration.md §2.1-§2.2,
-// docs/knowledge/gfx/e0d-live-patching-abi.md). The shim activates only for
-// the pinned executable with EU4_METAL_LIVE_CONFIG set; every other process
-// that loads it is untouched. Patch sites are the E.0d-verified windows:
-// eight complete entry replacements, the two audited startup callsites, the
-// consequential unreplaced entries as entry guards, and every imported GL
-// stub as an interpose trap.
+// Exclusive live Metal initialization shim (E.3a):
+// Reuses process_identity.h and workload_io.h for identity/JSON admission,
+// completes Mach-O UUID/__text and page-preserving patching with zero-clobber
+// relays, enforces dispatch-classified guards + 44 __DATA,__interpose traps,
+// clears SDL_WINDOW_OPENGL + hands off CAMetalLayer, and writes reports via
+// Foundation JSON serialization.
 
 #define GL_SILENCE_DEPRECATION
 
 #import <AppKit/AppKit.h>
+#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
 #include <OpenGL/gl.h>
 
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <libkern/OSCacheControl.h>
-#include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <pthread.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -36,66 +32,56 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
-#include <new>
-#include <string>
 
-#include "../engine/gfx_init_metal.hpp"
+#include "engine/gfx_init_metal.hpp"
 #include "eu4_metal_live.h"
 #include "live/metal_live_adapter.h"
-
-using eu4::re::gfx::GfxInitMetalServices;
-using eu4::re::gfx::GfxInitMetalState;
-
-__attribute__((noinline)) void eu4_live_stop_ex(const char *kind, uint64_t rva,
-                                                const char *symbol,
-                                                const char *reason);
+#include "process_identity.h"
+#include "workload_io.h"
 
 namespace {
 
-// ---------------------------------------------------------------------------
-// Request (EU4_METAL_LIVE_CONFIG) and milestone report
-// ---------------------------------------------------------------------------
-
-constexpr size_t kRequestPathCap = 1024;
+constexpr size_t kSiteCountMax = 64;
+constexpr uint32_t kSdlWindowOpenGL = 0x2u;
+constexpr uint32_t kRvaMasterSlot = eu4::re::gfx::kGfxInitMasterSlotRva;
+constexpr uint32_t kRvaSdlCreateWindowDefault = 0x12d4430u;
+constexpr uint8_t kPinnedUuid[16] = {
+    0x3d, 0x5a, 0x84, 0x61, 0xd5, 0x65, 0x39, 0xcf,
+    0xa5, 0xaf, 0x6b, 0xf4, 0x03, 0xb8, 0x5b, 0xb9,
+};
 
 struct Eu4LiveRequest {
-    char report_path[kRequestPathCap];
+    char report_path[1024];
+    char request_sha256[65];
     char executable_sha256[65];
     char library_sha256[65];
-    char prepared_program_dir[kRequestPathCap];
-    char checkpoint_out_dir[kRequestPathCap];
-    bool checkpoint_enabled;
-    bool omit_selected_op;
-    int checkpoint_op_kind;
-    int checkpoint_target_role;
-    uint32_t match_ordinal;
-    uint32_t present_drain_timeout_ms;
     bool valid;
 };
 
 Eu4LiveRequest g_request = {};
+Eu4ProcessIdentity g_identity = {};
 void (*g_stop_terminate)(void) = nullptr;
 
-// The report is the owner-facing milestone record: lifecycle status, the
-// adapter report snapshot and the bounded event stream. Engine shutdown
-// ("shutdown"), guard stops ("stopped") and shim failure ("failed") are
-// distinct outcomes; external termination is observed by the owner, never
-// claimed here (plan §2.2, U11).
 pthread_mutex_t g_report_lock = PTHREAD_MUTEX_INITIALIZER;
-char g_status[16] = "";
 std::atomic<bool> g_stopping{false};
-Eu4LiveMetalReport g_report = {.last_presented_time = -1.0};
-constexpr int kEventCap = 64;
+char g_status[24] = "";
+char g_boundary_kind[32] = "";
+char g_boundary[64] = "";
+char g_boundary_rva[24] = "";
+char g_caller_rva[24] = "";
+bool g_init_attempted = false;
+bool g_init_succeeded = false;
+bool g_handoff_verified = false;
+bool g_shutdown_entered = false;
+bool g_shutdown_completed = false;
+bool g_exec_identity_verified = false;
+uint64_t g_gl_trap_count = 0;
+uint64_t g_pre_init_guard_count = 0;
+NSMutableArray *g_events = nil;
 
-struct LiveEvent {
-    char kind[24];
-    char symbol[48];
-    uint64_t rva;
-    char reason[192];
-    uint64_t t_ms;
-};
-LiveEvent g_events[kEventCap];
-int g_event_count = 0;
+const uint8_t *g_image = nullptr;
+size_t g_text_start = 0;
+size_t g_text_end = 0;
 
 uint64_t now_ms() {
     timespec ts = {};
@@ -103,988 +89,594 @@ uint64_t now_ms() {
     return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
 }
 
-void json_escape(char *out, size_t cap, const char *text) {
-    size_t o = 0;
-    if (cap == 0) {
-        return;
-    }
-    for (const char *p = text; *p != '\0' && o + 6 < cap; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c == '"' || c == '\\') {
-            out[o++] = '\\';
-            out[o++] = (char)c;
-        } else if (c == '\n') {
-            out[o++] = '\\';
-            out[o++] = 'n';
-        } else if (c == '\r') {
-            out[o++] = '\\';
-            out[o++] = 'r';
-        } else if (c == '\t') {
-            out[o++] = '\\';
-            out[o++] = 't';
-        } else if (c < 0x20) {
-            o += (size_t)std::snprintf(out + o, cap - o, "\\u%04x", c);
-        } else {
-            out[o++] = (char)c;
-        }
-    }
-    out[o] = '\0';
+id ns_str_or_null(const char *s) {
+    return (s != nullptr && s[0] != '\0') ? @(s) : [NSNull null];
 }
 
 void write_report_locked() {
-    char body[16384];
-    size_t o = 0;
-    char escaped[2048];
-    o += (size_t)std::snprintf(body + o, sizeof body - o,
-                               "{\"schema\":\"eu4-metal-live-report/v1\","
-                               "\"status\":\"");
-    json_escape(escaped, sizeof escaped, g_status);
-    o += (size_t)std::snprintf(body + o, sizeof body - o, "%s\",\"pid\":%d",
-                               escaped, (int)getpid());
-    json_escape(escaped, sizeof escaped, g_request.executable_sha256);
-    o += (size_t)std::snprintf(body + o, sizeof body - o,
-                               ",\"executable_sha256\":\"%s\"", escaped);
-    json_escape(escaped, sizeof escaped, g_request.library_sha256);
-    o += (size_t)std::snprintf(
-        body + o, sizeof body - o,
-        ",\"library_sha256\":\"%s\",\"report\":{"
-        "\"ops_executed\":%llu,\"frames_committed\":%llu,"
-        "\"frames_gpu_completed\":%llu,\"frames_presented\":%llu,"
-        "\"last_presented_time\":%.17g,\"checkpoint_reached\":%s,"
-        "\"stopped_on_unsupported\":%s,\"terminal_failure\":%s,"
-        "\"stop_reason\":\"",
-        escaped,
-        (unsigned long long)g_report.ops_executed,
-        (unsigned long long)g_report.frames_committed,
-        (unsigned long long)g_report.frames_gpu_completed,
-        (unsigned long long)g_report.frames_presented, g_report.last_presented_time,
-        g_report.checkpoint_reached ? "true" : "false",
-        g_report.stopped_on_unsupported ? "true" : "false",
-        g_report.terminal_failure ? "true" : "false");
-    json_escape(escaped, sizeof escaped, g_report.stop_reason);
-    o += (size_t)std::snprintf(body + o, sizeof body - o, "%s\",", escaped);
-    o += (size_t)std::snprintf(body + o, sizeof body - o, "\"events\":[");
-    for (int i = 0; i < g_event_count; i++) {
-        const LiveEvent &event = g_events[i];
-        char kind[64], symbol[128], reason[512];
-        json_escape(kind, sizeof kind, event.kind);
-        json_escape(symbol, sizeof symbol, event.symbol);
-        json_escape(reason, sizeof reason, event.reason);
-        o += (size_t)std::snprintf(
-            body + o, sizeof body - o,
-            "%s{\"kind\":\"%s\",\"symbol\":\"%s\",\"rva\":%llu,\"t_ms\":%llu,"
-            "\"reason\":\"%s\"}",
-            i == 0 ? "" : ",", kind, symbol, (unsigned long long)event.rva,
-            (unsigned long long)event.t_ms, reason);
+    if (!g_request.valid || g_request.report_path[0] == '\0') return;
+    @autoreleasepool {
+        const char *phase = g_shutdown_entered
+                                ? "shutdown"
+                                : (g_init_succeeded ? "after_init" : "before_init");
+        const char *exe_sha = g_identity.executable_sha256[0] ? g_identity.executable_sha256 : "";
+        const char *lib_sha = g_identity.library_sha256[0] ? g_identity.library_sha256 : "";
+        NSDictionary *payload = @{
+            @"schema" : @"eu4-metal-live-report/v1",
+            @"pid" : @(getpid()),
+            @"request_sha256" : @(g_request.request_sha256),
+            @"executable_sha256" : @(exe_sha),
+            @"library_sha256" : @(lib_sha),
+            @"executable_identity_verified" : @(g_exec_identity_verified),
+            @"status" : @(g_status[0] != '\0' ? g_status : "initialized"),
+            @"phase" : @(phase),
+            @"init_attempted" : @(g_init_attempted),
+            @"init_succeeded" : @(g_init_succeeded),
+            @"handoff_verified" : @(g_handoff_verified),
+            @"shutdown_entered" : @(g_shutdown_entered),
+            @"shutdown_completed" : @(g_shutdown_completed),
+            @"boundary_kind" : ns_str_or_null(g_boundary_kind),
+            @"boundary" : ns_str_or_null(g_boundary),
+            @"boundary_rva" : ns_str_or_null(g_boundary_rva),
+            @"caller_rva" : ns_str_or_null(g_caller_rva),
+            @"gl_trap_count" : @(g_gl_trap_count),
+            @"pre_init_guard_count" : @(g_pre_init_guard_count),
+            @"events" : g_events != nil ? g_events : [NSMutableArray array],
+        };
+        NSData *json = [NSJSONSerialization dataWithJSONObject:payload
+                                                       options:NSJSONWritingSortedKeys
+                                                         error:nil];
+        if (json == nil) return;
+        NSString *dest = @(g_request.report_path);
+        NSString *tmp = [dest stringByAppendingString:@".tmp"];
+        if ([json writeToFile:tmp atomically:NO]) {
+            std::rename(tmp.UTF8String, g_request.report_path);
+        }
     }
-    o += (size_t)std::snprintf(body + o, sizeof body - o, "]}}");
-
-    char tmp[kRequestPathCap + 8];
-    std::snprintf(tmp, sizeof tmp, "%s.tmp", g_request.report_path);
-    FILE *file = std::fopen(tmp, "wb");
-    if (file == nullptr) {
-        return;
-    }
-    std::fwrite(body, 1, o, file);
-    std::fclose(file);
-    std::rename(tmp, g_request.report_path);
 }
 
-void report_event_locked(const char *kind, uint64_t rva, const char *symbol,
-                         const char *reason) {
-    if (g_event_count < kEventCap) {
-        LiveEvent &event = g_events[g_event_count++];
-        std::snprintf(event.kind, sizeof event.kind, "%s", kind);
-        std::snprintf(event.symbol, sizeof event.symbol, "%s", symbol);
-        event.rva = rva;
-        std::snprintf(event.reason, sizeof event.reason, "%s", reason);
-        event.t_ms = now_ms();
-    }
-    write_report_locked();
-}
-
-void report_event(const char *kind, uint64_t rva, const char *symbol,
-                  const char *reason) {
+void record_event(const char *kind, uint64_t rva, const char *symbol, const char *reason,
+                  const char *new_status = nullptr) {
     pthread_mutex_lock(&g_report_lock);
-    report_event_locked(kind, rva, symbol, reason);
+    @autoreleasepool {
+        if (g_events == nil) g_events = [[NSMutableArray alloc] init];
+        if (g_events.count < 64) {
+            [g_events addObject:@{
+                @"kind" : @(kind ? kind : ""),
+                @"symbol" : @(symbol ? symbol : ""),
+                @"rva" : @(rva),
+                @"t_ms" : @(now_ms()),
+                @"reason" : @(reason ? reason : ""),
+            }];
+        }
+        if (new_status != nullptr) std::snprintf(g_status, sizeof g_status, "%s", new_status);
+        write_report_locked();
+    }
     pthread_mutex_unlock(&g_report_lock);
 }
 
-// The single fail-stop path. Reentrant entry crashes outright: a second stop
-// while the first settlement runs means an inconsistent backend, never a
-// second report.
-void stop_ex(const char *kind, uint64_t rva, const char *symbol,
-             const char *reason) {
+void format_caller(const void *ret_addr, char *out, size_t cap, uint64_t *rva_out, bool *in_text) {
+    uint64_t rva = 0;
+    if (g_identity.image_matched && eu4_caller_identity(ret_addr, g_identity.image_base, &rva) &&
+        rva >= g_text_start && rva < g_text_end) {
+        *rva_out = rva;
+        *in_text = true;
+        std::snprintf(out, cap, "caller_rva=0x%llx", (unsigned long long)rva);
+    } else {
+        *rva_out = 0;
+        *in_text = false;
+        std::snprintf(out, cap, "caller_outside_text=0x%llx",
+                      (unsigned long long)reinterpret_cast<uintptr_t>(ret_addr));
+    }
+}
+
+void stop_ex(const char *kind, uint64_t rva, const char *symbol, const char *reason,
+             const void *ret_addr) {
     bool expected = false;
-    if (!g_stopping.compare_exchange_strong(expected, true)) {
-        _exit(1);
-    }
+    if (!g_stopping.compare_exchange_strong(expected, true)) _exit(1);
+    uint64_t caller_rva = 0;
+    bool in_text = false;
+    char caller_buf[96] = "";
+    if (ret_addr != nullptr) format_caller(ret_addr, caller_buf, sizeof caller_buf, &caller_rva, &in_text);
+    const char *classified =
+        (std::strcmp(kind, "guard_stop") == 0)
+            ? (g_init_succeeded ? "continuation_guard" : "pre_init_guard")
+            : kind;
     pthread_mutex_lock(&g_report_lock);
-    std::snprintf(g_status, sizeof g_status, "stopped");
-    g_report.stopped_on_unsupported = true;
-    std::snprintf(g_report.stop_reason, sizeof g_report.stop_reason, "%s",
-                  reason);
-    report_event_locked(kind, rva, symbol, reason);
-    pthread_mutex_unlock(&g_report_lock);
-    if (g_stop_terminate != nullptr) {
-        g_stop_terminate();
+    @autoreleasepool {
+        if (std::strcmp(classified, "gl_trap") == 0) g_gl_trap_count++;
+        else if (std::strcmp(classified, "pre_init_guard") == 0) g_pre_init_guard_count++;
+        std::snprintf(g_status, sizeof g_status, "stopped");
+        std::snprintf(g_boundary_kind, sizeof g_boundary_kind, "%s", classified);
+        std::snprintf(g_boundary, sizeof g_boundary, "%s", symbol ? symbol : "");
+        if (rva != 0) std::snprintf(g_boundary_rva, sizeof g_boundary_rva, "0x%llx", (unsigned long long)rva);
+        else g_boundary_rva[0] = '\0';
+        if (in_text) std::snprintf(g_caller_rva, sizeof g_caller_rva, "0x%llx", (unsigned long long)caller_rva);
+        else g_caller_rva[0] = '\0';
+        char full[384];
+        std::snprintf(full, sizeof full, "%s%s%s", reason ? reason : "",
+                      caller_buf[0] ? "; " : "", caller_buf);
+        if (g_events == nil) g_events = [[NSMutableArray alloc] init];
+        if (g_events.count < 64) {
+            [g_events addObject:@{
+                @"kind" : @(classified),
+                @"symbol" : @(symbol ? symbol : ""),
+                @"rva" : @(rva),
+                @"t_ms" : @(now_ms()),
+                @"reason" : @(full),
+            }];
+        }
+        write_report_locked();
     }
+    pthread_mutex_unlock(&g_report_lock);
+    if (g_stop_terminate != nullptr) g_stop_terminate();
     _exit(0);
 }
 
-}  // namespace
-
-__attribute__((noinline)) void eu4_live_stop_ex(const char *kind, uint64_t rva,
-                                                const char *symbol,
-                                                const char *reason) {
-    stop_ex(kind, rva, symbol, reason);
-}
-
-namespace {
-
 // ---------------------------------------------------------------------------
-// Engine state owned by the shim
+// Engine & window ownership
 // ---------------------------------------------------------------------------
 
-const uint8_t *g_image = nullptr;
 Eu4LiveMetalAdapter *g_adapter = nullptr;
 __strong CAMetalLayer *g_live_layer = nil;
 __strong NSView *g_live_child = nil;
-GfxInitMetalState g_init = {};
-GfxInitMetalServices g_services = {};
+void *g_primary_window = nullptr;
+eu4::re::gfx::GfxInitMetalState g_init = {};
 
+typedef void *(*SdlCreateWindowFn)(const char *, int, int, int, int, uint32_t);
+typedef uint32_t (*SdlGetWindowFlagsFn)(void *);
 typedef void *(*SdlGetWindowFromIdFn)(uint32_t);
 typedef void (*SdlGetWindowSizeFn)(void *, int *, int *);
 typedef void (*SdlGetVersionFn)(uint8_t version[3]);
 typedef int (*SdlGetWmInfoFn)(void *, void *);
-void attach_handoff(void *window);
 
+SdlGetWindowFlagsFn g_sdl_get_window_flags = nullptr;
 SdlGetWindowFromIdFn g_sdl_get_window_from_id = nullptr;
 SdlGetWindowSizeFn g_sdl_get_window_size = nullptr;
 SdlGetVersionFn g_sdl_get_version = nullptr;
 SdlGetWmInfoFn g_sdl_get_wm_info = nullptr;
 
-// SDL 2.0.14 SDL_SysWMinfo on x86-64: the Cocoa NSWindow* is the first field
-// of the union (verified layout, subsystem 4 = Cocoa).
 struct SdlSysWm {
     uint8_t version[3];
     uint8_t pad0;
     int32_t subsystem;
     uint8_t info[64];
 };
-static_assert(sizeof(SdlSysWm) == 72, "SDL 2.0.14 SysWMinfo is 72 bytes");
-static_assert(offsetof(SdlSysWm, subsystem) == 4, "subsystem is at byte 4");
-static_assert(offsetof(SdlSysWm, info) == 8, "info union is at byte 8");
+static_assert(sizeof(SdlSysWm) == 72, "SDL 2.0.14 SysWMinfo size");
 
 void *master_slot() {
-    return const_cast<uint8_t *>(g_image) + eu4::re::gfx::kGfxInitMasterSlotRva;
+    return g_image != nullptr ? const_cast<uint8_t *>(g_image) + kRvaMasterSlot : nullptr;
 }
 
-// ---------------------------------------------------------------------------
-// Adapter service trampolines (the pure-C++ init seam reaches the adapter
-// through these; the device argument is the adapter's own device).
-// ---------------------------------------------------------------------------
-
-void *trampoline_create_depth_state(void *device, const uint8_t description[0x28]) {
-    (void)device;
-    return eu4_live_metal_create_depth_state(g_adapter, description);
+bool adapter_create_depth(void *ctx, const Eu4State &state) {
+    return eu4_live_metal_create_depth_state(static_cast<Eu4LiveMetalAdapter *>(ctx), &state);
 }
-
-int trampoline_create_fallback(const void *engine_header, uint32_t *texture_index) {
-    return eu4_live_metal_create_fallback(g_adapter, engine_header, texture_index,
+int adapter_create_fallback(void *ctx, const void *header) {
+    uint32_t ignored = EU4_NO_TEXTURE_INDEX;
+    return eu4_live_metal_create_fallback(static_cast<Eu4LiveMetalAdapter *>(ctx), header, &ignored,
                                           nullptr, 0);
 }
-
-uint32_t trampoline_max_texture(void *device) {
-    (void)device;
-    return eu4_live_metal_max_texture(g_adapter);
+void adapter_retire_fallback(void *ctx, const void *header) {
+    (void)eu4_live_metal_destroy_fallback(static_cast<Eu4LiveMetalAdapter *>(ctx), header, nullptr, 0);
 }
 
-GfxInitMetalServices build_services() {
-    GfxInitMetalServices services = {};
-    services.resolve_window =
-        reinterpret_cast<void *(*)(std::uint32_t)>(g_sdl_get_window_from_id);
-    services.query_window_size = reinterpret_cast<void (*)(void *, int *, int *)>(
-        g_sdl_get_window_size);
-    services.create_depth_state = trampoline_create_depth_state;
-    services.create_fallback = trampoline_create_fallback;
-    services.max_texture_dimension = trampoline_max_texture;
-    services.image = const_cast<uint8_t *>(g_image);
-    return services;
+void run_on_main(dispatch_block_t block) {
+    if (pthread_main_np() != 0) block();
+    else dispatch_sync(dispatch_get_main_queue(), block);
 }
 
-// ---------------------------------------------------------------------------
-// Entry wrappers (the eight replacements)
-// ---------------------------------------------------------------------------
-
-int wrapper_settings(int display, int windowed, int count, void *settings) {
-    (void)display;
-    (void)windowed;
-    (void)eu4_live_metal_settings_walk(count, settings);
-    return 1;
+void detach_handoff() {
+    if (g_live_child != nil) {
+        NSView *child = g_live_child;
+        run_on_main(^{ [child removeFromSuperview]; });
+    }
+    g_live_child = nil;
+    g_live_layer = nil;
+    g_handoff_verified = false;
 }
 
-void *wrapper_init(void *handle, uint8_t *success) {
-    if (success != nullptr) {
-        *success = 0;
+bool attach_handoff(void *window) {
+    if (window == nullptr || g_sdl_get_wm_info == nullptr || g_sdl_get_version == nullptr ||
+        g_sdl_get_window_flags == nullptr) {
+        return false;
     }
-    if (g_init.succeeded) {
-        eu4_live_stop_ex("guard_stop", 0x15e8ea0, "_GfxInit",
-                         "reentered after successful initialization");
-        return g_init.master;
-    }
-    if (g_init.master == nullptr) {
-        GfxInitMetalServices empty = {};
-        g_init.master = eu4::re::gfx::gfx_init_begin(empty);
-        if (g_init.master == nullptr) {
-            report_event("init_failed", 0x15e8ea0, "_GfxInit",
-                         "the engine allocator refused the master");
-            return nullptr;
-        }
-        *(void **)master_slot() = g_init.master;
-    }
-    Eu4LiveMetalConfig config = {};
-    if (g_request.prepared_program_dir[0] != '\0') {
-        config.prepared_program_dir = g_request.prepared_program_dir;
-    }
-    config.present_drain_timeout_ms = g_request.present_drain_timeout_ms;
-    Eu4LiveMetalAdapter *adapter = nullptr;
-    char reason[256] = "";
-    // The established display procedure owns the SDL_CreateWindow callsite
-    // (the operator's placement dylib patches it before this shim loads),
-    // so the child-view handoff resolves the already-created window here.
-    if (g_live_layer == nullptr && handle != nullptr &&
-        g_sdl_get_window_from_id != nullptr) {
-        uint32_t window_id = 0;
-        std::memcpy(&window_id, handle, sizeof window_id);
-        void *window = g_sdl_get_window_from_id(window_id);
-        if (window != nullptr) {
-            attach_handoff(window);
-        }
-    }
-    Eu4Status status = eu4_live_metal_adopt(g_live_layer, &config, &adapter, reason,
-                                            sizeof reason);
-    if (status != EU4_OK) {
-        report_event("init_failed", 0x15e8ea0, "_GfxInit", reason);
-        return g_init.master;
-    }
-    g_adapter = adapter;
-    g_services = build_services();
-    g_services.device = eu4_live_metal_device(adapter);
-    int fill = eu4::re::gfx::gfx_init_fill(g_init.master, handle, g_services,
-                                           &g_init, reason, sizeof reason);
-    if (fill != 0) {
-        eu4::re::gfx::gfx_init_rollback(&g_init);
-        eu4_live_metal_shutdown(adapter);
-        g_adapter = nullptr;
-        report_event("init_failed", 0x15e8ea0, "_GfxInit", reason);
-        return g_init.master;
-    }
-    // The backend-context token the replaced shutdown entry retires.
-    std::memcpy(reinterpret_cast<uint8_t *>(g_init.master) +
-                    eu4::re::gfx::kGfxInitBackendContextOffset,
-                &adapter, sizeof adapter);
-    g_init.succeeded = true;
-    if (success != nullptr) {
-        *success = 1;
-    }
-    report_event("init_success", 0x15e8ea0, "_GfxInit", "");
-    return g_init.master;
-}
-
-void apply_state(void *handle, void *state, std::size_t slot_offset,
-                 int (*apply)(void *, const void *, int), int force,
-                 uint64_t rva, const char *symbol) {
-    void *master = nullptr;
-    if (handle != nullptr) {
-        std::memcpy(&master, handle, sizeof master);
-    }
-    if (master == nullptr) {
-        return;
-    }
-    if (state == nullptr) {
-        std::memcpy(&state, reinterpret_cast<uint8_t *>(master) + slot_offset,
-                    sizeof state);
-    }
-    int result = apply(master, state, force);
-    if (result != 0 && g_init.succeeded) {
-        eu4_live_stop_ex("guard_stop", rva, symbol,
-                         "unsupported engine state on the bounded live path");
-    }
-}
-
-int wrapper_set_blend(void *handle, void *state) {
-    apply_state(handle, state, eu4::re::gfx::kGfxInitBlendSlotOffset,
-                eu4::re::gfx::gfx_apply_blend, 0, 0x15ea0bf,
-                "_GfxSetBlendState");
-    return 1;
-}
-
-int wrapper_set_depth(void *handle, void *state) {
-    apply_state(handle, state, eu4::re::gfx::kGfxInitDepthSlotOffset,
-                eu4::re::gfx::gfx_apply_depth, 0, 0x15ea261,
-                "_GfxSetDepthStencilState");
-    return 1;
-}
-
-int wrapper_set_raster(void *handle, void *state) {
-    apply_state(handle, state, eu4::re::gfx::kGfxInitRasterSlotOffset,
-                eu4::re::gfx::gfx_apply_raster, 0, 0x15ea35a,
-                "_GfxSetRasterizerState");
-    return 1;
-}
-
-void wrapper_shutdown(void *master) {
-    pthread_mutex_lock(&g_report_lock);
-    std::snprintf(g_status, sizeof g_status, "shutdown");
-    report_event_locked("shutdown_observed", 0x15ea42c, "_GfxShutdown", "");
-    pthread_mutex_unlock(&g_report_lock);
-    if (master != nullptr && master != g_init.master) {
-        eu4_live_stop_ex("guard_stop", 0x15ea42c, "_GfxShutdown",
-                         "unexpected master at shutdown");
-        return;
-    }
-    if (master != nullptr) {
-        void *token = nullptr;
-        std::memcpy(&token,
-                    reinterpret_cast<uint8_t *>(master) +
-                        eu4::re::gfx::kGfxInitBackendContextOffset,
-                    sizeof token);
-        if (token != nullptr) {
-            std::memset(reinterpret_cast<uint8_t *>(master) +
-                            eu4::re::gfx::kGfxInitBackendContextOffset,
-                        0, sizeof token);
-            g_adapter = nullptr;
-            eu4_live_metal_shutdown(reinterpret_cast<Eu4LiveMetalAdapter *>(token));
-        }
-    }
-    eu4::re::gfx::gfx_init_teardown(master_slot(), &g_init);
-    g_init = {};
-}
-
-int wrapper_reset(void *master) {
-    (void)master;
-    // The original sets al=1; the audited caller tests al (E.0d).
-    return 1;
-}
-
-void wrapper_on_reset_master(void *master) {
-    // The original passes the master as its own self-handle to the setters;
-    // reset forces every default state back regardless of snapshots.
-    apply_state(master, nullptr, eu4::re::gfx::kGfxInitBlendSlotOffset,
-                eu4::re::gfx::gfx_apply_blend, 1, 0x15ea49b,
-                "_GfxOnResetMasterContext");
-    apply_state(master, nullptr, eu4::re::gfx::kGfxInitDepthSlotOffset,
-                eu4::re::gfx::gfx_apply_depth, 1, 0x15ea49b,
-                "_GfxOnResetMasterContext");
-    apply_state(master, nullptr, eu4::re::gfx::kGfxInitRasterSlotOffset,
-                eu4::re::gfx::gfx_apply_raster, 1, 0x15ea49b,
-                "_GfxOnResetMasterContext");
-}
-
-// ---------------------------------------------------------------------------
-// Window handoff: the audited primary-window callsite keeps SDL's window and
-// attaches a child-view CAMetalLayer the adapter adopts. The OpenGL window
-// flag is cleared; no foreground activation ever happens (background
-// isolation is mandatory for live acquisition, AGENTS.md §14).
-// ---------------------------------------------------------------------------
-
-void attach_handoff(void *window) {
-    if (g_sdl_get_wm_info == nullptr || g_sdl_get_version == nullptr) {
-        report_event("handoff_failed", 0x15e8ea0, "_GfxInit",
-                     "the SDL window-info runtime is unavailable");
-        return;
+    if ((g_sdl_get_window_flags(window) & kSdlWindowOpenGL) != 0) {
+        record_event("handoff_failed", 0x15e8ea0, "_GfxInit", "window_flags_still_opengl");
+        return false;
     }
     SdlSysWm info = {};
     g_sdl_get_version(info.version);
     if (g_sdl_get_wm_info(window, &info) != 1 || info.subsystem != 4) {
-        report_event("handoff_failed", 0x15e8ea0, "_GfxInit",
-                     "the SDL window is not a Cocoa window");
-        return;
+        record_event("handoff_failed", 0x15e8ea0, "_GfxInit", "not_cocoa_window");
+        return false;
     }
     void *raw = nullptr;
     std::memcpy(&raw, info.info, sizeof raw);
     NSWindow *ns_window = (__bridge NSWindow *)raw;
     if (ns_window == nil || ns_window.contentView == nil) {
-        report_event("handoff_failed", 0x15e8ea0, "_GfxInit",
-                     "the Cocoa window has no content view");
-        return;
+        record_event("handoff_failed", 0x15e8ea0, "_GfxInit", "no_content_view");
+        return false;
     }
-    NSView *content = ns_window.contentView;
-    // SDL's view is surface-backed by default; force it layer-backed so the
-    // CAMetalLayer child composites (verified historical behavior).
-    if (!content.wantsLayer) {
-        content.wantsLayer = YES;
+    __block CAMetalLayer *layer = nil;
+    __block NSView *child = nil;
+    __block BOOL ok = NO;
+    run_on_main(^{
+      NSView *content = ns_window.contentView;
+      if (!content.wantsLayer) content.wantsLayer = YES;
+      id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+      if (device == nil) return;
+      child = [[NSView alloc] initWithFrame:content.bounds];
+      layer = [CAMetalLayer layer];
+      layer.device = device;
+      layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+      layer.framebufferOnly = NO;
+      child.layer = layer;
+      child.wantsLayer = YES;
+      child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      [content addSubview:child];
+      ok = (child.layer == layer && child.superview == content);
+    });
+    if (!ok) {
+        if (child != nil) run_on_main(^{ [child removeFromSuperview]; });
+        record_event("handoff_failed", 0x15e8ea0, "_GfxInit", "metal_layer_attach_failed");
+        return false;
     }
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-    if (device == nil) {
-        report_event("handoff_failed", 0x15e8ea0, "_GfxInit",
-                     "no Metal device is available");
-        return;
-    }
-    NSView *child = [[NSView alloc] initWithFrame:content.bounds];
-    CAMetalLayer *layer = [CAMetalLayer layer];
-    layer.device = device;
-    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-    layer.framebufferOnly = NO;
-    child.layer = layer;
-    child.wantsLayer = YES;
-    child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [content addSubview:child];
-    if (child.layer != layer) {
-        report_event("handoff_failed", 0x15e8ea0, "_GfxInit",
-                     "the CAMetalLayer attach failed");
-        return;
-    }
-    if (!ns_window.isVisible) {
-        [ns_window orderFront:nil];
-    }
-    g_live_layer = layer;
     g_live_child = child;
-    report_event("handoff_ok", 0x15e8ea0, "_GfxInit", "layer_attached");
-}
-
-int wrapper_swap_interval(int interval) {
-    (void)interval;
-    // The audited bypass: the historical implementation returns zero and the
-    // audited caller ignores the result (E.0d).
-    return 0;
+    g_live_layer = layer;
+    g_handoff_verified = true;
+    record_event("handoff_ok", 0x15e8ea0, "_GfxInit", "layer_attached");
+    return true;
 }
 
 // ---------------------------------------------------------------------------
-// Fail-stop guards on the consequential unreplaced entries and every imported
-// GL stub. Each wrapper takes no arguments and stops before any effect.
+// Replaced engine & SDL window entries
 // ---------------------------------------------------------------------------
 
-// The caller's return address attributes a guard or trap to the engine path
-// that reached it (E.3a boundary reporting).
-#define EU4_LIVE_CALLER_DETAIL(buf, size)                                          \
-    do {                                                                           \
-        uintptr_t frame = (uintptr_t)__builtin_frame_address(0);                   \
-        uintptr_t return_address =                                                 \
-            *reinterpret_cast<uintptr_t *>(frame + 8);                             \
-        if (return_address >= (uintptr_t)g_image &&                                \
-            return_address < (uintptr_t)g_image + 0x1c48000) {                     \
-            std::snprintf((buf), (size), "caller_rva=0x%llx",                      \
-                          (unsigned long long)(return_address -                    \
-                                               (uintptr_t)g_image));               \
-        } else {                                                                   \
-            std::snprintf((buf), (size), "caller_outside_image=0x%llx",            \
-                          (unsigned long long)return_address);                     \
-        }                                                                          \
-    } while (0)
-
-#define EU4_LIVE_GUARD(fn, rva, sym)                                               \
-    __attribute__((noinline)) static void fn(void) {                               \
-        char caller[96];                                                           \
-        EU4_LIVE_CALLER_DETAIL(caller, sizeof caller);                             \
-        char reason[256];                                                          \
-        std::snprintf(reason, sizeof reason,                                        \
-                      "unsupported engine entry on the bounded live path; %s",     \
-                      caller);                                                      \
-        eu4_live_stop_ex("guard_stop", (rva), (sym), reason);                      \
+void *wrapper_sdl_create_window(const char *title, int x, int y, int w, int h, uint32_t flags) {
+    if (g_primary_window != nullptr || g_init_succeeded) {
+        stop_ex("guard_stop", 0x12cadf0, "_SDL_CreateWindow",
+                "unexpected secondary SDL_CreateWindow call", __builtin_return_address(0));
     }
-
-EU4_LIVE_GUARD(guard_clear, 0x15ea552, "_GfxClear")
-EU4_LIVE_GUARD(guard_present, 0x15ea6cb, "_GfxPresent")
-EU4_LIVE_GUARD(guard_begin_scene, 0x15ea6df, "_GfxBeginScene")
-EU4_LIVE_GUARD(guard_draw, 0x15ea789, "_GfxDraw")
-EU4_LIVE_GUARD(guard_draw_indexed, 0x15eaa77, "_GfxDrawIndexed")
-EU4_LIVE_GUARD(guard_draw_indexed_instanced, 0x15eac9c, "_GfxDrawIndexedInstanced")
-EU4_LIVE_GUARD(guard_draw_2d_lines, 0x15ead87, "_GfxDraw2dLines")
-EU4_LIVE_GUARD(guard_create_shader, 0x15eae97, "_GfxCreateShader")
-EU4_LIVE_GUARD(guard_add_vertex_shader, 0x15eafae, "_GfxAddVertexShader")
-EU4_LIVE_GUARD(guard_add_pixel_shader, 0x15eb425, "_GfxAddPixelShader")
-EU4_LIVE_GUARD(guard_build_and_add_vertex, 0x15eb352, "_GfxBuildAndAddVertexShader")
-EU4_LIVE_GUARD(guard_build_and_add_pixel, 0x15eb7ae, "_GfxBuildAndAddPixelShader")
-EU4_LIVE_GUARD(guard_link_shader, 0x15eb884, "_GfxLinkShader")
-EU4_LIVE_GUARD(guard_destroy_shader, 0x15ebb1c, "_GfxDestroyShader")
-EU4_LIVE_GUARD(guard_set_shader, 0x15ebbb0, "_GfxSetShader")
-EU4_LIVE_GUARD(guard_create_vertex_buffer, 0x15ebcb3, "_GfxCreateVertexBuffer")
-EU4_LIVE_GUARD(guard_set_textures, 0x15ecbf2, "_GfxSetTextures")
-EU4_LIVE_GUARD(guard_swap_window, 0x12cb130, "SDL_GL_SwapWindow")
-
-#define EU4_LIVE_GL_TRAP(name)                                                     \
-    __attribute__((noinline)) static void trap_##name(void) {                      \
-        char caller[96];                                                           \
-        EU4_LIVE_CALLER_DETAIL(caller, sizeof caller);                             \
-        char reason[256];                                                          \
-        std::snprintf(reason, sizeof reason,                                       \
-                      "imported GL entry reached on the bounded live path; %s",    \
-                      caller);                                                     \
-        eu4_live_stop_ex("gl_trap", 0, #name, reason);                             \
+    if ((flags & kSdlWindowOpenGL) == 0) {
+        stop_ex("guard_stop", 0x12cadf0, "_SDL_CreateWindow",
+                "primary window missing expected OpenGL flag", __builtin_return_address(0));
     }
+    auto original = reinterpret_cast<SdlCreateWindowFn>(
+        const_cast<uint8_t *>(g_image) + kRvaSdlCreateWindowDefault);
+    void *win = original(title, x, y, w, h, flags & ~kSdlWindowOpenGL);
+    if (win == nullptr || g_sdl_get_window_flags == nullptr ||
+        (g_sdl_get_window_flags(win) & kSdlWindowOpenGL) != 0) {
+        stop_ex("guard_stop", 0x12cadf0, "_SDL_CreateWindow",
+                "SDL window failed to clear OpenGL flag", __builtin_return_address(0));
+    }
+    g_primary_window = win;
+    record_event("window_created", 0x12cadf0, "_SDL_CreateWindow", "opengl_flag_cleared");
+    return win;
+}
 
-EU4_LIVE_GL_TRAP(glAlphaFunc)
-EU4_LIVE_GL_TRAP(glBegin)
-EU4_LIVE_GL_TRAP(glBindTexture)
-EU4_LIVE_GL_TRAP(glBlendFunc)
-EU4_LIVE_GL_TRAP(glClear)
-EU4_LIVE_GL_TRAP(glClearColor)
-EU4_LIVE_GL_TRAP(glColor4f)
-EU4_LIVE_GL_TRAP(glColorMask)
-EU4_LIVE_GL_TRAP(glCopyTexSubImage2D)
-EU4_LIVE_GL_TRAP(glCullFace)
-EU4_LIVE_GL_TRAP(glDeleteTextures)
-EU4_LIVE_GL_TRAP(glDepthFunc)
-EU4_LIVE_GL_TRAP(glDepthMask)
-EU4_LIVE_GL_TRAP(glDisable)
-EU4_LIVE_GL_TRAP(glDrawArrays)
-EU4_LIVE_GL_TRAP(glDrawElements)
-EU4_LIVE_GL_TRAP(glEnable)
-EU4_LIVE_GL_TRAP(glEnd)
-EU4_LIVE_GL_TRAP(glFrontFace)
-EU4_LIVE_GL_TRAP(glGenTextures)
-EU4_LIVE_GL_TRAP(glGetBooleanv)
-EU4_LIVE_GL_TRAP(glGetError)
-EU4_LIVE_GL_TRAP(glGetFloatv)
-EU4_LIVE_GL_TRAP(glGetIntegerv)
-EU4_LIVE_GL_TRAP(glGetString)
-EU4_LIVE_GL_TRAP(glGetTexImage)
-EU4_LIVE_GL_TRAP(glLineWidth)
-EU4_LIVE_GL_TRAP(glLoadIdentity)
-EU4_LIVE_GL_TRAP(glMatrixMode)
-EU4_LIVE_GL_TRAP(glOrtho)
-EU4_LIVE_GL_TRAP(glPixelStorei)
-EU4_LIVE_GL_TRAP(glPolygonMode)
-EU4_LIVE_GL_TRAP(glReadPixels)
-EU4_LIVE_GL_TRAP(glScissor)
-EU4_LIVE_GL_TRAP(glStencilFunc)
-EU4_LIVE_GL_TRAP(glStencilMask)
-EU4_LIVE_GL_TRAP(glStencilOp)
-EU4_LIVE_GL_TRAP(glTexEnvf)
-EU4_LIVE_GL_TRAP(glTexImage2D)
-EU4_LIVE_GL_TRAP(glTexParameterf)
-EU4_LIVE_GL_TRAP(glTexParameteri)
-EU4_LIVE_GL_TRAP(glTexSubImage2D)
-EU4_LIVE_GL_TRAP(glVertex2f)
-EU4_LIVE_GL_TRAP(glViewport)
+int wrapper_swap_interval(int) { return 0; }
 
-// Every imported GL stub in the executable binds to a trap. Interposition
-// replaces the import bindings process-wide; already-resolved in-image
-// pointers are covered by the enclosing-entry guards above (plan §2.1).
+int wrapper_settings(int, int, int count, void *settings) {
+    (void)eu4_live_metal_settings_walk(count, settings);
+    return 1;
+}
+
+void *wrapper_init(void *handle, uint8_t *success) {
+    if (success != nullptr) *success = 0;
+    if (g_init_succeeded) {
+        stop_ex("guard_stop", 0x15e8ea0, "_GfxInit",
+                "reentered _GfxInit after successful initialization",
+                __builtin_return_address(0));
+    }
+    if (g_init.master != nullptr || g_adapter != nullptr) {
+        eu4::re::gfx::gfx_init_teardown(master_slot(), &g_init);
+        eu4_live_metal_shutdown(&g_adapter);
+        detach_handoff();
+    }
+    g_init_attempted = true;
+    eu4::re::gfx::GfxInitEnv env = {};
+    void *master = eu4::re::gfx::gfx_init_begin(env);
+    if (master == nullptr) {
+        record_event("init_failed", 0x15e8ea0, "_GfxInit", "master allocation failed", "failed");
+        return nullptr;
+    }
+    g_init.master = master;
+    if (void *slot = master_slot()) std::memcpy(slot, &master, sizeof master);
+
+    void *window = nullptr;
+    if (handle != nullptr && g_sdl_get_window_from_id != nullptr && g_primary_window != nullptr) {
+        uint32_t window_id = 0;
+        std::memcpy(&window_id, handle, sizeof window_id);
+        void *resolved = g_sdl_get_window_from_id(window_id);
+        if (resolved == g_primary_window) window = resolved;
+    }
+    if (!attach_handoff(window)) {
+        record_event("init_failed", 0x15e8ea0, "_GfxInit", "window handoff failed", "failed");
+        return master;
+    }
+    char reason[256] = "";
+    if (eu4_live_metal_adopt(g_live_layer, &g_adapter, reason, sizeof reason) != EU4_OK) {
+        detach_handoff();
+        record_event("init_failed", 0x15e8ea0, "_GfxInit", reason, "failed");
+        return master;
+    }
+    env.ctx = g_adapter;
+    env.window = window;
+    if (g_sdl_get_window_size != nullptr) g_sdl_get_window_size(window, &env.width, &env.height);
+    env.device = eu4_live_metal_device(g_adapter);
+    env.max_texture_dimension = eu4_live_metal_max_texture(g_adapter);
+    env.image = g_image;
+    env.create_depth_state = adapter_create_depth;
+    env.create_fallback = adapter_create_fallback;
+    env.retire_fallback = adapter_retire_fallback;
+    if (eu4::re::gfx::gfx_init_fill(master, handle, env, &g_init, reason, sizeof reason) != 0) {
+        eu4_live_metal_shutdown(&g_adapter);
+        detach_handoff();
+        record_event("init_failed", 0x15e8ea0, "_GfxInit", reason, "failed");
+        return master;
+    }
+    g_init_succeeded = true;
+    if (success != nullptr) *success = 1;
+    record_event("init_success", 0x15e8ea0, "_GfxInit", "", "initialized");
+    return master;
+}
+
+void apply_state(void *handle, void *state, std::size_t slot_offset,
+                 int (*apply)(void *, const void *, int), int force, uint64_t rva,
+                 const char *symbol, const void *ret_addr) {
+    void *master = nullptr;
+    if (handle != nullptr) std::memcpy(&master, handle, sizeof master);
+    if (!g_init_succeeded || master == nullptr || master != g_init.master) {
+        stop_ex("guard_stop", rva, symbol, "invalid master or uninitialized context", ret_addr);
+    }
+    if (state == nullptr) std::memcpy(&state, reinterpret_cast<uint8_t *>(master) + slot_offset, sizeof state);
+    if (apply(master, state, force) != 0) {
+        stop_ex("guard_stop", rva, symbol, "unsupported engine state", ret_addr);
+    }
+}
+
+int wrapper_set_blend(void *handle, void *state) {
+    apply_state(handle, state, eu4::re::gfx::kGfxInitBlendSlotOffset,
+                eu4::re::gfx::gfx_apply_blend, 0, 0x15ea0bf, "_GfxSetBlendState",
+                __builtin_return_address(0));
+    return 1;
+}
+
+int wrapper_set_depth(void *handle, void *state) {
+    apply_state(handle, state, eu4::re::gfx::kGfxInitDepthSlotOffset,
+                eu4::re::gfx::gfx_apply_depth, 0, 0x15ea261, "_GfxSetDepthStencilState",
+                __builtin_return_address(0));
+    return 1;
+}
+
+int wrapper_set_raster(void *handle, void *state) {
+    apply_state(handle, state, eu4::re::gfx::kGfxInitRasterSlotOffset,
+                eu4::re::gfx::gfx_apply_raster, 0, 0x15ea35a, "_GfxSetRasterizerState",
+                __builtin_return_address(0));
+    return 1;
+}
+
+void wrapper_shutdown(void *master) {
+    if (master != nullptr && master != g_init.master) {
+        stop_ex("guard_stop", 0x15ea42c, "_GfxShutdown", "unexpected master at shutdown",
+                __builtin_return_address(0));
+    }
+    g_shutdown_entered = true;
+    g_init_succeeded = false;
+    eu4::re::gfx::gfx_init_teardown(master_slot(), &g_init);
+    eu4_live_metal_shutdown(&g_adapter);
+    detach_handoff();
+    g_primary_window = nullptr;
+    g_shutdown_completed = true;
+    record_event("shutdown_completed", 0x15ea42c, "_GfxShutdown", "", "shutdown");
+}
+
+int wrapper_reset(void *) { return 1; }
+
+void wrapper_on_reset_master(void *master) {
+    const void *ra = __builtin_return_address(0);
+    apply_state(master, nullptr, eu4::re::gfx::kGfxInitBlendSlotOffset,
+                eu4::re::gfx::gfx_apply_blend, 1, 0x15ea49b, "_GfxOnResetMasterContext", ra);
+    apply_state(master, nullptr, eu4::re::gfx::kGfxInitDepthSlotOffset,
+                eu4::re::gfx::gfx_apply_depth, 1, 0x15ea49b, "_GfxOnResetMasterContext", ra);
+    apply_state(master, nullptr, eu4::re::gfx::kGfxInitRasterSlotOffset,
+                eu4::re::gfx::gfx_apply_raster, 1, 0x15ea49b, "_GfxOnResetMasterContext", ra);
+}
+
+// ---------------------------------------------------------------------------
+// Single-source GL import traps (__DATA,__interpose) & guarded entries
+// ---------------------------------------------------------------------------
+
+#define EU4_GL_IMPORTS(X)                                                                 \
+    X(glAlphaFunc) X(glBegin) X(glBindTexture) X(glBlendFunc) X(glClear)                  \
+    X(glClearColor) X(glColor4f) X(glColorMask) X(glCopyTexSubImage2D) X(glCullFace)      \
+    X(glDeleteTextures) X(glDepthFunc) X(glDepthMask) X(glDisable) X(glDrawArrays)        \
+    X(glDrawElements) X(glEnable) X(glEnd) X(glFrontFace) X(glGenTextures)                \
+    X(glGetBooleanv) X(glGetError) X(glGetFloatv) X(glGetIntegerv) X(glGetString)         \
+    X(glGetTexImage) X(glLineWidth) X(glLoadIdentity) X(glMatrixMode) X(glOrtho)          \
+    X(glPixelStorei) X(glPolygonMode) X(glReadPixels) X(glScissor) X(glStencilFunc)       \
+    X(glStencilMask) X(glStencilOp) X(glTexEnvf) X(glTexImage2D) X(glTexParameterf)       \
+    X(glTexParameteri) X(glTexSubImage2D) X(glVertex2f) X(glViewport)
+
+#define EU4_LIVE_GL_TRAP(name)                                                            \
+    __attribute__((noinline)) static void trap_##name(void) {                             \
+        stop_ex("gl_trap", 0, #name, "imported GL entry reached",                         \
+                __builtin_return_address(0));                                             \
+    }
+EU4_GL_IMPORTS(EU4_LIVE_GL_TRAP)
+#undef EU4_LIVE_GL_TRAP
+
+#define EU4_LIVE_INTERPOSE(name) {(const void *)trap_##name, (const void *)name},
 __attribute__((used)) static const struct {
     const void *replacement;
     const void *replacee;
 } g_interpose[] __attribute__((section("__DATA,__interpose"))) = {
-    {(const void *)trap_glAlphaFunc, (const void *)glAlphaFunc},
-    {(const void *)trap_glBegin, (const void *)glBegin},
-    {(const void *)trap_glBindTexture, (const void *)glBindTexture},
-    {(const void *)trap_glBlendFunc, (const void *)glBlendFunc},
-    {(const void *)trap_glClear, (const void *)glClear},
-    {(const void *)trap_glClearColor, (const void *)glClearColor},
-    {(const void *)trap_glColor4f, (const void *)glColor4f},
-    {(const void *)trap_glColorMask, (const void *)glColorMask},
-    {(const void *)trap_glCopyTexSubImage2D, (const void *)glCopyTexSubImage2D},
-    {(const void *)trap_glCullFace, (const void *)glCullFace},
-    {(const void *)trap_glDeleteTextures, (const void *)glDeleteTextures},
-    {(const void *)trap_glDepthFunc, (const void *)glDepthFunc},
-    {(const void *)trap_glDepthMask, (const void *)glDepthMask},
-    {(const void *)trap_glDisable, (const void *)glDisable},
-    {(const void *)trap_glDrawArrays, (const void *)glDrawArrays},
-    {(const void *)trap_glDrawElements, (const void *)glDrawElements},
-    {(const void *)trap_glEnable, (const void *)glEnable},
-    {(const void *)trap_glEnd, (const void *)glEnd},
-    {(const void *)trap_glFrontFace, (const void *)glFrontFace},
-    {(const void *)trap_glGenTextures, (const void *)glGenTextures},
-    {(const void *)trap_glGetBooleanv, (const void *)glGetBooleanv},
-    {(const void *)trap_glGetError, (const void *)glGetError},
-    {(const void *)trap_glGetFloatv, (const void *)glGetFloatv},
-    {(const void *)trap_glGetIntegerv, (const void *)glGetIntegerv},
-    {(const void *)trap_glGetString, (const void *)glGetString},
-    {(const void *)trap_glGetTexImage, (const void *)glGetTexImage},
-    {(const void *)trap_glLineWidth, (const void *)glLineWidth},
-    {(const void *)trap_glLoadIdentity, (const void *)glLoadIdentity},
-    {(const void *)trap_glMatrixMode, (const void *)glMatrixMode},
-    {(const void *)trap_glOrtho, (const void *)glOrtho},
-    {(const void *)trap_glPixelStorei, (const void *)glPixelStorei},
-    {(const void *)trap_glPolygonMode, (const void *)glPolygonMode},
-    {(const void *)trap_glReadPixels, (const void *)glReadPixels},
-    {(const void *)trap_glScissor, (const void *)glScissor},
-    {(const void *)trap_glStencilFunc, (const void *)glStencilFunc},
-    {(const void *)trap_glStencilMask, (const void *)glStencilMask},
-    {(const void *)trap_glStencilOp, (const void *)glStencilOp},
-    {(const void *)trap_glTexEnvf, (const void *)glTexEnvf},
-    {(const void *)trap_glTexImage2D, (const void *)glTexImage2D},
-    {(const void *)trap_glTexParameterf, (const void *)glTexParameterf},
-    {(const void *)trap_glTexParameteri, (const void *)glTexParameteri},
-    {(const void *)trap_glTexSubImage2D, (const void *)glTexSubImage2D},
-    {(const void *)trap_glVertex2f, (const void *)glVertex2f},
-    {(const void *)trap_glViewport, (const void *)glViewport},
+    EU4_GL_IMPORTS(EU4_LIVE_INTERPOSE)
 };
+#undef EU4_LIVE_INTERPOSE
 
-// ---------------------------------------------------------------------------
-// The audited site table (E.0d verified windows and prefixes). Patch rows
-// (rva != 0) belong to the patch transaction; gl_trap rows (rva == 0) are
-// interpose bindings that host controls exercise directly.
-// ---------------------------------------------------------------------------
+// Single authoritative guard inventory generating both wrappers and site rows (S06).
+#define EU4_GUARD_SITES(X)                                                                \
+    X(guard_clear, 0x15ea552, "_GfxClear", 6, kPrologue6)                                 \
+    X(guard_present, 0x15ea6cb, "_GfxPresent", 11, kPresent11)                            \
+    X(guard_begin_scene, 0x15ea6df, "_GfxBeginScene", 6, kPrologue6)                      \
+    X(guard_draw, 0x15ea789, "_GfxDraw", 6, kPrologue6)                                   \
+    X(guard_draw_indexed, 0x15eaa77, "_GfxDrawIndexed", 6, kPrologue6)                    \
+    X(guard_draw_indexed_instanced, 0x15eac9c, "_GfxDrawIndexedInstanced", 6, kPrologue6) \
+    X(guard_draw_2d_lines, 0x15ead87, "_GfxDraw2dLines", 6, kPrologue6)                   \
+    X(guard_create_shader, 0x15eae97, "_GfxCreateShader", 5, kPrologue5)                  \
+    X(guard_add_vertex_shader, 0x15eafae, "_GfxAddVertexShader", 6, kPrologue6)           \
+    X(guard_build_and_add_vertex, 0x15eb352, "_GfxBuildAndAddVertexShader", 6, kPrologue6) \
+    X(guard_add_pixel_shader, 0x15eb425, "_GfxAddPixelShader", 6, kPrologue6)             \
+    X(guard_build_and_add_pixel, 0x15eb7ae, "_GfxBuildAndAddPixelShader", 6, kPrologue6) \
+    X(guard_link_shader, 0x15eb884, "_GfxLinkShader", 7, kLinkShader7)                    \
+    X(guard_destroy_shader, 0x15ebb1c, "_GfxDestroyShader", 5, kDestroyShader5)           \
+    X(guard_set_shader, 0x15ebbb0, "_GfxSetShader", 6, kPrologue6)                        \
+    X(guard_create_vertex_buffer, 0x15ebcb3, "_GfxCreateVertexBuffer", 6, kPrologue6)     \
+    X(guard_set_textures, 0x15ecbf2, "_GfxSetTextures", 6, kPrologue6)                    \
+    X(guard_sdl_gl_load, 0x1359a60, "_SDL_GL_LoadLibrary_REAL", 6, kPrologue6Rbx)         \
+    X(guard_sdl_gl_ctx, 0x135d970, "_SDL_GL_CreateContext_REAL", 6, kPrologue6R14)        \
+    X(guard_sdl_gl_make_cur, 0x135cd80, "_SDL_GL_MakeCurrent_REAL", 6, kPrologue6)        \
+    X(guard_sdl_gl_del_ctx, 0x135dc30, "_SDL_GL_DeleteContext_REAL", 6, kPrologue6Rbx)    \
+    X(guard_sdl_gl_swap_iv, 0x135daf0, "_SDL_GL_SetSwapInterval_REAL", 6, kPrologue6Rbx)  \
+    X(guard_sdl_gl_get_proc, 0x135cf70, "_SDL_GL_GetProcAddress_REAL", 7, kGetProcAddr7)  \
+    X(guard_sdl_gl_swap_win, 0x135dba0, "_SDL_GL_SwapWindow_REAL", 6, kPrologue6Rbx)      \
+    X(guard_nsgl_get_proc, 0x15d25a2, "_NSGLGetProcAddress", 6, kPrologue6Rbx)            \
+    X(guard_glew_init, 0x15d2708, "_glewInit", 5, kPopRbp5)
 
 const uint8_t kPrologue6[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
+const uint8_t kPrologue6Rbx[6] = {0x55, 0x48, 0x89, 0xe5, 0x53, 0x50};
+const uint8_t kPrologue6R14[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
 const uint8_t kPrologue5[5] = {0x55, 0x48, 0x89, 0xe5, 0x53};
-const uint8_t kLinkShader5[5] = {0x55, 0x48, 0x89, 0xe5, 0x48};
+const uint8_t kPopRbp5[5] = {0x55, 0x48, 0x89, 0xe5, 0x5d};
+const uint8_t kLinkShader7[7] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0xf7};
+const uint8_t kGetProcAddr7[7] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0xfe};
 const uint8_t kDestroyShader5[5] = {0x48, 0x85, 0xff, 0x74, 0x1c};
-const uint8_t kPresent11[11] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b, 0xbf,
-                                0x78, 0x01, 0x00, 0x00};
-const uint8_t kSwapWindow5[5] = {0x55, 0x48, 0x89, 0xe5, 0x5d};
+const uint8_t kPresent11[11] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b, 0xbf, 0x78, 0x01, 0x00, 0x00};
+const uint8_t kCreateWin11[11] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b, 0x05, 0x5d, 0x76, 0xaf, 0x00};
 const uint8_t kSwapIntervalCall5[5] = {0xe8, 0x27, 0xef, 0xef, 0xff};
 
-Eu4LiveSite g_sites[] = {
-    // The eight complete entry replacements.
-    {0x15ed388, "_GfxGetGraphicsSettings", 6, 6, kPrologue6, 0, "replacement",
-     reinterpret_cast<void (*)(void)>(wrapper_settings)},
-    {0x15e8ea0, "_GfxInit", 6, 6, kPrologue6, 0, "replacement",
-     reinterpret_cast<void (*)(void)>(wrapper_init)},
-    {0x15ea0bf, "_GfxSetBlendState", 6, 6, kPrologue6, 0, "replacement",
-     reinterpret_cast<void (*)(void)>(wrapper_set_blend)},
-    {0x15ea261, "_GfxSetDepthStencilState", 6, 6, kPrologue6, 0, "replacement",
-     reinterpret_cast<void (*)(void)>(wrapper_set_depth)},
-    {0x15ea35a, "_GfxSetRasterizerState", 6, 6, kPrologue6, 0, "replacement",
-     reinterpret_cast<void (*)(void)>(wrapper_set_raster)},
-    {0x15ea42c, "_GfxShutdown", 5, 5, kPrologue5, 0, "replacement",
-     reinterpret_cast<void (*)(void)>(wrapper_shutdown)},
-    {0x15ea46b, "_GfxReset", 5, 5, kPrologue5, 0, "replacement",
-     reinterpret_cast<void (*)(void)>(wrapper_reset)},
-    {0x15ea49b, "_GfxOnResetMasterContext", 5, 5, kPrologue5, 0, "replacement",
-     reinterpret_cast<void (*)(void)>(wrapper_on_reset_master)},
-    // The audited startup callsite. The SDL_CreateWindow callsite is owned by
-    // the operator's placement procedure; the shim resolves the window at
-    // _GfxInit time instead of claiming that patch window.
-    {0x13cc1e4, "SDL_GL_SetSwapInterval callsite", 0, 5, kSwapIntervalCall5,
-     0x12cb110, "callsite",
-     reinterpret_cast<void (*)(void)>(wrapper_swap_interval)},
-    // Entry guards on consequential unreplaced engine entries and the window
-    // swap (the frontend presents through the window swap; E.3c replaces it).
-    {0x15ea552, "_GfxClear", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_clear)},
-    {0x15ea6cb, "_GfxPresent", 11, 11, kPresent11, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_present)},
-    {0x15ea6df, "_GfxBeginScene", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_begin_scene)},
-    {0x15ea789, "_GfxDraw", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_draw)},
-    {0x15eaa77, "_GfxDrawIndexed", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_draw_indexed)},
-    {0x15eac9c, "_GfxDrawIndexedInstanced", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_draw_indexed_instanced)},
-    {0x15ead87, "_GfxDraw2dLines", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_draw_2d_lines)},
-    {0x15eae97, "_GfxCreateShader", 5, 5, kPrologue5, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_create_shader)},
-    {0x15eafae, "_GfxAddVertexShader", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_add_vertex_shader)},
-    {0x15eb352, "_GfxBuildAndAddVertexShader", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_build_and_add_vertex)},
-    {0x15eb425, "_GfxAddPixelShader", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_add_pixel_shader)},
-    {0x15eb7ae, "_GfxBuildAndAddPixelShader", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_build_and_add_pixel)},
-    {0x15eb884, "_GfxLinkShader", 5, 5, kLinkShader5, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_link_shader)},
-    {0x15ebb1c, "_GfxDestroyShader", 5, 5, kDestroyShader5, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_destroy_shader)},
-    {0x15ebbb0, "_GfxSetShader", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_set_shader)},
-    {0x15ebcb3, "_GfxCreateVertexBuffer", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_create_vertex_buffer)},
-    {0x15ecbf2, "_GfxSetTextures", 6, 6, kPrologue6, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_set_textures)},
-    {0x12cb130, "SDL_GL_SwapWindow", 5, 5, kSwapWindow5, 0, "guard",
-     reinterpret_cast<void (*)(void)>(guard_swap_window)},
-#define EU4_LIVE_TRAP_ENTRY(name) \
-    {0, #name, 0, 0, nullptr, 0, "gl_trap", reinterpret_cast<void (*)(void)>(trap_##name)},
-    EU4_LIVE_TRAP_ENTRY(glAlphaFunc)
-    EU4_LIVE_TRAP_ENTRY(glBegin)
-    EU4_LIVE_TRAP_ENTRY(glBindTexture)
-    EU4_LIVE_TRAP_ENTRY(glBlendFunc)
-    EU4_LIVE_TRAP_ENTRY(glClear)
-    EU4_LIVE_TRAP_ENTRY(glClearColor)
-    EU4_LIVE_TRAP_ENTRY(glColor4f)
-    EU4_LIVE_TRAP_ENTRY(glColorMask)
-    EU4_LIVE_TRAP_ENTRY(glCopyTexSubImage2D)
-    EU4_LIVE_TRAP_ENTRY(glCullFace)
-    EU4_LIVE_TRAP_ENTRY(glDeleteTextures)
-    EU4_LIVE_TRAP_ENTRY(glDepthFunc)
-    EU4_LIVE_TRAP_ENTRY(glDepthMask)
-    EU4_LIVE_TRAP_ENTRY(glDisable)
-    EU4_LIVE_TRAP_ENTRY(glDrawArrays)
-    EU4_LIVE_TRAP_ENTRY(glDrawElements)
-    EU4_LIVE_TRAP_ENTRY(glEnable)
-    EU4_LIVE_TRAP_ENTRY(glEnd)
-    EU4_LIVE_TRAP_ENTRY(glFrontFace)
-    EU4_LIVE_TRAP_ENTRY(glGenTextures)
-    EU4_LIVE_TRAP_ENTRY(glGetBooleanv)
-    EU4_LIVE_TRAP_ENTRY(glGetError)
-    EU4_LIVE_TRAP_ENTRY(glGetFloatv)
-    EU4_LIVE_TRAP_ENTRY(glGetIntegerv)
-    EU4_LIVE_TRAP_ENTRY(glGetString)
-    EU4_LIVE_TRAP_ENTRY(glGetTexImage)
-    EU4_LIVE_TRAP_ENTRY(glLineWidth)
-    EU4_LIVE_TRAP_ENTRY(glLoadIdentity)
-    EU4_LIVE_TRAP_ENTRY(glMatrixMode)
-    EU4_LIVE_TRAP_ENTRY(glOrtho)
-    EU4_LIVE_TRAP_ENTRY(glPixelStorei)
-    EU4_LIVE_TRAP_ENTRY(glPolygonMode)
-    EU4_LIVE_TRAP_ENTRY(glReadPixels)
-    EU4_LIVE_TRAP_ENTRY(glScissor)
-    EU4_LIVE_TRAP_ENTRY(glStencilFunc)
-    EU4_LIVE_TRAP_ENTRY(glStencilMask)
-    EU4_LIVE_TRAP_ENTRY(glStencilOp)
-    EU4_LIVE_TRAP_ENTRY(glTexEnvf)
-    EU4_LIVE_TRAP_ENTRY(glTexImage2D)
-    EU4_LIVE_TRAP_ENTRY(glTexParameterf)
-    EU4_LIVE_TRAP_ENTRY(glTexParameteri)
-    EU4_LIVE_TRAP_ENTRY(glTexSubImage2D)
-    EU4_LIVE_TRAP_ENTRY(glVertex2f)
-    EU4_LIVE_TRAP_ENTRY(glViewport)
-#undef EU4_LIVE_TRAP_ENTRY
-};
+#define EU4_LIVE_GUARD(fn, rva, sym, len, pfx)                                            \
+    __attribute__((noinline)) static void fn(void) {                                      \
+        stop_ex("guard_stop", (rva), (sym), "unsupported engine/GL entry reached",        \
+                __builtin_return_address(0));                                             \
+    }
+EU4_GUARD_SITES(EU4_LIVE_GUARD)
+#undef EU4_LIVE_GUARD
 
+#define FN_PTR(f) reinterpret_cast<void (*)(void)>(f)
+#define EU4_GUARD_ROW(fn, rva, sym, len, pfx) {(rva), (sym), (len), (len), (pfx), 0, "guard", FN_PTR(fn)},
+#define EU4_TRAP_ROW(name) {0, #name, 0, 0, nullptr, 0, "gl_trap", FN_PTR(trap_##name)},
+const Eu4LiveSite g_sites[] = {
+    {0x15ed388, "_GfxGetGraphicsSettings", 6, 6, kPrologue6, 0, "replacement", FN_PTR(wrapper_settings)},
+    {0x15e8ea0, "_GfxInit", 6, 6, kPrologue6, 0, "replacement", FN_PTR(wrapper_init)},
+    {0x15ea0bf, "_GfxSetBlendState", 6, 6, kPrologue6, 0, "replacement", FN_PTR(wrapper_set_blend)},
+    {0x15ea261, "_GfxSetDepthStencilState", 6, 6, kPrologue6, 0, "replacement", FN_PTR(wrapper_set_depth)},
+    {0x15ea35a, "_GfxSetRasterizerState", 6, 6, kPrologue6, 0, "replacement", FN_PTR(wrapper_set_raster)},
+    {0x15ea42c, "_GfxShutdown", 5, 5, kPrologue5, 0, "replacement", FN_PTR(wrapper_shutdown)},
+    {0x15ea46b, "_GfxReset", 5, 5, kPrologue5, 0, "replacement", FN_PTR(wrapper_reset)},
+    {0x15ea49b, "_GfxOnResetMasterContext", 5, 5, kPrologue5, 0, "replacement", FN_PTR(wrapper_on_reset_master)},
+    {0x12cadf0, "_SDL_CreateWindow", 11, 11, kCreateWin11, 0, "replacement", FN_PTR(wrapper_sdl_create_window)},
+    {0x13cc1e4, "SDL_GL_SetSwapInterval callsite", 0, 5, kSwapIntervalCall5, 0x12cb110, "callsite", FN_PTR(wrapper_swap_interval)},
+    EU4_GUARD_SITES(EU4_GUARD_ROW)
+    EU4_GL_IMPORTS(EU4_TRAP_ROW)
+};
+#undef EU4_TRAP_ROW
+#undef EU4_GUARD_ROW
+#undef FN_PTR
 constexpr int kSiteCount = (int)(sizeof g_sites / sizeof g_sites[0]);
 
 // ---------------------------------------------------------------------------
-// The patch transaction (E.0d replacement boundary): verify the whole set
-// before any write, relay through a nearby page when the wrapper is out of
-// rel32 range, install under page protection and invalidate the instruction
-// cache. Any preflight or commit failure leaves the original text intact.
+// Patch transaction (preflight -> prepare -> commit -> restore)
 // ---------------------------------------------------------------------------
 
 size_t page_bytes() {
-    static size_t cached = 0;
-    if (cached == 0) {
-        long value = sysconf(_SC_PAGESIZE);
-        cached = value > 0 ? (size_t)value : 4096;
-    }
-    return cached;
+    long v = sysconf(_SC_PAGESIZE);
+    return v > 0 ? (size_t)v : 4096u;
 }
 
 bool rel32_fits(const void *site, const void *dest) {
-    int64_t relative = (int64_t)(intptr_t)dest - ((int64_t)(intptr_t)site + 5);
-    return relative >= INT32_MIN && relative <= INT32_MAX;
+    int64_t rel = (int64_t)(intptr_t)dest - ((int64_t)(intptr_t)site + 5);
+    return rel >= INT32_MIN && rel <= INT32_MAX;
 }
 
 void *allocate_near(const void *site) {
-    static const int64_t offsets[] = {0x01000000, -0x01000000, 0x04000000,
-                                      -0x04000000, 0x10000000, -0x10000000,
-                                      0x40000000, -0x40000000};
+    static constexpr int64_t kOffsets[] = {0x01000000, -0x01000000, 0x04000000,
+                                           -0x04000000, 0x10000000, -0x10000000,
+                                           0x40000000, -0x40000000};
     size_t page = page_bytes();
-    for (size_t i = 0; i < sizeof offsets / sizeof offsets[0]; i++) {
-        int64_t candidate = (int64_t)(intptr_t)site + offsets[i];
-        if (candidate <= 0) {
-            continue;
-        }
-        void *hint = (void *)(candidate & ~((int64_t)page - 1));
-        void *mapping = mmap(hint, page, PROT_READ | PROT_WRITE,
-                             MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (mapping == MAP_FAILED) {
-            continue;
-        }
-        if (rel32_fits(site, mapping)) {
-            return mapping;
-        }
-        munmap(mapping, page);
+    for (int64_t off : kOffsets) {
+        int64_t cand = (int64_t)(intptr_t)site + off;
+        if (cand <= 0) continue;
+        void *hint = reinterpret_cast<void *>(cand & ~((int64_t)page - 1));
+        void *map = mmap(hint, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (map != MAP_FAILED && rel32_fits(site, map)) return map;
+        if (map != MAP_FAILED) munmap(map, page);
     }
     return nullptr;
 }
 
 void encode_relay(void *relay, const void *target) {
-    uint8_t *bytes = reinterpret_cast<uint8_t *>(relay);
-    bytes[0] = 0x48;
-    bytes[1] = 0xb8;  // movabs rax, target
-    std::memcpy(bytes + 2, &target, sizeof target);
-    bytes[10] = 0xff;
-    bytes[11] = 0xe0;  // jmp rax
+    // jmpq *(%rip) — zero GPR, XMM, or RFLAGS clobber (safe for variadic + SysV ABI).
+    uint8_t *b = reinterpret_cast<uint8_t *>(relay);
+    b[0] = 0xff;
+    b[1] = 0x25;
+    std::memset(b + 2, 0, 4);
+    std::memcpy(b + 6, &target, sizeof target);
 }
 
-bool encode_jump(const void *site, const void *dest, uint8_t opcode, int length,
-                 uint8_t *out) {
-    if (!rel32_fits(site, dest) || length < 5 || length > 11) {
-        return false;
-    }
-    int32_t relative =
-        (int32_t)((int64_t)(intptr_t)dest - ((int64_t)(intptr_t)site + 5));
+bool encode_jump(const void *site, const void *dest, uint8_t opcode, int length, uint8_t *out) {
+    if (!rel32_fits(site, dest) || length < 5 || length > 11) return false;
+    int32_t rel = (int32_t)((int64_t)(intptr_t)dest - ((int64_t)(intptr_t)site + 5));
     out[0] = opcode;
-    std::memcpy(out + 1, &relative, sizeof relative);
-    for (int i = 5; i < length; i++) {
-        out[i] = 0x90;
-    }
+    std::memcpy(out + 1, &rel, sizeof rel);
+    for (int i = 5; i < length; i++) out[i] = 0x90;
     return true;
 }
 
 struct PatchSlot {
     const void *address;
     int length;
-    uint8_t opcode;
     uint8_t saved[11];
     uint8_t encoded[11];
     void *relay;
+    vm_prot_t saved_prot;
     bool live;
 };
-PatchSlot g_slots[kSiteCount];
+PatchSlot g_slots[kSiteCountMax];
 int g_slot_count = 0;
-bool g_prepared = false;
 
-bool protect_page(const void *begin, vm_prot_t protection) {
-    return mach_vm_protect(mach_task_self(),
-                           (mach_vm_address_t)(uintptr_t)begin, page_bytes(),
-                           false, protection) == KERN_SUCCESS;
+#if defined(__x86_64__)
+constexpr vm_prot_t kPatchWriteProt =
+    VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE | VM_PROT_COPY;
+#else
+constexpr vm_prot_t kPatchWriteProt = VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY;
+#endif
+
+bool protect_page(uintptr_t begin, vm_prot_t prot) {
+    return mach_vm_protect(mach_task_self(), (mach_vm_address_t)begin,
+                           (mach_vm_size_t)page_bytes(), false, prot) == KERN_SUCCESS;
 }
 
-// Verifies every patch row (rva != 0) against its audited prefix, page
-// containment, non-overlap and callsite destination. gl_trap rows are
-// interpose bindings and are not patch sites.
-int preflight() {
-    size_t page = page_bytes();
-    for (int i = 0; i < kSiteCount; i++) {
-        const Eu4LiveSite &site = g_sites[i];
-        if (site.rva == 0) {
-            continue;
-        }
-        const uint8_t *address = g_image + site.rva;
-        int length = site.length != 0 ? site.length : 5;
-        if (site.prefix == nullptr ||
-            std::memcmp(address, site.prefix, site.prefix_len) != 0) {
-            return i;
-        }
-        if ((uintptr_t)address + (uintptr_t)length >
-            ((uintptr_t)address & ~((uintptr_t)page - 1)) + page) {
-            return i;
-        }
-        for (int j = 0; j < i; j++) {
-            const Eu4LiveSite &other = g_sites[j];
-            if (other.rva == 0) {
-                continue;
-            }
-            uintptr_t other_begin = (uintptr_t)(g_image + other.rva);
-            uintptr_t other_end =
-                other_begin + (other.length != 0 ? other.length : 5);
-            uintptr_t begin = (uintptr_t)address;
-            if (begin < other_end && other_begin < begin + (uintptr_t)length) {
-                return i;
-            }
-        }
-        if (site.length == 0) {
-            // Callsite: verify the original rel32 destination.
-            int32_t relative = 0;
-            std::memcpy(&relative, address + 1, sizeof relative);
-            uint32_t target = (uint32_t)((int64_t)site.rva + 5 + relative);
-            if (address[0] != 0xe8 || target != site.callsite_target) {
-                return i;
-            }
-        } else if (site.length < 5 || site.length > 11) {
-            return i;
-        }
-    }
-    return -1;
-}
-
-bool prepare() {
-    g_slot_count = 0;
-    for (int i = 0; i < kSiteCount; i++) {
-        const Eu4LiveSite &site = g_sites[i];
-        if (site.rva == 0) {
-            continue;
-        }
-        PatchSlot &slot = g_slots[g_slot_count];
-        slot.address = g_image + site.rva;
-        slot.length = site.length != 0 ? site.length : 5;
-        slot.opcode = site.length != 0 ? 0xe9 : 0xe8;
-        slot.relay = nullptr;
-        slot.live = false;
-        std::memcpy(slot.saved, slot.address, (size_t)slot.length);
-        const void *dest = reinterpret_cast<const void *>(site.wrapper);
-        if (!rel32_fits(slot.address, dest)) {
-            slot.relay = allocate_near(slot.address);
-            if (slot.relay == nullptr) {
-                return false;
-            }
-            encode_relay(slot.relay, dest);
-            sys_icache_invalidate(slot.relay, 12);
-            if (mprotect(slot.relay, page_bytes(), PROT_READ | PROT_EXEC) != 0) {
-                munmap(slot.relay, page_bytes());
-                slot.relay = nullptr;
-                return false;
-            }
-            dest = slot.relay;
-        }
-        if (!encode_jump(slot.address, dest, slot.opcode, slot.length,
-                         slot.encoded)) {
-            return false;
-        }
-        g_slot_count++;
-    }
-    g_prepared = true;
-    return true;
-}
-
-bool commit() {
-    if (!g_prepared) {
+bool query_page_prot(uintptr_t begin, vm_prot_t *out_prot) {
+    mach_vm_address_t addr = (mach_vm_address_t)begin;
+    mach_vm_size_t size = 0;
+    vm_region_basic_info_data_64_t info = {};
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t obj = MACH_PORT_NULL;
+    kern_return_t kr = mach_vm_region(mach_task_self(), &addr, &size, VM_REGION_BASIC_INFO_COUNT_64,
+                                      reinterpret_cast<vm_region_info_t>(&info), &count, &obj);
+    if (obj != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), obj);
+    if (kr != KERN_SUCCESS || addr > (mach_vm_address_t)begin ||
+        addr + size < (mach_vm_address_t)begin + page_bytes() ||
+        (info.protection & VM_PROT_EXECUTE) == 0) {
         return false;
     }
-    uintptr_t pages[kSiteCount];
-    int page_of[kSiteCount];
-    int page_count = 0;
-    for (int i = 0; i < g_slot_count; i++) {
-        uintptr_t begin =
-            (uintptr_t)g_slots[i].address & ~((uintptr_t)page_bytes() - 1);
-        page_of[i] = -1;
-        for (int p = 0; p < page_count; p++) {
-            if (pages[p] == begin) {
-                page_of[i] = p;
-                break;
-            }
-        }
-        if (page_of[i] < 0) {
-            pages[page_count] = begin;
-            page_of[i] = page_count++;
-        }
-    }
-    for (int p = 0; p < page_count; p++) {
-        if (!protect_page((void *)pages[p],
-                          VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE |
-                              VM_PROT_COPY)) {
-            return false;
-        }
-        for (int i = 0; i < g_slot_count; i++) {
-            if (page_of[i] != p) {
-                continue;
-            }
-            std::memcpy((void *)g_slots[i].address, g_slots[i].encoded,
-                        (size_t)g_slots[i].length);
-            sys_icache_invalidate((void *)g_slots[i].address,
-                                  (size_t)g_slots[i].length);
-            g_slots[i].live = true;
-        }
-        if (!protect_page((void *)pages[p], VM_PROT_READ | VM_PROT_EXECUTE)) {
-            return false;
-        }
-    }
-    g_prepared = false;
+    *out_prot = info.protection;
     return true;
 }
 
-// Restores every live slot and releases its relay. A protection failure
-// during restoration prevents continuation (E.0d replacement boundary).
-void restore() {
-    for (int i = g_slot_count - 1; i >= 0; i--) {
-        if (!g_slots[i].live) {
-            continue;
-        }
-        uintptr_t begin =
-            (uintptr_t)g_slots[i].address & ~((uintptr_t)page_bytes() - 1);
-        if (!protect_page((void *)begin,
-                          VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE |
-                              VM_PROT_COPY)) {
-            _exit(2);
-        }
-        std::memcpy((void *)g_slots[i].address, g_slots[i].saved,
-                    (size_t)g_slots[i].length);
-        sys_icache_invalidate((void *)g_slots[i].address,
-                              (size_t)g_slots[i].length);
-        g_slots[i].live = false;
-        if (!protect_page((void *)begin, VM_PROT_READ | VM_PROT_EXECUTE)) {
-            _exit(2);
-        }
-    }
+void cleanup_relays() {
     for (int i = 0; i < g_slot_count; i++) {
         if (g_slots[i].relay != nullptr) {
             munmap(g_slots[i].relay, page_bytes());
@@ -1094,190 +686,192 @@ void restore() {
     g_slot_count = 0;
 }
 
-// ---------------------------------------------------------------------------
-// Request parsing
-// ---------------------------------------------------------------------------
-
-const char *skip_ws(const char *p) {
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
-        p++;
-    }
-    return p;
-}
-
-bool find_value(const char *buffer, const char *key, const char **value) {
-    const std::string needle = std::string("\"") + key + "\"";
-    const char *p = buffer;
-    while ((p = std::strstr(p, needle.c_str())) != nullptr) {
-        const char *after = skip_ws(p + needle.size());
-        if (*after != ':') {
-            p += needle.size();
-            continue;
+int tx_preflight(const uint8_t *base, size_t text_lo, size_t text_hi,
+                 const Eu4LiveSite *sites, int count) {
+    size_t page = page_bytes();
+    for (int i = 0; i < count; i++) {
+        const Eu4LiveSite &s = sites[i];
+        if (s.rva == 0) continue;
+        int len = s.length != 0 ? s.length : 5;
+        if (s.length != 0 && (len < 5 || len > 11)) return i;
+        if ((size_t)s.rva < text_lo || (size_t)s.rva + (size_t)len > text_hi) return i;
+        const uint8_t *addr = base + s.rva;
+        if (s.prefix == nullptr || std::memcmp(addr, s.prefix, s.prefix_len) != 0) return i;
+        uintptr_t p_end = ((uintptr_t)addr & ~((uintptr_t)page - 1)) + page;
+        if ((uintptr_t)addr + (uintptr_t)len > p_end) return i;
+        for (int j = 0; j < i; j++) {
+            if (sites[j].rva == 0) continue;
+            uintptr_t o_beg = reinterpret_cast<uintptr_t>(base + sites[j].rva);
+            uintptr_t o_end = o_beg + (sites[j].length != 0 ? sites[j].length : 5);
+            if ((uintptr_t)addr < o_end && o_beg < (uintptr_t)addr + (uintptr_t)len) return i;
         }
-        *value = skip_ws(after + 1);
-        return true;
+        if (s.length == 0) {
+            int32_t rel = 0;
+            std::memcpy(&rel, addr + 1, sizeof rel);
+            if (addr[0] != 0xe8 || (uint32_t)((int64_t)s.rva + 5 + rel) != s.callsite_target) return i;
+        }
     }
-    return false;
+    return -1;
 }
 
-bool json_string(const char *buffer, const char *key, char *out, size_t cap) {
-    const char *value = nullptr;
-    if (!find_value(buffer, key, &value) || *value != '"' || cap == 0) {
-        return false;
+void tx_restore() {
+    size_t page = page_bytes();
+    for (int i = g_slot_count - 1; i >= 0; i--) {
+        if (!g_slots[i].live) continue;
+        uintptr_t begin = reinterpret_cast<uintptr_t>(g_slots[i].address) & ~((uintptr_t)page - 1);
+        if (!protect_page(begin, kPatchWriteProt)) _exit(2);
+        std::memcpy(const_cast<void *>(g_slots[i].address), g_slots[i].saved, (size_t)g_slots[i].length);
+        sys_icache_invalidate(const_cast<void *>(g_slots[i].address), (size_t)g_slots[i].length);
+        g_slots[i].live = false;
+        if (!protect_page(begin, g_slots[i].saved_prot)) _exit(2);
     }
-    value++;
-    size_t o = 0;
-    while (*value != '\0' && *value != '"' && o + 1 < cap) {
-        out[o++] = *value++;
-    }
-    out[o] = '\0';
-    return *value == '"';
+    cleanup_relays();
 }
 
-bool json_int(const char *buffer, const char *key, long *out) {
-    const char *value = nullptr;
-    if (!find_value(buffer, key, &value)) {
-        return false;
+bool tx_install(const uint8_t *base, const Eu4LiveSite *sites, int count, int fail_page) {
+    if (g_slot_count != 0 || sites == nullptr || count < 1) return false;
+    size_t page = page_bytes();
+    for (int i = 0; i < count; i++) {
+        const Eu4LiveSite &s = sites[i];
+        if (s.rva == 0) continue;
+        if (g_slot_count >= (int)kSiteCountMax) { cleanup_relays(); return false; }
+        PatchSlot &slot = g_slots[g_slot_count++];
+        slot = {};
+        slot.address = base + s.rva;
+        slot.length = s.length != 0 ? s.length : 5;
+        uintptr_t p_beg = reinterpret_cast<uintptr_t>(slot.address) & ~((uintptr_t)page - 1);
+        if (!query_page_prot(p_beg, &slot.saved_prot)) { cleanup_relays(); return false; }
+        std::memcpy(slot.saved, slot.address, (size_t)slot.length);
+        const void *dest = reinterpret_cast<const void *>(s.wrapper);
+        if (!rel32_fits(slot.address, dest)) {
+            slot.relay = allocate_near(slot.address);
+            if (slot.relay == nullptr) { cleanup_relays(); return false; }
+            encode_relay(slot.relay, dest);
+            sys_icache_invalidate(slot.relay, 14);
+            if (mprotect(slot.relay, page, PROT_READ | PROT_EXEC) != 0) { cleanup_relays(); return false; }
+            dest = slot.relay;
+        }
+        if (!encode_jump(slot.address, dest, s.length != 0 ? 0xe9 : 0xe8, slot.length, slot.encoded)) {
+            cleanup_relays();
+            return false;
+        }
     }
-    char *end = nullptr;
-    long parsed = std::strtol(value, &end, 10);
-    if (end == value) {
-        return false;
+    uintptr_t pages[kSiteCountMax];
+    vm_prot_t prots[kSiteCountMax];
+    int page_of[kSiteCountMax];
+    int page_count = 0;
+    for (int i = 0; i < g_slot_count; i++) {
+        uintptr_t beg = reinterpret_cast<uintptr_t>(g_slots[i].address) & ~((uintptr_t)page - 1);
+        int found = -1;
+        for (int p = 0; p < page_count; p++) if (pages[p] == beg) { found = p; break; }
+        if (found < 0) { pages[page_count] = beg; prots[page_count] = g_slots[i].saved_prot; found = page_count++; }
+        page_of[i] = found;
     }
-    *out = parsed;
-    return true;
-}
-
-bool json_bool(const char *buffer, const char *key, bool *out) {
-    const char *value = nullptr;
-    if (!find_value(buffer, key, &value)) {
-        return false;
-    }
-    if (std::strncmp(value, "true", 4) == 0) {
-        *out = true;
-        return true;
-    }
-    if (std::strncmp(value, "false", 5) == 0) {
-        *out = false;
-        return true;
-    }
-    return false;
-}
-
-bool parse_request(const char *buffer) {
-    const char *schema = nullptr;
-    if (!find_value(buffer, "schema", &schema) ||
-        std::strncmp(schema, "\"eu4-metal-live/v1\"", 19) != 0) {
-        return false;
-    }
-    if (!json_string(buffer, "report_path", g_request.report_path,
-                     sizeof g_request.report_path) ||
-        g_request.report_path[0] == '\0') {
-        return false;
-    }
-    // The report path is known: a later refusal can still be reported.
-    g_request.valid = true;
-    json_string(buffer, "executable_sha256", g_request.executable_sha256,
-                sizeof g_request.executable_sha256);
-    json_string(buffer, "library_sha256", g_request.library_sha256,
-                sizeof g_request.library_sha256);
-    json_string(buffer, "prepared_program_dir", g_request.prepared_program_dir,
-                sizeof g_request.prepared_program_dir);
-    json_string(buffer, "checkpoint_out_dir", g_request.checkpoint_out_dir,
-                sizeof g_request.checkpoint_out_dir);
-    // Checkpoint fields are optional with E.3a defaults; an enabled selector
-    // is E.3b scope and is refused rather than silently ignored.
-    long enabled = 0;
-    if (json_int(buffer, "checkpoint_enabled", &enabled) && enabled != 0) {
-        return false;
-    }
-    long ordinal = 0;
-    if (json_int(buffer, "match_ordinal", &ordinal) && ordinal >= 0 &&
-        ordinal <= (long)UINT32_MAX) {
-        g_request.match_ordinal = (uint32_t)ordinal;
-    }
-    long drain = 0;
-    if (json_int(buffer, "present_drain_timeout_ms", &drain) && drain >= 0 &&
-        drain <= (long)UINT32_MAX) {
-        g_request.present_drain_timeout_ms = (uint32_t)drain;
-    }
-    json_bool(buffer, "omit_selected_op", &g_request.omit_selected_op);
-    long op_kind = 0;
-    if (json_int(buffer, "checkpoint_op_kind", &op_kind)) {
-        g_request.checkpoint_op_kind = (int)op_kind;
-    }
-    long role = 0;
-    if (json_int(buffer, "checkpoint_target_role", &role)) {
-        g_request.checkpoint_target_role = (int)role;
+    for (int p = 0; p < page_count; p++) {
+        if (p == fail_page || !protect_page(pages[p], kPatchWriteProt)) { tx_restore(); return false; }
+        for (int i = 0; i < g_slot_count; i++) {
+            if (page_of[i] != p) continue;
+            std::memcpy(const_cast<void *>(g_slots[i].address), g_slots[i].encoded, (size_t)g_slots[i].length);
+            sys_icache_invalidate(const_cast<void *>(g_slots[i].address), (size_t)g_slots[i].length);
+            g_slots[i].live = true;
+        }
+        if (!protect_page(pages[p], prots[p])) { tx_restore(); return false; }
     }
     return true;
 }
 
-bool read_config(const char *path, char **out_buffer) {
-    FILE *file = std::fopen(path, "rb");
-    if (file == nullptr) {
-        return false;
+// ---------------------------------------------------------------------------
+// Configuration (NSJSONSerialization) & shared Mach-O / process identity
+// ---------------------------------------------------------------------------
+
+bool load_request(const char *path) {
+    g_request = {};
+    @autoreleasepool {
+        NSData *data = [NSData dataWithContentsOfFile:@(path)];
+        if (data == nil || !eu4_sha256_bytes(data.bytes, data.length, g_request.request_sha256)) {
+            return false;
+        }
+        id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![obj isKindOfClass:NSDictionary.class]) return false;
+        NSDictionary *dict = obj;
+        if (dict.count != 4) return false;
+        NSString *schema = eu4_io_string(dict, @"schema");
+        NSString *report = eu4_io_string(dict, @"report_path");
+        NSString *exe = eu4_io_string(dict, @"executable_sha256");
+        NSString *lib = eu4_io_string(dict, @"library_sha256");
+        if (![schema isEqualToString:@"eu4-metal-live/v1"] || report.length == 0 ||
+            report.length >= sizeof g_request.report_path ||
+            !eu4_is_sha256_string(exe) || !eu4_is_sha256_string(lib)) {
+            return false;
+        }
+        std::snprintf(g_request.report_path, sizeof g_request.report_path, "%s", report.UTF8String);
+        std::snprintf(g_request.executable_sha256, sizeof g_request.executable_sha256, "%s", exe.UTF8String);
+        std::snprintf(g_request.library_sha256, sizeof g_request.library_sha256, "%s", lib.UTF8String);
+        g_request.valid = true;
+        return true;
     }
-    std::fseek(file, 0, SEEK_END);
-    long size = std::ftell(file);
-    std::fseek(file, 0, SEEK_SET);
-    if (size <= 0 || size > 1024 * 1024) {
-        std::fclose(file);
-        return false;
-    }
-    char *buffer = new (std::nothrow) char[(size_t)size + 1];
-    if (buffer == nullptr) {
-        std::fclose(file);
-        return false;
-    }
-    size_t read = std::fread(buffer, 1, (size_t)size, file);
-    std::fclose(file);
-    if (read != (size_t)size) {
-        delete[] buffer;
-        return false;
-    }
-    buffer[read] = '\0';
-    *out_buffer = buffer;
-    return true;
 }
 
-bool image_identity() {
-    const struct mach_header_64 *header =
-        reinterpret_cast<const struct mach_header_64 *>(_dyld_get_image_header(0));
-    if (header == nullptr || header->magic != MH_MAGIC_64) {
+bool verify_pinned_macho() {
+    if (!g_identity.image_matched || g_identity.image_base == 0) return false;
+    const char *base = std::strrchr(g_identity.executable, '/');
+    base = base != nullptr ? base + 1 : g_identity.executable;
+    if (std::strcmp(base, "eu4") != 0) return false;
+    const auto *header = reinterpret_cast<const struct mach_header_64 *>(g_identity.image_base);
+    if (header->magic != MH_MAGIC_64 || header->filetype != MH_EXECUTE ||
+        header->cputype != CPU_TYPE_X86_64) {
         return false;
     }
-    const char *name = _dyld_get_image_name(0);
-    if (name == nullptr) {
-        return false;
+    bool uuid_ok = false, text_ok = false;
+    const uint8_t *cursor = reinterpret_cast<const uint8_t *>(header + 1);
+    const uint8_t *end = cursor + header->sizeofcmds;
+    for (uint32_t i = 0; i < header->ncmds && cursor + sizeof(load_command) <= end; i++) {
+        const auto *cmd = reinterpret_cast<const load_command *>(cursor);
+        if (cmd->cmdsize < sizeof(load_command) || cursor + cmd->cmdsize > end) return false;
+        if (cmd->cmd == LC_UUID && cmd->cmdsize >= sizeof(uuid_command)) {
+            uuid_ok = std::memcmp(reinterpret_cast<const uuid_command *>(cursor)->uuid,
+                                  kPinnedUuid, sizeof kPinnedUuid) == 0;
+        } else if (cmd->cmd == LC_SEGMENT_64 && cmd->cmdsize >= sizeof(segment_command_64)) {
+            const auto *seg = reinterpret_cast<const segment_command_64 *>(cursor);
+            if (std::strncmp(seg->segname, "__TEXT", sizeof seg->segname) == 0 &&
+                seg->vmaddr == 0x100000000ULL && seg->fileoff == 0 &&
+                (seg->initprot & (VM_PROT_READ | VM_PROT_EXECUTE)) == (VM_PROT_READ | VM_PROT_EXECUTE) &&
+                cmd->cmdsize >= sizeof(*seg) + seg->nsects * sizeof(section_64)) {
+                const auto *sects = reinterpret_cast<const section_64 *>(seg + 1);
+                for (uint32_t s = 0; s < seg->nsects; s++) {
+                    if (std::strncmp(sects[s].sectname, "__text", sizeof sects[s].sectname) == 0 &&
+                        sects[s].addr >= seg->vmaddr &&
+                        sects[s].addr + sects[s].size <= seg->vmaddr + seg->vmsize) {
+                        g_text_start = (size_t)(sects[s].addr - seg->vmaddr);
+                        g_text_end = g_text_start + (size_t)sects[s].size;
+                        text_ok = g_text_end > g_text_start;
+                    }
+                }
+            }
+        }
+        cursor += cmd->cmdsize;
     }
-    const char *base = std::strrchr(name, '/');
-    base = base != nullptr ? base + 1 : name;
-    return std::strcmp(base, "eu4") == 0;
+    g_exec_identity_verified = uuid_ok && text_ok;
+    return g_exec_identity_verified;
 }
 
 bool resolve_sdl() {
-    g_sdl_get_window_from_id = reinterpret_cast<SdlGetWindowFromIdFn>(
-        dlsym(RTLD_DEFAULT, "SDL_GetWindowFromID"));
-    g_sdl_get_window_size = reinterpret_cast<SdlGetWindowSizeFn>(
-        dlsym(RTLD_DEFAULT, "SDL_GetWindowSize"));
-    g_sdl_get_version =
-        reinterpret_cast<SdlGetVersionFn>(dlsym(RTLD_DEFAULT, "SDL_GetVersion"));
-    g_sdl_get_wm_info = reinterpret_cast<SdlGetWmInfoFn>(
-        dlsym(RTLD_DEFAULT, "SDL_GetWindowWMInfo"));
-    return g_sdl_get_window_from_id != nullptr && g_sdl_get_window_size != nullptr &&
-           g_sdl_get_version != nullptr && g_sdl_get_wm_info != nullptr;
+    g_sdl_get_window_flags = reinterpret_cast<SdlGetWindowFlagsFn>(dlsym(RTLD_DEFAULT, "SDL_GetWindowFlags"));
+    g_sdl_get_window_from_id = reinterpret_cast<SdlGetWindowFromIdFn>(dlsym(RTLD_DEFAULT, "SDL_GetWindowFromID"));
+    g_sdl_get_window_size = reinterpret_cast<SdlGetWindowSizeFn>(dlsym(RTLD_DEFAULT, "SDL_GetWindowSize"));
+    g_sdl_get_version = reinterpret_cast<SdlGetVersionFn>(dlsym(RTLD_DEFAULT, "SDL_GetVersion"));
+    g_sdl_get_wm_info = reinterpret_cast<SdlGetWmInfoFn>(dlsym(RTLD_DEFAULT, "SDL_GetWindowWMInfo"));
+    return g_sdl_get_window_flags && g_sdl_get_window_from_id && g_sdl_get_window_size &&
+           g_sdl_get_version && g_sdl_get_wm_info;
 }
 
-void fail_request(const char *reason) {
+__attribute__((noreturn)) void fail_request(const char *kind, uint32_t rva, const char *reason) {
     if (g_request.valid && g_request.report_path[0] != '\0') {
         pthread_mutex_lock(&g_report_lock);
-        std::snprintf(g_status, sizeof g_status, "failed");
-        g_report.terminal_failure = true;
-        std::snprintf(g_report.stop_reason, sizeof g_report.stop_reason, "%s",
-                      reason);
-        report_event_locked("shim_failed", 0, "eu4_metal_live", reason);
+        std::snprintf(g_boundary_kind, sizeof g_boundary_kind, "%s", kind);
+        std::snprintf(g_boundary, sizeof g_boundary, "eu4_metal_live");
         pthread_mutex_unlock(&g_report_lock);
+        record_event(kind, rva, "eu4_metal_live", reason, "failed");
     }
     std::fprintf(stderr, "eu4_metal_live: %s\n", reason);
     _exit(1);
@@ -1287,90 +881,81 @@ void fail_request(const char *reason) {
 
 __attribute__((constructor)) static void eu4_live_constructor(void) {
     const char *config_path = std::getenv("EU4_METAL_LIVE_CONFIG");
-    if (config_path == nullptr) {
-        return;
-    }
-    char *buffer = nullptr;
-    if (!read_config(config_path, &buffer)) {
-        std::fprintf(stderr, "eu4_metal_live: cannot read %s\n", config_path);
+    if (config_path == nullptr) return;
+    if (!load_request(config_path)) {
+        std::fprintf(stderr, "eu4_metal_live: invalid live request at %s\n", config_path);
         _exit(1);
     }
-    bool parsed = parse_request(buffer);
-    delete[] buffer;
-    if (!parsed) {
-        fail_request("the live request is invalid or enables E.3b scope");
+    const char *id_reason = nullptr;
+    if (!eu4_collect_process_identity((const void *)&eu4_live_sites, &g_identity, &id_reason)) {
+        fail_request("shim_failed", 0, id_reason ? id_reason : "process identity unavailable");
     }
-    if (!image_identity()) {
-        fail_request("the loaded image is not the pinned eu4 executable");
+    if (std::strcmp(g_identity.executable_sha256, g_request.executable_sha256) != 0) {
+        fail_request("shim_failed", 0, "executable_identity_mismatch");
     }
-    g_image = reinterpret_cast<const uint8_t *>(_dyld_get_image_header(0));
-    if (!resolve_sdl()) {
-        fail_request("the SDL window-info runtime is unavailable");
+    if (std::strcmp(g_identity.library_sha256, g_request.library_sha256) != 0) {
+        fail_request("shim_failed", 0, "library_identity_mismatch");
     }
-    int failed = preflight();
+    if (!verify_pinned_macho()) {
+        fail_request("shim_failed", 0, "loaded image failed pinned EU4 UUID or __text check");
+    }
+    g_image = reinterpret_cast<const uint8_t *>(g_identity.image_base);
+    if (!resolve_sdl()) fail_request("shim_failed", 0, "SDL window-info symbols unavailable");
+    int failed = tx_preflight(g_image, g_text_start, g_text_end, g_sites, kSiteCount);
     if (failed >= 0) {
-        const Eu4LiveSite &site = g_sites[failed];
-        const uint8_t *address = g_image + site.rva;
-        char actual[64], expected[64];
-        size_t used = 0;
-        for (size_t b = 0; b < site.prefix_len && b < 8; ++b) {
-            used += (size_t)std::snprintf(actual + used, sizeof actual - used,
-                                          "%s%02x", b ? " " : "", address[b]);
-        }
-        used = 0;
-        for (size_t b = 0; b < site.prefix_len && b < 8; ++b) {
-            used += (size_t)std::snprintf(expected + used, sizeof expected - used,
-                                          "%s%02x", b ? " " : "", site.prefix[b]);
-        }
-        char reason[512];
-        std::snprintf(reason, sizeof reason,
-                      "a patch window failed its audited prefix or range check: "
-                      "%s @ 0x%x window %u; actual %s; expected %s",
-                      site.symbol, site.rva, (unsigned)site.length, actual,
-                      expected);
-        fail_request(reason);
+        char msg[256];
+        std::snprintf(msg, sizeof msg, "preflight failed: %s @ 0x%x",
+                      g_sites[failed].symbol, g_sites[failed].rva);
+        fail_request("patch_failed", g_sites[failed].rva, msg);
     }
-    if (!prepare()) {
-        fail_request("the patch transaction could not be prepared");
+    if (!tx_install(g_image, g_sites, kSiteCount, -1)) {
+        fail_request("patch_failed", 0, "patch transaction install failed (restored)");
     }
-    if (!commit()) {
-        restore();
-        fail_request("the patch commit failed and the original text was restored");
-    }
-    char detail[128];
-    std::snprintf(detail, sizeof detail, "image_base=%p sites=%d",
-                  (const void *)g_image, g_slot_count);
-    report_event("shim_installed", 0, "eu4_metal_live", detail);
+    record_event("shim_installed", 0, "eu4_metal_live", "patches_active", "installed");
 }
 
-// ---------------------------------------------------------------------------
-// Host-control surface
-// ---------------------------------------------------------------------------
-
 const Eu4LiveSite *eu4_live_sites(int *count) {
-    if (count != nullptr) {
-        *count = kSiteCount;
-    }
+    if (count != nullptr) *count = kSiteCount;
     return g_sites;
 }
 
-void eu4_live_test_set_stop_terminate(void (*terminate)(void)) {
-    g_stop_terminate = terminate;
-}
+void eu4_live_test_set_stop_terminate(void (*terminate)(void)) { g_stop_terminate = terminate; }
+
 void eu4_live_test_set_report_path(const char *path) {
     pthread_mutex_lock(&g_report_lock);
-    std::snprintf(g_request.report_path, sizeof g_request.report_path, "%s", path);
-    g_request.valid = true;
+    const char *id_reason = nullptr;
+    if (g_identity.executable_sha256[0] == '\0') {
+        (void)eu4_collect_process_identity((const void *)&eu4_live_sites, &g_identity, &id_reason);
+    }
+    std::snprintf(g_request.report_path, sizeof g_request.report_path, "%s", path ? path : "");
+    std::snprintf(g_request.request_sha256, sizeof g_request.request_sha256, "%064d", 0);
+    g_request.valid = (path != nullptr && path[0] != '\0');
     pthread_mutex_unlock(&g_report_lock);
 }
 
-// Clears the one-shot stop latch and report state so a host control can
-// deliberately exercise each required guard in a single process.
 void eu4_live_test_reset_stop_state(void) {
     pthread_mutex_lock(&g_report_lock);
-    g_status[0] = '\0';
-    g_event_count = 0;
-    g_report = {.last_presented_time = -1.0};
+    g_status[0] = g_boundary_kind[0] = g_boundary[0] = '\0';
+    g_boundary_rva[0] = g_caller_rva[0] = '\0';
+    g_init_attempted = g_init_succeeded = g_handoff_verified = false;
+    g_shutdown_entered = g_shutdown_completed = false;
+    g_gl_trap_count = g_pre_init_guard_count = 0;
+    g_events = nil;
     pthread_mutex_unlock(&g_report_lock);
     g_stopping.store(false);
 }
+
+int eu4_live_test_patch_transaction(const uint8_t *image_base, size_t text_start,
+                                    size_t text_end, const Eu4LiveSite *sites, int count,
+                                    int fail_commit_page, int *restored_out) {
+    if (restored_out != nullptr) *restored_out = 0;
+    if (tx_preflight(image_base, text_start, text_end, sites, count) >= 0) return -1;
+    if (!tx_install(image_base, sites, count, fail_commit_page)) {
+        if (restored_out != nullptr) *restored_out = 1;
+        return -2;
+    }
+    return 0;
+}
+
+void eu4_live_test_patch_restore(void) { tx_restore(); }
+void eu4_live_encode_relay_bytes(uint8_t out[14], const void *target) { encode_relay(out, target); }
