@@ -10,9 +10,9 @@ static reading of the pinned executable (SHA-256
 The exclusive-Metal shim installed successfully (image base `0x100000000`,
 27 patch sites: 8 replacements, 1 callsite, 18 guards; 44 imported-GL
 interpose traps). The bounded run then fail-stopped at the first imported GL
-entry, `glGetString`, with the caller return address `0x135d062`. No init
-entry event was recorded: `_GfxInit` never ran, no handoff event was
-recorded, and the window-isolation probes did not observe a game window (`window_count = 0`, single pre-window sample before termination). The engine therefore reached imported GL **before window creation and before any audited init entry**.
+entry, `glGetString`, with caller return RVA `0x135d062`. The report contains
+no replacement initialization or handoff event, and its single probe
+observed zero qualifying game windows.
 
 Operational closure was clean: the milestone report settled as `stopped`,
 the process was terminated and reaped, and settings were restored.
@@ -100,8 +100,10 @@ The 30-second bounded run of source
 `79265d7da45fb814b8e60c775cc8eb74fda77feb` and dylib SHA-256
 `e30011bfdce9d5d49a787084834c2aa11961c44c3d1b4c6f6eceb4612a5978fc`
 is retained under `$EU4_EVIDENCE_ROOT/research/dsh-metal-2je7tlk9/metal-live`.
-The shim reported installation and then trapped `glGetString` before window
-creation or initialization. The process exited naturally at zero and was
+The shim reported installation and then trapped `glGetString`. The report
+contains no replacement initialization or handoff event. The window probes
+observed no qualifying game window.
+The process exited naturally at zero and was
 reaped. All 51 samples showed zero game windows, the expected display and
 no game foreground activation. Settings restoration passed for both paths.
 The display snapshots with the explicit focus-guard plan are under
@@ -122,3 +124,54 @@ The scan found only the original `_glewInit` tail jump directly targeting
 `_glewContextInit`. The observed call establishes execution of the GLEW body
 but leaves its incoming path and effective patch visibility unresolved.
 The run did not exercise the corrected default objects, fallback or witness.
+
+
+### Offline differential and limits
+
+Both retained requests bind the same executable digest. The shim verifies the
+pinned Mach-O UUID `3D5A8461-D565-39CF-A5AF-6BF403B85BB9`. Both window-probe
+receipts specify display ID 6, origin `1755,27` and window size `1728×1117`.
+Both record settings restoration. The deployed Metal digests differ. The
+failed run retains the approved libraries and digests, pinned procedure and
+explicit focus-guard plan in its operator binding and display snapshots.
+The successful directory lacks that binding, the effective environment,
+a complete settings snapshot and the loaded image base. The older dylib
+UUID and linker map are unavailable in that receipt. The source launchers
+append the Metal dylib after placement and focus isolation in the same order.
+The failed run's placement dylib imports executable-memory protection APIs.
+Its constructor patches `0x13cc1d7`, sharing a text page with the two live
+startup callsite patches at `0x13cc1e4` and `0x13cc309`. The placement window
+does not overlap those windows or the GLEW and initialization windows.
+This establishes a second text writer in the process. Its effect on the
+observed GLEW route remains unestablished. The bound focus-isolation dylib
+has no executable-memory protection imports. These records support a scoped
+comparison of startup observations.
+
+Across the two source revisions, the original 57 binary windows retain
+their RVAs and lengths and 13 guarded windows are added. The writable-copy,
+instruction cache invalidation and original-protection transition are the
+same in the two patch commit loops. The earlier run reports window creation
+15.687 seconds after shim installation. The failed run traps after 15.513
+seconds. That timing leaves both original callers in scope.
+
+The focused decode, fixup inspection and raw address scan are retained under
+`$EU4_EVIDENCE_ROOT/research/e3a-dispatch-offline.ssdixw`. The literal preferred
+addresses of the two GLEW functions and the two graphics entries occur only
+as `LC_SYMTAB` symbol values in the on-disk executable. The inspected fixups
+and decoded references supply no alternate incoming route. Runtime-computed
+addresses and effective translated execution remain unobserved.
+
+In particular, the original settings probe creates its own SDL detection
+window and calls `_glewInit` at `0x15ed576`. A sampled count of zero can
+miss an internal window. The absence of replacement events leaves entry to
+the original settings or init bodies unresolved. The
+`pre_window_diagnostic_stop` outcome names a verifier classification based
+on placement and initialization observations.
+
+The patch transaction now reads back every window and applicable relay after
+the full commit and checks final protection. The Rosetta host exercises
+cold and previously executed calls through file-backed Mach-O text, including
+an entry that tail-jumps and a patched callsite. It detects corrupted
+publication and checks rollback. These controls demonstrate behavior in the
+host. Authentic execution through the patched entries and the original
+`GetDefault*` descriptor comparisons remain acceptance requirements.

@@ -6,21 +6,23 @@ section.
 
 ## Stage E.3a exclusive live Metal initialization
 
-The current artifact is **host-tested and failed authentic acceptance before initialization**.
+The latest patch-publication and settlement corrections are host-tested.
+Authentic acceptance remains blocked on the dispatch failure observed with
+`79265d7d`.
 The [Metal init interface](knowledge/gfx/metal-init-interface.md) owns the
 default-state and reset semantics. The [dispatch audit](knowledge/gfx/e0d-live-patching-abi.md#audit-evidence)
 covers all 70 binary windows. The [acquisition record](knowledge/gfx/e3-exclusive-live-boundary.md#e3-14-resolution-and-retained-authentic-observation)
 states the scope of the earlier authentic run and the witness now required.
 
-- Native initialization controls ran on ARM64 (176 checks), under ARM64
-  AddressSanitizer with stack-use-after-return detection (176), and on
-  x86-64 under Rosetta (179). Both independent blend-byte mutations failed
+- Native initialization controls ran on ARM64 (182 checks), under ARM64
+  AddressSanitizer with stack-use-after-return detection (182), and on
+  x86-64 under Rosetta (186). Both independent blend-byte mutations failed
   the host oracle. The native fallback allocation-refusal and descriptor
   rejection controls each allowed a retry without consuming a texture index.
 - Canonical x86-64 deployment dylib SHA-256
-  `e30011bfdce9d5d49a787084834c2aa11961c44c3d1b4c6f6eceb4612a5978fc`.
+  `1177cfadf75b7513135289877bfdb43b506131ac4f0b0d2999dacdc93266eb94`.
   Linker map SHA-256
-  `b9f6ebad364acf4649e6d07455bb315610764a2d7384f2929abf6b74abca5804`.
+  `8d2339561894640fb52615957097bc9b8f2bb06807abd4e72badc6023413b5ae`.
   Interposition and executable-identity controls used that dylib.
 - The development gate ran all 149 Python tests with Ghidra/JDK provisioned
   and all 10 DSH integration tests.
@@ -31,11 +33,11 @@ states the scope of the earlier authentic run and the witness now required.
   `_GfxCreateDepthStencilState` (RVA `0x15e9d61`, return RVA `0x149aed6`).
   Cold verification with `--current` rejects the different deployment
   digest. The authorized `79265d7d` run cold-verifies as a diagnostic stop
-  at `glGetString` before window creation. The [live observation and caller
+  at `glGetString` with no qualifying window sampled and no successful replacement initialization or handoff observed. The [live observation and caller
   analysis](knowledge/gfx/e3-exclusive-live-boundary.md#authorized-observation-of-the-corrective-artifact)
   record the blocker. E.3b and E.3c remain gated.
 
-Measured census is **42,604 maintained LOC**, or **+3,885** over `e2e6b1d5`.
+Measured census is **42,708 maintained LOC**, or **+3,989** over `e2e6b1d5`.
 The [budget exception](budget.md#stage-e3a-census) remains open.
 
 ## Stage E.2a incremental Metal lifecycle and clear

@@ -426,7 +426,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
     settings = Path(request["settings_path"])
     before = settings.read_bytes() if settings.is_file() else None
     receipt = dict(prepared, window_probes=[], settings=None, isolated=False,
-                   loaded=False, observed=False, **receipt_extra)
+                   loaded=False, **receipt_extra)
     complete = lambda placed: complete_fn(receipt, placed)
     stopping = False
 
@@ -501,7 +501,7 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         duration=duration, lease_fds=lease_fds, display_env=display_env,
         cancelled=cancelled, protocol="capture",
         env_var=("EU4_GL_CAPTURE_REQUEST", str(directory / "request.json")),
-        receipt_extra={"request_sha256": sha256_bytes(request_bytes)},
+        receipt_extra={"request_sha256": sha256_bytes(request_bytes), "observed": False},
         require_placement_for_lsof=True, complete_fn=complete, on_incomplete=on_incomplete)
 
 
@@ -722,12 +722,13 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
 
     def complete(receipt: dict, _placed: bool) -> bool:
         native = read_metal_report(report_path, receipt.get("pid"), prepared, config_sha)
-        return isinstance(native, dict) and native.get("status", "") in ("stopped", "shutdown", "failed")
+        return native is not None and (native.get("status") in ("stopped", "shutdown") or
+                                       native.get("boundary_kind") in ("shim_failed", "patch_failed"))
 
     def settle_metal(receipt: dict) -> None:
         native = read_metal_report(report_path, receipt.get("pid"), prepared, config_sha)
         accepted, outcome, problems = evaluate_metal_acceptance(prepared, receipt, native)
-        receipt.update(accepted=accepted, observed=accepted, ok=accepted,
+        receipt.update(ok=accepted,
                        protocol_outcome=outcome, problems=problems)
 
     return _run_monitored(
@@ -736,7 +737,7 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
         cancelled=cancelled, protocol="metal live",
         env_var=("EU4_METAL_LIVE_CONFIG", str(config_path)),
         receipt_extra={"request_sha256": req_sha, "config_sha256": config_sha,
-                       "accepted": False, "protocol_outcome": None, "problems": []},
+                       "protocol_outcome": None, "problems": []},
         require_placement_for_lsof=False, complete_fn=complete, finalize=settle_metal, native_exit=True)
 
 

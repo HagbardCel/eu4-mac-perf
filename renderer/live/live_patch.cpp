@@ -96,7 +96,7 @@ bool eu4_patch_query_rx(uintptr_t begin, vm_prot_t *out_prot) {
         return false;
     }
     if (out_prot != nullptr) *out_prot = info.protection;
-    return (info.protection & VM_PROT_EXECUTE) != 0;
+    return (info.protection & (VM_PROT_READ | VM_PROT_EXECUTE)) == (VM_PROT_READ | VM_PROT_EXECUTE);
 }
 
 void eu4_patch_restore(Eu4PatchTx *tx) {
@@ -213,6 +213,28 @@ bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base, size_t text_lo,
             tx->slots[j].live = true;
         }
         if (!protect(beg, tx->slots[i].saved_prot, protect_ctx)) {
+            eu4_patch_restore(tx);
+            return false;
+        }
+    }
+    // Compare the fully committed mappings. Readback establishes memory
+    // publication, independently of instruction execution under Rosetta.
+    for (int i = 0, j = 0; i < count; ++i) {
+        if (sites[i].rva == 0) continue;
+        const Eu4PatchSlot &slot = tx->slots[j++];
+        const uintptr_t begin = reinterpret_cast<uintptr_t>(slot.address) & ~(page - 1);
+        vm_prot_t prot = VM_PROT_NONE;
+        bool published = eu4_patch_query_rx(begin, &prot) && prot == slot.saved_prot &&
+                         std::memcmp(slot.address, slot.encoded, slot.length) == 0;
+        if (published && slot.relay != nullptr) {
+            uint8_t expected[14];
+            eu4_patch_encode_relay(expected, reinterpret_cast<const void *>(sites[i].wrapper));
+            published = eu4_patch_query_rx(reinterpret_cast<uintptr_t>(slot.relay), &prot) &&
+                        prot == (VM_PROT_READ | VM_PROT_EXECUTE) &&
+                        std::memcmp(slot.relay, expected, sizeof expected) == 0;
+        }
+        if (!published) {
+            if (failed_site_out != nullptr) *failed_site_out = i;
             eu4_patch_restore(tx);
             return false;
         }

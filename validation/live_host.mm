@@ -520,91 +520,167 @@ void control_site_table_guards_and_hardening() {
     if (g_failures == base) pass(c);
 }
 
-int g_patch_hits = 0;
-void test_patch_wrapper() { ++g_patch_hits; }
-#if defined(__x86_64__)
-extern "C" int relay_target_fn() { return 77; }
-#endif
+// A dedicated file-backed Mach-O text section keeps the patcher's own code
+// off the fixture pages. ARM64 inspects the same bytes without executing them.
+asm(R"(
+.section __TEXT,__patch_test,regular,pure_instructions
+.p2align 12
+_patch_base:
+.byte 0x90
+_patch_cold:
+.byte 0xb8, 41, 0, 0, 0, 0xc3
+_patch_caller:
+.byte 0x48, 0x83, 0xec, 8, 0xe8
+.long _patch_entry - . - 4
+.byte 0x48, 0x83, 0xc4, 8, 0xc3
+_patch_call_caller:
+.byte 0x48, 0x83, 0xec, 8
+_patch_call:
+.byte 0xe8
+.long _patch_entry - . - 4
+.byte 0x48, 0x83, 0xc4, 8, 0xc3
+_patch_entry:
+.byte 0x55, 0x48, 0x89, 0xe5, 0x5d, 0xe9
+.long _patch_body - . - 4
+_patch_body:
+.byte 0xb8, 42, 0, 0, 0, 0xc3
+.space 0x4000, 0x90
+_patch_other:
+.byte 0xb8, 43, 0, 0, 0, 0xc3
+_patch_end:
+.text
+)");
 
-bool fail_second_rw(uintptr_t page_begin, vm_prot_t prot, void *ctx) {
-    int *rw_calls = static_cast<int *>(ctx);
-    if ((prot & VM_PROT_WRITE) && ++(*rw_calls) == 2) return false;
-    return mach_vm_protect(mach_task_self(), static_cast<mach_vm_address_t>(page_begin),
+extern "C" const uint8_t patch_base[], patch_cold[], patch_entry[], patch_other[], patch_end[];
+extern "C" const uint8_t patch_caller[], patch_call_caller[], patch_call[];
+
+int replaced_entry() { return 77; }
+int replaced_call() { return 78; }
+
+struct PatchFault {
+    int writes;
+    volatile uint8_t *cold;
+};
+
+bool patch_protect_control(uintptr_t page, vm_prot_t prot, void *ctx) {
+    auto &fault = *static_cast<PatchFault *>(ctx);
+    if ((prot & VM_PROT_WRITE) && fault.writes > 0 && --fault.writes == 0) return false;
+    if (!(prot & VM_PROT_WRITE) && fault.writes < 0) {
+        *fault.cold = 0xcc;
+        fault.writes = 0;
+    }
+    return mach_vm_protect(mach_task_self(), static_cast<mach_vm_address_t>(page),
                            static_cast<mach_vm_size_t>(sysconf(_SC_PAGESIZE)), false, prot) == KERN_SUCCESS;
 }
 
 void control_patch_transaction() {
     const char *c = "patch_transaction";
     const int base = g_failures;
-    const size_t ps = static_cast<size_t>(sysconf(_SC_PAGESIZE));
-    auto *img = static_cast<uint8_t *>(mmap(nullptr, 2 * ps, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
-    if (img == MAP_FAILED) { check(false, c, "mmap failed"); return; }
-    std::memset(img, 0x90, 2 * ps);
-    static constexpr uint8_t kFn0[] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56,
-                                       0xb8, 0x2a, 0x00, 0x00, 0x00, 0x41, 0x5e, 0x5d, 0xc3};
-    static constexpr uint8_t kFn1[] = {0x55, 0x48, 0x89, 0xe5, 0x53, 0x48, 0x5b, 0x5d, 0xc3};
-    std::memcpy(img + 0x10, kFn0, sizeof kFn0);
-    std::memcpy(img + ps + 0x20, kFn1, sizeof kFn1);
-    check(mprotect(img, 2 * ps, PROT_READ | PROT_EXEC) == 0, c, "mprotect RX failed");
-
-    Eu4LiveSite sites[2] = {
-        {0x10u, "_fn0", 6, kFn0, 0, "guard", "expected_unsupported_engine_boundary", test_patch_wrapper},
-        {static_cast<uint32_t>(ps + 0x20u), "_fn1", 6, kFn1, 0, "guard", "expected_unsupported_engine_boundary", test_patch_wrapper},
+    auto rva = [](const uint8_t *site) {
+        return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(site) - reinterpret_cast<uintptr_t>(patch_base));
     };
-    Eu4PatchTx tx{};
-    Eu4LiveSite bad = sites[0];
-    uint8_t wrong[6] = {0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc};
-    bad.prefix = wrong;
-    int failed = -1, prot_calls = 0;
-    vm_prot_t p0 = VM_PROT_NONE, p1 = VM_PROT_NONE;
-    check(!eu4_patch_install(&tx, img, 0, 2 * ps, &bad, 1, nullptr, nullptr, &failed) && failed == 0 &&
-              !eu4_patch_install(&tx, img, 0, 0x12, sites, 1, nullptr, nullptr, &failed) && failed == 0 &&
-              !eu4_patch_install(&tx, img, 0, 2 * ps, sites, 2, fail_second_rw, &prot_calls, &failed) &&
-              tx.count == 0 && std::memcmp(img + 0x10, kFn0, 6) == 0 &&
-              eu4_patch_query_rx(reinterpret_cast<uintptr_t>(img), &p0) && p0 == (VM_PROT_READ | VM_PROT_EXECUTE) &&
-              eu4_patch_query_rx(reinterpret_cast<uintptr_t>(img + ps), &p1) && p1 == (VM_PROT_READ | VM_PROT_EXECUTE),
-          c, "combined install preflight or mid-commit rollback failed");
-
-    check(eu4_patch_install(&tx, img, 0, 2 * ps, sites, 2, nullptr, nullptr, &failed) &&
-              failed == -1 && tx.count == 2 &&
-              eu4_patch_query_rx(reinterpret_cast<uintptr_t>(img), &p0) && p0 == (VM_PROT_READ | VM_PROT_EXECUTE),
-          c, "commit failed");
-
-    uint8_t relay[14] = {};
-    void *target_ptr =
-#if defined(__x86_64__)
-        reinterpret_cast<void *>(&relay_target_fn);
-#else
-        reinterpret_cast<void *>(&test_patch_wrapper);
-#endif
-    eu4_patch_encode_relay(relay, target_ptr);
-    uint64_t encoded_addr = 0;
-    std::memcpy(&encoded_addr, relay + 6, 8);
-    check(relay[0] == 0xff && relay[1] == 0x25 && all_bytes(relay, 2, 4, 0) &&
-              encoded_addr == reinterpret_cast<uintptr_t>(target_ptr),
-          c, "relay encoding must use zero-clobber jmpq *(%rip)");
-
-#if defined(__x86_64__)
-    g_patch_hits = 0;
-    reinterpret_cast<void (*)(void)>(img + 0x10)();
-    check(g_patch_hits == 1, c, "patched x86_64 stub did not trap");
-    auto *rp = static_cast<uint8_t *>(mmap(nullptr, ps, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
-    if (rp != MAP_FAILED) {
-        std::memcpy(rp, relay, sizeof relay);
-        check(mprotect(rp, ps, PROT_READ | PROT_EXEC) == 0 &&
-                  reinterpret_cast<int (*)(void)>(rp)() == 77,
-              c, "x86_64 relay execution failed");
-        munmap(rp, ps);
+    constexpr uint8_t kCold[] = {0xb8, 41, 0, 0, 0};
+    constexpr uint8_t kEntry[] = {0x55, 0x48, 0x89, 0xe5, 0x5d};
+    constexpr uint8_t kOther[] = {0xb8, 43, 0, 0, 0};
+    auto entry = reinterpret_cast<void (*)(void)>(replaced_entry);
+    const Eu4LiveSite sites[] = {
+        {rva(patch_cold), "cold", 5, kCold, 0, "guard", nullptr, entry},
+        {rva(patch_entry), "warm", 5, kEntry, 0, "guard", nullptr, entry},
+        {rva(patch_call), "call", 5, nullptr, rva(patch_entry), "callsite", nullptr,
+         reinterpret_cast<void (*)(void)>(replaced_call)},
+        {rva(patch_other), "other page", 5, kOther, 0, "guard", nullptr, entry},
+    };
+    const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    const auto *img = patch_base;
+    const auto extent = rva(patch_end);
+#if !defined(__x86_64__)
+    // Native ARM64 verifies transaction data in a disposable mapping. Only
+    // the Rosetta path modifies and executes the file-backed x86-64 text.
+    const size_t mapped = (extent + page - 1) & ~(page - 1);
+    auto *copy = static_cast<uint8_t *>(mmap(nullptr, mapped, PROT_READ | PROT_WRITE,
+                                             MAP_PRIVATE | MAP_ANON, -1, 0));
+    if (copy == MAP_FAILED) { check(false, c, "mmap failed"); return; }
+    std::memcpy(copy, patch_base, extent);
+    if (mprotect(copy, mapped, PROT_READ | PROT_EXEC) != 0) {
+        munmap(copy, mapped);
+        check(false, c, "fixture RX protection failed");
+        return;
     }
+    img = copy;
 #endif
-    eu4_patch_restore(&tx);
-    check(std::memcmp(img + 0x10, kFn0, 6) == 0 &&
-              eu4_patch_query_rx(reinterpret_cast<uintptr_t>(img), &p0) && p0 == (VM_PROT_READ | VM_PROT_EXECUTE),
-          c, "tx_restore failed");
+    auto page_for = [page](const void *ptr) { return reinterpret_cast<uintptr_t>(ptr) & ~(page - 1); };
+    check(page_for(img + sites[0].rva) == page_for(img + sites[1].rva) &&
+              page_for(img + sites[1].rva) == page_for(img + sites[2].rva) &&
+              page_for(img + sites[3].rva) != page_for(img + sites[1].rva), c, "fixture page layout differs");
+    uint8_t saved[4][5];
+    vm_prot_t protections[4];
+    for (size_t i = 0; i < 4; ++i) {
+        const auto *addr = img + sites[i].rva;
+        std::memcpy(saved[i], addr, sizeof saved[i]);
+        check(eu4_patch_query_rx(page_for(addr), &protections[i]), c, "file-backed text is not RX");
+    }
+    Eu4PatchTx tx{};
+    auto restored = [&] {
+        for (size_t i = 0; i < 4; ++i) {
+            const auto *addr = img + sites[i].rva;
+            vm_prot_t actual = VM_PROT_NONE;
+            if (!eu4_patch_query_rx(page_for(addr), &actual) || actual != protections[i] ||
+                std::memcmp(addr, saved[i], sizeof saved[i]) != 0) return false;
+        }
+        return tx.count == 0;
+    };
+    int failed = -1;
+    Eu4LiveSite bad = sites[0];
+    bad.prefix = kEntry;
+    check(!eu4_patch_install(&tx, img, 0, extent, &bad, 1, nullptr, nullptr, &failed) &&
+              failed == 0 && restored(), c, "wrong original bytes passed preflight");
+    check(!eu4_patch_install(&tx, img, 0, sites[0].rva + 2, sites, 1, nullptr, nullptr, &failed) &&
+              failed == 0 && restored(), c, "a partial instruction window passed section bounds");
 #if defined(__x86_64__)
-    check(reinterpret_cast<int (*)(void)>(img + 0x10)() == 42, c, "restored stub failed");
+    auto invoke = [](const uint8_t *addr) { return reinterpret_cast<int (*)(void)>(reinterpret_cast<uintptr_t>(addr))(); };
+    check(invoke(patch_caller) == 42 && invoke(patch_call_caller) == 42,
+          c, "unpatched callers did not traverse the entry and tail jump");
 #endif
-    munmap(img, 2 * ps);
+    for (int writes : {2, -1}) {
+        PatchFault fault{writes, const_cast<uint8_t *>(img + sites[0].rva)};
+        check(!eu4_patch_install(&tx, img, 0, extent, sites, 4,
+                                 patch_protect_control, &fault, &failed) &&
+                  (writes > 0 || failed == 0) && restored(),
+              c, "write failure or corrupt publication did not roll back every window");
+    }
+    if (eu4_patch_install(&tx, img, 0, extent, sites, 4, nullptr, nullptr, &failed)) {
+#if defined(__x86_64__)
+        check(invoke(patch_cold) == 77 && invoke(patch_caller) == 77 && invoke(patch_call_caller) == 78,
+              c, "cold entry, warmed direct caller or patched callsite missed the replacement");
+#endif
+        eu4_patch_restore(&tx);
+        check(restored(), c, "rollback did not restore executable text and protections");
+#if defined(__x86_64__)
+        check(invoke(patch_cold) == 41 && invoke(patch_caller) == 42 && invoke(patch_call_caller) == 42,
+              c, "restored callers missed the original entry");
+#endif
+    } else {
+        check(false, c, "file-backed patch installation failed");
+    }
+    uint8_t relay[14]{};
+    const auto *target = reinterpret_cast<const void *>(replaced_entry);
+    eu4_patch_encode_relay(relay, target);
+    check(relay[0] == 0xff && relay[1] == 0x25 && all_bytes(relay, 2, 4, 0) &&
+              std::memcmp(relay + 6, &target, sizeof target) == 0, c, "zero-clobber relay encoding differs");
+#if defined(__x86_64__)
+    auto *relay_page = static_cast<uint8_t *>(mmap(nullptr, page, PROT_READ | PROT_WRITE,
+                                                   MAP_PRIVATE | MAP_ANON, -1, 0));
+    if (relay_page != MAP_FAILED) {
+        std::memcpy(relay_page, relay, sizeof relay);
+        check(mprotect(relay_page, page, PROT_READ | PROT_EXEC) == 0 && invoke(relay_page) == 77,
+              c, "relay did not execute its target");
+        munmap(relay_page, page);
+    } else {
+        check(false, c, "relay allocation failed");
+    }
+#else
+    munmap(copy, mapped);
+#endif
     if (g_failures == base) pass(c);
 }
 

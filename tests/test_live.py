@@ -167,7 +167,7 @@ class LiveMetalTests(unittest.TestCase):
                         loaded: bool = True, cancelled: bool = False,
                         exit_on_start: int | None = None, exit_after_polls: int | None = None,
                         exit_code: int = 0, expire_deadline: bool = False,
-                        second_probe_drop: bool | None = None):
+                        second_probe_drop: bool | None = None, retry_init: bool = False):
         scratch = support.scratch(self, prefix=f"metal-mock-{name}-").resolve()
         exe, lib, place, iso, target, out, _settings, prepared, request = (
             support.mock_process_fixture(scratch, library_name="lib.dylib"))
@@ -180,13 +180,19 @@ class LiveMetalTests(unittest.TestCase):
         base_run = support.fake_process_run(lib, place, iso, placed=placed, loaded=loaded)
         probe_calls, holder = [0], []
 
+        def publish(doc):
+            doc = dict(doc)
+            doc.setdefault("request_sha256", sha256_file(out / "metal-live-config.json"))
+            doc.setdefault("executable_sha256", exe_sha)
+            doc.setdefault("library_sha256", lib_sha)
+            (out / "milestone-report.json").write_text(json.dumps(doc))
+
         def on_init():
-            if payload is not None and second_probe_drop is None:
-                doc = dict(payload)
-                doc.setdefault("request_sha256", sha256_file(out / "metal-live-config.json"))
-                doc.setdefault("executable_sha256", exe_sha)
-                doc.setdefault("library_sha256", lib_sha)
-                (out / "milestone-report.json").write_text(json.dumps(doc))
+            if retry_init:
+                publish(dict(payload, status="failed", boundary_kind=None, init_succeeded=False,
+                             context_active=False, events=payload["events"][:2] + [{"kind": "init_failed"}]))
+            elif payload is not None and second_probe_drop is None:
+                publish(payload)
 
         def on_poll(game):
             if exit_on_start is not None:
@@ -203,12 +209,14 @@ class LiveMetalTests(unittest.TestCase):
             return game
 
         def wrapped_run(cmd, **kw):
-            if second_probe_drop is not None and cmd[0] != "/usr/sbin/lsof":
+            if (retry_init or second_probe_drop is not None) and cmd[0] != "/usr/sbin/lsof":
                 probe_calls[0] += 1
                 if probe_calls[0] >= 2:
-                    doc = dict(payload, request_sha256=sha256_file(out / "metal-live-config.json"),
-                               executable_sha256=exe_sha, library_sha256=lib_sha)
-                    (out / "milestone-report.json").write_text(json.dumps(doc))
+                    if retry_init:
+                        events = payload["events"]
+                        publish(dict(payload, events=events[:2] + [{"kind": "init_failed"}] + events[2:]))
+                        return base_run(cmd, **kw)
+                    publish(payload)
                     if second_probe_drop:
                         holder[0].code = 0
                     return SimpleNamespace(stdout=json.dumps({
@@ -266,6 +274,10 @@ class LiveMetalTests(unittest.TestCase):
              {}, False, "premature_stop"),
             ("cancelled", _clean_report(status="initialized"), dict(cancelled=True), False, "cancelled"),
             ("accepted_continuation", _clean_report(), dict(exit_after_polls=3), True, "accepted_continuation"),
+            ("recoverable_init_retry", _clean_report(), dict(retry_init=True, exit_after_polls=4),
+             True, "accepted_continuation"),
+            ("fatal_patch_failure", _clean_report(status="failed", boundary_kind="patch_failed", init_succeeded=False),
+             {}, False, "patch_failed"),
             ("terminal_report_then_crash", _clean_report(), dict(exit_after_polls=3, exit_code=-signal.SIGSEGV),
              False, "crash"),
             ("accepted_bounded_init", _clean_report(
@@ -292,6 +304,8 @@ class LiveMetalTests(unittest.TestCase):
                                      (signal.SIGSEGV, False))
                 if name == "accepted_bounded_init":
                     self.assertTrue(receipt["cleanup"]["terminated_by_owner"])
+                if name in ("recoverable_init_retry", "fatal_patch_failure"):
+                    self.assertEqual(len(receipt["window_probes"]), 2 if name == "recoverable_init_retry" else 1)
                 if name == "accepted_continuation":
                     self.assertFalse(receipt["cleanup"]["terminated_by_owner"])
                     self.assertEqual(receipt["cleanup"]["exit_code"], 0)

@@ -553,3 +553,22 @@ reviewed patch inventory and ABI wrappers, artifact-bound process receipts,
 and controls for rollback, identity rejection and the observed isolation
 contract. The Python allowlist remains an independently reviewed acceptance
 policy. The 49 accepted symbol/RVA tuples match the native guard table.
+
+
+The patch-dispatch follow-up adds 243 and removes 139 maintained lines.
+The file-backed fixture replaces the previous transaction control and retains
+the independent relay check. It adds deliberate execution before patching,
+a same-page callsite, and corrupted-publication rollback.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Live transaction and shim | 43 | 21 | +22 |
+| Metal internal declarations | 1 | 31 | −30 |
+| Offline acquisition adapter | 23 | 2 | +21 |
+| Shared process owner | 6 | 5 | +1 |
+| Native host controls | 145 | 69 | +76 |
+| Python tests | 25 | 11 | +14 |
+| **Total** | **243** | **139** | **+104** |
+
+The resulting census is **42,708 maintained LOC**, **+3,989** over
+`e2e6b1d5` and **1,204** above the working consolidation ceiling.

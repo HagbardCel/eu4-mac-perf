@@ -192,8 +192,7 @@ bool write_report_locked() {
     }
 }
 
-bool append_event_locked(const char *kind, uint64_t rva, const char *symbol, const char *reason,
-                         bool update_status = false, LiveStatus next_status = LiveStatus::Stopped) {
+bool append_event_locked(const char *kind, uint64_t rva, const char *symbol, const char *reason) {
     if (g_rt.events == nil) g_rt.events = [[NSMutableArray alloc] init];
     if (g_rt.events.count < 64) {
         [g_rt.events addObject:@{
@@ -204,14 +203,12 @@ bool append_event_locked(const char *kind, uint64_t rva, const char *symbol, con
             @"reason" : @(reason ? reason : ""),
         }];
     }
-    if (update_status) g_rt.status = next_status;
     return write_report_locked();
 }
 
-void record_event(const char *kind, uint64_t rva, const char *symbol, const char *reason,
-                  bool update_status = false, LiveStatus next_status = LiveStatus::Stopped) {
+void record_event(const char *kind, uint64_t rva, const char *symbol, const char *reason) {
     pthread_mutex_lock(&g_report_lock);
-    @autoreleasepool { (void)append_event_locked(kind, rva, symbol, reason, update_status, next_status); }
+    @autoreleasepool { (void)append_event_locked(kind, rva, symbol, reason); }
     pthread_mutex_unlock(&g_report_lock);
 }
 
@@ -264,7 +261,8 @@ __attribute__((noreturn)) void stop_ex(StopKind disp, uint64_t rva, const char *
         char full[384];
         std::snprintf(full, sizeof full, "%s%s%s", reason ? reason : "",
                       caller_buf[0] ? "; " : "", caller_buf);
-        report_ok = append_event_locked(stop_str(classified), rva, symbol, full, true, LiveStatus::Stopped);
+        g_rt.status = LiveStatus::Stopped;
+        report_ok = append_event_locked(stop_str(classified), rva, symbol, full);
     }
     pthread_mutex_unlock(&g_report_lock);
     if (!report_ok) {
@@ -513,8 +511,10 @@ void *wrapper_init(void *handle, uint8_t *success) {
     st.image = g_image;
     void *master = eu4::re::gfx::gfx_init_begin(&st);
     if (master == nullptr) {
-        record_event("init_failed", 0x15e8ea0, "_GfxInit", "master allocation failed",
-                     true, LiveStatus::Failed);
+        pthread_mutex_lock(&g_report_lock);
+        g_rt.status = LiveStatus::Failed;
+        @autoreleasepool { (void)append_event_locked("init_failed", 0x15e8ea0, "_GfxInit", "master allocation failed"); }
+        pthread_mutex_unlock(&g_report_lock);
         return nullptr;
     }
     if (void *slot = master_slot()) std::memcpy(slot, &master, sizeof master);
@@ -530,13 +530,12 @@ void *wrapper_init(void *handle, uint8_t *success) {
     if (window != nullptr && g_sdl_get_window_size != nullptr) g_sdl_get_window_size(window, &width, &height);
 
     auto fail_with_master = [&](const char *msg) -> void * {
-        eu4_live_metal_shutdown(&st.ctx);
         pthread_mutex_lock(&g_report_lock);
         NSView *child = take_handoff_locked(true);
         g_rt.init = st;
-        g_rt.init.ctx = nullptr;
         g_rt.master_state = MasterState::Failed;
-        @autoreleasepool { (void)append_event_locked("init_failed", 0x15e8ea0, "_GfxInit", msg, true, LiveStatus::Failed); }
+        g_rt.status = LiveStatus::Failed;
+        @autoreleasepool { (void)append_event_locked("init_failed", 0x15e8ea0, "_GfxInit", msg); }
         pthread_mutex_unlock(&g_report_lock);
         if (child != nil) [child removeFromSuperview];
         return master;
@@ -554,6 +553,7 @@ void *wrapper_init(void *handle, uint8_t *success) {
     if (eu4_live_metal_adopt(layer, &st.ctx, reason, sizeof reason) != EU4_OK) {
         return fail_with_master(reason);
     }
+    // Once fill starts it owns rollback of the adopted adapter.
     st.window = window;
     st.width = width;
     st.height = height;
@@ -572,7 +572,8 @@ void *wrapper_init(void *handle, uint8_t *success) {
     g_rt.master_state = MasterState::Active;
     g_rt.init_succeeded = true;
     g_rt.init_witness = witness;
-    @autoreleasepool { (void)append_event_locked("init_success", 0x15e8ea0, "_GfxInit", "", true, LiveStatus::Initialized); }
+    g_rt.status = LiveStatus::Initialized;
+    @autoreleasepool { (void)append_event_locked("init_success", 0x15e8ea0, "_GfxInit", ""); }
     pthread_mutex_unlock(&g_report_lock);
     if (success != nullptr) *success = 1;
     return master;
@@ -662,10 +663,8 @@ void wrapper_shutdown(void *master) {
 
     pthread_mutex_lock(&g_report_lock);
     g_rt.shutdown_completed = true;
-    @autoreleasepool {
-        (void)append_event_locked("shutdown_completed", 0x15ea42c, "_GfxShutdown", "",
-                                  true, was_active ? LiveStatus::Shutdown : LiveStatus::Failed);
-    }
+    g_rt.status = was_active ? LiveStatus::Shutdown : LiveStatus::Failed;
+    @autoreleasepool { (void)append_event_locked("shutdown_completed", 0x15ea42c, "_GfxShutdown", ""); }
     pthread_mutex_unlock(&g_report_lock);
 }
 
@@ -919,7 +918,8 @@ __attribute__((noreturn)) void fail_request(StopKind kind, uint32_t rva, const c
         pthread_mutex_lock(&g_report_lock);
         g_rt.boundary_kind = g_rt.boundary_disp = kind;
         std::snprintf(g_rt.boundary, sizeof g_rt.boundary, "eu4_metal_live");
-        @autoreleasepool { (void)append_event_locked(stop_str(kind), rva, "eu4_metal_live", reason, true, LiveStatus::Failed); }
+        g_rt.status = LiveStatus::Failed;
+        @autoreleasepool { (void)append_event_locked(stop_str(kind), rva, "eu4_metal_live", reason); }
         pthread_mutex_unlock(&g_report_lock);
     }
     std::fprintf(stderr, "eu4_metal_live: %s\n", reason);
@@ -962,12 +962,12 @@ __attribute__((constructor)) static void eu4_live_constructor(void) {
     if (!eu4_patch_install(&g_tx, g_image, g_text_start, g_text_end, g_sites, kSiteCount, nullptr, nullptr, &failed)) {
         if (failed >= 0 && failed < kSiteCount) {
             char msg[256];
-            std::snprintf(msg, sizeof msg, "preflight failed: %s @ 0x%x", g_sites[failed].symbol, g_sites[failed].rva);
+            std::snprintf(msg, sizeof msg, "patch verification failed: %s @ 0x%x", g_sites[failed].symbol, g_sites[failed].rva);
             fail_request(StopKind::PatchFailed, g_sites[failed].rva, msg);
         }
         fail_request(StopKind::PatchFailed, 0, "patch transaction install failed (restored)");
     }
-    record_event("shim_installed", 0, "eu4_metal_live", "patches_active", true, LiveStatus::Installed);
+    record_event("shim_installed", 0, "eu4_metal_live", "patch_bytes_verified");
 }
 
 const Eu4LiveSite *eu4_live_sites(int *count) {
